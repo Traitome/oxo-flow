@@ -27,6 +27,7 @@ pub async fn dry_run_command(
     cli_args: Vec<String>,
     rerun: bool,
     resume_failed: bool,
+    skip_env_spec_existence: bool,
 ) -> Result<()> {
     // `--json` is one-document-in / one-document-out: a failure BEFORE the
     // success document is printed still gets a structured envelope (the same
@@ -51,6 +52,7 @@ pub async fn dry_run_command(
         cli_args,
         rerun,
         resume_failed,
+        skip_env_spec_existence,
         &mut json_written,
     )
     .await;
@@ -89,6 +91,7 @@ async fn dry_run_command_inner(
     cli_args: Vec<String>,
     rerun: bool,
     resume_failed: bool,
+    skip_env_spec_existence: bool,
     json_written: &mut bool,
 ) -> Result<()> {
     print_banner();
@@ -548,27 +551,35 @@ async fn dry_run_command_inner(
             base_dir,
         );
 
-    // Pixi-manifest preflight (issue #848): mirror run's pending_envs —
-    // every non-skip rule's env spec, resolved against the workflow dir.
-    // plan/dry-run previously passed while a declared manifest was missing
-    // and only the run failed after the plan was already committed to.
-    let env_manifest_issues: Vec<(String, String)> = {
-        let mut issues = Vec::new();
-        for entry in preview.plan.iter().filter(|entry| !entry.status.is_skip()) {
-            let Some(rule) = config.get_rule(&entry.name) else {
-                continue;
-            };
-            if let Some(spec) = super::preflight::missing_pixi_manifest_for_rule(
-                &config,
-                rule,
-                &workflow_dir,
-                operator_prefer.as_deref(),
-            ) {
-                issues.push((entry.name.clone(), spec));
+    // Static environment-spec preflight (issues #848, #1649): mirror run's
+    // pending_envs — every non-skip rule's env spec, resolved against the
+    // workflow dir. The resolver's selection logic restricts the check to the
+    // candidate(s) in contention on this host (the first host-usable one, or
+    // every eligible candidate when none is usable), so an unused fallback's
+    // missing manifest cannot fail the plan while the selected candidate's
+    // missing/invalid spec still surfaces up front. `test --deep` skips this
+    // preliminary gate so D002 keeps reporting environment definitions as
+    // warnings.
+    let env_manifest_issues: Vec<(String, oxo_flow_core::environment::StaticSpecIssue)> =
+        if skip_env_spec_existence {
+            Vec::new()
+        } else {
+            let mut issues = Vec::new();
+            for entry in preview.plan.iter().filter(|entry| !entry.status.is_skip()) {
+                let Some(rule) = config.get_rule(&entry.name) else {
+                    continue;
+                };
+                if let Some(issue) = super::preflight::env_spec_issue_for_rule(
+                    &config,
+                    rule,
+                    &workflow_dir,
+                    &env_resolver,
+                ) {
+                    issues.push((entry.name.clone(), issue));
+                }
             }
-        }
-        issues
-    };
+            issues
+        };
     {
         let p = &preview;
         if let Some(t) = p.checkpoint_modified {
@@ -821,21 +832,43 @@ async fn dry_run_command_inner(
         }
     }
 
-    // Fail-fast pixi-manifest block (issue #848): printed after the rule
-    // listing so the plan context stays visible, before the JSON document.
+    // Fail-fast environment-spec block (issue #848, #1649): printed after the
+    // rule listing so the plan context stays visible, before the JSON document.
     if !env_manifest_issues.is_empty() {
-        eprintln!(
-            "\n  {} {} declared by pending rules do not exist:",
-            "✗".red().bold(),
-            oxo_flow_core::plural(env_manifest_issues.len(), "pixi manifest", "pixi manifests")
-        );
-        for (rule, spec) in &env_manifest_issues {
-            eprintln!("    - {rule}: {spec} (resolved relative to the workflow directory)");
+        if super::preflight::env_spec_issues_are_pixi_only(&env_manifest_issues) {
+            eprintln!(
+                "\n  {} {} declared by pending rules do not exist:",
+                "✗".red().bold(),
+                oxo_flow_core::plural(env_manifest_issues.len(), "pixi manifest", "pixi manifests")
+            );
+            for (rule, issue) in &env_manifest_issues {
+                eprintln!(
+                    "    - {rule}: {} (resolved relative to the workflow directory)",
+                    issue.spec
+                );
+            }
+            eprintln!(
+                "  {} create the manifest at the resolved path or correct the rule's `pixi` path",
+                "hint:".yellow().bold()
+            );
+        } else {
+            eprintln!(
+                "\n  {} {} declared by pending rules are missing or invalid:",
+                "✗".red().bold(),
+                oxo_flow_core::plural(
+                    env_manifest_issues.len(),
+                    "environment spec",
+                    "environment specs"
+                )
+            );
+            for (rule, issue) in &env_manifest_issues {
+                eprintln!("    - {rule} ({}): {}", issue.backend, issue.message);
+            }
+            eprintln!(
+                "  {} create or fix the declared environment spec at the resolved path",
+                "hint:".yellow().bold()
+            );
         }
-        eprintln!(
-            "  {} create the manifest at the resolved path or correct the rule's `pixi` path",
-            "hint:".yellow().bold()
-        );
     }
 
     // Protected-tree drift section (issue #935 P1): printed after the rule
@@ -1184,13 +1217,19 @@ async fn dry_run_command_inner(
             },
             "profile": profile,
             "reference_builds": reference_builds,
-            // Issue #848: declared pixi manifests that do not exist (resolved
-            // against the workflow directory). Empty unless a pending rule's
-            // manifest is missing — the command still exits non-zero in that
-            // case after the document is printed.
+            // Issue #848 / #1649: static spec-file issues for the candidate
+            // in contention (resolved against the workflow directory). Empty
+            // unless a pending rule's selected spec is missing/invalid — the
+            // command still exits non-zero in that case after the document is
+            // printed.
             "env_manifest_issues": env_manifest_issues
                 .iter()
-                .map(|(rule, spec)| serde_json::json!({"rule": rule, "spec": spec}))
+                .map(|(rule, issue)| serde_json::json!({
+                    "rule": rule,
+                    "spec": issue.spec,
+                    "backend": issue.backend,
+                    "message": issue.message,
+                }))
                 .collect::<Vec<_>>(),
             // Issue #935 P1: protected-tree drift, read-only (dry-run never
             // persists baselines). `drifted_files` carries one describe()
@@ -1269,11 +1308,23 @@ async fn dry_run_command_inner(
         );
     }
     if !env_manifest_issues.is_empty() {
+        if super::preflight::env_spec_issues_are_pixi_only(&env_manifest_issues) {
+            anyhow::bail!(
+                "{} declared by pending rules do not exist — \
+                 create the manifest at the resolved path or correct the rule's \
+                 `pixi` path (resolved relative to the workflow directory)",
+                oxo_flow_core::plural(env_manifest_issues.len(), "pixi manifest", "pixi manifests")
+            );
+        }
         anyhow::bail!(
-            "{} declared by pending rules do not exist — \
-             create the manifest at the resolved path or correct the rule's \
-             `pixi` path (resolved relative to the workflow directory)",
-            oxo_flow_core::plural(env_manifest_issues.len(), "pixi manifest", "pixi manifests")
+            "{} declared by pending rules are missing or invalid — \
+             create or fix the declared environment spec at the resolved path \
+             (resolved relative to the workflow directory)",
+            oxo_flow_core::plural(
+                env_manifest_issues.len(),
+                "environment spec",
+                "environment specs"
+            )
         );
     }
 

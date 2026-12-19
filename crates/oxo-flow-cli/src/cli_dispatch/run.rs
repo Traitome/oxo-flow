@@ -315,6 +315,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                 merged_args,
                 rerun,
                 resume_failed,
+                false,
             )
             .await?
         }

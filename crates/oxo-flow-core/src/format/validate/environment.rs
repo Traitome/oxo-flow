@@ -179,14 +179,20 @@ fn gpu_selection_diagnostics_with(
     operator_prefer: Option<&[String]>,
     host_aware: bool,
 ) -> Vec<Diagnostic> {
-    let resolver = crate::environment::EnvironmentResolver::new()
-        .with_operator_prefer(operator_prefer.map(<[String]>::to_vec));
+    // Build the host-aware resolver lazily: `EnvironmentResolver::new`
+    // probes mamba/micromamba/apptainer, and a workflow with no `gpus`
+    // declaration (or static `validate`) needs no resolver at all.
+    let mut resolver: Option<crate::environment::EnvironmentResolver> = None;
     let mut out = Vec::new();
     let mut check = |env: &EnvironmentSpec, label: String| {
         let Some(gpus) = env.gpus.as_deref() else {
             return;
         };
         let selected = if host_aware {
+            let resolver = resolver.get_or_insert_with(|| {
+                crate::environment::EnvironmentResolver::new()
+                    .with_operator_prefer(operator_prefer.map(<[String]>::to_vec))
+            });
             resolver.selected_backend_or_offline(env)
         } else {
             env.selected_backend_offline(operator_prefer)

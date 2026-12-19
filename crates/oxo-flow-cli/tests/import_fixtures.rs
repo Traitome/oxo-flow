@@ -6,6 +6,7 @@
 //! its `# EXPECT-ERROR:` line, and must not leave an output file behind.
 
 use oxo_flow_core::config::WorkflowConfig;
+use oxo_flow_core::rule::EnvironmentSpec;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -80,6 +81,12 @@ fn supported_import_fixtures_import_and_pass_the_static_gates() {
             });
             let file_name = source.file_name().unwrap().to_str().unwrap();
             assert_fixture_invariants(file_name, &toml, &config);
+            // Issue #1649: validate/dry-run stat-check the selected
+            // environment spec file (local conda/mamba YAML, pixi manifest).
+            // The imported workflow lives in the shared work tempdir, so
+            // materialize minimal valid spec files for every referenced
+            // file-backed environment before the static gates run.
+            materialize_env_spec_files(&config, work.path());
             if file_name == "expand.ok.smk" {
                 assert!(
                     stderr.contains("explicit value list is not materialized"),
@@ -194,6 +201,70 @@ fn unsupported_import_fixtures_fail_with_a_named_hard_error() {
         }
     }
     assert!(checked >= 6, "expected at least 6 unsupported fixtures");
+}
+
+/// Materialize minimal valid spec files for every file-backed environment
+/// referenced by the generated workflow, relative to `base_dir` (the work
+/// tempdir the workflow lives in). The corpus fixtures are source-only
+/// imports — their referenced conda/mamba YAML and pixi manifests do not
+/// exist on disk — so validate/dry-run's static spec-file gate (issue #1649)
+/// would otherwise correctly reject them.
+fn materialize_env_spec_files(config: &WorkflowConfig, base_dir: &Path) {
+    let mut environments: Vec<EnvironmentSpec> = Vec::new();
+    for rule in &config.rules {
+        if let Some(env) = config.resolve_environment(rule) {
+            environments.push(env);
+        }
+    }
+    for reference in &config.references {
+        if let Some(env) = reference.environment.as_ref() {
+            environments.push(env.clone());
+        }
+    }
+    if let Some(env) = config.defaults.environment.as_ref() {
+        environments.push(env.clone());
+    }
+    for env in config.env_groups.values() {
+        environments.push(env.clone());
+    }
+
+    for env in &environments {
+        for spec in [env.conda.as_deref(), env.mamba.as_deref()] {
+            let Some(spec) = spec else { continue };
+            if EnvironmentSpec::inline_conda_packages(spec).is_some()
+                || !EnvironmentSpec::spec_is_file_backed(spec)
+                || EnvironmentSpec::spec_is_remote(spec)
+            {
+                continue;
+            }
+            materialize_minimal_spec(
+                base_dir,
+                spec,
+                "name: imported\ndependencies:\n  - python\n",
+            );
+        }
+        if let Some(spec) = env.pixi.as_deref() {
+            materialize_minimal_spec(base_dir, spec, "[project]\nname = \"imported\"\n");
+        }
+    }
+}
+
+/// Write `contents` to a relative spec path under `base_dir`, creating parent
+/// directories. Absolute paths are left untouched so the harness never writes
+/// outside its tempdir; existing files are kept.
+fn materialize_minimal_spec(base_dir: &Path, spec: &str, contents: &str) {
+    let path = Path::new(spec);
+    if path.is_absolute() {
+        return;
+    }
+    let path = base_dir.join(path);
+    if path.exists() {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(&path, contents).unwrap();
 }
 
 fn assert_fixture_invariants(file_name: &str, toml: &str, config: &WorkflowConfig) {

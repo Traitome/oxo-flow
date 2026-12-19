@@ -413,20 +413,26 @@ dangling symlink warns with dangling-target wording (local verification fails
 it as missing, not as a pass). See
 [Symlink outputs policy](../how-to/run-on-cluster.md#symlink-outputs-policy).
 
-Pixi manifests declared by pending rules are preflighted exactly like
-`run` does at start-up: every non-skip rule's `pixi = "…"`
-spec is resolved against the workflow directory and existence-checked.
-Missing manifests appear under the top-level key
-`"env_manifest_issues"` (an array of `{"rule", "spec"}` objects, `spec`
-already resolved), the human stderr output gains a matching block, and —
-like a cycle or a parse error — a non-empty list fails the command with a
-non-zero exit **after** the JSON document is printed, so machine consumers
-read the JSON from stdout and the failure reason from stderr or the exit
-code:
+Declared environment spec files for pending rules are preflighted exactly
+like `run` does at start-up: every non-skip rule's local `conda`/`mamba`
+YAML and `pixi = "…"` manifest spec is resolved against the workflow
+directory and existence/dependency-checked, but only when that candidate is
+in contention for selection on this host (issue #1649) — the first
+host-usable candidate under the author/operator preference order, or every
+eligible candidate when none is usable. An unused fallback's missing or
+invalid spec is not reported.
+Issues appear under the top-level key
+`"env_manifest_issues"` (an array of `{"rule", "spec", "backend", "message"}`
+objects, `spec` already resolved), the human stderr output gains a matching
+block, and — like a cycle or a parse error — a non-empty list fails the
+command with a non-zero exit **after** the JSON document is printed, so
+machine consumers read the JSON from stdout and the failure reason from
+stderr or the exit code:
 
 ```json
 "env_manifest_issues": [
-  {"rule": "trim_cohort_NA12891", "spec": "envs/trim/pixi.toml"}
+  {"rule": "trim_cohort_NA12891", "spec": "envs/trim/pixi.toml",
+   "backend": "pixi", "message": "pixi manifest 'envs/trim/pixi.toml' not found — …"}
 ]
 ```
 
