@@ -4503,9 +4503,20 @@ marks, per issue #1520 OPT-03 — see
 <a href="../run/#checkpoint-write-protocol-debounced-saves">run: Checkpoint write protocol</a>).
 For resume this means a <code>kill</code> between a rule's completion and the write
 that persists it is visible as a stale <code>running</code> entry: the rule re-runs,
-its dependents are invalidated by the freshness gate, and a dependent is
-never dispatched on a checkpoint that does not already prove its producer
-finished.</p>
+its completed dependents are invalidated with it, and a dependent is never
+dispatched on a checkpoint that does not already prove its producer
+finished. The same holds for a <code>SIGKILL</code> checkpoint that carries only the
+spawn-time <code>running</code> set (no <code>running</code>/<code>pending</code> execution record): loading
+converts the stale mark into a durable interrupted marker so the rule's
+partial outputs can never pass the freshness gate. A checkpoint whose only
+execution state is such a stale <code>running</code>/interrupted entry — or a durable
+<code>rerun_required</code> veto left by a when-skip/prune — is resumed; <code>resume</code> reports
+<code>nothing_to_resume</code> only when no rule completed or failed <strong>and</strong> no
+stale-running/interrupted/rerun-required work remains. A durable
+<code>rerun_required</code> veto for a rule permanently removed from the workflow is
+retained (not counted as running) so re-adding the rule still re-executes its
+partial outputs; <code>resume</code> keeps noting it until it is re-executed,
+invalidated, or the checkpoint is cleaned.</p>
 <p>The checkpoint also records the <strong>working directory</strong> the original run
 executed in, so <code>resume</code> re-runs from the same place even when invoked from
 another directory — completed rules' outputs resolve identically and stay
@@ -4847,7 +4858,7 @@ family (<a href="../run/#json-output"><code>run</code></a>).</p>
 </tr>
 <tr>
 <td><code>status</code></td>
-<td><code>nothing_to_resume</code> (nothing executed yet; exit 0, nothing re-run), <code>completed</code>, or <code>failed</code></td>
+<td><code>nothing_to_resume</code> (nothing executed yet and no stale-running/interrupted/rerun-required rules; exit 0, nothing re-run), <code>completed</code>, or <code>failed</code></td>
 </tr>
 <tr>
 <td><code>completed</code></td>
@@ -4867,7 +4878,7 @@ family (<a href="../run/#json-output"><code>run</code></a>).</p>
 </tr>
 <tr>
 <td><code>running</code></td>
-<td>Present when the checkpoint recorded rules still running (the prior run died mid-flight); they re-run</td>
+<td>Present when the checkpoint recorded rules still running or interrupted (the prior run died mid-flight); they re-run. Does not include durable <code>rerun_required</code> rules already resolved through a skip/prune (resume still proceeds for them and narrates a separate note)</td>
 </tr>
 <tr>
 <td><code>adopted</code></td>
@@ -4879,8 +4890,14 @@ family (<a href="../run/#json-output"><code>run</code></a>).</p>
 </tr>
 </tbody>
 </table>
-<p>For a <strong>local</strong> checkpoint the non-<code>--json</code> path is unchanged: exit codes and
-output are byte-identical to prior releases. A cluster checkpoint that records
+<p>For a <strong>local</strong> checkpoint the non-<code>--json</code> path keeps the historical exit
+codes and output format; the intentional behavior changes for a checkpoint
+whose only state is a stale <code>running</code>/interrupted entry are that it now
+resumes its rules instead of reporting <code>nothing_to_resume</code>, and transient
+marks for rules removed from the workflow or skipped by <code>when</code> are cleared
+rather than left as phantom running state (their untrusted-output veto is
+kept in <code>rerun_required</code>, so a later eligible run still re-executes them).
+A cluster checkpoint that records
 scheduler jobs additionally narrates the re-attach (one line per reconciled
 job) and may wait for live jobs before the run loop starts — that narration is
 new, and a fail-closed reconciliation exits non-zero. A
@@ -4920,9 +4937,10 @@ empty stdout.</p>
   failed, in the resume banner — their stale failure entries
   from older checkpoints don't count toward the failed total, and the gate
   is re-judged on this resume anyway.</li>
-<li>A rule recorded as still <strong><code>running</code></strong> in the checkpoint (its process was
-  killed mid-execution) is always re-run on resume — its partial outputs
-  never pass the freshness gate. On a <strong>cluster</strong> checkpoint
+<li>A rule recorded as still <strong><code>running</code></strong> or <strong>interrupted</strong> in the
+  checkpoint (its process was killed mid-execution) is always re-run on
+  resume — its partial outputs never pass the freshness gate, and its
+  completed downstream is invalidated with it. On a <strong>cluster</strong> checkpoint
   this holds only for rules whose scheduler job the re-attach could not
   reconcile; a job confirmed completed is adopted instead (see
   <a href="#cluster-runs-re-attach-or-abandon">Cluster runs: re-attach or abandon</a>).</li>

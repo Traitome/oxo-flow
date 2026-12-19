@@ -4756,7 +4756,15 @@ comparing the input against the concrete outputs those instances actually
 declare. A producer declaring <code>output = ["analysis/{sample}.stats.txt"]</code>
 satisfies <code>analysis/sampleA.stats.txt</code> <strong>only when <code>sampleA</code> is an instance
 of the declared domain</strong>; an out-of-domain name (<code>analysis/sampleZ.stats.txt</code>)
-or a domain that cannot be expanded is reported missing. The same expansion
+or a domain that cannot be expanded is reported missing. A directory input
+(<code>qc/</code>, an extensionless path, or a declared <code>{ path = ..., pattern = ... }</code>
+input) is satisfied when any upstream produced output lies under that
+directory (matching the declared <code>pattern</code> when present) — the same directory
+matching the DAG uses to infer its dependency edge, so a produced directory is
+not reported on a fresh workdir. The consuming rule's own write-back outputs
+under its input directory are excluded from directory satisfaction, except
+for a path an upstream rule also declares (a shared output remains
+satisfied). The same expansion
 materializes <code>expand_inputs</code> entries, so an absent concrete reference such as
 <code>refs/{r}.fa</code> over <code>genomes = ["hg19", "hg38"]</code> is reported by <code>validate</code>,
 flagged by <code>lint</code> (W020), and listed by <code>dry-run</code> alike. That conservative

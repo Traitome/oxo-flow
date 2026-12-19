@@ -6095,6 +6095,28 @@ also carries a <code>repair</code> object (<code>applied</code>, <code>session_i
 is the normal <code>"completed"</code> — the rerun finished the workflow with zero
 failures — with the counters describing the final state (failed <code>0</code>, blocked
 <code>0</code>); <code>repair</code> is what distinguishes a verified-repair run from a clean pass.</p>
+<p>Per-instance <code>when</code> warnings (currently <strong>W047</strong>: a <code>wildcard.&lt;key&gt;</code> /
+<code>{meta.&lt;column&gt;}</code> gated instance dropped because a runtime file atom is not
+available when the gate is evaluated) are additive under the <code>plan_warnings</code>
+array — present only when non-empty, so an unaffected run keeps byte-identical
+JSON. The same warning is printed on stderr with the rule, <code>wildcard.*</code> and
+<code>{meta.*}</code> context/values, condition, expanded concrete missing path(s),
+producer attribution, and the workaround. Only positively-polarity,
+non-pending missing targets are offered for pre-creation (a missing target
+under <code>!file_exists(...)</code> is already satisfied and omitted). Pending outputs
+and <code>produced_by</code> use concrete instantiated instance outputs, not raw
+templates; stale pending outputs — including under a negated runtime reader
+such as <code>!(wc_lines('counts.txt') &gt; 100)</code> — emit pending-output wording and
+no pre-create/<code>touch</code> remediation. A runtime <code>output_pattern</code> consumer
+dropped during mid-run instantiation records the same warning with
+runtime-phase wording (<code>during runtime output_pattern instantiation</code>) and is
+included in the terminal <code>run --json</code> document; repeated expansions dedupe
+identical warnings and each expansion keeps at most 100 distinct warnings.
+Other commands that expand wildcards (<code>validate</code>, <code>lint</code>, <code>touch</code>,
+<code>dry-run --samples</code>) may print the tracing W047 line once per process. A
+non-wildcard rule-level <code>when</code> is evaluated at execution time, not filtered
+from the plan, and never emits W047. See
+<a href="../../how-to/conditional-rules/">Conditional rules</a>.</p>
 <h3 id="quick-reference">Quick reference<a class="headerlink" href="#quick-reference" title="Permanent link">#</a></h3>
 <p>Common flags at a glance — every flag is documented in the
 <a href="#options">Options</a> table above and the sections below.</p>
@@ -7162,13 +7184,32 @@ poll-for-output-files shell loop. Stop a background run with <code>kill &lt;pid&
 <li><strong>Resuming failed runs</strong>: If a job fails or is interrupted, simply run <code>oxo-flow run</code> again. The engine will skip all rules already marked as <code>completed</code> and resume from the first pending task.</li>
 <li><strong>State Inspection</strong>: Use the <a href="../status/"><code>oxo-flow status</code></a> command to view the progress of a run from its checkpoint file.</li>
 </ol>
-<p>A rule whose latest execution record is a non-terminal <strong><code>running</code></strong> state
-(a crash or <code>kill</code> while the rule was in flight) never passes the freshness
-gate: on restart the engine re-runs it instead of trusting the
-partially-written outputs, so a killed job's half-finished outputs are not
-mistaken for finished work. Rules with no checkpoint entry at
-all keep their historical freshness semantics — output existence alone
-decides, as before.</p>
+<p>A rule whose latest execution state is non-terminal — a <code>rule_runs</code> record
+reading <strong><code>running</code></strong>/<code>pending</code>, or the persisted spawn-time <strong><code>running</code></strong>
+set a local <code>SIGKILL</code> leaves behind (no execution record at all) — never
+passes the freshness gate: on restart the engine re-runs it instead of
+trusting the partially-written outputs, so a killed job's half-finished
+outputs are not mistaken for finished work. Loading clears the stale
+<code>running</code> mark into a durable interrupted marker; the interrupted rule and
+its completed downstream closure are invalidated and forced to re-execute,
+and the marker is cleared when the rule reaches a terminal execution verdict.
+A stale marker for a rule removed from the workflow, or for a rule skipped by
+a <code>when</code> gate (and the dependents the source-aware plan actually prunes — a
+dependent whose hard input file already exists is not pruned and stays an
+interrupted seed that re-executes with its completed downstream), has its
+transient running state cleared (so <code>status</code> does not show a phantom running
+rule) while a durable
+<code>rerun_required</code> veto is retained — when the rule becomes eligible again
+(gate re-enabled, rule re-added), its partial outputs are still re-executed,
+never trusted as up-to-date. Its non-terminal <code>rule_runs</code> record is rewritten
+to terminal <code>skipped</code> with the reason while preserving history. During a
+<code>--samples</code> pilot/subset run removed-rule pruning is skipped entirely
+(including rules genuinely removed from the workflow), so no configured
+instance loses its interrupted marker; a later full run prunes genuinely
+removed rules and re-executes unselected instances. Rules with no checkpoint
+entry at all keep their historical freshness semantics — output existence
+alone decides, as before. <code>status</code> reports the running or interrupted rules
+(see <a href="../status/#running-and-interrupted-rules">status</a>).</p>
 <p>Every successful rule also records a declared-output manifest, and <code>resume</code>
 verifies it by default — a completed rule whose artifact was truncated or
 rewritten after the run re-executes together with its completed downstream
@@ -7203,7 +7244,9 @@ mutex, so rule bookkeeping never queues behind another save's disk I/O
 <p>The crash contract that follows (this is the documented kill-window
 behavior): a <code>kill</code> between a rule's terminal transition and the write that
 persists it leaves the checkpoint showing the rule <code>running</code>, so the next
-run re-executes it — and never trusts its outputs. The same write covers
+run re-executes it — and never trusts its outputs (the load phase turns the
+stale <code>running</code> mark into a durable interrupted marker, and the interrupted
+rule plus its completed downstream are invalidated and re-run). The same write covers
 the producer's terminal record and the dependent's in-flight mark <em>before</em>
 the dependent's child starts, so a dependent can never be dispatched on a
 checkpoint that does not already prove its producer finished; if that write
@@ -7638,7 +7681,12 @@ once per run; it is not gated on the file changing.</p>
   from stale checkpoint credit ("re-running 0 producer rules"); that
   silent-success hole is closed. The gate never fires for generated
   intermediates (they have producers and are governed by the manifest
-  cascade below), <code>[[references]]</code> outputs (built later in the same run),
+  cascade below), directory inputs produced by an upstream rule (any
+  upstream producer writing under the directory satisfies it, matching
+  the DAG's directory-edge inference; the consuming rule's own write-back
+  outputs do not satisfy it unless an upstream rule also declares that
+  shared path, so a fresh workdir needs no hand-made
+  directory), <code>[[references]]</code> outputs (built later in the same run),
   inputs discoverable through the workflow's <code>sample_pattern</code> directory,
   when-gated-off rules, zero-fan-out scatter rules, or <code>optional</code> rules.</li>
 </ul>

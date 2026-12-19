@@ -4692,6 +4692,63 @@ fans out per combo.</p>
 <li><code>{key}</code> placeholders inside <code>when</code> are not substituted — use the
   <code>wildcard.&lt;key&gt;</code> form.</li>
 </ul>
+<p><strong>Runtime file probes and runtime readers in per-instance conditions (<code>W047</code>).</strong> A per-instance
+condition that mixes a <code>wildcard.&lt;key&gt;</code> (or <code>{meta.&lt;column&gt;}</code>) predicate with
+a runtime file atom such as <code>file_exists('results/reference/.long_contig.flag')</code>
+or a runtime reader (<code>wc_lines</code>, <code>reads_count</code>, <code>file_size</code>, <code>regex_extract</code>)
+is still decided at DAG build time (the <code>wildcard.</code>/<code>{meta.}</code> rule). On a
+fresh workdir the flag a producer rule writes during the run does not exist
+yet, so the plan-time verdict is false and that instance never enters the
+plan. A later producer cannot re-admit a dropped instance — the
+complementary <code>!file_exists(...)</code> twin may be planned and then skip at
+runtime once the flag exists, leaving no output. <code>dry-run</code> and <code>run</code> therefore
+emit <strong>W047</strong> naming the rule, the referenced <code>wildcard.&lt;key&gt;</code> /
+<code>{meta.&lt;column&gt;}</code> context and values (<code>wildcard_context</code> / <code>meta_context</code>
+in the structured record), the authored condition, the expanded concrete
+missing path(s), and any producing rule; the same structured warning appears
+under <code>plan_warnings</code> in <code>--json</code>. Workarounds: ensure the positive
+missing path exists before planning (e.g. <code>touch results/reference/.long_contig.flag</code>),
+arrange inputs so it exists when the plan is built, or replace the runtime
+file term with a plan-time predicate (<code>config.*</code>, <code>wildcard.*</code>, <code>{meta.*}</code>).
+Ordinary plan-time pruning for a non-matching wildcard or config flag stays
+silent — W047 fires only when an undecidable runtime file atom actually
+caused the drop.</p>
+<p>Polarity and attribution shape the remediation: only positively-polarity,
+non-pending missing targets are offered for pre-creation. A missing target
+under <code>!file_exists(...)</code> is already satisfied by its absence and is never
+reported or offered for pre-creation (pre-creating it would close the
+gate); a drop depending on both <code>!file_exists('a.flag')</code> and
+<code>file_exists('b.flag')</code> names only <code>b.flag</code>. Runtime-reader paths are
+recorded after wildcard expansion (<code>counts/S1.txt</code>, never
+<code>counts/{sample}.txt</code>). Pending outputs and <code>produced_by</code> match CONCRETE
+instantiated output paths expanded over the workflow's domain values
+(sample groups, pairs, <code>[[values]]</code>, scatter) — never raw templates: with a
+single sample <code>S1</code>, a producer declaring <code>out/{sample}.txt</code> produces
+<code>out/S1.txt</code>, so stale or missing <code>out/summary.txt</code> is ordinary (not
+pending) and is not attributed to the producer. A stale pending output
+(exists on disk and is a concrete output of this run) is reported even under
+a negated runtime reader such as
+<code>!(wc_lines('counts.txt') &gt; 100)</code>; pending-output paths use non-pre-create
+wording (<code>pending output path(s) not yet regenerated</code>, explaining that a
+producer regenerates them during the run), whereas a missing negated
+<code>file_exists</code> or missing non-pending reader stays unreported. A runtime
+<code>output_pattern</code> consumer instantiated mid-run uses the same warning with
+runtime-phase wording (<code>during runtime output_pattern instantiation</code>), and
+<code>run --json</code> carries it even though it was recorded after planning.</p>
+<p><strong>Scope and emission notes.</strong> W047 is produced only while a per-instance
+<code>when</code> is evaluated during wildcard or runtime <code>output_pattern</code> expansion.
+A non-wildcard rule-level <code>when</code> is not filtered from the plan (it has no
+per-instance expansion), so it is evaluated at execution time, is never
+dropped from the plan, and does not emit W047. The core emits the warning
+with <code>tracing::warn!</code>, so any command that expands wildcards (<code>validate</code>,
+<code>lint</code>, <code>touch</code>, <code>dry-run --samples</code>, ...) may print the W047 line once per
+process; repeated expansions of the same warning are deduplicated, and the
+structured <code>plan_warnings</code> JSON key is surfaced by <code>dry-run --json</code> and
+<code>run --json</code>. Rule-level pending detection (for a non-instanced condition
+such as <code>when = "wc_lines('out/S1.txt') &gt; 100"</code>) also uses concrete
+instance outputs, so an uninstantiated name matching a raw wildcard template
+is not falsely deferred. Each expansion keeps at most 100 distinct warnings
+and suppresses exact duplicates.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">[workflow]</span>
 </span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="c1"># samplesheet.csv: one row with Normal fastqs, one without</span>
 </span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">pairs_file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"samplesheet.csv"</span>
