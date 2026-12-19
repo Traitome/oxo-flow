@@ -352,6 +352,9 @@ fn stale_running_marker_cleared_when_rule_is_when_gated_off() {
         "benchmarks": {},
         "workflow_path": wf.display().to_string(),
         "running": ["a"],
+        "rule_runs": {
+            "a": {"status": "running", "command": "echo a > a.txt", "stderr_tail": "log", "stdout_tail": ""}
+        },
     });
     write_json(&cp_path, &checkpoint);
 
@@ -377,6 +380,18 @@ fn stale_running_marker_cleared_when_rule_is_when_gated_off() {
             .get("interrupted_rules")
             .is_none_or(|v| v.as_array().unwrap().is_empty()),
         "terminal when-false skip must clear the durable interrupted marker: {after}"
+    );
+    assert_eq!(
+        after["rule_runs"]["a"]["status"], "skipped",
+        "nonterminal rule_runs must be resolved to terminal skipped: {after}"
+    );
+    assert_eq!(
+        after["rule_runs"]["a"]["skip_reason"], "condition evaluated to false",
+        "resolved skip preserves the verdict reason: {after}"
+    );
+    assert_eq!(
+        after["rule_runs"]["a"]["command"], "echo a > a.txt",
+        "resolution preserves execution history: {after}"
     );
 
     let status = oxo_flow_cmd()
@@ -420,6 +435,11 @@ fn stale_marker_for_removed_rule_is_pruned() {
         "benchmarks": {},
         "workflow_path": wf.display().to_string(),
         "running": ["gone"],
+        "interrupted_rules": ["gone2"],
+        "rule_runs": {
+            "gone2": {"status": "pending", "command": "echo gone2 > gone2.txt"},
+            "gone3": {"status": "running", "command": "echo gone3 > gone3.txt"}
+        },
     });
     write_json(&cp_path, &checkpoint);
 
@@ -435,10 +455,12 @@ fn stale_marker_for_removed_rule_is_pruned() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("dropped 1 stale interrupted marker")
+        stderr.contains("dropped 3 stale interrupted markers")
             && stderr.contains("gone")
+            && stderr.contains("gone2")
+            && stderr.contains("gone3")
             && !stderr.contains("died with it and will re-run"),
-        "removed-rule marker must be pruned without a phantom re-run promise:\n{stderr}"
+        "removed-rule markers must be pruned without a phantom re-run promise:\n{stderr}"
     );
     let after = read_json(&cp_path);
     assert!(
@@ -453,6 +475,23 @@ fn stale_marker_for_removed_rule_is_pruned() {
             .is_none_or(|v| v.as_array().unwrap().is_empty()),
         "removed rule's interrupted marker must be pruned: {after}"
     );
+    for (rule, command) in [
+        ("gone2", "echo gone2 > gone2.txt"),
+        ("gone3", "echo gone3 > gone3.txt"),
+    ] {
+        assert_eq!(
+            after["rule_runs"][rule]["status"], "skipped",
+            "removed rule's nonterminal rule_runs must be resolved: {after}"
+        );
+        assert_eq!(
+            after["rule_runs"][rule]["skip_reason"], "rule removed from the current workflow",
+            "resolved skip carries the prune reason: {after}"
+        );
+        assert_eq!(
+            after["rule_runs"][rule]["command"], command,
+            "resolution preserves execution history: {after}"
+        );
+    }
     assert_eq!(fs::read_to_string(dir.path().join("a.txt")).unwrap(), "a\n");
 
     let status = oxo_flow_cmd()
@@ -470,5 +509,110 @@ fn stale_marker_for_removed_rule_is_pruned() {
     assert!(
         doc.get("running").is_none(),
         "status must not report the removed rule: {doc}"
+    );
+}
+
+/// Issue #1630 re-review must-fix 1: a `--samples` pilot/subset run must NOT
+/// prune interrupted markers for configured instances excluded from the
+/// selection. Otherwise a crash on instance `b`, a pilot on `--samples
+/// first:1`, and a full scale-up would trust `b`'s partial output as
+/// up-to-date and skip its re-execution.
+#[test]
+fn samples_pilot_run_preserves_interrupted_marker_for_unselected_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("data")).unwrap();
+    fs::create_dir_all(dir.path().join("res")).unwrap();
+    fs::write(dir.path().join("data/a.txt"), "A\n").unwrap();
+    fs::write(dir.path().join("data/b.txt"), "B-DONE\n").unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"sample-pilot\"\nversion = \"1.0.0\"\n\
+         sample_pattern = \"data/{sample}.txt\"\n\n\
+         [[rules]]\nname = \"count\"\ninput = [\"data/{sample}.txt\"]\n\
+         output = [\"res/{sample}.count\"]\n\
+         shell = \"mkdir -p res && cat {input} > {output}\"\n",
+    )
+    .unwrap();
+
+    // Crash simulator: instance b is interrupted; its partial output sits
+    // fresh on disk (newer than its input).
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    fs::write(dir.path().join("res/b.count"), "PARTIAL\n").unwrap();
+    let cp_path = dir.path().join(".oxo-flow/checkpoint.json");
+    fs::create_dir_all(cp_path.parent().unwrap()).unwrap();
+    let checkpoint = serde_json::json!({
+        "completed_rules": [],
+        "failed_rules": [],
+        "benchmarks": {},
+        "workflow_path": wf.display().to_string(),
+        "running": ["count_auto-discovered_b"],
+    });
+    write_json(&cp_path, &checkpoint);
+
+    // Pilot: only sample a should run; b's marker must survive.
+    let pilot = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "--samples", "first:1"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        pilot.status.success(),
+        "pilot run failed: {}",
+        String::from_utf8_lossy(&pilot.stderr)
+    );
+    let pilot_err = String::from_utf8_lossy(&pilot.stderr);
+    assert!(
+        !pilot_err.contains("dropped") || !pilot_err.contains("count_auto-discovered_b"),
+        "pilot run must not prune the unselected instance's marker:\n{pilot_err}"
+    );
+    let after_pilot = read_json(&cp_path);
+    let still_interrupted: Vec<&str> = after_pilot["interrupted_rules"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    assert!(
+        still_interrupted.contains(&"count_auto-discovered_b"),
+        "pilot run must preserve interrupted marker for unselected b: {after_pilot}"
+    );
+
+    // Full scale-up: b's partial output must not pass the freshness gate.
+    let full = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        full.status.success(),
+        "full run failed: {}",
+        String::from_utf8_lossy(&full.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("res/b.count")).unwrap(),
+        "B-DONE\n",
+        "full run must re-execute the interrupted producer instead of reusing PARTIAL"
+    );
+    let after_full = read_json(&cp_path);
+    assert!(
+        after_full
+            .get("interrupted_rules")
+            .is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "interrupted marker clears only after the full run re-executes b: {after_full}"
+    );
+    let status = oxo_flow_cmd()
+        .args([
+            "status",
+            "--workdir",
+            dir.path().to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        doc.get("running").is_none(),
+        "status must be clean after the full run: {doc}"
     );
 }

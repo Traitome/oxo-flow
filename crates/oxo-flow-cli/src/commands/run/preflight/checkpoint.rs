@@ -128,6 +128,7 @@ pub(crate) async fn reconcile_checkpoint(
     checkpoint_path: &Path,
     from_closure: &[String],
     dag: &WorkflowDag,
+    samples_filter: &[String],
     config: &WorkflowConfig,
     workflow_abs: &Path,
     workflow_git_sha: &Option<String>,
@@ -178,7 +179,12 @@ pub(crate) async fn reconcile_checkpoint(
     // and every completed downstream built from that stale output must
     // re-execute with it. Markers for rules no longer present in the current
     // expanded workflow are pruned first so they cannot linger forever as
-    // phantom running/interrupted state (issue #1630 review).
+    // phantom running/interrupted state (issue #1630 review) — EXCEPT under
+    // an active `--samples` selection (`first:N` / names / `ready` / sheet),
+    // which mutates `config.rules` to the pilot subset only: markers for the
+    // unselected but still-configured instances must survive so a later full
+    // run re-executes their partial outputs instead of trusting them as
+    // up-to-date (issue #1630 re-review, pilot semantics).
     // `force_rules` carries this closure past the executor freshness gate;
     // removing the completion records keeps the scheduler pre-skip and the
     // downstream cascade honest. The execution-pass save below persists it.
@@ -186,10 +192,11 @@ pub(crate) async fn reconcile_checkpoint(
     // pruned the same way) are terminal skips in this configuration: their
     // stale interrupted markers must not outlive the skip (issue #1630
     // review — static when-false rules never reach the executor's skip path).
-    let when_blocked: HashSet<String> = {
+    let (when_false_direct, when_blocked): (HashSet<String>, HashSet<String>) = {
         let wildcard_values = crate::commands::run::config_placeholder_values(&config.config);
-        let mut blocked: HashSet<String> =
+        let direct: HashSet<String> =
             crate::commands::run_preview::when_false_rules(config, &wildcard_values);
+        let mut blocked = direct.clone();
         let mut frontier: Vec<String> = blocked.iter().cloned().collect();
         while let Some(name) = frontier.pop() {
             if let Ok(dependents) = dag.dependents(&name) {
@@ -200,24 +207,39 @@ pub(crate) async fn reconcile_checkpoint(
                 }
             }
         }
-        blocked
+        (direct, blocked)
     };
     let interrupted_invalidated = {
         let mut ck = checkpoint.lock().await;
         let known_rules: HashSet<String> = config.rules.iter().map(|r| r.name.clone()).collect();
         let stale_names = ck.stale_interrupted_rule_names();
-        let removed: Vec<String> = stale_names
-            .iter()
-            .filter(|name| !known_rules.contains(*name))
-            .cloned()
-            .collect();
+        let removed: Vec<String> = if samples_filter.is_empty() {
+            stale_names
+                .iter()
+                .filter(|name| !known_rules.contains(*name))
+                .cloned()
+                .collect()
+        } else {
+            // `--samples` dropped unselected instances from `config.rules`;
+            // they are not removed from the workflow and must keep their
+            // interrupted markers for the next full run.
+            Vec::new()
+        };
         let skipped_by_gate: Vec<String> = stale_names
             .iter()
             .filter(|name| known_rules.contains(*name) && when_blocked.contains(*name))
             .cloned()
             .collect();
-        for name in removed.iter().chain(skipped_by_gate.iter()) {
-            ck.clear_unsettled_markers(name);
+        for name in &removed {
+            ck.resolve_unsettled_skip(name, "rule removed from the current workflow");
+        }
+        for name in &skipped_by_gate {
+            let reason = if when_false_direct.contains(name) {
+                "condition evaluated to false"
+            } else {
+                "pruned by an upstream when-false rule"
+            };
+            ck.resolve_unsettled_skip(name, reason);
         }
         let interrupted: std::collections::BTreeSet<String> = ck
             .interrupted_rule_names()

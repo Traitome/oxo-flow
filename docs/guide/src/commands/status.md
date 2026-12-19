@@ -146,10 +146,15 @@ workflow**, and rules **skipped by a `when` gate** (including their pruned
 dependents), instead have their stale running/interrupted markers cleared so
 the state does not linger as a phantom re-run. Every terminal verdict —
 success, failure, cancellation, or any skip (when-false, optional inputs
-missing, no shell/script) — clears the markers. The checkpoint cannot tell
-whether a live process owns a `running` entry; a live run keeps the mark until
-the rule settles. A completed rule whose latest attempt was interrupted also
-appears under [Staleness reasons](#staleness-reasons) with reason `interrupted`.
+missing, no shell/script) — clears the markers; when a skipped/pruned rule has
+a non-terminal `rule_runs` record, that record is rewritten to terminal
+`skipped` with the reason while its command/timestamps/tails are preserved.
+`--samples` pilot/subset runs never prune markers for configured instances
+excluded from the selection, so a later full run still re-executes them. The
+checkpoint cannot tell whether a live process owns a `running` entry; a live
+run keeps the mark until the rule settles. A completed rule whose latest
+attempt was interrupted also appears under
+[Staleness reasons](#staleness-reasons) with reason `interrupted`.
 
 !!! note "Web run-monitor surface"
     The CLI `status` view reads the checkpoint directly (including the durable

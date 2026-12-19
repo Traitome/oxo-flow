@@ -844,7 +844,11 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
         // beyond resolving any in-flight/interrupted markers (issue #1630
         // review): a terminal skip must not leave the rule running forever.
         JobStatus::Skipped | JobStatus::TimedOut => {
-            ck.clear_unsettled_markers(&record.rule);
+            let reason = record
+                .skip_reason
+                .clone()
+                .unwrap_or_else(|| record.status.to_string());
+            ck.resolve_unsettled_skip(&record.rule, &reason);
         }
         _ => {}
     }

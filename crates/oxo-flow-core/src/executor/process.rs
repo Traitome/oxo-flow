@@ -2608,7 +2608,7 @@ impl LocalExecutor {
                     let mut ck = ck.lock().await;
                     ck.when_verdicts.insert(rule.name.clone(), false);
                     ck.failed_rules.remove(&rule.name);
-                    ck.clear_unsettled_markers(&rule.name);
+                    ck.resolve_unsettled_skip(&rule.name, "condition evaluated to false");
                 }
                 return Ok(record);
             }
@@ -2727,7 +2727,9 @@ impl LocalExecutor {
                 if !self.config.dry_run
                     && let Some(ck) = &self.config.checkpoint
                 {
-                    ck.lock().await.clear_unsettled_markers(&rule.name);
+                    ck.lock()
+                        .await
+                        .resolve_unsettled_skip(&rule.name, "no shell or script defined");
                 }
                 return Ok(record);
             }
@@ -2793,7 +2795,9 @@ impl LocalExecutor {
             if !self.config.dry_run
                 && let Some(ck) = &self.config.checkpoint
             {
-                ck.lock().await.clear_unsettled_markers(&rule.name);
+                ck.lock()
+                    .await
+                    .resolve_unsettled_skip(&rule.name, "optional inputs missing");
             }
             return Ok(record);
         }

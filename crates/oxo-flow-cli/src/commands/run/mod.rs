@@ -484,6 +484,7 @@ async fn run_command_inner(
         &checkpoint_path,
         &from_closure,
         &dag,
+        &samples_filter,
         &config,
         &workflow_abs,
         &workflow_git_sha,

@@ -1922,6 +1922,25 @@ impl CheckpointState {
         self.interrupted_rules.remove(rule);
     }
 
+    /// Resolve every unsettled-execution marker for a rule that reached a
+    /// terminal skip verdict (when-false, optional inputs missing, no shell,
+    /// removed from the workflow, or cluster-skipped): clears `running` and
+    /// `interrupted_rules` AND rewrites a still-nonterminal `rule_runs`
+    /// record (`running`/`pending`) to terminal `skipped` with `reason`,
+    /// preserving the rest of the record (command, timestamps, tails) as
+    /// history. Without this, a skip/prune would clear the marker sets while
+    /// `was_interrupted`/`status` kept reporting the stale nonterminal
+    /// execution record forever (issue #1630 re-review).
+    pub fn resolve_unsettled_skip(&mut self, rule: &str, reason: &str) {
+        self.clear_unsettled_markers(rule);
+        if let Some(record) = self.rule_runs.get_mut(rule)
+            && matches!(record.status.as_deref(), Some("running") | Some("pending"))
+        {
+            record.status = Some("skipped".to_string());
+            record.skip_reason = Some(reason.to_string());
+        }
+    }
+
     /// Record that a rule was interrupted by a previous invocation that
     /// died without a terminal verdict (issue #1630). Durable evidence that
     /// its outputs may be partial; cleared by terminal transitions and
@@ -5963,6 +5982,28 @@ mod tests {
             assert!(ck.was_interrupted("r"));
             ck.clear_unsettled_markers("r");
         }
+
+        // Terminal skip/prune resolution also rewrites a nonterminal
+        // rule_runs record to `skipped` while preserving its history.
+        let mut pending = run_record(Some("pending"));
+        pending.command = Some("cat in.txt > out.txt".into());
+        ck.rule_runs.insert("r".into(), pending);
+        ck.mark_running("r");
+        ck.mark_interrupted("r");
+        ck.resolve_unsettled_skip("r", "condition evaluated to false");
+        assert!(!ck.is_running("r"));
+        assert!(!ck.was_interrupted("r"));
+        let resolved = ck.rule_runs.get("r").expect("record preserved");
+        assert_eq!(resolved.status.as_deref(), Some("skipped"));
+        assert_eq!(
+            resolved.skip_reason.as_deref(),
+            Some("condition evaluated to false")
+        );
+        assert_eq!(
+            resolved.command.as_deref(),
+            Some("cat in.txt > out.txt"),
+            "resolution preserves the recorded command history"
+        );
     }
 
     #[test]
