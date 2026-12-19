@@ -93,6 +93,17 @@ pub enum OxoFlowError {
     #[error("execution error in rule '{rule}': {message}")]
     Execution { rule: String, message: String },
 
+    /// A required rule failed under fail-fast (`keep_going = false`) and the
+    /// driver halted further dispatch (issue #1634). Carries the settled job
+    /// records so the caller can persist and summarize the partial run,
+    /// mirroring [`Self::Cancelled`].
+    #[error("execution error in rule '{rule}': {message}")]
+    RequiredFailureHalt {
+        rule: String,
+        message: String,
+        records: Vec<crate::executor::JobRecord>,
+    },
+
     /// A task exited with a non-zero exit code.
     #[error("rule '{rule}' failed with exit code {code}")]
     TaskFailed { rule: String, code: i32 },
@@ -278,6 +289,9 @@ impl OxoFlowError {
                 } else {
                     Some(format!("check stderr output and logs for rule '{}'", rule))
                 }
+            }
+            OxoFlowError::RequiredFailureHalt { rule, .. } => {
+                Some(format!("check stderr output and logs for rule '{}'", rule))
             }
             OxoFlowError::TaskFailed { rule, code } => Some(format!(
                 "rule '{}' exited with code {}. Check the rule's log file or run with -v for verbose output",

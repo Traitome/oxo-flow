@@ -72,7 +72,12 @@ pub struct DriverConfig {
     /// abort-on-first-required-failure default: the first required failure
     /// cancels every in-flight job and suppresses any further submission
     /// wave (issue #1634), so queued independent rules and dependents are
-    /// never dispatched.
+    /// never dispatched. If rules remain unrun when the queue empties, the
+    /// driver returns [`OxoFlowError::RequiredFailureHalt`] naming the
+    /// original failed rule (and its scheduler exit code when accounting
+    /// reported one); if every rule already reached a terminal state, the
+    /// driver returns its records and the caller grades the run by their
+    /// counts.
     ///
     /// This gates ONLY the required-failure decision: interrupts
     /// ([`Self::cancel`]) and driver-internal errors always cancel every
@@ -437,10 +442,15 @@ impl BackendDriver {
 
 /// Fail-fast halt state (issue #1634): latched when a `required = true` rule
 /// fails while [`DriverConfig::keep_going`] is false. Once set, the driver
-/// dispatches no further submission wave; jobs already in flight were
-/// cancelled at failure time and drain to terminal, and the run terminates
-/// naming this original failed rule (with its scheduler exit code when one
-/// was reported) rather than continuing with independent ready rules.
+/// dispatches no further submission wave; any jobs still in flight were
+/// cancelled at failure time and drain to terminal. If rules remain unrun
+/// when the queue empties, the run ends with
+/// [`OxoFlowError::RequiredFailureHalt`] naming this original failed rule
+/// (with its scheduler exit code when the accounting store reported one)
+/// rather than continuing with independent ready rules. When every rule
+/// already reached a terminal state (for example the failed rule had only
+/// blocked dependents), the driver returns its records and the caller grades
+/// the run by their counts instead.
 #[derive(Debug, Clone)]
 struct RequiredFailure {
     /// The required rule whose failure triggered the halt.

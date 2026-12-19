@@ -237,7 +237,7 @@ impl RunState<'_, '_> {
                     .collect(),
                 cancelled_this_round: Vec::new(),
             };
-            let settled: Vec<(String, InFlight, BackendJobStatus)> = inflight
+            let mut settled: Vec<(String, InFlight, BackendJobStatus)> = inflight
                 .iter()
                 .filter_map(|(id, f)| statuses.get(id).map(|s| (id.clone(), f.clone(), *s)))
                 .filter(|(_, _, s)| {
@@ -246,6 +246,13 @@ impl RunState<'_, '_> {
                         && *s != BackendJobStatus::Unknown
                 })
                 .collect();
+            // `inflight` is a HashMap, so without an explicit order two
+            // required rules failing in the same round would latch whichever
+            // hash order produced first and alternate the reported rule and
+            // exit code between runs (issue #1634 review). Sort by rule then
+            // job id so the settlement records, events, and latched failure
+            // are deterministic.
+            settled.sort_by(|a, b| a.1.rule.cmp(&b.1.rule).then_with(|| a.0.cmp(&b.0)));
             settled_this_round = settled.len();
             // Jobs the live poller settled have no accounting yet: the
             // poller reports the state, the store reports what the job
@@ -752,7 +759,8 @@ async fn handle_required_rule_failure(
     if !driver.config.keep_going {
         // Latch the first triggering failure: even if another required rule
         // settles as Failed in the same or a later round, the run reports
-        // this original failure and its exit code.
+        // this original failure and its exit code. Same-round failures are
+        // ordered deterministically by `settled` (rule, then job id).
         if required_failure.is_none() {
             *required_failure = Some(RequiredFailure {
                 rule: rule.to_string(),

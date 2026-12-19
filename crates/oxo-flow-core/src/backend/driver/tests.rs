@@ -895,8 +895,13 @@ fn required_failure_halts_queued_independent_dispatch_without_keep_going() {
         ))
         .unwrap_err();
     // The original required failure and its exit code are preserved.
-    let OxoFlowError::Execution { rule, message } = &err else {
-        panic!("expected OxoFlowError::Execution naming the failed rule, got: {err}");
+    let OxoFlowError::RequiredFailureHalt {
+        rule,
+        message,
+        records,
+    } = &err
+    else {
+        panic!("expected OxoFlowError::RequiredFailureHalt naming the failed rule, got: {err}");
     };
     assert_eq!(rule, "a");
     assert!(
@@ -906,6 +911,20 @@ fn required_failure_halts_queued_independent_dispatch_without_keep_going() {
     assert!(
         message.contains('c'),
         "the undispatched independent rule must be named: {message}"
+    );
+    assert!(
+        !message.contains("cancelled"),
+        "nothing was in flight, so no cancellation may be claimed: {message}"
+    );
+    assert!(
+        message.contains("not run"),
+        "the message must name withheld rules without overclaiming: {message}"
+    );
+    assert!(
+        records
+            .iter()
+            .any(|r| r.rule == "a" && r.status == JobStatus::Failed),
+        "the failed record must ride the halt error: {records:?}"
     );
     assert!(!err.to_string().contains("driver stall"), "{err}");
     let state = backend.state();
@@ -990,11 +1009,19 @@ fn required_failure_cancels_inflight_and_halts_queued_independent() {
             },
         ))
         .unwrap_err();
-    let OxoFlowError::Execution { rule, message } = &err else {
-        panic!("expected OxoFlowError::Execution naming the failed rule, got: {err}");
+    let OxoFlowError::RequiredFailureHalt { rule, message, .. } = &err else {
+        panic!("expected OxoFlowError::RequiredFailureHalt naming the failed rule, got: {err}");
     };
     assert_eq!(rule, "a");
     assert!(message.contains("exit code 7"), "{message}");
+    assert!(
+        message.contains("cancelled 1 in-flight job(s)"),
+        "the cancelled sibling must be reported as cancelled: {message}"
+    );
+    assert!(
+        message.contains("not run"),
+        "the withheld independent rule must stay distinct from the cancellation: {message}"
+    );
     let state = backend.state();
     let st = state.lock().unwrap();
     assert_eq!(st.submit_count, 2, "only `a` and `slow` were submitted");
@@ -1019,6 +1046,88 @@ fn required_failure_cancels_inflight_and_halts_queued_independent() {
         !ev.iter().any(|e| e["rule"] == "c"),
         "queued `c` must not be dispatched after the failure: {ev:?}"
     );
+}
+
+/// Issue #1634 review: two required rules failing in the same round must
+/// report the same rule and exit code on every run. `a` (priority 30) and
+/// `b` (priority 20) are both submitted, both fail in the first poll with
+/// distinct accounting exit codes, and `c` stays queued behind
+/// `max_submitted = 2` so the halt has unrun work to report. Without a
+/// deterministic settlement order the reported failure followed HashMap
+/// iteration order.
+#[test]
+fn same_round_required_failures_report_deterministic_rule_and_exit_code() {
+    for attempt in 0..25 {
+        let fx = setup();
+        let mut plan = priority_plan(fx.workdir.path(), &[("a", 30), ("b", 20), ("c", 0)]);
+        let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+        let backend = Arc::new(
+            MockBackend::new(true, BackendJobStatus::Failed)
+                .with_verdict("job-1", BackendJobStatus::Failed)
+                .with_verdict("job-2", BackendJobStatus::Failed)
+                .with_accounting(
+                    "job-1",
+                    TerminalRecord {
+                        status: BackendJobStatus::Failed,
+                        exit_code: Some(5),
+                        ..TerminalRecord::default()
+                    },
+                )
+                .with_accounting(
+                    "job-2",
+                    TerminalRecord {
+                        status: BackendJobStatus::Failed,
+                        exit_code: Some(6),
+                        ..TerminalRecord::default()
+                    },
+                ),
+        );
+        let d = BackendDriver::new(
+            backend,
+            DriverConfig {
+                max_submitted: 2,
+                max_array_size: 1001,
+                no_arrays: true,
+                poll_interval: std::time::Duration::from_millis(1),
+                poll_timeout: Some(std::time::Duration::from_secs(5)),
+                unknown_settle_grace: std::time::Duration::from_secs(90),
+                cancel: None,
+                keep_going: false,
+            },
+        );
+        let err = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(d.run(
+                &mut plan,
+                &to_run,
+                DriverOptions {
+                    run_dir: fx.run_dir.path(),
+                    on_checkpoint: None,
+                    merge: None,
+                    output_pattern: None,
+                    sensitive_values: &[],
+                    on_submit: None,
+                    on_settle: None,
+                    cost_gate: None,
+                },
+            ))
+            .unwrap_err();
+        let OxoFlowError::RequiredFailureHalt { rule, message, .. } = &err else {
+            panic!("attempt {attempt}: expected RequiredFailureHalt, got: {err}");
+        };
+        assert_eq!(
+            rule, "a",
+            "attempt {attempt}: the same-round failure must report `a` deterministically"
+        );
+        assert!(
+            message.contains("exit code 5"),
+            "attempt {attempt}: `a`'s scheduler exit code must be reported: {message}"
+        );
+        assert!(
+            !message.contains("exit code 6"),
+            "attempt {attempt}: `b`'s exit code must not displace `a`'s: {message}"
+        );
+    }
 }
 
 /// Issue #1634 (`-k` control): keep-going preserves the historical
@@ -1365,13 +1474,17 @@ fn cancelled_sibling_is_terminal_and_error_names_the_failed_rule() {
         .unwrap_err();
     // Part B: the terminal error names the failed rule and the stranded
     // pending rule — never the generic stall.
-    let OxoFlowError::Execution { rule, message } = &err else {
-        panic!("expected OxoFlowError::Execution naming the failed rule, got: {err}");
+    let OxoFlowError::RequiredFailureHalt { rule, message, .. } = &err else {
+        panic!("expected OxoFlowError::RequiredFailureHalt naming the failed rule, got: {err}");
     };
     assert_eq!(rule, "root");
     assert!(
         message.contains("child"),
         "the stranded pending rule must be named: {message}"
+    );
+    assert!(
+        message.contains("cancelled 1 in-flight job(s)"),
+        "the cancelled sibling must be reported as cancelled: {message}"
     );
     assert!(
         !err.to_string().contains("driver stall"),

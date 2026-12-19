@@ -460,10 +460,12 @@ submit-time `PENDING`. A job stopped by a signal that interrupts the run
 `FAILED` in `status.json`, a `FAILED` event, and `JobStatus::Failed`
 with `skip_reason` `"interrupted by <signal>"` — an interrupt is never
 reported as success or as a scheduler cancellation. When a required rule
-fails, the run's terminal error
-names that failed rule; the "driver stall" diagnostic is only a fallback for
-a genuine plan/dependency mismatch (no recorded failure explains the
-stranded rules).
+fails and unrun rules remain, the run's terminal error names that failed
+rule (with its scheduler exit code only when accounting reported one); if
+every rule already reached a terminal state, the run ends by its settled
+record counts and reports the generic `workflow execution failed` error.
+The "driver stall" diagnostic is only a fallback for a genuine
+plan/dependency mismatch (no recorded failure explains the stranded rules).
 
 ---
 

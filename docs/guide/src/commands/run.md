@@ -95,9 +95,14 @@ keys matching nothing declared keep the literal spelling.
     lets already-submitted independent jobs finish (dependents of the
     failed rule stay blocked) and the run still exits non-zero — use
     `required = false` for best-effort rules. A cancelled job records a
-    terminal `CANCELLED` state in its `status.json`, and the run's terminal
-    error names the original failed rule. Interrupts always cancel
-    every in-flight job. Set a per-job walltime with the rule's
+    terminal `CANCELLED` state in its `status.json`. When the fail-fast
+    halt leaves rules unrun, the terminal error names the original failed
+    rule (with its scheduler exit code only when the accounting store
+    reported one); when every rule already reached a terminal state, the
+    run ends from its settled records and exits with the generic `workflow
+    execution failed` error. The `--json` summary and `workflow_failed`
+    webhook still report the settled counts in both cases. Interrupts
+    always cancel every in-flight job. Set a per-job walltime with the rule's
     `time_limit` (or the profile's `walltime`), and leave resource limits
     to the per-rule `[resources]` block and the `[cluster]` profile.
 

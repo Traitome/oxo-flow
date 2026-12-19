@@ -1148,10 +1148,19 @@ fn cancelled_sibling_reaches_terminal_state_and_names_the_failed_rule() {
 /// `a` is required and fails with exit 7, `b` depends on `a`, and `c` is
 /// independent. `max_submitted = 1` keeps `c` queued for the next wave —
 /// exactly the shape that used to dispatch `c` after the required failure.
-const FAIL_FAST_HALT_WORKFLOW: &str = r#"
-[workflow]
+/// Optional `webhook_url` subscribes the workflow to `workflow_failed`.
+fn fail_fast_halt_workflow(webhook_url: Option<&str>) -> String {
+    let webhook = webhook_url
+        .map(|url| {
+            format!(
+                "\n[webhook]\nurl = \"{url}\"\nevents = [\"workflow_failed\"]\ntimeout_secs = 5\nmax_retries = 0\n"
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        r#"[workflow]
 name = "cluster-fail-fast-halt"
-
+{webhook}
 [[rules]]
 name = "a"
 output = ["a.txt"]
@@ -1167,7 +1176,9 @@ shell = "echo b > b.txt"
 name = "c"
 output = ["c.txt"]
 shell = "echo c > c.txt"
-"#;
+"#
+    )
+}
 
 const FAIL_FAST_HALT_PROFILE: &str = r#"
 [cluster]
@@ -1184,7 +1195,7 @@ poll_interval = "200ms"
 fn required_failure_does_not_dispatch_queued_independent_rule() {
     let dir = tempfile::tempdir().unwrap();
     setup(dir.path(), Some(FAIL_FAST_HALT_PROFILE));
-    std::fs::write(dir.path().join("wf.oxoflow"), FAIL_FAST_HALT_WORKFLOW).unwrap();
+    std::fs::write(dir.path().join("wf.oxoflow"), fail_fast_halt_workflow(None)).unwrap();
 
     let out = run(dir.path(), &["--profile", "slurm"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1248,7 +1259,7 @@ fn required_failure_does_not_dispatch_queued_independent_rule() {
 fn keep_going_dispatches_queued_independent_after_required_failure() {
     let dir = tempfile::tempdir().unwrap();
     setup(dir.path(), Some(FAIL_FAST_HALT_PROFILE));
-    std::fs::write(dir.path().join("wf.oxoflow"), FAIL_FAST_HALT_WORKFLOW).unwrap();
+    std::fs::write(dir.path().join("wf.oxoflow"), fail_fast_halt_workflow(None)).unwrap();
 
     let out = run(dir.path(), &["--profile", "slurm", "-k"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1274,6 +1285,108 @@ fn keep_going_dispatches_queued_independent_after_required_failure() {
         !stderr.contains("driver stall"),
         "the original failure must not surface as a stall:\n{stderr}"
     );
+}
+
+/// Bind a one-shot local HTTP receiver for a webhook payload: returns the
+/// port to configure and a channel carrying the first request body.
+fn webhook_capture() -> (u16, std::sync::mpsc::Receiver<String>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let header_end = loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break None,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break Some(pos);
+                }
+            };
+            let Some(header_end) = header_end else {
+                continue;
+            };
+            let headers = String::from_utf8_lossy(&buf[..header_end]).to_ascii_lowercase();
+            let content_length: usize = headers
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0);
+            let body_start = header_end + 4;
+            while buf.len() < body_start + content_length {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+            }
+            let body = buf.get(body_start..).unwrap_or(&[]);
+            let _ = tx.send(String::from_utf8_lossy(body).to_string());
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            break;
+        }
+    });
+    (port, rx)
+}
+
+/// Issue #1634 review: the fail-fast halt must still honor the cluster
+/// terminal contract — `--json` reports the settled counts (never the
+/// zeroed Drop fallback) and the `workflow_failed` webhook fires with the
+/// same counts.
+#[test]
+fn required_failure_halt_reports_json_counts_and_webhook() {
+    let (port, webhook_rx) = webhook_capture();
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(FAIL_FAST_HALT_PROFILE));
+    let workflow = fail_fast_halt_workflow(Some(&format!("http://127.0.0.1:{port}/hook")));
+    std::fs::write(dir.path().join("wf.oxoflow"), workflow).unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm", "--json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a required failure must fail the run:\n{stderr}"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("--json must emit a summary document");
+    assert_eq!(doc["status"], "failed", "{doc}");
+    assert_eq!(doc["results"]["succeeded"], 0, "{doc}");
+    assert_eq!(
+        doc["results"]["failed"], 1,
+        "the failed required rule must be counted, not zeroed by Drop: {doc}"
+    );
+    assert_eq!(
+        doc["results"]["skipped"], 1,
+        "the blocked dependent must still be counted skipped: {doc}"
+    );
+    assert_eq!(doc["results"]["non_required_failed"], 0, "{doc}");
+
+    // Events: the failed rule, the blocked dependent, and no withheld rule.
+    let run_dir = dir.path().join(".oxo-flow/runs/latest");
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(has_event(&events, "FAILED", "a"), "{events}");
+    assert!(has_event(&events, "SKIPPED", "b"), "{events}");
+    assert!(
+        !events.lines().any(|line| {
+            serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| v["rule"] == "c")
+        }),
+        "the withheld independent rule must have no event:\n{events}"
+    );
+
+    // Webhook: `workflow_failed` fired with the settled counts.
+    let body = webhook_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the halt path must send the workflow_failed webhook");
+    let payload: serde_json::Value = serde_json::from_str(&body).expect("webhook body is JSON");
+    assert_eq!(payload["event"], "workflow_failed", "{payload}");
+    assert_eq!(payload["data"]["failed"], 1, "{payload}");
+    assert_eq!(payload["data"]["succeeded"], 0, "{payload}");
+    assert_eq!(payload["data"]["skipped"], 1, "{payload}");
 }
 
 // ── Interrupt exit contract (issue #1093 follow-up) ────────────────────

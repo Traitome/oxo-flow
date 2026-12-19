@@ -592,12 +592,17 @@ On clusters, the scheduler enforces resources based on the generated directives.
     cancelled again, and multiple elements failing in one round scancel
     the base once. No further submission wave is dispatched: an
     independent rule still queued behind `max_submitted` is never
-    submitted, and the run exits non-zero naming the original failed rule
-    and its scheduler exit code. Each
+    submitted. The run exits non-zero. When the halt leaves rules unrun,
+    the terminal error names the original failed rule and — only when the
+    accounting store reported one — its scheduler exit code; when no rule
+    remains pending (for example the failed rule's dependents were
+    recorded blocked and every rule is terminal), the driver ends from
+    its settled records and the CLI exits with the generic `workflow
+    execution failed` error. Either way the `--json` summary reports the
+    settled counts and the `workflow_failed` webhook fires. Each
     cancelled job records a terminal `CANCELLED` state in its
     `jobs/<rule>/status.json` (and a matching `CANCELLED` event), never
-    the submit-time `PENDING`; the run's terminal error names the original
-    failed rule. With `-k`
+    the submit-time `PENDING`. With `-k`
     the failure is still recorded and still fails the run, but jobs
     already in flight run to completion and the driver keeps dispatching
     ready independent instances until the queue drains; dependents of the

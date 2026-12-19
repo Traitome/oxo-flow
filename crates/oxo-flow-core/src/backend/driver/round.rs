@@ -103,7 +103,13 @@ impl RunState<'_, '_> {
             // Issue #1634: a latched fail-fast halt is the primary
             // diagnosis — report the original required failure (with its
             // scheduler exit code when known) and the rules that will not
-            // run, never a generic stall.
+            // run, never a generic stall. Cancelled in-flight siblings and
+            // undispatched/withheld rules are named separately: a failure
+            // with nothing in flight must not claim it cancelled jobs.
+            let cancelled_in_flight = done
+                .values()
+                .filter(|status| **status == JobStatus::Cancelled)
+                .count();
             if let Some(halt) = required_failure.as_ref() {
                 let mut pending: Vec<String> = plan
                     .order
@@ -112,18 +118,14 @@ impl RunState<'_, '_> {
                     .cloned()
                     .collect();
                 pending.sort();
-                let exit_code = halt
-                    .exit_code
-                    .map(|code| format!(" with exit code {code}"))
-                    .unwrap_or_default();
-                let message = format!(
-                    "required rule failed{exit_code} and cancelled its remaining in-flight jobs; {} rule(s) remain unable to run: [{}]",
-                    pending.len(),
-                    pending.join(", ")
-                );
-                return Err(OxoFlowError::Execution {
+                return Err(OxoFlowError::RequiredFailureHalt {
                     rule: halt.rule.clone(),
-                    message,
+                    message: required_failure_halt_message(
+                        halt.exit_code,
+                        cancelled_in_flight,
+                        &pending,
+                    ),
+                    records: std::mem::take(records),
                 });
             }
             let mut failed: Vec<String> = done
@@ -140,14 +142,10 @@ impl RunState<'_, '_> {
                     .cloned()
                     .collect();
                 pending.sort();
-                let message = format!(
-                    "required rule failed and cancelled its remaining in-flight jobs; {} rule(s) remain unable to run: [{}]",
-                    pending.len(),
-                    pending.join(", ")
-                );
-                return Err(OxoFlowError::Execution {
+                return Err(OxoFlowError::RequiredFailureHalt {
                     rule: failed[0].clone(),
-                    message,
+                    message: required_failure_halt_message(None, cancelled_in_flight, &pending),
+                    records: std::mem::take(records),
                 });
             }
             return Err(OxoFlowError::Config {
@@ -326,4 +324,30 @@ impl RunState<'_, '_> {
 
         Ok(false)
     }
+}
+
+/// Terminal message for a fail-fast halt (issue #1634): name the triggering
+/// failure (with its scheduler exit code only when accounting reported one),
+/// how many in-flight siblings were actually cancelled, and the rules that
+/// never ran. The two categories stay separate — a failure with no in-flight
+/// work must not claim it cancelled jobs, and ready-but-withheld rules are
+/// not described as unable to run.
+fn required_failure_halt_message(
+    exit_code: Option<i32>,
+    cancelled_in_flight: usize,
+    pending: &[String],
+) -> String {
+    let exit_code = exit_code
+        .map(|code| format!(" with exit code {code}"))
+        .unwrap_or_default();
+    let cancelled = if cancelled_in_flight > 0 {
+        format!("cancelled {cancelled_in_flight} in-flight job(s); ")
+    } else {
+        String::new()
+    };
+    format!(
+        "required rule failed{exit_code}; {cancelled}dispatch halted with {} rule(s) not run: [{}]",
+        pending.len(),
+        pending.join(", ")
+    )
 }
