@@ -4555,7 +4555,8 @@ the shell as written, never as <code>${4}</code>; <code>${q:-{sample}}</code> st
 when <code>{sample}</code> fans out). Path
 surfaces — <code>input</code>, <code>output</code>, <code>log</code>, <code>benchmark</code>, and <code>script</code> — are
 rendered by the engine rather than parsed by a shell, so they keep the
-plain wildcard scan; <code>script</code> is a path, not a command.</p>
+plain wildcard scan; even an interpreter-led <code>script</code> declaration is scanned
+as one path-surface field rather than shell-parsed.</p>
 <p><a href="../../reference/glossary/#diagnostic-codes">W007</a>
 suggests <code>target = true</code>: a rule marked as a target is built by default
 when <code>oxo-flow run</code> is invoked without an explicit <code>-t</code>, so marking the
@@ -4732,12 +4733,25 @@ script argument of an interpreter-led declaration (<code>python scripts/gen.py</
 <code>bash scripts/x.sh</code>, <code>/usr/bin/env python scripts/x.py</code>, including
 path-qualified and version-suffixed interpreter names such as
 <code>/usr/bin/python3</code> and <code>python3.11</code>) — resolved
-relative to the workflow directory after <code>{config.*}</code> expansion. A
-dynamic token (<code>$PWD/…</code>, <code>~/…</code>, quotes, a wildcard), a form with no
-identifiable script file (<code>python -m module</code>), and a <code>scratch = true</code>
-rule's relative script (anchored to the run workdir) are skipped rather
-than guessed at. <code>lint</code> needs the workflow's directory for this check; a
-bare-config caller without one stays silent.</p>
+relative to the workflow directory after <code>{config.*}</code> expansion. Separate-value
+interpreter flags (<code>python -X utf8</code>, <code>julia --threads auto</code>,
+<code>ruby --dump insns</code>, <code>env -u NAME</code>) are consumed with their values, plain <code>R</code>'s
+<code>--file=FILE</code>/<code>-f FILE</code> names the script itself (<code>Rscript</code> supports neither,
+though <code>Rscript --file FILE</code> leaves <code>FILE</code> as the positional script),
+inline-code/module forms (<code>bash -c</code>/<code>-lc</code>, <code>python -c</code>/<code>-Bc</code>/<code>-m</code>,
+<code>perl -e</code>/<code>-ne</code>) have no script
+file, and a path-qualified first token sharing an interpreter basename
+(<code>scripts/R</code>, <code>scripts/env</code>) is a bare script path unless its path looks like
+an interpreter location (a <code>bin</code>/<code>shims</code> component or an <code>/opt</code> path). A
+shell-expanded token (<code>$PWD/…</code>, <code>~/…</code>, <code>$VAR</code>, backticks, an unquoted
+wildcard), a form with no identifiable script file
+(<code>python -m module</code>), and a <code>scratch = true</code> rule's relative script
+(anchored to the run workdir) are skipped rather than guessed at; a
+shell-quoted or escaped literal path (including spaces and parentheses) is
+resolved as one word and checked like any static path (<code>$</code>, backticks, and
+<code>{...}</code> placeholders stay dynamic even inside quotes). <code>lint</code> needs the
+workflow's directory for this check; a bare-config caller without one stays
+silent.</p>
 <p><a href="../../reference/glossary/#diagnostic-codes">W046</a> flags a concrete
 (non-wildcard) declared output that already exists under the workflow
 directory as a symlink with an absolute target or a target containing <code>..</code> —

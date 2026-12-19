@@ -4571,14 +4571,25 @@ error), so a typo cannot overwrite the workflow with lock JSON.</p>
   version-suffixed interpreter names such as <code>/usr/bin/python3</code> and
   <code>python3.11</code>). Scripts are pinned as a <code>script</code>
   entry on the rule: <code>{declared, content_sha256}</code> (a statically declared
-  but unreadable file records <code>unresolved</code>). A dynamic token (<code>$PWD/…</code>,
-  <code>~/…</code>, quotes, or a wildcard/<code>{config.*}</code> still carrying a placeholder
-  after expansion), an interpreter-led form with no script argument
-  (<code>python -m module</code>), and a <code>scratch = true</code> rule's relative script
-  (anchored to the run workdir, which the lock cannot know) are <strong>not
-  pinned at all</strong> — the shell/run resolves them and the workflow content
-  hash still covers the declaration; pinning <code>unresolved</code> would fail
-  <code>--check</code> forever for a workflow that runs fine. The <code>script</code> entry is
+  but unreadable file records <code>unresolved</code>). Separate-value interpreter
+  flags (including Julia and Ruby options) are consumed so the pinned file
+  is the script argument, and plain <code>R</code>'s <code>--file=FILE</code>/<code>-f FILE</code> names
+  that script (<code>Rscript</code> supports neither; <code>Rscript --file FILE</code> still
+  names the positional script); inline code and module forms have no script
+  entry, and a path-qualified first token
+  sharing an interpreter basename (<code>scripts/R</code>, <code>scripts/env</code>) is treated as
+  a bare script path unless its path looks like an interpreter location (a
+  <code>bin</code>/<code>shims</code> component or an <code>/opt</code> path). A shell-quoted or escaped
+  literal path is resolved as one shell word and pinned like any static
+  path (<code>$</code>, backticks, and <code>{...}</code> placeholders stay dynamic even inside
+  quotes). A dynamic token (<code>$PWD/…</code>, <code>~/…</code>, an unquoted
+  wildcard, or a <code>{config.*}</code> still carrying a placeholder after expansion),
+  an interpreter-led form with no script argument (<code>python -m module</code>), and a
+  <code>scratch = true</code> rule's relative script (anchored to the run workdir, which
+  the lock cannot know) are <strong>not pinned at all</strong> — the shell/run resolves
+  them and the workflow content hash still covers the declaration; pinning
+  <code>unresolved</code> would fail <code>--check</code> forever for a workflow that runs fine.
+  The <code>script</code> entry is
   additive within <code>oxo-flow.lock/v1</code> (no format-tag bump): a lock written
   before the entry existed fails closed with <code>LOCK-008</code> for a script rule
   until regenerated, and an older engine that does not know the field

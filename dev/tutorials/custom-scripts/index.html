@@ -4691,14 +4691,42 @@ the same condition as warning <code>W045</code>. The declaration may be interpre
 <code>/usr/bin/env python scripts/x.py</code>) — including path-qualified and
 version-suffixed interpreter names (<code>/usr/bin/python3</code>, <code>python3.11</code>): the
 fingerprint, the lock, and the existence check all follow the script
-argument, not the interpreter token.
-A shell-expanded token (<code>$PWD/…</code>, <code>~/…</code>, quotes) and a form with no
+argument, not the interpreter token. At execution the interpreter-led form
+runs the declared interpreter (or the explicit <code>interpreter</code> override, which
+replaces the declared interpreter token even when no script file is
+identifiable — <code>python -m module</code>, a dynamic path, inline code; an <code>env -S</code>
+split-string token that bundles flags is left intact so no flags are dropped)
+with the script path anchored to the workflow directory; the interpreter token
+and arguments are never treated as the script path. A form with no
+identifiable script file (<code>python -m module</code>, inline <code>bash -c 'inline'</code>) runs
+as a shell command as written.
+For these static checks, separate-value interpreter flags (<code>python -X utf8</code>,
+<code>bash -o pipefail</code>, <code>perl -I lib</code>, <code>julia --threads auto</code>,
+<code>ruby --dump insns</code>, <code>Rscript --encoding UTF-8</code>, <code>bash --rcfile file</code>,
+<code>env -u NAME</code>) are consumed, plain <code>R</code>'s <code>--file=FILE</code>/<code>-f FILE</code> names the
+script itself (<code>Rscript</code> supports neither form, but its space-separated
+<code>--file FILE</code> leaves <code>FILE</code> as the positional script). Julia's <code>--project</code>,
+<code>--optimize</code>, <code>--debug-info</code>, and <code>--min-optlevel</code> take only attached values;
+standalone flags keep the next token as the script
+(<code>julia --project scripts/x.jl</code>), while short <code>-O</code>/<code>-g</code> require a level
+argument (<code>-O2</code>/<code>-O 2</code>, <code>-g1</code>/<code>-g 1</code>; <code>julia -O scripts/x.jl</code> consumes the
+path as the level). Inline-code and module forms (<code>bash -c</code>/<code>-lc</code>,
+<code>python -c</code>/<code>-Bc</code>/<code>-m</code>, <code>julia -m</code>/<code>--module</code>, <code>perl -e</code>/<code>-ne</code>) have no
+script file, and an <code>env -S</code> split string selecting inline code or a module
+(<code>'python3 -m pkg'</code>, <code>'bash -c ...'</code>) is a no-script form (a script embedded
+inside the split string itself is not checked). A path-qualified first token
+sharing an interpreter basename (<code>scripts/R</code>, <code>scripts/env</code>) is treated as a
+bare script path unless its path looks like an interpreter location (a
+<code>bin</code>/<code>shims</code> component or an <code>/opt</code> path). A shell-expanded token (<code>$PWD/…</code>,
+<code>~/…</code>, <code>$VAR</code>, backticks, an unquoted wildcard) and a form with no
 identifiable script file (<code>python -m module</code>) are left to the shell — no
-existence error, no content tag, no lock pin. Wildcards and <code>{config.*}</code>
-are expanded per instance before a run fingerprints the rule, so each
-expanded script file is content-checked; only the as-authored declaration
-seen by <code>validate</code>/<code>lint</code> and the workflow lock cannot resolve a wildcard
-statically.</p>
+existence error, no content tag, no lock pin; a shell-quoted or escaped
+literal path (including spaces and parentheses) is resolved as one word and
+checked/pinned like any static path (<code>$</code>, backticks, and <code>{...}</code> placeholders
+stay dynamic even inside quotes). Wildcards and <code>{config.*}</code> are expanded per
+instance before a run fingerprints the rule, so each expanded script file is
+content-checked; only the as-authored declaration seen by <code>validate</code>/<code>lint</code>
+and the workflow lock cannot resolve a wildcard statically.</p>
 <h2 id="passing-files-to-scripts">Passing Files to Scripts<a class="headerlink" href="#passing-files-to-scripts" title="Permanent link">#</a></h2>
 <p>Scripts receive file paths as ordinary command-line arguments. Use <code>{input[N]}</code> / <code>{output[N]}</code> placeholders in the <code>script</code> string to pass them:</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">script</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"scripts/align_stats.py {input[0]} --bam-out {output[0]} --threads {threads}"</span>
@@ -4708,7 +4736,10 @@ statically.</p>
 </span></code></pre></div>
 <hr />
 <h2 id="interpreter-detection">Interpreter Detection<a class="headerlink" href="#interpreter-detection" title="Permanent link">#</a></h2>
-<p>The interpreter is detected automatically, in this order:</p>
+<p>For a bare script path the interpreter is detected automatically, in this
+order (an interpreter-led declaration uses its own interpreter token; an
+explicit <code>interpreter</code> field replaces that token, except an <code>env -S</code>
+split-string token that bundles flags, which is left intact):</p>
 <ol>
 <li><strong>Explicit <code>interpreter</code> field</strong> on the rule</li>
 <li><strong>Custom <code>[workflow.interpreter_map]</code></strong> in the workflow metadata</li>
@@ -4801,7 +4832,7 @@ statically.</p>
 <tr>
 <td>Interpreter</td>
 <td>Shell itself</td>
-<td>Auto-detected from extension, <code>interpreter</code> field, or <code>[workflow.interpreter_map]</code></td>
+<td>Auto-detected from extension, <code>interpreter</code> field, or <code>[workflow.interpreter_map]</code>; an interpreter-led <code>script</code> declaration uses its own interpreter token unless overridden</td>
 </tr>
 <tr>
 <td>Dependency tracking</td>

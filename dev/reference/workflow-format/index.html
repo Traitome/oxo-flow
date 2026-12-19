@@ -8535,7 +8535,7 @@ section can render inline SVG charts from declared metrics).</p>
 <td><code>script</code></td>
 <td>String</td>
 <td>No</td>
-<td>Script file path (auto-detects interpreter)</td>
+<td>Script file path with optional arguments (auto-detects the interpreter), or an interpreter-led command form such as <code>python scripts/gen.py --arg</code></td>
 </tr>
 <tr>
 <td><code>description</code></td>
@@ -9131,19 +9131,70 @@ the remaining tokens (and the interpreter itself) are the command
 prefix/arguments. The file is part of the rule's identity: the
 engine fingerprints its <strong>content</strong> as well as its path, so an in-place
 edit re-executes the rule on the next run, and the workflow lock pins the
-same digest (<code>LOCK-008</code> on drift). A shell-expanded token (<code>$PWD/…</code>,
-<code>~/…</code>, quotes) or a form with no identifiable script file
-(<code>python -m module</code>) is dynamic: it gets no content tag, no lock pin, and
-no existence error. Wildcard/config expansion runs before a run
+same digest (<code>LOCK-008</code> on drift). For these static checks, shell-expanded
+tokens (<code>$PWD/…</code>, <code>~/…</code>, <code>$VAR</code>, backticks, unquoted wildcards/operators),
+engine placeholders still present, and forms with no identifiable script file
+(<code>python -m module</code>, inline code) are dynamic: they get no content tag, no
+lock pin, and no existence error. A shell-quoted or backslash-escaped literal
+path (spaces, parentheses, and other punctuation inside one shell word) is
+static and is checked/pinned like any other path — the same token the executor
+anchors. (<code>$</code>, backticks, and engine <code>{...}</code> placeholders are conservatively
+dynamic even inside quotes.) Wildcard/config expansion runs before a run
 fingerprints the rule, so expanded per-instance script files are
-content-checked; the as-authored wildcard declaration seen by
-<code>validate</code>/<code>lint</code> and the lock is not statically resolvable. A static path
-that does not exist is a plan-time error (<code>validate</code> E025, lint W045).</p>
+content-checked; the as-authored
+wildcard declaration seen by <code>validate</code>/<code>lint</code> and the lock is not statically
+resolvable. A static path that does not exist is a plan-time error (<code>validate</code>
+E025, lint W045).</p>
+<p>At execution an interpreter-led declaration runs as written: the declared
+interpreter prefix — or the explicit <code>interpreter</code> override, which replaces
+the declared interpreter token even when no script file is identifiable
+(<code>python -m module</code>, a dynamic path, inline code); an <code>env -S</code> split-string
+token that bundles flags (<code>'python3 -u'</code>) is left intact rather than dropping
+those flags — invokes the script file, only the script-path token is anchored
+to the workflow directory when <code>--workdir</code> differs (a shell-quoted script path
+is anchored as one shell word), and every remaining token is passed through
+as arguments. The interpreter token and arguments are never treated as the
+script path or prefixed with the workflow root. Flags that take a separate
+value (<code>python -X utf8</code>, <code>python -W ignore</code>, <code>bash -o pipefail</code>, <code>perl -I lib</code>,
+<code>julia --threads auto</code>, <code>ruby --dump insns</code>, <code>Rscript --encoding UTF-8</code>,
+<code>bash --rcfile file</code>, <code>env -u NAME</code>) are consumed with their values and never
+mistaken for the script path; plain <code>R</code>'s <code>--file=FILE</code>/<code>-f FILE</code> form names
+the script file itself and is checked and anchored at its value. <code>Rscript</code>
+supports neither <code>--file=FILE</code> nor <code>-f FILE</code>; its space-separated
+<code>Rscript --file FILE</code> leaves <code>FILE</code> as the positional script (Rscript warns
+and runs it), so that form is checked and anchored too; other invalid
+<code>--file</code>/<code>-f</code> forms are not treated as scripts. Julia's <code>--project</code>,
+<code>--optimize</code>, <code>--debug-info</code>, and <code>--min-optlevel</code> take only attached values:
+standalone flags keep the next token as the script
+(<code>julia --project scripts/x.jl</code>, <code>julia --optimize scripts/x.jl</code>). Short
+<code>-O</code>/<code>-g</code> require a level argument (<code>-O2</code>/<code>-O 2</code>, <code>-g1</code>/<code>-g 1</code>), so
+<code>julia -O scripts/x.jl</code> consumes the path as the level value rather than
+resolving it as a script. Inline code or module forms (<code>bash -c</code>/<code>-lc</code>,
+<code>python -c</code>/<code>-Bc</code>/<code>-m</code>, <code>julia -m</code>/<code>--module</code>, <code>perl -e</code>/<code>-ne</code>) are never
+treated as script files. An <code>env -S</code> split string
+that selects inline code or a module (<code>'python3 -m pkg'</code>,
+<code>'bash -c ...'</code>) is a no-script form; a script path embedded inside the split
+string itself is not anchored or statically checked. A path-qualified first
+token that shares an interpreter basename (<code>scripts/R</code>, <code>scripts/env</code>,
+<code>scripts/bash</code>) is a bare script path unless its path looks like an
+interpreter location (a <code>bin</code>/<code>shims</code> component or an <code>/opt</code> path), so its
+path-like arguments are not mistaken for script files. A bare script path
+keeps the detection order below and prepends the resolved interpreter. A form
+with no identifiable script file runs as the declared shell command without
+script anchoring; no existence error, content tag, or lock pin applies to it.
+A relative glob in a bare script path is prefixed so the shell expands it
+under the workflow root; shell-expanded tokens (<code>$PWD/…</code>, <code>~/…</code>, <code>$VAR</code>) stay
+for the shell to resolve and are not anchored.</p>
 <p><strong>Interpreter Detection Order:</strong></p>
 <ol>
-<li><strong>Explicit <code>interpreter</code> field</strong> on the rule.</li>
-<li><strong>Custom <code>[workflow.interpreter_map]</code></strong> in the metadata.</li>
-<li><strong>Built-in defaults</strong> based on file extension.</li>
+<li><strong>Explicit <code>interpreter</code> field</strong> on the rule. For an interpreter-led
+    <code>script</code> declaration this replaces the declared interpreter token
+    (preserving flags and an <code>/usr/bin/env</code> wrapper; an <code>env -S</code> split string
+    that bundles flags in one token is left intact); for a bare script path it
+    chooses the interpreter prefix.</li>
+<li><strong>Custom <code>[workflow.interpreter_map]</code></strong> in the metadata (bare script
+    paths only).</li>
+<li><strong>Built-in defaults</strong> based on file extension (bare script paths only).</li>
 </ol>
 <p><strong>Interpreter Path Validation:</strong> an explicit <code>interpreter</code> that contains a
 path separator is validated before use. Bare command names (<code>python</code>,
