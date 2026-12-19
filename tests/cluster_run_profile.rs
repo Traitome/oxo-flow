@@ -1188,6 +1188,14 @@ max_submitted = 1
 poll_interval = "200ms"
 "#;
 
+const TWO_IN_FLIGHT_PROFILE: &str = r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "100ms"
+"#;
+
 /// Issue #1634: with default fail-fast (no `-k`), the queued independent
 /// `c` must not be dispatched after `a` fails; `b` is blocked and the run
 /// exits with the original failure (exit code 7 preserved).
@@ -1398,18 +1406,7 @@ fn required_failure_halt_reports_json_counts_and_webhook() {
 #[test]
 fn non_required_failure_with_preempted_sibling_fails_the_run() {
     let dir = tempfile::tempdir().unwrap();
-    setup(
-        dir.path(),
-        Some(
-            r#"
-[cluster]
-backend = "slurm"
-partition = "compute"
-max_submitted = 2
-poll_interval = "200ms"
-"#,
-        ),
-    );
+    setup(dir.path(), Some(TWO_IN_FLIGHT_PROFILE));
     let sched = dir.path().join("sched");
     // x's shell scans the scheduler job dirs for the unique marker in its
     // own copied job.sh and writes CANCELLED, simulating scheduler-side
@@ -1475,6 +1472,104 @@ shell = "echo y > y.txt"
         "the dependent of the cancelled sibling must never run:\n{events}"
     );
     assert!(!dir.path().join("y.txt").exists());
+}
+
+/// Issue #1634 re-review: when `scancel` exits non-zero, the halt message
+/// must not claim the surviving sibling was cancelled. It reports the failed
+/// cancel attempt with the unresolved scheduler id, while the settled
+/// counts/events stay consistent: `slow` completes and the queued `c` never
+/// dispatches.
+#[test]
+fn failed_scancel_is_reported_as_attempt_and_counts_stay_consistent() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(TWO_IN_FLIGHT_PROFILE));
+    let bad_bin = dir.path().join("bad-bin");
+    std::fs::create_dir_all(&bad_bin).unwrap();
+    let bad_scancel = bad_bin.join("scancel");
+    std::fs::write(&bad_scancel, "#!/bin/sh\nexit 1\n").unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bad_scancel, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let path = format!(
+        "{}:{}:{}",
+        bad_bin.display(),
+        fixtures_dir().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "cluster-failing-scancel"
+
+[[rules]]
+name = "a"
+priority = 30
+output = ["a.txt"]
+shell = "exit 7"
+
+[[rules]]
+name = "slow"
+priority = 20
+output = ["slow.txt"]
+shell = "sleep 1 && echo done > slow.txt"
+
+[[rules]]
+name = "c"
+priority = 0
+output = ["c.txt"]
+shell = "echo c > c.txt"
+"#,
+    )
+    .unwrap();
+
+    let out = run_with_env(
+        dir.path(),
+        &["--profile", "slurm", "--json"],
+        &[("PATH", path.as_str())],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a required failure must fail the run:\n{stderr}"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("--json must emit a summary document");
+    assert_eq!(doc["status"], "failed", "{doc}");
+    assert_eq!(doc["results"]["failed"], 1, "{doc}");
+    assert_eq!(
+        doc["results"]["succeeded"], 1,
+        "slow completed after the failed scancel: {doc}"
+    );
+    assert_eq!(doc["results"]["skipped"], 0, "{doc}");
+
+    let run_dir = dir.path().join(".oxo-flow/runs/latest");
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(has_event(&events, "FAILED", "a"), "{events}");
+    assert!(
+        has_event(&events, "COMPLETED", "slow"),
+        "slow must settle completed after scancel failed:\n{events}"
+    );
+    let slow_job = events
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|v| v["t"] == "SUBMITTED" && v["rule"] == "slow")
+        .and_then(|v| v["job"].as_str().map(str::to_string))
+        .expect("slow SUBMITTED event must carry its scheduler job id");
+    assert!(
+        stderr.contains("cancel attempt failed for 1 scheduler job(s)"),
+        "the failed scancel must be reported as an attempt:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&slow_job),
+        "the unresolved scheduler id must be named:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("cancelled 1 in-flight job(s)"),
+        "a failed scancel must never report the job as cancelled:\n{stderr}"
+    );
+    assert!(!has_event(&events, "SUBMITTED", "c"), "{events}");
+    assert!(!dir.path().join("c.txt").exists());
 }
 
 // ── Interrupt exit contract (issue #1093 follow-up) ────────────────────

@@ -17,7 +17,7 @@ use crate::backend::{BackendJobStatus, TerminalRecord};
 use crate::error::{OxoFlowError, Result};
 use crate::executor::{JobRecord, JobStatus};
 use chrono::Utc;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 impl RunState<'_, '_> {
     /// Phase 3 of a round: poll and settle terminal jobs. Returns how many
@@ -765,7 +765,8 @@ async fn handle_required_rule_failure(
             *required_failure = Some(RequiredFailure {
                 rule: rule.to_string(),
                 exit_code,
-                cancelled_targets: std::collections::BTreeSet::new(),
+                cancelled_jobs: BTreeSet::new(),
+                unconfirmed_targets: BTreeSet::new(),
             });
         }
         let mut siblings: Vec<(String, String, Option<String>)> = inflight
@@ -815,11 +816,27 @@ async fn handle_required_rule_failure(
                 cancelling = new_targets.len(),
                 "required rule failed — cancelling remaining in-flight jobs"
             );
-            if let Some(halt) = required_failure.as_mut() {
-                halt.cancelled_targets.extend(new_targets.iter().cloned());
-            }
             round_cancel.cancelled_this_round.extend(new_targets);
-            if let Err(cancel_error) = driver.cancel_inflight(&jobs).await {
+            let (confirmed, unresolved) = driver.cancel_inflight_outcomes(&jobs).await;
+            if let Some(halt) = required_failure.as_mut() {
+                for target in &confirmed {
+                    halt.unconfirmed_targets.remove(target);
+                    // Count live rule instances/elements covered by this
+                    // confirmed target, never the injected own failed job
+                    // id (not in `inflight`) and never one per array base.
+                    for (id, _, base) in &jobs {
+                        let target_key = base.as_deref().unwrap_or(id.as_str());
+                        if inflight.contains_key(id) && target_key == target.as_str() {
+                            halt.cancelled_jobs.insert(id.clone());
+                        }
+                    }
+                }
+                for (target, _) in &unresolved {
+                    halt.unconfirmed_targets.insert(target.clone());
+                }
+            }
+            if !unresolved.is_empty() {
+                let cancel_error = super::cancel_unresolved_error(&unresolved);
                 tracing::error!(
                     rule = %rule,
                     error = %cancel_error,

@@ -1214,6 +1214,76 @@ fn required_failure_halt_counts_only_driver_cancelled_jobs() {
     );
 }
 
+/// Issue #1634 re-review follow-up: a confirmed array-base cancel must
+/// report the live elements it covers, not one per scheduler target. Three
+/// elements are in the first array chunk; the first fails and the driver
+/// cancels base `job-1` (two live siblings). The fourth sibling stays queued
+/// behind `max_submitted = 3`, so the halt has unrun work to report.
+#[test]
+fn required_failure_halt_counts_cancelled_array_elements() {
+    let fx = setup();
+    let mut plan = sibling_plan(fx.workdir.path(), 4);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Running)
+            .with_verdict("job-1_1", BackendJobStatus::Failed)
+            .cancel_settles_elements(),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 3,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    let OxoFlowError::RequiredFailureHalt { rule, message, .. } = &err else {
+        panic!("expected RequiredFailureHalt naming the failed element, got: {err}");
+    };
+    assert_eq!(rule, "sib_01");
+    assert!(
+        message.contains("cancelled 2 in-flight job(s)"),
+        "a confirmed array-base cancel must count the two live elements it covers: {message}"
+    );
+    assert!(
+        !message.contains("cancelled 1 in-flight job(s)"),
+        "one array-base target must not collapse several cancelled elements to one job: {message}"
+    );
+    let state = backend.state();
+    let st = state.lock().unwrap();
+    assert_eq!(
+        st.cancelled,
+        vec!["job-1".to_string()],
+        "the array base is cancelled once"
+    );
+    assert_eq!(
+        st.submit_count, 1,
+        "the first chunk is one array submission; the queued fourth sibling never submits"
+    );
+}
+
 /// Issue #1634 re-review: a `required = false` failure leaves its failed
 /// rule out of the latched halt, so the non-latched fallback must (a) stay a
 /// non-halt `Execution` error (never an Ok summary that can grade completed)
