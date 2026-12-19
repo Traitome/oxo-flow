@@ -1,6 +1,6 @@
 #!/bin/bash
 # Mock sacct — answers
-# `sacct -j <id> --format=JobID,State,ExitCode,Elapsed,MaxRSS,TotalCPU`.
+# `sacct -j <id> --format=JobID,State,ExitCode,Elapsed,MaxRSS,TotalCPU --parsable2`.
 #
 # Real sacct reports a job as SEVERAL rows: the allocation, then `.batch` and
 # one per step. MaxRSS and TotalCPU are only populated on the step rows, so
@@ -12,6 +12,7 @@ id=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -j) id="$2"; shift 2;;
+    --parsable2|-P) shift;;
     *) shift;;
   esac
 done

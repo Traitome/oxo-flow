@@ -2133,6 +2133,11 @@ impl super::ExecutorBackend for ClusterExecutor {
                     "-j".to_string(),
                     job_id.to_string(),
                     format!("--format={SACCT_FORMAT_FIELDS}"),
+                    // `--parsable2` keeps the header and empty cells between
+                    // pipes; without it real sacct pads columns with spaces
+                    // and blank MaxRSS/TotalCPU cells collapse, shifting
+                    // Submit/Start (issue #1643).
+                    "--parsable2".to_string(),
                 ],
             ),
             ClusterBackend::Pbs => (
@@ -2255,8 +2260,10 @@ const SACCT_FORMAT_FIELDS: &str = "JobID,State,ExitCode,Elapsed,ElapsedRaw,MaxRS
 Submit,Start,AllocCPUS,NNodes,AveDiskRead,AveDiskWrite";
 
 /// Split an accounting row on `|` when the store emitted the pipe-separated
-/// form, on whitespace otherwise. Real `sacct` pads columns with spaces; the
-/// mock scheduler and `sacct -P` both emit pipes.
+/// form, on whitespace otherwise. The Slurm query asks for `--parsable2`
+/// (header plus pipes) so blank cells keep their column; the mock scheduler
+/// emits the same pipes, while a store that ignores the flag and prints a
+/// padded layout still goes through header-driven whitespace splitting.
 fn accounting_columns(line: &str) -> Vec<&str> {
     if line.contains('|') {
         line.split('|').map(str::trim).collect()
@@ -2610,8 +2617,8 @@ fn parse_slurm_timestamp(raw: &str) -> Option<chrono::NaiveDateTime> {
         .ok()
 }
 
-/// Parse `sacct --format=JobID,State,ExitCode,Elapsed,ElapsedRaw,MaxRSS,
-/// TotalCPU,Submit,Start,AllocCPUS,NNodes,AveDiskRead,AveDiskWrite`.
+/// Parse `sacct --parsable2 --format=JobID,State,ExitCode,Elapsed,ElapsedRaw,
+/// MaxRSS,TotalCPU,Submit,Start,AllocCPUS,NNodes,AveDiskRead,AveDiskWrite`.
 ///
 /// A job is several rows: the allocation itself, plus `.batch`, `.extern`,
 /// and one per step. State and exit code come from the allocation row, but
@@ -3855,6 +3862,46 @@ mod tests {
         let path = dir.join(program);
         std::fs::write(&path, format!("#!/bin/bash\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Issue #1643: real `sacct` pads columns unless `--parsable2` is passed,
+    /// which collapses blank cells and shifts `Start`/`Submit`. Pin the flag
+    /// (with the default header) on the actual accounting invocation.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn slurm_accounting_query_requests_parsable2_with_header() {
+        let bin = tempfile::tempdir().unwrap();
+        let args_log = bin.path().join("args");
+        write_scheduler_shim(
+            bin.path(),
+            "sacct",
+            &format!(
+                "printf '%s\\n' \"$@\" > {log}\n\
+                 echo 'JobID|State|ExitCode|Elapsed|ElapsedRaw|MaxRSS|TotalCPU|Submit|Start|AllocCPUS|NNodes|AveDiskRead|AveDiskWrite'\n\
+                 echo '12345|COMPLETED|0:0|00:00:02|2|||2026-12-19T01:13:06|2026-12-19T01:13:21|1|1||'",
+                log = args_log.display()
+            ),
+        );
+        let exec = ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf());
+
+        let logs = exec.logs("12345").await.unwrap();
+        let args: Vec<String> = std::fs::read_to_string(&args_log)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert!(
+            args.contains(&"--parsable2".to_string()),
+            "sacct must request parsable2 output: {args:?}"
+        );
+        assert!(
+            !args.contains(&"--noheader".to_string()),
+            "the header row stays: {args:?}"
+        );
+        let rec = parse_accounting(&ClusterBackend::Slurm, &logs).expect("terminal record");
+        let resources = rec.resources.as_ref().expect("resource usage");
+        assert_eq!(resources.scheduler_wait_secs, Some(15));
     }
 
     #[tokio::test]
@@ -5425,6 +5472,37 @@ mod accounting_tests {
         assert_eq!(
             source.raw_fields.get("AveDiskRead").map(String::as_str),
             Some("1.5G")
+        );
+    }
+
+    #[test]
+    fn sacct_parsable2_preserves_blank_cells_and_parses_scheduler_wait() {
+        // Issue #1643: without `--parsable2`, real sacct pads columns with
+        // spaces and whitespace splitting collapses the allocation row's
+        // blank MaxRSS/TotalCPU cells, shifting Submit/Start left. With the
+        // flag, cells keep their position between pipes (padding is trimmed).
+        let text = "JobID|State|ExitCode|Elapsed|ElapsedRaw|MaxRSS|TotalCPU|Submit|Start|AllocCPUS|NNodes|AveDiskRead|AveDiskWrite\n\
+12345       |COMPLETED  |0:0     |00:00:02|2         |||2026-12-19T01:13:06|2026-12-19T01:13:21|1         |1     ||\n\
+12345.batch |COMPLETED  |0:0     |00:00:02|2         |1234K|00:00:01||||||\n";
+
+        let rec = parse_accounting(&ClusterBackend::Slurm, text).expect("terminal record");
+
+        assert_eq!(rec.status, BackendJobStatus::Completed);
+        assert_eq!(rec.elapsed_secs, Some(2));
+        assert_eq!(rec.max_rss_mb, Some(1));
+        assert_eq!(rec.cpu_seconds, Some(1));
+        let resources = rec.resources.as_ref().expect("resource usage");
+        assert_eq!(resources.scheduler_wait_secs, Some(15));
+        assert_eq!(resources.cores, Some(1));
+        assert_eq!(resources.nodes, Some(1));
+        let source = resources.source.as_ref().expect("resource source");
+        assert_eq!(
+            source.raw_fields.get("Submit").map(String::as_str),
+            Some("2026-12-19T01:13:06")
+        );
+        assert_eq!(
+            source.raw_fields.get("Start").map(String::as_str),
+            Some("2026-12-19T01:13:21")
         );
     }
 
