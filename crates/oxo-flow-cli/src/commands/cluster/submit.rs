@@ -1,6 +1,6 @@
 //! `cluster submit`: render one job script per rule instance and (unless
-//! `--dry-run`) a dependency-aware submit wrapper. Split out of the former
-//! match arm (issue #1490).
+//! `--dry-run`) a submit wrapper. Split out of the former match arm
+//! (issue #1490).
 
 use anyhow::{Context, Result};
 use colored::Colorize;
@@ -25,6 +25,17 @@ pub(super) fn plan_has_dependencies(dag: &WorkflowDag, order: &[String]) -> bool
     })
 }
 
+/// Cloud wrappers do not wire scheduler dependencies: their generated
+/// `submit.sh` submits every manifest immediately (in plan order) without
+/// dependency links (issue #1652 review). One helper so every hint and
+/// doc-facing warning uses the same honest wording.
+pub(super) fn cloud_wrapper_warning(backend: &ClusterBackend) -> String {
+    format!(
+        "the generated submit.sh for {backend} does not wire job dependencies — it submits \
+         all jobs immediately (in plan order) without dependency links"
+    )
+}
+
 /// Next-step guidance lines printed after `cluster submit` writes the
 /// per-rule scripts/manifests (issue #1652).
 ///
@@ -33,8 +44,9 @@ pub(super) fn plan_has_dependencies(dag: &WorkflowDag, order: &[String]) -> bool
 /// unqualified next step when no `submit.sh` was written: it labels the
 /// manual command as ignoring dependency ordering and points at
 /// `--with-dependencies` (HPC schedulers) or `run --profile` (cloud
-/// backends, whose generated wrapper has no scheduler dependency flag).
-/// Dry runs explain how to generate `submit.sh` instead of emitting it.
+/// backends, whose generated `submit.sh` does not wire job dependencies).
+/// Dry runs lead with the wrapper-generation or `run --profile` instruction
+/// and only offer the flat command as a labelled manual fallback.
 pub(super) fn submit_next_step_lines(
     backend: &ClusterBackend,
     dir: &str,
@@ -46,6 +58,7 @@ pub(super) fn submit_next_step_lines(
     let flat = oxo_flow_core::cluster::submit_invocation_hint(backend, dir, selector);
     let wrapper = Path::new(dir).join("submit.sh");
     let wrapper_cmd = format!("bash {}", wrapper.display());
+    let manual_label = "  Manual submit (ignores dependencies):";
 
     if !has_dependencies {
         return if with_dependencies && !dry_run {
@@ -63,20 +76,14 @@ pub(super) fn submit_next_step_lines(
         };
     }
 
-    // Cloud backends have no dependency flag in the generated wrapper:
-    // `generate_submit_wrapper` submits their manifests in plan order
-    // without waiting on upstream jobs.
-    let cloud_warning = format!(
-        "the {backend} backend has no scheduler dependency flag; its submit.sh submits all \
-         jobs without waiting on upstream jobs"
-    );
+    let cloud_warning = cloud_wrapper_warning(backend);
 
     if with_dependencies && !dry_run {
         let mut lines = vec![format!("  Submit with: {wrapper_cmd}")];
         if !backend.is_hpc_scheduler() {
             lines.push(format!(
-                "  Warning: {cloud_warning} — use `oxo-flow run --profile <NAME>` for \
-                 dependency-ordered execution."
+                "  Warning: {cloud_warning}. For dependency-ordered execution use \
+                 `oxo-flow run --profile <NAME>`."
             ));
         }
         lines.push(format!(
@@ -87,39 +94,40 @@ pub(super) fn submit_next_step_lines(
 
     if dry_run {
         let mut lines = vec![
-            "  DRY-RUN: review the scripts, then submit with:".to_string(),
-            format!("    {flat}"),
-            "  Note: this plan has rule dependencies; the flat command above ignores \
+            "  DRY-RUN: this plan has rule dependencies; the manual command below ignores \
              dependency ordering."
                 .to_string(),
         ];
         if backend.is_hpc_scheduler() {
             if with_dependencies {
                 lines.push(
-                    "  submit.sh is omitted in --dry-run; re-run without --dry-run \
-                     (keeping --with-dependencies), then submit with:"
+                    "  Recommended: submit.sh is omitted in --dry-run; re-run without \
+                     --dry-run (keeping --with-dependencies), then submit with:"
                         .to_string(),
                 );
             } else {
                 lines.push(
-                    "  To generate a dependency-aware submit.sh, re-run without --dry-run \
-                     and with --with-dependencies, then submit with:"
+                    "  Recommended: re-run without --dry-run and with --with-dependencies \
+                     to generate a dependency-aware submit.sh, then submit with:"
                         .to_string(),
                 );
             }
             lines.push(format!("    {wrapper_cmd}"));
         } else {
-            let lead = if with_dependencies {
-                "  submit.sh is omitted in --dry-run; re-run without --dry-run \
+            let detail = if with_dependencies {
+                "submit.sh is omitted in --dry-run — re-run without --dry-run \
                  (keeping --with-dependencies) to write it"
             } else {
-                "  To generate submit.sh, re-run without --dry-run and with --with-dependencies"
+                "to write submit.sh instead, re-run without --dry-run and with \
+                 --with-dependencies"
             };
             lines.push(format!(
-                "{lead} — but {cloud_warning}. For dependency-ordered execution use \
-                 `oxo-flow run --profile <NAME>`."
+                "  Recommended: use `oxo-flow run --profile <NAME>` for dependency-ordered \
+                 execution; {detail}. Note: {cloud_warning}."
             ));
         }
+        lines.push(manual_label.to_string());
+        lines.push(format!("    {flat}"));
         return lines;
     }
 
@@ -136,15 +144,13 @@ pub(super) fn submit_next_step_lines(
         );
         lines.push(format!("    {wrapper_cmd}"));
     } else {
-        lines.push(
-            "  Recommended: re-run with --with-dependencies to write submit.sh (it submits \
-             all jobs without waiting on upstream jobs) — but the cloud backend has no \
-             scheduler dependency flag; use `oxo-flow run --profile <NAME>` for \
-             dependency-ordered execution."
-                .to_string(),
-        );
+        lines.push(format!(
+            "  Recommended: use `oxo-flow run --profile <NAME>` for dependency-ordered \
+             execution. Re-running with --with-dependencies only writes submit.sh; \
+             {cloud_warning}."
+        ));
     }
-    lines.push("  Manual submit (ignores dependencies):".to_string());
+    lines.push(manual_label.to_string());
     lines.push(format!("    {flat}"));
     lines
 }
@@ -721,7 +727,7 @@ pub(super) fn submit_command(
         );
     }
 
-    // Generate dependency-aware submit script if requested
+    // Generate submit wrapper if requested
     let has_dependencies = plan_has_dependencies(&dag, &order);
     let output_dir = output.display().to_string();
     if with_dependencies && !dry_run {
@@ -734,8 +740,13 @@ pub(super) fn submit_command(
         )?;
         let submit_path = output.join("submit.sh");
         std::fs::write(&submit_path, submit_script)?;
+        let wrapper_label = if cluster_backend.is_hpc_scheduler() {
+            "dependency-aware submit script"
+        } else {
+            "submit script; no scheduler dependency links"
+        };
         eprintln!(
-            "  {} {} (dependency-aware submit script)",
+            "  {} {} ({wrapper_label})",
             "✓".green(),
             submit_path.display()
         );

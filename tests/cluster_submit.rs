@@ -685,39 +685,81 @@ fn dependency_chain_dry_run_explains_how_to_generate_submit_sh() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "cluster submit failed:\n{stderr}");
     assert!(
-        stderr.contains("DRY-RUN: review the scripts, then submit with:"),
-        "{stderr}"
-    );
-    assert!(
         stderr.contains(
-            "Note: this plan has rule dependencies; the flat command above \
+            "DRY-RUN: this plan has rule dependencies; the manual command below \
              ignores dependency ordering."
         ),
         "{stderr}"
     );
     assert!(
         stderr.contains(
-            "To generate a dependency-aware submit.sh, re-run without --dry-run \
-             and with --with-dependencies"
+            "Recommended: re-run without --dry-run and with --with-dependencies \
+             to generate a dependency-aware submit.sh, then submit with:"
         ),
         "{stderr}"
     );
     assert!(
-        stderr.contains("bash cluster_scripts/submit.sh"),
+        stderr.contains("    bash cluster_scripts/submit.sh"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Manual submit (ignores dependencies):"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("    sbatch --parsable cluster_scripts/*.sh"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("DRY-RUN: review the scripts, then submit with:"),
+        "dry-run must not lead with the flat submit command:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("submit with:").count(),
+        1,
+        "only the wrapper instruction says submit with:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("  Submit with: sbatch --parsable"),
         "{stderr}"
     );
     assert!(!dir.path().join("cluster_scripts/submit.sh").exists());
 
     // Even when --with-dependencies is passed, dry-run omits submit.sh but
-    // names the flag to keep on the real run.
+    // names the flag to keep on the real run, still with one submit-with.
     let out = submit_raw(dir.path(), &["--dry-run", "--with-dependencies"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "cluster submit failed:\n{stderr}");
     assert!(
         stderr.contains(
-            "submit.sh is omitted in --dry-run; re-run without --dry-run \
-             (keeping --with-dependencies)"
+            "Recommended: submit.sh is omitted in --dry-run; re-run without \
+             --dry-run (keeping --with-dependencies), then submit with:"
         ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Manual submit (ignores dependencies):"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("    bash cluster_scripts/submit.sh"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("    sbatch --parsable cluster_scripts/*.sh"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("DRY-RUN: review the scripts, then submit with:"),
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("submit with:").count(),
+        1,
+        "no second submit-with command:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("  Submit with: sbatch --parsable"),
         "{stderr}"
     );
     assert!(!dir.path().join("cluster_scripts/submit.sh").exists());
@@ -766,7 +808,7 @@ fn flat_plan_submit_hints_stay_unchanged() {
 }
 
 #[test]
-fn dependency_chain_cloud_hints_warn_no_scheduler_dependency_flag() {
+fn dependency_chain_cloud_hints_recommend_run_profile_and_label_wrapper() {
     let dir = tempfile::tempdir().unwrap();
     write_dependency_chain(dir.path());
 
@@ -774,29 +816,82 @@ fn dependency_chain_cloud_hints_warn_no_scheduler_dependency_flag() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "cluster submit failed:\n{stderr}");
     assert!(
-        stderr.contains("Note: this plan has rule dependencies"),
+        stderr.contains(
+            "DRY-RUN: this plan has rule dependencies; the manual command below \
+             ignores dependency ordering."
+        ),
         "{stderr}"
     );
     assert!(
         stderr.contains(
-            "To generate submit.sh, re-run without --dry-run and with \
+            "Recommended: use `oxo-flow run --profile <NAME>` for dependency-ordered \
+             execution"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "to write submit.sh instead, re-run without --dry-run and with \
              --with-dependencies"
         ),
         "{stderr}"
     );
     assert!(
-        stderr.contains("kubernetes backend has no scheduler dependency flag"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("run --profile"), "{stderr}");
-    assert!(
-        stderr.contains("kubectl create -f k8s_dry/*.json"),
+        stderr.contains("the generated submit.sh for kubernetes does not wire job dependencies"),
         "{stderr}"
     );
     assert!(
-        !stderr.contains("dependency-aware submit.sh"),
+        stderr.contains("immediately (in plan order) without dependency links"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Manual submit (ignores dependencies):"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("    kubectl create -f k8s_dry/*.json"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("DRY-RUN: review the scripts, then submit with:"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("no scheduler dependency flag"), "{stderr}");
+    assert!(
+        !stderr.contains("dependency-aware"),
         "a cloud wrapper must not be sold as dependency-aware:\n{stderr}"
     );
+    assert!(!dir.path().join("k8s_dry/submit.sh").exists());
+
+    let out = submit_raw_with_backend(
+        dir.path(),
+        "kubernetes",
+        &["--dry-run", "--with-dependencies", "-o", "k8s_dry_flag"],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster submit failed:\n{stderr}");
+    assert!(
+        stderr.contains("submit.sh is omitted in --dry-run"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("(keeping --with-dependencies) to write it"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("the generated submit.sh for kubernetes does not wire job dependencies"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Manual submit (ignores dependencies):"),
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("submit with:").count(),
+        0,
+        "cloud dry-run must not emit a submit-with command:\n{stderr}"
+    );
+    assert!(!dir.path().join("k8s_dry_flag/submit.sh").exists());
 
     let out = submit_raw_with_backend(dir.path(), "kubernetes", &["-o", "k8s_plain"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -805,9 +900,23 @@ fn dependency_chain_cloud_hints_warn_no_scheduler_dependency_flag() {
         stderr.contains("Warning: this plan has rule dependencies"),
         "{stderr}"
     );
+    assert!(
+        stderr.contains(
+            "Recommended: use `oxo-flow run --profile <NAME>` for dependency-ordered \
+             execution"
+        ),
+        "{stderr}"
+    );
     assert!(stderr.contains("--with-dependencies"), "{stderr}");
-    assert!(stderr.contains("no scheduler dependency flag"), "{stderr}");
-    assert!(stderr.contains("run --profile"), "{stderr}");
+    assert!(
+        stderr.contains("the generated submit.sh for kubernetes does not wire job dependencies"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("no scheduler dependency flag"), "{stderr}");
+    assert!(
+        stderr.contains("Manual submit (ignores dependencies):"),
+        "{stderr}"
+    );
     assert!(
         !stderr.contains("  Submit with: kubectl create -f"),
         "flat manifest loop must not be unqualified:\n{stderr}"
@@ -825,7 +934,21 @@ fn dependency_chain_cloud_hints_warn_no_scheduler_dependency_flag() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("Warning: the kubernetes backend has no scheduler dependency flag"),
+        stderr.contains("submit script; no scheduler dependency links"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("dependency-aware"),
+        "the cloud wrapper label must not claim dependency-aware:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(
+            "Warning: the generated submit.sh for kubernetes does not wire job dependencies"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("immediately (in plan order) without dependency links"),
         "{stderr}"
     );
     assert!(
@@ -835,7 +958,76 @@ fn dependency_chain_cloud_hints_warn_no_scheduler_dependency_flag() {
         ),
         "{stderr}"
     );
+    let wrapper = std::fs::read_to_string(dir.path().join("k8s_wrapped/submit.sh")).unwrap();
+    assert!(
+        wrapper.contains("# Auto-generated submit script (no scheduler dependency links)\n"),
+        "cloud wrapper header must be neutral:\n{wrapper}"
+    );
+    assert!(
+        !wrapper.contains("dependency-aware"),
+        "cloud wrapper header must not claim dependency-aware:\n{wrapper}"
+    );
     assert!(dir.path().join("k8s_wrapped/submit.sh").exists());
+}
+
+#[test]
+fn wildcard_producer_consumer_implicit_edge_warns_without_wrapper() {
+    let dir = tempfile::tempdir().unwrap();
+    write_scatter(dir.path());
+    let out = submit_raw(dir.path(), &["-o", "wild_plain"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster submit failed:\n{stderr}");
+    assert!(
+        stderr.contains("Warning: this plan has rule dependencies"),
+        "implicit wildcard producer/consumer edge must warn:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("Recommended: re-run with --with-dependencies"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Manual submit (ignores dependencies):"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("    sbatch --parsable wild_plain/*.sh"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("  Submit with: sbatch --parsable"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn target_partial_plans_warn_only_when_closure_has_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    write_dependency_chain(dir.path());
+
+    let out = submit_raw(dir.path(), &["-t", "align", "-o", "tgt_align"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster submit failed:\n{stderr}");
+    assert!(
+        stderr.contains("  Submit with: sbatch --parsable tgt_align/*.sh"),
+        "producer-only closure is flat:\n{stderr}"
+    );
+    assert!(!stderr.contains("Warning:"), "{stderr}");
+    assert!(!stderr.contains("--with-dependencies"), "{stderr}");
+
+    let out = submit_raw(dir.path(), &["-t", "stats", "-o", "tgt_stats"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster submit failed:\n{stderr}");
+    assert!(
+        stderr.contains("Warning: this plan has rule dependencies"),
+        "consumer target closure includes its producer and warns:\n{stderr}"
+    );
+    assert!(stderr.contains("--with-dependencies"), "{stderr}");
+    assert!(
+        !stderr.contains("  Submit with: sbatch --parsable"),
+        "{stderr}"
+    );
+    assert!(dir.path().join("tgt_stats/align.sh").exists());
+    assert!(dir.path().join("tgt_stats/stats.sh").exists());
 }
 
 #[test]

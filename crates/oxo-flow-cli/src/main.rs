@@ -1411,14 +1411,15 @@ pub enum ClusterAction {
         module: Vec<String>,
         #[arg(
             long,
-            help = "Omit submit.sh and the submit-wrapper wording; both modes only write scripts (nothing is ever submitted)"
+            help = "Omit submit.sh (even with --with-dependencies) and print the scripts' submit guidance; nothing is ever submitted"
         )]
         dry_run: bool,
-        /// Also write a submit.sh wrapper for the dependency chain (still
-        /// only generates files; the operator submits)
+        /// Also write a submit.sh wrapper (SLURM/PBS/SGE/LSF chain job
+        /// dependencies; cloud backends submit immediately in plan order).
+        /// Still only generates files; the operator submits.
         #[arg(
             long,
-            help = "Also write a submit.sh wrapper for the dependency chain (nothing is submitted)"
+            help = "Also write a submit.sh wrapper (SLURM/PBS/SGE/LSF chain job dependencies; cloud backends submit immediately in plan order); nothing is submitted"
         )]
         with_dependencies: bool,
     },
