@@ -55,7 +55,7 @@ fn fake_docker_bin(dir: &Path) -> PathBuf {
     let path = bin_dir.join("docker");
     std::fs::write(
         &path,
-        "#!/bin/sh\nprintf '%s' \"$DOCKER_HOST\" > docker_env_observed.txt\nexit 0\n",
+        "#!/bin/sh\nprintf '%s' \"$DOCKER_HOST\" > docker_env_observed.txt\ncase \"$1\" in\n  --version) printf 'Docker version 27.0.0-fake\\n' ;;\n  info) printf '27.0.0-fake\\n' ;;\nesac\nexit 0\n",
     )
     .unwrap();
     #[cfg(unix)]
