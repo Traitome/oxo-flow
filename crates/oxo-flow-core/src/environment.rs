@@ -8733,6 +8733,26 @@ environment = {{ conda = "{spec}" }}
                 "module system broken",
                 &["broken", "despite exit 0"][..],
             ),
+            (
+                "bare conflicts with",
+                "Module gcc/11.2 conflicts with clang/14",
+                &["conflicts with", "despite exit 0"][..],
+            ),
+            (
+                "bare depends on",
+                "Module gcc/11.2 depends on dep/1",
+                &["depends on", "despite exit 0"][..],
+            ),
+            (
+                "10 errors",
+                "Failed: 10 errors loading gcc/11.2",
+                &["10 errors", "despite exit 0"][..],
+            ),
+            (
+                "2 failures",
+                "load failed with 2 failures",
+                &["2 failures", "despite exit 0"][..],
+            ),
         ];
         for (label, diagnostic, expected) in cases {
             let dir = tempfile::tempdir().unwrap();
@@ -9321,7 +9341,11 @@ environment = {{ conda = "{spec}" }}
             "Loaded gcc/11.2 (requires glibc/2.28)",
             "gcc/11.2 loaded (depends on glibc/2.28)",
             "gcc/11.2 loaded with no error",
+            "No error loading module gcc/11.2",
             "conflict resolved; gcc/11.2 loaded",
+            "gcc/11.2 loaded (no conflicts)",
+            "gcc/11.2 loaded (conflicts resolved)",
+            "gcc/11.2 loaded (prerequisites satisfied)",
         ] {
             let dir = tempfile::tempdir().unwrap();
             write_module_shim(

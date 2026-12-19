@@ -440,6 +440,21 @@ fn run_probe_script(context: &ModuleProbeContext, script: &str, timeout: Duratio
             Err(_) => break,
         }
     }
+    // A deadline can expire after the other reader's result was already
+    // queued; drain without blocking so no captured output is discarded.
+    while received < 2 {
+        match reader_rx.try_recv() {
+            Ok((true, bytes)) => {
+                stdout = bytes;
+                received += 1;
+            }
+            Ok((false, bytes)) => {
+                stderr = bytes;
+                received += 1;
+            }
+            Err(_) => break,
+        }
+    }
     // Detach any reader thread still blocked on an inherited pipe; it will
     // exit once the descendant closes the write end.
     drop(reader_rx);
@@ -535,15 +550,135 @@ const NONZERO_LOAD_HINTS: &[&str] = &[
     "module command not found",
 ];
 
-fn is_benign_success_line(lower: &str) -> bool {
-    lower.contains("no error")
-        || lower.contains("0 error")
-        || lower.contains("zero error")
-        || lower.contains("without error")
-        || lower.contains("no fail")
-        || lower.contains("0 fail")
-        || lower.contains("zero fail")
-        || lower.contains("without fail")
+/// ASCII alphanumeric token spans `(start, end, token)` in a lowercased line.
+fn ascii_token_spans(text: &str) -> Vec<(usize, usize, &str)> {
+    let bytes = text.as_bytes();
+    let mut spans = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index].is_ascii_alphanumeric() {
+            let start = index;
+            while index < bytes.len() && bytes[index].is_ascii_alphanumeric() {
+                index += 1;
+            }
+            spans.push((start, index, &text[start..index]));
+        } else {
+            index += 1;
+        }
+    }
+    spans
+}
+
+/// Mark benign success phrases on token boundaries: `no`/`0`/`zero`/
+/// `without` + error-family noun, `conflict(s) resolved`, and
+/// `prerequisite(s) satisfied`. Substring matching is deliberately avoided so
+/// `10 errors` / `20 failures` / `100 failed` are not mistaken for benign.
+fn benign_token_mask(tokens: &[&str]) -> Vec<bool> {
+    let mut mask = vec![false; tokens.len()];
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = tokens[index];
+        if matches!(token, "no" | "0" | "zero" | "without") {
+            if index + 1 < tokens.len()
+                && matches!(
+                    tokens[index + 1],
+                    "error"
+                        | "errors"
+                        | "failure"
+                        | "failures"
+                        | "fail"
+                        | "fails"
+                        | "failed"
+                        | "conflict"
+                        | "conflicts"
+                        | "prerequisite"
+                        | "prerequisites"
+                )
+            {
+                mask[index] = true;
+                mask[index + 1] = true;
+                index += 2;
+                continue;
+            }
+            if index + 2 < tokens.len()
+                && matches!(tokens[index + 1], "module" | "modules" | "modulefile")
+                && matches!(tokens[index + 2], "conflict" | "conflicts")
+            {
+                mask[index] = true;
+                mask[index + 1] = true;
+                mask[index + 2] = true;
+                index += 3;
+                continue;
+            }
+        }
+        if matches!(token, "conflict" | "conflicts") {
+            if index + 1 < tokens.len() && tokens[index + 1] == "resolved" {
+                mask[index] = true;
+                mask[index + 1] = true;
+                index += 2;
+                continue;
+            }
+            if index + 2 < tokens.len()
+                && matches!(tokens[index + 1], "is" | "was" | "are" | "were")
+                && tokens[index + 2] == "resolved"
+            {
+                mask[index] = true;
+                mask[index + 1] = true;
+                mask[index + 2] = true;
+                index += 3;
+                continue;
+            }
+        }
+        if matches!(token, "prerequisite" | "prerequisites")
+            && index + 1 < tokens.len()
+            && matches!(tokens[index + 1], "satisfied" | "met" | "ok")
+        {
+            mask[index] = true;
+            mask[index + 1] = true;
+            index += 2;
+            continue;
+        }
+        index += 1;
+    }
+    mask
+}
+
+fn mask_benign_clauses(lower: &str, spans: &[(usize, usize, &str)], mask: &[bool]) -> String {
+    let mut bytes = lower.as_bytes().to_vec();
+    for ((start, end, _), marked) in spans.iter().zip(mask.iter()) {
+        if *marked {
+            for byte in &mut bytes[*start..*end] {
+                *byte = b' ';
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// A success banner may legitimately mention what it depends on
+/// (`Loaded gcc/11.2 (depends on glibc/2.28)`); a bare prerequisite failure
+/// has no success marker before `depends on` and/or has failure context.
+fn depends_on_is_benign(lower: &str, tokens: &[&str]) -> bool {
+    let Some(index) = tokens
+        .windows(2)
+        .position(|pair| matches!(pair[0], "depends" | "depended") && pair[1] == "on")
+    else {
+        return false;
+    };
+    if lower.contains("not loaded")
+        || lower.contains("unable")
+        || lower.contains("cannot")
+        || lower.contains("failed")
+        || lower.contains("failure")
+    {
+        return false;
+    }
+    tokens[..index].iter().any(|token| {
+        matches!(
+            *token,
+            "loaded" | "loading" | "loads" | "success" | "successfully" | "ok"
+        )
+    })
 }
 
 fn tokens_contain_error_word(lower: &str) -> bool {
@@ -557,12 +692,19 @@ fn tokens_contain_error_word(lower: &str) -> bool {
                     | "errors"
                     | "failed"
                     | "failure"
+                    | "failures"
+                    | "fail"
+                    | "fails"
                     | "fatal"
                     | "cannot"
                     | "broken"
                     | "invalid"
                     | "unknown"
                     | "unable"
+                    | "conflict"
+                    | "conflicts"
+                    | "prerequisite"
+                    | "prerequisites"
             )
         })
 }
@@ -573,26 +715,26 @@ fn line_is_explicit_load_failure(line: &str) -> bool {
     if lower.is_empty() {
         return false;
     }
+    let spans = ascii_token_spans(&lower);
+    let tokens: Vec<&str> = spans.iter().map(|(_, _, token)| *token).collect();
+    let mask = benign_token_mask(&tokens);
+    let masked = mask_benign_clauses(&lower, &spans, &mask);
+
+    if masked.contains("could not") {
+        return true;
+    }
+    if (masked.contains("depends on") || masked.contains("depended on"))
+        && !depends_on_is_benign(&lower, &tokens)
+    {
+        return true;
+    }
     if FAILURE_DIAGNOSTICS
         .iter()
-        .any(|pattern| lower.contains(pattern))
+        .any(|pattern| masked.contains(pattern))
     {
         return true;
     }
-    if lower.contains("tcl command execution failed")
-        || lower.contains("module system broken")
-        || lower.contains("module system error")
-        || lower.contains("could not")
-        || lower.contains("cannot load")
-        || lower.contains("failed to load")
-        || lower.contains("broken module")
-    {
-        return true;
-    }
-    if is_benign_success_line(&lower) {
-        return false;
-    }
-    lower.contains("error:") || lower.starts_with("error") || tokens_contain_error_word(&lower)
+    tokens_contain_error_word(&masked)
 }
 
 fn first_load_failure_diagnostic(text: &str, success_exit: bool) -> Option<String> {
@@ -1003,10 +1145,17 @@ mod tests {
     fn exit_zero_load_diagnostics_allow_benign_banners() {
         let benign = [
             "Loaded gcc/11.2 (requires glibc/2.28)",
+            "Loaded gcc/11.2 (depends on glibc/2.28)",
             "gcc/11.2 loaded (depends on glibc/2.28)",
             "gcc/11.2 loaded with no error",
+            "No error loading module gcc/11.2",
             "conflict resolved; gcc/11.2 loaded",
             "gcc/11.2 loaded (0 errors)",
+            "gcc/11.2 loaded (0 failed)",
+            "gcc/11.2 loaded (zero failures)",
+            "gcc/11.2 loaded (no conflicts)",
+            "gcc/11.2 loaded (conflicts resolved)",
+            "gcc/11.2 loaded (prerequisites satisfied)",
             "gcc/11.2 loaded without failures",
         ];
         for line in benign {
@@ -1026,6 +1175,17 @@ mod tests {
             "failed to load module gcc/11.2",
             "gcc/11.2: error: bad modulefile",
             "ERROR",
+            "Failed: 10 errors loading gcc/11.2",
+            "load failed with 2 failures",
+            "gcc/11.2 loaded (10 errors)",
+            "gcc/11.2 loaded (20 failures)",
+            "gcc/11.2 loaded (100 failed)",
+            "Module gcc/11.2 conflicts with clang/14",
+            "gcc/11.2 conflicts with clang/14",
+            "Module gcc/11.2 depends on dep/1",
+            "Module 'gcc/11.2' depends on one of the module(s) 'dep/1'",
+            "gcc/11.2 has unmet prerequisites",
+            "gcc/11.2 loaded (2 prerequisites missing)",
         ];
         for line in errors {
             assert!(

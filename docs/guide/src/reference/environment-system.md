@@ -210,7 +210,8 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
   executable on PATH), then `$LMOD_CMD` (must be absolute), then `modulecmd`
   (shell-first or direct invocation; the shell-first probe's exit status and
   version shape select the mode). Requires a version-shaped probe response
-  (`Modules Release`, `VERSION=`, Lmod/Lua, or version digits) and rejects bare
+  (`Modules Release`, `VERSION=`, Lmod/Lua, or a version keyword paired with
+  digits such as `Modules 5.0`; bare numbers are rejected) and rejects bare
   error words such as `error`, `failed`, `cannot`, `invalid`, or `broken`; a
   non-version error body from `modulecmd bash --version` switches to direct
   invocation instead of becoming version output. Legacy Environment Modules
@@ -233,12 +234,13 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
   modulefile ...`, `ERROR:150` conflict, `ERROR:102` Tcl failure, prerequisite,
   or broken-module-system diagnostics. On exit 0 only explicit/error-shaped
   signatures fail, so benign banners such as `Loaded gcc/11.2 (requires
-  glibc/2.28)` or `no error` pass. An unresolvable module fails closed and is
-  named with its reason before the environment is marked ready; probes are
-  cached per rule environment + init selection + module list and bounded by a
-  30 s default timeout (`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS`, capped at 86400
-  s; async callers run them on the blocking pool). Dry-run and global
-  `env list`/`env check`
+  glibc/2.28)`, `depends on glibc/2.28`, `no error`, or `conflict resolved`
+  pass, while bare `conflicts with`/`depends on` diagnostics fail. An
+  unresolvable module fails closed and is named with its reason before the
+  environment is marked ready; probes are cached per rule environment + init
+  selection + module list and bounded by a 30 s default timeout
+  (`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS`, capped at 86400 s; async callers run
+  them on the blocking pool). Dry-run and global `env list`/`env check`
   availability probes also run on the blocking pool. Reference-build
   environments verify modules on every build, including warm environment-cache
   hits. `validate` and static spec-file checks stay offline and host-independent.

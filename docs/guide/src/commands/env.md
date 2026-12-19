@@ -138,16 +138,18 @@ init selection + module list and bounded by
 found-but-broken module wrapper (nonzero exit with an invalid version body,
 empty output, or error words in place of a version banner) is reported as
 such — the version probe requires a version-shaped response
-(`Modules Release`, `VERSION=`, Lmod/Lua, or a version number), rejects bare
-error words, and detects a direct-only `modulecmd` from the shell-first probe's
-exit status. Legacy Environment Modules 3.x, whose `module --version` exits 1 while
+(`Modules Release`, `VERSION=`, Lmod/Lua, or a version keyword paired with
+digits such as `Modules 5.0`; bare numbers are rejected), rejects bare error
+words, and detects a direct-only `modulecmd` from the shell-first probe's exit
+status. Legacy Environment Modules 3.x, whose `module --version` exits 1 while
 still printing a valid `VERSION=...` body, is accepted. Benign load banners
-(such as `requires glibc/2.28` or `no error`) are not treated as failures,
-while `ERROR:` codes, prerequisites, and broken-module-system messages fail
-even on exit 0. Hosts without a module system keep the existing
-unavailable-backend diagnosis. Without a workflow, global backend availability
-requires a meaningful version probe and ambient `MODULEPATH` is not read
-unless passed through the rule-shell policy.
+(such as `requires glibc/2.28`, `depends on glibc/2.28`, `no error`, or
+`conflict resolved`) are not treated as failures, while `ERROR:` codes, bare
+conflict/prerequisite wording (for example `conflicts with` or `depends on`),
+and broken-module-system messages fail even on exit 0. Hosts without a module
+system keep the existing unavailable-backend diagnosis. Without a workflow,
+global backend availability requires a meaningful version probe and ambient
+`MODULEPATH` is not read unless passed through the rule-shell policy.
 
 ```bash
 oxo-flow env check [WORKFLOW] [--json]

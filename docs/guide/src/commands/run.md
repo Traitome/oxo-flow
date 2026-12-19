@@ -715,11 +715,14 @@ The remediation depends on **why** the spec failed:
   or rule `envvars`. Both exit status and captured failure diagnostics are
   checked (catching legacy zero-exit errors such as `ERROR:150` conflicts or
   prerequisite failures); on exit 0 only explicit/error-shaped diagnostics
-  fail, so benign banners such as `requires glibc/2.28` or `no error` pass.
-  Probes are cached per rule environment + module list and bound by
+  fail, so benign banners such as `requires glibc/2.28`, `depends on
+  glibc/2.28`, `no error`, or `conflict resolved` pass, while bare
+  `conflicts with`/`depends on` diagnostics fail. Probes are cached per rule
+  environment + module list and bound by
   `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s, capped at 86400 s); the
   version probe requires a version-shaped response (`Modules Release`,
-  `VERSION=`, Lmod/Lua, or version digits), rejects bare error words, and
+  `VERSION=`, Lmod/Lua, or a version keyword paired with digits such as
+  `Modules 5.0`; bare numbers are rejected), rejects bare error words, and
   detects direct-only `modulecmd` wrappers from the shell-first probe's exit
   status. Bootstrap re-verifies on the blocking pool before it can log the
   environment ready. A found-but-broken module wrapper is reported distinctly
