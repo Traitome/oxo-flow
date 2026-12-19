@@ -1237,20 +1237,28 @@ script path or prefixed with the workflow root. Flags that take a separate
 value (`python -X utf8`, `python -W ignore`, `bash -o pipefail`, `perl -I lib`,
 `julia --threads auto`, `ruby --dump insns`, `Rscript --encoding UTF-8`,
 `bash --rcfile file`, `env -u NAME`) are consumed with their values and never
-mistaken for the script path; R's `--file=FILE`/`-f FILE` form names the
-script file itself and is checked and anchored at its value. Inline code or
-module forms (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`, `perl -e`/`-ne`) are
-never treated as script files. A path-qualified first token that shares an
-interpreter basename (`scripts/R`, `scripts/env`, `scripts/bash`) is a bare
-script path unless its path looks like an interpreter location (a `bin`/`shims`
-component or an `/opt` path), so its path-like arguments are not mistaken for
-script files. A bare script path keeps the detection order below and prepends
-the resolved interpreter. A form with no identifiable script file runs as the
-declared shell command without script anchoring; no existence error, content
-tag, or lock pin applies to it. A relative glob in a bare script path is
-prefixed so the shell expands it under the workflow root; shell-expanded
-tokens (`$PWD/…`, `~/…`, `$VAR`) stay for the shell to resolve and are not
-anchored.
+mistaken for the script path; plain `R`'s `--file=FILE`/`-f FILE` form names
+the script file itself and is checked and anchored at its value (`Rscript`
+supports neither form; invalid `--file`/`-f` forms are not treated as scripts).
+Julia's `-O`/`-g` and `--project` are valid standalone: only an attached
+`--project=DIR` or a numeric level token (`-O 0..3`, `-g 0..2`) is consumed, so
+`julia -O scripts/x.jl`, `julia -g scripts/x.jl`, and
+`julia --project scripts/x.jl` still resolve the script. Inline code or
+module forms (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`, `julia -m`/`--module`,
+`perl -e`/`-ne`) are never treated as script files. An `env -S` split string
+that selects inline code or a module (`'python3 -m pkg'`,
+`'bash -c ...'`) is a no-script form; a script path embedded inside the split
+string itself is not anchored or statically checked. A path-qualified first
+token that shares an interpreter basename (`scripts/R`, `scripts/env`,
+`scripts/bash`) is a bare script path unless its path looks like an
+interpreter location (a `bin`/`shims` component or an `/opt` path), so its
+path-like arguments are not mistaken for script files. A bare script path
+keeps the detection order below and prepends the resolved interpreter. A form
+with no identifiable script file runs as the declared shell command without
+script anchoring; no existence error, content tag, or lock pin applies to it.
+A relative glob in a bare script path is prefixed so the shell expands it
+under the workflow root; shell-expanded tokens (`$PWD/…`, `~/…`, `$VAR`) stay
+for the shell to resolve and are not anchored.
 
 **Interpreter Detection Order:**
 

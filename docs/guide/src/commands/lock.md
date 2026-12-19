@@ -81,7 +81,8 @@ The document is canonical, key-sorted JSON with the format tag
   entry on the rule: `{declared, content_sha256}` (a statically declared
   but unreadable file records `unresolved`). Separate-value interpreter
   flags (including Julia and Ruby options) are consumed so the pinned file
-  is the script argument, and R's `--file=FILE`/`-f FILE` names that script;
+  is the script argument, and plain `R`'s `--file=FILE`/`-f FILE` names that script (`Rscript`
+  supports neither);
   inline code and module forms have no script entry, and a path-qualified first token
   sharing an interpreter basename (`scripts/R`, `scripts/env`) is treated as
   a bare script path unless its path looks like an interpreter location (a

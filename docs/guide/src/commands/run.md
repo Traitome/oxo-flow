@@ -1673,7 +1673,7 @@ compares them against the current workflow:
   path-qualified or version-suffixed interpreter names (`/usr/bin/python3`,
   `python3.11`): the fingerprint and lock follow the script argument, not
   the interpreter token; separate-value flags (including Julia and Ruby
-  options) are consumed, R's `--file=FILE`/`-f FILE` names the script, and
+  options) are consumed, plain `R`'s `--file=FILE`/`-f FILE` names the script (not `Rscript`), and
   inline-code and module forms have no script file, and a path-qualified
   first token sharing an interpreter basename (`scripts/R`, `scripts/env`) is
   a bare script path unless its path looks like an interpreter location (a

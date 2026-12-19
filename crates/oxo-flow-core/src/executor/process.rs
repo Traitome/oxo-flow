@@ -4221,6 +4221,7 @@ fn build_script_execution(
             raw_token,
             invocation.path.as_deref().unwrap_or(""),
             invocation.quoted,
+            invocation.outer_quote,
             root,
         ),
         _ => None,
@@ -4283,6 +4284,7 @@ fn anchor_script_path_token(
     raw_token: &str,
     value: &str,
     quoted: bool,
+    outer_quote: Option<char>,
     root: &Path,
 ) -> Option<String> {
     if value.is_empty() || Path::new(value).is_absolute() {
@@ -4297,6 +4299,14 @@ fn anchor_script_path_token(
         return None;
     }
     let anchored = root.join(value).display().to_string();
+    if let Some(quote) = outer_quote {
+        // The replacement stays inside the author's outer quotes: escape only
+        // what that quote style interprets rather than adding nested quotes.
+        return Some(match quote {
+            '"' => escape_for_sh_double_quoted(&anchored),
+            _ => anchored.replace('\'', "'\\''"),
+        });
+    }
     if quoted || raw_token != value {
         // The author quoted (or escaped) the token: keep it one literal word.
         return Some(format!(
@@ -4327,6 +4337,18 @@ fn anchor_script_path_token(
         ));
     }
     Some(anchored)
+}
+
+/// Escape a value to sit inside an author's double-quoted shell word.
+fn escape_for_sh_double_quoted(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for c in value.chars() {
+        if matches!(c, '"' | '\\' | '$' | '`') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
 }
 
 /// Characters safe in a bare shell word (no quoting/escaping needed).
@@ -9837,12 +9859,19 @@ mod tests {
                 "R --file=scripts/real.R --vanilla",
                 "R --file=/wf/scripts/real.R --vanilla",
             ),
-            ("R --file scripts/real.R", "R --file /wf/scripts/real.R"),
             ("R -f scripts/real.R", "R -f /wf/scripts/real.R"),
-            ("R -fscripts/real.R", "R -f/wf/scripts/real.R"),
             (
                 "R --file=\"scripts/my real.R\"",
                 "R --file='/wf/scripts/my real.R'",
+            ),
+            ("R \"--file=scripts/rw.R\"", "R \"--file=/wf/scripts/rw.R\""),
+            (
+                "R \"--file=scripts/a b.R\"",
+                "R \"--file=/wf/scripts/a b.R\"",
+            ),
+            (
+                "R \"-f\" \"scripts/my rw.R\"",
+                "R \"-f\" '/wf/scripts/my rw.R'",
             ),
             (
                 "ruby --dump insns scripts/x.rb",
@@ -9877,8 +9906,12 @@ mod tests {
                 "julia --sysimage image.so /wf/scripts/gen.jl",
             ),
             (
-                "julia --project . scripts/gen.jl",
-                "julia --project . /wf/scripts/gen.jl",
+                "julia --project scripts/gen.jl",
+                "julia --project /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --project=. scripts/gen.jl",
+                "julia --project=. /wf/scripts/gen.jl",
             ),
             (
                 "julia --startup-file no scripts/gen.jl",
@@ -9887,6 +9920,40 @@ mod tests {
             (
                 "julia --compiled-modules no scripts/gen.jl",
                 "julia --compiled-modules no /wf/scripts/gen.jl",
+            ),
+            ("julia -O scripts/gen.jl", "julia -O /wf/scripts/gen.jl"),
+            ("julia -g scripts/gen.jl", "julia -g /wf/scripts/gen.jl"),
+            (
+                "julia -O 2 -g 1 scripts/gen.jl",
+                "julia -O 2 -g 1 /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -O2 -g1 scripts/gen.jl",
+                "julia -O2 -g1 /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -C generic scripts/gen.jl",
+                "julia -C generic /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --cpu-target native scripts/gen.jl",
+                "julia --cpu-target native /wf/scripts/gen.jl",
+            ),
+            (
+                "julia -H /opt/julia scripts/gen.jl",
+                "julia -H /opt/julia /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --compile min scripts/gen.jl",
+                "julia --compile min /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --inline yes scripts/gen.jl",
+                "julia --inline yes /wf/scripts/gen.jl",
+            ),
+            (
+                "julia --trace-dispatch trace.log scripts/gen.jl",
+                "julia --trace-dispatch trace.log /wf/scripts/gen.jl",
             ),
             (
                 "/usr/bin/env -u FOO python scripts/x.py",
@@ -9908,8 +9975,20 @@ mod tests {
             "python -Bc scripts/x.py",
             "perl -ne 'print \"scripts/x.pl\"'",
             "python -m scripts/x.py",
+            "julia -m MyModule",
+            "julia --module MyModule",
+            "julia --module=MyModule",
+            "env -S 'python3 -m pkg' scripts/missing.py",
+            "env -S 'bash -c \"echo hi\"' scripts/x.py",
             "R --file=$DIR/real.R",
             "R -f $DIR/real.R",
+            "R --file scripts/missing.R",
+            "R -fscripts/missing.R",
+            "R \"-fscripts/rw.R\"",
+            "Rscript -f scripts/missing.R",
+            "Rscript --file=scripts/missing.R",
+            "Rscript --file scripts/missing.R",
+            "Rscript -fscripts/missing.R",
         ];
         for declared in unchanged {
             let rendered = render_script_with_root(declared, "/wf");

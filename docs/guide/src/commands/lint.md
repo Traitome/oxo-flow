@@ -303,8 +303,8 @@ path-qualified and version-suffixed interpreter names such as
 `/usr/bin/python3` and `python3.11`) — resolved
 relative to the workflow directory after `{config.*}` expansion. Separate-value
 interpreter flags (`python -X utf8`, `julia --threads auto`,
-`ruby --dump insns`, `env -u NAME`) are consumed with their values, R's
-`--file=FILE`/`-f FILE` names the script itself, inline-code/module forms
+`ruby --dump insns`, `env -u NAME`) are consumed with their values, plain `R`'s
+`--file=FILE`/`-f FILE` names the script itself (`Rscript` supports neither), inline-code/module forms
 (`bash -c`/`-lc`, `python -c`/`-Bc`/`-m`, `perl -e`/`-ne`) have no script
 file, and a path-qualified first token sharing an interpreter basename
 (`scripts/R`, `scripts/env`) is a bare script path unless its path looks like
