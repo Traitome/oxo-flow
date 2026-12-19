@@ -513,6 +513,28 @@ const FAILURE_DIAGNOSTICS: &[&str] = &[
     "module command not found",
 ];
 
+/// Canonical error-shaped phrases shared by the version and load validators.
+/// The load path matches these after benign-clause masking so a broken wrapper
+/// is classified the same way whether `--version` or `load` exits 0.
+const CANONICAL_ERROR_PHRASES: &[&str] = &[
+    "could not",
+    "bad shell",
+    "bad option",
+    "command not found",
+    "not found",
+    "no such",
+    "unknown shell",
+    "invalid shell",
+    "not loaded",
+    "usage:",
+];
+
+fn contains_canonical_error(lower: &str) -> bool {
+    CANONICAL_ERROR_PHRASES
+        .iter()
+        .any(|pattern| lower.contains(pattern))
+}
+
 /// Broad load-failure hints used only to extract a diagnosis from a probe
 /// whose exit status is already nonzero. Success-exit output is judged by the
 /// explicit, error-shaped signatures in [`line_is_explicit_load_failure`], so
@@ -569,47 +591,80 @@ fn ascii_token_spans(text: &str) -> Vec<(usize, usize, &str)> {
     spans
 }
 
-/// Mark benign success phrases on token boundaries: `no`/`0`/`zero`/
-/// `without` + error-family noun, `conflict(s) resolved`, and
-/// `prerequisite(s) satisfied`. Substring matching is deliberately avoided so
-/// `10 errors` / `20 failures` / `100 failed` are not mistaken for benign.
+fn is_error_family_token(token: &str) -> bool {
+    matches!(
+        token,
+        "error"
+            | "errors"
+            | "failure"
+            | "failures"
+            | "fail"
+            | "fails"
+            | "failed"
+            | "conflict"
+            | "conflicts"
+            | "prerequisite"
+            | "prerequisites"
+            | "missing"
+            | "unavailable"
+    )
+}
+
+fn is_zero_count_token(token: &str) -> bool {
+    matches!(token, "0" | "zero")
+}
+
+/// Mark benign success phrases on token boundaries: zero counts on either
+/// side of an error-family noun (`no errors`, `0 failures`, `errors: 0`),
+/// `fail-safe` compounds, `conflict(s) resolved` / `has|have [been] resolved`,
+/// and `prerequisite(s) [has|have] [been] satisfied`. Substring matching is
+/// deliberately avoided so `10 errors` / `20 failures` / `100 failed` are not
+/// mistaken for benign.
 fn benign_token_mask(tokens: &[&str]) -> Vec<bool> {
     let mut mask = vec![false; tokens.len()];
     let mut index = 0;
     while index < tokens.len() {
         let token = tokens[index];
-        if matches!(token, "no" | "0" | "zero" | "without") {
-            if index + 1 < tokens.len()
-                && matches!(
-                    tokens[index + 1],
-                    "error"
-                        | "errors"
-                        | "failure"
-                        | "failures"
-                        | "fail"
-                        | "fails"
-                        | "failed"
-                        | "conflict"
-                        | "conflicts"
-                        | "prerequisite"
-                        | "prerequisites"
-                )
-            {
-                mask[index] = true;
-                mask[index + 1] = true;
-                index += 2;
-                continue;
-            }
-            if index + 2 < tokens.len()
-                && matches!(tokens[index + 1], "module" | "modules" | "modulefile")
-                && matches!(tokens[index + 2], "conflict" | "conflicts")
-            {
-                mask[index] = true;
-                mask[index + 1] = true;
-                mask[index + 2] = true;
-                index += 3;
-                continue;
-            }
+        if matches!(token, "fail" | "fails")
+            && index + 1 < tokens.len()
+            && matches!(
+                tokens[index + 1],
+                "safe" | "safely" | "safety" | "fast" | "open" | "over" | "soft"
+            )
+        {
+            mask[index] = true;
+            mask[index + 1] = true;
+            index += 2;
+            continue;
+        }
+        if matches!(token, "no" | "0" | "zero" | "without")
+            && index + 1 < tokens.len()
+            && is_error_family_token(tokens[index + 1])
+        {
+            mask[index] = true;
+            mask[index + 1] = true;
+            index += 2;
+            continue;
+        }
+        if is_error_family_token(token)
+            && index + 1 < tokens.len()
+            && is_zero_count_token(tokens[index + 1])
+        {
+            mask[index] = true;
+            mask[index + 1] = true;
+            index += 2;
+            continue;
+        }
+        if matches!(token, "no" | "0" | "zero" | "without")
+            && index + 2 < tokens.len()
+            && matches!(tokens[index + 1], "module" | "modules" | "modulefile")
+            && matches!(tokens[index + 2], "conflict" | "conflicts")
+        {
+            mask[index] = true;
+            mask[index + 1] = true;
+            mask[index + 2] = true;
+            index += 3;
+            continue;
         }
         if matches!(token, "conflict" | "conflicts") {
             if index + 1 < tokens.len() && tokens[index + 1] == "resolved" {
@@ -628,15 +683,56 @@ fn benign_token_mask(tokens: &[&str]) -> Vec<bool> {
                 index += 3;
                 continue;
             }
+            if index + 2 < tokens.len() && matches!(tokens[index + 1], "has" | "have") {
+                if tokens[index + 2] == "resolved" {
+                    mask[index] = true;
+                    mask[index + 1] = true;
+                    mask[index + 2] = true;
+                    index += 3;
+                    continue;
+                }
+                if index + 3 < tokens.len()
+                    && tokens[index + 2] == "been"
+                    && tokens[index + 3] == "resolved"
+                {
+                    mask[index] = true;
+                    mask[index + 1] = true;
+                    mask[index + 2] = true;
+                    mask[index + 3] = true;
+                    index += 4;
+                    continue;
+                }
+            }
         }
-        if matches!(token, "prerequisite" | "prerequisites")
-            && index + 1 < tokens.len()
-            && matches!(tokens[index + 1], "satisfied" | "met" | "ok")
-        {
-            mask[index] = true;
-            mask[index + 1] = true;
-            index += 2;
-            continue;
+        if matches!(token, "prerequisite" | "prerequisites") {
+            if index + 1 < tokens.len() && matches!(tokens[index + 1], "satisfied" | "met" | "ok") {
+                mask[index] = true;
+                mask[index + 1] = true;
+                index += 2;
+                continue;
+            }
+            if index + 2 < tokens.len()
+                && matches!(tokens[index + 1], "has" | "have")
+                && matches!(tokens[index + 2], "satisfied" | "met" | "ok")
+            {
+                mask[index] = true;
+                mask[index + 1] = true;
+                mask[index + 2] = true;
+                index += 3;
+                continue;
+            }
+            if index + 3 < tokens.len()
+                && matches!(tokens[index + 1], "has" | "have")
+                && tokens[index + 2] == "been"
+                && matches!(tokens[index + 3], "satisfied" | "met" | "ok")
+            {
+                mask[index] = true;
+                mask[index + 1] = true;
+                mask[index + 2] = true;
+                mask[index + 3] = true;
+                index += 4;
+                continue;
+            }
         }
         index += 1;
     }
@@ -657,23 +753,28 @@ fn mask_benign_clauses(lower: &str, spans: &[(usize, usize, &str)], mask: &[bool
 
 /// A success banner may legitimately mention what it depends on
 /// (`Loaded gcc/11.2 (depends on glibc/2.28)`); a bare prerequisite failure
-/// has no success marker before `depends on` and/or has failure context.
-fn depends_on_is_benign(lower: &str, tokens: &[&str]) -> bool {
-    let Some(index) = tokens
+/// has no success marker or carries failure context. Both checks use the
+/// masked token stream so benign clauses such as `no failures` are not
+/// mistaken for failure context, and a trailing success marker
+/// (`gcc/11.2 (depends on glibc/2.28) loaded`) is accepted.
+fn depends_on_is_benign(masked_lower: &str, tokens: &[&str], mask: &[bool]) -> bool {
+    let visible: Vec<&str> = tokens
+        .iter()
+        .zip(mask.iter())
+        .filter_map(|(token, marked)| (!*marked).then_some(*token))
+        .collect();
+    if !visible
         .windows(2)
-        .position(|pair| matches!(pair[0], "depends" | "depended") && pair[1] == "on")
-    else {
-        return false;
-    };
-    if lower.contains("not loaded")
-        || lower.contains("unable")
-        || lower.contains("cannot")
-        || lower.contains("failed")
-        || lower.contains("failure")
+        .any(|pair| matches!(pair[0], "depends" | "depended") && pair[1] == "on")
     {
         return false;
     }
-    tokens[..index].iter().any(|token| {
+    if visible.windows(2).any(|pair| pair == ["not", "loaded"])
+        || tokens_contain_error_word(masked_lower)
+    {
+        return false;
+    }
+    visible.iter().any(|token| {
         matches!(
             *token,
             "loaded" | "loading" | "loads" | "success" | "successfully" | "ok"
@@ -705,6 +806,8 @@ fn tokens_contain_error_word(lower: &str) -> bool {
                     | "conflicts"
                     | "prerequisite"
                     | "prerequisites"
+                    | "missing"
+                    | "unavailable"
             )
         })
 }
@@ -720,11 +823,11 @@ fn line_is_explicit_load_failure(line: &str) -> bool {
     let mask = benign_token_mask(&tokens);
     let masked = mask_benign_clauses(&lower, &spans, &mask);
 
-    if masked.contains("could not") {
+    if contains_canonical_error(&masked) {
         return true;
     }
     if (masked.contains("depends on") || masked.contains("depended on"))
-        && !depends_on_is_benign(&lower, &tokens)
+        && !depends_on_is_benign(&masked, &tokens, &mask)
     {
         return true;
     }
@@ -770,17 +873,7 @@ fn first_version_error_word(text: &str) -> Option<String> {
             continue;
         }
         let lower = trimmed.to_ascii_lowercase();
-        if tokens_contain_error_word(&lower)
-            || lower.contains("could not")
-            || lower.contains("bad shell")
-            || lower.contains("bad option")
-            || lower.contains("command not found")
-            || lower.contains("not found")
-            || lower.contains("no such")
-            || lower.contains("unknown shell")
-            || lower.contains("invalid shell")
-            || lower.contains("usage:")
-        {
+        if tokens_contain_error_word(&lower) || contains_canonical_error(&lower) {
             return Some(truncate_diag(trimmed));
         }
     }
@@ -1127,12 +1220,19 @@ mod tests {
         for invalid in [
             "module system error",
             "modulecmd: bad shell",
+            "modulecmd: bad option '--foo'",
+            "modulecmd: command not found",
+            "modulecmd: not found",
+            "modulecmd: no such file or directory",
             "Modules Release 5.0 (broken)",
             "modulecmd 5.0",
             "command 5.0",
             "Unable to locate a modulefile for 'x'",
             "Unknown shell type '(--version)'",
             "broken wrapper",
+            "gcc/11.2 not loaded",
+            "gcc/11.2 missing",
+            "gcc/11.2 unavailable",
         ] {
             assert!(
                 version_output_valid(invalid).is_err(),
@@ -1147,15 +1247,24 @@ mod tests {
             "Loaded gcc/11.2 (requires glibc/2.28)",
             "Loaded gcc/11.2 (depends on glibc/2.28)",
             "gcc/11.2 loaded (depends on glibc/2.28)",
+            "gcc loaded with no failures (depends on glibc/2.28)",
+            "gcc/11.2 (depends on glibc/2.28) loaded",
             "gcc/11.2 loaded with no error",
             "No error loading module gcc/11.2",
             "conflict resolved; gcc/11.2 loaded",
             "gcc/11.2 loaded (0 errors)",
             "gcc/11.2 loaded (0 failed)",
             "gcc/11.2 loaded (zero failures)",
+            "gcc/11.2 loaded (errors: 0)",
+            "gcc/11.2 loaded (failures: 0)",
+            "gcc/11.2 loaded (failed: 0)",
             "gcc/11.2 loaded (no conflicts)",
             "gcc/11.2 loaded (conflicts resolved)",
+            "gcc/11.2 loaded (conflict has been resolved)",
+            "gcc/11.2 loaded (conflicts have been resolved)",
+            "gcc/11.2 loaded (fail-safe mode)",
             "gcc/11.2 loaded (prerequisites satisfied)",
+            "gcc/11.2 loaded (prerequisites have been satisfied)",
             "gcc/11.2 loaded without failures",
         ];
         for line in benign {
@@ -1186,6 +1295,16 @@ mod tests {
             "Module 'gcc/11.2' depends on one of the module(s) 'dep/1'",
             "gcc/11.2 has unmet prerequisites",
             "gcc/11.2 loaded (2 prerequisites missing)",
+            "modulecmd: command not found",
+            "modulecmd: not found",
+            "modulecmd: no such file or directory",
+            "modulecmd: bad shell",
+            "modulecmd: bad option '--foo'",
+            "gcc/11.2 not loaded",
+            "gcc/11.2 missing",
+            "gcc/11.2 unavailable",
+            "module load fails",
+            "module fails to load",
         ];
         for line in errors {
             assert!(

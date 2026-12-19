@@ -698,6 +698,54 @@ fn legacy_zero_exit_module_error_fails_env_check_and_run() {
 
 #[test]
 #[cfg(unix)]
+fn command_not_found_exit_zero_fails_env_check_and_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    write_shim(
+        bin.path(),
+        "modulecmd",
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"bash\" ]; then shift; fi\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)' >&2; exit 0; fi\n\
+         if [ \"$1\" = \"load\" ]; then\n\
+           echo 'modulecmd: command not found' >&2\n\
+           exit 0\n\
+         fi\n\
+         exit 1\n",
+    );
+    write_file(dir.path(), "w.oxoflow", MODULE_WF);
+    let path = shim_path(bin.path());
+
+    let out = oxo()
+        .args(["env", "check", "w.oxoflow", "--json"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["all_ok"], false, "{v}");
+    let error = v["rules"][0]["error"].as_str().unwrap();
+    assert!(error.contains("command not found"), "{v}");
+    assert!(error.contains("despite exit 0"), "{v}");
+
+    let out = oxo()
+        .args(["run", "w.oxoflow"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "run must fail");
+    let err = stderr(&out);
+    assert!(err.contains("command not found"), "{err}");
+    assert!(!err.contains("environment ready"), "{err}");
+    assert!(!dir.path().join("align.txt").exists());
+}
+
+#[test]
+#[cfg(unix)]
 fn module_probe_uses_rule_env_policy_and_envvars_modulepath() {
     let dir = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();

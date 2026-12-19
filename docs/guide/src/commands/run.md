@@ -713,11 +713,15 @@ The remediation depends on **why** the spec failed:
   `envvars`) and names every unresolvable module with its reason in the failure
   entry; the hint says to correct the declared module name(s), `MODULEPATH`,
   or rule `envvars`. Both exit status and captured failure diagnostics are
-  checked (catching legacy zero-exit errors such as `ERROR:150` conflicts or
-  prerequisite failures); on exit 0 only explicit/error-shaped diagnostics
-  fail, so benign banners such as `requires glibc/2.28`, `depends on
-  glibc/2.28`, `no error`, or `conflict resolved` pass, while bare
-  `conflicts with`/`depends on` diagnostics fail. Probes are cached per rule
+  checked (catching legacy zero-exit errors such as `ERROR:150` conflicts,
+  prerequisite failures, and canonical wrapper diagnostics like
+  `command not found`, `not found`, `no such`, `bad shell`, `bad option`,
+  `not loaded`, `missing`, or `unavailable`); on exit 0 only explicit/error-
+  shaped diagnostics fail, so benign banners such as `requires glibc/2.28`, a
+  success-marked `depends on glibc/2.28` with no failure context, `no error`,
+  `conflict resolved`/`conflicts have been resolved`, `fail-safe`, or zero
+  counts on either side pass, while bare `conflicts with`/`depends on`
+  diagnostics fail. Probes are cached per rule
   environment + module list and bound by
   `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s, capped at 86400 s); the
   version probe requires a version-shaped response (`Modules Release`,

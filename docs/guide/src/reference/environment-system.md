@@ -232,9 +232,13 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
   diagnostics in captured stdout/stderr are checked — legacy Environment
   Modules / quiet Lmod wrappers can exit 0 while printing `Unable to locate a
   modulefile ...`, `ERROR:150` conflict, `ERROR:102` Tcl failure, prerequisite,
-  or broken-module-system diagnostics. On exit 0 only explicit/error-shaped
-  signatures fail, so benign banners such as `Loaded gcc/11.2 (requires
-  glibc/2.28)`, `depends on glibc/2.28`, `no error`, or `conflict resolved`
+  broken-module-system, or canonical wrapper diagnostics (`command not found`,
+  `not found`, `no such`, `bad shell`, `bad option`, `not loaded`, `missing`,
+  `unavailable`). On exit 0 only explicit/error-shaped signatures fail, so
+  benign banners such as `Loaded gcc/11.2 (requires glibc/2.28)`, a
+  success-marked `depends on glibc/2.28` with no failure context, `no error`,
+  `conflict resolved`/`conflicts have been resolved`, `fail-safe`, or zero
+  counts on either side (`0 errors`/`errors: 0`, `0 failures`/`failures: 0`)
   pass, while bare `conflicts with`/`depends on` diagnostics fail. An
   unresolvable module fails closed and is named with its reason before the
   environment is marked ready; probes are cached per rule environment + init

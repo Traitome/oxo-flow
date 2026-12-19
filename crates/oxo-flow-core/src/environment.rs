@@ -8753,6 +8753,46 @@ environment = {{ conda = "{spec}" }}
                 "load failed with 2 failures",
                 &["2 failures", "despite exit 0"][..],
             ),
+            (
+                "command not found",
+                "modulecmd: command not found",
+                &["command not found", "despite exit 0"][..],
+            ),
+            (
+                "not found",
+                "modulecmd: not found",
+                &["not found", "despite exit 0"][..],
+            ),
+            (
+                "no such file",
+                "modulecmd: no such file or directory",
+                &["no such", "despite exit 0"][..],
+            ),
+            (
+                "bad shell",
+                "modulecmd: bad shell",
+                &["bad shell", "despite exit 0"][..],
+            ),
+            (
+                "bad option",
+                "modulecmd: bad option '--foo'",
+                &["bad option", "despite exit 0"][..],
+            ),
+            (
+                "not loaded",
+                "gcc/11.2 not loaded",
+                &["not loaded", "despite exit 0"][..],
+            ),
+            (
+                "missing",
+                "gcc/11.2 missing",
+                &["missing", "despite exit 0"][..],
+            ),
+            (
+                "unavailable",
+                "gcc/11.2 unavailable",
+                &["unavailable", "despite exit 0"][..],
+            ),
         ];
         for (label, diagnostic, expected) in cases {
             let dir = tempfile::tempdir().unwrap();
@@ -8781,6 +8821,35 @@ environment = {{ conda = "{spec}" }}
                 assert!(err.contains(needle), "{label}: missing {needle:?} in {err}");
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn modules_probe_rejects_command_not_found_exit_zero() {
+        // A healthy-looking version probe followed by a load that exits 0 while
+        // printing a canonical wrapper diagnostic must still fail closed.
+        let dir = tempfile::tempdir().unwrap();
+        write_module_shim(
+            dir.path(),
+            "modulecmd",
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"bash\" ]; then shift; fi\n\
+             if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)' >&2; exit 0; fi\n\
+             if [ \"$1\" = \"load\" ]; then echo 'modulecmd: command not found' >&2; exit 0; fi\n\
+             exit 1\n",
+        );
+        let resolver = isolated_resolver(dir.path(), &[]);
+        let spec = EnvironmentSpec {
+            modules: vec!["gcc/11.2".into()],
+            ..Default::default()
+        };
+        let err = resolver
+            .validate_spec_with_env(&spec, &HashMap::new())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unresolvable module"), "{err}");
+        assert!(err.contains("command not found"), "{err}");
+        assert!(err.contains("despite exit 0"), "{err}");
     }
 
     #[cfg(unix)]
@@ -9340,12 +9409,20 @@ environment = {{ conda = "{spec}" }}
         for banner in [
             "Loaded gcc/11.2 (requires glibc/2.28)",
             "gcc/11.2 loaded (depends on glibc/2.28)",
+            "gcc loaded with no failures (depends on glibc/2.28)",
+            "gcc/11.2 (depends on glibc/2.28) loaded",
             "gcc/11.2 loaded with no error",
             "No error loading module gcc/11.2",
             "conflict resolved; gcc/11.2 loaded",
             "gcc/11.2 loaded (no conflicts)",
             "gcc/11.2 loaded (conflicts resolved)",
+            "gcc/11.2 loaded (conflict has been resolved)",
+            "gcc/11.2 loaded (conflicts have been resolved)",
+            "gcc/11.2 loaded (fail-safe mode)",
+            "gcc/11.2 loaded (errors: 0)",
+            "gcc/11.2 loaded (failures: 0)",
             "gcc/11.2 loaded (prerequisites satisfied)",
+            "gcc/11.2 loaded (prerequisites have been satisfied)",
         ] {
             let dir = tempfile::tempdir().unwrap();
             write_module_shim(

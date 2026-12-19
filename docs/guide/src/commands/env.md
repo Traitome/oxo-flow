@@ -130,8 +130,10 @@ module system (sourcing the same init chain as the rule wrapper; preferring
 the sourced `module` function, then `$LMOD_CMD`, then `modulecmd`), checking
 both exit status and captured failure diagnostics (legacy wrappers can exit 0
 while printing `Unable to locate a modulefile ...`, `ERROR:150` conflicts,
-`ERROR:102` Tcl failures, prerequisite errors, or a broken-module-system
-message). A module the host cannot resolve fails closed, naming the module
+`ERROR:102` Tcl failures, prerequisite errors, a broken-module-system
+message, or canonical wrapper diagnostics such as `command not found`,
+`not found`, `no such`, `bad shell`, `bad option`, `not loaded`, `missing`,
+or `unavailable`). A module the host cannot resolve fails closed, naming the module
 and reason in the rule's `error`. Probes are cached per rule environment +
 init selection + module list and bounded by
 `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s, capped at 86400 s). A
@@ -143,10 +145,13 @@ digits such as `Modules 5.0`; bare numbers are rejected), rejects bare error
 words, and detects a direct-only `modulecmd` from the shell-first probe's exit
 status. Legacy Environment Modules 3.x, whose `module --version` exits 1 while
 still printing a valid `VERSION=...` body, is accepted. Benign load banners
-(such as `requires glibc/2.28`, `depends on glibc/2.28`, `no error`, or
-`conflict resolved`) are not treated as failures, while `ERROR:` codes, bare
-conflict/prerequisite wording (for example `conflicts with` or `depends on`),
-and broken-module-system messages fail even on exit 0. Hosts without a module
+(such as `requires glibc/2.28`, `depends on glibc/2.28` with a success
+marker and no failure context, `no error`, `conflict resolved`,
+`conflicts have been resolved`, `fail-safe`, or zero counts on either side
+such as `0 errors`/`errors: 0` and `0 failures`/`failures: 0`) are not
+treated as failures, while `ERROR:` codes, bare conflict/prerequisite wording
+(for example `conflicts with` or `depends on`), and broken-module-system
+messages fail even on exit 0. Hosts without a module
 system keep the existing unavailable-backend diagnosis. Without a workflow,
 global backend availability requires a meaningful version probe and ambient
 `MODULEPATH` is not read unless passed through the rule-shell policy.
