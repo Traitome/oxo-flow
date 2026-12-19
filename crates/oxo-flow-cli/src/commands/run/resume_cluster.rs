@@ -770,6 +770,12 @@ async fn adopt_completed(
     {
         checkpoint.record_input_manifest(rule, manifest);
     }
+    // Issue #1621: an adopted output may be a symlink whose target cannot
+    // cross the remote transfer boundary; surface the shared W046 warning at
+    // the adoption boundary (the cluster path has no local validate_outputs).
+    crate::commands::run_cluster::warn_transfer_blocking_output_symlinks(
+        rule_def, rule, workdir, &scope,
+    );
     // Record the adopted rule's output manifest (issue #1426) so the next
     // strict `resume` can verify — or refuse — reuse exactly like an observed
     // completion. The outputs were just verified above when a manifest

@@ -136,6 +136,21 @@ pub fn lint_format(
             config,
             &mut diagnostics,
         );
+        // W046 (issue #1621): a declared output that already exists as a
+        // symlink with an absolute or `..` target passes local/Slurm
+        // verification but breaks transferred-archive extraction and Web
+        // delivery. Only inspectable when the caller supplied the workflow
+        // base directory and the rule can run in this configuration.
+        if let Some(base) = script_base
+            && !can_never_run
+            && !config.scatter_fan_out_is_empty(rule)
+        {
+            diagnostics.extend(crate::symlink_policy::rule_output_symlink_diagnostics(
+                rule,
+                base,
+                &script_vars,
+            ));
+        }
         paths::check_glob_reads(rule, executes, can_never_run, &mut diagnostics);
         style::check_input_function(rule, executes, can_never_run, &mut diagnostics);
         resources::check_resource_hint(rule, executes, can_never_run, &mut diagnostics);

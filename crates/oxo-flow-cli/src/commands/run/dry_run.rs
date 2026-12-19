@@ -346,6 +346,21 @@ async fn dry_run_command_inner(
         .expand_wildcards()
         .context("failed to expand wildcard rules")?;
 
+    // Issue #1621 preflight: declared outputs that already exist under the
+    // preview base as absolute/`..` symlinks pass local/Slurm verification
+    // but fail transferred-archive extraction and Web delivery. Fresh
+    // run-time symlinks cannot be known before the rule executes, so this
+    // inspects existing outputs only; `run` repeats the check at rule
+    // completion when it can decide it.
+    let output_symlink_warnings =
+        oxo_flow_core::symlink_policy::output_symlink_diagnostics(&config, Some(base_dir));
+    if !json && !output_symlink_warnings.is_empty() {
+        eprintln!("\n{}", "Output symlink warnings:".bold().yellow());
+        for d in &output_symlink_warnings {
+            eprintln!("  ⚠ {}", d);
+        }
+    }
+
     // ── Undefined `{config.*}` gate (issue #142 H1) — the same gate run
     // applies: preview must refuse a typo'd key exactly like execution.
     // Same gate and resolution as `run` (issue #142 H1, #112).
@@ -1154,6 +1169,24 @@ async fn dry_run_command_inner(
         // prior bytes. Outputs are reported, never deleted.
         if !orphaned_completions.is_empty() {
             output["orphaned_completions"] = orphaned_completions_json(&orphaned_completions);
+        }
+        // Issue #1621: existing declared-output symlink warnings, additive
+        // and present only when non-empty (same exact-byte contract for
+        // workflows whose outputs do not already exist).
+        if !output_symlink_warnings.is_empty() {
+            output["output_symlink_warnings"] = serde_json::Value::Array(
+                output_symlink_warnings
+                    .iter()
+                    .map(|d| {
+                        serde_json::json!({
+                            "code": d.code,
+                            "rule": d.rule,
+                            "message": d.message,
+                            "suggestion": d.suggestion,
+                        })
+                    })
+                    .collect(),
+            );
         }
         println!("{}", serde_json::to_string_pretty(&output)?);
         *json_written = true;

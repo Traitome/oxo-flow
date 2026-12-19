@@ -2880,6 +2880,16 @@ impl LocalExecutor {
                 }
             }
             record.status = JobStatus::Skipped;
+            // Issue #1621: an existing reused output may be an absolute/`..`
+            // symlink accepted by local verification but rejected by remote
+            // result-pull extraction / Web delivery. Warn at the first
+            // point the engine can decide it (this rule is up to date).
+            warn_transfer_blocking_output_symlinks(
+                &rule,
+                &self.config.workdir,
+                wildcard_values,
+                &mut record,
+            );
             record.skip_reason = Some("outputs up-to-date".to_string());
             record.finished_at = Some(Utc::now());
             return Ok(record);
@@ -3832,6 +3842,17 @@ impl LocalExecutor {
                     }
                     return Ok(record);
                 }
+                // Issue #1621: warn immediately when this rule produced a
+                // declared output symlink whose target cannot cross the
+                // remote result-pull boundary (absolute or `..`). Local
+                // verification accepts it; Web remote pulls / bundle
+                // extraction reject the whole extraction later.
+                warn_transfer_blocking_output_symlinks(
+                    &rule,
+                    &self.config.workdir,
+                    wildcard_values,
+                    &mut record,
+                );
                 record.status = JobStatus::Success;
                 // Remote outputs land in the cloud only after the local
                 // copies passed validation (issue #80 item 2). An upload
@@ -5548,6 +5569,37 @@ fn push_stderr_note(record: &mut JobRecord, note: &str) {
         stderr.push_str(note);
     } else {
         record.stderr = Some(note.to_string());
+    }
+}
+
+/// Emit the shared `W046` warning for every inferred transfer-blocking
+/// declared output symlink (issue #1621).
+///
+/// One wording source: [`crate::symlink_policy::OutputSymlinkFinding::diagnostic`]
+/// is also what `validate`/`lint` use, so the runtime warning and preflight
+/// diagnostic cannot drift. Purely advisory — local CLI/Slurm verification
+/// continues to accept symlinks; the remote-transfer boundary stays fail-closed.
+fn warn_transfer_blocking_output_symlinks(
+    rule: &Rule,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    record: &mut JobRecord,
+) {
+    for finding in
+        crate::symlink_policy::inspect_declared_output_symlinks(rule, workdir, wildcard_values)
+            .into_iter()
+            .filter(crate::symlink_policy::OutputSymlinkFinding::transfer_blocking)
+    {
+        let diagnostic = finding.diagnostic();
+        tracing::warn!(
+            rule = %rule.name,
+            output = %finding.path,
+            target = %finding.target.display(),
+            code = %diagnostic.code,
+            "{}",
+            diagnostic
+        );
+        push_stderr_note(record, &format!("\n[oxo-flow] WARNING {diagnostic}"));
     }
 }
 

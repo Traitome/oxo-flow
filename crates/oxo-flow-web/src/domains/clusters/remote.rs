@@ -297,8 +297,10 @@ fn pull_command(remote_dir: &str, run_id: &str) -> String {
 
 /// Extract one pulled result stream into the local workdir through the shared
 /// validated extractor: absolute/`..` names and escaping symlink or hard-link
-/// targets are rejected by name, every member is verified on disk, and the
-/// run records (including the run-id sentinel) must be present. The sentinel's
+/// targets are rejected by name with the symlink-outputs policy and
+/// remediation (issue #1621), relative in-tree symlink targets without `..`
+/// are extracted verbatim, every member is verified on disk, and the run
+/// records (including the run-id sentinel) must be present. The sentinel's
 /// content is checked against `run_id` and the file removed afterwards.
 fn extract_pulled_results<R: Read>(
     reader: R,
@@ -1639,6 +1641,82 @@ mod tests {
         // Assert
         assert!(err.to_string().contains("../escape.txt"), "got: {err}");
         assert!(!parent.path().join("escape.txt").exists());
+    }
+
+    /// Issue #1621: a declared symlink output with an absolute target (the
+    /// uncompressed-reference shape, `reference.fa -> {config.fasta}`) is
+    /// rejected by the shared extractor. The Web pull error must name the
+    /// offending member and target AND state the policy + remediation, not
+    /// surface a bare "refusing to create it".
+    #[test]
+    fn result_extraction_rejects_absolute_symlink_with_policy_and_remediation() {
+        let mut tar = RawTar::new();
+        tar.add("./execution.log", b'0', "", b"run log");
+        tar.add("./.exit-code", b'0', "", b"0\n");
+        tar.add(
+            "./refs/BismarkIndex/reference.fa",
+            b'2',
+            "/data/genome/ref.fa",
+            b"",
+        );
+        let bytes = tar.finish();
+        let dir = tempfile::tempdir().unwrap();
+
+        let err = extract_pulled_results(bytes.as_slice(), dir.path(), TEST_RUN_ID)
+            .expect_err("an absolute symlink member must fail the whole pull");
+        let message = err.to_string();
+        for needle in [
+            "refs/BismarkIndex/reference.fa",
+            "/data/genome/ref.fa",
+            "Web remote result",
+            "regular file",
+            "relative in-tree",
+        ] {
+            assert!(
+                message.contains(needle),
+                "pull error must contain {needle:?}: {message}"
+            );
+        }
+        assert!(
+            std::fs::symlink_metadata(dir.path().join("refs/BismarkIndex/reference.fa")).is_err(),
+            "the rejected symlink must never be created"
+        );
+    }
+
+    /// Issue #1621: a relative in-tree symlink (no `..`) is extracted
+    /// verbatim by the remote result pull — the documented accepted form.
+    #[test]
+    fn result_extraction_accepts_relative_in_tree_symlink_verbatim() {
+        let mut tree = RawTar::new();
+        tree.add("./execution.log", b'0', "", b"run log");
+        tree.add("./.exit-code", b'0', "", b"0\n");
+        tree.add("./genome.fa", b'0', "", b">ref\nACGT\n");
+        tree.add("./reference.fa", b'2', "genome.fa", b"");
+        let mut bytes = tree.finish();
+        let mut tail = RawTar::new();
+        tail.add(
+            "./.oxo-flow-pull-complete",
+            b'0',
+            "",
+            TEST_RUN_ID.as_bytes(),
+        );
+        bytes.extend_from_slice(&tail.finish());
+        let dir = tempfile::tempdir().unwrap();
+
+        extract_pulled_results(bytes.as_slice(), dir.path(), TEST_RUN_ID)
+            .expect("a relative in-tree symlink must extract");
+        let extracted = dir.path().join("reference.fa");
+        assert!(
+            std::fs::symlink_metadata(&extracted)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the symlink must be preserved, not followed or rewritten"
+        );
+        assert_eq!(
+            std::fs::read_link(&extracted).unwrap(),
+            std::path::PathBuf::from("genome.fa")
+        );
     }
 
     /// The pull command must emit the completion record strictly after the

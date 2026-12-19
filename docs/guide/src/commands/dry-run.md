@@ -338,6 +338,21 @@ a cluster (`--profile`) run shares this plan and materializes these builds on
 the submit host before submitting jobs — issue #1580). `"orphaned_completions"` appears only
 when a previously discovered sample is gone from the `sample_pattern`
 domain (see [Orphaned `sample_pattern` completions](#orphaned-sample_pattern-completions)).
+`"output_symlink_warnings"` is additive and appears only when a concrete
+declared output already exists under the preview base as an absolute/`..`
+symlink ([W046](../reference/glossary.md#diagnostic-codes), the same
+existing-output check `validate` runs; a fresh run's runtime-created symlink is
+not decidable at preview time) — an array of `{"code", "rule", "message",
+"suggestion"}` objects, mirrored by an `Output symlink warnings:` block on
+stderr. Dry-run inspects plan-expanded concrete instances (when expansion
+succeeds): unresolved wildcard/`output_pattern` templates and `scratch = true`
+rules are skipped, and absolute/`..` declared output paths are never
+inspected. Dry-run emits neither E009 nor W017 for such paths (those are format
+diagnostics: `lint` reports W017 for absolute outputs and E009 for `..`
+outputs, and `validate` reports E009 for `..` but does not surface W017). A
+dangling symlink warns with dangling-target wording (local verification fails
+it as missing, not as a pass). See
+[Symlink outputs policy](../how-to/run-on-cluster.md#symlink-outputs-policy).
 
 Pixi manifests declared by pending rules are preflighted exactly like
 `run` does at start-up: every non-skip rule's `pixi = "…"`
