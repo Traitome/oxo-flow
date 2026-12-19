@@ -959,6 +959,24 @@ missing file and the one that was removed:
   (deleted or moved aside as *.oxo-failed): …/merge.vcf.idx
 ```
 
+### Output symlinks (`W046`)
+
+Declared outputs that are symlinks are accepted by local CLI and Slurm
+output verification (which follow the link), but an absolute target or a
+target containing `..` cannot cross a transferred result boundary: bundle
+extraction, `oxo-flow pull`, and Web remote result pulls reject it and fail
+the whole extraction, and Web file serving never follows symlinks.
+Output verification therefore logs a `W046` warning (and adds it to the
+rule's captured stderr) when a rule produces — or reuses as up to date — a
+declared output symlink with an absolute/`..` target. Validation, lint, and
+dry-run surface the same `W046` for declared outputs that already exist;
+a fresh run's runtime-created symlink is only observable after the rule
+executes. Write a regular file (copy or reflink the target) to make the
+workflow portable; a relative in-tree symlink without `..` is extracted
+verbatim by archive transfer but is still not served by the Web API. Full
+policy and remediation:
+[Symlink outputs policy](../how-to/run-on-cluster.md#symlink-outputs-policy).
+
 ### Placeholder validation (strict by default)
 
 Every executing rule's rendered command is scanned for engine placeholders

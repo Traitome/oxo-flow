@@ -78,6 +78,7 @@ pub mod scientific_preflight;
 pub mod software_versions;
 pub mod stage;
 pub mod storage;
+pub mod symlink_policy;
 pub mod transpile;
 pub mod types;
 pub mod webhook;

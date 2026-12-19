@@ -745,7 +745,52 @@ auth, `BatchMode`).
     run. Result trees that intentionally leave symlinks pointing outside the
     workdir (for example an externally rooted `OXO_FLOW_ENV_STORE` link, or
     any link target containing `..`) are rejected — pulled results must be
-    self-contained.
+    self-contained. A rejected link member names the source path, target,
+    policy, and fix; see [Symlink outputs policy](#symlink-outputs-policy)
+    below.
+
+### Symlink outputs policy
+
+Local execution and Web/cluster execution deliberately treat symlinks
+differently. A workflow that passes local verification can still fail a
+Web remote pull if it declares an escaping symlink output (the common
+shape is a reference output `refs/BismarkIndex/reference.fa` created as an
+absolute symlink to `{config.fasta}`):
+
+| Surface | Absolute target | Target containing `..` | Relative in-tree target (no `..`) |
+|---|---|---|---|
+| Local CLI / Slurm output verification (`validate_outputs`, output manifests) | followed — passes | followed — passes | followed — passes |
+| Bundle extraction, `oxo-flow pull`, Web remote result pull | **rejected** — whole extraction fails | **rejected** — whole extraction fails | accepted — symlink extracted verbatim |
+| Web file serving / directory zip (`GET /api/runs/{id}/files`) | **never followed** — `415 NOT_REGULAR_FILE` | **never followed** — `415 NOT_REGULAR_FILE` | **never followed** — refused; zip walker skips symlink entries |
+
+"Relative in-tree" means a lexical target with no `/` root and no `..`
+component, such as `refs/link.fa -> data/link.fa`. Archive link validation
+is syntactic: for any transferred tree the destination must be empty or
+contain only regular files, so no pre-existing symlink can be traversed;
+absolute and `..` link targets are always rejected.
+
+The engine surfaces this policy as early as it can decide it, without
+pretending to know a fresh run's runtime-created links in advance:
+
+- `validate`, `lint`, and `dry-run` inspect declared output paths that
+  already exist and warn with [`W046`](../reference/glossary.md#diagnostic-codes)
+  when one is an absolute/`..` symlink. This covers re-validation of an
+  existing workdir; a fresh run's symlink does not exist yet, so no warning
+  is fabricated before the rule executes.
+- Output verification warns `W046` immediately after a rule completes (and
+  when an up-to-date output is reused) on the local executor and the
+  cluster settle / adoption paths.
+- The transfer boundary fails closed: extraction names the offending
+  member, target, policy, and remediation in the pull error (persisted in
+  `artifacts_incomplete`), and the Web files API refuses symlink paths with
+  the same policy in its structured error and suggestion.
+
+To make a workflow portable across local, Slurm, Web remote, and Web file
+serving, write the declared output as a regular file (`cp --reflink=auto`
+or a copy) instead of a symlink. A relative in-tree symlink is accepted by
+archive transfer verbatim, but Web file serving and zip downloads still
+never follow it, so copy the real file when the artifact must be served or
+downloaded over the Web API.
 
 Cluster connection management is admin-only outside personal mode.
 Details: [Cluster Connections & Remote

@@ -1115,7 +1115,7 @@ GET /api/runs/{id}
 ```
 The full run row: `{ id, user_id, pipeline_id, workflow_name, pipeline_snapshot, duration_secs, status, phase, dry_run, workdir, artifacts_incomplete, cluster_id, started_at, finished_at, created_at }` — the identity other run endpoints key off. `workflow_name` and `duration_secs` are the same values list items carry (`duration_secs` is the elapsed time between `started_at` and `finished_at`, `null` until the run finishes). (`pipeline_id`/`pipeline_snapshot` may be `null` for legacy rows; no `pid` — the host process id stays engine-internal.) `dry_run` mirrors the creation request (`true` for preview runs spawned by `dry_run: true`) and appears in both the list and detail responses — legacy rows created before the column existed read as `false`.
 
-`artifacts_incomplete` (also on list items) is non-null only when a cluster run's result pull failed: the remote execution finished but its outputs could not be transferred back, so the local workdir — the source for the run's logs, preview and report — is missing or stale. It carries the pull error text (including the remote exit code). Such a run is **never** reported as `completed`: it is failed through the same non-success path a non-zero remote exit uses, so `status` reads `failed` with `phase` `failed` and the reason is both logged and persisted here for the UI.
+`artifacts_incomplete` (also on list items) is non-null only when a cluster run's result pull failed: the remote execution finished but its outputs could not be transferred back, so the local workdir — the source for the run's logs, preview and report — is missing or stale. It carries the pull error text (including the remote exit code and, for a rejected member such as an absolute/`..` symlink output, the offending member, target, policy, and remediation). Such a run is **never** reported as `completed`: it is failed through the same non-success path a non-zero remote exit uses, so `status` reads `failed` with `phase` `failed` and the reason is both logged and persisted here for the UI.
 
 `cluster_id` (also on list items) records the cluster a run was routed to, persisted at dispatch. It is `null` for local runs and for runs that carry no web cluster-domain routing fact — retry re-executes locally, and a resume row also carries `null` even though the spawned CLI `resume` may re-attach through the checkpoint's recorded cluster profile. It is the durable source of truth for cancellation (see Cancel below): it survives a server restart, which the in-memory routing registry does not.
 
@@ -1551,6 +1551,14 @@ The read-only result-delivery layer:
   inline image bytes; other types return `415 NO_PREVIEW`
 - paths are sandboxed to the run's workdir (traversal rejected); sensitive
   filenames (.env, keys, credentials) are never served
+- symlinks are never followed: a requested path that is, or passes
+  through, a symlink (terminal or intermediate, in-tree or escaping)
+  answers `415 NOT_REGULAR_FILE` with a structured message naming the
+  policy and the fix (write a regular file / copy or reflink the target),
+  and directory zip downloads skip symlink entries. Remote result-pull
+  extraction accepts only relative in-tree symlink targets without `..`;
+  absolute or `..` link targets fail the whole pull. See
+  [Symlink outputs policy](../how-to/run-on-cluster.md#symlink-outputs-policy)
 - browser downloads use the SPA's authenticated `fetch` path (`Authorization: Bearer`
   header → Blob → object URL); no token is placed in a download URL's query
   string, and an unauthenticated `401` redirects the SPA to the login page
@@ -2732,15 +2740,17 @@ the remote host's controls.
   userns predecessor replacing the whole workdir with a symlink, refuses
   the spawn instead of redirecting a root chown);
 - the run-FILES delivery endpoints (single-file download/preview/Range,
-  the CRCs, and the directory zip) verify the FULL component chain from
-  the canonical workdir down (no symlinked intermediate directory; depth
-  limited) immediately before every `read_dir`, CRC, and delivery open,
-  and re-open every byte source with `O_NOFOLLOW` — a live rule that
-  swaps a canonical file OR an intermediate directory for a symlink
-  between the gate and the read cannot ship the target (a swapped zip
-  entry is skipped entirely). Residual: a swap between the chain check
-  and the following syscall is a small TOCTOU window; the terminal is
-  `O_NOFOLLOW`-protected;
+  the CRCs, and the directory zip) refuse any requested path that is or
+  passes through a symlink by walking its raw components with
+  `symlink_metadata` (terminal or intermediate, in-tree or escaping; issue
+  #1621), verify the FULL component chain from the canonical workdir down
+  (no symlinked intermediate directory; depth limited) immediately before
+  every `read_dir`, CRC, and delivery open, and re-open every byte source
+  with `O_NOFOLLOW` — a live rule that swaps a canonical file OR an
+  intermediate directory for a symlink between the gate and the read
+  cannot ship the target (a swapped zip entry is skipped entirely).
+  Residual: a swap between the chain check and the following syscall is a
+  small TOCTOU window; the terminal is `O_NOFOLLOW`-protected;
 - every ROOT-side READ from the run workdir refuses symlinks on EVERY
   path component (the `.exit-code` wrapper is noclobber-protected too):
   the log/status/diagnostics/AI/chat endpoints, the checkpoint loader, the

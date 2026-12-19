@@ -181,6 +181,21 @@ async fn mark_pre_completed(
         // whole pre-skip round — one fsync instead of one per rule.
         ck.record_skipped_attempt(rule_name, "outputs up-to-date");
     }
+    // Issue #1621: an up-to-date reused output may be an absolute/`..`
+    // symlink accepted by local verification but rejected by remote
+    // result-pull extraction / Web delivery. This pre-completed path never
+    // reaches the executor's own freshness gate, so warn here too.
+    if let Some(rule) = config.get_rule(rule_name) {
+        let mut values = config.config_placeholder_values();
+        for (key, value) in config.instance_bindings(rule_name) {
+            values.insert(key, value);
+        }
+        for diagnostic in
+            oxo_flow_core::symlink_policy::rule_output_symlink_diagnostics(rule, workdir, &values)
+        {
+            tracing::warn!(rule = %rule_name, "{}", diagnostic);
+        }
+    }
     submitted.insert(rule_name.to_string());
     sched.mark_completed(oxo_flow_core::executor::JobRecord {
         selected_backend: crate::commands::env_prefer::selected_backend_for_rule(config, rule_name),

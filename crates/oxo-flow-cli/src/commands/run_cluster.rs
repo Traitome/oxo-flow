@@ -605,6 +605,39 @@ pub(crate) fn cluster_env_cache_dir(cache_dir: Option<&Path>, workdir: &Path) ->
         .unwrap_or_else(|| workdir.join(".oxo-flow").join("env-cache"))
 }
 
+/// Emit the shared `W046` runtime warning for transfer-blocking declared
+/// output symlinks (issue #1621) at the cluster settle/adoption boundary.
+///
+/// The cluster path renders job scripts directly (no local `validate_outputs`
+/// warning), so this is its first decidable point after a rule succeeds.
+/// Advisory only: the local/shared-filesystem checkpoint keeps the symlink;
+/// Web remote pulls and bundle extraction fail closed later with the archive
+/// error, which names the member, target, policy, and fix.
+pub(crate) fn warn_transfer_blocking_output_symlinks(
+    rule: &Rule,
+    rule_name: &str,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+) {
+    for finding in oxo_flow_core::symlink_policy::inspect_declared_output_symlinks(
+        rule,
+        workdir,
+        wildcard_values,
+    )
+    .into_iter()
+    .filter(oxo_flow_core::symlink_policy::OutputSymlinkFinding::transfer_blocking)
+    {
+        let diagnostic = finding.diagnostic();
+        tracing::warn!(
+            rule = %rule_name,
+            output = %finding.path,
+            target = %finding.target.display(),
+            "{}",
+            diagnostic
+        );
+    }
+}
+
 /// Schedule output-record collection for this rule instance: the always-on
 /// declared-output manifest (issue #1426) plus, when requested, the
 /// `--provenance` / per-rule `checksum = "…"` digests (issue #1093 F1).
@@ -643,6 +676,7 @@ async fn schedule_output_records(args: &ClusterRunArgs<'_>, rule: &Rule, rule_na
     for (k, v) in config.instance_bindings(rule_name) {
         wildcard_scope.insert(k, v);
     }
+    warn_transfer_blocking_output_symlinks(rule, rule_name, args.workdir, &wildcard_scope);
     let wants_checksums = args.provenance.requested || rule.checksum.is_some();
     let rule = rule.clone();
     let workdir = args.workdir.to_path_buf();

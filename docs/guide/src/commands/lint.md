@@ -307,6 +307,20 @@ rule's relative script (anchored to the run workdir) are skipped rather
 than guessed at. `lint` needs the workflow's directory for this check; a
 bare-config caller without one stays silent.
 
+[W046](../reference/glossary.md#diagnostic-codes) flags a declared output
+that already exists under the workflow directory as a symlink with an
+absolute target or a target containing `..` — local CLI/Slurm output
+verification follows it, but transferred-archive extraction (bundle
+extraction, `oxo-flow pull`, Web remote cluster pulls) rejects the whole
+extraction and Web file serving never follows symlinks. `validate` reports
+the same condition as a warning (exit 0); `run`/cluster settle warn at
+rule completion too. The warning carries the remediation (write a regular
+file / copy or reflink, or a relative in-tree symlink with no `..` if only
+archive transfer matters). Only existing outputs are inspected; a fresh
+run's runtime-created symlink is not predictable, and `lint` without a
+workflow base directory stays silent. See
+[Symlink outputs policy](../how-to/run-on-cluster.md#symlink-outputs-policy).
+
 ---
 
 ## Notes

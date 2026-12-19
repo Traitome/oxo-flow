@@ -334,6 +334,13 @@ a cluster (`--profile`) run shares this plan and materializes these builds on
 the submit host before submitting jobs — issue #1580). `"orphaned_completions"` appears only
 when a previously discovered sample is gone from the `sample_pattern`
 domain (see [Orphaned `sample_pattern` completions](#orphaned-sample_pattern-completions)).
+`"output_symlink_warnings"` is additive and appears only when a declared
+output already exists under the preview base as an absolute/`..` symlink
+([W046](../reference/glossary.md#diagnostic-codes), the same existing-output
+check `validate` runs; a fresh run's runtime-created symlink is not decidable
+at preview time) — an array of `{"code", "rule", "message", "suggestion"}`
+objects, mirrored by an `Output symlink warnings:` block on stderr. See
+[Symlink outputs policy](../how-to/run-on-cluster.md#symlink-outputs-policy).
 
 Pixi manifests declared by pending rules are preflighted exactly like
 `run` does at start-up: every non-skip rule's `pixi = "…"`

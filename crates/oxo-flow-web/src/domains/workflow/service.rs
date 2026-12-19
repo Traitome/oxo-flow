@@ -148,8 +148,17 @@ pub fn validate_pipeline(
         })
         .collect();
 
+    // Issue #1621: inspect declared outputs that already exist under the
+    // caller-supplied base_dir for absolute/`..` symlinks (W046), matching
+    // CLI validate/dry-run. A fresh run's runtime-created symlink is not
+    // decidable here; it is warned at rule completion and rejected with a
+    // policy error at the remote transfer boundary.
+    let symlink_warnings =
+        oxo_flow_core::symlink_policy::output_symlink_diagnostics(&config, base_dir);
+
     let warnings: Vec<ValidationError> = lints
         .into_iter()
+        .chain(symlink_warnings)
         .map(|d| ValidationError {
             code: d.code,
             message: d.message,
@@ -891,6 +900,58 @@ shell = "true"
             "config-routed generated and existing inputs must pass; the when-gated-off \
              rule's missing sidecar must stay silent (issue #493): {:?}",
             resp.missing_inputs
+        );
+    }
+
+    /// Issue #1621: `POST /api/pipelines/validate` with a `base_dir` reports
+    /// an existing declared output that is an absolute/`..` symlink as W046,
+    /// sharing the CLI diagnostic; without a base_dir it stays silent (no
+    /// filesystem evidence to inspect).
+    #[cfg(unix)]
+    #[test]
+    fn validate_pipeline_reports_existing_escaping_output_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("refs")).unwrap();
+        std::os::unix::fs::symlink("/data/genome/ref.fa", dir.path().join("refs/reference.fa"))
+            .unwrap();
+        let toml = r#"
+[workflow]
+name = "t"
+
+[config]
+fasta = "/data/genome/ref.fa"
+
+[[rules]]
+name = "stage_ref"
+output = ["refs/reference.fa"]
+shell = "ln -s {config.fasta} refs/reference.fa"
+"#;
+
+        let resp = validate_pipeline(toml, Some(dir.path())).unwrap();
+        assert!(resp.valid, "W046 is a warning, not a validation error");
+        let w046: Vec<_> = resp.warnings.iter().filter(|w| w.code == "W046").collect();
+        assert_eq!(w046.len(), 1, "one W046 warning: {:?}", resp.warnings);
+        assert_eq!(w046[0].rule.as_deref(), Some("stage_ref"));
+        assert!(
+            w046[0].message.contains("refs/reference.fa")
+                && w046[0].message.contains("/data/genome/ref.fa"),
+            "warning must name output and target: {}",
+            w046[0].message
+        );
+        assert!(
+            w046[0]
+                .suggestion
+                .as_deref()
+                .is_some_and(|s| s.contains("regular file")),
+            "warning must carry remediation: {:?}",
+            w046[0].suggestion
+        );
+
+        let without_base = validate_pipeline(toml, None).unwrap();
+        assert!(
+            without_base.warnings.iter().all(|w| w.code != "W046"),
+            "no base_dir means no existing-output inspection: {:?}",
+            without_base.warnings
         );
     }
 

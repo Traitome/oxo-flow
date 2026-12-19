@@ -355,6 +355,19 @@ pub async fn validate_command(
             // Relative paths resolve against the workflow file's directory —
             // the same base the executor uses at run time (issue #68).
             let workflow_dir = oxo_flow_core::parent_dir(&workflow);
+            // Issue #1621: a declared output that already exists under the
+            // workflow directory as an absolute/`..` symlink is accepted by
+            // local/Slurm verification but fails transferred-archive
+            // extraction and Web delivery. Surface the shared W046 warning
+            // here (existing outputs only; fresh run-time symlinks cannot be
+            // known before the rule executes). `--as-include` skips it like
+            // the other filesystem-existence checks.
+            if !as_include {
+                warnings.extend(oxo_flow_core::symlink_policy::output_symlink_diagnostics(
+                    &cfg,
+                    Some(workflow_dir),
+                ));
+            }
             let missing_inputs = if !as_include {
                 collect_missing_inputs(&cfg, workflow_dir)
             } else {
@@ -1884,6 +1897,80 @@ shell = "fastqc raw/{sample}_R1.fastq.gz -o qc/{sample}"
             parsed["warnings"].as_array().map(Vec::len),
             Some(0),
             "validate must stay silent on a keyed fan-out: {parsed}"
+        );
+    }
+
+    /// Issue #1621: `validate` warns W046 when a declared output already
+    /// exists under the workflow directory as an absolute/`..` symlink (the
+    /// local-accepted shape Web remote pulls reject), and `--as-include`
+    /// skips the filesystem-based check.
+    #[cfg(unix)]
+    #[test]
+    fn validate_reports_existing_escaping_output_symlink_w046() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("refs")).unwrap();
+        std::os::unix::fs::symlink("/data/genome/ref.fa", dir.path().join("refs/reference.fa"))
+            .unwrap();
+        let workflow = dir.path().join("workflow.oxoflow");
+        std::fs::write(
+            &workflow,
+            r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "stage_ref"
+output = ["refs/reference.fa"]
+shell = "ln -s /data/genome/ref.fa refs/reference.fa"
+"#,
+        )
+        .unwrap();
+
+        let assert = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .arg("validate")
+            .arg("--json")
+            .arg(&workflow)
+            .assert()
+            .success();
+        let stdout = String::from_utf8_lossy(&assert.get_output().stdout).to_string();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&stdout).expect("validate --json emits JSON");
+        let warnings = parsed["warnings"].as_array().expect("warnings array");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w["code"] == "W046" && w["rule"] == "stage_ref"),
+            "W046 must ride validate's warnings: {parsed}"
+        );
+
+        let assert = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .arg("validate")
+            .arg(&workflow)
+            .assert()
+            .success();
+        let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+        assert!(
+            stderr.contains("[W046]") && stderr.contains("regular file"),
+            "human validate output must name W046 and remediation: {stderr}"
+        );
+
+        let assert = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .arg("validate")
+            .arg("--json")
+            .arg("--as-include")
+            .arg(&workflow)
+            .assert()
+            .success();
+        let stdout = String::from_utf8_lossy(&assert.get_output().stdout).to_string();
+        let parsed: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+        assert!(
+            parsed["warnings"]
+                .as_array()
+                .is_some_and(|ws| ws.iter().all(|w| w["code"] != "W046")),
+            "--as-include skips the existing-output inspection: {parsed}"
         );
     }
 

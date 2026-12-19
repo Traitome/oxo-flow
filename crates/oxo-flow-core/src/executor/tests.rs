@@ -103,6 +103,63 @@ async fn execute_creates_config_var_output_dirs() {
     let _ = tokio::fs::remove_dir_all(&workdir).await;
 }
 
+/// Issue #1621: a declared output created as an absolute symlink still
+/// passes local output verification (which follows symlinks), but output
+/// verification immediately emits the shared W046 warning naming the
+/// output, target, policy, and remediation so the workflow author sees the
+/// incompatibility before a Web remote pull fails.
+#[cfg(unix)]
+#[tokio::test]
+async fn execute_warns_w046_for_transfer_blocking_symlink_output() {
+    let workdir = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("ref.fa");
+    std::fs::write(&target, b">ref\nACGT\n").unwrap();
+    std::fs::create_dir(workdir.path().join("refs")).unwrap();
+
+    let config = ExecutorConfig {
+        max_jobs: 1,
+        dry_run: false,
+        workdir: workdir.path().to_path_buf(),
+        ..Default::default()
+    };
+    let executor = LocalExecutor::new(config);
+    let mut rule = make_rule("stage_ref", "ln -s {config.fasta} refs/reference.fa");
+    rule.output = FilePatterns::List(vec!["refs/reference.fa".to_string()]);
+    let mut values = HashMap::new();
+    values.insert(
+        "config.fasta".to_string(),
+        target.to_string_lossy().into_owned(),
+    );
+
+    let record = executor.execute_rule(&rule, &values).await.unwrap();
+    assert_eq!(
+        record.status,
+        JobStatus::Success,
+        "local verification accepts the symlink: {record:?}"
+    );
+    let stderr = record.stderr.unwrap_or_default();
+    for needle in [
+        "W046",
+        "refs/reference.fa",
+        "absolute target",
+        "regular file",
+        "relative in-tree",
+    ] {
+        assert!(
+            stderr.contains(needle),
+            "runtime warning must contain {needle:?}: {stderr}"
+        );
+    }
+    assert!(
+        std::fs::symlink_metadata(workdir.path().join("refs/reference.fa"))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the symlink output remains in place locally"
+    );
+}
+
 #[tokio::test]
 async fn execute_dry_run() {
     let config = ExecutorConfig {

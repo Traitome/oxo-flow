@@ -276,6 +276,34 @@ fn chain_is_real(workdir: &FsPath, path: &FsPath, leaf: Leaf) -> bool {
     leaf == Leaf::Dir
 }
 
+/// Structured refusal for a delivery path that is, or runs through, a
+/// symlink (issue #1621). Names only the client-supplied relative path —
+/// never the link target — and states the policy plus remediation.
+fn symlink_not_served_error(rel: &str) -> ApiErrorRes {
+    (
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        Json(ApiError {
+            code: "NOT_REGULAR_FILE".into(),
+            message: format!(
+                "Not a regular file — '{rel}' is or passes through a symlink; Web file serving \
+                 never follows symlinks and directory zip downloads skip symlink entries"
+            ),
+            detail: Some(
+                "Local CLI/Slurm output verification follows symlinks and remote result-pull \
+                 extraction accepts relative in-tree targets without '..', but the Web result \
+                 delivery layer refuses every symlink (terminal or intermediate)."
+                    .into(),
+            ),
+            suggestion: Some(
+                "If this declared output must be served or downloaded over the Web API, write a \
+                 regular file (copy or reflink the target) instead of a symlink; see \
+                 how-to/run-on-cluster.md (Symlink outputs policy)."
+                    .into(),
+            ),
+        }),
+    )
+}
+
 fn resolve_rel(base: &FsPath, rel: &str) -> Result<(PathBuf, PathBuf), ApiErrorRes> {
     if rel.is_empty() || rel.starts_with('/') {
         return Err(err(
@@ -284,7 +312,7 @@ fn resolve_rel(base: &FsPath, rel: &str) -> Result<(PathBuf, PathBuf), ApiErrorR
             "path must be a non-empty relative path".into(),
         ));
     }
-    let mut out = base.to_path_buf();
+    let mut parts: Vec<&str> = Vec::new();
     for comp in rel.split('/') {
         if comp.is_empty() || comp == "." {
             continue;
@@ -296,7 +324,7 @@ fn resolve_rel(base: &FsPath, rel: &str) -> Result<(PathBuf, PathBuf), ApiErrorR
                 "path must not escape the run directory".into(),
             ));
         }
-        out.push(comp);
+        parts.push(comp);
     }
     let canonical_base = base.canonicalize().map_err(|_| {
         err(
@@ -305,7 +333,32 @@ fn resolve_rel(base: &FsPath, rel: &str) -> Result<(PathBuf, PathBuf), ApiErrorR
             "Run workdir missing".into(),
         )
     })?;
-    let target = out
+    // Raw component walk WITHOUT following symlinks (issue #1621): a
+    // requested path that is, or passes through, a symlink is refused with
+    // the policy error before canonicalization can resolve it away. This
+    // matches `chain_is_real`/`O_NOFOLLOW` at open time and keeps the
+    // declared "no symlinked component" delivery contract even when the
+    // target happens to live inside the workdir.
+    let mut requested = canonical_base.clone();
+    for part in &parts {
+        requested.push(part);
+        match std::fs::symlink_metadata(&requested) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(symlink_not_served_error(rel));
+            }
+            Ok(_) => {}
+            Err(_) => {
+                return Err(err(
+                    StatusCode::NOT_FOUND,
+                    "NOT_FOUND",
+                    "File not found".into(),
+                ));
+            }
+        }
+    }
+    // Canonical containment stays as the second line of defense (a swap
+    // between the lstat walk above and here that resolves outside).
+    let target = requested
         .canonicalize()
         .map_err(|_| err(StatusCode::NOT_FOUND, "NOT_FOUND", "File not found".into()))?;
     if !target.starts_with(&canonical_base) {
@@ -315,9 +368,10 @@ fn resolve_rel(base: &FsPath, rel: &str) -> Result<(PathBuf, PathBuf), ApiErrorR
             "path must not escape the run directory".into(),
         ));
     }
-    // Return the canonical base alongside the target: the delivery tree's
-    // component chain is checked from the canonical workdir down.
-    Ok((canonical_base, target))
+    // Return the canonical base alongside the non-symlink requested path:
+    // downstream `chain_is_real` re-checks the delivery chain from the
+    // canonical workdir down.
+    Ok((canonical_base, requested))
 }
 
 /// Parse a single `Range: bytes=a-b` header. `Err(true)` = unsatisfiable
@@ -392,8 +446,17 @@ async fn serve_file(
     // Full-chain gate (issue #1520 sixth delta): every component from the
     // canonical workdir down must be real; a swapped INTERMEDIATE directory
     // symlink must not be traversed. The terminal is additionally
-    // O_NOFOLLOW at each open.
+    // O_NOFOLLOW at each open. (Issue #1621: the HTTP route also refuses
+    // any initial symlink in `resolve_rel`; this is defense-in-depth for
+    // direct callers and post-gate swaps.)
     if !chain_is_real(workdir, path, Leaf::File) {
+        let rel = path
+            .strip_prefix(workdir)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return symlink_not_served_error(&rel).into_response();
+        }
         return err(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "NOT_REGULAR_FILE",
@@ -416,12 +479,11 @@ async fn serve_file(
     // sockets / devices have no servable content. A terminal symlink is
     // refused for the same reason as a swapped target: never serve it.
     if meta.file_type().is_symlink() {
-        return err(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "NOT_REGULAR_FILE",
-            "Not a regular file — cannot serve".into(),
-        )
-        .into_response();
+        let rel = path
+            .strip_prefix(workdir)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| path.to_string_lossy().into_owned());
+        return symlink_not_served_error(&rel).into_response();
     }
     if !meta.is_file() {
         return err(
@@ -1598,5 +1660,107 @@ mod tests {
         // and the symlink (to a directory) are both skipped.
         let rels: Vec<String> = entries.into_iter().map(|e| e.rel).collect();
         assert_eq!(rels, vec!["results.tsv".to_string()]);
+    }
+
+    /// Issue #1621: a relative in-tree symlink is accepted by remote archive
+    /// extraction, but Web delivery never follows symlinks — the zip walker
+    /// skips it too.
+    #[cfg(unix)]
+    #[test]
+    fn zip_collection_skips_relative_in_tree_symlinks() {
+        let workdir = tempfile::tempdir().unwrap();
+        std::fs::write(workdir.path().join("results.tsv"), "a\tb\n").unwrap();
+        std::os::unix::fs::symlink("results.tsv", workdir.path().join("alias.tsv")).unwrap();
+
+        let entries = collect_zip_entries(workdir.path(), workdir.path()).unwrap();
+        let rels: Vec<String> = entries.into_iter().map(|e| e.rel).collect();
+        assert_eq!(rels, vec!["results.tsv".to_string()]);
+    }
+
+    /// Issue #1621: the HTTP delivery path refuses a requested path that is
+    /// or passes through a symlink — terminal or intermediate, in-tree or
+    /// escaping — with the policy and remediation named. Regular files are
+    /// still served.
+    #[cfg(unix)]
+    #[test]
+    fn resolve_rel_refuses_symlink_paths_with_policy_message() {
+        let workdir = tempfile::tempdir().unwrap();
+        std::fs::write(workdir.path().join("real.txt"), b"ok").unwrap();
+        std::os::unix::fs::symlink("real.txt", workdir.path().join("link.txt")).unwrap();
+        std::fs::create_dir(workdir.path().join("real-dir")).unwrap();
+        std::fs::write(workdir.path().join("real-dir/keep.txt"), b"ok").unwrap();
+        std::os::unix::fs::symlink("real-dir", workdir.path().join("link-dir")).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.txt"), b"secret").unwrap();
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.txt"),
+            workdir.path().join("abs.txt"),
+        )
+        .unwrap();
+
+        // The in-tree terminal symlink would have canonicalized inside the
+        // workdir; policy is still "never follow".
+        for rel in ["link.txt", "link-dir", "link-dir/keep.txt", "abs.txt"] {
+            let Err((status, Json(error))) = resolve_rel(workdir.path(), rel) else {
+                panic!("symlink path {rel} must be refused but resolved");
+            };
+            assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{rel}");
+            assert_eq!(error.code, "NOT_REGULAR_FILE", "{rel}");
+            assert!(
+                error.message.contains("symlink")
+                    && error.message.contains("never follows symlinks"),
+                "{rel}: {}",
+                error.message
+            );
+            assert!(
+                error.suggestion.as_deref().is_some_and(
+                    |s| s.contains("regular file") && s.contains("Symlink outputs policy")
+                ),
+                "{rel}: missing remediation suggestion: code={} message={} suggestion={:?}",
+                error.code,
+                error.message,
+                error.suggestion
+            );
+        }
+
+        let (_, target) =
+            resolve_rel(workdir.path(), "real.txt").unwrap_or_else(|(status, Json(err))| {
+                panic!(
+                    "regular file refused ({status}): {} {}",
+                    err.code, err.message
+                )
+            });
+        assert!(target.ends_with("real.txt"));
+    }
+
+    /// Issue #1621: `serve_file` itself refuses a terminal symlink with the
+    /// same structured policy message (defense-in-depth beyond the route).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn serve_file_refuses_terminal_symlink_with_policy_message() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("target.txt"), b"payload").unwrap();
+        let link = dir.path().join("link.txt");
+        std::os::unix::fs::symlink("target.txt", &link).unwrap();
+
+        let response = serve_file(dir.path(), &link, false, None).await;
+        assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["code"], "NOT_REGULAR_FILE");
+        assert!(
+            json["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("never follows symlinks")),
+            "policy must be named: {json}"
+        );
+        assert!(
+            json["suggestion"]
+                .as_str()
+                .is_some_and(|s| s.contains("regular file")),
+            "remediation must be present: {json}"
+        );
     }
 }

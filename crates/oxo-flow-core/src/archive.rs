@@ -20,8 +20,11 @@
 //!
 //! 1. **Path pre-check** — an absolute member path, any `..` component, or an
 //!    empty path fails extraction with the offending member named. Symlink
-//!    and hard-link targets must resolve (lexically) inside the destination
-//!    root; an escaping target is rejected before the link is created.
+//!    and hard-link targets must be relative in-tree targets with no `..`
+//!    component (absolute/`..` targets are rejected before the link is
+//!    created); relative in-tree targets are extracted verbatim. A rejection
+//!    names the offending member, target, policy, and remediation — see
+//!    [`crate::symlink_policy`].
 //! 2. **Extraction** — each entry goes through [`tar::Entry::unpack_in`],
 //!    which re-checks the destination defensively; a refusal is an error, not
 //!    a silent skip.
@@ -317,32 +320,43 @@ fn link_target_of<R: Read>(
 /// `x`) to the destination PARENT even though the `..` "cancels" against `x`
 /// on paper. Any `..` in a symlink or hard-link target is therefore rejected;
 /// in-tree targets without `..` (for example `sub -> data.txt` or
-/// `sub -> .`) remain allowed. Absolute targets are rejected outright.
+/// `sub -> .`) remain allowed and are extracted verbatim. Absolute targets
+/// are rejected outright. Classification is shared with
+/// [`crate::symlink_policy::classify_link_target`] so validation/runtime
+/// diagnostics and extraction cannot drift.
 fn ensure_link_stays_inside(member: &Path, target: &Path, kind: &str) -> io::Result<()> {
-    if target.is_absolute()
-        || target
-            .components()
-            .any(|c| matches!(c, Component::RootDir | Component::Prefix(_)))
-    {
-        return Err(member_error(
+    use crate::symlink_policy::{LinkTargetClass, classify_link_target};
+
+    match classify_link_target(target) {
+        LinkTargetClass::RelativeInTree => Ok(()),
+        LinkTargetClass::Absolute => Err(member_error(
             member,
             format!(
-                "{kind} points at absolute target '{}' — refusing to create it",
+                "{kind} points at absolute target '{}' — refusing to create it. Symlink \
+                 outputs policy for transferred result trees (Web remote result pulls, bundle \
+                 extraction, and `oxo-flow pull`): absolute and '..' link targets are rejected \
+                 so extraction stays confined; relative in-tree targets with no '..' are \
+                 extracted verbatim, and Web file serving never follows symlinks. Fix: replace \
+                 the symlink output with a regular file (copy or reflink the target) or a \
+                 relative in-tree symlink target with no '..' component",
                 target.display()
             ),
-        ));
-    }
-    if target.components().any(|c| c == Component::ParentDir) {
-        return Err(member_error(
+        )),
+        LinkTargetClass::ParentTraversal => Err(member_error(
             member,
             format!(
                 "{kind} target '{}' contains '..' — refusing to create it (it can resolve \
-                 outside the extraction root through a symlinked component)",
+                 outside the extraction root through a symlinked component). Symlink outputs \
+                 policy for transferred result trees (Web remote result pulls, bundle \
+                 extraction, and `oxo-flow pull`): any '..' in a link target is rejected; \
+                 relative in-tree targets with no '..' are extracted verbatim, and Web file \
+                 serving never follows symlinks. Fix: replace the symlink output with a \
+                 regular file (copy or reflink the target) or a relative in-tree symlink \
+                 target with no '..' component",
                 target.display()
             ),
-        ));
+        )),
     }
-    Ok(())
 }
 
 /// Error naming the offending archive member.
@@ -588,6 +602,41 @@ mod tests {
             assert!(
                 std::fs::symlink_metadata(dest.path().join("link")).is_err(),
                 "the escaping symlink must not exist (target {target})"
+            );
+        }
+    }
+
+    #[test]
+    fn escaping_symlink_error_names_policy_and_remediation() {
+        // Issue #1621: a declared symlink output pointing outside/above the
+        // workdir passes local verification but fails remote result-pull
+        // extraction. The rejection must name the member and target AND the
+        // policy plus the fix, not just "refusing to create it".
+        for target in ["/data/genome/ref.fa", "../outside/ref.fa"] {
+            let mut tar = RawTar::new();
+            tar.add("./refs/BismarkIndex/reference.fa", b'2', target, b"");
+            let bytes = tar.finish();
+
+            let dest = tempfile::tempdir().unwrap();
+            let err = extract_tar(bytes.as_slice(), dest.path())
+                .expect_err("an escaping symlink must be rejected");
+
+            let message = err.to_string();
+            assert!(
+                message.contains("refs/BismarkIndex/reference.fa"),
+                "offending member must be named: {message}"
+            );
+            assert!(
+                message.contains(target),
+                "offending target must be named: {message}"
+            );
+            assert!(
+                message.contains("Web remote result"),
+                "policy must name remote result pulls: {message}"
+            );
+            assert!(
+                message.contains("regular file") && message.contains("relative in-tree"),
+                "remediation must be actionable: {message}"
             );
         }
     }

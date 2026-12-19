@@ -91,6 +91,12 @@ Every downloaded bundle is verified against its `manifest.json` before being
 saved. If any file's SHA-256 checksum doesn't match the manifest, the download
 is rejected with a clear error message showing which file failed.
 
+Bundle extraction uses the same validated archive reader as Web remote result
+pulls: absolute/`..` member paths and absolute/`..` symlink or hard-link
+targets are rejected by name with the policy and remediation, while relative
+in-tree symlink targets without `..` are extracted verbatim. See
+[Symlink outputs policy](../how-to/run-on-cluster.md#symlink-outputs-policy).
+
 ### Size limit
 
 Bundles are buffered in memory before verification, so every source — GitHub
