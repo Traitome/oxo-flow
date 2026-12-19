@@ -326,7 +326,16 @@ async fn dry_run_command_inner(
         );
         if json {
             let optional_skipped_zero = if optional_skip_gate {
-                oxo_flow_core::readiness::optional_skip_statuses(&config, base_dir)
+                let mut expanded = config.clone();
+                expanded.apply_defaults();
+                let scan = if expanded.expand_wildcards().is_ok() {
+                    expanded
+                } else {
+                    let mut defaults_only = config.clone();
+                    defaults_only.apply_defaults();
+                    defaults_only
+                };
+                oxo_flow_core::readiness::optional_skip_statuses(&scan, base_dir)
             } else {
                 Vec::new()
             };
@@ -955,13 +964,36 @@ async fn dry_run_command_inner(
                 &sensitive_values,
                 preview_limits,
             ) {
-                Ok(Some(prepared)) => shell_safety_finding(
-                    rule_name,
-                    "shell",
-                    &prepared.routed,
-                    &executor_workdir,
-                    &sensitive_values,
-                ),
+                Ok(Some(prepared)) => {
+                    // Share run's pre-spawn wildcard checks: value charset +
+                    // substitution floor, then rendered-command instance
+                    // binding check (issue #1646 re-review).
+                    let wildcard_result = oxo_flow_core::executor::validate_wildcard_injection(
+                        &rule_scope,
+                        &config.wildcard_constraints,
+                    )
+                    .and_then(|()| {
+                        oxo_flow_core::executor::process::validate_instance_bindings(
+                            &prepared.routed,
+                            &rule_scope,
+                        )
+                    });
+                    match wildcard_result {
+                        Ok(()) => shell_safety_finding(
+                            rule_name,
+                            "shell",
+                            &prepared.routed,
+                            &executor_workdir,
+                            &sensitive_values,
+                        ),
+                        Err(error) => Some(wildcard_validation_finding(
+                            rule_name,
+                            "shell",
+                            &error,
+                            &sensitive_values,
+                        )),
+                    }
+                }
                 Ok(None) => None,
                 Err(error) => Some(command_preparation_finding(
                     rule_name,
@@ -998,9 +1030,11 @@ async fn dry_run_command_inner(
             shell_safety_findings.push(finding);
         }
         if would_execute && let Some(pre_cmd) = rule.pre_exec.as_deref() {
-            // Run validates pre_exec after the render below but BEFORE the
-            // shell prelude and sensitive routing (process.rs), against the
-            // normalized executor workdir — keep that parity.
+            // Local run validates pre_exec after render but BEFORE prelude
+            // and sensitive routing; cluster jobs embed pre_exec in the job
+            // script AFTER prelude + routing (backend planner / submit), so a
+            // cluster-routed profile validates the effective embedded form
+            // (issue #1646 re-review NIT).
             let rendered_pre = oxo_flow_core::executor::process::render_pre_exec_command(
                 rule,
                 pre_cmd,
@@ -1008,10 +1042,25 @@ async fn dry_run_command_inner(
                 &executor_workdir,
                 preview_limits,
             );
+            let pre_validation_text = if cluster_routed {
+                let with_prelude = oxo_flow_core::config::prepend_shell_prelude(
+                    &rendered_pre,
+                    config.defaults.shell_prelude.as_deref(),
+                );
+                let bindings =
+                    oxo_flow_core::executor::process::sensitive_bindings(&sensitive_values);
+                oxo_flow_core::executor::process::route_sensitive_values_with_bindings(
+                    &with_prelude,
+                    &bindings,
+                )
+                .0
+            } else {
+                rendered_pre.clone()
+            };
             if let Some(finding) = shell_safety_finding(
                 rule_name,
                 "pre_exec",
-                &rendered_pre,
+                &pre_validation_text,
                 &executor_workdir,
                 &sensitive_values,
             ) {

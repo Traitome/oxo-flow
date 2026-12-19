@@ -624,47 +624,28 @@ fn deletion_target_in_workdir(target: &str, workdir: &Path) -> bool {
         return true;
     }
 
-    // Lexical containment first (no filesystem round-trip): covers paths
-    // that don't exist yet, which is the common case for rule outputs.
+    // Lexical + canonical containment: covers paths that don't exist yet
+    // (fresh workdir) and symlinked-ancestor spellings (/var vs
+    // /private/var) by resolving the longest existing prefix on BOTH sides.
     let canonical_workdir = canonical_with_missing_tail(workdir);
-    if path.starts_with(&canonical_workdir) || path.starts_with(workdir) {
+    let canonical_target = canonical_with_missing_tail(path);
+    if path.starts_with(&canonical_workdir)
+        || path.starts_with(workdir)
+        || canonical_target.starts_with(&canonical_workdir)
+    {
         // Reject a trailing `..` escape like `<workdir>/../elsewhere`.
         if expanded.contains("/../") || expanded.ends_with("/..") {
             return false;
         }
-        // A workdir-internal path may still TRAVERSE a symlink whose target
-        // sits outside the workdir (`ln -s / $WORKDIR/l` then
-        // `rm -rf $WORKDIR/l/etc`): lexical containment cannot see that.
-        // Canonicalize the deepest EXISTING ancestor and require it to stay
-        // inside; a target that does not exist yet cannot traverse anything
-        // beyond what lexical containment already vouched for.
-        let mut probe: &Path = path;
-        loop {
-            // Walking at-or-above the workdir itself cannot learn anything
-            // new: from here to the target everything is plain lexical
-            // containment, so non-existent prefixes stay allowed.
-            if probe == workdir || workdir.starts_with(probe) {
-                return true;
-            }
-            match probe.canonicalize() {
-                Ok(canonical) => return canonical.starts_with(&canonical_workdir),
-                Err(_) => match probe.parent() {
-                    Some(parent) if parent != probe => probe = parent,
-                    _ => return true,
-                },
-            }
-        }
+        // A workdir-internal lexical path may TRAVERSE an existing symlink
+        // whose target sits outside the workdir (`ln -s / $WORKDIR/l` then
+        // `rm -rf $WORKDIR/l/etc`): canonical_target resolves that outside
+        // and fails closed. A nonexistent tail under a symlinked workdir
+        // ancestor resolves back inside and is allowed.
+        return canonical_target.starts_with(&canonical_workdir);
     }
 
-    // Fall back to filesystem resolution (symlinks, `.` components).
-    match path.canonicalize() {
-        Ok(canonical) => canonical.starts_with(&canonical_workdir),
-        // Doesn't exist yet (typical for outputs of this very rule):
-        // resolve the longest existing ancestor so a symlinked ancestor
-        // spelling still compares equal; a genuinely outside target stays
-        // false (fail closed).
-        Err(_) => canonical_with_missing_tail(path).starts_with(&canonical_workdir),
-    }
+    false
 }
 
 /// Workdir-aware variant of [`validate_shell_safety`] (issue #428).

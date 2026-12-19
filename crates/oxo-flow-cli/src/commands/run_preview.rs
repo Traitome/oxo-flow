@@ -268,8 +268,10 @@ pub struct StrictVerificationFailure {
 }
 
 /// Read-only preview of strict output verification (`run --verify-outputs`
-/// / `resume` default). `invalidated` is the DAG closure (failed rules plus
-/// completed downstream), sorted, the exact set `run` forces to re-execute.
+/// / `resume` default). `failures` are the completed rules whose recorded
+/// manifest failed; `invalidated` is the sorted completion-rerun closure
+/// within the previewed execution set (failed rules plus completed downstream
+/// that would re-run now; never-completed and out-of-target rules excluded).
 #[derive(Debug, Clone, Default)]
 pub struct StrictVerificationPreview {
     pub failures: Vec<StrictVerificationFailure>,

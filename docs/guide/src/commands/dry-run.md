@@ -156,6 +156,10 @@ Rules are judged per sample:
   fails the run at execution time; the `run --profile` cluster driver does
   not evaluate `optional_inputs_missing`. See
   [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).)
+- Remote storage URIs (`s3://…`, `gs://…`, …) are unknown locally and never
+  counted as missing local paths for optional classification; for
+  `optional = "any"` an unknown remote input vetoes the skip because it may
+  be the input that exists.
 - Required rules are different: a required source input that no rule produces
   and that is absent makes the plan **not runnable** (exit non-zero, issue
   #1646) — the same refusal `run` reports before scheduling. See
@@ -236,7 +240,17 @@ exiting 0 and recommending execution (issue #1646):
   `validate_shell_safety_in_workdir` gate `run` applies before spawning. The
   diagnostic and remediation hint are the executor's own wording; a command
   whose recursive deletion targets a path inside the workdir remains allowed
-  (and is not labelled blocked).
+  (and is not labelled blocked). Local plans validate the shared effective
+  command (script/interpreter build, scratch/workflow-root anchoring, shell
+  prelude, sensitive routing); cluster-routed `--profile` plans validate
+  `pre_exec` in the embedded post-prelude/post-routing form the cluster job
+  script uses.
+- **Command preparation and wildcard validation** — a rule whose effective
+  command cannot be built (`COMMAND_PREP`, for example a rejected interpreter
+  override) or whose wildcard/instance bindings violate the executor's
+  charset, substitution-floor, or rendered-command instance checks
+  (`WILDCARD_INJECTION`) is refused with the same error `run` reports before
+  spawning.
 - **Missing required source inputs** — a required input with no producer in
   the DAG that is absent on disk, reported with `run`'s exact
   `workflow is missing N required source input(s) — no rule produces …`
@@ -260,6 +274,7 @@ the rest of the plan stays runnable.
     "kind": "shell_safety",
     "rule": "evil",
     "source": "shell",
+    "description": "dangerous recursive deletion of root/home",
     "message": "validation error: Shell command blocked: dangerous recursive deletion pattern detected in 'rm -rf /'",
     "suggestion": "Recursive deletions must target paths inside the run workdir; remove dangerous shell constructs or use a script file instead"
   },
@@ -279,9 +294,11 @@ the rest of the plan stays runnable.
 (those pre-existing gates also exit non-zero after the document). `blocked`
 entries use `code: "E011"` / `kind: "shell_safety"` for shell-safety blocks,
 `code: "COMMAND_PREP"` / `kind: "command_preparation"` when a rule command
-cannot be prepared (run fails the rule before spawn), and
-`code: "MISSING_SOURCE"` / `kind: "missing_source"` for absent required
-sources; `blocked` is empty on an executable plan. `optional_skipped` is
+cannot be prepared (run fails the rule before spawn), `code:
+"WILDCARD_INJECTION"` / `kind: "wildcard_validation"` for rejected wildcard
+values/instance bindings, and `code: "MISSING_SOURCE"` /
+`kind: "missing_source"` for absent required sources; `blocked` is empty on
+an executable plan. `optional_skipped` is
 shared with `validate --json` when both judge the same effective config and
 workdir (`validate` always resolves against the workflow file's directory;
 `dry-run --workdir`, `--profile`, `--samples`, and config overrides can

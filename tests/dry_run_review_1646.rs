@@ -836,6 +836,42 @@ shell = "touch opt.txt"
     assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
     let plan = dry["plan"].as_array().unwrap();
     assert_eq!(plan[0]["status"], "run", "{dry}");
+
+    // optional = "any": an unknown remote input may be the one that exists,
+    // so it vetoes a skip even when the other input is missing.
+    let any_wf = dir.path().join("remote_any.oxoflow");
+    std::fs::write(
+        &any_wf,
+        r#"
+[workflow]
+name = "optional-remote-any"
+version = "1.0.0"
+
+[[rules]]
+name = "remote_any"
+optional = "any"
+input = ["s3://bucket/missing.fq", "data/local_missing.fq"]
+output = ["any.txt"]
+shell = "touch any.txt"
+"#,
+    )
+    .unwrap();
+    let validate_any = json_success(
+        dir.path(),
+        &["validate", "--json", any_wf.to_str().unwrap()],
+    );
+    assert_eq!(
+        validate_any["optional_skipped"],
+        serde_json::json!([]),
+        "unknown remote input must veto an any-skip: {validate_any}"
+    );
+    let dry_any = json_success(dir.path(), &["dry-run", "--json", any_wf.to_str().unwrap()]);
+    assert_eq!(
+        dry_any["optional_skipped"],
+        serde_json::json!([]),
+        "{dry_any}"
+    );
+    assert_eq!(dry_any["plan"][0]["status"], "run", "{dry_any}");
 }
 
 #[test]
@@ -931,4 +967,250 @@ fn validate_empty_rule_json_carries_optional_skipped() {
     let doc = json_success(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
     assert_eq!(doc["valid"], serde_json::json!(true), "{doc}");
     assert_eq!(doc["optional_skipped"], serde_json::json!([]), "{doc}");
+}
+
+#[cfg(unix)]
+#[test]
+fn e011_absolute_symlinked_ancestor_fresh_workdir_canonical_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    let alias = dir.path().join("alias");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let wf_dir = dir.path().join("wf");
+    std::fs::create_dir_all(&wf_dir).unwrap();
+    // Absolute workdir through the symlinked ancestor, fresh (not created);
+    // target spelled canonically under the real directory.
+    let raw_work = alias.join("work");
+    let canonical_results = real.canonicalize().unwrap().join("work/results");
+    let wf = wf_dir.join("pipeline.oxoflow");
+    std::fs::write(
+        &wf,
+        format!(
+            r#"
+[workflow]
+name = "symlink-ancestor"
+version = "1.0.0"
+
+[config]
+out_dir = "{}"
+
+[[rules]]
+name = "cleanup"
+output = ["results/out.txt"]
+shell = "rm -rf {{config.out_dir}}/stale && mkdir -p {{config.out_dir}} && touch {{config.out_dir}}/out.txt"
+"#,
+            canonical_results.display()
+        ),
+    )
+    .unwrap();
+
+    let dry = run(
+        dir.path(),
+        &[
+            "dry-run",
+            "--json",
+            wf.to_str().unwrap(),
+            "--workdir",
+            raw_work.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        dry.status.success(),
+        "fresh symlinked-ancestor workdir must allow canonical in-workdir target:\n{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    assert_eq!(doc["runnable"], serde_json::json!(true), "{doc}");
+    assert_eq!(doc["blocked"], serde_json::json!([]), "{doc}");
+
+    let executed = run(
+        dir.path(),
+        &[
+            "run",
+            wf.to_str().unwrap(),
+            "--workdir",
+            raw_work.to_str().unwrap(),
+            "-j",
+            "1",
+        ],
+    );
+    assert!(
+        executed.status.success(),
+        "run must allow the same symlinked-ancestor workdir:\n{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+}
+
+#[test]
+fn dry_run_previews_wildcard_injection_and_command_preparation_blockers() {
+    // Wildcard value injection: samples=["S$(id)"] with an existing input.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("data")).unwrap();
+    std::fs::write(dir.path().join("data/in.txt"), "x").unwrap();
+    let wf = dir.path().join("inject.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "inject"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S$(id)"]
+
+[[rules]]
+name = "run_one"
+input = ["data/in.txt"]
+output = ["out/{sample}.txt"]
+shell = "touch {output}"
+"#,
+    )
+    .unwrap();
+    let executed = run(dir.path(), &["run", wf.to_str().unwrap(), "-j", "1"]);
+    assert!(
+        !executed.status.success(),
+        "run must reject the injected wildcard value"
+    );
+    let run_stderr = String::from_utf8_lossy(&executed.stderr);
+    assert!(
+        run_stderr.contains("Wildcard injection detected"),
+        "run wording: {run_stderr}"
+    );
+
+    let (ok, dry, stderr) = json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert!(!ok, "dry-run must refuse wildcard injection: {dry}");
+    assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+    assert!(
+        dry["blocked"]
+            .as_array()
+            .is_some_and(|blocked| blocked.iter().any(|entry| entry["code"]
+                == "WILDCARD_INJECTION"
+                && entry["kind"] == "wildcard_validation"
+                && entry["rule"]
+                    .as_str()
+                    .is_some_and(|rule| rule.starts_with("run_one"))
+                && entry["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Wildcard injection detected"))),
+        "{dry}"
+    );
+    assert!(stderr.contains("Wildcard injection detected"), "{stderr}");
+    assert!(!stderr.contains("To execute:"), "{stderr}");
+
+    // Command-preparation failure: rejected interpreter mapping.
+    let prep_dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(prep_dir.path().join("scripts")).unwrap();
+    std::fs::write(prep_dir.path().join("scripts/run.py"), "print('hi')\n").unwrap();
+    let wf_prep = prep_dir.path().join("prep.oxoflow");
+    std::fs::write(
+        &wf_prep,
+        r#"
+[workflow]
+name = "prep"
+version = "1.0.0"
+
+[workflow.interpreter_map]
+".py" = "../python"
+
+[[rules]]
+name = "scripted"
+script = "scripts/run.py"
+output = ["out.txt"]
+"#,
+    )
+    .unwrap();
+    let prep_run = run(
+        prep_dir.path(),
+        &["run", wf_prep.to_str().unwrap(), "-j", "1"],
+    );
+    assert!(
+        !prep_run.status.success(),
+        "run must reject the interpreter"
+    );
+    let (ok, prep_dry, prep_stderr) = json_any(
+        prep_dir.path(),
+        &["dry-run", "--json", wf_prep.to_str().unwrap()],
+    );
+    assert!(
+        !ok,
+        "dry-run must refuse the command-prep failure: {prep_dry}"
+    );
+    assert_eq!(prep_dry["runnable"], serde_json::json!(false), "{prep_dry}");
+    assert!(
+        prep_dry["blocked"]
+            .as_array()
+            .is_some_and(
+                |blocked| blocked.iter().any(|entry| entry["code"] == "COMMAND_PREP"
+                    && entry["kind"] == "command_preparation"
+                    && entry["rule"] == "scripted"
+                    && entry["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Interpreter path"))
+            ),
+        "{prep_dry}"
+    );
+    assert!(prep_stderr.contains("Interpreter path"), "{prep_stderr}");
+    assert!(!prep_stderr.contains("To execute:"), "{prep_stderr}");
+}
+
+#[test]
+fn cluster_profile_pre_exec_uses_embedded_prequel_routing() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = dir.path().join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "1s"
+"#,
+    )
+    .unwrap();
+    let secret_dir = dir.path().join("secret");
+    let wf = dir.path().join("cluster-pre.oxoflow");
+    std::fs::write(
+        &wf,
+        format!(
+            r#"
+[workflow]
+name = "cluster-pre-exec"
+version = "1.0.0"
+
+[config]
+secret_dir = {{ default = "{}", sensitive = true }}
+
+[[rules]]
+name = "cleanup"
+pre_exec = "rm -rf {{config.secret_dir}}/stale"
+output = ["out.txt"]
+shell = "touch out.txt"
+"#,
+            secret_dir.display()
+        ),
+    )
+    .unwrap();
+
+    let dry = json_success(
+        dir.path(),
+        &[
+            "dry-run",
+            "--json",
+            "--profile",
+            "slurm",
+            wf.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        dry["runnable"],
+        serde_json::json!(true),
+        "cluster embedded pre_exec routes sensitive values before safety validation: {dry}"
+    );
+    assert_eq!(dry["blocked"], serde_json::json!([]), "{dry}");
 }

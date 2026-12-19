@@ -1022,6 +1022,31 @@ pub(crate) fn command_preparation_finding(
     }
 }
 
+/// A wildcard-value/instance-binding validation failure (`$(` / backtick
+/// injection) that `run` rejects before spawning — shared by dry-run preview
+/// so the runnable contract matches execution (issue #1646 re-review).
+pub(crate) fn wildcard_validation_finding(
+    rule_name: &str,
+    source: &'static str,
+    error: &oxo_flow_core::OxoFlowError,
+    sensitive_values: &[String],
+) -> ShellSafetyFinding {
+    ShellSafetyFinding {
+        code: "WILDCARD_INJECTION",
+        kind: "wildcard_validation",
+        rule: rule_name.to_string(),
+        source,
+        description: "wildcard value validation failed",
+        message: oxo_flow_core::executor::process::mask_sensitive(
+            &error.to_string(),
+            sensitive_values,
+        ),
+        suggestion: error
+            .suggestion()
+            .map(|hint| oxo_flow_core::executor::process::mask_sensitive(&hint, sensitive_values)),
+    }
+}
+
 /// Per-rule listing for the loud empty-cascade warning: names each affected
 /// rule and the concrete input patterns that cannot be resolved. Extracted
 /// so tests can assert the message content without driving a full run.

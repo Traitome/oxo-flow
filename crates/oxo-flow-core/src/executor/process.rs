@@ -89,6 +89,9 @@ pub fn detect_interpreter(
 
     if let Some(ref extension) = ext {
         if let Some(interp) = custom_map.get(extension) {
+            // Custom mappings obey the same interpreter-path trust boundary
+            // as a rule-level override (absolute safe dir or bare name).
+            super::security::validate_interpreter_path(interp)?;
             return Ok(Some(interp.clone()));
         }
         if let Some(interp) = DEFAULT_INTERPRETER_MAP.get(extension) {
@@ -6354,10 +6357,7 @@ pub(crate) fn render_wildcard_value(value: &str) -> String {
 /// (samplesheet row, discovered filename, `[[values]]` entry,
 /// `values_from` config override). A template's own `$(date …)` never
 /// contains an instance value, so it passes untouched.
-pub(crate) fn validate_instance_bindings(
-    cmd: &str,
-    bindings: &HashMap<String, String>,
-) -> Result<()> {
+pub fn validate_instance_bindings(cmd: &str, bindings: &HashMap<String, String>) -> Result<()> {
     for (name, value) in bindings {
         if name.starts_with("config.") {
             continue; // trusted: workflow author / operator override

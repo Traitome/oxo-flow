@@ -132,7 +132,9 @@ effective config and workdir, issue #1646):
 
 `missing_inputs` therefore contains required-rule paths only, and
 `validate --json` and `dry-run --json` agree on both lists when they judge
-the same effective config and workdir. `validate` has no `--workdir` or
+the same effective config and workdir. Remote storage URIs are unknown
+locally (never missing); an unknown remote input also vetoes an
+`optional = "any"` skip in the shared classification. `validate` has no `--workdir` or
 config-override flags and always resolves relative inputs against the
 workflow file's directory; `dry-run --workdir`, `--profile`, `--samples`, and
 argument overrides can deliberately preview a different base/config.

@@ -246,8 +246,9 @@ pub(crate) fn effective_workdir(workdir: Option<&Path>, default: &Path) -> Resul
 }
 
 /// Lexically resolve `.`/`..` in an ABSOLUTE path (never above root). Used
-/// for the effective workdir so relative `./w`, `./a/../w`, and symlinked
-/// spellings compare canonically against rendered command paths.
+/// for the effective workdir so relative `./w`, `./a/../w`, and absolutized
+/// spellings compare consistently against rendered command paths; symlink
+/// ancestors are resolved by the shell-safety containment check.
 fn clean_absolute_path(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
