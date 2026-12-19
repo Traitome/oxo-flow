@@ -569,6 +569,30 @@ fn strip_surrounding_quote_pairs(segment: &str) -> String {
     out
 }
 
+/// Resolve symlinks for the longest existing prefix of `path` and append the
+/// not-yet-created tail lexically. Lets an absolute in-workdir cleanup target
+/// spelled through a symlinked ancestor (`/var/...` vs `/private/var/...`)
+/// compare equal to the workdir without failing closed on a nonexistent tail.
+fn canonical_with_missing_tail(path: &Path) -> std::path::PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    let mut existing = path.to_path_buf();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            return path.to_path_buf();
+        };
+        tail.push(name.to_os_string());
+        existing.pop();
+    }
+    let mut resolved = std::fs::canonicalize(&existing).unwrap_or(existing);
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    resolved
+}
+
 /// Classify an absolute deletion target against the run workdir.
 ///
 /// Returns `true` when the target resolves INSIDE `workdir` (deletion of
@@ -602,9 +626,7 @@ fn deletion_target_in_workdir(target: &str, workdir: &Path) -> bool {
 
     // Lexical containment first (no filesystem round-trip): covers paths
     // that don't exist yet, which is the common case for rule outputs.
-    let canonical_workdir = workdir
-        .canonicalize()
-        .unwrap_or_else(|_| workdir.to_path_buf());
+    let canonical_workdir = canonical_with_missing_tail(workdir);
     if path.starts_with(&canonical_workdir) || path.starts_with(workdir) {
         // Reject a trailing `..` escape like `<workdir>/../elsewhere`.
         if expanded.contains("/../") || expanded.ends_with("/..") {
@@ -637,9 +659,11 @@ fn deletion_target_in_workdir(target: &str, workdir: &Path) -> bool {
     // Fall back to filesystem resolution (symlinks, `.` components).
     match path.canonicalize() {
         Ok(canonical) => canonical.starts_with(&canonical_workdir),
-        // Doesn't exist yet (typical for outputs of this very rule) and
-        // lexically outside workdir — fail closed.
-        Err(_) => false,
+        // Doesn't exist yet (typical for outputs of this very rule):
+        // resolve the longest existing ancestor so a symlinked ancestor
+        // spelling still compares equal; a genuinely outside target stays
+        // false (fail closed).
+        Err(_) => canonical_with_missing_tail(path).starts_with(&canonical_workdir),
     }
 }
 

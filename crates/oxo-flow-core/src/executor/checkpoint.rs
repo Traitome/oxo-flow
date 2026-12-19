@@ -3588,7 +3588,9 @@ pub fn optional_inputs_missing(
 /// `validate`/`dry-run` JSON): `optional = true` (`All`) skips on ANY missing
 /// input and reports every missing concrete path; `optional = "any"` skips
 /// only when NONE exist and reports all of them. Engine wildcard inputs are
-/// assumed present (a "any" rule with one runs), matching the executor.
+/// assumed present (a "any" rule with one runs), matching the executor;
+/// remote storage URIs are likewise unknown here (skipped like
+/// `rendered_input_patterns`), never counted as locally missing.
 pub fn optional_missing_inputs(
     rule: &Rule,
     workdir: &Path,
@@ -3599,6 +3601,7 @@ pub fn optional_missing_inputs(
     }
     let any_mode = rule.optional.is_any();
     let mut missing = Vec::new();
+    let mut any_unknown = false;
     for input in rule.input.to_vec() {
         let expanded = expand_config_in_path(&input, wildcard_values);
         if expanded.contains('{') {
@@ -3606,6 +3609,15 @@ pub fn optional_missing_inputs(
             // present is enough to run the rule.
             if any_mode {
                 return None;
+            }
+            continue;
+        }
+        if crate::storage::StoragePath::parse(&expanded).is_remote() {
+            // Remote URI: resolved by staging, not a local path — unknown
+            // here (never counted as missing). For `"any"`, an unknown input
+            // may be the one that exists, so it also vetoes a skip.
+            if any_mode {
+                any_unknown = true;
             }
             continue;
         }
@@ -3627,8 +3639,9 @@ pub fn optional_missing_inputs(
         }
     }
     if any_mode {
-        // "any" mode: none of the inputs existed — skip.
-        Some(missing)
+        // "any" mode: none of the inputs existed — skip, unless an unknown
+        // remote input could satisfy the rule.
+        (!any_unknown).then_some(missing)
     } else if missing.is_empty() {
         None
     } else {

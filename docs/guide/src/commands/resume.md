@@ -171,7 +171,8 @@ exactly like a direct CLI run. Web cluster runs execute the staged copy on
 the remote host with the remote CLI's own environment, so a cap must be set
 there too. Plain web create remains a `run` and keeps the historical
 size+mtime gate by design; `status` does not verify, while `dry-run
---verify-outputs` previews the same strict check read-only (issue #1646).
+--verify-outputs` previews the same strict check read-only for the previewed
+execution set (no `--trust-mtime` equivalent; issue #1646).
 Same-size corruption of an output above the hash cap remains unverified
 (size-only), so strict verification re-runs it; raise the cap for content
 identity, or `--trust-mtime` accepts the size+mtime verdict.

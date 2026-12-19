@@ -235,6 +235,33 @@ pub(crate) fn tmp_dir_resolved(
     Ok(Some(anchored))
 }
 
+/// The executor's effective workdir: an explicit `--workdir` absolutized and
+/// dot-normalized, else the already-normalized default. Shared by run setup,
+/// executor configuration, and dry-run preview so E011 shell-safety checks
+/// (and path-based command preparation) use the same base as
+/// `ExecutorConfig.workdir` (issue #1646).
+pub(crate) fn effective_workdir(workdir: Option<&Path>, default: &Path) -> Result<PathBuf> {
+    let absolute = absolutize(workdir.unwrap_or(default))?;
+    Ok(clean_absolute_path(&absolute))
+}
+
+/// Lexically resolve `.`/`..` in an ABSOLUTE path (never above root). Used
+/// for the effective workdir so relative `./w`, `./a/../w`, and symlinked
+/// spellings compare canonically against rendered command paths.
+fn clean_absolute_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// Lexically collapse `.`/`..` segments from an absolutized path
 /// (`/wf/./data` → `/wf/data`) without touching the filesystem. The
 /// workflow-dir join in `parent_dir` leaves a `.` segment for bare

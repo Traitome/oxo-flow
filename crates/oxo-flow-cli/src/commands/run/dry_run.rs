@@ -128,6 +128,12 @@ async fn dry_run_command_inner(
         &readiness_workflow_dir,
         readiness_workdir,
     );
+    // Same effective workdir as `ExecutorConfig.workdir` (issue #1646 review
+    // MUST-FIX 1): normalized/absolutized so shell-safety validation and
+    // command preparation judge paths from the executor's real base.
+    let executor_workdir = super::effective_workdir(workdir.as_deref(), &readiness_workflow_dir)?;
+    let command_workflow_root =
+        (executor_workdir != readiness_workflow_dir).then_some(readiness_workflow_dir.as_path());
 
     // Issue #751: same discovery fallback as run — bundle extractions live
     // under the temp dir, and --workdir may hold the data. The fallback is
@@ -194,6 +200,12 @@ async fn dry_run_command_inner(
     let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(&config)?;
     let env_resolver = oxo_flow_core::environment::EnvironmentResolver::new()
         .with_operator_prefer(operator_prefer.clone());
+    // Issue #1646 review: cluster-routed profiles do not evaluate the local
+    // `optional_inputs_missing` gate, so optional skip classification (and
+    // E011 exemption for optional rules) applies only to local plans.
+    let cluster_routed =
+        cluster_path::routed_cluster_profile(profile.as_deref(), config.cluster.as_ref()).is_some();
+    let optional_skip_gate = !cluster_routed;
 
     // ── [resource_budget] local caps (issue #1080 R2) ────────────────────
     // Preview the same ceilings `run` applies: the workflow budget caps
@@ -313,7 +325,12 @@ async fn dry_run_command_inner(
             "Note:".yellow()
         );
         if json {
-            let output = serde_json::json!({
+            let optional_skipped_zero = if optional_skip_gate {
+                oxo_flow_core::readiness::optional_skip_statuses(&config, base_dir)
+            } else {
+                Vec::new()
+            };
+            let mut output = serde_json::json!({
                 "command": "dry-run",
                 "schema_version": 1,
                 "workflow": workflow.display().to_string(),
@@ -338,13 +355,16 @@ async fn dry_run_command_inner(
                 // so no run command is suggested and runnable is false.
                 "runnable": false,
                 "blocked": [],
-                "optional_skipped": [],
+                "optional_skipped": optional_skipped_json(&optional_skipped_zero),
                 // Additive marker: the empty plan is the documented
                 // zero-ready cohort state, not a missing plan.
                 "nothing_runnable": true,
                 "metadata": crate::commands::quality::metadata_findings_json(&metadata_report.findings),
                 "metadata_digest": &config.metadata_digest,
             });
+            if let Some(verification) = output_verification_json(verify_outputs, rerun, None) {
+                output["output_verification"] = verification;
+            }
             println!("{}", serde_json::to_string_pretty(&output)?);
             *json_written = true;
         }
@@ -370,7 +390,7 @@ async fn dry_run_command_inner(
     // on cluster nodes, so the submit host's capacity is irrelevant — the
     // same rule the `run` local path applies (journey-power P7). Emitted
     // before wildcard expansion so warnings stay per template rule.
-    if cluster_path::routed_cluster_profile(profile.as_deref(), config.cluster.as_ref()).is_none() {
+    if !cluster_routed {
         config.warn_host_resource_fit();
     }
     config
@@ -443,7 +463,7 @@ async fn dry_run_command_inner(
     // to simulate a full disk. Local-execution advice only — a profile that
     // routes to a scheduler runs on cluster nodes, whose disks the submit
     // host cannot measure (the same guard `warn_host_resource_fit` uses).
-    if cluster_path::routed_cluster_profile(profile.as_deref(), config.cluster.as_ref()).is_none() {
+    if !cluster_routed {
         super::preflight::warn_disk_preflight(&scheduled, base_dir, config.engine.as_ref());
     }
 
@@ -490,7 +510,7 @@ async fn dry_run_command_inner(
     let sensitive_values = sensitive_values_of(&config);
     let interpreter_map = config.workflow.interpreter_map.clone();
     let preview_options = crate::commands::run_preview::PreviewOptions {
-        optional_skip_gate: true,
+        optional_skip_gate,
         strict_verification: None,
     };
     let mut preview = crate::commands::run_preview::preview_run_plan_with(
@@ -507,6 +527,10 @@ async fn dry_run_command_inner(
         resume_failed,
         preview_options,
     );
+    // Issue #1646 review MUST-FIX 4: strict verification judges the same
+    // post-invalidation checkpoint `run` does (interrupted/config/input
+    // phases already applied), captured from the pre-replay preview state.
+    let pre_strict_checkpoint = preview.post_invalidation_checkpoint.clone();
 
     // ── Checkpoint re-entry replay (issue #78 P3) ────────────────────────
     // The round-0 preview determines which checkpoint rules are up-to-date
@@ -557,16 +581,17 @@ async fn dry_run_command_inner(
     // ── Strict output verification preview (issue #1426/#1646) ──────────
     // Read-only twin of `run --verify-outputs` / `resume`'s default manifest
     // verification: hash completed rules' recorded outputs with the SAME
-    // shared verifier and compute the same downstream closure `run` forces,
-    // on a CLONE of the checkpoint — nothing is written. `--rerun` bypasses
-    // the check exactly as on `run`.
+    // shared verifier, on the post-invalidation checkpoint clone `run`
+    // judges, and report the completed rules in this execution set that would
+    // re-run. Nothing is written; `--rerun` bypasses the check exactly as on
+    // `run`.
     let mut strict_verification: Option<crate::commands::run_preview::StrictVerificationPreview> =
         None;
     if verify_outputs && !rerun {
         let tombstone_keep =
-            crate::commands::run_preview::tombstone_keep_set(&checkpoint_state, &dag);
+            crate::commands::run_preview::tombstone_keep_set(&pre_strict_checkpoint, &dag);
         let failures = super::preflight::verify_completed_output_manifests(
-            &checkpoint_state,
+            &pre_strict_checkpoint,
             &config,
             &order,
             base_dir,
@@ -577,12 +602,29 @@ async fn dry_run_command_inner(
         if !failures.is_empty() {
             let seeds: std::collections::HashSet<String> =
                 failures.iter().map(|f| f.rule.clone()).collect();
-            let mut invalidation_state = checkpoint_state.clone();
-            let invalidated = crate::commands::run_preview::invalidate_with_downstream(
+            let completed_before = pre_strict_checkpoint.completed_rules.clone();
+            let order_set: std::collections::HashSet<String> = order.iter().cloned().collect();
+            let post_replay_when_false =
+                crate::commands::run_preview::when_false_rules(&config, &wildcard_values);
+            let mut invalidation_state = pre_strict_checkpoint.clone();
+            let all_invalidated = crate::commands::run_preview::invalidate_with_downstream(
                 &mut invalidation_state,
                 &dag,
                 &seeds,
             );
+            // Plan-accurate closure: only rules that were still completed
+            // after run's pre-strict invalidation phases, are in this
+            // execution set, and are not when-gated off would re-execute
+            // (never-completed consumers and out-of-target rules are not
+            // "invalidated reruns"; review MUST/SHOULD 6).
+            let invalidated: Vec<String> = all_invalidated
+                .into_iter()
+                .filter(|name| {
+                    completed_before.contains(name)
+                        && order_set.contains(name)
+                        && !post_replay_when_false.contains(name)
+                })
+                .collect();
             let preview_failures = failures
                 .iter()
                 .map(
@@ -610,33 +652,12 @@ async fn dry_run_command_inner(
                 rerun,
                 resume_failed,
                 crate::commands::run_preview::PreviewOptions {
-                    optional_skip_gate: true,
+                    optional_skip_gate,
                     strict_verification: strict_verification.as_ref(),
                 },
             );
         }
     }
-    // Optional rules whose absent inputs make the executor skip them —
-    // shared classification with `validate --json` (issue #1646).
-    let optional_skipped = oxo_flow_core::readiness::optional_skip_statuses(&config, base_dir);
-
-    // Missing required source inputs (issue #1646): the same gate `run`
-    // applies before scheduling. Dry-run never links repo sources into the
-    // workdir, so in the two-directory mode it consults the repo fallback
-    // view the linking pass would materialize.
-    let source_fallback = dry_run_source_fallback(&workflow_dir, base_dir);
-    let missing_sources = missing_source_records_with_fallback(
-        &config,
-        &dag,
-        &order,
-        base_dir,
-        &workflow_dir,
-        &wildcard_values,
-        source_fallback.as_deref(),
-    );
-    // E011 shell-safety blockers collected while printing the rule listing
-    // and rendered into the JSON `blocked` array (issue #1646).
-    let mut shell_safety_findings: Vec<ShellSafetyFinding> = Vec::new();
 
     // ── Protected-tree drift (issue #935 P1) — read-only ──────────────────
     // Same detection `run` applies, on the in-memory checkpoint copy: the
@@ -805,6 +826,30 @@ async fn dry_run_command_inner(
         reference_outputs: &source_view_reference_outputs,
     };
 
+    // Optional rules whose absent inputs make the executor skip them —
+    // shared classification with `validate --json` (issue #1646), gated off
+    // for cluster-routed profiles which do not evaluate that local gate.
+    let optional_skipped = if optional_skip_gate {
+        oxo_flow_core::readiness::optional_skip_statuses(&config, base_dir)
+    } else {
+        Vec::new()
+    };
+    // Missing required source inputs (issue #1646): the same gate `run`
+    // applies before scheduling, judged against the shared read-only source
+    // view (repository symlinks `run` would materialize).
+    let missing_sources = missing_source_records_with_view(
+        &config,
+        &dag,
+        &order,
+        base_dir,
+        &workflow_dir,
+        &wildcard_values,
+        Some(&source_view),
+    );
+    // E011 shell-safety / command-preparation blockers collected while
+    // printing the rule listing and rendered into the JSON `blocked` array.
+    let mut shell_safety_findings: Vec<ShellSafetyFinding> = Vec::new();
+
     for (i, rule_name) in order.iter().enumerate() {
         let rule = config
             .get_rule(rule_name)
@@ -894,6 +939,40 @@ async fn dry_run_command_inner(
             .find(|r| r.name == *rule_name)
             .map(|r| !r.status.is_skip())
             .unwrap_or(true);
+        // Validate the SAME effective command `run` executes (issue #1646
+        // review MUST-FIX 3): script/interpreter build, scratch/workflow-root
+        // anchoring, shell prelude, and sensitive-value routing via the
+        // shared executor helper, judged against the normalized executor
+        // workdir. The display line keeps the authored command masked.
+        let validation_finding = if would_execute {
+            match oxo_flow_core::executor::process::prepare_rule_command(
+                rule,
+                &rule_scope,
+                &interpreter_map,
+                &executor_workdir,
+                command_workflow_root,
+                config.defaults.shell_prelude.as_deref(),
+                &sensitive_values,
+                preview_limits,
+            ) {
+                Ok(Some(prepared)) => shell_safety_finding(
+                    rule_name,
+                    "shell",
+                    &prepared.routed,
+                    &executor_workdir,
+                    &sensitive_values,
+                ),
+                Ok(None) => None,
+                Err(error) => Some(command_preparation_finding(
+                    rule_name,
+                    "shell",
+                    &error,
+                    &sensitive_values,
+                )),
+            }
+        } else {
+            None
+        };
         if let Some(ref cmd) = rule.shell {
             let rendered = oxo_flow_core::executor::process::render_shell_command(
                 cmd,
@@ -901,40 +980,39 @@ async fn dry_run_command_inner(
                 &rule_scope,
                 preview_limits,
             );
-            // Validate the UNMASKED rendered command with the same
-            // workdir-aware gate `run` applies before spawning; only the
-            // display line masks sensitive values (issue #99 B1).
-            let blocked = would_execute.then(|| {
-                shell_safety_finding(rule_name, "shell", &rendered, base_dir, &sensitive_values)
-            });
-            let finding = blocked.flatten();
             let expanded =
                 oxo_flow_core::executor::process::mask_sensitive(&rendered, &sensitive_values);
-            if let Some(finding) = &finding {
+            if let Some(finding) = &validation_finding {
                 eprintln!(
                     "     command: {}  {}",
                     expanded,
-                    format!("(blocked: E011 — {})", finding.description)
+                    format!("(blocked: {} — {})", finding.code, finding.description)
                         .red()
                         .bold()
                 );
-                shell_safety_findings.push(finding.clone());
             } else {
                 eprintln!("     command: {}", expanded);
             }
         }
+        if let Some(finding) = validation_finding {
+            shell_safety_findings.push(finding);
+        }
         if would_execute && let Some(pre_cmd) = rule.pre_exec.as_deref() {
-            let rendered_pre = oxo_flow_core::executor::process::render_shell_command(
-                pre_cmd,
+            // Run validates pre_exec after the render below but BEFORE the
+            // shell prelude and sensitive routing (process.rs), against the
+            // normalized executor workdir — keep that parity.
+            let rendered_pre = oxo_flow_core::executor::process::render_pre_exec_command(
                 rule,
+                pre_cmd,
                 &rule_scope,
+                &executor_workdir,
                 preview_limits,
             );
             if let Some(finding) = shell_safety_finding(
                 rule_name,
                 "pre_exec",
                 &rendered_pre,
-                base_dir,
+                &executor_workdir,
                 &sensitive_values,
             ) {
                 eprintln!(
@@ -943,7 +1021,7 @@ async fn dry_run_command_inner(
                         &rendered_pre,
                         &sensitive_values
                     ),
-                    format!("(blocked: E011 — {})", finding.description)
+                    format!("(blocked: {} — {})", finding.code, finding.description)
                         .red()
                         .bold()
                 );
@@ -1058,21 +1136,19 @@ async fn dry_run_command_inner(
         );
     }
 
-    // Plan-time refusal blockers (issue #1646): the same errors `run` reports
-    // before scheduling (E011 shell safety, missing required source input).
-    if !shell_safety_findings.is_empty() || !missing_sources.is_empty() {
+    // Plan-time refusal blockers (issue #1646): E011 shell-safety and command
+    // preparation findings render here; missing-source findings are printed
+    // once by the bail error below (same wording as `run`, no duplicate text).
+    if !shell_safety_findings.is_empty() {
         eprintln!("\n  {} plan is not runnable:", "✗".red().bold());
         for finding in &shell_safety_findings {
             eprintln!(
-                "    [E011] rule '{}' ({}): {}",
-                finding.rule, finding.source, finding.message
+                "    [{}] rule '{}' ({}): {}",
+                finding.code, finding.rule, finding.source, finding.message
             );
             if let Some(ref hint) = finding.suggestion {
                 eprintln!("      {} {}", "hint:".yellow().bold(), hint);
             }
-        }
-        if !missing_sources.is_empty() {
-            eprintln!("  {}", missing_source_error(&missing_sources));
         }
     }
     let runnable = shell_safety_findings.is_empty()
@@ -1175,7 +1251,7 @@ async fn dry_run_command_inner(
         );
     } else {
         eprintln!(
-            "\n{} plan is not runnable — resolve the blockers above before running",
+            "\n{} plan is not runnable — resolve the reported blockers before running",
             "✗".red().bold()
         );
     }
@@ -1347,10 +1423,11 @@ async fn dry_run_command_inner(
             .iter()
             .map(|finding| {
                 serde_json::json!({
-                    "code": "E011",
-                    "kind": "shell_safety",
+                    "code": finding.code,
+                    "kind": finding.kind,
                     "rule": finding.rule,
                     "source": finding.source,
+                    "description": finding.description,
                     "message": finding.message,
                     "suggestion": finding.suggestion,
                 })
@@ -1365,15 +1442,7 @@ async fn dry_run_command_inner(
                 })
             }))
             .collect();
-        let optional_skipped_json: Vec<serde_json::Value> = optional_skipped
-            .iter()
-            .map(|status| {
-                serde_json::json!({
-                    "rule": status.rule,
-                    "missing": status.missing,
-                })
-            })
-            .collect();
+        let optional_skipped_json = optional_skipped_json(&optional_skipped);
 
         let mut output = serde_json::json!({
             "command": "dry-run",
@@ -1512,35 +1581,10 @@ async fn dry_run_command_inner(
         // Issue #1426/#1646: strict output verification preview, present
         // only when `--verify-outputs` was requested so workflows without
         // the flag keep their exact prior bytes.
-        if verify_outputs {
-            output["output_verification"] = if rerun {
-                serde_json::json!({
-                    "enabled": false,
-                    "reason": "--rerun bypasses strict output verification",
-                    "failures": [],
-                    "invalidated": [],
-                })
-            } else if let Some(strict) = &strict_verification {
-                serde_json::json!({
-                    "enabled": true,
-                    "failures": strict
-                        .failures
-                        .iter()
-                        .map(|failure| serde_json::json!({
-                            "rule": failure.rule,
-                            "path": failure.path,
-                            "reason": failure.reason,
-                        }))
-                        .collect::<Vec<_>>(),
-                    "invalidated": strict.invalidated,
-                })
-            } else {
-                serde_json::json!({
-                    "enabled": true,
-                    "failures": [],
-                    "invalidated": [],
-                })
-            };
+        if let Some(verification) =
+            output_verification_json(verify_outputs, rerun, strict_verification.as_ref())
+        {
+            output["output_verification"] = verification;
         }
         println!("{}", serde_json::to_string_pretty(&output)?);
         *json_written = true;
@@ -1649,25 +1693,56 @@ fn readiness_missing_inputs(
     paths.into_iter().collect()
 }
 
-/// Read-only mirror of `link_workflow_sources`' activation gate: in the
-/// two-directory mode (`workdir` outside the workflow repo) a `run` links
-/// referenced repo files into the workdir before the missing-source gate, so
-/// dry-run consults the repo view instead of mutating the workdir. Returns
-/// `None` in single-directory mode or when the workdir sits inside the repo
-/// (where the linking pass is skipped).
-fn dry_run_source_fallback(
-    workflow_dir: &std::path::Path,
-    workdir: &std::path::Path,
-) -> Option<PathBuf> {
-    let canon =
-        |path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let repo = canon(workflow_dir);
-    let wd = canon(workdir);
-    if repo != wd && !wd.starts_with(&repo) {
-        Some(workflow_dir.to_path_buf())
-    } else {
-        None
+fn optional_skipped_json(
+    statuses: &[oxo_flow_core::readiness::OptionalSkipStatus],
+) -> Vec<serde_json::Value> {
+    statuses
+        .iter()
+        .map(|status| {
+            serde_json::json!({
+                "rule": status.rule,
+                "missing": status.missing,
+            })
+        })
+        .collect()
+}
+
+fn output_verification_json(
+    verify_outputs: bool,
+    rerun: bool,
+    strict: Option<&crate::commands::run_preview::StrictVerificationPreview>,
+) -> Option<serde_json::Value> {
+    if !verify_outputs {
+        return None;
     }
+    Some(if rerun {
+        serde_json::json!({
+            "enabled": false,
+            "reason": "--rerun bypasses strict output verification",
+            "failures": [],
+            "invalidated": [],
+        })
+    } else if let Some(strict) = strict {
+        serde_json::json!({
+            "enabled": true,
+            "failures": strict
+                .failures
+                .iter()
+                .map(|failure| serde_json::json!({
+                    "rule": failure.rule,
+                    "path": failure.path,
+                    "reason": failure.reason,
+                }))
+                .collect::<Vec<_>>(),
+            "invalidated": strict.invalidated,
+        })
+    } else {
+        serde_json::json!({
+            "enabled": true,
+            "failures": [],
+            "invalidated": [],
+        })
+    })
 }
 
 #[cfg(test)]

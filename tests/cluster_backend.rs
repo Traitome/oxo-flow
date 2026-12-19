@@ -346,7 +346,7 @@ fn dry_run_will_run_set_equals_driver_submitted_set() {
         .iter()
         .filter(|p| {
             let s = p["status"].as_str().unwrap();
-            s != "skip" && s != "skip-when-condition"
+            s != "skip" && s != "skip-when-condition" && s != "skip-optional-inputs"
         })
         .map(|p| p["name"].as_str().unwrap().to_string())
         .collect();

@@ -9806,6 +9806,8 @@ fn cli_dry_run_fresh_workdir_readiness_matches_run_source_view() {
     );
 
     // Plain dry-run (no --samples) prints the same source-view readiness.
+    // S2's missing required input makes the plan non-runnable (issue #1646);
+    // the readiness/input-status view must still agree with `run`.
     let plain = oxo_flow_cmd()
         .args([
             "dry-run",
@@ -9817,14 +9819,27 @@ fn cli_dry_run_fresh_workdir_readiness_matches_run_source_view() {
         .output()
         .unwrap();
     assert!(
-        plain.status.success(),
-        "plain dry-run:\n{}",
+        !plain.status.success(),
+        "plain dry-run with a missing required source must fail (#1646):\n{}",
         String::from_utf8_lossy(&plain.stderr)
     );
     let parsed: serde_json::Value =
         serde_json::from_slice(&plain.stdout).expect("dry-run stdout must be pure JSON");
     assert_eq!(parsed["samples"]["ready"], 1, "{parsed}");
     assert_eq!(parsed["samples"]["ready_names"], serde_json::json!(["S1"]));
+    assert_eq!(parsed["runnable"], serde_json::json!(false), "{parsed}");
+    assert_eq!(
+        parsed["missing_inputs"],
+        serde_json::json!(["data/S2_R2.fastq.gz"]),
+        "{parsed}"
+    );
+    assert!(
+        parsed["blocked"].as_array().is_some_and(|blocked| blocked
+            .iter()
+            .any(|entry| entry["code"] == "MISSING_SOURCE"
+                && entry["input"] == "data/S2_R2.fastq.gz")),
+        "{parsed}"
+    );
     // Issue #1644 review: per-rule concrete input status uses the same
     // source view as the readiness report — linked repo inputs are ✓, and the
     // genuinely missing input is ✗.
@@ -9836,6 +9851,10 @@ fn cli_dry_run_fresh_workdir_readiness_matches_run_source_view() {
     assert!(
         plain_stderr.contains("input ✗: data/S2_R2.fastq.gz"),
         "missing input status must stay ✗, got:\n{plain_stderr}"
+    );
+    assert!(
+        !plain_stderr.contains("To execute:"),
+        "blocked plan must not suggest a run command: {plain_stderr}"
     );
 
     // dry-run never mutates the fresh workdir.
@@ -9905,17 +9924,40 @@ fn cli_parent_dir_input_waits_and_aborts_consistently() {
         .output()
         .unwrap();
     assert!(
-        plain_dry.status.success(),
-        "plain dry-run:\n{}",
+        !plain_dry.status.success(),
+        "plain dry-run must refuse the missing required source (#1646):\n{}",
         String::from_utf8_lossy(&plain_dry.stderr)
     );
     let plain_parsed: serde_json::Value =
         serde_json::from_slice(&plain_dry.stdout).expect("dry-run stdout must be pure JSON");
     assert_eq!(plain_parsed["samples"]["ready"], 0, "{plain_parsed}");
+    assert_eq!(
+        plain_parsed["runnable"],
+        serde_json::json!(false),
+        "{plain_parsed}"
+    );
+    assert_eq!(
+        plain_parsed["missing_inputs"],
+        serde_json::json!(["sub/../data/S1.fq"]),
+        "{plain_parsed}"
+    );
+    assert!(
+        plain_parsed["blocked"]
+            .as_array()
+            .is_some_and(|blocked| blocked
+                .iter()
+                .any(|entry| entry["code"] == "MISSING_SOURCE"
+                    && entry["input"] == "sub/../data/S1.fq")),
+        "{plain_parsed}"
+    );
     assert!(
         String::from_utf8_lossy(&plain_dry.stderr).contains("input ✗: sub/../data/S1.fq"),
         "per-rule status must agree with waiting readiness:\n{}",
         String::from_utf8_lossy(&plain_dry.stderr)
+    );
+    assert!(
+        !String::from_utf8_lossy(&plain_dry.stderr).contains("To execute:"),
+        "blocked plan must not suggest a run command"
     );
 
     let ready_run = oxo_flow_cmd()

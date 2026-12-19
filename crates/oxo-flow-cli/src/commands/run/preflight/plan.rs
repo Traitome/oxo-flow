@@ -114,15 +114,7 @@ pub(crate) async fn replay_and_verify_completions(
     // the scheduler.
     let tombstone_keep: std::collections::HashSet<String> = {
         let ck = checkpoint.lock().await;
-        ck.tombstones
-            .keys()
-            .filter(|rule| {
-                dag.dependents(rule)
-                    .map(|deps| deps.iter().all(|d| ck.completed_rules.contains(d)))
-                    .unwrap_or(true)
-            })
-            .cloned()
-            .collect()
+        crate::commands::run_preview::tombstone_keep_set(&ck, dag)
     };
 
     // ── Checkpoint re-entry replay (issue #78 P3) ────────────────────────
@@ -194,15 +186,7 @@ pub(crate) async fn replay_and_verify_completions(
     // for the strict analysis and the scheduler (review HIGH-1/LOW-1).
     let tombstone_keep: std::collections::HashSet<String> = {
         let ck = checkpoint.lock().await;
-        ck.tombstones
-            .keys()
-            .filter(|rule| {
-                dag.dependents(rule)
-                    .map(|deps| deps.iter().all(|d| ck.completed_rules.contains(d)))
-                    .unwrap_or(true)
-            })
-            .cloned()
-            .collect()
+        crate::commands::run_preview::tombstone_keep_set(&ck, dag)
     };
 
     // ── Strict output verification (issue #1426) ─────────────────────────

@@ -150,7 +150,7 @@ Rules are judged per sample:
   readiness — the executor skips them when their inputs are absent, and both
   `validate --json` and `dry-run --json` classify such rules under
   `optional_skipped` (`[{"rule": "...", "missing": ["..."]}]`) instead of
-  `missing_inputs`. The preview plan marks the rule `[skip: optional inputs
+  `missing_inputs` when judging the same effective config and workdir. The preview plan marks the rule `[skip: optional inputs
   missing]` so it matches execution. (In local `run`, a required
   non-optional downstream blocked directly or transitively by such a skip
   fails the run at execution time; the `run --profile` cluster driver does
@@ -277,20 +277,34 @@ the rest of the plan stays runnable.
 `runnable` is `true` only when `blocked` is empty and the existing
 `metadata` contract has no error findings and `env_manifest_issues` is empty
 (those pre-existing gates also exit non-zero after the document). `blocked`
-is empty on an executable plan; `optional_skipped` is shared verbatim with
-`validate --json`.
+entries use `code: "E011"` / `kind: "shell_safety"` for shell-safety blocks,
+`code: "COMMAND_PREP"` / `kind: "command_preparation"` when a rule command
+cannot be prepared (run fails the rule before spawn), and
+`code: "MISSING_SOURCE"` / `kind: "missing_source"` for absent required
+sources; `blocked` is empty on an executable plan. `optional_skipped` is
+shared with `validate --json` when both judge the same effective config and
+workdir (`validate` always resolves against the workflow file's directory;
+`dry-run --workdir`, `--profile`, `--samples`, and config overrides can
+change its base/effective config).
 
 ## Strict Output Verification Preview
 
 `dry-run --verify-outputs` previews `run --verify-outputs` and `resume`'s
 default manifest verification (issue #1426/#1646). It verifies recorded
 output manifests for checkpoint-completed rules **read-only** with the same
-shared verifier `run` uses (no checkpoint write, no file mutation) and
-computes the same invalidation closure: a failed rule and its completed
-downstream are shown as `run` / `rerun` with their concrete failure reasons,
-mirroring `run`'s cascade. `--rerun` bypasses verification exactly as on
-`run`. The JSON document gains an additive `output_verification` object only
-when the flag is present:
+shared verifier `run` uses (no checkpoint write, no file mutation), on the
+same post-invalidation checkpoint state `run` judges (interrupted, config,
+and input invalidation phases already applied; a config-invalidated or
+interrupted rule reports that reason instead of a strict failure). The
+`failures` evidence and `invalidated` rerun set cover completed rules in the
+previewed execution set: a failed rule and its completed downstream are shown
+as `run` / `rerun`, while never-completed consumers and out-of-target rules
+are not reported as invalidated reruns (`run` may still clear checkpoint
+credit for completed dependent records outside a target subset). `--rerun`
+bypasses verification exactly as on `run`. `resume --trust-mtime` restores
+size+mtime fidelity on resume; `dry-run` has no `--trust-mtime` flag and
+previews the strict check as-is. The JSON document gains an additive
+`output_verification` object only when the flag is present:
 
 ```json
 "output_verification": {
@@ -346,6 +360,9 @@ Per-rule status markers:
 | `[rerun: upstream of X]` | A completed producer regenerates first because rule X needs its (tombstoned or missing) outputs — lazy cascade-up |
 | `[skip: up to date]` | Checkpoint hit — work stays protected |
 | `[skip: when condition false]` | The rule's `when` condition evaluates to false against the merged config — `run` skips it regardless of invalidation state |
+| `[skip: optional inputs missing]` | Optional rule with absent inputs — local execution skips it (cluster-routed `--profile` plans do not apply this gate) |
+| `[run: interrupted mid-run — outputs may be partial]` | The previous execution died mid-flight; outputs are untrusted and re-run |
+| `[run: strict output verification failed: …]` | `--verify-outputs` found a completed rule's recorded output manifest missing/changed/unhashed — it and its completed downstream re-run |
 
 The headline (`Plan: would run: N | skip: M | completed: K`) answers the
 question that matters before any run: **what happens next** — how many
@@ -527,8 +544,9 @@ stderr or the exit code:
 
 Status values: `run-never-completed`, `run-input-changed`,
 `run-config-changed`, `run-outputs-missing`, `run-cascaded`,
-`run-cascaded-upstream`, `run-forced`, `skip`, `skip-fresh`,
-`skip-when-condition`.
+`run-cascaded-upstream`, `run-forced`, `run-interrupted`,
+`run-output-verification-failed`, `skip`, `skip-fresh`,
+`skip-when-condition`, `skip-optional-inputs`.
 The metadata contract appears under the top-level keys
 `"metadata"` (the same stable, sorted findings array `validate --json`
 reports — see the [metadata contract reference](../reference/workflow-format.md#metadata-contract-workflowmetadata_schema))
@@ -591,11 +609,13 @@ rule with and therefore the same expansion the human listing shows.
 `command` is the shell rendered from that same per-instance scope.
 `missing_inputs` is the flattened, deduplicated
 list behind the `input ✗` lines and `Sample readiness:` section — the same
-field and semantics `validate --json` reports, so a CI gate sees the static
-unproducible inputs without parsing the human text. Optional rules'
+field and semantics `validate --json` reports when both judge the same
+effective config and workdir, so a CI gate sees the static unproducible
+inputs without parsing the human text. Optional rules'
 missing inputs are classified separately under `optional_skipped` (same shape
-and contents as `validate --json`) and never appear in `missing_inputs`;
-`runnable` and `blocked` mirror the refusal gates described in
+and contents as `validate --json` under the same effective config/workdir)
+and never appear in `missing_inputs`; `runnable` and `blocked` mirror the
+refusal gates described in
 [Runnability and refusal parity](#runnability-and-refusal-parity). Directory
 inputs
 produced by upstream rules are satisfied by any upstream declared output

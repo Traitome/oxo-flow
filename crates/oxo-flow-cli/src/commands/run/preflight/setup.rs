@@ -99,7 +99,7 @@ pub(crate) async fn resolve_run_setup(
     // Issue #427: absolutize the effective workdir once — the lock file
     // path, workflow_root comparison, and expand.rs's runtime_workdir
     // comparison all want canonical forms.
-    let workdir_effective = normalize_dots(absolutize(workdir.unwrap_or(&workdir_default))?);
+    let workdir_effective = effective_workdir(workdir, &workdir_default)?;
     // Surface the lock error's suggestion (issue #158): without it a user
     // hitting a busy workdir learns WHAT is wrong but not that the lock
     // auto-releases when the other process exits.

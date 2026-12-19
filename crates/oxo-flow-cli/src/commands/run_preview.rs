@@ -198,6 +198,10 @@ pub struct RunPreview {
     pub protected_outside: usize,
     /// Cascade chains (seed → … → queue-level rule) for the display.
     pub cascade_chains: Vec<Vec<String>>,
+    /// Checkpoint clone after the same pre-strict invalidation phases `run`
+    /// applies (interrupted, config-change, input-manifest): the state
+    /// strict output verification must judge (issue #1646 review).
+    pub(crate) post_invalidation_checkpoint: CheckpointState,
 }
 
 /// The executor's freshness gate for a rule with no checkpoint entry:
@@ -408,6 +412,7 @@ pub fn preview_run_plan_with(
                 .filter(|name| !order.contains(name))
                 .count(),
             cascade_chains: Vec::new(),
+            post_invalidation_checkpoint: clone,
         };
     }
 
@@ -515,6 +520,10 @@ pub fn preview_run_plan_with(
     // 3b. Tombstone-aware skip: a tombstoned rule stays skipped while every
     //     dependent remains completed (mirrors run's skip loop).
     let tombstone_keep: HashSet<String> = tombstone_keep_set(&clone, dag);
+    // Snapshot the state run's strict verification judges: the checkpoint
+    // after reconcile/config/input invalidation, before strict removal and
+    // tombstone cascade-up (issue #1646 review MUST-FIX 4).
+    let post_invalidation_checkpoint = clone.clone();
 
     // 3b-strict. Preview of strict output verification (`run --verify-outputs`
     // / `resume` default, issue #1426/#1646): the precomputed failure closure
@@ -588,7 +597,7 @@ pub fn preview_run_plan_with(
             RuleStatus::OutputVerificationFailed {
                 reason: format!("strict output verification failed: {}", failure.reason),
             }
-        } else if strict_invalidated.contains(name) {
+        } else if strict_invalidated.contains(name) && completed_original.contains(name) {
             RuleStatus::Cascaded {
                 from: nearest_seed(name, dag, &strict_seeds),
             }
@@ -701,6 +710,7 @@ pub fn preview_run_plan_with(
         will_skip,
         protected_outside,
         cascade_chains,
+        post_invalidation_checkpoint,
     }
 }
 

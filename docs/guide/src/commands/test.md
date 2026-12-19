@@ -161,9 +161,11 @@ oxo-flow test pipeline.oxoflow --deep --json   # CI preflight gate
 
 ## Exit Codes
 
-- `0` — all checks passed (warnings do not fail)
+- `0` — all checks passed (warnings do not fail; an optional rule flagged as
+  skipped for absent inputs does not fail the dry-run step)
 - `1` — validation, lint, or a `D001` deep-check finding (see above); a
-  failed `--run` step or a missing `--output` file also exits `1`
+  failed `--run` step, a missing `--output` file, or a `dry-run` refusal
+  (E011 shell-safety block, missing required source input) also exits `1`
 
 The general `run` exit-code contract is documented in
 [`run`](run.md#exit-codes).

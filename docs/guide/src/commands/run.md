@@ -2112,7 +2112,8 @@ re-executes the rule **and its completed downstream** with a warning naming
 the rule, path, and reason — a dependent whose own output is intact but was
 built from the damaged artifact must not stay skipped. `dry-run
 --verify-outputs` previews this read-only, reporting the same failure
-evidence and rerun closure under `output_verification` (see
+evidence and the completed-rerun closure scoped to the previewed execution
+set under `output_verification` (see
 [`dry-run`](dry-run.md#strict-output-verification-preview)). Consequences
 worth knowing before a resume:
 

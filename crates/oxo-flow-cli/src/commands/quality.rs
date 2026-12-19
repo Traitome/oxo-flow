@@ -165,6 +165,7 @@ pub async fn validate_command(
                         "errors": [],
                         "warnings": [],
                         "missing_inputs": [],
+                        "optional_skipped": [],
                         "metadata": metadata_findings_json(&metadata_report.findings),
                         "metadata_digest": &cfg.metadata_digest,
                     });

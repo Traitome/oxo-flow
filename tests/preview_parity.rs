@@ -72,7 +72,10 @@ fn preview_plan(dir: &Path, dry_args: &[&str]) -> (HashSet<String>, HashSet<Stri
             Some(status) if status.starts_with("run-") => {
                 will_run.insert(name);
             }
-            Some("skip") | Some("skip-when-condition") | Some("skip-fresh") => {
+            Some("skip")
+            | Some("skip-when-condition")
+            | Some("skip-fresh")
+            | Some("skip-optional-inputs") => {
                 will_skip.insert(name);
             }
             other => panic!("unknown plan status {other:?} for {name}: {entry}"),
