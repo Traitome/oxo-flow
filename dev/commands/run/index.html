@@ -6051,8 +6051,9 @@ there is no parsed command to report. A <code>--json</code> placed after trailin
 <code>KEY=VALUE</code> override tokens is still recognized as the global flag for this
 document; the misplaced flag itself is rejected with actionable guidance
 (command flags belong before the overrides). <code>status</code> is <code>"completed"</code> only
-when the run finished with zero required failures and was not interrupted;
-every other exit is <code>"failed"</code>. A run stopped by a <code>[resource_budget]
+when the run finished with zero required failures and no required non-optional
+rule was blocked (directly or transitively) by a skipped optional upstream,
+and was not interrupted; every other exit is <code>"failed"</code>. A run stopped by a <code>[resource_budget]
 max_cost</code> cap reports the structured status <code>cost_budget_exceeded</code> in this
 summary; a run whose last settle breaches the cap with nothing left
 undispatched keeps its own <code>completed</code>/<code>failed</code> status and instead carries
@@ -8159,7 +8160,7 @@ reviewed-patch repair is a <code>run</code>-time decision.</p>
 </tr>
 <tr>
 <td><code>1</code></td>
-<td>Run failure — a <code>required</code> rule failed (a plain <code>--keep-going</code> failure summary still exits non-zero; only <code>required = false</code> failures leave the exit code at 0)</td>
+<td>Run failure — a <code>required</code> rule failed, or a required non-optional rule was blocked (directly or transitively) because an optional upstream rule was skipped for missing inputs. A <code>required = false</code> rule failure still leaves the exit code at 0 (its dependents are blocked); a <code>required = false</code> dependent blocked by a skipped optional upstream also stays best-effort (exit 0). A plain <code>--keep-going</code> failure summary still exits non-zero</td>
 </tr>
 <tr>
 <td><code>130</code> / <code>143</code> / <code>129</code></td>
@@ -8186,6 +8187,21 @@ and <a href="../test/#exit-codes"><code>test</code></a>.</p>
   <code>required</code> rule failed — scripts and the web UI (which classifies by
   exit code) see the truth. Only <code>required = false</code> failures leave the
   exit code at 0.</li>
+<li><strong>Optional rules with blocked dependents:</strong> an optional rule skipped because
+  its inputs are absent (<code>optional = true</code> or <code>optional = "any"</code>) is a
+  successful skip when nothing required depends on its output. If a
+  non-optional dependent is blocked because the skipped producer wrote no
+  output — directly or transitively through a blocked intermediate, including
+  a <code>required = false</code> one — a <code>required = true</code> dependent fails the run
+  (non-zero exit, <code>--json</code> <code>status: "failed"</code>, each blocked required rule in
+  <code>results.failed</code> and <code>results.blocked</code>, and a failure summary naming the
+  blocked rule and the skipped optional upstream). A <code>required = false</code>
+  dependent stays best-effort and leaves the exit code at 0, but a required
+  rule downstream of it still fails. The skipped-optional verdict is a
+  <strong>local-executor</strong> contract: <code>run --profile</code> (cluster driver) does not
+  evaluate the local <code>optional_inputs_missing</code> gate, so this skip/blocked
+  accounting and required-failure verdict do not apply there. See
+  <a href="../../reference/workflow-format/#optional-and-required-rules">Optional and Required Rules</a>.</li>
 <li>The <code>--retry</code> flag re-runs failed jobs up to N times before marking them as failed</li>
 <li>A timeout of <code>0</code> means no timeout</li>
 <li>Resource constraints (<code>threads</code>, <code>memory</code>) in rules are checked against available resources before execution</li>

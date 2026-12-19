@@ -10207,6 +10207,29 @@ error, never a silently missing rule.</p>
 <p>When a rule is skipped because none of its optional inputs exist, non-optional
 dependents are skipped too ("blocked by skipped upstream dependency") instead of
 executing a doomed shell command on missing files.</p>
+<p>A skipped optional rule is <strong>not</strong> a failure when nothing required depends on
+it: the run succeeds and counts the rule as skipped. However, if a <strong>required</strong>
+(<code>required = true</code>, the default) non-optional dependent is blocked because an
+optional upstream rule was skipped for missing inputs — directly or
+transitively through an intermediate blocked rule, including one marked
+<code>required = false</code> — the run fails instead of reporting <code>completed</code> with the
+dependent's declared output missing. The exit code is non-zero, <code>--json</code>
+reports <code>status: "failed"</code> with each blocked required rule in <code>results.failed</code>
+(and <code>results.blocked</code>), and the failure summary names the blocked rule
+together with the skipped optional upstream and its skip reason. The blocked
+rules are persisted as failed in the checkpoint so <code>status</code> and <code>resume</code> see
+the incomplete state; a later run proceeds normally once an input satisfies
+the optional producer. To keep a dependent best-effort, declare
+<code>required = false</code> on it (the block is reported but the run exits 0 — note
+that a required rule downstream of that best-effort rule is still blocked and
+fails); make the dependent optional (or gate it with a <code>when</code> condition) so it
+evaluates its own inputs or is pruned; give an <code>optional = "any"</code> rule an
+unconditional fallback input so it still produces its output; or consume the
+optional output only when present.</p>
+<p>This skipped-optional skip/blocked accounting and required-failure verdict are
+a <strong>local-executor</strong> contract: <code>run --profile</code> (the cluster driver) does not
+run the local <code>optional_inputs_missing</code> gate, so cluster jobs follow the
+cluster scheduler's own status semantics instead.</p>
 <h3 id="logging-and-benchmarking">Logging and Benchmarking<a class="headerlink" href="#logging-and-benchmarking" title="Permanent link">#</a></h3>
 <table>
 <thead>

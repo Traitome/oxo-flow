@@ -3984,6 +3984,28 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#optional-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional rule
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#blocked-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Blocked rule
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -5074,6 +5096,28 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#optional-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional rule
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#blocked-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Blocked rule
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -5761,6 +5805,37 @@ anything — the stale output stays on disk. Restoring the sample file clears
 the report; when its content changed, the existing input-manifest
 invalidation re-executes the rule. See
 <a href="../../commands/status/#orphaned-completions">Orphaned completions</a>.</p>
+<hr />
+<h3 id="optional-rule">Optional rule<a class="headerlink" href="#optional-rule" title="Permanent link">#</a></h3>
+<p>A rule whose declared inputs may be absent without failing the run. <code>optional
+= true</code> skips the rule when <strong>any</strong> declared input is missing; <code>optional =
+"any"</code> (the alternative-input pattern) runs when <strong>at least one</strong> declared
+input exists and skips only when none do. A skipped optional rule produces no
+outputs, so non-optional dependents that need those outputs are blocked
+instead of executing on missing files. A skipped optional rule is a successful
+skip when nothing required depends on it; if a required (<code>required = true</code>)
+non-optional dependent is blocked directly or transitively (including through
+a <code>required = false</code> blocked intermediate) because an optional upstream was
+skipped for missing inputs, the run fails (exit code 1, <code>--json</code> <code>status:
+"failed"</code>, each blocked required rule persisted as failed) rather than
+reporting <code>completed</code>. A <code>required = false</code> dependent stays best-effort and
+leaves the exit code at 0, but a required rule downstream of it still fails.
+This skipped-optional verdict is <strong>local-executor-only</strong>: <code>run --profile</code> does
+not evaluate <code>optional_inputs_missing</code>. See
+<a href="../workflow-format/#optional-and-required-rules">Optional and Required Rules</a>.</p>
+<hr />
+<h3 id="blocked-rule">Blocked rule<a class="headerlink" href="#blocked-rule" title="Permanent link">#</a></h3>
+<p>A rule that did not execute because one of its upstream dependencies failed or
+was skipped for missing optional inputs. Its checkpoint record is not marked
+completed; a dependent of a failed or skipped rule is blocked transitively.
+Blocked rules are listed in the run's <code>Blocked rules (did not run)</code> failure
+summary and counted under <code>results.blocked</code> in <code>--json</code>. The exit code depends
+on which rule is required and why it was blocked: a <code>required = false</code> rule
+failure leaves the run exit code at 0 (its dependents stay blocked), while a
+required non-optional rule blocked by a skipped optional upstream fails the run
+(exit code 1); a <code>required = false</code> dependent blocked by that skip also stays
+best-effort (exit 0). The skipped-optional verdict is local-executor-only —
+<code>run --profile</code> does not evaluate <code>optional_inputs_missing</code> (issue #1624).</p>
 <hr />
 <h2 id="environments">Environments<a class="headerlink" href="#environments" title="Permanent link">#</a></h2>
 <h3 id="environment-backend">Environment Backend<a class="headerlink" href="#environment-backend" title="Permanent link">#</a></h3>

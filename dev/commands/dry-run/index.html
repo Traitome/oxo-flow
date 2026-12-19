@@ -4858,8 +4858,12 @@ batches:</p>
   may declare expensive secondary artifacts only there (deliberately
   absent from <code>output</code>), and downstream <code>expand_inputs</code> consumers read
   them during the run, so they are not "missing".</li>
-<li><code>optional = true</code> rules do not block readiness — the executor skips them
-  when their inputs are absent.</li>
+<li>Optional rules (<code>optional = true</code> / <code>optional = "any"</code>) do not block
+  readiness — the executor skips them when their inputs are absent. (In local
+  <code>run</code>, a required non-optional downstream blocked directly or transitively
+  by such a skip fails the run at execution time; the <code>run --profile</code> cluster
+  driver does not evaluate <code>optional_inputs_missing</code>. See
+  <a href="../../reference/workflow-format/#optional-and-required-rules">Optional and Required Rules</a>.)</li>
 <li>Missing files that belong to no specific sample (shared references) are
   reported as workflow-level inputs that block every sample.</li>
 <li>Relative paths resolve against the workflow file's directory — the same

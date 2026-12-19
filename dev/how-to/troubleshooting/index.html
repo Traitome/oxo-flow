@@ -5412,7 +5412,15 @@ executes instead of "succeeding" from stale checkpoint outputs.</p>
 <li>Restore the source files (re-download, re-copy, or fix the path in the
    workflow config)</li>
 <li>Check the <code>sample_pattern</code>/<code>samples</code> declaration if the file layout changed</li>
-<li>If the input is genuinely optional, mark the rule <code>optional = true</code></li>
+<li>If the input is genuinely optional, mark the rule <code>optional = true</code> (or
+   <code>optional = "any"</code> when any one of several alternative inputs should
+   suffice). In local runs, if a required non-optional downstream (directly or
+   transitively, even through a <code>required = false</code> blocked intermediate)
+   declares the optional rule's output, the skipped producer leaves that
+   dependent blocked and the local run fails; mark a final best-effort
+   dependent <code>required = false</code>, or give the optional rule a fallback input so
+   it still produces output. The <code>run --profile</code> cluster driver does not
+   evaluate <code>optional_inputs_missing</code></li>
 <li>Re-run <code>oxo-flow validate workflow.oxoflow</code> to confirm the fix</li>
 </ol>
 <blockquote>
