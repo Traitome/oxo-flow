@@ -198,30 +198,41 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
 
 ### HPC Modules
 
-- **Detection**: Checks for `modulecmd` or `module` on `$PATH` and requires a
-  successful version probe (`modulecmd bash --version` for Environment
-  Modules, `--version` for Lmod/direct shims, with version output on stdout or
-  stderr) with non-empty output. A broken wrapper (nonzero exit or empty
-  output) is reported as unavailable.
+- **Detection**: Sources the module init chain the rule wrapper uses
+  (`/etc/profile.d/modules.sh`, `/etc/profile.d/lmod.sh`,
+  `/etc/profile.d/z00_lmod.sh`, `$MODULESHOME/init/bash`, and the common
+  `/usr/share/modules`, `/usr/share/Modules`, `/opt/Modules/default` bash
+  init scripts; `OXO_FLOW_MODULE_INIT_PATHS` overrides the list, and an empty
+  value disables init sourcing). Prefers the sourced `module` function, then
+  `$LMOD_CMD`, then `modulecmd`; requires a successful version probe with
+  meaningful output (rejecting error-like output). A found-but-broken wrapper
+  is reported as such, distinct from the not-installed diagnosis.
 - **Resolution**: Parses the module list from `environment.modules`
   (comma- and/or whitespace-separated; names are limited to `[A-Za-z0-9._/-]`
   and may not start with `-`)
-- **Verification**: `env check` and the run preflight/bootstrap resolve every
-  declared module through the host module system — `module show` / `module
-  --show`, falling back to `module load` — using the same init-script block as
-  the rule wrapper. An unresolvable module fails closed and is named in the
-  error before the environment is marked ready; probes are cached per module
-  list so rules sharing an environment do not repeat them. `validate` and
-  static spec-file checks stay offline and host-independent; on a host without
-  `modulecmd`/`module` the existing unavailable-backend diagnosis is kept.
-- **Activation**: Initializes the module system (sources `/etc/profile.d/modules.sh` or common Lmod/Modules init scripts), then runs `module load <modules>` before the command. When no init script is present but a `modulecmd` binary is on `PATH`, the wrapper synthesizes the `module` shell function from `modulecmd`. Fails with a clear error if neither `module` nor `modulecmd` is available.
-- **Usage**: Set `environment.modules = ["gcc/11.2", "cuda/11.7"]` in the rule. Modules are used only when `environment.modules` is declared alone — combining it with any other backend fails loudly instead of silently dropping the module loads.
+- **Verification**: `env check` and the run preflight/bootstrap run under the
+  rule shell's environment policy — `env_clear` plus `PATH`/`HOME`/`LANG`/
+  `LC_*`, `OXO_FLOW_ENV_PASSTHROUGH`, and the rule's declared `envvars` — so
+  an ambient `MODULEPATH` is not read unless passed through or declared.
+  Modules load sequentially in declared order in one shell (evaluating emitted
+  load code and letting later modules see earlier loads). Both exit status and
+  known failure diagnostics in captured stdout/stderr are checked (catching
+  legacy Environment Modules / quiet Lmod wrappers that exit 0 while printing
+  `Unable to locate a modulefile ...`). An unresolvable module fails closed and
+  is named with its reason before the environment is marked ready; probes are
+  cached per rule environment + init selection + module list and bounded by a
+  30 s timeout (async callers run them on the blocking pool). `validate` and
+  static spec-file checks stay offline and host-independent.
+- **Activation**: Source the same init chain, then `module load <modules>`
+  before the command. Without an init script the wrapper synthesizes `module`
+  from `$LMOD_CMD` or `modulecmd`; the command is `module load <modules> && <command>`. Fails with a clear error when no module command is available.
+- **Usage**: Set `environment.modules = ["gcc/11.2", "cuda/11.7"]` in the rule. Modules are used only when `environment.modules` is declared alone — combining it with any other backend fails loudly instead of silently dropping the module loads. Declare site variables such as `MODULEPATH` in `rules.envvars` (or re-admit an ambient variable through `OXO_FLOW_ENV_PASSTHROUGH`) so both the verifier and the rule shell see them.
 - **Site quirks (live-verified)**: the wrap mutates `$PATH` inside the rule's
   shell, so a same-named binary from a user-level tool manager (e.g.
   `~/.pixi/bin`, `~/.local/bin`, a conda base) **shadows** the
   module-provided one — probe with `command -v <tool>` when diagnosing. The
   init fallback chain covers Environment Modules under both
-  `/usr/share/modules` and `/usr/share/Modules`.
+  `/usr/share/modules` and `/usr/share/Modules` and Lmod init scripts.
 
 ### System
 

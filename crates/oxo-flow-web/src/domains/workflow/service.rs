@@ -331,11 +331,13 @@ pub fn prepare_pipeline(
         .with_operator_prefer(operator_prefer);
     // Fail closed (issue #1605): a spec that cannot select a backend is a
     // workflow defect, not a rule to silently drop from the setup list.
+    // Preview only renders commands (issue #1656 review F11): do not run host
+    // module probes or fail `/api/pipelines/prepare` for unresolved modules.
     let mut setup_cmds: Vec<String> = Vec::new();
     for rule in &config.rules {
         if let Some(env_spec) = config.resolve_environment(rule) {
             let cmd = env_resolver
-                .setup_command(&env_spec)
+                .setup_command_display(&env_spec)
                 .map_err(|e| format!("environment setup for '{}': {e}", rule.name))?;
             setup_cmds.push(format!("{}: {}", rule.name, cmd));
         }
@@ -864,6 +866,31 @@ mod tests {
             created_at: String::new(),
             updated_at: String::new(),
         }
+    }
+
+    /// Issue #1656 review F11: `/api/pipelines/prepare` only renders setup
+    /// commands; it must not probe the host module system or fail for
+    /// unresolvable modules.
+    #[test]
+    fn prepare_pipeline_renders_module_setup_without_host_probe() {
+        let toml = r#"
+[workflow]
+name = "prepare-modules"
+
+[[rules]]
+name = "align"
+shell = "echo aligned"
+
+[rules.environment]
+modules = ["definitely-missing/module-9.9"]
+"#;
+        let resp = prepare_pipeline(toml, false, false)
+            .expect("prepare must not fail on unresolvable modules");
+        assert_eq!(
+            resp.environment_setup_cmds,
+            vec!["align: true".to_string()],
+            "module setup is rendered as the no-op setup command"
+        );
     }
 
     /// Issue #467: a concrete input whose producer declares the same path

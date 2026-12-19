@@ -1208,10 +1208,19 @@ impl LocalExecutor {
         if env_spec.is_empty() {
             return Ok(());
         }
+        // Issue #1656: verify HPC modules in the rule shell's environment,
+        // off the async worker and before any cache/ready fast path.
+        let mut probe_envvars = rule.envvars.clone();
+        insert_tmpdir_vars(&mut probe_envvars, self.config.tmp_dir.as_deref());
+        self.env_resolver
+            .prepare_module_probe_async(env_spec, &probe_envvars)
+            .await?;
         // Issue #1605: every label/error/hint/dispatch decision in this
         // function follows the backend the resolver actually selects, never
         // the legacy first-declared `kind()`.
-        let selected_backend = self.env_resolver.selected_backend_or_offline(env_spec);
+        let selected_backend = self
+            .env_resolver
+            .selected_backend_or_offline_with_env(env_spec, &probe_envvars);
         let key = self.env_resolver.cache_key(env_spec);
         // Issue #1011: a persisted degraded marker means a previous run
         // re-solved this environment after a stale-lock fetch failure.
@@ -1256,7 +1265,10 @@ impl LocalExecutor {
             // at rule time). Re-verify in place; a failed check
             // invalidates the entry and falls through to the setup path
             // below instead of failing the rule later.
-            match self.env_resolver.verify_command(env_spec) {
+            match self
+                .env_resolver
+                .verify_command_with_env(env_spec, &probe_envvars)
+            {
                 Ok(Some(verify)) => {
                     if self.env_verify(&verify).await {
                         return Ok(());
@@ -1330,7 +1342,9 @@ impl LocalExecutor {
         // `conda env update --prune` re-resolves every dependency — live:
         // tcasia's majiq==2.5 pip resolution failed on a flaky mirror even
         // though the env was fully installed.
-        if let Ok(Some(verify)) = self.env_resolver.verify_command(env_spec)
+        if let Ok(Some(verify)) = self
+            .env_resolver
+            .verify_command_with_env(env_spec, &probe_envvars)
             && self.env_verify(&verify).await
         {
             self.env_resolver.cache_mark_ready(&key).await;
@@ -1446,7 +1460,9 @@ impl LocalExecutor {
         if self.env_resolver.cache_is_ready(&key).await {
             return Ok(());
         }
-        let setup_cmd = self.env_resolver.setup_command(env_spec)?;
+        let setup_cmd = self
+            .env_resolver
+            .setup_command_with_env(env_spec, &probe_envvars)?;
         // Some packages' post-link scripts download data during
         // `conda env create` (bioconductor-genomeinfodbdata fetches its
         // annotation tarballs) — before the new env's own ca-certificates
@@ -1536,7 +1552,10 @@ impl LocalExecutor {
                 // `conda env update --prune` left an env with no bin/ and
                 // exit code 0). Verify usability; on failure, tear the env
                 // down and retry setup once before reporting an error.
-                match self.env_resolver.verify_command(env_spec)? {
+                match self
+                    .env_resolver
+                    .verify_command_with_env(env_spec, &probe_envvars)?
+                {
                     None => {
                         // Store-managed envs (verify = None): re-home the
                         // freshly materialized dir into the store, then link
@@ -1968,7 +1987,9 @@ impl LocalExecutor {
         // path IS a sensitive value is rendered through its variable, so the
         // literal never re-enters the wrapper string / child argv. Other
         // backends ignore the list.
-        let selected_backend = self.env_resolver.selected_backend_or_offline(&resolved_env);
+        let selected_backend = self
+            .env_resolver
+            .selected_backend_or_offline_with_env(&resolved_env, &rule.envvars);
         let external_mounts = if selected_backend == "docker" {
             Some(external_bind_mounts_for(
                 mount_source,
@@ -2488,7 +2509,7 @@ impl LocalExecutor {
         let mut record = JobRecord {
             selected_backend: (!rule.environment.is_empty()).then(|| {
                 self.env_resolver
-                    .selected_backend_or_offline(&rule.environment)
+                    .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars)
                     .to_string()
             }),
             resources: None,
@@ -2762,7 +2783,7 @@ impl LocalExecutor {
         // never the legacy author-order predicate.
         let container_runtime = matches!(
             self.env_resolver
-                .selected_backend_or_offline(&rule.environment),
+                .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars),
             "docker" | "singularity"
         );
 
@@ -4910,24 +4931,43 @@ fn apply_rule_env_allowlist_from<C: RuleEnvCommand>(
     ambient: &dyn Fn(&str) -> Option<std::ffi::OsString>,
 ) {
     cmd.clear_env();
+    for (key, value) in rule_shell_env_vars(envs, passthrough, container_daemon, ambient) {
+        cmd.put_env(&key, &value);
+    }
+}
+
+/// The exact environment a rule shell receives (issue #1108, RB-15), as an
+/// ordered `(name, value)` list: ambient allowlist, `LC_*`, operator
+/// passthrough, optional container-daemon variables, then declared `envvars`
+/// last. Shared by [`apply_rule_env_allowlist_from`] and the HPC module
+/// verification probe (issue #1656) so verification and execution see the
+/// same `PATH`/`HOME`/`LANG`/passthrough/declared environment.
+pub(crate) fn rule_shell_env_vars(
+    envs: &HashMap<String, String>,
+    passthrough: &[String],
+    container_daemon: bool,
+    ambient: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    use std::ffi::OsString;
+    let mut vars: Vec<(OsString, OsString)> = Vec::new();
     // Ambient allowlist: the bare minimum a POSIX shell needs. `var_os`
     // (not `var`) so a non-UTF-8 value is passed through verbatim.
     for key in RULE_ENV_ALLOWLIST {
         if let Some(value) = ambient(key) {
-            cmd.put_env(std::ffi::OsStr::new(key), &value);
+            vars.push((OsString::from(key), value));
         }
     }
     // Locale family (`LC_ALL`, `LC_CTYPE`, `LC_MESSAGES`, …): matched by
     // prefix so a new `LC_*` variable needs no edit here.
     for (key, value) in std::env::vars_os() {
         if key.to_string_lossy().starts_with("LC_") {
-            cmd.put_env(&key, &value);
+            vars.push((key, value));
         }
     }
     // Operator escape hatch: re-admit named ambient variables.
     for name in passthrough {
         if let Some(value) = ambient(name) {
-            cmd.put_env(std::ffi::OsStr::new(name), &value);
+            vars.push((OsString::from(name), value));
         }
     }
     // Container-daemon plumbing (issue #1173): only a rule the engine runs
@@ -4936,12 +4976,15 @@ fn apply_rule_env_allowlist_from<C: RuleEnvCommand>(
     if container_daemon {
         for name in CONTAINER_DAEMON_ENV_VARS {
             if let Some(value) = ambient(name) {
-                cmd.put_env(std::ffi::OsStr::new(name), &value);
+                vars.push((OsString::from(name), value));
             }
         }
     }
     // Declared environment last — it overrides every ambient source above.
-    cmd.put_envs(envs);
+    for (key, value) in envs {
+        vars.push((OsString::from(key), OsString::from(value)));
+    }
+    vars
 }
 
 /// Spawn a rule command under `bash -c`, falling back to `sh -c` on

@@ -207,6 +207,12 @@ pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'stati
     if failure.message.starts_with("unresolvable module(s)") {
         return "correct the declared module name(s) or adjust MODULEPATH so the host module system can resolve them";
     }
+    if failure.kind == "modules"
+        && (failure.message.starts_with("environment modules command")
+            || failure.message.contains("timed out"))
+    {
+        return "fix or remove the broken module command (module/modulecmd/LMOD_CMD) so its version probe succeeds, or raise the timeout";
+    }
     if failure
         .message
         .starts_with("environment declares multiple backends")
@@ -353,32 +359,48 @@ pub(crate) fn env_spec_issues_are_pixi_only(
 /// with the identical message (the backend-missing case) merge too, so
 /// the operator fixes one root cause per line. First-failure order is
 /// preserved for stable output.
+/// One pending rule's environment context: rule name, resolved spec, and the
+/// rule's declared `envvars` (issue #1656 — module verification must use the
+/// rule shell's environment).
+pub(crate) type PendingEnvironment = (
+    String,
+    oxo_flow_core::rule::EnvironmentSpec,
+    std::collections::HashMap<String, String>,
+);
+
 pub(crate) fn backend_preflight_failures(
-    pending: &[(String, oxo_flow_core::rule::EnvironmentSpec)],
+    pending: &[PendingEnvironment],
     resolver: &oxo_flow_core::environment::EnvironmentResolver,
 ) -> Vec<BackendPreflightFailure> {
-    // spec cache_key → failure slot (None = spec validated OK)
+    // spec+envvars cache_key → failure slot (None = validated OK)
     let mut spec_slot: std::collections::HashMap<String, Option<usize>> =
         std::collections::HashMap::new();
     // (backend kind, message) → failure slot, for merging identical root causes
     let mut msg_slot: std::collections::HashMap<(String, String), usize> =
         std::collections::HashMap::new();
     let mut out: Vec<BackendPreflightFailure> = Vec::new();
-    for (rule_name, env) in pending {
+    for (rule_name, env, envvars) in pending {
         // Issue #1605 review: dedup by the FULL spec (all declared backends,
         // prefer, resolved paths), never the materialized backend cache key —
         // two system-selected specs with different eligible conda/pixi
-        // fallbacks must be validated independently.
-        let key = toml::to_string(env).unwrap_or_else(|_| format!("{env:?}"));
+        // fallbacks must be validated independently. Issue #1656: rule
+        // envvars also change module resolution, so fold them in.
+        let mut env_pairs: Vec<(&String, &String)> = envvars.iter().collect();
+        env_pairs.sort();
+        let key = format!(
+            "{}\n{:?}",
+            toml::to_string(env).unwrap_or_else(|_| format!("{env:?}")),
+            env_pairs
+        );
         match spec_slot.get(&key) {
             Some(Some(slot)) => {
                 out[*slot].count += 1;
                 continue;
             }
-            Some(None) => continue, // identical spec, already validated OK
+            Some(None) => continue, // identical spec+envvars, already validated OK
             None => {}
         }
-        if let Err(err) = resolver.validate_spec(env) {
+        if let Err(err) = resolver.validate_spec_with_env(env, envvars) {
             let (kind, message) = match &err {
                 oxo_flow_core::OxoFlowError::Environment { kind, message } => {
                     (kind.clone(), message.clone())
@@ -411,13 +433,13 @@ pub(crate) fn backend_preflight_failures(
 }
 
 /// Extract pending rules' environment specs (with workflow-relative paths resolved)
-/// from a preview plan. Skipped rules are excluded because this run never invokes
-/// their backend.
+/// and declared envvars from a preview plan. Skipped rules are excluded because
+/// this run never invokes their backend.
 pub(crate) fn pending_rule_environments(
     plan: &[crate::commands::run_preview::PreviewRule],
     config: &WorkflowConfig,
     workflow_dir: &Path,
-) -> Vec<(String, oxo_flow_core::rule::EnvironmentSpec)> {
+) -> Vec<PendingEnvironment> {
     plan.iter()
         .filter(|entry| !entry.status.is_skip())
         .filter_map(|entry| {
@@ -427,17 +449,17 @@ pub(crate) fn pending_rule_environments(
                 config
                     .resolve_environment(rule)
                     .map(|env| env.resolve_relative_paths(Some(workflow_dir)))
-                    .map(|env| (entry.name.clone(), env))
+                    .map(|env| (entry.name.clone(), env, rule.envvars.clone()))
             })
         })
-        .filter(|(_, env)| !env.is_empty())
+        .filter(|(_, env, _)| !env.is_empty())
         .collect()
 }
 
 /// Validate backend availability before scheduling: pending rules whose backend
 /// binary is missing fail fast with actionable install hints before executing any rules.
 pub(crate) fn validate_pending_backends(
-    pending_envs: &[(String, oxo_flow_core::rule::EnvironmentSpec)],
+    pending_envs: &[PendingEnvironment],
     resolver: &oxo_flow_core::environment::EnvironmentResolver,
 ) -> Result<()> {
     let env_failures = backend_preflight_failures(pending_envs, resolver);
@@ -847,7 +869,7 @@ name = "test"
         // Nothing pending → nothing to validate.
         assert!(backend_preflight_failures(&[], &resolver).is_empty());
         // A rule with no environment declaration never invokes a backend.
-        let no_env = vec![("qc".to_string(), Default::default())];
+        let no_env = vec![("qc".to_string(), Default::default(), Default::default())];
         assert!(backend_preflight_failures(&no_env, &resolver).is_empty());
     }
 
@@ -858,8 +880,16 @@ name = "test"
         // pending rule in execution order as the example (deterministic).
         let resolver = oxo_flow_core::environment::EnvironmentResolver::new();
         let pending = vec![
-            ("trim_S1".to_string(), pixi_env("envs/absent/pixi.toml")),
-            ("trim_S2".to_string(), pixi_env("envs/absent/pixi.toml")),
+            (
+                "trim_S1".to_string(),
+                pixi_env("envs/absent/pixi.toml"),
+                Default::default(),
+            ),
+            (
+                "trim_S2".to_string(),
+                pixi_env("envs/absent/pixi.toml"),
+                Default::default(),
+            ),
         ];
         let failures = backend_preflight_failures(&pending, &resolver);
         assert_eq!(
@@ -915,6 +945,28 @@ name = "test"
     }
 
     #[test]
+    fn backend_install_hint_distinguishes_broken_module_wrapper_from_missing() {
+        // Issue #1656 review F7: a found-but-broken module wrapper gets a
+        // fix-the-wrapper hint, not the install-on-PATH advice.
+        let make = |message: &str| BackendPreflightFailure {
+            kind: "modules".to_string(),
+            message: message.to_string(),
+            example_rule: "align".to_string(),
+            spec: "gcc/11.2".to_string(),
+            count: 1,
+        };
+        let broken = backend_install_hint(&make(
+            "environment modules command 'modulecmd:/usr/bin/modulecmd' was found but its version probe failed (exit status 1)",
+        ));
+        assert!(broken.contains("broken"), "{broken}");
+        assert!(broken.contains("modulecmd"), "{broken}");
+        let missing = backend_install_hint(&make(
+            "environment modules (modulecmd) is not installed or not in PATH",
+        ));
+        assert!(missing.contains("on PATH"), "{missing}");
+    }
+
+    #[test]
     fn backend_preflight_missing_backend_binary_still_advises_install() {
         // Issue #848: the OTHER failure mode — pixi the BINARY is absent
         // while the declared manifest exists — keeps the install advice.
@@ -925,7 +977,11 @@ name = "test"
         let manifest = dir.path().join("pixi.toml");
         std::fs::write(&manifest, "[project]\nname = \"x\"\n").unwrap();
         let resolver = oxo_flow_core::environment::EnvironmentResolver::new();
-        let pending = vec![("trim_S1".to_string(), pixi_env(manifest.to_str().unwrap()))];
+        let pending = vec![(
+            "trim_S1".to_string(),
+            pixi_env(manifest.to_str().unwrap()),
+            Default::default(),
+        )];
         let failures = backend_preflight_failures(&pending, &resolver);
         if let Some(failure) = failures.first() {
             let rendered = failure.to_string();

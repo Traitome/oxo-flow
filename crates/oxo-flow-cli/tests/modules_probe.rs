@@ -104,6 +104,7 @@ fn env_check_and_run_accept_resolvable_modules() {
     let out = oxo()
         .args(["env", "list", "--json"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -122,6 +123,7 @@ fn env_check_and_run_accept_resolvable_modules() {
     let out = oxo()
         .args(["env", "check", "w.oxoflow"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -137,6 +139,7 @@ fn env_check_and_run_accept_resolvable_modules() {
     let out = oxo()
         .args(["env", "check", "w.oxoflow", "--json"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -151,14 +154,15 @@ fn env_check_and_run_accept_resolvable_modules() {
     let out = oxo()
         .args(["run", "w.oxoflow"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(dir.path().join("align.txt").exists());
     let calls = fs::read_to_string(&log).unwrap();
-    assert!(calls.contains("show gcc/11.2"), "{calls}");
-    assert!(calls.contains("show cuda/11.7"), "{calls}");
+    assert!(calls.contains("load gcc/11.2"), "{calls}");
+    assert!(calls.contains("load cuda/11.7"), "{calls}");
     assert!(
         calls.contains("load gcc/11.2 cuda/11.7"),
         "the rule shell must load the declared modules: {calls}"
@@ -179,6 +183,7 @@ fn env_check_and_run_refuse_nonexistent_module() {
     let out = oxo()
         .args(["env", "check", "w.oxoflow"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -192,6 +197,7 @@ fn env_check_and_run_refuse_nonexistent_module() {
     let out = oxo()
         .args(["env", "check", "w.oxoflow", "--json"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -209,6 +215,7 @@ fn env_check_and_run_refuse_nonexistent_module() {
     let out = oxo()
         .args(["run", "w.oxoflow"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -252,13 +259,14 @@ shell = "echo hi"
     let out = oxo()
         .args(["env", "check", "list.oxoflow"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     let calls = fs::read_to_string(&log).unwrap();
-    assert!(calls.contains("show gcc/11.2"), "{calls}");
-    assert!(calls.contains("show cuda/11.7"), "{calls}");
+    assert!(calls.contains("load gcc/11.2"), "{calls}");
+    assert!(calls.contains("load cuda/11.7"), "{calls}");
 
     // Shell-active module names are rejected before any shell renders them.
     write_file(
@@ -277,6 +285,7 @@ shell = "echo hi"
     let out = oxo()
         .args(["env", "check", "evil.oxoflow", "--json"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -290,9 +299,13 @@ shell = "echo hi"
 #[test]
 #[cfg(unix)]
 fn broken_module_wrappers_are_unavailable() {
-    for (label, body) in [
-        ("nonzero", "#!/bin/sh\necho 'broken wrapper' >&2\nexit 1\n"),
-        ("empty output", "#!/bin/sh\nexit 0\n"),
+    for (label, body, expected) in [
+        (
+            "nonzero",
+            "#!/bin/sh\necho 'Modules 5.0 (broken)' >&2\nexit 1\n",
+            "version probe failed",
+        ),
+        ("empty output", "#!/bin/sh\nexit 0\n", "no version output"),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let bin = tempfile::tempdir().unwrap();
@@ -304,6 +317,7 @@ fn broken_module_wrappers_are_unavailable() {
         let out = oxo()
             .args(["env", "list", "--json"])
             .env("PATH", &path)
+            .env("OXO_FLOW_MODULE_INIT_PATHS", "")
             .current_dir(dir.path())
             .output()
             .unwrap();
@@ -322,6 +336,7 @@ fn broken_module_wrappers_are_unavailable() {
         let out = oxo()
             .args(["env", "check", "--json"])
             .env("PATH", &path)
+            .env("OXO_FLOW_MODULE_INIT_PATHS", "")
             .current_dir(dir.path())
             .output()
             .unwrap();
@@ -343,13 +358,17 @@ fn broken_module_wrappers_are_unavailable() {
             let out = oxo()
                 .args(&args)
                 .env("PATH", &path)
+                .env("OXO_FLOW_MODULE_INIT_PATHS", "")
                 .current_dir(dir.path())
                 .output()
                 .unwrap();
             assert!(!out.status.success(), "{label} {args:?}: must fail");
             let combined = format!("{}{}", stdout(&out), stderr(&out));
             assert!(
-                combined.contains("modulecmd") && combined.contains("not installed"),
+                combined.contains("modulecmd")
+                    && combined.contains(expected)
+                    && combined.contains("found")
+                    && !combined.contains("not installed"),
                 "{label} {args:?}: {combined}"
             );
             assert!(
@@ -377,6 +396,7 @@ fn module_resolution_failure_after_version_probe_names_module() {
     let out = oxo()
         .args(["env", "check", "w.oxoflow", "--json"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -391,6 +411,7 @@ fn module_resolution_failure_after_version_probe_names_module() {
     let out = oxo()
         .args(["run", "w.oxoflow"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -436,6 +457,7 @@ fn modulecmd_shell_first_and_direct_shims_resolve_modules() {
         let out = oxo()
             .args(["env", "check", "ok.oxoflow"])
             .env("PATH", &path)
+            .env("OXO_FLOW_MODULE_INIT_PATHS", "")
             .current_dir(dir.path())
             .output()
             .unwrap();
@@ -446,6 +468,7 @@ fn modulecmd_shell_first_and_direct_shims_resolve_modules() {
         let out = oxo()
             .args(["run", "ok.oxoflow"])
             .env("PATH", &path)
+            .env("OXO_FLOW_MODULE_INIT_PATHS", "")
             .current_dir(dir.path())
             .output()
             .unwrap();
@@ -455,6 +478,7 @@ fn modulecmd_shell_first_and_direct_shims_resolve_modules() {
         let out = oxo()
             .args(["env", "check", "bad.oxoflow", "--json"])
             .env("PATH", &path)
+            .env("OXO_FLOW_MODULE_INIT_PATHS", "")
             .current_dir(dir.path())
             .output()
             .unwrap();
@@ -471,11 +495,17 @@ fn host_without_modulecmd_keeps_unavailable_diagnosis() {
     let dir = tempfile::tempdir().unwrap();
     let empty_bin = tempfile::tempdir().unwrap();
     write_file(dir.path(), "w.oxoflow", MODULE_WF);
+    let bash = ["/bin/bash", "/usr/bin/bash"]
+        .into_iter()
+        .find(|candidate| std::path::Path::new(candidate).is_file())
+        .expect("a bash binary exists for probe tests");
+    std::os::unix::fs::symlink(bash, empty_bin.path().join("bash")).unwrap();
     let path = empty_bin.path().display().to_string();
 
     let out = oxo()
         .args(["env", "list", "--json"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -493,6 +523,7 @@ fn host_without_modulecmd_keeps_unavailable_diagnosis() {
     let out = oxo()
         .args(["env", "check", "w.oxoflow", "--json"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -508,6 +539,7 @@ fn host_without_modulecmd_keeps_unavailable_diagnosis() {
     let out = oxo()
         .args(["run", "w.oxoflow"])
         .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -519,4 +551,220 @@ fn host_without_modulecmd_keeps_unavailable_diagnosis() {
     );
     assert!(!err.contains("environment ready"), "{err}");
     assert!(!dir.path().join("align.txt").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn legacy_zero_exit_module_error_fails_env_check_and_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    write_shim(
+        bin.path(),
+        "modulecmd",
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"bash\" ]; then shift; fi\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 4.8 (fake)'; exit 0; fi\n\
+         if [ \"$1\" = \"load\" ]; then\n\
+           echo \"Unable to locate a modulefile for 'missing/1'\" >&2\n\
+           exit 0\n\
+         fi\n\
+         exit 1\n",
+    );
+    write_file(dir.path(), "w.oxoflow", MISSING_MODULE_WF);
+    let path = shim_path(bin.path());
+
+    let out = oxo()
+        .args(["env", "check", "w.oxoflow", "--json"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["all_ok"], false, "{v}");
+    let error = v["rules"][0]["error"].as_str().unwrap();
+    assert!(error.contains("missing/1"), "{v}");
+    assert!(error.contains("Unable to locate"), "{v}");
+    assert!(error.contains("despite exit 0"), "{v}");
+
+    let out = oxo()
+        .args(["run", "w.oxoflow"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "run must fail");
+    let err = stderr(&out);
+    assert!(err.contains("missing/1"), "{err}");
+    assert!(!err.contains("environment ready"), "{err}");
+    assert!(!dir.path().join("align.txt").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn module_probe_uses_rule_env_policy_and_envvars_modulepath() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    write_shim(
+        bin.path(),
+        "module",
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'Modules 5.0'; exit 0; fi\n\
+         if [ \"$1\" = \"load\" ]; then\n\
+           if [ \"$2\" = \"gcc/11.2\" ] && [ \"${MODULEPATH:-}\" = \"/custom/modules\" ]; then exit 0; fi\n\
+           echo \"Unable to locate a modulefile for '${2:-}'\" >&2\n\
+           exit 1\n\
+         fi\n\
+         exit 1\n",
+    );
+    let path = shim_path(bin.path());
+    write_file(
+        dir.path(),
+        "plain.oxoflow",
+        r#"
+[workflow]
+name = "module-env-plain"
+
+[[rules]]
+name = "align"
+environment = { modules = ["gcc/11.2"] }
+shell = "echo aligned"
+"#,
+    );
+    write_file(
+        dir.path(),
+        "envvars.oxoflow",
+        r#"
+[workflow]
+name = "module-env-envvars"
+
+[[rules]]
+name = "align"
+environment = { modules = ["gcc/11.2"] }
+shell = "echo aligned"
+[rules.envvars]
+MODULEPATH = "/custom/modules"
+"#,
+    );
+
+    // Ambient MODULEPATH is hidden from rule shells and therefore from the
+    // probe: verification must fail (issue #1656 review F2).
+    let out = oxo()
+        .args(["env", "check", "plain.oxoflow", "--json"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .env("MODULEPATH", "/custom/modules")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["all_ok"], false, "{v}");
+
+    // Declared rule envvars MODULEPATH is applied in the probe and the rule
+    // shell, so verification succeeds and the run completes.
+    let out = oxo()
+        .args(["env", "check", "envvars.oxoflow"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = oxo()
+        .args(["run", "envvars.oxoflow"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    // Operator passthrough re-admits the ambient MODULEPATH into both the
+    // probe and the rule shell.
+    let out = oxo()
+        .args(["env", "check", "plain.oxoflow"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .env("MODULEPATH", "/custom/modules")
+        .env("OXO_FLOW_ENV_PASSTHROUGH", "MODULEPATH")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+#[cfg(unix)]
+fn lmod_only_init_function_is_detected_and_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let log = work.path().join("lmod.log");
+    let fake_lmod = work.path().join("lmod");
+    fs::write(
+        &fake_lmod,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = \"bash\" ]; then shift; fi\nif [ \"$1\" = \"--version\" ]; then echo 'Modules based on Lua: Version 8.7.55' >&2; exit 0; fi\nif [ \"$1\" = \"load\" ]; then\n  for m in \"$@\"; do\n    case \"$m\" in *missing/*) echo \"Unable to locate a modulefile for '$m'\" >&2; exit 1;; esac\n  done\n  exit 0\nfi\nexit 1\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    let mut perms = fs::metadata(&fake_lmod).unwrap().permissions();
+    use std::os::unix::fs::PermissionsExt;
+    perms.set_mode(0o755);
+    fs::set_permissions(&fake_lmod, perms).unwrap();
+    let init = work.path().join("lmod.sh");
+    fs::write(
+        &init,
+        format!(
+            "export LMOD_CMD='{}'\nmodule() {{ _oxo_o=\"$(\"$LMOD_CMD\" bash \"$@\")\"; _oxo_r=$?; if [ -n \"$_oxo_o\" ]; then eval \"$_oxo_o\"; return $?; fi; return $_oxo_r; }}\n",
+            fake_lmod.display()
+        ),
+    )
+    .unwrap();
+    let bash = ["/bin/bash", "/usr/bin/bash"]
+        .into_iter()
+        .find(|candidate| Path::new(candidate).is_file())
+        .expect("a bash binary exists for probe tests");
+    std::os::unix::fs::symlink(bash, bin.path().join("bash")).unwrap();
+    let path = format!("{}:/bin", bin.path().display());
+    write_file(dir.path(), "ok.oxoflow", MODULE_WF);
+    write_file(dir.path(), "bad.oxoflow", MISSING_MODULE_WF);
+
+    let out = oxo()
+        .args(["env", "check", "ok.oxoflow"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", init.display().to_string())
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("load gcc/11.2"), "{calls}");
+    assert!(calls.contains("load cuda/11.7"), "{calls}");
+
+    let out = oxo()
+        .args(["run", "ok.oxoflow"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", init.display().to_string())
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(dir.path().join("align.txt").exists());
+
+    let out = oxo()
+        .args(["env", "check", "bad.oxoflow", "--json"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", init.display().to_string())
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let error = v["rules"][0]["error"].as_str().unwrap();
+    assert!(error.contains("missing/1"), "{v}");
 }

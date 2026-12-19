@@ -299,16 +299,19 @@ rule's shell command. Both have dedicated walkthroughs in the
 — see its [HPC Modules](../tutorials/environment-management.md#hpc-modules)
 section for `modules = ["gcc/11.2.0", …]` recipes.
 
-The `modules` backend is host-verified: `env check` and the `run`
-preflight/bootstrap resolve every declared module through the host module
-system (`module show`, falling back to `module load`, through the same init
-scripts the rule wrapper uses) before reporting the environment ready. A typo
-or missing module fails closed with the module name in the error; a broken
-`modulecmd`/`module` wrapper (nonzero exit or empty output) is reported
-unavailable before any rule runs. Probes are cached per module list so rules
-sharing an environment do not repeat them. Static `validate` checks remain
-offline and host-independent, and hosts without a module system keep the
-existing unavailable-backend diagnosis.
+The `modules` backend is host-verified under the rule shell's environment
+policy (`PATH`, `HOME`, `LANG`, `LC_*`, `OXO_FLOW_ENV_PASSTHROUGH`, and the
+rule's declared `envvars`): `env check` and the `run` preflight/bootstrap
+load every declared module sequentially through the host module system (using
+the same init chain as the rule wrapper) before reporting the environment
+ready. A typo or missing module fails closed with the module name and reason
+in the error; failure diagnostics printed even on exit 0 are caught, and a
+broken `modulecmd`/`module` wrapper is reported as found-but-broken rather
+than not installed. Ambient `MODULEPATH` is hidden from rule shells, so declare
+it in `rules.envvars` or pass it through `OXO_FLOW_ENV_PASSTHROUGH`. Probes are
+cached per rule environment + module list and bounded by a timeout. Static
+`validate` checks remain offline and host-independent, and hosts without a
+module system keep the existing unavailable-backend diagnosis.
 
 ---
 

@@ -707,15 +707,18 @@ The remediation depends on **why** the spec failed:
   located for another reason): the hint is the per-backend install advice
   (`install pixi (https://pixi.sh) and ensure it is on PATH`, and so on).
 - **HPC module unresolved** (issue #1656): for a `modules` environment the
-  preflight resolves every declared module through the host module system
-  (`module show`, falling back to `module load`, with the same init-script
-  semantics as the rule wrapper) and names every unresolvable module in the
-  failure entry; the hint says to correct the declared module name(s) or adjust
-  `MODULEPATH`. The check is cached per module list across pending rules, and
-  bootstrap re-verifies before it can log the environment ready. A broken
-  `modulecmd`/`module` wrapper (nonzero exit or empty output) is reported as
-  the backend being unavailable; hosts without a module system keep the
-  existing diagnosis.
+  preflight loads every declared module sequentially in declared order through
+  the host module system under the rule shell's environment policy
+  (`PATH`/`HOME`/`LANG`/`LC_*`, `OXO_FLOW_ENV_PASSTHROUGH`, declared
+  `envvars`) and names every unresolvable module with its reason in the failure
+  entry; the hint says to correct the declared module name(s) or adjust
+  `MODULEPATH`/`envvars`. Both exit status and captured failure diagnostics are
+  checked (catching legacy zero-exit errors), probes are cached per rule
+  environment + module list and timeout-bounded, and bootstrap re-verifies on
+  the blocking pool before it can log the environment ready. A found-but-broken
+  module wrapper is reported distinctly from a missing module system (with a
+  fix-the-wrapper hint); hosts without a module system keep the existing
+  diagnosis.
 
 With `environment.prefer = [...]` (issue #1605) the preflight walks the
 rule's candidates in priority order and fails when the selected candidate

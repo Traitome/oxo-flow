@@ -978,11 +978,14 @@ async fn dry_run_command_inner(
             // Issue #1605: show the backend the resolver would select, and
             // flag when no candidate is usable on this host (the preview
             // still renders; `run` is the fail-closed gate).
-            let selected = env_resolver.selected_backend_or_offline(&rule.environment);
+            let selected =
+                env_resolver.selected_backend_or_offline_with_env(&rule.environment, &rule.envvars);
             let candidates = rule
                 .environment
                 .candidate_backends(operator_prefer.as_deref());
-            let unavailable = env_resolver.select_backend(&rule.environment).is_err();
+            let unavailable = env_resolver
+                .select_backend_with_env(&rule.environment, &rule.envvars)
+                .is_err();
             if candidates.len() > 1 {
                 if unavailable {
                     eprintln!(
@@ -1435,7 +1438,8 @@ async fn dry_run_command_inner(
             .iter()
             .filter_map(|name| config.get_rule(name))
             .map(|r| {
-                let selected = env_resolver.selected_backend_or_offline(&r.environment);
+                let selected =
+                    env_resolver.selected_backend_or_offline_with_env(&r.environment, &r.envvars);
                 let candidates = r.environment.candidate_backends(operator_prefer.as_deref());
                 let mut entry = serde_json::json!({
                     "name": r.name,
@@ -1450,7 +1454,10 @@ async fn dry_run_command_inner(
                 if candidates.len() > 1 {
                     entry["environment_candidates"] = serde_json::json!(candidates);
                 }
-                if !r.environment.is_empty() && env_resolver.select_backend(&r.environment).is_err()
+                if !r.environment.is_empty()
+                    && env_resolver
+                        .select_backend_with_env(&r.environment, &r.envvars)
+                        .is_err()
                 {
                     entry["environment_unavailable"] = serde_json::json!(true);
                 }
@@ -1557,8 +1564,8 @@ async fn dry_run_command_inner(
                         oxo_flow_core::executor::checkpoint::expand_config_in_path(p, &rule_scope)
                     })
                     .collect();
-                let selected_backend =
-                    env_resolver.selected_backend_or_offline(&rule.environment);
+                let selected_backend = env_resolver
+                    .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars);
                 let env_candidates = rule
                     .environment
                     .candidate_backends(operator_prefer.as_deref());
@@ -1583,7 +1590,9 @@ async fn dry_run_command_inner(
                     entry["environment_candidates"] = serde_json::json!(env_candidates);
                 }
                 if !rule.environment.is_empty()
-                    && env_resolver.select_backend(&rule.environment).is_err()
+                    && env_resolver
+                        .select_backend_with_env(&rule.environment, &rule.envvars)
+                        .is_err()
                 {
                     entry["environment_unavailable"] = serde_json::json!(true);
                 }

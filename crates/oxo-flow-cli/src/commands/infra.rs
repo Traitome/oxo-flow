@@ -266,14 +266,19 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                         // wrong backend for rules that inherit [defaults].
                         let resolved = resolved_rule_environment(&config, rule);
                         let spec = resolved.resolve_relative_paths(Some(workflow_dir));
-                        match resolver.validate_spec(&spec) {
+                        // Issue #1656: verify modules under the rule shell's
+                        // envvars/passthrough policy, off the async worker.
+                        let _ = resolver
+                            .prepare_module_probe_async(&spec, &rule.envvars)
+                            .await;
+                        match resolver.validate_spec_with_env(&spec, &rule.envvars) {
                             Ok(()) => {
                                 // The backend actually selected on this host
                                 // (issue #1605), not the legacy first-declared
                                 // one — `prefer` and the operator list reorder
                                 // the candidates.
                                 let selected = resolver
-                                    .select_backend(&spec)
+                                    .select_backend_with_env(&spec, &rule.envvars)
                                     .unwrap_or_else(|_| {
                                         resolved
                                             .selected_backend_offline(operator_prefer.as_deref())
