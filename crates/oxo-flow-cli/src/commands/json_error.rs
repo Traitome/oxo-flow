@@ -25,9 +25,27 @@ use serde_json::{Value, json};
 /// into the envelope. The document is always printed — a JSON consumer must
 /// never receive an empty stdout.
 pub fn emit(command: &str, code: &str, message: &str, context: Value) {
+    write_document(
+        command,
+        vec![json!({"code": code, "message": message})],
+        context,
+    );
+}
+
+/// Emit a failure envelope carrying several diagnostics, one `{code, message}`
+/// entry in `errors` per finding (`env list` E026, issue #1648).
+pub fn emit_many(command: &str, errors: Vec<(&str, String)>, context: Value) {
+    let errors = errors
+        .into_iter()
+        .map(|(code, message)| json!({"code": code, "message": message}))
+        .collect();
+    write_document(command, errors, context);
+}
+
+fn write_document(command: &str, errors: Vec<Value>, context: Value) {
     let mut document = json!({
         "command": command,
-        "errors": [{"code": code, "message": message}],
+        "errors": errors,
     });
     if let (Some(object), Value::Object(extra)) = (document.as_object_mut(), context) {
         for (key, value) in extra {

@@ -90,6 +90,34 @@ order and the operator preference (`OXO_FLOW_ENV_PREFER` > `[cluster]
 environment_prefer`, issue #1605); `env check` additionally probes host
 availability and reports the candidate selected on this host.
 
+**Failure behavior**: `env list <workflow>` fails closed on E026-invalid
+environment specifications rather than presenting a selected backend for a
+non-runnable spec. It applies the same shared findings as the `run`/`dry-run`
+and lock plan gates over `env_groups`, `[defaults].environment`, every rule's
+effective environment, and `[[references]]` environments: multiple backends
+without `prefer`, an unknown/duplicate/empty-selection `prefer`, `modules`
+combined with another backend, or an operator preference excluding every
+declared backend. The text path prints the `[E026]` diagnostics to stderr and
+exits `1` without any `✓ rule [backend]` row; `--json` emits the shared
+failure envelope on stdout and exits `1`:
+
+```json
+{
+  "command": "env list",
+  "workflow": "pipeline.oxoflow",
+  "errors": [
+    {
+      "code": "E026",
+      "message": "[E026] align: environment declares multiple backends (conda, docker) without an explicit `prefer` order — …"
+    }
+  ]
+}
+```
+
+Reference-build environments are validated by the same gate even though the
+listing rows are per rule. Parse errors and invalid operator preference lists
+use the same envelope (`PARSE` / `ERROR`) under `--json`.
+
 ### `env check`
 
 Check that all environments declared in a workflow file are valid and their backends are available. Each rule's environment is resolved with the same precedence the run uses (`env_group` → rule `environment` → `[defaults] environment`) and selected using the same `prefer` / operator preference rules as `run`, so a rule that inherits the defaults is validated against the backend that will actually execute.
@@ -281,6 +309,10 @@ oxo-flow env gc --dry-run
 ## Notes
 
 - `env check` exits with code `1` if any environment validation fails
+- `env list <workflow>` exits with code `1` on E026-invalid environment
+  specifications (including operator preference exclusions and `[[references]]`
+  environments) and prints no selected backend for them; `--json` reports the
+  shared failure envelope with `code: "E026"`
 - The check verifies backend availability **and** that a declared file-backed
   environment spec exists: `conda`/`mamba` YAML files and the `pixi` manifest
   are stat-checked at their resolved path (relative specs resolve against the

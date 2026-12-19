@@ -31,6 +31,24 @@ pub(crate) fn resolve_operator_prefer_lenient(config: &WorkflowConfig) -> Option
     resolve_operator_prefer(config).ok().flatten()
 }
 
+/// Shared E026 findings for every environment surface (issue #1605, #1648):
+/// static multi-backend ambiguity, invalid/duplicate/empty-selection
+/// `prefer`, and `modules` conflicts from `env_groups`, `[defaults]`, every
+/// rule's effective environment, and `[[references]]`, plus operator
+/// preference (`OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer`)
+/// exclusions. One rendered line per finding, prefixed `[E026]`.
+pub(crate) fn environment_e026_findings(
+    config: &WorkflowConfig,
+    operator_prefer: Option<&[String]>,
+) -> Vec<String> {
+    let mut findings = oxo_flow_core::format::environment_backend_findings(config);
+    findings.extend(oxo_flow_core::format::operator_environment_findings(
+        config,
+        operator_prefer,
+    ));
+    findings
+}
+
 /// Plan-time environment selection gates shared by `run`/`dry-run`,
 /// `cluster submit`, lock generation, and the `run --locked` gate (issue
 /// #1605): static E026 ambiguity/invalid-`prefer`/modules conflict, operator
@@ -41,11 +59,7 @@ pub(crate) fn validate_environment_selection(
     config: &WorkflowConfig,
     operator_prefer: Option<&[String]>,
 ) -> Result<()> {
-    let mut backend_findings = oxo_flow_core::format::environment_backend_findings(config);
-    backend_findings.extend(oxo_flow_core::format::operator_environment_findings(
-        config,
-        operator_prefer,
-    ));
+    let backend_findings = environment_e026_findings(config, operator_prefer);
     if !backend_findings.is_empty() {
         anyhow::bail!(
             "workflow has an invalid or ambiguous environment backend specification — fix before running:\n  {}",

@@ -938,7 +938,8 @@ backends without `prefer`, an invalid `prefer`, a `prefer` that selects
 nothing, `modules` combined with another backend, or an operator preference
 that excludes every declared backend is validation error
 [E026](../reference/glossary.md#diagnostic-codes) — also a plan-time gate
-for `run`/`dry-run`/`cluster submit` and lock paths. `prefer` is accepted on a rule's `environment`,
+for `run`/`dry-run`/`cluster submit`, lock paths, and `env list <workflow>`.
+`prefer` is accepted on a rule's `environment`,
 `[defaults].environment`, and `[env_groups.*]`.
 
 The operator can override the workflow's selection without editing the

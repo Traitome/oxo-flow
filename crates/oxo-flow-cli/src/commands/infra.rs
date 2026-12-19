@@ -113,7 +113,7 @@ fn backend_rows(resolver: &oxo_flow_core::environment::EnvironmentResolver) -> V
         .collect()
 }
 
-/// Resolve the per-rule environment rows for `env list --json` (issue #1336).
+/// Resolve the per-rule environment rows for `env list` (json and text).
 fn list_rule_rows(config: &WorkflowConfig, operator_prefer: Option<&[String]>) -> Vec<EnvRuleJson> {
     let mut seen = std::collections::HashSet::new();
     let mut rows = Vec::new();
@@ -134,50 +134,80 @@ fn list_rule_rows(config: &WorkflowConfig, operator_prefer: Option<&[String]>) -
     rows
 }
 
+/// `env list <workflow>` (issue #1336): validate the workflow's E026
+/// environment configuration with the same shared findings `run`/`dry-run`/
+/// lock apply — `env_groups`, `[defaults]`, every rule's effective
+/// environment, and `[[references]]`, plus operator-preference exclusions —
+/// then list each rule's statically selected backend. Invalid specs fail
+/// closed before any `✓` row or selected backend is printed (issue #1648).
+fn list_workflow(wf_path: &std::path::Path, json: bool, json_written: &mut bool) -> Result<()> {
+    let config = WorkflowConfig::from_file(wf_path)
+        .with_context(|| format!("failed to parse {}", wf_path.display()))?;
+    let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(&config)?;
+    let e026_findings =
+        crate::commands::env_prefer::environment_e026_findings(&config, operator_prefer.as_deref());
+    if !e026_findings.is_empty() {
+        if json {
+            let errors = e026_findings
+                .iter()
+                .map(|finding| ("E026", finding.clone()))
+                .collect();
+            crate::commands::json_error::emit_many(
+                "env list",
+                errors,
+                serde_json::json!({"workflow": wf_path.display().to_string()}),
+            );
+            *json_written = true;
+        }
+        anyhow::bail!(
+            "workflow has an invalid or ambiguous environment backend specification — fix before listing:\n  {}",
+            e026_findings.join("\n  ")
+        );
+    }
+    let rows = list_rule_rows(&config, operator_prefer.as_deref());
+    if json {
+        let doc = EnvListJson {
+            command: "env list",
+            workflow: Some(wf_path.display().to_string()),
+            backends: Vec::new(),
+            rules: rows,
+        };
+        doc.emit();
+        return Ok(());
+    }
+    eprintln!(
+        "{} {}",
+        "Environments in".bold(),
+        wf_path.display().to_string().dimmed()
+    );
+    for row in &rows {
+        eprintln!("  {} {} [{}]", "✓".green(), row.name, row.backend);
+    }
+    if rows.is_empty() {
+        eprintln!("  (no environment specifications found — rules will use system environment)");
+    }
+    Ok(())
+}
+
 pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
     print_banner();
     match action {
         EnvAction::List { workflow, .. } => match workflow {
             Some(wf_path) => {
-                let config = WorkflowConfig::from_file(&wf_path)
-                    .with_context(|| format!("failed to parse {}", wf_path.display()))?;
-                let operator_prefer =
-                    crate::commands::env_prefer::resolve_operator_prefer(&config)?;
-                if json {
-                    let doc = EnvListJson {
-                        command: "env list",
-                        workflow: Some(wf_path.display().to_string()),
-                        backends: Vec::new(),
-                        rules: list_rule_rows(&config, operator_prefer.as_deref()),
-                    };
-                    doc.emit();
-                    return Ok(());
-                }
-                eprintln!(
-                    "{} {}",
-                    "Environments in".bold(),
-                    wf_path.display().to_string().dimmed()
-                );
-                let mut seen = std::collections::HashSet::new();
-                for rule in &config.rules {
-                    // Share the resolver `run` uses ([defaults] environment,
-                    // [env_groups], then the rule's own spec) — reading
-                    // `rule.environment` directly reported defaulted rules
-                    // as `system` while the run bootstrapped conda
-                    // (journey-power P1).
-                    let env = resolved_rule_environment(&config, rule);
-                    let kind = env
-                        .selected_backend_offline(operator_prefer.as_deref())
-                        .to_string();
-                    if seen.insert(format!("{}:{kind}", rule.name)) {
-                        eprintln!("  {} {} [{}]", "✓".green(), rule.name, kind);
-                    }
-                }
-                if seen.is_empty() {
-                    eprintln!(
-                        "  (no environment specifications found — rules will use system environment)"
+                let mut json_written = false;
+                let result = list_workflow(&wf_path, json, &mut json_written);
+                if json
+                    && !json_written
+                    && let Err(error) = &result
+                {
+                    crate::commands::json_error::emit(
+                        "env list",
+                        crate::commands::json_error::code_for(error, "ERROR"),
+                        &format!("{error:#}"),
+                        serde_json::json!({"workflow": wf_path.display().to_string()}),
                     );
                 }
+                result?;
             }
             None => {
                 let resolver = oxo_flow_core::environment::EnvironmentResolver::new();
