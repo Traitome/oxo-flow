@@ -4758,19 +4758,23 @@ command).</p>
 <tr>
 <td>Interpreter paths</td>
 <td>Only simple names or paths under <code>/usr/bin</code>, <code>/usr/local/bin</code>, <code>/opt</code>, <code>/home</code>, <code>/Users</code></td>
-<td>Parse/validate (E002) + run time</td>
+<td>Parse/validate + run time</td>
 </tr>
 </tbody>
 </table>
 <p>Interpreter paths are enforced at <strong>two points</strong> (<code>validate_interpreter_path</code>):</p>
 <ul>
-<li><strong>Parse/validate time</strong>: an <code>interpreter</code> override that fails the checks
-  fails workflow validation (<code>Rule::validate_field_formats</code>), so <code>oxo-flow
-  validate</code> reports it as E002 and the workflow refuses to load — the script
-  can never silently run under a different interpreter.</li>
+<li><strong>Parse/validate time</strong>: an <code>interpreter</code> override or any
+  <code>[workflow.interpreter_map]</code> value that fails the checks fails workflow
+  loading/validation (<code>Rule::validate_field_formats</code> and
+  <code>WorkflowConfig::validate</code>), so <code>oxo-flow validate</code> reports the load-time
+  validation error (formatter rule-validation diagnostics use the <code>E002</code>
+  family) and the workflow refuses to load on <code>validate</code>, <code>dry-run</code>, and
+  <code>run</code> — including skipped rules — so the script can never silently run
+  under a different interpreter.</li>
 <li><strong>Run time</strong> (defense in depth): command construction re-checks the
-  override and fails the rule with the validation error instead of falling
-  back to auto-detection.</li>
+  override and map values and fails the rule with the validation error
+  instead of falling back to auto-detection.</li>
 </ul>
 <hr />
 <h2 id="layer-3-secret-credential-scanning">Layer 3 — Secret &amp; Credential Scanning<a class="headerlink" href="#layer-3-secret-credential-scanning" title="Permanent link">#</a></h2>

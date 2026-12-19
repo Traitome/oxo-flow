@@ -4694,12 +4694,13 @@
 </span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">  </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
 </span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">  </span><span class="nt">"warnings"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
 </span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">  </span><span class="nt">"missing_inputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"refs/genome.fa"</span><span class="p">],</span>
-</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">  </span><span class="nt">"metadata"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
-</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="w">  </span><span class="nt">"metadata_digest"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:4f2c…"</span><span class="p">,</span>
-</span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">  </span><span class="nt">"environments"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-3-13"><a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="w">    </span><span class="p">{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"align"</span><span class="p">,</span><span class="w"> </span><span class="nt">"backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"conda"</span><span class="p">,</span><span class="w"> </span><span class="nt">"candidates"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"conda"</span><span class="p">]}</span>
-</span><span id="__span-3-14"><a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="w">  </span><span class="p">]</span>
-</span><span id="__span-3-15"><a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="p">}</span>
+</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">  </span><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="w">  </span><span class="nt">"metadata"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+</span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">  </span><span class="nt">"metadata_digest"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:4f2c…"</span><span class="p">,</span>
+</span><span id="__span-3-13"><a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="w">  </span><span class="nt">"environments"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-3-14"><a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a><span class="w">    </span><span class="p">{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"align"</span><span class="p">,</span><span class="w"> </span><span class="nt">"backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"conda"</span><span class="p">,</span><span class="w"> </span><span class="nt">"candidates"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"conda"</span><span class="p">]}</span>
+</span><span id="__span-3-15"><a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a><span class="w">  </span><span class="p">]</span>
+</span><span id="__span-3-16"><a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="p">}</span>
 </span></code></pre></div>
 <p><code>environments</code> (issue #1605) lists, for every rule with an effective
 environment, the statically selected backend and its full candidate priority
@@ -4734,22 +4735,40 @@ free-text diagnostic list, not a stable machine interface: entries mix
 plain paths (file simply absent on disk) with paths annotated with a
 trailing <code>(...)</code> reason, so consumers must not exact-match the strings
 or split on whitespace — match on the path prefix instead.</p>
+<p>Optional rules (<code>optional = true</code> / <code>optional = "any"</code>) whose inputs are
+absent are <strong>not</strong> required missing inputs — the executor skips them — and
+are classified separately under the additive <code>optional_skipped</code> array (the
+same classification <code>dry-run --json</code> reports when both judge the same
+effective config and workdir, issue #1646):</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_qc"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"inputs/extra.txt"</span><span class="p">]}]</span>
+</span></code></pre></div>
+<p><code>missing_inputs</code> therefore contains required-rule paths only, and
+<code>validate --json</code> and <code>dry-run --json</code> agree on both lists when they judge
+the same effective config and workdir. Remote storage URIs are unknown
+locally (never missing); an unknown remote input also vetoes an
+<code>optional = "any"</code> skip in the shared classification. <code>validate</code> has no <code>--workdir</code> or
+config-override flags and always resolves relative inputs against the
+workflow file's directory; <code>dry-run --workdir</code>, <code>--profile</code>, <code>--samples</code>, and
+argument overrides can deliberately preview a different base/config.</p>
 <h3 id="wildcard-inputs-with-a-declared-sample-domain">Wildcard inputs with a declared sample domain<a class="headerlink" href="#wildcard-inputs-with-a-declared-sample-domain" title="Permanent link">#</a></h3>
 <p>When a sample domain <strong>is</strong> declared (<code>[[sample_groups]]</code>, <code>[[pairs]]</code>, or
 <code>sample_pattern</code>), validate binds every <code>{sample}</code>-class input through the
 same expansion and readiness pass <code>dry-run</code> and <code>run</code> use, then reports each
 concrete path that does not exist (and is not produced by another rule) in
 <code>missing_inputs</code>:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>✓ wild.oxoflow — 1 rule, 0 dependencies
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>  ⚠ Warning: The following input files do not exist:
-</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>    - inputs/A.txt
-</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>    - inputs/B.txt
+<div class="language-text highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>✓ wild.oxoflow — 1 rule, 0 dependencies
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>  ⚠ Warning: The following input files do not exist:
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>    - inputs/A.txt
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>    - inputs/B.txt
 </span></code></pre></div>
 <p>Exit stays 0 because missing inputs are warnings on the validate surface —
 the same contract as the literal-path case above. <code>dry-run --json</code> reports
-the identical list in its own <code>missing_inputs</code> field, so a CI gate can catch
-the unproducible input before <code>run</code> hard-fails on it.</p>
+the identical required list in its own <code>missing_inputs</code> field (and the same
+<code>optional_skipped</code> classification) for the same effective config/workdir, so
+a CI gate can catch the unproducible input before <code>run</code> — and now <code>dry-run</code> —
+hard-fail on it (exit non-zero for a missing required source input, with the
+same wording as <code>run</code>).</p>
 <p>"Produced by another rule" is decided by <strong>fully expanding the workflow</strong>
 through the same plan-time machinery <code>dry-run</code>/<code>run</code> use — sample groups,
 pairs, <code>scatter</code> <code>values</code>/<code>values_from</code>, <code>[[values]]</code>,
@@ -4797,10 +4816,10 @@ gets the likely-typo hint. Shell <code>${VAR}</code> parameter expansion is not 
 engine wildcard and is not reported (the shell surface reuses the
 execution-time gate's shell-aware scan — see <a href="../lint/"><code>lint</code></a>); a real
 bare <code>{sample}</code> in the same command still is:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>✓ p.oxoflow — 1 rule, 0 dependencies
-</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>
-</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>  warning [W024]: wildcard '{outdir}' has no declared source — it appears in an output path, which `run` rejects before spawning (output paths can never keep a literal placeholder); declare the source or remove it (rule: probe)
-</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>    hint: declare a source for the wildcard (sample_pattern in [config], [[sample_groups]], [[pairs]], or a [[values]] table), or remove the placeholder. `outdir` is declared under [config] — did you mean `{config.outdir}`?
+<div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>✓ p.oxoflow — 1 rule, 0 dependencies
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>  warning [W024]: wildcard '{outdir}' has no declared source — it appears in an output path, which `run` rejects before spawning (output paths can never keep a literal placeholder); declare the source or remove it (rule: probe)
+</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>    hint: declare a source for the wildcard (sample_pattern in [config], [[sample_groups]], [[pairs]], or a [[values]] table), or remove the placeholder. `outdir` is declared under [config] — did you mean `{config.outdir}`?
 </span></code></pre></div>
 <p><a href="../../reference/glossary/#diagnostic-codes">W034</a> is surfaced for the same
 runnability reason: an out-of-range <code>{input[9]}</code>/<code>{output[9]}</code> or a named
@@ -4834,9 +4853,9 @@ are <strong>warnings</strong>, so a pre-upgrade workflow keeps validating green;
 schema-driven checks do not run. Findings live in a dedicated <code>metadata</code>
 array in <code>--json</code> output (they are NOT duplicated in the <code>errors</code> /
 <code>warnings</code> arrays); the human surface prints exactly one line per finding:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>  error [META-002]: required column 'batch' has no value for id 'S2'
-</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>    hint: fill in 'batch' for this row, or drop it from [workflow.metadata_schema] required_columns
-</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>✗ cohort.oxoflow — 1 validation error
+<div class="language-text highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>  error [META-002]: required column 'batch' has no value for id 'S2'
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>    hint: fill in 'batch' for this row, or drop it from [workflow.metadata_schema] required_columns
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>✗ cohort.oxoflow — 1 validation error
 </span></code></pre></div>
 <p>Each finding carries <code>code</code>, <code>severity</code> (<code>error</code> / <code>warning</code>), <code>row</code>
 (1-based data row, <code>null</code> for table-level findings and inline <code>[metadata]</code>
@@ -4862,10 +4881,10 @@ statically detectable (no expansion needed), and <code>validate</code> now repor
 it with the same detector and code <a href="../dry-run/#scientific-preflight"><code>dry-run</code></a>
 uses, so the first gate no longer waves through a workflow that will
 crash or corrupt results at run time:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>✓ agg.oxoflow — 1 rule, 0 dependencies
-</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>
-</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>  warning [SCI-AGG-RACE]: rule fans out per the sample domain — no {sample}/{group} wildcard keys the outputs: … (rule: multiqc)
-</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>    hint: if the fan-out is unintentional … for a genuine per-element rule, key the outputs by that dimension's wildcard …
+<div class="language-text highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>✓ agg.oxoflow — 1 rule, 0 dependencies
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>  warning [SCI-AGG-RACE]: rule fans out per the sample domain — no {sample}/{group} wildcard keys the outputs: … (rule: multiqc)
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a>    hint: if the fan-out is unintentional … for a genuine per-element rule, key the outputs by that dimension's wildcard …
 </span></code></pre></div>
 <p><code>--json</code> carries the same finding in <code>warnings</code>. The warning keeps exit
 code <code>0</code> — it identifies a design defect, not a parse/DAG error — and

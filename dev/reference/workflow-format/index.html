@@ -7860,7 +7860,12 @@ in-process chain.</p>
 </span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="s2">".sas"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sas"</span>
 </span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="s2">".py"</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/opt/conda/bin/python"</span><span class="w">  </span><span class="c1"># Override default</span>
 </span></code></pre></div>
-<p>This mapping applies only to the <a href="#script-execution-script"><code>script</code></a> field.</p>
+<p>This mapping applies only to the <a href="#script-execution-script"><code>script</code></a> field.
+Every mapped interpreter value is validated against the same interpreter-path
+rules as an explicit <code>interpreter</code> field (see
+<a href="#interpreter-detection">Interpreter Path Validation</a>) when the
+workflow loads, so an unsafe mapping refuses <code>validate</code>, <code>dry-run</code>, and
+<code>run</code> alike.</p>
 <hr />
 <h2 id="config-configuration-variables"><code>[config]</code> — Configuration Variables<a class="headerlink" href="#config-configuration-variables" title="Permanent link">#</a></h2>
 <p>User-defined key-value pairs accessible in rules as <code>{config.&lt;key&gt;}</code>. Every
@@ -9202,18 +9207,23 @@ for the shell to resolve and are not anchored.</p>
     paths only).</li>
 <li><strong>Built-in defaults</strong> based on file extension (bare script paths only).</li>
 </ol>
-<p><strong>Interpreter Path Validation:</strong> an explicit <code>interpreter</code> that contains a
-path separator is validated before use. Bare command names (<code>python</code>,
-<code>Rscript</code>) are always allowed; absolute paths must live under a safe
-directory (<code>/usr/bin</code>, <code>/usr/local/bin</code>, <code>/bin</code>, <code>/opt</code>, <code>/home</code>, <code>/Users</code>).
-Rejected: relative paths containing a separator (<code>./evil</code>, <code>bin/evil</code>),
-paths whose prefix merely resembles a safe directory (<code>/home_evil/x</code>,
-<code>/opt_bad/x</code>), Windows drive-letter/backslash paths, and anything
-containing <code>..</code>.
-A rejected interpreter is a <strong>hard error</strong>: workflow validation fails (E002
-from <code>oxo-flow validate</code>) and the workflow refuses to load; at run time the
-rule fails with the same validation error rather than silently running the
-script under an auto-detected interpreter.</p>
+<p><strong>Interpreter Path Validation:</strong> every explicit rule-level <code>interpreter</code>
+and every value in <code>[workflow.interpreter_map]</code> that contains a path
+separator is validated when the workflow loads. Bare command names
+(<code>python</code>, <code>Rscript</code>) are always allowed; absolute paths must live under a
+safe directory (<code>/usr/bin</code>, <code>/usr/local/bin</code>, <code>/bin</code>, <code>/opt</code>, <code>/home</code>,
+<code>/Users</code>). Rejected: relative paths containing a separator (<code>./evil</code>,
+<code>bin/evil</code>), paths whose prefix merely resembles a safe directory
+(<code>/home_evil/x</code>, <code>/opt_bad/x</code>), Windows drive-letter/backslash paths, and
+anything containing <code>..</code>.
+A rejected value is a <strong>hard error</strong>: workflow loading/validation refuses
+the workflow (<code>oxo-flow validate</code> reports the load-time validation error
+and exits non-zero; the formatter's rule-validation diagnostic family is
+<code>E002</code>), so <code>validate</code>, <code>dry-run</code>, and <code>run</code> all refuse it before any plan
+or command is produced — including rules that would otherwise be skipped
+for missing optional inputs or fresh outputs. At run time command
+construction re-checks the value as defense in depth rather than silently
+running the script under an auto-detected interpreter.</p>
 <h3 id="lifecycle-hooks">Lifecycle Hooks<a class="headerlink" href="#lifecycle-hooks" title="Permanent link">#</a></h3>
 <p>Hooks allow you to run auxiliary logic at different stages of a rule's life:</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-29-1"><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a><span class="k">[[rules]]</span>

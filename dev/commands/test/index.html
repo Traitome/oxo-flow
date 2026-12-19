@@ -4792,9 +4792,11 @@ machine-specific and should not gate.</p>
 </span></code></pre></div>
 <h2 id="exit-codes">Exit Codes<a class="headerlink" href="#exit-codes" title="Permanent link">#</a></h2>
 <ul>
-<li><code>0</code> — all checks passed (warnings do not fail)</li>
+<li><code>0</code> — all checks passed (warnings do not fail; an optional rule flagged as
+  skipped for absent inputs does not fail the dry-run step)</li>
 <li><code>1</code> — validation, lint, or a <code>D001</code> deep-check finding (see above); a
-  failed <code>--run</code> step or a missing <code>--output</code> file also exits <code>1</code></li>
+  failed <code>--run</code> step, a missing <code>--output</code> file, or a <code>dry-run</code> refusal
+  (E011 shell-safety block, missing required source input) also exits <code>1</code></li>
 </ul>
 <p>The general <code>run</code> exit-code contract is documented in
 <a href="../run/#exit-codes"><code>run</code></a>.</p>

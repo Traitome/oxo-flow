@@ -7135,7 +7135,10 @@ once per run; it is not gated on the file changing.</p>
   shared path, so a fresh workdir needs no hand-made
   directory), <code>[[references]]</code> outputs (built later in the same run),
   inputs discoverable through the workflow's <code>sample_pattern</code> directory,
-  when-gated-off rules, zero-fan-out scatter rules, or <code>optional</code> rules.</li>
+  when-gated-off rules, zero-fan-out scatter rules, or <code>optional</code> rules.
+  <code>dry-run</code> applies the same gate read-only and refuses the same plan with
+  the same wording (exit non-zero, <code>runnable: false</code>, a <code>MISSING_SOURCE</code>
+  entry in <code>blocked</code>, and no suggested run command; issue #1646).</li>
 </ul>
 <div class="language-console highlight"><pre><span></span><code><span id="__span-40-1"><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="gp"># </span>a<span class="w"> </span>new<span class="w"> </span>file<span class="w"> </span>appears<span class="w"> </span><span class="k">in</span><span class="w"> </span>data/<span class="w"> </span>after<span class="w"> </span>the<span class="w"> </span>last<span class="w"> </span>run
 </span><span id="__span-40-2"><a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a><span class="go">oxo-flow run pipeline.oxoflow</span>
@@ -7260,8 +7263,12 @@ default: a completed rule is reused only when its manifest verifies (every
 declared output present, size match, content-hash match). A failure
 re-executes the rule <strong>and its completed downstream</strong> with a warning naming
 the rule, path, and reason — a dependent whose own output is intact but was
-built from the damaged artifact must not stay skipped. Consequences worth
-knowing before a resume:</p>
+built from the damaged artifact must not stay skipped. <code>dry-run
+--verify-outputs</code> previews this read-only, reporting the same failure
+evidence and the completed-rerun closure scoped to the previewed execution
+set under <code>output_verification</code> (see
+<a href="../dry-run/#strict-output-verification-preview"><code>dry-run</code></a>). Consequences
+worth knowing before a resume:</p>
 <ul>
 <li><strong>Legacy checkpoints</strong> (no output manifest) re-run their completed rules
   once on the next <code>resume</code>; the fresh completions record manifests.</li>

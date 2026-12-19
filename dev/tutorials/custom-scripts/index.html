@@ -4742,7 +4742,9 @@ explicit <code>interpreter</code> field replaces that token, except an <code>env
 split-string token that bundles flags, which is left intact):</p>
 <ol>
 <li><strong>Explicit <code>interpreter</code> field</strong> on the rule</li>
-<li><strong>Custom <code>[workflow.interpreter_map]</code></strong> in the workflow metadata</li>
+<li><strong>Custom <code>[workflow.interpreter_map]</code></strong> in the workflow metadata. Every
+   mapped value is path-validated like an explicit <code>interpreter</code> when the
+   workflow loads (see <a href="../../reference/workflow-format/#interpreter-detection">Interpreter Path Validation</a>).</li>
 <li><strong>Built-in defaults</strong> based on file extension:</li>
 </ol>
 <table>

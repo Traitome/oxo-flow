@@ -2292,6 +2292,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#runnability-and-refusal-parity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runnability and Refusal Parity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#strict-output-verification-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Strict Output Verification Preview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checkpoint-aware-rerun-preview" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4493,6 +4515,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#runnability-and-refusal-parity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runnability and Refusal Parity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#strict-output-verification-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Strict Output Verification Preview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#checkpoint-aware-rerun-preview" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4766,6 +4810,11 @@ are up to date is predicted as skipped, exactly as <code>run</code> would skip i
 <td>Preview <code>run --resume-failed</code>: failed rules re-run, completed rules stay skipped</td>
 </tr>
 <tr>
+<td><code>--verify-outputs</code></td>
+<td>—</td>
+<td>Preview strict output verification (<code>run --verify-outputs</code> / <code>resume</code> default): verify recorded output manifests read-only for checkpoint-completed rules and report which rules (and their completed downstream) would re-execute. Never mutates the checkpoint or outputs. <code>--rerun</code> bypasses verification exactly as on <code>run</code></td>
+</tr>
+<tr>
 <td><code>--skip-ref-build</code></td>
 <td>—</td>
 <td>Skip automatic reference/index building (assume pre-built) — the preview otherwise lists the builds the run would perform (missing output, newer source, or changed definition/source/config fingerprint)</td>
@@ -4881,11 +4930,23 @@ batches:</p>
   absent from <code>output</code>), and downstream <code>expand_inputs</code> consumers read
   them during the run, so they are not "missing".</li>
 <li>Optional rules (<code>optional = true</code> / <code>optional = "any"</code>) do not block
-  readiness — the executor skips them when their inputs are absent. (In local
-  <code>run</code>, a required non-optional downstream blocked directly or transitively
-  by such a skip fails the run at execution time; the <code>run --profile</code> cluster
-  driver does not evaluate <code>optional_inputs_missing</code>. See
+  readiness — the executor skips them when their inputs are absent, and both
+  <code>validate --json</code> and <code>dry-run --json</code> classify such rules under
+  <code>optional_skipped</code> (<code>[{"rule": "...", "missing": ["..."]}]</code>) instead of
+  <code>missing_inputs</code> when judging the same effective config and workdir. The preview plan marks the rule <code>[skip: optional inputs
+  missing]</code> so it matches execution. (In local <code>run</code>, a required
+  non-optional downstream blocked directly or transitively by such a skip
+  fails the run at execution time; the <code>run --profile</code> cluster driver does
+  not evaluate <code>optional_inputs_missing</code>. See
   <a href="../../reference/workflow-format/#optional-and-required-rules">Optional and Required Rules</a>.)</li>
+<li>Remote storage URIs (<code>s3://…</code>, <code>gs://…</code>, …) are unknown locally and never
+  counted as missing local paths for optional classification; for
+  <code>optional = "any"</code> an unknown remote input vetoes the skip because it may
+  be the input that exists.</li>
+<li>Required rules are different: a required source input that no rule produces
+  and that is absent makes the plan <strong>not runnable</strong> (exit non-zero, issue
+  #1646) — the same refusal <code>run</code> reports before scheduling. See
+  <a href="#runnability-and-refusal-parity">Runnability and refusal parity</a>.</li>
 <li>Missing files that belong to no specific sample (such as shared references
   whose path names no sample) are reported under <code>missing_global</code>. They do
   <strong>not</strong> change individual samples' ready/waiting counts — a sample can
@@ -4909,9 +4970,10 @@ batches:</p>
 <li><code>--samples ready</code> previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.</li>
 <li>When <strong>zero</strong> samples are ready the preview is an empty no-op: the command
-  exits 0 with the cohort report and an empty plan (<code>nothing_runnable: true</code>
-  in JSON), rather than failing wildcard expansion on the emptied sample
-  domain. <code>run --samples ready</code> then aborts with the waiting list.</li>
+  exits 0 with the cohort report, an empty plan (<code>nothing_runnable: true</code>
+  and <code>runnable: false</code> in JSON), and no execution command suggestion,
+  rather than failing wildcard expansion on the emptied sample domain.
+  <code>run --samples ready</code> then aborts with the waiting list.</li>
 </ul>
 <p>With <code>--json</code> the same report is machine-readable:</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nt">"samples"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
@@ -4945,6 +5007,106 @@ may run on a different host or a later <code>--workdir</code>, and the run-time 
 reclaims intermediates before aborting. See
 <a href="../../reference/workflow-format/#engine-runtime-disk-pressure-guard"><code>[engine]</code> in the workflow format reference</a>
 for the response ladder.</p>
+<h2 id="runnability-and-refusal-parity">Runnability and Refusal Parity<a class="headerlink" href="#runnability-and-refusal-parity" title="Permanent link">#</a></h2>
+<p><code>dry-run</code> refuses the plans <code>run</code> rejects before scheduling instead of
+exiting 0 and recommending execution (issue #1646):</p>
+<ul>
+<li><strong>E011 shell-safety blocks</strong> — a rule that would execute whose rendered
+  shell (or <code>pre_exec</code>) is rejected by the same workdir-aware
+  <code>validate_shell_safety_in_workdir</code> gate <code>run</code> applies before spawning. The
+  diagnostic and remediation hint are the executor's own wording; a command
+  whose recursive deletion targets a path inside the workdir remains allowed
+  (and is not labelled blocked). Local plans validate the shared effective
+  command (script/interpreter build, scratch/workflow-root anchoring, shell
+  prelude, sensitive routing); cluster-routed <code>--profile</code> plans validate
+  <code>pre_exec</code> in the embedded post-prelude/post-routing form the cluster job
+  script uses. That cluster check is an approximation of the compute-node
+  form: it does not render the full scheduler job script (the guarded
+  pre_exec-failure subshell with its marker files, or the environment
+  wrapper), which is built when the job is submitted.</li>
+<li><strong>Command preparation and wildcard validation</strong> — a rule whose effective
+  command cannot be built (<code>COMMAND_PREP</code>) or whose wildcard/instance
+  bindings violate the executor's charset, substitution-floor, or
+  rendered-command instance checks (<code>WILDCARD_INJECTION</code>) is refused with
+  the same error <code>run</code> reports before spawning. Rejected rule <code>interpreter</code>
+  and <code>[workflow.interpreter_map]</code> values fail workflow loading before any
+  plan is rendered; <code>COMMAND_PREP</code> is the plan-time backstop for a
+  construction failure that reaches command preparation.</li>
+<li><strong>Missing required source inputs</strong> — a required input with no producer in
+  the DAG that is absent on disk, reported with <code>run</code>'s exact
+  <code>workflow is missing N required source input(s) — no rule produces …</code>
+  message and per-rule lines.</li>
+</ul>
+<p>When blocked, the plan still renders (so the broken rule and its command are
+visible), but <code>dry-run</code> exits non-zero <strong>after</strong> printing its (human or
+<code>--json</code>) plan document, and it does not print the <code>To execute: oxo-flow run
+…</code> suggestion (an explicit <code>plan is not runnable</code> line replaces it). Optional
+rules with absent inputs are not blockers; they are classified as
+<code>SkippedOptional</code> / <code>skip-optional-inputs</code> (<code>optional_skipped</code> in JSON) and
+the rest of the plan stays runnable.</p>
+<p><code>--json</code> adds these top-level fields:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nt">"runnable"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nt">"blocked"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="p">{</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">    </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"E011"</span><span class="p">,</span>
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"shell_safety"</span><span class="p">,</span>
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"evil"</span><span class="p">,</span>
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">    </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span>
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">    </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dangerous recursive deletion of root/home"</span><span class="p">,</span>
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"validation error: Shell command blocked: dangerous recursive deletion pattern detected in 'rm -rf /'"</span><span class="p">,</span>
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="w">    </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Recursive deletions must target paths inside the run workdir; remove dangerous shell constructs or use a script file instead"</span>
+</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-4-12"><a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="w">  </span><span class="p">{</span>
+</span><span id="__span-4-13"><a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="w">    </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"MISSING_SOURCE"</span><span class="p">,</span>
+</span><span id="__span-4-14"><a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"missing_source"</span><span class="p">,</span>
+</span><span id="__span-4-15"><a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"consume"</span><span class="p">,</span>
+</span><span id="__span-4-16"><a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a><span class="w">    </span><span class="nt">"input"</span><span class="p">:</span><span class="w"> </span><span class="s2">"data/raw.txt"</span><span class="p">,</span>
+</span><span id="__span-4-17"><a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"rule 'consume': input 'data/raw.txt' does not exist and no rule produces it"</span>
+</span><span id="__span-4-18"><a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-4-19"><a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="p">],</span>
+</span><span id="__span-4-20"><a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_step"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"data/absent.txt"</span><span class="p">]}]</span>
+</span></code></pre></div>
+<p><code>runnable</code> is <code>true</code> only when <code>blocked</code> is empty and the existing
+<code>metadata</code> contract has no error findings and <code>env_manifest_issues</code> is empty
+(those pre-existing gates also exit non-zero after the document). <code>blocked</code>
+entries use <code>code: "E011"</code> / <code>kind: "shell_safety"</code> for shell-safety blocks,
+<code>code: "COMMAND_PREP"</code> / <code>kind: "command_preparation"</code> when a rule command
+cannot be prepared (run fails the rule before spawn), <code>code:
+"WILDCARD_INJECTION"</code> / <code>kind: "wildcard_validation"</code> for rejected wildcard
+values/instance bindings, and <code>code: "MISSING_SOURCE"</code> /
+<code>kind: "missing_source"</code> for absent required sources; <code>blocked</code> is empty on
+an executable plan. <code>optional_skipped</code> is
+shared with <code>validate --json</code> when both judge the same effective config and
+workdir (<code>validate</code> always resolves against the workflow file's directory;
+<code>dry-run --workdir</code>, <code>--profile</code>, <code>--samples</code>, and config overrides can
+change its base/effective config).</p>
+<h2 id="strict-output-verification-preview">Strict Output Verification Preview<a class="headerlink" href="#strict-output-verification-preview" title="Permanent link">#</a></h2>
+<p><code>dry-run --verify-outputs</code> previews <code>run --verify-outputs</code> and <code>resume</code>'s
+default manifest verification (issue #1426/#1646). It verifies recorded
+output manifests for checkpoint-completed rules <strong>read-only</strong> with the same
+shared verifier <code>run</code> uses (no checkpoint write, no file mutation), on the
+same post-invalidation checkpoint state <code>run</code> judges (interrupted, config,
+and input invalidation phases already applied; a config-invalidated or
+interrupted rule reports that reason instead of a strict failure). The
+<code>failures</code> evidence and <code>invalidated</code> rerun set cover completed rules in the
+previewed execution set: a failed rule and its completed downstream are shown
+as <code>run</code> / <code>rerun</code>, while never-completed consumers and out-of-target rules
+are not reported as invalidated reruns (<code>run</code> may still clear checkpoint
+credit for completed dependent records outside a target subset). <code>--rerun</code>
+bypasses verification exactly as on <code>run</code>. <code>resume --trust-mtime</code> restores
+size+mtime fidelity on resume; <code>dry-run</code> has no <code>--trust-mtime</code> flag and
+previews the strict check as-is. The JSON document gains an additive
+<code>output_verification</code> object only when the flag is present:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nt">"output_verification"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">"failures"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">    </span><span class="p">{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"producer"</span><span class="p">,</span><span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"a.txt"</span><span class="p">,</span>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">     </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"output 'a.txt' content hash does not match the manifest"</span><span class="p">}</span>
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span><span class="nt">"invalidated"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"consumer"</span><span class="p">,</span><span class="w"> </span><span class="s2">"producer"</span><span class="p">]</span>
+</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="p">}</span>
+</span></code></pre></div>
+<p>An executable preview exits 0; <code>--json</code> stays one document per invocation.</p>
 <h2 id="checkpoint-aware-rerun-preview">Checkpoint-Aware Rerun Preview<a class="headerlink" href="#checkpoint-aware-rerun-preview" title="Permanent link">#</a></h2>
 <p>dry-run loads <code>.oxo-flow/checkpoint.json</code> <strong>read-only</strong> and classifies every
 rule in the execution set exactly the way <code>run</code> would — same config-impact
@@ -4953,17 +5115,17 @@ preview matches what an actual <code>run</code> will do. Without a checkpoint th
 classification still runs against an empty state (every rule "never
 completed", <code>when</code> conditions still honored). A warning makes the absent
 checkpoint explicit instead of implying a completed-run state:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="go">⚠ no checkpoint at ./.oxo-flow/checkpoint.json — treating every rule as never completed</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="go">⚠ no checkpoint at ./.oxo-flow/checkpoint.json — treating every rule as never completed</span>
 </span></code></pre></div>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="gp">$ </span>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--samples<span class="w"> </span>NA12891
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="go">Plan: would run: 12 | skip: 0 | completed: 705 (DAG size: 717)</span>
-</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="go">Checkpoint: ./.oxo-flow/checkpoint.json (modified 2026-08-10 14:32)</span>
-</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="go">  completed: 705 | will run: 12 | will skip: 0 | protected (outside this run): 693</span>
-</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="go">  rerun cascade: trim_cohort_NA12891 → align_cohort_NA12891 → combine_gvcfs → genotype_gvcfs → vqsr_snps</span>
-</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="go">  1. trim_cohort_NA12891  [run: input changed]</span>
-</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="go">  2. align_cohort_NA12891  [rerun: downstream of trim_cohort_NA12891]</span>
-</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="go">  ...</span>
-</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="go">  12. vqsr_snps  [rerun: downstream of trim_cohort_NA12891]</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="gp">$ </span>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--samples<span class="w"> </span>NA12891
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="go">Plan: would run: 12 | skip: 0 | completed: 705 (DAG size: 717)</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="go">Checkpoint: ./.oxo-flow/checkpoint.json (modified 2026-08-10 14:32)</span>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="go">  completed: 705 | will run: 12 | will skip: 0 | protected (outside this run): 693</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="go">  rerun cascade: trim_cohort_NA12891 → align_cohort_NA12891 → combine_gvcfs → genotype_gvcfs → vqsr_snps</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="go">  1. trim_cohort_NA12891  [run: input changed]</span>
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="go">  2. align_cohort_NA12891  [rerun: downstream of trim_cohort_NA12891]</span>
+</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="go">  ...</span>
+</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="go">  12. vqsr_snps  [rerun: downstream of trim_cohort_NA12891]</span>
 </span></code></pre></div>
 <p>The other 99 samples' 693 completed rules are outside this execution set —
 their work stays untouched, counted as <code>protected</code>.</p>
@@ -5008,6 +5170,18 @@ their work stays untouched, counted as <code>protected</code>.</p>
 <td><code>[skip: when condition false]</code></td>
 <td>The rule's <code>when</code> condition evaluates to false against the merged config — <code>run</code> skips it regardless of invalidation state</td>
 </tr>
+<tr>
+<td><code>[skip: optional inputs missing]</code></td>
+<td>Optional rule with absent inputs — local execution skips it (cluster-routed <code>--profile</code> plans do not apply this gate)</td>
+</tr>
+<tr>
+<td><code>[run: interrupted mid-run — outputs may be partial]</code></td>
+<td>The previous execution died mid-flight; outputs are untrusted and re-run</td>
+</tr>
+<tr>
+<td><code>[run: strict output verification failed: …]</code></td>
+<td><code>--verify-outputs</code> found a completed rule's recorded output manifest missing/changed/unhashed — it and its completed downstream re-run</td>
+</tr>
 </tbody>
 </table>
 <p>The headline (<code>Plan: would run: N | skip: M | completed: K</code>) answers the
@@ -5047,11 +5221,11 @@ rule writes during the run — dry-run prints a <strong>W047</strong> warning na
 rule, the <code>wildcard.*</code> and <code>{meta.*}</code> context/values, authored condition,
 expanded concrete missing path(s), and the rule declaring a matching output
 when one exists:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="go">WARN [W047] when dropped wildcard-gated instance of rule 'gatk_long' at plan time</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="gp gp-VirtualEnv">(wildcard.input_type="bam")</span><span class="go">: runtime file path(s) not yet available:</span>
-</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="go">'results/reference/.long_contig.flag' (declared output of rule(s):</span>
-</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="go">resolve_long_contig_mode); condition: `wildcard.input_type == 'bam' &amp;&amp;</span>
-</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="go">file_exists('results/reference/.long_contig.flag')`. …</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="go">WARN [W047] when dropped wildcard-gated instance of rule 'gatk_long' at plan time</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="gp gp-VirtualEnv">(wildcard.input_type="bam")</span><span class="go">: runtime file path(s) not yet available:</span>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="go">'results/reference/.long_contig.flag' (declared output of rule(s):</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="go">resolve_long_contig_mode); condition: `wildcard.input_type == 'bam' &amp;&amp;</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="go">file_exists('results/reference/.long_contig.flag')`. …</span>
 </span></code></pre></div>
 <p>The warning is additive and appears under the top-level <code>"plan_warnings"</code>
 array in <code>--json</code> (omitted when empty). The instance is still not in the
@@ -5085,18 +5259,18 @@ the instance leaves the plan while the checkpoint keeps claiming it
 completed and its output stays on disk. dry-run reports each such orphan
 on stderr and, with <code>--json</code>, in the additive top-level
 <code>orphaned_completions</code> array (present only when non-empty):</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose sample file is no longer discovered — the checkpoint still claims it as complete, but it is not in the current plan; recorded outputs are left on disk (never deleted automatically):
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>  ⚠ count_auto-discovered_b — sample 'b' is gone from the discovery domain (recorded output: res/b.count)
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>  hint: restore the sample file to re-admit it (a changed input re-executes the rule); if the sample is retired, remove the stale output and completion record
+<div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose sample file is no longer discovered — the checkpoint still claims it as complete, but it is not in the current plan; recorded outputs are left on disk (never deleted automatically):
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>  ⚠ count_auto-discovered_b — sample 'b' is gone from the discovery domain (recorded output: res/b.count)
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>  hint: restore the sample file to re-admit it (a changed input re-executes the rule); if the sample is retired, remove the stale output and completion record
 </span></code></pre></div>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nt">"orphaned_completions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="p">{</span>
-</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"count_auto-discovered_b"</span><span class="p">,</span>
-</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">    </span><span class="nt">"sample"</span><span class="p">:</span><span class="w"> </span><span class="s2">"b"</span><span class="p">,</span>
-</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"data/{sample}.txt"</span><span class="p">,</span>
-</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w">    </span><span class="nt">"outputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"res/b.count"</span><span class="p">]</span>
-</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w">  </span><span class="p">}</span>
-</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="p">]</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="nt">"orphaned_completions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span><span class="p">{</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"count_auto-discovered_b"</span><span class="p">,</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">    </span><span class="nt">"sample"</span><span class="p">:</span><span class="w"> </span><span class="s2">"b"</span><span class="p">,</span>
+</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">    </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"data/{sample}.txt"</span><span class="p">,</span>
+</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">    </span><span class="nt">"outputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"res/b.count"</span><span class="p">]</span>
+</span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-10-8"><a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="p">]</span>
 </span></code></pre></div>
 <p><code>outputs</code> lists the recorded declared outputs and is empty when the
 checkpoint has no output manifest for the rule. Nothing is deleted — the
@@ -5111,17 +5285,17 @@ in <code>status</code>.</p>
 orthogonal to <code>run --rerun</code> (which forces execution) — the preview only
 <strong>predicts</strong>, it changes no execution semantics. With <code>--json</code> the same
 prediction is machine-readable:</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="nt">"checkpoint_preview"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">  </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">".oxo-flow/checkpoint.json"</span><span class="p">,</span>
-</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">  </span><span class="nt">"modified"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-08-10 14:32:00"</span><span class="p">,</span>
-</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="w">  </span><span class="nt">"completed_total"</span><span class="p">:</span><span class="w"> </span><span class="mi">705</span><span class="p">,</span>
-</span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="w">  </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"will_run"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="nt">"will_skip"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"protected_outside"</span><span class="p">:</span><span class="w"> </span><span class="mi">693</span><span class="p">},</span>
-</span><span id="__span-9-6"><a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="w">  </span><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-9-7"><a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run-input-changed"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">},</span>
-</span><span id="__span-9-8"><a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run-cascaded"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">}</span>
-</span><span id="__span-9-9"><a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="w">  </span><span class="p">],</span>
-</span><span id="__span-9-10"><a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="w">  </span><span class="nt">"cascade_chains"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"genotype_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"vqsr_snps"</span><span class="p">]]</span>
-</span><span id="__span-9-11"><a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="nt">"checkpoint_preview"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">".oxo-flow/checkpoint.json"</span><span class="p">,</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">  </span><span class="nt">"modified"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-08-10 14:32:00"</span><span class="p">,</span>
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">  </span><span class="nt">"completed_total"</span><span class="p">:</span><span class="w"> </span><span class="mi">705</span><span class="p">,</span>
+</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">  </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"will_run"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="nt">"will_skip"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"protected_outside"</span><span class="p">:</span><span class="w"> </span><span class="mi">693</span><span class="p">},</span>
+</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">  </span><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run-input-changed"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">},</span>
+</span><span id="__span-11-8"><a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run-cascaded"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">}</span>
+</span><span id="__span-11-9"><a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-11-10"><a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="w">  </span><span class="nt">"cascade_chains"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"genotype_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"vqsr_snps"</span><span class="p">]]</span>
+</span><span id="__span-11-11"><a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>Top-level fields: <code>"profile"</code> (the <code>--profile</code> name, when given) and
 <code>"reference_builds"</code> (reference names the run would build — a missing output,
@@ -5161,15 +5335,16 @@ block, and — like a cycle or a parse error — a non-empty list fails the
 command with a non-zero exit <strong>after</strong> the JSON document is printed, so
 machine consumers read the JSON from stdout and the failure reason from
 stderr or the exit code:</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="nt">"env_manifest_issues"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"spec"</span><span class="p">:</span><span class="w"> </span><span class="s2">"envs/trim/pixi.toml"</span><span class="p">,</span>
-</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">   </span><span class="nt">"backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pixi"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pixi manifest 'envs/trim/pixi.toml' not found — …"</span><span class="p">}</span>
-</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="p">]</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="nt">"env_manifest_issues"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"spec"</span><span class="p">:</span><span class="w"> </span><span class="s2">"envs/trim/pixi.toml"</span><span class="p">,</span>
+</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">   </span><span class="nt">"backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pixi"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pixi manifest 'envs/trim/pixi.toml' not found — …"</span><span class="p">}</span>
+</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="p">]</span>
 </span></code></pre></div>
 <p>Status values: <code>run-never-completed</code>, <code>run-input-changed</code>,
 <code>run-config-changed</code>, <code>run-outputs-missing</code>, <code>run-cascaded</code>,
-<code>run-cascaded-upstream</code>, <code>run-forced</code>, <code>skip</code>, <code>skip-fresh</code>,
-<code>skip-when-condition</code>.
+<code>run-cascaded-upstream</code>, <code>run-forced</code>, <code>run-interrupted</code>,
+<code>run-output-verification-failed</code>, <code>skip</code>, <code>skip-fresh</code>,
+<code>skip-when-condition</code>, <code>skip-optional-inputs</code>.
 The metadata contract appears under the top-level keys
 <code>"metadata"</code> (the same stable, sorted findings array <code>validate --json</code>
 reports — see the <a href="../../reference/workflow-format/#metadata-contract-workflowmetadata_schema">metadata contract reference</a>)
@@ -5182,21 +5357,30 @@ evaluated on the as-authored workflow, before <code>--samples</code> filtering.<
 <p><code>--json</code> also emits the <strong>execution-plan surface</strong> at the top level
 (<code>schema_version: 1</code>) — the structured mirror of the human stderr plan,
 for CI scripts and tooling that today grep the colored text:</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run"</span><span class="p">,</span><span class="w"> </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"input changed"</span><span class="p">,</span>
-</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">   </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"threads"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="nt">"memory"</span><span class="p">:</span><span class="w"> </span><span class="s2">"16G"</span><span class="p">,</span>
-</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">   </span><span class="nt">"environment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"conda"</span><span class="p">,</span><span class="w"> </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trimmomatic PE …"</span><span class="p">,</span>
-</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">   </span><span class="nt">"inputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">],</span><span class="w"> </span><span class="nt">"outputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">],</span>
-</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">   </span><span class="nt">"inputs_expanded"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">],</span><span class="w"> </span><span class="nt">"outputs_expanded"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">]}</span>
-</span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="p">],</span>
-</span><span id="__span-11-8"><a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"would_execute"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="nt">"will_skip"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"total_rules"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">},</span>
-</span><span id="__span-11-9"><a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="nt">"suggested_jobs"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span>
-</span><span id="__span-11-10"><a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="nt">"sample_groups"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cohort"</span><span class="p">,</span><span class="w"> </span><span class="nt">"samples"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">]}],</span>
-</span><span id="__span-11-11"><a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="nt">"pairs"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"pair_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"experiment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"control"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}],</span>
-</span><span id="__span-11-12"><a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a><span class="nt">"missing_inputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"inputs/A.txt"</span><span class="p">,</span><span class="w"> </span><span class="s2">"inputs/B.txt"</span><span class="p">]</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run"</span><span class="p">,</span><span class="w"> </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"input changed"</span><span class="p">,</span>
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">   </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"threads"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="nt">"memory"</span><span class="p">:</span><span class="w"> </span><span class="s2">"16G"</span><span class="p">,</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">   </span><span class="nt">"environment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"conda"</span><span class="p">,</span><span class="w"> </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trimmomatic PE …"</span><span class="p">,</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">   </span><span class="nt">"inputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">],</span><span class="w"> </span><span class="nt">"outputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">],</span>
+</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">   </span><span class="nt">"inputs_expanded"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">],</span><span class="w"> </span><span class="nt">"outputs_expanded"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">]}</span>
+</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="p">],</span>
+</span><span id="__span-13-8"><a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"would_execute"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="nt">"will_skip"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"total_rules"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">},</span>
+</span><span id="__span-13-9"><a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="nt">"suggested_jobs"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span>
+</span><span id="__span-13-10"><a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="nt">"sample_groups"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cohort"</span><span class="p">,</span><span class="w"> </span><span class="nt">"samples"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">]}],</span>
+</span><span id="__span-13-11"><a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a><span class="nt">"pairs"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"pair_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"experiment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"control"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}],</span>
+</span><span id="__span-13-12"><a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a><span class="nt">"missing_inputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"inputs/A.txt"</span><span class="p">,</span><span class="w"> </span><span class="s2">"inputs/B.txt"</span><span class="p">],</span>
+</span><span id="__span-13-13"><a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="nt">"runnable"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-13-14"><a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="nt">"blocked"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"MISSING_SOURCE"</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"missing_source"</span><span class="p">,</span>
+</span><span id="__span-13-15"><a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="w">  </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim"</span><span class="p">,</span><span class="w"> </span><span class="nt">"input"</span><span class="p">:</span><span class="w"> </span><span class="s2">"inputs/A.txt"</span><span class="p">,</span>
+</span><span id="__span-13-16"><a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a><span class="w">  </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"rule 'trim': input 'inputs/A.txt' does not exist and no rule produces it"</span><span class="p">}],</span>
+</span><span id="__span-13-17"><a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_qc"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"inputs/extra.txt"</span><span class="p">]}]</span>
 </span></code></pre></div>
 <p><code>status</code> ∈ <code>run | skip | rerun</code> matches the stderr bracket prefix;
-<code>reason</code> carries the status text. <code>environment</code> names the backend the
+<code>reason</code> carries the status text. Optional rules whose inputs are absent use
+<code>skip</code> with reason <code>optional inputs missing</code> (machine tag
+<code>skip-optional-inputs</code>), and strict-verification failures use <code>run</code> with
+reason <code>strict output verification failed: …</code> (machine tag
+<code>run-output-verification-failed</code>). <code>environment</code> names the backend the
 resolver selects on this host for the rule's effective environment —
 following the author's <code>prefer</code> order, the operator preference
 (<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster] environment_prefer</code>), and host
@@ -5219,8 +5403,15 @@ rule with and therefore the same expansion the human listing shows.
 <code>command</code> is the shell rendered from that same per-instance scope.
 <code>missing_inputs</code> is the flattened, deduplicated
 list behind the <code>input ✗</code> lines and <code>Sample readiness:</code> section — the same
-field and semantics <code>validate --json</code> reports, so a CI gate sees the static
-unproducible inputs without parsing the human text. Directory inputs
+field and semantics <code>validate --json</code> reports when both judge the same
+effective config and workdir, so a CI gate sees the static unproducible
+inputs without parsing the human text. Optional rules'
+missing inputs are classified separately under <code>optional_skipped</code> (same shape
+and contents as <code>validate --json</code> under the same effective config/workdir)
+and never appear in <code>missing_inputs</code>; <code>runnable</code> and <code>blocked</code> mirror the
+refusal gates described in
+<a href="#runnability-and-refusal-parity">Runnability and refusal parity</a>. Directory
+inputs
 produced by upstream rules are satisfied by any upstream declared output
 under the directory (the same directory matching the DAG uses; the consuming
 rule's own write-back outputs are excluded unless an upstream rule also
@@ -5237,11 +5428,11 @@ check <code>validate</code> reports), with no plan built. When dry-run fails bef
 plan can be built
 (unreadable workflow, TOML parse error, invalid <code>--arg</code> override, …) that
 document is the shared failure envelope and the command exits 1:</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="p">{</span>
-</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dry-run"</span><span class="p">,</span>
-</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">  </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"PARSE"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}],</span>
-</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="w">  </span><span class="nt">"workflow"</span><span class="p">:</span><span class="w"> </span><span class="s2">"broken.oxoflow"</span>
-</span><span id="__span-12-5"><a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="p">{</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">  </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dry-run"</span><span class="p">,</span>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">  </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"PARSE"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}],</span>
+</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">  </span><span class="nt">"workflow"</span><span class="p">:</span><span class="w"> </span><span class="s2">"broken.oxoflow"</span>
+</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="p">}</span>
 </span></code></pre></div>
 <p><code>code</code> is <code>PARSE</code> for workflow parse/deserialization failures (the same code
 <code>validate --json</code> and <code>lint --json</code> report) and <code>ERROR</code> for other pre-plan
@@ -5249,10 +5440,12 @@ failures, including an unknown trailing <code>--flag</code> (the override parser
 error is wrapped in the envelope). A <code>--json</code> placed after trailing
 override tokens is still recognized as the global flag for the envelope;
 the misplaced flag itself is reported with guidance. A failure detected
-<strong>after</strong> the plan document is printed (declared
-pixi manifests that do not exist) keeps the single-document contract: the
-plan is printed once and the command exits non-zero — no second document is
-emitted.</p>
+<strong>after</strong> the plan document is printed (E011 shell-safety blocks, missing
+required source inputs, metadata contract errors, or declared pixi manifests
+that do not exist) keeps the single-document contract: the plan is printed
+once with <code>runnable: false</code> (and <code>blocked</code> findings for the first two) and
+the command exits non-zero — no second document is emitted. The suggested
+<code>To execute:</code> run command is printed only for executable plans.</p>
 <p>Pre-plan failures include the two shared plan-time gates, so dry-run and
 <code>run</code> refuse the same workflows with the same words: an undefined
 <code>{config.&lt;key&gt;}</code> (<a href="../../reference/glossary/#diagnostic-codes">E005</a>, never softened) and an engine-reserved placeholder
@@ -5271,20 +5464,20 @@ output path, which the unconditional output-path gate rejects, so the plan
 gate still fails closed on those.</p>
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <h3 id="preview-with-auto-discovery">Preview with auto-discovery<a class="headerlink" href="#preview-with-auto-discovery" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># Auto-discover workflow in current directory</span>
-</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>oxo-flow<span class="w"> </span>dry-run
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># Auto-discover workflow in current directory</span>
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>oxo-flow<span class="w"> </span>dry-run
 </span></code></pre></div>
 <h3 id="preview-a-specific-workflow">Preview a specific workflow<a class="headerlink" href="#preview-a-specific-workflow" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow
 </span></code></pre></div>
 <h3 id="preview-a-specific-target-rule-and-its-dependencies">Preview a specific target rule and its dependencies<a class="headerlink" href="#preview-a-specific-target-rule-and-its-dependencies" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-t<span class="w"> </span>align
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-t<span class="w"> </span>align
 </span></code></pre></div>
 <h3 id="preview-multiple-target-rules">Preview multiple target rules<a class="headerlink" href="#preview-multiple-target-rules" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-t<span class="w"> </span>align<span class="w"> </span>-t<span class="w"> </span>sort_bam
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-t<span class="w"> </span>align<span class="w"> </span>-t<span class="w"> </span>sort_bam
 </span></code></pre></div>
 <h3 id="with-verbose-output">With verbose output<a class="headerlink" href="#with-verbose-output" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-v
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-v
 </span></code></pre></div>
 <hr />
 <h3 id="checkpoint-re-entry-in-previews">Checkpoint re-entry in previews<a class="headerlink" href="#checkpoint-re-entry-in-previews" title="Permanent link">#</a></h3>
@@ -5295,37 +5488,37 @@ instances at runtime are listed under the <code>reentry</code> section of <code>
 (<code>recorded</code> + <code>possible</code>). See
 <a href="../../reference/workflow-format/#checkpoint-re-entry">Workflow Format</a>.</p>
 <h2 id="output">Output<a class="headerlink" href="#output" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>⚠ no checkpoint at ./.oxo-flow/checkpoint.json — treating every rule as never completed
-</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a>Checkpoint: ./.oxo-flow/checkpoint.json (modified unknown time)
-</span><span id="__span-18-3"><a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a>Plan: would run: 3 | skip: 0 | completed: 0 (DAG size: 3)
-</span><span id="__span-18-4"><a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>  1. generate_data  [run: never completed]
-</span><span id="__span-18-5"><a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a>     threads=1
-</span><span id="__span-18-6"><a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a>     outputs: ["data/raw.csv"]
-</span><span id="__span-18-7"><a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a>     command: mkdir -p data
-</span><span id="__span-18-8"><a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a>echo 'id,name,value' &gt; data/raw.csv
-</span><span id="__span-18-9"><a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>for i in $(seq 1 100); do echo "$i,item_$i,$((i * 37 % 1000))"; done &gt;&gt; data/raw.csv
-</span><span id="__span-18-10"><a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a>
-</span><span id="__span-18-11"><a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a>  2. transform  [run: never completed]
-</span><span id="__span-18-12"><a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a>     threads=1
-</span><span id="__span-18-13"><a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a>     outputs: ["data/filtered.csv"]
-</span><span id="__span-18-14"><a id="__codelineno-18-14" name="__codelineno-18-14" href="#__codelineno-18-14"></a>     command: head -1 data/raw.csv &gt; data/filtered.csv
-</span><span id="__span-18-15"><a id="__codelineno-18-15" name="__codelineno-18-15" href="#__codelineno-18-15"></a>awk -F',' 'NR&gt;1 &amp;&amp; $3 &gt; 500' data/raw.csv &gt;&gt; data/filtered.csv
-</span><span id="__span-18-16"><a id="__codelineno-18-16" name="__codelineno-18-16" href="#__codelineno-18-16"></a>
-</span><span id="__span-18-17"><a id="__codelineno-18-17" name="__codelineno-18-17" href="#__codelineno-18-17"></a>     input ✗: data/raw.csv
-</span><span id="__span-18-18"><a id="__codelineno-18-18" name="__codelineno-18-18" href="#__codelineno-18-18"></a>  3. summarize  [run: never completed]
-</span><span id="__span-18-19"><a id="__codelineno-18-19" name="__codelineno-18-19" href="#__codelineno-18-19"></a>     threads=1
-</span><span id="__span-18-20"><a id="__codelineno-18-20" name="__codelineno-18-20" href="#__codelineno-18-20"></a>     outputs: ["results/summary.txt"]
-</span><span id="__span-18-21"><a id="__codelineno-18-21" name="__codelineno-18-21" href="#__codelineno-18-21"></a>     command: mkdir -p results
-</span><span id="__span-18-22"><a id="__codelineno-18-22" name="__codelineno-18-22" href="#__codelineno-18-22"></a>total=$(tail -n +2 data/filtered.csv | wc -l)
-</span><span id="__span-18-23"><a id="__codelineno-18-23" name="__codelineno-18-23" href="#__codelineno-18-23"></a>echo 'Welcome to oxo-flow' &gt; results/summary.txt
-</span><span id="__span-18-24"><a id="__codelineno-18-24" name="__codelineno-18-24" href="#__codelineno-18-24"></a>echo "Filtered records: $total" &gt;&gt; results/summary.txt
-</span><span id="__span-18-25"><a id="__codelineno-18-25" name="__codelineno-18-25" href="#__codelineno-18-25"></a>echo "Generated by oxo-flow file-pipeline" &gt;&gt; results/summary.txt
-</span><span id="__span-18-26"><a id="__codelineno-18-26" name="__codelineno-18-26" href="#__codelineno-18-26"></a>
-</span><span id="__span-18-27"><a id="__codelineno-18-27" name="__codelineno-18-27" href="#__codelineno-18-27"></a>     input ✗: data/filtered.csv
-</span><span id="__span-18-28"><a id="__codelineno-18-28" name="__codelineno-18-28" href="#__codelineno-18-28"></a>
-</span><span id="__span-18-29"><a id="__codelineno-18-29" name="__codelineno-18-29" href="#__codelineno-18-29"></a>Summary: 3 rules, total 3 threads declared, max 1 threads/rule
-</span><span id="__span-18-30"><a id="__codelineno-18-30" name="__codelineno-18-30" href="#__codelineno-18-30"></a>
-</span><span id="__span-18-31"><a id="__codelineno-18-31" name="__codelineno-18-31" href="#__codelineno-18-31"></a>To execute:  oxo-flow run 02_file_pipeline.oxoflow -j 1
+<div class="language-text highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>⚠ no checkpoint at ./.oxo-flow/checkpoint.json — treating every rule as never completed
+</span><span id="__span-20-2"><a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>Checkpoint: ./.oxo-flow/checkpoint.json (modified unknown time)
+</span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>Plan: would run: 3 | skip: 0 | completed: 0 (DAG size: 3)
+</span><span id="__span-20-4"><a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>  1. generate_data  [run: never completed]
+</span><span id="__span-20-5"><a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a>     threads=1
+</span><span id="__span-20-6"><a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a>     outputs: ["data/raw.csv"]
+</span><span id="__span-20-7"><a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a>     command: mkdir -p data
+</span><span id="__span-20-8"><a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a>echo 'id,name,value' &gt; data/raw.csv
+</span><span id="__span-20-9"><a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a>for i in $(seq 1 100); do echo "$i,item_$i,$((i * 37 % 1000))"; done &gt;&gt; data/raw.csv
+</span><span id="__span-20-10"><a id="__codelineno-20-10" name="__codelineno-20-10" href="#__codelineno-20-10"></a>
+</span><span id="__span-20-11"><a id="__codelineno-20-11" name="__codelineno-20-11" href="#__codelineno-20-11"></a>  2. transform  [run: never completed]
+</span><span id="__span-20-12"><a id="__codelineno-20-12" name="__codelineno-20-12" href="#__codelineno-20-12"></a>     threads=1
+</span><span id="__span-20-13"><a id="__codelineno-20-13" name="__codelineno-20-13" href="#__codelineno-20-13"></a>     outputs: ["data/filtered.csv"]
+</span><span id="__span-20-14"><a id="__codelineno-20-14" name="__codelineno-20-14" href="#__codelineno-20-14"></a>     command: head -1 data/raw.csv &gt; data/filtered.csv
+</span><span id="__span-20-15"><a id="__codelineno-20-15" name="__codelineno-20-15" href="#__codelineno-20-15"></a>awk -F',' 'NR&gt;1 &amp;&amp; $3 &gt; 500' data/raw.csv &gt;&gt; data/filtered.csv
+</span><span id="__span-20-16"><a id="__codelineno-20-16" name="__codelineno-20-16" href="#__codelineno-20-16"></a>
+</span><span id="__span-20-17"><a id="__codelineno-20-17" name="__codelineno-20-17" href="#__codelineno-20-17"></a>     input ✗: data/raw.csv
+</span><span id="__span-20-18"><a id="__codelineno-20-18" name="__codelineno-20-18" href="#__codelineno-20-18"></a>  3. summarize  [run: never completed]
+</span><span id="__span-20-19"><a id="__codelineno-20-19" name="__codelineno-20-19" href="#__codelineno-20-19"></a>     threads=1
+</span><span id="__span-20-20"><a id="__codelineno-20-20" name="__codelineno-20-20" href="#__codelineno-20-20"></a>     outputs: ["results/summary.txt"]
+</span><span id="__span-20-21"><a id="__codelineno-20-21" name="__codelineno-20-21" href="#__codelineno-20-21"></a>     command: mkdir -p results
+</span><span id="__span-20-22"><a id="__codelineno-20-22" name="__codelineno-20-22" href="#__codelineno-20-22"></a>total=$(tail -n +2 data/filtered.csv | wc -l)
+</span><span id="__span-20-23"><a id="__codelineno-20-23" name="__codelineno-20-23" href="#__codelineno-20-23"></a>echo 'Welcome to oxo-flow' &gt; results/summary.txt
+</span><span id="__span-20-24"><a id="__codelineno-20-24" name="__codelineno-20-24" href="#__codelineno-20-24"></a>echo "Filtered records: $total" &gt;&gt; results/summary.txt
+</span><span id="__span-20-25"><a id="__codelineno-20-25" name="__codelineno-20-25" href="#__codelineno-20-25"></a>echo "Generated by oxo-flow file-pipeline" &gt;&gt; results/summary.txt
+</span><span id="__span-20-26"><a id="__codelineno-20-26" name="__codelineno-20-26" href="#__codelineno-20-26"></a>
+</span><span id="__span-20-27"><a id="__codelineno-20-27" name="__codelineno-20-27" href="#__codelineno-20-27"></a>     input ✗: data/filtered.csv
+</span><span id="__span-20-28"><a id="__codelineno-20-28" name="__codelineno-20-28" href="#__codelineno-20-28"></a>
+</span><span id="__span-20-29"><a id="__codelineno-20-29" name="__codelineno-20-29" href="#__codelineno-20-29"></a>Summary: 3 rules, total 3 threads declared, max 1 threads/rule
+</span><span id="__span-20-30"><a id="__codelineno-20-30" name="__codelineno-20-30" href="#__codelineno-20-30"></a>
+</span><span id="__span-20-31"><a id="__codelineno-20-31" name="__codelineno-20-31" href="#__codelineno-20-31"></a>To execute:  oxo-flow run 02_file_pipeline.oxoflow -j 1
 </span></code></pre></div>
 <p>The human-readable plan goes to <strong>stderr</strong> (including the <code>Summary:</code> and
 <code>To execute:</code> lines) so it stays visible above redirected job output; with

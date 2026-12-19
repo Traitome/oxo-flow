@@ -4635,7 +4635,9 @@ web-spawned runs, retries, and their resumes hash with the operator's cap
 exactly like a direct CLI run. Web cluster runs execute the staged copy on
 the remote host with the remote CLI's own environment, so a cap must be set
 there too. Plain web create remains a <code>run</code> and keeps the historical
-size+mtime gate by design, and <code>dry-run</code>/<code>status</code> previews do not verify.
+size+mtime gate by design; <code>status</code> does not verify, while <code>dry-run
+--verify-outputs</code> previews the same strict check read-only for the previewed
+execution set (no <code>--trust-mtime</code> equivalent; issue #1646).
 Same-size corruption of an output above the hash cap remains unverified
 (size-only), so strict verification re-runs it; raise the cap for content
 identity, or <code>--trust-mtime</code> accepts the size+mtime verdict.</p>
