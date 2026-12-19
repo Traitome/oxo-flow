@@ -782,13 +782,16 @@ pretending to know a fresh run's runtime-created links in advance:
   when one is an absolute/`..` symlink. Web `POST /api/pipelines/validate`
   reports the same warning in `warnings[]` when a `base_dir` is supplied.
   Inspection is limited to lexically contained paths with no intermediate
-  symlink traversal; absolute/`..` declared output paths are already E009/W017
-  and are not inspected. `validate`/`lint` skip wildcard and `output_pattern`
-  templates (for example `results/{sample}.bam`; `dry-run` inspects
-  plan-expanded concrete instances when expansion succeeds), and all preflight
-  surfaces skip `scratch = true` rules (relative outputs anchor to the
-  run-time scratch directory). A fresh run's symlink does not exist yet, so no
-  warning is fabricated before the rule executes.
+  symlink traversal; absolute and `..` declared output paths are not inspected
+  for W046 and are left to the format diagnostics per surface: `lint` reports
+  W017 for absolute outputs and E009 for `..` outputs; `validate` reports E009
+  for `..` (an absolute output's W017 is not surfaced by `validate`); `dry-run`
+  emits neither E009 nor W017. `validate`/`lint` skip wildcard and
+  `output_pattern` templates (for example `results/{sample}.bam`; `dry-run`
+  inspects plan-expanded concrete instances when expansion succeeds), and all
+  preflight surfaces skip `scratch = true` rules (relative outputs anchor to
+  the run-time scratch directory). A fresh run's symlink does not exist yet,
+  so no warning is fabricated before the rule executes.
 - Output verification warns `W046` immediately after a rule completes (and
   when an up-to-date output is reused) on the local executor, cluster plan
   reuse (checkpoint-completed / fresh skips), cluster settle, and cluster

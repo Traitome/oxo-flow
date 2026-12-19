@@ -342,10 +342,12 @@ not decidable at preview time) — an array of `{"code", "rule", "message",
 "suggestion"}` objects, mirrored by an `Output symlink warnings:` block on
 stderr. Dry-run inspects plan-expanded concrete instances (when expansion
 succeeds): unresolved wildcard/`output_pattern` templates and `scratch = true`
-rules are skipped, and absolute/`..` declared output paths are already
-E009/W017 and are never inspected. A dangling symlink warns with
-dangling-target wording (local verification fails it as missing, not as a
-pass). See
+rules are skipped, and absolute/`..` declared output paths are never
+inspected. Dry-run emits neither E009 nor W017 for such paths (those are format
+diagnostics: `lint` reports W017 for absolute outputs and E009 for `..`
+outputs, and `validate` reports E009 for `..` but does not surface W017). A
+dangling symlink warns with dangling-target wording (local verification fails
+it as missing, not as a pass). See
 [Symlink outputs policy](../how-to/run-on-cluster.md#symlink-outputs-policy).
 
 Pixi manifests declared by pending rules are preflighted exactly like

@@ -321,8 +321,8 @@ carries the remediation (write a regular file / copy or reflink, or a relative
 in-tree symlink with no `..` if only archive transfer matters). `lint`
 inspects only lexically contained existing outputs: wildcard/`output_pattern`
 templates (for example `results/{sample}.bam`), `scratch = true` rules, and
-fresh run-time-created symlinks are not inspected; absolute/`..` declared
-outputs are already reported as E009/W017. `lint` without a workflow base
+fresh run-time-created symlinks are not inspected; absolute declared outputs
+are reported by `lint` as W017 and `..` declared outputs as E009. `lint` without a workflow base
 directory stays silent, and `lint --json` carries the warning in its
 `diagnostics` array. See
 [Symlink outputs policy](../how-to/run-on-cluster.md#symlink-outputs-policy).
