@@ -8538,6 +8538,306 @@ fn wildcard_when_pending_wildcard_output_defers_and_warns() {
 }
 
 #[test]
+fn wildcard_when_template_pending_does_not_overmatch_non_instances() {
+    // Issue #1625 review: a producer output `out/{sample}.txt` with domain
+    // only S1 must NOT make `out/summary.txt` pending (raw template
+    // `{sample}` would match `summary`), and must not attribute a missing
+    // `out/summary.txt` to the producer.
+    let dir = tempfile::tempdir().unwrap();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let summary = out_dir.join("summary.txt");
+    std::fs::write(&summary, "a\nb\n").unwrap();
+    let stale_instance = out_dir.join("S1.txt");
+    std::fs::write(&stale_instance, "a\nb\n").unwrap();
+    let missing_summary = out_dir.join("summary_missing.txt");
+    let pattern = out_dir.join("{sample}.txt").display().to_string();
+    let summary_str = summary.display().to_string();
+    let missing_summary_str = missing_summary.display().to_string();
+    let stale_instance_str = stale_instance.display().to_string();
+    let tompl = r#"
+        [workflow]
+        name = "template-overmatch"
+
+        [[sample_groups]]
+        name = "cohort"
+        samples = ["S1"]
+        [sample_groups.metadata]
+        input_type = "bam"
+
+        [[rules]]
+        name = "producer"
+        input = []
+        output = ["__PATTERN__"]
+        shell = "echo x > {output[0]}"
+
+        [[rules]]
+        name = "summary_reader"
+        input = ["raw/{sample}.fq"]
+        output = ["check/{sample}.txt"]
+        when = "wildcard.input_type == 'bam' && wc_lines('__SUMMARY__') > 100"
+        shell = "touch {output[0]}"
+
+        [[rules]]
+        name = "summary_missing"
+        input = ["raw2/{sample}.fq"]
+        output = ["check2/{sample}.txt"]
+        when = "wildcard.input_type == 'bam' && file_exists('__MISSING_SUMMARY__')"
+        shell = "touch {output[0]}"
+
+        [[rules]]
+        name = "instance_stale"
+        input = ["raw3/{sample}.fq"]
+        output = ["check3/{sample}.txt"]
+        when = "wildcard.input_type == 'bam' && wc_lines('__PATTERN__') > 100"
+        shell = "touch {output[0]}"
+
+        [[rules]]
+        name = "level_summary"
+        input = []
+        output = ["level.txt"]
+        when = "wc_lines('__SUMMARY__') > 100"
+        shell = "touch {output[0]}"
+
+        [[rules]]
+        name = "level_instance"
+        input = []
+        output = ["level2.txt"]
+        when = "wc_lines('__STALE_INSTANCE__') > 100"
+        shell = "touch {output[0]}"
+    "#;
+    let toml = tompl
+        .replace("__PATTERN__", &pattern)
+        .replace("__SUMMARY__", &summary_str)
+        .replace("__MISSING_SUMMARY__", &missing_summary_str)
+        .replace("__STALE_INSTANCE__", &stale_instance_str);
+    let wf = dir.path().join("wf.oxoflow");
+    std::fs::write(&wf, toml).unwrap();
+
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.expand_wildcards().unwrap();
+
+    // summary.txt is NOT a concrete instance output: ordinary stale pruning
+    // stays silent. The missing summary path warns as ordinary missing with
+    // no producer attribution. Only the real S1 instance is pending.
+    assert!(
+        config
+            .plan_warnings
+            .iter()
+            .all(|w| w.rule != "summary_reader"),
+        "non-instantiated name must not be treated as pending: {:#?}",
+        config.plan_warnings
+    );
+    let missing_warning = config
+        .plan_warnings
+        .iter()
+        .find(|w| w.rule == "summary_missing")
+        .expect("missing summary must still warn");
+    assert_eq!(
+        missing_warning.missing_paths,
+        vec![missing_summary_str.clone()]
+    );
+    assert!(
+        missing_warning.produced_by.is_empty(),
+        "non-instantiated path must not be attributed to producer: {:#?}",
+        missing_warning
+    );
+    let stale_warning = config
+        .plan_warnings
+        .iter()
+        .find(|w| w.rule == "instance_stale")
+        .expect("real pending instance must warn");
+    assert_eq!(
+        stale_warning.missing_paths,
+        vec![stale_instance.display().to_string()]
+    );
+    assert_eq!(stale_warning.produced_by, vec!["producer".to_string()]);
+    assert!(
+        stale_warning.message.contains("pending output path(s)"),
+        "{}",
+        stale_warning.message
+    );
+    assert!(
+        !stale_warning.message.contains("pre-create") && !stale_warning.message.contains("touch"),
+        "pending output wording must not suggest pre-creating it: {}",
+        stale_warning.message
+    );
+    assert!(
+        stale_warning
+            .suggestion
+            .contains("placeholder files for pending output"),
+        "{}",
+        stale_warning.suggestion
+    );
+    assert!(
+        !stale_warning.suggestion.contains("pre-create")
+            && !stale_warning.suggestion.contains("touch"),
+        "{}",
+        stale_warning.suggestion
+    );
+
+    // Rule-level pending semantics: concrete S1 output stays pending
+    // (deferred true), while the template-matched summary is decided from
+    // its stale content (2 lines > 100 is false).
+    let level_summary = config.get_rule("level_summary").expect("kept");
+    assert!(
+        config.when_condition_false(level_summary, &HashMap::new()),
+        "non-pending stale summary must decide false"
+    );
+    let level_instance = config.get_rule("level_instance").expect("kept");
+    assert!(
+        !config.when_condition_false(level_instance, &HashMap::new()),
+        "real concrete pending instance must defer"
+    );
+    assert!(config.rules.iter().any(|r| r.name == "level_instance"));
+}
+
+#[test]
+fn wildcard_when_negated_runtime_reader_reports_stale_pending() {
+    // Issue #1625 review: a stale pending output read under `!` must still
+    // emit W047 with pending-output wording (not pre-create); a missing
+    // negated runtime file that is not pending stays unreported.
+    let dir = tempfile::tempdir().unwrap();
+    let counts = dir.path().join("counts.txt");
+    std::fs::write(&counts, "x\n".repeat(150)).unwrap();
+    let flag = dir.path().join("flag2");
+    let gate = dir.path().join("gate.flag");
+    let absent = dir.path().join("absent.txt");
+    let counts_str = counts.display().to_string();
+    let flag_str = flag.display().to_string();
+    let gate_str = gate.display().to_string();
+    let absent_str = absent.display().to_string();
+    let tompl = r#"
+        [workflow]
+        name = "negated-stale"
+
+        [[sample_groups]]
+        name = "cohort"
+        samples = ["S1"]
+        [sample_groups.metadata]
+        input_type = "bam"
+
+        [[rules]]
+        name = "producer"
+        input = []
+        output = ["__COUNTS__"]
+        shell = "echo stale > {output[0]}"
+
+        [[rules]]
+        name = "negated_reader"
+        input = ["raw/{sample}.fq"]
+        output = ["check/{sample}.txt"]
+        when = "wildcard.input_type == 'bam' && !(wc_lines('__COUNTS__') > 100)"
+        shell = "touch {output[0]}"
+
+        [[rules]]
+        name = "mixed_reader"
+        input = ["raw2/{sample}.fq"]
+        output = ["check2/{sample}.txt"]
+        when = "wildcard.input_type == 'bam' && file_exists('__FLAG__') && !(wc_lines('__COUNTS__') > 100)"
+        shell = "touch {output[0]}"
+
+        [[rules]]
+        name = "negated_missing_reader"
+        input = ["raw3/{sample}.fq"]
+        output = ["check3/{sample}.txt"]
+        when = "wildcard.input_type == 'bam' && file_exists('__GATE__') && !(wc_lines('__ABSENT__') > 100)"
+        shell = "touch {output[0]}"
+    "#;
+    let toml = tompl
+        .replace("__COUNTS__", &counts_str)
+        .replace("__FLAG__", &flag_str)
+        .replace("__GATE__", &gate_str)
+        .replace("__ABSENT__", &absent_str);
+    let wf = dir.path().join("wf.oxoflow");
+    std::fs::write(&wf, toml).unwrap();
+
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.expand_wildcards().unwrap();
+    assert_eq!(config.plan_warnings.len(), 3, "{:#?}", config.plan_warnings);
+
+    let negated = config
+        .plan_warnings
+        .iter()
+        .find(|w| w.rule == "negated_reader")
+        .expect("negated stale pending reader must warn");
+    assert_eq!(negated.missing_paths, vec![counts_str.clone()]);
+    assert_eq!(negated.produced_by, vec!["producer".to_string()]);
+    assert!(
+        negated.message.contains("pending output path(s)"),
+        "{}",
+        negated.message
+    );
+    assert!(
+        !negated.message.contains("pre-create") && !negated.message.contains("touch"),
+        "{}",
+        negated.message
+    );
+    assert!(
+        !negated.suggestion.contains("pre-create") && !negated.suggestion.contains("touch"),
+        "{}",
+        negated.suggestion
+    );
+
+    let mixed = config
+        .plan_warnings
+        .iter()
+        .find(|w| w.rule == "mixed_reader")
+        .expect("mixed missing + stale pending reader must warn");
+    assert_eq!(
+        mixed.missing_paths,
+        vec![flag_str.clone(), counts_str.clone()]
+    );
+    assert_eq!(mixed.produced_by, vec!["producer".to_string()]);
+    assert!(
+        mixed.message.contains("pending output path(s)"),
+        "{}",
+        mixed.message
+    );
+    assert!(
+        mixed.suggestion.contains(&format!("touch {flag_str}")),
+        "ordinary missing path remediation: {}",
+        mixed.suggestion
+    );
+    assert!(
+        !mixed.suggestion.contains(&format!("touch {counts_str}")),
+        "pending output must not get touch remediation: {}",
+        mixed.suggestion
+    );
+
+    let missing_reader = config
+        .plan_warnings
+        .iter()
+        .find(|w| w.rule == "negated_missing_reader")
+        .expect("missing positive gate still warns");
+    assert_eq!(
+        missing_reader.missing_paths,
+        vec![gate_str.clone()],
+        "negated missing runtime reader must not be reported: {:#?}",
+        missing_reader
+    );
+
+    // Pre-creating flag2 removes the ordinary missing path, but the stale
+    // pending reader under `!` still drops and warns (not silent).
+    std::fs::write(&flag, b"").unwrap();
+    let mut config = WorkflowConfig::from_file(&wf).unwrap();
+    config.expand_wildcards().unwrap();
+    let mixed_after = config
+        .plan_warnings
+        .iter()
+        .find(|w| w.rule == "mixed_reader")
+        .expect("stale pending reader still warns after flag pre-create");
+    assert_eq!(mixed_after.missing_paths, vec![counts_str.clone()]);
+    assert_eq!(mixed_after.produced_by, vec!["producer".to_string()]);
+    assert!(mixed_after.message.contains("pending output path(s)"));
+    assert!(
+        !mixed_after.suggestion.contains("pre-create") && !mixed_after.suggestion.contains("touch"),
+        "{}",
+        mixed_after.suggestion
+    );
+}
+
+#[test]
 fn wildcard_when_meta_context_distinguishes_drops() {
     let (_dir, workflow_path) = metadata_workflow(
         "sample\tinput_type\nS1\tbam\nS2\trna\n",

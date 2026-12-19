@@ -3335,7 +3335,7 @@ shell = "fastqc {input[0]} -o qc/"
 | `config.<key> == true\|false` | `config.skip == false` | Boolean equality |
 | `config.<key> > N` | `config.min_cov >= 20` | Numeric comparison (`>`, `>=`, `<`, `<=`) |
 | `len(config.<key>)` | `len(config.gene_sets) > 0` | Element count comparison: array items, string characters, or table keys, compared against a whole number (`==`, `!=`, `>=`, `<=`, `>`, `<`). A missing key counts as 0. Bare `len(config.<key>)` is truthy when non-empty. Note a bare `config.<key>` array is truthy even when empty — `len(...) > 0` is the "list is non-empty" gate. Comparing against a non-numeric literal is a lint warning (W029) and always evaluates false |
-| `file_exists("path")` | `file_exists("panel.bed")` | File existence test. Relative paths resolve against the **workflow root** (the workflow file's directory), not the process working directory, and every evaluation site (plan time, execution re-check, config-change analysis) resolves the same way. In per-instance predicates (`wildcard.<key>` / `{meta.<column>}`) it is evaluated at **plan time** — the instance set is fixed when the DAG is built, so files produced mid-run cannot gate instances. Dropping a per-instance rule because its `file_exists` target is missing (or a runtime reader sees only a stale pending output) emits warning `W047` naming the rule, `wildcard.*`/`{meta.*}` context, condition, expanded concrete missing path(s), and producer attribution — only positive missing targets are listed/pre-created (a missing target under `!` is already satisfied and omitted); runtime `output_pattern` consumers warn with runtime-phase wording, and `dry-run --json`/`run --json` expose `plan_warnings`. A non-wildcard rule-level `when` is not filtered at plan time and does not emit W047. Workarounds: pre-create only positive missing paths before planning, arrange inputs so they exist when the gate is evaluated, or express the gate with plan-time values (`{meta.*}`/`config.*`) or an execution-time `config` gate instead |
+| `file_exists("path")` | `file_exists("panel.bed")` | File existence test. Relative paths resolve against the **workflow root** (the workflow file's directory), not the process working directory, and every evaluation site (plan time, execution re-check, config-change analysis) resolves the same way. In per-instance predicates (`wildcard.<key>` / `{meta.<column>}`) it is evaluated at **plan time** — the instance set is fixed when the DAG is built, so files produced mid-run cannot gate instances. Dropping a per-instance rule because its `file_exists` target is missing (or a runtime reader sees only a stale pending output) emits warning `W047` naming the rule, `wildcard.*`/`{meta.*}` context, condition, expanded concrete missing path(s), and producer attribution — only positive, non-pending missing targets are offered for pre-creation (a missing target under `!` is already satisfied and omitted); pending outputs match concrete instantiated instance paths (not raw templates), and stale pending reads — including under `!` — warn with pending-output (non-pre-create) wording; runtime `output_pattern` consumers warn with runtime-phase wording, and `dry-run --json`/`run --json` expose `plan_warnings`. A non-wildcard rule-level `when` is not filtered at plan time and does not emit W047. Workarounds: pre-create only positive missing paths before planning, arrange inputs so they exist when the gate is evaluated, or express the gate with plan-time values (`{meta.*}`/`config.*`) or an execution-time `config` gate instead |
 | `reads_count("path")` / `wc_lines("path")` / `file_size("path")` | `reads_count('trimmed/{sample}.fq.gz') > config.min_reads` | Data-dependent gates — count FASTQ records (4-line records, plain or `.gz`), text lines of the decompressed content (plain or `.gz`), or file bytes in the **run workdir** at execution time. See [Data-Dependent `when` Gates](#data-dependent-when-gates) |
 | `regex_extract("path", "pattern", group?)` | `regex_extract('alignment/{sample}.flagstat', '(\\d+) \\+ \\d+ mapped', 1) > config.min_mapped_reads` | Data-dependent gate — parse an integer out of a text report's first regex match. `group` defaults to 0 (the whole match — the pattern must then match a bare number); use group 1+ to extract a number embedded in surrounding text (samtools flagstat's mapped count, bcftools-stats record counts). The captured text must parse as an integer; missing file / no match / non-numeric capture fail closed at execution time. Malformed calls (wrong arity, non-numeric group, uncompilable pattern) are flagged as W030 |
 | `wildcard.<key> == "value"` | `wildcard.control != ""` | Per-instance pair/group wildcard comparison (`pair_id`, `experiment`, `control`, `tumor`, `normal`, `experiment_type`, `tumor_type`, `group`, `sample`, plus any `metadata` keys declared on `[[pairs]]` / `[[sample_groups]]` and `[[values]]` table names) — evaluated per expansion combo at DAG build time; non-matching instances never enter the DAG (snakemake-style morphing) |
@@ -3393,14 +3393,22 @@ shell = "caller --input {input[0]} --output {output[0]}"
   stale pending output for a runtime reader, including a wildcarded producer
   output) is what closes such a per-instance gate, expansion emits **W047**
   naming the rule, `wildcard.*`/`{meta.*}` context and values, condition,
-  expanded concrete missing path(s), and producer attribution. Missing
-  targets under `!file_exists(...)` are not reported or offered for
-  pre-creation because their absence satisfies the negation. Runtime
-  `output_pattern` instantiation emits the same warning with runtime-phase
-  wording, and `run --json` includes it. `dry-run --json` and `run --json`
-  expose the records under `plan_warnings`; repeated expansions dedupe
-  identical warnings and each expansion is capped at 100 distinct warnings.
-  The `tracing::warn!` line may also appear once when another command that
+  expanded concrete missing path(s), and producer attribution. Pending
+  paths and `produced_by` use concrete instantiated instance outputs
+  expanded over the domain values (sample groups, pairs, `[[values]]`,
+  scatter), never raw templates: `out/{sample}.txt` with only `S1`
+  instantiates `out/S1.txt` and does not make `out/summary.txt` pending or
+  attribute it to the producer. Missing targets under `!file_exists(...)`
+  are not reported or offered for pre-creation because their absence
+  satisfies the negation; by contrast a stale pending output read under a
+  negated runtime reader (for example `!(wc_lines('counts.txt') > 100)`) is
+  reported with non-pre-create pending-output wording. Rule-level pending
+  detection also uses concrete instance outputs. Runtime `output_pattern`
+  instantiation emits the same warning with runtime-phase wording, and
+  `run --json` includes it. `dry-run --json` and `run --json` expose the
+  records under `plan_warnings`; repeated expansions dedupe identical
+  warnings and each expansion is capped at 100 distinct warnings. The
+  `tracing::warn!` line may also appear once when another command that
   expands wildcards runs (`validate`, `lint`, `touch`). A non-wildcard
   rule-level `when` is not dropped from the plan and never emits W047 (see
   [Conditional rules](../how-to/conditional-rules.md)).

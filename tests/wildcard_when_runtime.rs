@@ -351,3 +351,121 @@ shell = "mkdir -p out && cp {input[0]} {output[0]}"
     );
     assert_eq!(doc["results"]["succeeded"], 2, "{doc}");
 }
+
+#[test]
+fn template_pending_does_not_overmatch_uninstantiated_name_in_dry_run() {
+    // Issue #1625 review: producer `out/{sample}.txt` with only S1 must not
+    // make `out/summary.txt` pending. The rule-level when reads the stale
+    // summary (2 lines, not > 100) and must be skipped by when, silently.
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("out")).unwrap();
+    fs::write(dir.path().join("out/summary.txt"), "a\nb\n").unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "template-overmatch"
+version = "1.0"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S1"]
+
+[[rules]]
+name = "producer"
+input = []
+output = ["out/{sample}.txt"]
+shell = "mkdir -p out && echo x > {output[0]}"
+
+[[rules]]
+name = "summary_check"
+input = []
+output = ["checked.txt"]
+when = "wc_lines('out/summary.txt') > 100"
+shell = "touch {output[0]}"
+"#,
+    )
+    .unwrap();
+
+    let (out, doc) = run_json(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run must succeed: {stderr}");
+    assert!(
+        doc.get("plan_warnings").is_none(),
+        "non-instantiated name must not produce W047: {doc}"
+    );
+    assert!(!stderr.contains("W047"), "{stderr}");
+    let check = doc["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["name"] == "summary_check")
+        .unwrap_or_else(|| panic!("summary_check missing from plan: {doc}"));
+    assert_eq!(check["status"], "skip", "{doc}");
+    assert_eq!(check["reason"], "when condition false", "{doc}");
+}
+
+#[test]
+fn negated_stale_pending_reader_warns_with_pending_wording_in_dry_run() {
+    // Issue #1625 review: a stale pending output read under `!` must W047
+    // with pending-output (non-pre-create) wording.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("counts.txt"), "x\n".repeat(150)).unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "negated-stale"
+version = "1.0"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S1"]
+[sample_groups.metadata]
+input_type = "bam"
+
+[[rules]]
+name = "producer"
+input = []
+output = ["counts.txt"]
+shell = "echo stale > {output[0]}"
+
+[[rules]]
+name = "negated_reader"
+input = ["raw/{sample}.fq"]
+output = ["gated/{sample}.txt"]
+when = "wildcard.input_type == 'bam' && !(wc_lines('counts.txt') > 100)"
+shell = "touch {output[0]}"
+"#,
+    )
+    .unwrap();
+
+    let (out, doc) = run_json(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run must succeed: {stderr}");
+    let warnings = doc["plan_warnings"]
+        .as_array()
+        .unwrap_or_else(|| panic!("expected W047 for negated stale reader: {doc}"));
+    assert_eq!(warnings.len(), 1, "{doc}");
+    let warning = &warnings[0];
+    assert_eq!(warning["rule"], "negated_reader");
+    assert_eq!(warning["missing_paths"], serde_json::json!(["counts.txt"]));
+    assert_eq!(warning["produced_by"], serde_json::json!(["producer"]));
+    let message = warning["message"].as_str().unwrap();
+    assert!(message.contains("pending output path(s)"), "{message}");
+    assert!(
+        !message.contains("pre-create") && !message.contains("touch"),
+        "{message}"
+    );
+    let suggestion = warning["suggestion"].as_str().unwrap();
+    assert!(
+        suggestion.contains("placeholder files for pending output"),
+        "{suggestion}"
+    );
+    assert!(
+        !suggestion.contains("pre-create") && !suggestion.contains("touch"),
+        "{suggestion}"
+    );
+    assert!(stderr.contains("W047"), "{stderr}");
+    assert!(stderr.contains("pending output path(s)"), "{stderr}");
+}

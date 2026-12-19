@@ -163,16 +163,25 @@ Ordinary plan-time pruning for a non-matching wildcard or config flag stays
 silent — W047 fires only when an undecidable runtime file atom actually
 caused the drop.
 
-Polarity and attribution shape the remediation: only positively-polarity
-missing targets contribute to `missing_paths` and the pre-create suggestion.
-A missing target under `!file_exists(...)` is already satisfied by its
-absence and is never reported or offered for pre-creation (pre-creating it
-would close the gate); a drop depending on both `!file_exists('a.flag')` and
+Polarity and attribution shape the remediation: only positively-polarity,
+non-pending missing targets are offered for pre-creation. A missing target
+under `!file_exists(...)` is already satisfied by its absence and is never
+reported or offered for pre-creation (pre-creating it would close the
+gate); a drop depending on both `!file_exists('a.flag')` and
 `file_exists('b.flag')` names only `b.flag`. Runtime-reader paths are
 recorded after wildcard expansion (`counts/S1.txt`, never
-`counts/{sample}.txt`), matched against declared `output`/`output_pattern`
-templates (including pending stale outputs of wildcarded producer outputs)
-for `produced_by`, and appear expanded in the suggestion. A runtime
+`counts/{sample}.txt`). Pending outputs and `produced_by` match CONCRETE
+instantiated output paths expanded over the workflow's domain values
+(sample groups, pairs, `[[values]]`, scatter) — never raw templates: with a
+single sample `S1`, a producer declaring `out/{sample}.txt` produces
+`out/S1.txt`, so stale or missing `out/summary.txt` is ordinary (not
+pending) and is not attributed to the producer. A stale pending output
+(exists on disk and is a concrete output of this run) is reported even under
+a negated runtime reader such as
+`!(wc_lines('counts.txt') > 100)`; pending-output paths use non-pre-create
+wording (`pending output path(s) not yet regenerated`, explaining that a
+producer regenerates them during the run), whereas a missing negated
+`file_exists` or missing non-pending reader stays unreported. A runtime
 `output_pattern` consumer instantiated mid-run uses the same warning with
 runtime-phase wording (`during runtime output_pattern instantiation`), and
 `run --json` carries it even though it was recorded after planning.
@@ -186,8 +195,11 @@ with `tracing::warn!`, so any command that expands wildcards (`validate`,
 `lint`, `touch`, `dry-run --samples`, ...) may print the W047 line once per
 process; repeated expansions of the same warning are deduplicated, and the
 structured `plan_warnings` JSON key is surfaced by `dry-run --json` and
-`run --json`. Each expansion keeps at most 100 distinct warnings and
-suppresses exact duplicates.
+`run --json`. Rule-level pending detection (for a non-instanced condition
+such as `when = "wc_lines('out/S1.txt') > 100"`) also uses concrete
+instance outputs, so an uninstantiated name matching a raw wildcard template
+is not falsely deferred. Each expansion keeps at most 100 distinct warnings
+and suppresses exact duplicates.
 
 ```toml
 [workflow]
