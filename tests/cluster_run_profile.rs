@@ -289,7 +289,7 @@ shell = "echo hello > out.txt"
 backend = "slurm"
 partition = "compute"
 max_submitted = 2
-poll_interval = "200ms"
+poll_interval = "1s"
 "#,
     )
     .unwrap();

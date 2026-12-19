@@ -1613,6 +1613,82 @@ mod tests {
         );
     }
 
+    /// Issue #1637 review: a symlinked workdir / volume_root must map onto
+    /// the pod mount (never fail with "not under declared volume root"),
+    /// and a non-volume hostPath manifest must keep the authored lexical
+    /// spelling nodes actually expose.
+    #[cfg(unix)]
+    #[test]
+    fn cluster_volume_maps_symlinked_workdir_and_hostpath_preserves_authored_path() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        let proj = real.join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let link_workdir = link.join("proj").display().to_string();
+        let canonical_workdir = std::fs::canonicalize(&proj).unwrap().display().to_string();
+        let canonical_root = std::fs::canonicalize(&link).unwrap().display().to_string();
+        let rule = Rule {
+            name: "wrap".into(),
+            ..Default::default()
+        };
+
+        // Canonical workdir against the authored symlinked volume_root (the
+        // exact failure previously reported by render_script).
+        let mut config = k8s_test_config();
+        config.volume = Some(ClusterVolume {
+            kind: "nfs".into(),
+            server: Some("nfs.example".into()),
+            path: Some("/exports/unused".into()),
+            volume_root: Some(link.display().to_string()),
+            ..Default::default()
+        });
+        let canonical_cmd = format!("cd '{canonical_workdir}' && echo hi > out.txt");
+        let val: Value = serde_json::from_str(
+            &generate_k8s_job_manifest(&rule, &canonical_cmd, &config).unwrap(),
+        )
+        .unwrap();
+        let container = &val["spec"]["template"]["spec"]["containers"][0];
+        assert!(
+            container["args"][0]
+                .as_str()
+                .unwrap()
+                .contains("cd '/oxoflow/proj'"),
+            "canonical workdir must map under a symlinked volume_root: {}",
+            container["args"][0]
+        );
+
+        // Lexical workdir against the canonical volume_root spelling.
+        config.volume.as_mut().unwrap().volume_root = Some(canonical_root);
+        let lexical_cmd = format!("cd '{link_workdir}' && echo hi > out.txt");
+        let val: Value =
+            serde_json::from_str(&generate_k8s_job_manifest(&rule, &lexical_cmd, &config).unwrap())
+                .unwrap();
+        let container = &val["spec"]["template"]["spec"]["containers"][0];
+        assert!(
+            container["args"][0]
+                .as_str()
+                .unwrap()
+                .contains("cd '/oxoflow/proj'"),
+            "lexical workdir must map under a canonical volume_root: {}",
+            container["args"][0]
+        );
+
+        // Without [cluster.volume] the hostPath mount keeps the authored
+        // lexical symlink spelling (nodes may expose only that path).
+        let val: Value = serde_json::from_str(
+            &generate_k8s_job_manifest(&rule, &lexical_cmd, &k8s_test_config()).unwrap(),
+        )
+        .unwrap();
+        let container = &val["spec"]["template"]["spec"]["containers"][0];
+        assert_eq!(container["volumeMounts"][0]["mountPath"], link_workdir);
+        assert_eq!(
+            val["spec"]["template"]["spec"]["volumes"][0]["hostPath"]["path"],
+            link_workdir
+        );
+    }
+
     /// Regression (issue #1226): two chunks of the SAME template must not
     /// render the same `metadata.name`, or the second `kubectl create` fails
     /// the run on a name collision. The suffix is derived from the per-chunk

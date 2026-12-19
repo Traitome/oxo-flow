@@ -998,23 +998,19 @@ pub fn status_report(
         .collect()
 }
 
-/// Absolute form of `path`, best effort. The scheduler resolves the
-/// working-directory directive on the EXEC node, where a relative path
-/// would mean somewhere else entirely; the plan builder uses the same
-/// helper for the folded `cd '<workdir>'` guard (issue #1631) so the two
-/// always agree. A non-existent workdir falls back lexically instead of
-/// failing (the run directory may be created after the plan is built).
-pub fn absolute_workdir(path: &Path) -> PathBuf {
-    if let Ok(resolved) = std::fs::canonicalize(path) {
-        return resolved;
-    }
+/// Absolute lexical form of `path`, preserving the authored symlink
+/// spelling and dropping `.` segments without collapsing `..` (which must
+/// keep the shell's symlink-aware meaning). Used by the plan's folded `cd`
+/// guard, the CLI's cluster run directory/checkpoint record, and every
+/// path-consumer mapping (`[cluster.volume]`, Kubernetes hostPath, container
+/// bind checks) so a symlinked workdir stays comparable to the authored
+/// volume root and host paths (issue #1631 / #1637 review).
+pub fn lexical_absolute_workdir(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
         std::env::current_dir().unwrap_or_default().join(path)
     };
-    // Drop `.` segments from a lexical fallback (`./run` or `.`) without
-    // collapsing `..` (which must keep the shell's symlink-aware meaning).
     let mut cleaned = PathBuf::with_capacity(absolute.as_os_str().len());
     for component in absolute.components() {
         if !matches!(component, std::path::Component::CurDir) {
@@ -1026,6 +1022,17 @@ pub fn absolute_workdir(path: &Path) -> PathBuf {
     } else {
         cleaned
     }
+}
+
+/// Absolute form of `path` for scheduler working-directory directives and
+/// log-directory pre-creation, best effort: canonicalized when resolvable
+/// (so a symlinked workdir's real target is pinned on the exec node), else
+/// the lexical fallback. The plan keeps the authored lexical spelling via
+/// [`lexical_absolute_workdir`], so for a symlink the scheduler directive
+/// may name the target while the folded `cd` guard names the authored
+/// path; both resolve to the same directory on the submit host.
+fn absolute_workdir(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| lexical_absolute_workdir(path))
 }
 
 /// Log paths a rendered script directs its scheduler to open, in directive

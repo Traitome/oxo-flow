@@ -805,6 +805,17 @@ fn is_bindable_host_path(path: &std::path::Path, workdir: &str) -> bool {
     if path == workdir || path.starts_with(workdir) {
         return false;
     }
+    // The workdir keeps its authored lexical spelling while a command path
+    // may reach the same directory through a symlink (or vice versa):
+    // compare canonical forms too so an already-mounted workdir is never
+    // re-mounted read-only under another spelling (issue #1637 review).
+    if path.exists()
+        && let (Ok(path_real), Ok(workdir_real)) =
+            (std::fs::canonicalize(path), std::fs::canonicalize(workdir))
+        && path_real.starts_with(&workdir_real)
+    {
+        return false;
+    }
     if PROTECTED_BIND_PREFIXES
         .iter()
         .any(|prefix| path.starts_with(prefix))
@@ -4311,6 +4322,46 @@ mod tests {
         assert!(
             !wrapped.contains(":ro"),
             "workdir contents are already visible through the rw workdir mount: {wrapped}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn docker_wrap_does_not_remount_workdir_through_symlink_spelling() {
+        // Issue #1637 review: the workdir keeps its authored spelling while
+        // a command may reference the same directory canonically (or vice
+        // versa); the read-write workdir mount already covers both.
+        let dir = mountable_scratch_dir();
+        let real = dir.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let inner = real.join("reads.fq");
+        std::fs::write(&inner, b"ACGT").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink("real", &link).unwrap();
+
+        let canonical_wrapped = DockerBackend
+            .wrap_command(
+                &format!("cat {}", inner.display()),
+                "ubuntu:24.04",
+                None,
+                &link,
+            )
+            .unwrap();
+        assert!(
+            !canonical_wrapped.contains(":ro"),
+            "canonical input inside a lexically symlinked workdir must not be remounted: {canonical_wrapped}"
+        );
+        let lexical_wrapped = DockerBackend
+            .wrap_command(
+                &format!("cat {}", link.join("reads.fq").display()),
+                "ubuntu:24.04",
+                None,
+                &real,
+            )
+            .unwrap();
+        assert!(
+            !lexical_wrapped.contains(":ro"),
+            "lexical input inside a canonical workdir must not be remounted: {lexical_wrapped}"
         );
     }
 
