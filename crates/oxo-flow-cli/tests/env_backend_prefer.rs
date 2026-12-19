@@ -660,10 +660,14 @@ fn lock_identity_tracks_selected_backend_and_run_locked_fails_on_fallback() {
     assert!(!dir.path().join("out.txt").exists());
 }
 
+/// Writer for a fake `docker` shim placed on a test `PATH`.
+#[cfg(unix)]
+type DockerShimWriter = fn(&Path);
+
 #[test]
 #[cfg(unix)]
 fn docker_daemon_unreachable_falls_back_to_declared_candidate() {
-    let shims: [(&str, fn(&Path)); 2] = [
+    let shims: [(&str, DockerShimWriter); 2] = [
         ("non-zero info", write_fake_docker_without_daemon),
         ("empty info stdout", write_fake_docker_with_empty_info),
     ];
