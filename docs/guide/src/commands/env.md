@@ -129,14 +129,19 @@ declared module is loaded sequentially in declared order through the host
 module system (sourcing the same init chain as the rule wrapper; preferring
 the sourced `module` function, then `$LMOD_CMD`, then `modulecmd`), checking
 both exit status and captured failure diagnostics (legacy wrappers can exit 0
-while printing `Unable to locate a modulefile ...`). A module the host cannot
-resolve fails closed, naming the module and reason in the rule's `error`.
-Probes are cached per rule environment + init selection + module list and
-bounded by a 30 s timeout. A found-but-broken module wrapper (nonzero exit,
-empty output, error-like version output) is reported as such; hosts without a
-module system keep the existing unavailable-backend diagnosis. Without a
-workflow, global backend availability requires a meaningful version probe and
-ambient `MODULEPATH` is not read unless passed through the rule-shell policy.
+while printing `Unable to locate a modulefile ...`, `ERROR:150` conflicts,
+`ERROR:102` Tcl failures, prerequisite errors, or a broken-module-system
+message). A module the host cannot resolve fails closed, naming the module
+and reason in the rule's `error`. Probes are cached per rule environment +
+init selection + module list and bounded by a 30 s default timeout
+(`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS`). A found-but-broken module wrapper
+(nonzero exit with an invalid version body, empty output, error-like version
+output) is reported as such — legacy Environment Modules 3.x, whose
+`module --version` exits 1 while still printing a valid `VERSION=...` body,
+is accepted; hosts without a module system keep the existing
+unavailable-backend diagnosis. Without a workflow, global backend availability
+requires a meaningful version probe and ambient `MODULEPATH` is not read
+unless passed through the rule-shell policy.
 
 ```bash
 oxo-flow env check [WORKFLOW] [--json]

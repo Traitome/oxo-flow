@@ -165,7 +165,13 @@ impl std::fmt::Display for BackendPreflightFailure {
 /// advise creating/correcting the declared file; a missing backend BINARY
 /// is an environment defect — advise installing the tool.
 pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'static str {
-    if failure.message.contains("not found") {
+    // Manifest/environment-file "not found" modes apply only to the
+    // file-backed backends; module failures can also say "not found" (for
+    // example an unresolvable module name) and must reach the module hints
+    // below instead of being treated as a workflow-file defect.
+    if failure.message.contains("not found")
+        && matches!(failure.kind.as_str(), "pixi" | "conda" | "mamba")
+    {
         return match failure.kind.as_str() {
             "pixi" => {
                 "create the manifest or correct the rule's `pixi` path (resolved relative to the workflow directory)"
@@ -205,13 +211,13 @@ pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'stati
         return "";
     }
     if failure.message.starts_with("unresolvable module(s)") {
-        return "correct the declared module name(s) or adjust MODULEPATH so the host module system can resolve them";
+        return "correct the declared module name(s), MODULEPATH, or rule envvars so the host module system can resolve them";
     }
     if failure.kind == "modules"
         && (failure.message.starts_with("environment modules command")
             || failure.message.contains("timed out"))
     {
-        return "fix or remove the broken module command (module/modulecmd/LMOD_CMD) so its version probe succeeds, or raise the timeout";
+        return "fix or remove the broken module command (module/modulecmd/LMOD_CMD) so its version probe succeeds, or raise OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS";
     }
     if failure
         .message
@@ -964,6 +970,22 @@ name = "test"
             "environment modules (modulecmd) is not installed or not in PATH",
         ));
         assert!(missing.contains("on PATH"), "{missing}");
+        // A module failure whose message happens to contain "not found" must
+        // still reach the module hints (not the file-mode early return).
+        let unresolved = backend_install_hint(&make(
+            "unresolvable module(s) for the host module system: 'samtools/9.9' (module load failed (exit status 1): Unable to locate a modulefile for 'samtools/9.9' (not found)) — check the declared module name(s), MODULEPATH, and rule envvars",
+        ));
+        assert!(
+            unresolved.contains("module name(s)") && unresolved.contains("envvars"),
+            "{unresolved}"
+        );
+        let timed_out = backend_install_hint(&make(
+            "module verification timed out after 30.0s while loading module(s): 'gcc/11.2'",
+        ));
+        assert!(
+            timed_out.contains("OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS"),
+            "{timed_out}"
+        );
     }
 
     #[test]

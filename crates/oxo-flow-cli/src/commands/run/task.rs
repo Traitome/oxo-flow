@@ -665,7 +665,7 @@ pub(crate) async fn execute_rule_task(
             let record = oxo_flow_core::executor::JobRecord {
                 selected_backend: (!rule.environment.is_empty()).then(|| {
                     ctx.executor
-                        .selected_backend_for(&rule.environment)
+                        .selected_backend_for_with_env(&rule.environment, &rule.envvars)
                         .to_string()
                 }),
                 resources: None,

@@ -629,9 +629,10 @@ pub(super) fn submit_command(
         // command stays a thin render layer over the same directive
         // generator the live submit path uses.
         let wrapped_cmd = env_resolver
-            .wrap_command(
+            .wrap_command_with_env(
                 &shell_cmd,
                 &rule.environment,
+                &rule.envvars,
                 Some(&rule.resources),
                 &cluster_workdir,
             )
@@ -654,7 +655,8 @@ pub(super) fn submit_command(
                         &env_path,
                         &sensitive_bindings,
                         &refs,
-                        env_resolver.selected_backend_or_offline(&rule.environment),
+                        env_resolver
+                            .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars),
                     )
                     .map_err(|e| anyhow::anyhow!("cannot write {}: {e}", env_path.display()))?;
                     secret_env_files.push(env_path.clone());
@@ -688,7 +690,7 @@ pub(super) fn submit_command(
             // actually wrapped its command.
             selected_backend: (!rule.environment.is_empty()).then(|| {
                 env_resolver
-                    .selected_backend_or_offline(&rule.environment)
+                    .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars)
                     .to_string()
             }),
             shell_cmd: wrapped_cmd,

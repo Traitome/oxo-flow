@@ -309,7 +309,8 @@ in the error; failure diagnostics printed even on exit 0 are caught, and a
 broken `modulecmd`/`module` wrapper is reported as found-but-broken rather
 than not installed. Ambient `MODULEPATH` is hidden from rule shells, so declare
 it in `rules.envvars` or pass it through `OXO_FLOW_ENV_PASSTHROUGH`. Probes are
-cached per rule environment + module list and bounded by a timeout. Static
+cached per rule environment + module list and bounded by
+`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s). Static
 `validate` checks remain offline and host-independent, and hosts without a
 module system keep the existing unavailable-backend diagnosis.
 

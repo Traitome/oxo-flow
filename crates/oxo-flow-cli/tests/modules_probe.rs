@@ -171,6 +171,32 @@ fn env_check_and_run_accept_resolvable_modules() {
 
 #[test]
 #[cfg(unix)]
+fn dry_run_probes_module_availability_without_loading_modules() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let log = dir.path().join("module-calls.log");
+    write_fake_module(bin.path(), &log, "missing/");
+    write_file(dir.path(), "w.oxoflow", MODULE_WF);
+    let out = oxo()
+        .args(["dry-run", "w.oxoflow", "--json"])
+        .env("PATH", shim_path(bin.path()))
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["plan"][0]["environment"], "modules", "{v}");
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    assert!(calls.contains("--version"), "{calls}");
+    assert!(
+        !calls.contains("load "),
+        "dry-run is a preview and must not load modules: {calls}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
 fn env_check_and_run_refuse_nonexistent_module() {
     let dir = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
@@ -694,6 +720,306 @@ MODULEPATH = "/custom/modules"
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+#[cfg(unix)]
+fn lock_environment_identity_uses_rule_envvars_not_ambient_path() {
+    let wf_dir = tempfile::tempdir().unwrap();
+    let custom_bin = tempfile::tempdir().unwrap();
+    write_shim(
+        custom_bin.path(),
+        "modulecmd",
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"bash\" ]; then shift; fi\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'Modules 5.0 (fake)'; exit 0; fi\n\
+         if [ \"$1\" = \"load\" ]; then exit 0; fi\n\
+         exit 1\n",
+    );
+    let envvars_path = format!("{}:/usr/bin:/bin", custom_bin.path().display());
+    write_file(
+        wf_dir.path(),
+        "w.oxoflow",
+        &format!(
+            r#"[workflow]
+name = "modules-lock"
+
+[[rules]]
+name = "align"
+environment = {{ modules = ["gcc/11.2"], prefer = ["modules", "system"] }}
+output = ["align.txt"]
+shell = "echo aligned > align.txt"
+
+[rules.envvars]
+PATH = "{envvars_path}"
+"#
+        ),
+    );
+
+    // Same workflow content, two ambient PATHs. Rule envvars select the
+    // backend, so the locked environment identity must not depend on whether
+    // the engine's ambient PATH happens to contain modulecmd.
+    let run_lock = |ambient_path: &str| -> Value {
+        let out = oxo()
+            .args(["lock", "w.oxoflow"])
+            .env("PATH", ambient_path)
+            .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+            .current_dir(wf_dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        serde_json::from_str(&fs::read_to_string(wf_dir.path().join("oxo-flow.lock")).unwrap())
+            .unwrap()
+    };
+    let without_ambient_module = run_lock("/usr/bin:/bin");
+    let with_ambient_module = run_lock(&envvars_path);
+    assert_eq!(
+        without_ambient_module["rules"]["align"]["environment"],
+        with_ambient_module["rules"]["align"]["environment"],
+        "lock identity must follow rule envvars, not ambient PATH"
+    );
+    assert_ne!(
+        without_ambient_module["rules"]["align"]["environment"], "system|unavailable",
+        "rule envvars PATH makes modules available despite ambient PATH"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn module_selection_and_rule_shell_honor_rule_envvars_path() {
+    let log = tempfile::tempdir().unwrap();
+    let log_path = log.path().join("modulecmd.log");
+    let custom_bin = tempfile::tempdir().unwrap();
+    write_shim(
+        custom_bin.path(),
+        "modulecmd",
+        &format!(
+            "#!/bin/sh\n\
+             printf '%s %s\\n' \"$(pwd -P)\" \"$*\" >> '{}'\n\
+             if [ \"$1\" = \"bash\" ]; then shift; fi\n\
+             if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)'; exit 0; fi\n\
+             if [ \"$1\" = \"load\" ]; then\n\
+               shift\n\
+               for m in \"$@\"; do\n\
+                 case \"$m\" in *missing/*) echo \"Unable to locate a modulefile for '$m'\" >&2; exit 1;; esac\n\
+               done\n\
+               echo 'export OXO_TEST_MODULE_LOADED=yes'\n\
+               exit 0\n\
+             fi\n\
+             exit 1\n",
+            log_path.display()
+        ),
+    );
+    let envvars_path = format!("{}:/usr/bin:/bin", custom_bin.path().display());
+    let workflow_body = format!(
+        r#"[workflow]
+name = "modules-envvars-prefer"
+
+[[rules]]
+name = "align"
+environment = {{ modules = ["gcc/11.2"], prefer = ["modules", "system"] }}
+output = ["align.txt"]
+shell = 'echo "loaded=${{OXO_TEST_MODULE_LOADED:-no}}" > align.txt'
+
+[rules.envvars]
+PATH = "{envvars_path}"
+"#
+    );
+
+    // Positive: ambient PATH has no modulecmd, but rule envvars PATH does. With
+    // prefer = ["modules", "system"], both backend selection and the rule
+    // wrapper must see the rule envvars and load the module in the rule shell
+    // (the rule runs in --workdir, the probe runs in the engine cwd).
+    let wf_dir = tempfile::tempdir().unwrap();
+    let engine_dir = tempfile::tempdir().unwrap();
+    let run_dir = tempfile::tempdir().unwrap();
+    write_file(wf_dir.path(), "w.oxoflow", &workflow_body);
+    let workflow = wf_dir.path().join("w.oxoflow");
+    let out = oxo()
+        .args([
+            "run",
+            workflow.to_str().unwrap(),
+            "--workdir",
+            run_dir.path().to_str().unwrap(),
+        ])
+        .env("PATH", "/usr/bin:/bin")
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(engine_dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let output = fs::read_to_string(run_dir.path().join("align.txt")).unwrap();
+    assert_eq!(output.trim(), "loaded=yes");
+    let state: Value = serde_json::from_str(
+        &fs::read_to_string(run_dir.path().join(".oxo-flow/checkpoint.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        state["rule_runs"]["align"]["selected_backend"], "modules",
+        "the checkpoint must record the envvars-selected backend: {state}"
+    );
+    let canonical_run_dir = fs::canonicalize(run_dir.path()).unwrap();
+    let calls = fs::read_to_string(&log_path).unwrap_or_default();
+    assert!(
+        calls.lines().any(|line| {
+            line.starts_with(&format!("{} ", canonical_run_dir.display()))
+                && line.contains("load gcc/11.2")
+        }),
+        "the rule shell in the run workdir must have received module load: {calls}"
+    );
+
+    // Inverse: ambient PATH has modulecmd, but rule envvars PATH does not.
+    // Selection must fall back to system under rule envvars, so the rule
+    // wrapper never loads modules and the loaded marker stays unset.
+    let wf_dir2 = tempfile::tempdir().unwrap();
+    let run_dir2 = tempfile::tempdir().unwrap();
+    write_file(
+        wf_dir2.path(),
+        "w.oxoflow",
+        &workflow_body.replace(&envvars_path, "/usr/bin:/bin"),
+    );
+    let workflow2 = wf_dir2.path().join("w.oxoflow");
+    let _ = fs::remove_file(&log_path);
+    let out = oxo()
+        .args([
+            "run",
+            workflow2.to_str().unwrap(),
+            "--workdir",
+            run_dir2.path().to_str().unwrap(),
+        ])
+        .env("PATH", &envvars_path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(engine_dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let output2 = fs::read_to_string(run_dir2.path().join("align.txt")).unwrap();
+    assert_eq!(output2.trim(), "loaded=no");
+    let state2: Value = serde_json::from_str(
+        &fs::read_to_string(run_dir2.path().join(".oxo-flow/checkpoint.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        state2["rule_runs"]["align"]["selected_backend"], "system",
+        "the checkpoint must record the system fallback under rule envvars: {state2}"
+    );
+    let calls2 = fs::read_to_string(&log_path).unwrap_or_default();
+    assert!(
+        !calls2.contains("load "),
+        "system fallback must not load modules: {calls2}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn reference_environment_verifies_modules_even_when_cache_is_warm() {
+    let wf_dir = tempfile::tempdir().unwrap();
+    let work_dir = tempfile::tempdir().unwrap();
+    let good_bin = tempfile::tempdir().unwrap();
+    let bad_bin = tempfile::tempdir().unwrap();
+    write_shim(
+        good_bin.path(),
+        "module",
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'Modules 5.0 (fake)'; exit 0; fi\n\
+         if [ \"$1\" = \"load\" ]; then exit 0; fi\n\
+         exit 1\n",
+    );
+    // Version probe fails, load succeeds: only a cache-hit reference build
+    // that skips module verification could get past this wrapper.
+    write_shim(
+        bad_bin.path(),
+        "module",
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'Modules 5.0 (broken)' >&2; exit 1; fi\n\
+         if [ \"$1\" = \"load\" ]; then exit 0; fi\n\
+         exit 1\n",
+    );
+    write_file(
+        wf_dir.path(),
+        "warm.oxoflow",
+        r#"
+[workflow]
+name = "modules-ref-warm"
+
+[[rules]]
+name = "warm"
+environment = { modules = ["gcc/11.2"] }
+output = ["warm.txt"]
+shell = "echo warm > warm.txt"
+"#,
+    );
+    let warm = oxo()
+        .args([
+            "run",
+            "warm.oxoflow",
+            "--workdir",
+            work_dir.path().to_str().unwrap(),
+        ])
+        .env("PATH", shim_path(good_bin.path()))
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(wf_dir.path())
+        .output()
+        .unwrap();
+    assert!(warm.status.success(), "{}", stderr(&warm));
+    let cache_file = work_dir
+        .path()
+        .join(".oxo-flow")
+        .join("env-cache")
+        .join("environment_cache.json");
+    let cache = fs::read_to_string(&cache_file).unwrap_or_default();
+    assert!(
+        cache.contains("modules:gcc/11.2"),
+        "warm run must persist the ready module environment key: {cache}"
+    );
+
+    write_file(
+        wf_dir.path(),
+        "reference.oxoflow",
+        r#"
+[workflow]
+name = "modules-ref-build"
+
+[[rules]]
+name = "touch"
+output = ["touch.txt"]
+shell = "echo touch > touch.txt"
+
+[[references]]
+name = "genome"
+output = "refs/genome.idx"
+build = "mkdir -p refs && echo built > refs/genome.idx"
+
+[references.environment]
+modules = ["gcc/11.2"]
+"#,
+    );
+    let ref_run = oxo()
+        .args([
+            "run",
+            "reference.oxoflow",
+            "--workdir",
+            work_dir.path().to_str().unwrap(),
+        ])
+        .env("PATH", shim_path(bad_bin.path()))
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(wf_dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !ref_run.status.success(),
+        "a warm environment cache must not bypass module verification: {}",
+        stderr(&ref_run)
+    );
+    let err = stderr(&ref_run);
+    assert!(
+        err.contains("modulecmd") || err.contains("version probe"),
+        "{err}"
+    );
+    assert!(
+        !work_dir.path().join("refs/genome.idx").exists(),
+        "the reference build must not run after module verification fails"
+    );
 }
 
 #[test]

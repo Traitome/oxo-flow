@@ -372,6 +372,13 @@ const WEB_SPAWN_ENV_ALLOWLIST: &[&str] = &[
     // Operator backend preference (issue #1605): forwarding keeps a
     // web-spawned run's backend selection identical to a direct CLI run's.
     "OXO_FLOW_ENV_PREFER",
+    // HPC module probe configuration (issue #1656): the explicit init-script
+    // override and probe timeout must reach a web-spawned CLI so its module
+    // verification matches a direct CLI run. Both are host paths/limits, not
+    // credentials; custom init paths also need to be readable under the
+    // Landlock sandbox (`OXO_FLOW_SANDBOX_READ_PATHS`).
+    "OXO_FLOW_MODULE_INIT_PATHS",
+    "OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS",
     // Wildcard relaxation + registry/cloud mirrors (operator-set policy).
     "OXO_FLOW_UNSAFE_WILDCARDS",
     "OXO_REGISTRY_MIRRORS",
@@ -385,6 +392,28 @@ const WEB_SPAWN_ENV_ALLOWLIST: &[&str] = &[
     "OXO_FLOW_SECRET_REFS",
     "OXO_FLOW_BIN",
 ];
+
+/// Build the child environment forwarded to a web-spawned CLI: the allowlisted
+/// engine knobs plus any variables named by `OXO_FLOW_ENV_PASSTHROUGH` (the
+/// CLI re-reads that list from its own ambient when building rule shells).
+fn forwarded_spawn_env(
+    ambient: &dyn Fn(&str) -> Option<String>,
+) -> std::collections::HashMap<String, String> {
+    let mut spawn_envs = std::collections::HashMap::new();
+    for name in WEB_SPAWN_ENV_ALLOWLIST {
+        if let Some(value) = ambient(name) {
+            spawn_envs.insert((*name).to_string(), value);
+        }
+    }
+    if let Some(passthrough) = ambient("OXO_FLOW_ENV_PASSTHROUGH") {
+        for name in oxo_flow_core::executor::parse_env_passthrough(Some(&passthrough)) {
+            if let Some(value) = ambient(&name) {
+                spawn_envs.insert(name, value);
+            }
+        }
+    }
+    spawn_envs
+}
 
 /// Parse an operator rlimit knob. Unset, empty, unparseable, or `0` all mean
 /// "unset — install nothing" (today's behavior, the default for both knobs).
@@ -1004,27 +1033,7 @@ pub fn spawn_background_run_with_args(
         // PATH/HOME/LANG/LC_* + OXO_FLOW_ENV_PASSTHROUGH), re-admitting only
         // the engine's own non-secret configuration knobs so an
         // operator-configured server spawns the CLI identically.
-        let mut spawn_envs: std::collections::HashMap<String, String> =
-            std::collections::HashMap::new();
-        for name in WEB_SPAWN_ENV_ALLOWLIST {
-            if let Ok(value) = std::env::var(name) {
-                spawn_envs.insert((*name).to_string(), value);
-            }
-        }
-        // The operator's passthrough is a name LIST: the CLI child re-reads
-        // `OXO_FLOW_ENV_PASSTHROUGH` when building each rule shell's
-        // allowlist and then admits those names from ITS OWN ambient — so
-        // the named variables themselves must ride along too, or the
-        // passthrough contract silently diverges between direct CLI runs
-        // and web-spawned runs (review of RB-01a, #1241). Same trust level
-        // as CLI-direct: the server operator named them deliberately.
-        if let Ok(passthrough) = std::env::var("OXO_FLOW_ENV_PASSTHROUGH") {
-            for name in oxo_flow_core::executor::parse_env_passthrough(Some(&passthrough)) {
-                if let Ok(value) = std::env::var(&name) {
-                    spawn_envs.insert(name, value);
-                }
-            }
-        }
+        let mut spawn_envs = forwarded_spawn_env(&|name| std::env::var(name).ok());
 
         // RB-01 (#1129): the opt-in OS-level tenant boundary. The sandbox may
         // inject per-run defaults into `spawn_envs` (per-run scratch dir,
@@ -2438,6 +2447,34 @@ mod tests {
                 .all(|name| name.starts_with("OXO_") || name.starts_with("AWS_")),
             "every forwarded name must be an engine knob or an S3 endpoint pair"
         );
+    }
+
+    #[test]
+    fn web_spawn_env_allowlist_forwards_module_probe_settings() {
+        // Issue #1656 review: a web-spawned CLI must verify HPC modules with
+        // the operator's init-script override and timeout, exactly like a
+        // direct CLI run. Verify the forwarding path itself, not just the
+        // allowlist constant.
+        let ambient = |name: &str| match name {
+            "OXO_FLOW_MODULE_INIT_PATHS" => Some("/opt/site/modules.sh".to_string()),
+            "OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS" => Some("45".to_string()),
+            "DATABASE_URL" => Some("postgres://secret".to_string()),
+            _ => None,
+        };
+        let forwarded = forwarded_spawn_env(&ambient);
+        assert_eq!(
+            forwarded
+                .get("OXO_FLOW_MODULE_INIT_PATHS")
+                .map(String::as_str),
+            Some("/opt/site/modules.sh")
+        );
+        assert_eq!(
+            forwarded
+                .get("OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS")
+                .map(String::as_str),
+            Some("45")
+        );
+        assert!(!forwarded.contains_key("DATABASE_URL"));
     }
 
     #[test]

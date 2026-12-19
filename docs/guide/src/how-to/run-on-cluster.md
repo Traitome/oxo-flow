@@ -56,10 +56,12 @@ non-sensitive config overrides (sensitive ones omitted) instead of the local
 For the `modules` backend, local `env check` and `run` preflight/bootstrap
 load the declared modules sequentially through the execution host's module
 system under the rule shell's environment policy (rule `envvars`,
-`OXO_FLOW_ENV_PASSTHROUGH`; ambient `MODULEPATH` is hidden) before reporting
-the environment ready (see
+`OXO_FLOW_ENV_PASSTHROUGH`; ambient `MODULEPATH` is hidden), catching both
+nonzero exits and failure diagnostics printed even on exit 0, before reporting
+the environment ready; each probe is bounded by
+`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s). See
 [Environment Wrapping](#environment-wrapping) and
-[`env check`](../commands/env.md#env-check)). `cluster submit` renders
+[`env check`](../commands/env.md#env-check). `cluster submit` renders
 `module load` into the job script without probing compute-node modules; run
 `oxo-flow env check` on a node with the cluster module path (or rely on the job
 script's `module load` failure) to validate site module names beforehand.

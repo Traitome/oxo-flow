@@ -29,21 +29,24 @@ const MARKER_VERSION_END: &str = "OXO_FLOW_MODULE_VERSION_END:";
 const MARKER_LOAD_BEGIN: &str = "OXO_FLOW_MODULE_LOAD_BEGIN:";
 const MARKER_LOAD_END: &str = "OXO_FLOW_MODULE_LOAD_END:";
 
-const MODULE_INIT_DEFAULT: &str = r#"# Initialize module system
-if [ -f /etc/profile.d/modules.sh ]; then
-    . /etc/profile.d/modules.sh
-elif [ -f /etc/profile.d/lmod.sh ]; then
-    . /etc/profile.d/lmod.sh
-elif [ -f /etc/profile.d/z00_lmod.sh ]; then
-    . /etc/profile.d/z00_lmod.sh
-elif [ -n "${MODULESHOME:-}" ] && [ -f "$MODULESHOME/init/bash" ]; then
-    . "$MODULESHOME/init/bash"
-elif [ -f /usr/share/modules/init/bash ]; then
-    . /usr/share/modules/init/bash
-elif [ -f /usr/share/Modules/init/bash ]; then
-    . /usr/share/Modules/init/bash
-elif [ -f /opt/Modules/default/init/bash ]; then
-    . /opt/Modules/default/init/bash
+const MODULE_INIT_DEFAULT: &str = r#"# Initialize module system — source every matching profile.d script in
+# order; Lmod scripts last so Lmod wins when both systems are installed.
+for _oxo_init in /etc/profile.d/modules.sh /etc/profile.d/lmod.sh /etc/profile.d/z00_lmod.sh; do
+    if [ -f "$_oxo_init" ]; then
+        . "$_oxo_init"
+    fi
+done
+unset _oxo_init
+if ! command -v module >/dev/null 2>&1; then
+    if [ -n "${MODULESHOME:-}" ] && [ -f "$MODULESHOME/init/bash" ]; then
+        . "$MODULESHOME/init/bash"
+    elif [ -f /usr/share/modules/init/bash ]; then
+        . /usr/share/modules/init/bash
+    elif [ -f /usr/share/Modules/init/bash ]; then
+        . /usr/share/Modules/init/bash
+    elif [ -f /opt/Modules/default/init/bash ]; then
+        . /opt/Modules/default/init/bash
+    fi
 fi
 "#;
 
@@ -72,12 +75,13 @@ elif command -v modulecmd >/dev/null 2>&1; then
 __MARK_MODULECMD__
     _oxo_mc_style=bash
     _oxo_mc_ver="$(modulecmd bash --version 2>&1)"
-    _oxo_mc_rc=$?
-    if [ "$_oxo_mc_rc" -ne 0 ] || [ -z "$_oxo_mc_ver" ]; then
+    if [ -z "$_oxo_mc_ver" ]; then
+        # Empty output means the shell-first form is unsupported (a direct-only
+        # wrapper fails on the extra `bash` argument).
         _oxo_mc_style=direct
     else
         case "$_oxo_mc_ver" in
-            *[Uu]nknown*|*[Uu]sage*|*[Ii]nvalid*|*"not found"*|*"Unable to"*|*"ERROR:"*) _oxo_mc_style=direct ;;
+            *[Uu]nknown*|*[Uu]sage*|*[Ii]nvalid*|*"not found"*|*"Unable to"*|*"ERROR:"*|*[Ee]rror:*|*[Bb]roken*|*"cannot"*|*"failed"*) _oxo_mc_style=direct ;;
         esac
     fi
     _oxo_module() {
@@ -124,7 +128,19 @@ impl ModuleInitSpec {
             Some(value) => {
                 let paths = std::env::split_paths(&value)
                     .filter(|path| !path.as_os_str().is_empty())
-                    .map(|path| path.to_string_lossy().into_owned())
+                    .map(|path| {
+                        // Relative entries are resolved once against the
+                        // engine's cwd so the rule wrapper (which runs in the
+                        // rule workdir) and the probe see the same file.
+                        let absolute = if path.is_absolute() {
+                            path
+                        } else {
+                            std::env::current_dir()
+                                .map(|cwd| cwd.join(&path))
+                                .unwrap_or(path)
+                        };
+                        absolute.to_string_lossy().into_owned()
+                    })
                     .collect();
                 Self::Paths(paths)
             }
@@ -409,6 +425,61 @@ const FAILURE_DIAGNOSTICS: &[&str] = &[
     "module command not found",
 ];
 
+/// Broad load-failure signatures (issue #1656 review): legacy Environment
+/// Modules and quiet Lmod wrappers can exit 0 while printing conflict/Tcl/
+/// dependency/broken-wrapper diagnostics. Success banners such as
+/// `Loading gcc/11.2` or `Module gcc/11.2 loaded` do not match these.
+const LOAD_FAILURE_DIAGNOSTICS: &[&str] = &[
+    "error:",
+    "error ",
+    "error:102",
+    "error:150",
+    "error:151",
+    "tcl command execution failed",
+    "unable to",
+    "cannot",
+    "could not",
+    "failed",
+    "failure",
+    "fatal",
+    "not found",
+    "not loaded",
+    "no such",
+    "no module",
+    "unknown module",
+    "module(s) are unknown",
+    "modules are unknown",
+    "conflict",
+    "depends on",
+    "depended on",
+    "requires ",
+    "prerequisite",
+    "invalid module",
+    "invalid command",
+    "unknown command",
+    "command not found",
+    "broken",
+    "module command not found",
+];
+
+fn first_load_failure_diagnostic(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if FAILURE_DIAGNOSTICS
+            .iter()
+            .chain(LOAD_FAILURE_DIAGNOSTICS.iter())
+            .any(|pattern| lower.contains(pattern))
+        {
+            return Some(truncate_diag(trimmed));
+        }
+    }
+    None
+}
+
 fn first_failure_diagnostic(text: &str) -> Option<String> {
     for line in text.lines() {
         let trimmed = line.trim();
@@ -529,19 +600,16 @@ fn probe_availability(context: &ModuleProbeContext, timeout: Duration) -> Result
             "environment modules command '{descriptor}' was found but its version probe did not complete"
         ));
     };
-    if rc != 0 {
-        let detail = first_failure_diagnostic(&body)
-            .map(|diag| format!(": {diag}"))
-            .unwrap_or_default();
+    // Legacy Environment Modules 3.x `module --version` exits 1 while still
+    // printing a valid version body (e.g. `VERSION=3.2.10`), so a nonzero exit
+    // is only a failure when the body is not a recognizable, error-free
+    // version response.
+    if let Err(reason) = version_output_valid(&body) {
         return Err(format!(
-            "environment modules command '{descriptor}' was found but its version probe failed (exit status {rc}){detail}"
+            "environment modules command '{descriptor}' was found but its version probe failed (exit status {rc}): {reason}"
         ));
     }
-    version_output_valid(&body).map_err(|reason| {
-        format!(
-            "environment modules command '{descriptor}' was found but its version probe failed: {reason}"
-        )
-    })
+    Ok(())
 }
 
 struct LoadSection {
@@ -638,7 +706,7 @@ fn probe_modules(
     for token in tokens {
         match sections.get(token) {
             Some(section) if section.rc != 0 => {
-                let reason = match first_failure_diagnostic(&section.body) {
+                let reason = match first_load_failure_diagnostic(&section.body) {
                     Some(diag) => {
                         format!("module load failed (exit status {}): {diag}", section.rc)
                     }
@@ -647,7 +715,7 @@ fn probe_modules(
                 failures.push((token.clone(), reason));
             }
             Some(section) => {
-                if let Some(diag) = first_failure_diagnostic(&section.body) {
+                if let Some(diag) = first_load_failure_diagnostic(&section.body) {
                     failures.push((
                         token.clone(),
                         format!("module load reported an error despite exit 0: {diag}"),
@@ -722,5 +790,46 @@ impl ModuleProbeCache {
         let outcome = probe_modules(tokens, context, timeout);
         cache.insert(key, outcome.clone());
         outcome
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_init_sources_all_profile_scripts_with_lmod_last() {
+        let script = render_module_init_script(&ModuleInitSpec::Default);
+        let loop_line = script
+            .lines()
+            .find(|line| line.trim_start().starts_with("for _oxo_init in "))
+            .expect("default init has a profile.d loop");
+        let modules = loop_line.find("/etc/profile.d/modules.sh").unwrap();
+        let lmod = loop_line.find("/etc/profile.d/lmod.sh").unwrap();
+        let z00 = loop_line.find("/etc/profile.d/z00_lmod.sh").unwrap();
+        assert!(
+            modules < lmod && lmod < z00,
+            "Lmod scripts must be sourced after modules.sh: {loop_line}"
+        );
+    }
+
+    #[test]
+    fn init_paths_are_resolved_relative_to_the_engine_cwd() {
+        let ambient = |name: &str| match name {
+            "OXO_FLOW_MODULE_INIT_PATHS" => Some(OsString::from("relative/init.sh")),
+            _ => None,
+        };
+        let spec = ModuleInitSpec::from_ambient(&ambient);
+        let ModuleInitSpec::Paths(paths) = &spec else {
+            panic!("explicit init paths must produce Paths");
+        };
+        let expected = std::env::current_dir()
+            .unwrap()
+            .join("relative/init.sh")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(paths, &vec![expected.clone()]);
+        let rendered = render_module_init_script(&spec);
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }

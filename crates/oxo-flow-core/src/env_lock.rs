@@ -379,27 +379,32 @@ fn compute_env_lock_identity_with_cache(
         workflow_path,
         container_digest,
         operator_prefer,
-        |_| None,
+        |_, _| None,
         cache,
     )
 }
 
 /// Shared pass loop for the identity variants: `selected_backend` supplies
-/// the resolved backend (`None` = static offline selection), and `cache`
-/// memoizes spec-file digests across all rules of the pass.
+/// the resolved backend (`None` = static offline selection), receiving the
+/// rule's declared `envvars` so module availability/fallback selection
+/// matches execution (issue #1656 review). `cache` memoizes spec-file digests
+/// across all rules of the pass.
 fn compute_env_lock_identity_pass(
     config: &crate::config::WorkflowConfig,
     workflow_path: Option<&Path>,
     container_digest: &dyn Fn(&str, &str) -> String,
     operator_prefer: Option<&[String]>,
-    selected_backend: impl Fn(&crate::rule::EnvironmentSpec) -> Option<&'static str>,
+    selected_backend: impl Fn(
+        &crate::rule::EnvironmentSpec,
+        &std::collections::HashMap<String, String>,
+    ) -> Option<&'static str>,
     cache: &mut EnvSpecDigestCache<'_>,
 ) -> BTreeMap<String, String> {
     let base_dir = workflow_path.map(crate::parent_dir);
     let mut out = BTreeMap::new();
     for rule in &config.rules {
         let env = config.resolve_environment(rule).unwrap_or_default();
-        let selected = selected_backend(&env);
+        let selected = selected_backend(&env, &rule.envvars);
         out.insert(
             rule.name.clone(),
             rule_env_lock_identity(
@@ -455,7 +460,7 @@ pub(crate) fn compute_env_lock_identity_resolved_with_cache(
         workflow_path,
         &default_container_digest,
         operator_prefer,
-        |env| Some(resolver.selected_backend_or_offline(env)),
+        |env, envvars| Some(resolver.selected_backend_or_offline_with_env(env, envvars)),
         cache,
     )
 }

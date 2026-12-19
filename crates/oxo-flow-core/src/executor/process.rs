@@ -844,6 +844,19 @@ impl LocalExecutor {
         self.env_resolver.selected_backend_or_offline(env)
     }
 
+    /// [`Self::selected_backend_for`] under the rule shell's declared
+    /// `envvars` (issue #1656 review): synthetic failure records must
+    /// attribute the same backend the executor selected/verified/wrapped.
+    #[must_use]
+    pub fn selected_backend_for_with_env(
+        &self,
+        env: &crate::rule::EnvironmentSpec,
+        envvars: &HashMap<String, String>,
+    ) -> &'static str {
+        self.env_resolver
+            .selected_backend_or_offline_with_env(env, envvars)
+    }
+
     pub fn new(config: ExecutorConfig) -> Self {
         let semaphore = Arc::new(Semaphore::new(config.max_jobs));
         let env_resolver = {
@@ -927,7 +940,7 @@ impl LocalExecutor {
     fn add_sensitive_env_aliases(&self, rule: &Rule, envs: &mut HashMap<String, String>) {
         if self
             .env_resolver
-            .selected_backend_or_offline(&rule.environment)
+            .selected_backend_or_offline_with_env(&rule.environment, &rule.envvars)
             != "singularity"
         {
             return;
@@ -1208,10 +1221,13 @@ impl LocalExecutor {
         if env_spec.is_empty() {
             return Ok(());
         }
-        // Issue #1656: verify HPC modules in the rule shell's environment,
-        // off the async worker and before any cache/ready fast path.
-        let mut probe_envvars = rule.envvars.clone();
-        insert_tmpdir_vars(&mut probe_envvars, self.config.tmp_dir.as_deref());
+        // Issue #1656: verify HPC modules in the rule shell's declared
+        // environment policy (allowlist + passthrough + declared envvars),
+        // off the async worker and before any cache/ready fast path. Engine
+        // runtime injections (TMPDIR/GPU/sensitive refs) are deliberately not
+        // part of the probe env — env check/preflight/refs use the same
+        // declared-envvars policy.
+        let probe_envvars = rule.envvars.clone();
         self.env_resolver
             .prepare_module_probe_async(env_spec, &probe_envvars)
             .await?;
@@ -1221,7 +1237,9 @@ impl LocalExecutor {
         let selected_backend = self
             .env_resolver
             .selected_backend_or_offline_with_env(env_spec, &probe_envvars);
-        let key = self.env_resolver.cache_key(env_spec);
+        let key = self
+            .env_resolver
+            .cache_key_with_env(env_spec, &probe_envvars);
         // Issue #1011: a persisted degraded marker means a previous run
         // re-solved this environment after a stale-lock fetch failure.
         // Every warm-cache fast path below skips setup entirely, so the
@@ -1568,7 +1586,9 @@ impl LocalExecutor {
                     Some(verify) => {
                         let mut verified = Self::env_verify(self, &verify).await;
                         if !verified
-                            && let Ok(Some(teardown)) = self.env_resolver.teardown_command(env_spec)
+                            && let Ok(Some(teardown)) = self
+                                .env_resolver
+                                .teardown_command_with_env(env_spec, &probe_envvars)
                         {
                             tracing::warn!(
                                 rule = %rule.name,
@@ -1601,7 +1621,9 @@ impl LocalExecutor {
                             // used to stay on disk while the error only spoke
                             // of "tearing down" (journey-power P4/P10).
                             // Remove it so the next run starts clean.
-                            if let Ok(Some(teardown)) = self.env_resolver.teardown_command(env_spec)
+                            if let Ok(Some(teardown)) = self
+                                .env_resolver
+                                .teardown_command_with_env(env_spec, &probe_envvars)
                             {
                                 tracing::warn!(
                                     rule = %rule.name,
@@ -1713,7 +1735,10 @@ impl LocalExecutor {
         store_base: Option<&std::path::Path>,
     ) -> bool {
         if self.config.strict_envs
-            || self.env_resolver.selected_backend_or_offline(env_spec) != "pixi"
+            || self
+                .env_resolver
+                .selected_backend_or_offline_with_env(env_spec, &rule.envvars)
+                != "pixi"
         {
             return false;
         }
@@ -1999,9 +2024,10 @@ impl LocalExecutor {
         } else {
             None
         };
-        let wrapped = match self.env_resolver.wrap_command_with_external_mounts(
+        let wrapped = match self.env_resolver.wrap_command_with_external_mounts_env(
             command,
             &resolved_env,
+            &rule.envvars,
             Some(&resources),
             &self.config.workdir,
             external_mounts.as_deref(),
@@ -2082,9 +2108,11 @@ impl LocalExecutor {
             .environment
             .resolve_relative_paths(self.config.workflow_root.as_deref());
         if resolved_env.is_empty()
-            || !self
-                .env_resolver
-                .pixi_degraded_contains(&self.env_resolver.cache_key(&resolved_env))
+            || !self.env_resolver.pixi_degraded_contains(
+                &self
+                    .env_resolver
+                    .cache_key_with_env(&resolved_env, &rule.envvars),
+            )
         {
             return Ok(None);
         }

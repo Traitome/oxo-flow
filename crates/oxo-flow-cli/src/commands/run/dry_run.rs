@@ -409,6 +409,26 @@ async fn dry_run_command_inner(
     }
 
     config.apply_defaults();
+
+    // Issue #1656 review: module availability probes spawn host processes.
+    // Prewarm each distinct effective environment's availability on the
+    // blocking pool so the synchronous preview selections below hit the
+    // resolver cache; cached probe errors keep the preview non-fail-closed
+    // (it still renders and reports "unavailable on this host"). Availability
+    // only — dry-run does not load modules. Runs after `apply_defaults` so
+    // rules inheriting `[defaults] environment` are covered.
+    let mut seen_probe_envs = std::collections::HashSet::new();
+    for rule in &config.rules {
+        if rule.environment.is_empty() {
+            continue;
+        }
+        let key = format!("{:?}|{:?}", rule.environment, rule.envvars);
+        if seen_probe_envs.insert(key) {
+            let _ = env_resolver
+                .prepare_module_availability_async(&rule.environment, &rule.envvars)
+                .await;
+        }
+    }
     // Local-execution advice only: a profile that routes to a scheduler runs
     // on cluster nodes, so the submit host's capacity is irrelevant — the
     // same rule the `run` local path applies (journey-power P7). Emitted

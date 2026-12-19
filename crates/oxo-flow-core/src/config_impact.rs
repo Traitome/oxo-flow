@@ -1076,7 +1076,8 @@ pub fn detect_config_changes_with_replay_and_prefer(
             else {
                 continue;
             };
-            let current = resolver.selected_backend_or_offline(&rule.environment);
+            let current =
+                resolver.selected_backend_or_offline_with_env(&rule.environment, &rule.envvars);
             if recorded != current {
                 environment_backend_changes.push(rule.name.clone());
             }

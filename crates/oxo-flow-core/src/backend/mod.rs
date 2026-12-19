@@ -1321,9 +1321,10 @@ fn build_rule(
         crate::executor::process::route_sensitive_values_with_bindings(&cmd, sensitive_bindings).0
     };
     let wrapped = env_resolver
-        .wrap_command_with_external_mounts(
+        .wrap_command_with_external_mounts_env(
             &cmd,
             &rule.environment,
+            &rule.envvars,
             Some(&rule.resources),
             &workdir,
             external_mounts.as_deref(),
