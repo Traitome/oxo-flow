@@ -6051,13 +6051,19 @@ parsed on this path, so a malformed <code>OXO_FLOW_MAX_GPUS</code> cannot fail a
 <code>--profile</code> run.
 <code>--provenance</code> and <code>--keep-going</code> are honored there: checksums are
 recorded as each job settles, exactly like a local run; by default a
-required rule's failure cancels every in-flight job, while <code>-k</code> lets
-already-submitted independent jobs finish (dependents of the failed
-rule stay blocked) and the run still exits non-zero — use
+required rule's failure cancels every in-flight job and dispatches no
+further wave (queued independent rules stay unsubmitted), while <code>-k</code>
+lets already-submitted independent jobs finish (dependents of the
+failed rule stay blocked) and the run still exits non-zero — use
 <code>required = false</code> for best-effort rules. A cancelled job records a
-terminal <code>CANCELLED</code> state in its <code>status.json</code>, and the run's terminal
-error names the original failed rule. Interrupts always cancel
-every in-flight job. Set a per-job walltime with the rule's
+terminal <code>CANCELLED</code> state in its <code>status.json</code>. When the fail-fast
+halt leaves rules unrun, the terminal error names the original failed
+rule (with its scheduler exit code only when the accounting store
+reported one); when every rule already reached a terminal state, the
+run ends from its settled records and exits with the generic <code>workflow
+execution failed</code> error. The <code>--json</code> summary and <code>workflow_failed</code>
+webhook still report the settled counts in both cases. Interrupts
+always cancel every in-flight job. Set a per-job walltime with the rule's
 <code>time_limit</code> (or the profile's <code>walltime</code>), and leave resource limits
 to the per-rule <code>[resources]</code> block and the <code>[cluster]</code> profile.</p>
 </div>

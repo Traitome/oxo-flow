@@ -6094,10 +6094,12 @@ submit-time <code>PENDING</code>. A job stopped by a signal that interrupts the 
 <code>FAILED</code> in <code>status.json</code>, a <code>FAILED</code> event, and <code>JobStatus::Failed</code>
 with <code>skip_reason</code> <code>"interrupted by &lt;signal&gt;"</code> — an interrupt is never
 reported as success or as a scheduler cancellation. When a required rule
-fails, the run's terminal error
-names that failed rule; the "driver stall" diagnostic is only a fallback for
-a genuine plan/dependency mismatch (no recorded failure explains the
-stranded rules).</p>
+fails and unrun rules remain, the run's terminal error names that failed
+rule (with its scheduler exit code only when accounting reported one); if
+every rule already reached a terminal state, the run ends by its settled
+record counts and reports the generic <code>workflow execution failed</code> error.
+The "driver stall" diagnostic is only a fallback for a genuine
+plan/dependency mismatch (no recorded failure explains the stranded rules).</p>
 <hr />
 <h3 id="executor-backend">Executor backend<a class="headerlink" href="#executor-backend" title="Permanent link">#</a></h3>
 <p>A pluggable execution adapter (<a href="../execution-backends/"><code>ExecutorBackend</code></a>)

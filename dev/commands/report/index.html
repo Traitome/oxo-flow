@@ -5396,8 +5396,11 @@ ScatterPlot) in both top-level sections and subsections.</p>
 </span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>oxo-flow<span class="w"> </span>report<span class="w"> </span>--run<span class="w"> </span>results/experiment1<span class="w"> </span>--diff<span class="w"> </span>.oxo-flow/checkpoint.json
 </span></code></pre></div>
 <h3 id="import-cluster-accounting">Import cluster accounting<a class="headerlink" href="#import-cluster-accounting" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># sacct -o JobID,JobName,State,Elapsed,CPUTime,MaxRSS --parsable2</span>
-</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>oxo-flow<span class="w"> </span>report<span class="w"> </span>--run<span class="w"> </span>results/experiment1<span class="w"> </span>--acct<span class="w"> </span>sacct.csv
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># `--acct` reads comma-separated CSV; ask sacct for comma delimiters</span>
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="c1"># explicitly (`--parsable2` alone emits pipe-separated output).</span>
+</span><span id="__span-15-3"><a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>sacct<span class="w"> </span>-o<span class="w"> </span>JobID,JobName,State,Elapsed,CPUTime,MaxRSS<span class="w"> </span>--parsable2<span class="w"> </span>--delimiter<span class="o">=</span>,<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-15-4"><a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="w">  </span>&gt;<span class="w"> </span>sacct.csv
+</span><span id="__span-15-5"><a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>oxo-flow<span class="w"> </span>report<span class="w"> </span>--run<span class="w"> </span>results/experiment1<span class="w"> </span>--acct<span class="w"> </span>sacct.csv
 </span></code></pre></div>
 <h3 id="normalized-resource-ledger">Normalized resource ledger<a class="headerlink" href="#normalized-resource-ledger" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="c1"># JSON document on stdout (the default format)</span>
@@ -5649,7 +5652,10 @@ undeclared dependency drift.</p>
 <p><code>--acct &lt;FILE&gt;</code> imports an sacct-style CSV into a <strong>Resource Accounting</strong>
 section: a <code>Rule / State / Elapsed / CPU Time / Max RSS (MB)</code> table plus
 import provenance and an honest coverage note listing rules without a
-record. Column detection is header-based and case-insensitive; <code>JobName</code>,
+record. The file must be comma-separated; for SLURM, request comma
+delimiters with <code>sacct --parsable2 --delimiter=,</code> (or convert pipe output to
+commas) before importing. Column detection is header-based and
+case-insensitive; <code>JobName</code>,
 <code>State</code>, <code>Elapsed</code>, <code>CPUTime</code> and <code>MaxRSS</code> are required. <code>JobID</code> is
 optional; when present, rows are grouped into scheduler submissions (the
 allocation row plus its <code>.batch</code>/<code>.extern</code>/step rows) and the latest
