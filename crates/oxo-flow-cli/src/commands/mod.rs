@@ -18,6 +18,7 @@ pub(crate) fn checkpoint_has_state(
         || !state.failed_rules.is_empty()
         || !state.running.is_empty()
         || !state.interrupted_rules.is_empty()
+        || !state.rerun_required.is_empty()
         || !state.benchmarks.is_empty()
 }
 

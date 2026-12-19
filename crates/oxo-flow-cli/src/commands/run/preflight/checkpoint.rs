@@ -212,7 +212,7 @@ pub(crate) async fn reconcile_checkpoint(
     let interrupted_invalidated = {
         let mut ck = checkpoint.lock().await;
         let known_rules: HashSet<String> = config.rules.iter().map(|r| r.name.clone()).collect();
-        let stale_names = ck.stale_interrupted_rule_names();
+        let stale_names = ck.transient_unsettled_rule_names();
         let removed: Vec<String> = if samples_filter.is_empty() {
             stale_names
                 .iter()

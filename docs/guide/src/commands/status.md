@@ -143,26 +143,33 @@ On the next `run` or `resume`, rules still in the expanded workflow are
 re-executed — their partial outputs never pass the freshness gate — and their
 completed downstream is invalidated with them. Rules **removed from the
 workflow**, and rules **skipped by a `when` gate** (including their pruned
-dependents), instead have their stale running/interrupted markers cleared so
-the state does not linger as a phantom re-run. Every terminal verdict —
-success, failure, cancellation, or any skip (when-false, optional inputs
-missing, no shell/script) — clears the markers; when a skipped/pruned rule has
-a non-terminal `rule_runs` record, that record is rewritten to terminal
-`skipped` with the reason while its command/timestamps/tails are preserved.
-`--samples` pilot/subset runs never prune markers for configured instances
-excluded from the selection, so a later full run still re-executes them. The
-checkpoint cannot tell whether a live process owns a `running` entry; a live
-run keeps the mark until the rule settles. A completed rule whose latest
-attempt was interrupted also appears under
-[Staleness reasons](#staleness-reasons) with reason `interrupted`.
+dependents), instead have their transient running/interrupted markers cleared
+so they are not shown as phantom running; the untrusted-output veto is moved
+to the durable `rerun_required` set, which is **not** displayed under
+`Running` but makes a later eligible run (when gate re-enabled, rule re-added)
+invalidate and re-execute the rule instead of trusting partial outputs.
+Terminal execution and explicit invalidation clear the veto. Every terminal
+verdict — success, failure, cancellation, or any skip (when-false, optional
+inputs missing, no shell/script) — clears transient markers; when a
+skipped/pruned rule has a non-terminal `rule_runs` record, that record is
+rewritten to terminal `skipped` with the reason while its
+command/timestamps/tails are preserved. During a `--samples` pilot/subset run
+removed-rule pruning is skipped **entirely** (including rules genuinely
+removed from the workflow), so no configured instance loses its interrupted
+marker mid-pilot; the next unfiltered run prunes genuinely removed rules and
+re-executes the unselected instances. The checkpoint cannot tell whether a
+live process owns a `running` entry; a live run keeps the mark until the rule
+settles. A completed rule whose latest attempt was interrupted also appears
+under [Staleness reasons](#staleness-reasons) with reason `interrupted`.
 
 !!! note "Web run-monitor surface"
     The CLI `status` view reads the checkpoint directly (including the durable
     `interrupted_rules` marker). The web run-monitor's node projection
     (`/api/runs/{id}/status`) derives live nodes from its run row plus the
     checkpoint `running` set / execution log and does not currently consume
-    the CLI-only `interrupted_rules` marker — a residual if a checkpoint is
-    inspected there after a reconciliation cleared `running` but before the
+    the CLI-only `interrupted_rules`/`rerun_required` markers — a residual if a
+    checkpoint is inspected there after a reconciliation cleared `running` but
+    before the
     next run executes.
 
 ### Snapshot freshness
@@ -516,8 +523,10 @@ replay them deterministically and revoke them when the rule is invalidated
 starts, removed at every terminal transition); `interrupted_rules` is the
 durable interrupted-marker set a restart moves stale `running` entries into,
 so the rule's partial outputs can never pass the freshness gate until the
-rule settles. Both are omitted when empty; see
-[Running and interrupted rules](#running-and-interrupted-rules).
+rule settles; `rerun_required` is the durable untrusted-output veto retained
+when a skipped/pruned rule's transient marker is resolved (consulted by
+planning/freshness but excluded from `Running` display). All are omitted when
+empty; see [Running and interrupted rules](#running-and-interrupted-rules).
 
 `rule_runs` records, per rule instance, what the last execution attempt
 actually did: exit code, expanded command, terminal `status`,

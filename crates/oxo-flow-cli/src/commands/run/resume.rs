@@ -232,14 +232,17 @@ async fn resume_command_inner(
         reconcile_failed_rules(&state.failed_rules, &state.when_verdicts);
     let failed = failed.len();
     let skipped_count = skipped_when_false.len();
-    // Issue #685/#1630: entries in the persisted `running` set, durable
+    // Issue #685/#1630: entries in the persisted `running` set, transient
     // `interrupted_rules` markers, or non-terminal `rule_runs` records mean
     // the prior run died mid-flight; the delegated run_command reconciles
     // them (moving stale running marks to interrupted evidence and
     // re-running the rules). Cluster jobs the re-attach just reconciled are
     // already out of this set, so what remains describes a local (or
-    // unreconcilable) process.
-    let running_count = state.stale_interrupted_rule_names().len();
+    // unreconcilable) process. Durable `rerun_required` rules are NOT shown
+    // as still running (they were skipped/pruned), but their untrusted
+    // outputs still need re-execution, so resume must not short-circuit.
+    let running_count = state.transient_unsettled_rule_names().len();
+    let rerun_required_count = state.rerun_required.len();
 
     // Remaining = the rules this resume will actually execute: everything
     // the checkpoint has not completed (failed rules are retried). The
@@ -281,8 +284,19 @@ async fn resume_command_inner(
             }
         );
     }
+    if rerun_required_count > 0 {
+        eprintln!(
+            "  Note: {} {} untrusted outputs from an interrupted run and will re-run when eligible.",
+            rerun_required_count,
+            if rerun_required_count == 1 {
+                "rule has"
+            } else {
+                "rules have"
+            }
+        );
+    }
 
-    if completed == 0 && failed == 0 && running_count == 0 {
+    if completed == 0 && failed == 0 && running_count == 0 && rerun_required_count == 0 {
         eprintln!(
             "  {} No rules have been executed yet. Use 'oxo-flow run' instead.",
             "Note:".yellow()

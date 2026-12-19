@@ -881,6 +881,7 @@ pub fn detect_config_changes_with_replay_and_prefer(
         || !checkpoint.failed_rules.is_empty()
         || !checkpoint.running.is_empty()
         || !checkpoint.interrupted_rules.is_empty()
+        || !checkpoint.rerun_required.is_empty()
         || !checkpoint.benchmarks.is_empty()
         || !checkpoint.input_manifests.is_empty()
         || !checkpoint.rule_runs.is_empty()

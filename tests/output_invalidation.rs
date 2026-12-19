@@ -393,6 +393,11 @@ fn stale_running_marker_cleared_when_rule_is_when_gated_off() {
         after["rule_runs"]["a"]["command"], "echo a > a.txt",
         "resolution preserves execution history: {after}"
     );
+    assert_eq!(
+        after["rerun_required"],
+        serde_json::json!(["a"]),
+        "skipped interrupted rule keeps the durable rerun veto: {after}"
+    );
 
     let status = oxo_flow_cmd()
         .args([
@@ -492,6 +497,11 @@ fn stale_marker_for_removed_rule_is_pruned() {
             "resolution preserves execution history: {after}"
         );
     }
+    assert_eq!(
+        after["rerun_required"],
+        serde_json::json!(["gone", "gone2", "gone3"]),
+        "resolved removed-rule markers keep the durable rerun veto: {after}"
+    );
     assert_eq!(fs::read_to_string(dir.path().join("a.txt")).unwrap(), "a\n");
 
     let status = oxo_flow_cmd()
@@ -614,5 +624,272 @@ fn samples_pilot_run_preserves_interrupted_marker_for_unselected_instance() {
     assert!(
         doc.get("running").is_none(),
         "status must be clean after the full run: {doc}"
+    );
+}
+
+/// Issue #1630 re-review (marker lifecycle): resolving a stale interrupted
+/// marker on a when-skip clears the transient running state but keeps a
+/// durable rerun veto. When the gate re-enables, the partial output must
+/// re-execute instead of passing the freshness gate as up-to-date.
+#[test]
+fn when_skipped_interrupted_rule_reruns_when_gate_re_enables() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"gate-reenable\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"a\"\nwhen = \"file_exists('gate.txt')\"\n\
+         output = [\"out.txt\"]\nshell = \"echo DONE > {output}\"\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("out.txt"), "PARTIAL\n").unwrap();
+    let cp_path = dir.path().join(".oxo-flow/checkpoint.json");
+    fs::create_dir_all(cp_path.parent().unwrap()).unwrap();
+    let checkpoint = serde_json::json!({
+        "completed_rules": [],
+        "failed_rules": [],
+        "benchmarks": {},
+        "workflow_path": wf.display().to_string(),
+        "running": ["a"],
+    });
+    write_json(&cp_path, &checkpoint);
+
+    // Gate closed: skip is terminal, transient state cleaned, veto retained.
+    let closed = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        closed.status.success(),
+        "gate-closed run failed: {}",
+        String::from_utf8_lossy(&closed.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "PARTIAL\n"
+    );
+    let after_closed = read_json(&cp_path);
+    assert!(
+        after_closed
+            .get("interrupted_rules")
+            .is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "transient interrupted state must clear on the skip: {after_closed}"
+    );
+    assert_eq!(
+        after_closed["rerun_required"],
+        serde_json::json!(["a"]),
+        "untrusted outputs keep a durable rerun requirement: {after_closed}"
+    );
+    let status = oxo_flow_cmd()
+        .args([
+            "status",
+            "--workdir",
+            dir.path().to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        doc.get("running").is_none(),
+        "status must not show the skipped rule as phantom running: {doc}"
+    );
+
+    // Resume proceeds for the durable rerun-required work but must not
+    // report the skipped rule as still running.
+    let resume = oxo_flow_cmd()
+        .args(["resume", cp_path.to_str().unwrap(), "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        resume.status.success(),
+        "resume failed: {}",
+        String::from_utf8_lossy(&resume.stderr)
+    );
+    let rdoc: serde_json::Value = serde_json::from_slice(&resume.stdout)
+        .unwrap_or_else(|e| panic!("resume stdout not JSON ({e})"));
+    assert_ne!(
+        rdoc["status"], "nothing_to_resume",
+        "rerun-required work must not short-circuit resume: {rdoc}"
+    );
+    assert!(
+        rdoc.get("running").is_none(),
+        "resume must not report rerun-required work as still running: {rdoc}"
+    );
+
+    // Re-enable the gate: partial output must be overwritten, not trusted.
+    fs::write(dir.path().join("gate.txt"), "open\n").unwrap();
+    let open = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        open.status.success(),
+        "gate-open run failed: {}",
+        String::from_utf8_lossy(&open.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "DONE\n",
+        "re-enabled rule must re-execute despite the PARTIAL output looking fresh"
+    );
+    let after_open = read_json(&cp_path);
+    assert!(
+        after_open
+            .get("rerun_required")
+            .is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "terminal execution clears the rerun requirement: {after_open}"
+    );
+}
+
+/// Killed `--rerun` shape: completed_rules still contains the rule while the
+/// interrupted marker is resolved by a when-skip; re-enabling the gate must
+/// still invalidate the completion credit and re-execute, never report the
+/// rule as already completed over a PARTIAL output.
+#[test]
+fn completed_interrupted_rule_still_reruns_when_gate_re_enables() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"gate-rerun\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"a\"\nwhen = \"file_exists('gate.txt')\"\n\
+         output = [\"out.txt\"]\nshell = \"echo DONE > {output}\"\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("out.txt"), "PARTIAL\n").unwrap();
+    let cp_path = dir.path().join(".oxo-flow/checkpoint.json");
+    fs::create_dir_all(cp_path.parent().unwrap()).unwrap();
+    let checkpoint = serde_json::json!({
+        "completed_rules": ["a"],
+        "failed_rules": [],
+        "benchmarks": {},
+        "workflow_path": wf.display().to_string(),
+        "running": ["a"],
+    });
+    write_json(&cp_path, &checkpoint);
+
+    let closed = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        closed.status.success(),
+        "gate-closed run failed: {}",
+        String::from_utf8_lossy(&closed.stderr)
+    );
+
+    fs::write(dir.path().join("gate.txt"), "open\n").unwrap();
+    let open = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        open.status.success(),
+        "gate-open run failed: {}",
+        String::from_utf8_lossy(&open.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "DONE\n",
+        "killed --rerun completion credit must not skip the PARTIAL output"
+    );
+}
+
+/// Removed rule whose marker was resolved into the durable rerun veto: when
+/// the rule is re-added, its fresh-looking partial output must re-execute.
+#[test]
+fn removed_readded_interrupted_rule_reruns_partial_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("wf.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"removed-readd\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"b\"\noutput = [\"b.txt\"]\n\
+         shell = \"echo b > {output}\"\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("out.txt"), "PARTIAL\n").unwrap();
+    let cp_path = dir.path().join(".oxo-flow/checkpoint.json");
+    fs::create_dir_all(cp_path.parent().unwrap()).unwrap();
+    let checkpoint = serde_json::json!({
+        "completed_rules": [],
+        "failed_rules": [],
+        "benchmarks": {},
+        "workflow_path": wf.display().to_string(),
+        "running": ["a"],
+    });
+    write_json(&cp_path, &checkpoint);
+
+    // First run: rule a is absent (removed); its marker resolves to the veto.
+    let removed = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        removed.status.success(),
+        "removed-rule run failed: {}",
+        String::from_utf8_lossy(&removed.stderr)
+    );
+    let after_removed = read_json(&cp_path);
+    assert_eq!(
+        after_removed["rerun_required"],
+        serde_json::json!(["a"]),
+        "removed interrupted rule keeps the durable rerun veto: {after_removed}"
+    );
+    let status = oxo_flow_cmd()
+        .args([
+            "status",
+            "--workdir",
+            dir.path().to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(status.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(
+        doc.get("running").is_none(),
+        "status must not show the removed rule as phantom running: {doc}"
+    );
+
+    // Re-add rule a: the PARTIAL output must be overwritten, not trusted.
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"removed-readd\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"a\"\noutput = [\"out.txt\"]\n\
+         shell = \"echo DONE > {output}\"\n",
+    )
+    .unwrap();
+    let readded = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        readded.status.success(),
+        "re-added run failed: {}",
+        String::from_utf8_lossy(&readded.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "DONE\n",
+        "re-added rule must re-execute despite the PARTIAL output looking fresh"
+    );
+    let after_readded = read_json(&cp_path);
+    assert!(
+        after_readded
+            .get("rerun_required")
+            .is_none_or(|v| v.as_array().unwrap().is_empty()),
+        "terminal execution clears the rerun requirement: {after_readded}"
     );
 }

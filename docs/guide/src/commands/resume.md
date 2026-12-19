@@ -31,9 +31,10 @@ finished. The same holds for a `SIGKILL` checkpoint that carries only the
 spawn-time `running` set (no `running`/`pending` execution record): loading
 converts the stale mark into a durable interrupted marker so the rule's
 partial outputs can never pass the freshness gate. A checkpoint whose only
-execution state is such a stale `running`/interrupted entry is resumed —
-`resume` reports `nothing_to_resume` only when no rule completed or failed
-**and** no stale-running/interrupted work remains.
+execution state is such a stale `running`/interrupted entry — or a durable
+`rerun_required` veto left by a when-skip/prune — is resumed; `resume` reports
+`nothing_to_resume` only when no rule completed or failed **and** no
+stale-running/interrupted/rerun-required work remains.
 
 The checkpoint also records the **working directory** the original run
 executed in, so `resume` re-runs from the same place even when invoked from
@@ -331,21 +332,23 @@ family ([`run`](run.md#json-output)).
 | `command` | Always `"resume"` |
 | `workflow` | The workflow path recorded in (and re-checked against) the checkpoint |
 | `checkpoint` | The checkpoint file that was loaded |
-| `status` | `nothing_to_resume` (nothing executed yet and no stale-running/interrupted rules; exit 0, nothing re-run), `completed`, or `failed` |
+| `status` | `nothing_to_resume` (nothing executed yet and no stale-running/interrupted/rerun-required rules; exit 0, nothing re-run), `completed`, or `failed` |
 | `completed` | Rules already complete in the checkpoint (the "already-complete" half) |
 | `failed` | Rules recorded as failed and retried by this resume |
 | `remaining` | Rules this resume expects to execute (workflow rule count minus `completed`; wildcards expand later). Under strict output verification a completed rule may additionally re-run when its manifest fails or is missing, so the executed count can exceed this value |
 | `skipped_by_when` | Present when rules were skipped by a `when` gate; re-judged on this resume |
-| `running` | Present when the checkpoint recorded rules still running or interrupted (the prior run died mid-flight); they re-run |
+| `running` | Present when the checkpoint recorded rules still running or interrupted (the prior run died mid-flight); they re-run. Does not include durable `rerun_required` rules already resolved through a skip/prune (resume still proceeds for them and narrates a separate note) |
 | `adopted` | Present when a cluster reconciliation ran: how many recorded scheduler jobs were adopted as completed (their declared outputs were verified first) |
 | `cancelled_jobs` | Present when a cluster reconciliation ran: how many recorded scheduler jobs `--abandon-jobs` cancelled before re-running |
 
 For a **local** checkpoint the non-`--json` path keeps the historical exit
 codes and output format; the intentional behavior changes for a checkpoint
 whose only state is a stale `running`/interrupted entry are that it now
-resumes its rules instead of reporting `nothing_to_resume`, and stale marks
-for rules removed from the workflow or skipped by `when` are cleared rather
-than left as phantom running state. A cluster checkpoint that records
+resumes its rules instead of reporting `nothing_to_resume`, and transient
+marks for rules removed from the workflow or skipped by `when` are cleared
+rather than left as phantom running state (their untrusted-output veto is
+kept in `rerun_required`, so a later eligible run still re-executes them).
+A cluster checkpoint that records
 scheduler jobs additionally narrates the re-attach (one line per reconciled
 job) and may wait for live jobs before the run loop starts — that narration is
 new, and a fail-closed reconciliation exits non-zero. A

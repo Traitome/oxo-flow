@@ -924,6 +924,20 @@ pub struct CheckpointState {
     #[serde(default)]
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub interrupted_rules: BTreeSet<String>,
+    /// Rules whose declared outputs must not be trusted until a terminal
+    /// execution or explicit invalidation resolves them (issue #1630
+    /// re-review). When a stale interruption marker is resolved through a
+    /// terminal skip or prune (when-false, removed from the workflow), the
+    /// transient running/interrupted state is cleared so status/wait/resume
+    /// do not show a phantom running rule, but the untrusted-output veto is
+    /// retained here. Planning gates (`was_interrupted`, preview, force
+    /// rules) consult this set, so when the rule becomes eligible again
+    /// (gate re-enabled, rule re-added) its partial outputs still re-run.
+    /// Terminal execution and explicit invalidation clear it; legacy
+    /// checkpoints load with an empty set; empty stays out of JSON.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub rerun_required: BTreeSet<String>,
     /// Benchmark records keyed by rule name.
     pub benchmarks: BTreeMap<String, BenchmarkRecord>,
     /// Path to the workflow file that generated this checkpoint.
@@ -1396,6 +1410,7 @@ impl CheckpointState {
             failed_rules: BTreeSet::new(),
             running: BTreeSet::new(),
             interrupted_rules: BTreeSet::new(),
+            rerun_required: BTreeSet::new(),
             benchmarks: BTreeMap::new(),
             workflow_path: None,
             workflow_git_sha: None,
@@ -1656,6 +1671,8 @@ impl CheckpointState {
         self.running.clear();
         // Interrupted markers are reuse evidence from the same foreign run.
         self.interrupted_rules.clear();
+        // A foreign workflow's untrusted-output veto is meaningless here.
+        self.rerun_required.clear();
         self.benchmarks.clear();
         self.checksums.clear();
         self.output_manifests.clear();
@@ -1706,6 +1723,7 @@ impl CheckpointState {
             self.failed_rules.remove(rule);
             self.running.remove(rule);
             self.interrupted_rules.remove(rule);
+            self.rerun_required.remove(rule);
             self.benchmarks.remove(rule);
             self.checksums.remove(rule);
             self.output_manifests.remove(rule);
@@ -1913,31 +1931,49 @@ impl CheckpointState {
         self.running.remove(rule);
     }
 
-    /// Clear both transient in-flight and durable interrupted markers for a
-    /// rule that reached a terminal verdict without recording an executed
-    /// attempt (terminal `Skipped` paths such as when-false or optional
-    /// inputs missing), or for an explicitly cancelled record (issue #1630).
+    /// Clear every unsettled-execution marker for a rule that reached a
+    /// terminal executed verdict or explicit invalidation (issue #1630):
+    /// removes the transient `running`/`interrupted_rules` entries and the
+    /// durable `rerun_required` veto. Terminal skip/prune paths use
+    /// [`Self::resolve_unsettled_skip`], which keeps the untrusted-output
+    /// veto while clearing the transient state.
     pub fn clear_unsettled_markers(&mut self, rule: &str) {
         self.running.remove(rule);
         self.interrupted_rules.remove(rule);
+        self.rerun_required.remove(rule);
     }
 
-    /// Resolve every unsettled-execution marker for a rule that reached a
-    /// terminal skip verdict (when-false, optional inputs missing, no shell,
-    /// removed from the workflow, or cluster-skipped): clears `running` and
-    /// `interrupted_rules` AND rewrites a still-nonterminal `rule_runs`
-    /// record (`running`/`pending`) to terminal `skipped` with `reason`,
-    /// preserving the rest of the record (command, timestamps, tails) as
-    /// history. Without this, a skip/prune would clear the marker sets while
-    /// `was_interrupted`/`status` kept reporting the stale nonterminal
-    /// execution record forever (issue #1630 re-review).
+    /// Resolve the transient unsettled state for a rule that reached a
+    /// terminal skip or prune verdict (when-false, optional inputs missing,
+    /// no shell, removed from the workflow, or cluster-skipped):
+    /// - clears `running` and `interrupted_rules` so status/wait/resume no
+    ///   longer report a phantom running rule;
+    /// - rewrites a still-nonterminal `rule_runs` record (`running`/`pending`)
+    ///   to terminal `skipped` with `reason`, preserving command/timestamps/
+    ///   tails as history; and
+    /// - when there WAS durable interrupted evidence (`interrupted_rules` was
+    ///   set, a nonterminal `rule_runs` record existed, or `rerun_required`
+    ///   was already set), retains the durable `rerun_required` veto so a
+    ///   later eligible run (gate re-enabled, rule re-added) still invalidates
+    ///   and re-executes the rule instead of trusting partial outputs.
+    ///
+    /// The live spawn-time `running` mark is always cleared but is NOT
+    /// evidence of partial outputs: every dispatched rule carries it while
+    /// the executor evaluates its gate, so an ordinary live when-false skip
+    /// must not invent a rerun requirement.
     pub fn resolve_unsettled_skip(&mut self, rule: &str, reason: &str) {
-        self.clear_unsettled_markers(rule);
+        self.running.remove(rule);
+        let had_interrupted = self.interrupted_rules.remove(rule);
+        let mut resolved_nonterminal_runs = false;
         if let Some(record) = self.rule_runs.get_mut(rule)
             && matches!(record.status.as_deref(), Some("running") | Some("pending"))
         {
             record.status = Some("skipped".to_string());
             record.skip_reason = Some(reason.to_string());
+            resolved_nonterminal_runs = true;
+        }
+        if had_interrupted || resolved_nonterminal_runs || self.rerun_required.contains(rule) {
+            self.rerun_required.insert(rule.to_string());
         }
     }
 
@@ -1955,19 +1991,20 @@ impl CheckpointState {
         self.interrupted_rules.remove(rule);
     }
 
-    /// Every rule with durable evidence of an interrupted/unsettled
-    /// execution (issue #1630): `interrupted_rules` markers and `rule_runs`
-    /// records still reading `running`/`pending`.
+    /// Every rule with durable evidence that its outputs must be re-executed
+    /// (issue #1630): `interrupted_rules` markers, durable `rerun_required`
+    /// vetoes, and `rule_runs` records still reading `running`/`pending`.
     ///
     /// Deliberately excludes the live spawn-time `running` set: the local
     /// scheduler adds a rule to `running` immediately before dispatching it,
     /// and the executor's freshness gate must still see normal up-to-date
     /// skipping for that live rule. Stale `running` entries are converted to
     /// `interrupted_rules` at load (`take_stale_running_markers`); raw
-    /// read-only/restart surfaces that cannot know whether a process is live
-    /// use [`Self::stale_interrupted_rule_names`].
+    /// plan/read surfaces that cannot know whether a process is live use
+    /// [`Self::stale_interrupted_rule_names`].
     pub fn interrupted_rule_names(&self) -> BTreeSet<String> {
         let mut names = self.interrupted_rules.clone();
+        names.extend(self.rerun_required.iter().cloned());
         for (rule, record) in &self.rule_runs {
             if matches!(record.status.as_deref(), Some("running") | Some("pending")) {
                 names.insert(rule.clone());
@@ -1976,14 +2013,31 @@ impl CheckpointState {
         names
     }
 
-    /// Unsettled-execution names for read-only/restart surfaces that do not
-    /// own a live executor (`status`, `wait`, `resume` before delegation,
-    /// dry-run previews): durable interrupted markers, non-terminal
-    /// `rule_runs` records, and persisted `running` entries (which such
-    /// surfaces must treat as stale from a dead run).
+    /// Plan-facing unsettled names for raw/restart surfaces that do not own
+    /// a live executor (dry-run previews, restart planning): durable
+    /// interrupted/rerun-required evidence, non-terminal `rule_runs` records,
+    /// and persisted `running` entries (treated as stale from a dead run).
     pub fn stale_interrupted_rule_names(&self) -> BTreeSet<String> {
         let mut names = self.interrupted_rule_names();
         names.extend(self.running.iter().cloned());
+        names
+    }
+
+    /// Names with transient unsettled execution state, for status/wait
+    /// running views and terminal-skip resolution: the persisted `running`
+    /// set, transient `interrupted_rules` markers, and non-terminal
+    /// `rule_runs` records. Deliberately EXCLUDES durable `rerun_required`
+    /// (already resolved through a skip/prune — the rule is not running now,
+    /// even though its outputs remain untrusted until a later eligible run
+    /// re-executes it).
+    pub fn transient_unsettled_rule_names(&self) -> BTreeSet<String> {
+        let mut names = self.running.clone();
+        names.extend(self.interrupted_rules.iter().cloned());
+        for (rule, record) in &self.rule_runs {
+            if matches!(record.status.as_deref(), Some("running") | Some("pending")) {
+                names.insert(rule.clone());
+            }
+        }
         names
     }
 
@@ -2116,10 +2170,15 @@ impl CheckpointState {
                     self.resource_usage
                         .insert(record.rule.clone(), usage.clone());
                 }
-                // A skip is a terminal verdict (issue #1630): clear the
-                // in-flight mark and any durable interrupted marker so a
-                // skipped rule never resurfaces as running/interrupted.
-                self.clear_unsettled_markers(&record.rule);
+                // A skip is a terminal skip verdict (issue #1630): clear the
+                // transient in-flight/interrupted state (and resolve a
+                // nonterminal rule_runs record) while RETAINING the durable
+                // rerun requirement if the rule had unsettled evidence, so
+                // its partial outputs still re-execute when it is eligible.
+                self.resolve_unsettled_skip(
+                    &record.rule,
+                    record.skip_reason.as_deref().unwrap_or("skipped"),
+                );
             }
             // Only a TERMINAL attempt proves this invocation executed the
             // rule. The cluster path persists a `Running` placeholder at
@@ -2267,10 +2326,12 @@ impl CheckpointState {
     }
 
     /// Whether the rule's last recorded execution attempt ended without a
-    /// terminal verdict: the scheduler-backed paths persist a
-    /// `running`/`pending` record at submit time (issue #1083), or a restart
-    /// converted a stale spawn-time `running` mark into the durable
-    /// `interrupted_rules` marker (issue #1630).
+    /// terminal verdict, or its outputs remain vetoed until re-execution:
+    /// the scheduler-backed paths persist a `running`/`pending` record at
+    /// submit time (issue #1083), a restart converts a stale spawn-time
+    /// `running` mark into `interrupted_rules` (issue #1630), or a terminal
+    /// skip/prune moved that evidence into the durable `rerun_required` veto
+    /// (issue #1630 re-review).
     ///
     /// Deliberately excludes the live spawn-time `running` set: the local
     /// scheduler marks a rule running immediately before dispatching it, and
@@ -2286,6 +2347,7 @@ impl CheckpointState {
     /// answer, just not a successful one, and `--resume-failed` governs those.
     pub fn was_interrupted(&self, rule: &str) -> bool {
         self.interrupted_rules.contains(rule)
+            || self.rerun_required.contains(rule)
             || matches!(
                 self.rule_runs.get(rule).and_then(|r| r.status.as_deref()),
                 Some("running") | Some("pending")
@@ -5877,6 +5939,10 @@ mod tests {
             local.stale_interrupted_rule_names(),
             BTreeSet::from(["local_crash".to_string()])
         );
+        assert_eq!(
+            local.transient_unsettled_rule_names(),
+            BTreeSet::from(["local_crash".to_string()])
+        );
 
         // Terminal transitions clear the durable marker.
         local.mark_completed_quiet("local_crash");
@@ -5925,6 +5991,39 @@ mod tests {
         state.invalidate_reuse_records();
         assert!(!state.was_interrupted("b"));
         assert!(state.interrupted_rules.is_empty());
+
+        // Durable rerun-required veto: resolving a transient marker moves it
+        // here (schema-additive, skipped when empty), hidden from display
+        // views but still consulted by planning, and cleared by invalidation.
+        let mut rerun = CheckpointState::new();
+        assert!(
+            !serde_json::to_string(&rerun)
+                .unwrap()
+                .contains("rerun_required")
+        );
+        rerun.mark_interrupted("c");
+        rerun.resolve_unsettled_skip("c", "rule removed from the current workflow");
+        assert!(rerun.interrupted_rules.is_empty());
+        assert!(rerun.rerun_required.contains("c"));
+        assert!(rerun.was_interrupted("c"));
+        assert!(rerun.stale_interrupted_rule_names().contains("c"));
+        assert!(
+            rerun.transient_unsettled_rule_names().is_empty(),
+            "display views must not report a skipped/pruned rule as running"
+        );
+        let json = serde_json::to_string(&rerun).unwrap();
+        assert!(json.contains("\"rerun_required\""));
+        let loaded: CheckpointState = serde_json::from_str(&json).unwrap();
+        assert!(loaded.was_interrupted("c"));
+        rerun.invalidate_closure(&["c".to_string()]);
+        assert!(!rerun.was_interrupted("c"));
+        assert!(rerun.rerun_required.is_empty());
+
+        rerun.mark_interrupted("d");
+        rerun.resolve_unsettled_skip("d", "condition evaluated to false");
+        rerun.invalidate_reuse_records();
+        assert!(!rerun.was_interrupted("d"));
+        assert!(rerun.rerun_required.is_empty());
     }
 
     #[test]
@@ -5954,7 +6053,6 @@ mod tests {
         };
         let mut ck = CheckpointState::new();
         for status in [
-            crate::executor::JobStatus::Skipped,
             crate::executor::JobStatus::Success,
             crate::executor::JobStatus::Failed,
             crate::executor::JobStatus::Cancelled,
@@ -5962,14 +6060,41 @@ mod tests {
         ] {
             ck.mark_running("r");
             ck.mark_interrupted("r");
+            ck.rerun_required.insert("r".into());
             ck.record_run(&record("r", status), &TailCapture::inline_only());
             assert!(!ck.is_running("r"), "{status} must clear running");
             assert!(
                 !ck.was_interrupted("r"),
-                "{status} must clear the interrupted marker"
+                "{status} terminal execution must clear the interruption/rerun veto"
             );
             assert!(ck.interrupted_rules.is_empty());
+            assert!(ck.rerun_required.is_empty());
         }
+
+        // A Skipped record is a terminal skip: transient markers clear, but
+        // any unsettled evidence becomes the durable rerun_required veto.
+        ck.mark_running("skip_r");
+        ck.mark_interrupted("skip_r");
+        ck.record_run(
+            &record("skip_r", crate::executor::JobStatus::Skipped),
+            &TailCapture::inline_only(),
+        );
+        assert!(!ck.is_running("skip_r"));
+        assert!(ck.interrupted_rules.is_empty());
+        assert!(ck.transient_unsettled_rule_names().is_empty());
+        assert!(
+            ck.rerun_required.contains("skip_r"),
+            "resolving an interrupted marker on skip keeps the rerun veto"
+        );
+        assert!(ck.was_interrupted("skip_r"));
+        assert_eq!(ck.rule_runs["skip_r"].status.as_deref(), Some("skipped"));
+        // A later terminal execution clears the veto.
+        ck.record_run(
+            &record("skip_r", crate::executor::JobStatus::Success),
+            &TailCapture::inline_only(),
+        );
+        assert!(!ck.was_interrupted("skip_r"));
+        assert!(ck.rerun_required.is_empty());
 
         for status in [
             crate::executor::JobStatus::Running,
@@ -5984,7 +6109,8 @@ mod tests {
         }
 
         // Terminal skip/prune resolution also rewrites a nonterminal
-        // rule_runs record to `skipped` while preserving its history.
+        // rule_runs record to `skipped` while preserving its history, and
+        // retains the durable rerun veto separate from display state.
         let mut pending = run_record(Some("pending"));
         pending.command = Some("cat in.txt > out.txt".into());
         ck.rule_runs.insert("r".into(), pending);
@@ -5992,7 +6118,17 @@ mod tests {
         ck.mark_interrupted("r");
         ck.resolve_unsettled_skip("r", "condition evaluated to false");
         assert!(!ck.is_running("r"));
-        assert!(!ck.was_interrupted("r"));
+        assert!(ck.interrupted_rules.is_empty());
+        assert!(
+            ck.transient_unsettled_rule_names().is_empty(),
+            "status/wait/resume display views must not show the resolved rule as running"
+        );
+        assert!(ck.rerun_required.contains("r"));
+        assert!(
+            ck.was_interrupted("r"),
+            "planning/freshness gates must still veto partial outputs"
+        );
+        assert!(ck.stale_interrupted_rule_names().contains("r"));
         let resolved = ck.rule_runs.get("r").expect("record preserved");
         assert_eq!(resolved.status.as_deref(), Some("skipped"));
         assert_eq!(
@@ -6004,6 +6140,14 @@ mod tests {
             Some("cat in.txt > out.txt"),
             "resolution preserves the recorded command history"
         );
+
+        // Terminal execution clears the durable rerun veto.
+        ck.record_run(
+            &record("r", crate::executor::JobStatus::Success),
+            &TailCapture::inline_only(),
+        );
+        assert!(!ck.was_interrupted("r"));
+        assert!(ck.rerun_required.is_empty());
     }
 
     #[test]

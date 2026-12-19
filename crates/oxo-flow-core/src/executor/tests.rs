@@ -4337,8 +4337,16 @@ async fn when_false_verdict_clears_spawn_time_running_mark() {
         "terminal when-false skip must clear the spawn-time running mark"
     );
     assert!(
-        ck.interrupted_rules.is_empty() && !ck.was_interrupted("filter_cohort_S1"),
-        "terminal when-false skip must clear the durable interrupted marker (issue #1630 review)"
+        ck.interrupted_rules.is_empty(),
+        "terminal when-false skip clears the transient interrupted marker"
+    );
+    assert!(
+        ck.transient_unsettled_rule_names().is_empty(),
+        "status/wait/resume display views must not show the skipped rule as running"
+    );
+    assert!(
+        ck.rerun_required.contains("filter_cohort_S1") && ck.was_interrupted("filter_cohort_S1"),
+        "untrusted outputs keep the durable rerun veto after a when-false skip"
     );
     assert_eq!(ck.when_verdicts.get("filter_cohort_S1"), Some(&false));
 }
@@ -4386,8 +4394,12 @@ shell = "cp {input[0]} {output[0]}"
         "optional-missing skip clears running"
     );
     assert!(
-        !ck.was_interrupted("opt") && ck.interrupted_rules.is_empty(),
-        "optional-missing skip clears the durable interrupted marker"
+        ck.interrupted_rules.is_empty() && ck.transient_unsettled_rule_names().is_empty(),
+        "optional-missing skip clears transient interrupted state"
+    );
+    assert!(
+        ck.rerun_required.contains("opt") && ck.was_interrupted("opt"),
+        "optional-missing skip keeps the durable rerun veto for untrusted outputs"
     );
 }
 

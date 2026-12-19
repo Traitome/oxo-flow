@@ -635,7 +635,7 @@ async fn handle_status_inner(
     // also records a non-terminal `rule_runs` entry. `status` previously
     // showed only completed/failed, hiding exactly the state that explains
     // why the next run re-executes a rule.
-    let running: Vec<String> = state.stale_interrupted_rule_names().into_iter().collect();
+    let running: Vec<String> = state.transient_unsettled_rule_names().into_iter().collect();
 
     // ── Per-rule staleness reasons (issue #432(c)) ────────────────────────
     // Reuse the dry-run preview's exact classification so "why will this
