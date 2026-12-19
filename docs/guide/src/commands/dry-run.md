@@ -244,13 +244,18 @@ exiting 0 and recommending execution (issue #1646):
   command (script/interpreter build, scratch/workflow-root anchoring, shell
   prelude, sensitive routing); cluster-routed `--profile` plans validate
   `pre_exec` in the embedded post-prelude/post-routing form the cluster job
-  script uses.
+  script uses. That cluster check is an approximation of the compute-node
+  form: it does not render the full scheduler job script (the guarded
+  pre_exec-failure subshell with its marker files, or the environment
+  wrapper), which is built when the job is submitted.
 - **Command preparation and wildcard validation** — a rule whose effective
-  command cannot be built (`COMMAND_PREP`, for example a rejected interpreter
-  override) or whose wildcard/instance bindings violate the executor's
-  charset, substitution-floor, or rendered-command instance checks
-  (`WILDCARD_INJECTION`) is refused with the same error `run` reports before
-  spawning.
+  command cannot be built (`COMMAND_PREP`) or whose wildcard/instance
+  bindings violate the executor's charset, substitution-floor, or
+  rendered-command instance checks (`WILDCARD_INJECTION`) is refused with
+  the same error `run` reports before spawning. Rejected rule `interpreter`
+  and `[workflow.interpreter_map]` values fail workflow loading before any
+  plan is rendered; `COMMAND_PREP` is the plan-time backstop for a
+  construction failure that reaches command preparation.
 - **Missing required source inputs** — a required input with no producer in
   the DAG that is absent on disk, reported with `run`'s exact
   `workflow is missing N required source input(s) — no rule produces …`

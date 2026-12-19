@@ -1043,7 +1043,7 @@ shell = "rm -rf {{config.out_dir}}/stale && mkdir -p {{config.out_dir}} && touch
 }
 
 #[test]
-fn dry_run_previews_wildcard_injection_and_command_preparation_blockers() {
+fn dry_run_previews_wildcard_injection_blocker() {
     // Wildcard value injection: samples=["S$(id)"] with an existing input.
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("data")).unwrap();
@@ -1099,62 +1099,6 @@ shell = "touch {output}"
     );
     assert!(stderr.contains("Wildcard injection detected"), "{stderr}");
     assert!(!stderr.contains("To execute:"), "{stderr}");
-
-    // Command-preparation failure: rejected interpreter mapping.
-    let prep_dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(prep_dir.path().join("scripts")).unwrap();
-    std::fs::write(prep_dir.path().join("scripts/run.py"), "print('hi')\n").unwrap();
-    let wf_prep = prep_dir.path().join("prep.oxoflow");
-    std::fs::write(
-        &wf_prep,
-        r#"
-[workflow]
-name = "prep"
-version = "1.0.0"
-
-[workflow.interpreter_map]
-".py" = "../python"
-
-[[rules]]
-name = "scripted"
-script = "scripts/run.py"
-output = ["out.txt"]
-"#,
-    )
-    .unwrap();
-    let prep_run = run(
-        prep_dir.path(),
-        &["run", wf_prep.to_str().unwrap(), "-j", "1"],
-    );
-    assert!(
-        !prep_run.status.success(),
-        "run must reject the interpreter"
-    );
-    let (ok, prep_dry, prep_stderr) = json_any(
-        prep_dir.path(),
-        &["dry-run", "--json", wf_prep.to_str().unwrap()],
-    );
-    assert!(
-        !ok,
-        "dry-run must refuse the command-prep failure: {prep_dry}"
-    );
-    assert_eq!(prep_dry["runnable"], serde_json::json!(false), "{prep_dry}");
-    assert!(
-        prep_dry["blocked"]
-            .as_array()
-            .is_some_and(
-                |blocked| blocked.iter().any(|entry| entry["code"] == "COMMAND_PREP"
-                    && entry["kind"] == "command_preparation"
-                    && entry["rule"] == "scripted"
-                    && entry["message"]
-                        .as_str()
-                        .unwrap()
-                        .contains("Interpreter path"))
-            ),
-        "{prep_dry}"
-    );
-    assert!(prep_stderr.contains("Interpreter path"), "{prep_stderr}");
-    assert!(!prep_stderr.contains("To execute:"), "{prep_stderr}");
 }
 
 #[test]
@@ -1213,4 +1157,224 @@ shell = "touch out.txt"
         "cluster embedded pre_exec routes sensitive values before safety validation: {dry}"
     );
     assert_eq!(dry["blocked"], serde_json::json!([]), "{dry}");
+}
+
+const INVALID_INTERPRETER_MAP_ERROR: &str = "workflow.interpreter_map for extension '.py': Interpreter path '../python' contains path traversal";
+
+fn assert_invalid_interpreter_map_refused_on_all_surfaces(dir: &Path, wf: &Path) {
+    let workflow = wf.to_str().unwrap();
+
+    let validated = run(dir, &["validate", "--json", workflow]);
+    assert!(
+        !validated.status.success(),
+        "validate must refuse an invalid interpreter_map"
+    );
+    let value: serde_json::Value = serde_json::from_slice(&validated.stdout).unwrap();
+    assert_eq!(value["valid"], serde_json::json!(false), "{value}");
+    assert!(
+        value["errors"]
+            .as_array()
+            .is_some_and(|errors| errors.iter().any(|entry| entry["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(INVALID_INTERPRETER_MAP_ERROR)))),
+        "{value}"
+    );
+
+    let (ok, dry, stderr) = json_any(dir, &["dry-run", "--json", workflow]);
+    assert!(!ok, "dry-run must refuse an invalid interpreter_map: {dry}");
+    assert!(
+        dry["errors"]
+            .as_array()
+            .is_some_and(|errors| errors.iter().any(|entry| entry["message"]
+                .as_str()
+                .is_some_and(|message| message.contains(INVALID_INTERPRETER_MAP_ERROR)))),
+        "{dry}"
+    );
+    assert!(dry.get("runnable").is_none(), "no plan is produced: {dry}");
+    assert!(stderr.contains(INVALID_INTERPRETER_MAP_ERROR), "{stderr}");
+    assert!(!stderr.contains("To execute:"), "{stderr}");
+
+    let executed = run(dir, &["run", "-j", "1", workflow]);
+    assert!(
+        !executed.status.success(),
+        "run must refuse an invalid interpreter_map"
+    );
+    let run_stderr = String::from_utf8_lossy(&executed.stderr);
+    assert!(
+        run_stderr.contains(INVALID_INTERPRETER_MAP_ERROR),
+        "run stderr: {run_stderr}"
+    );
+}
+
+#[test]
+fn invalid_interpreter_map_rejects_optional_skipped_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    std::fs::write(dir.path().join("scripts/run.py"), "print('hi')\n").unwrap();
+    let wf = dir.path().join("optional-map.oxoflow");
+    let workflow = |map: &str| {
+        format!(
+            r#"
+[workflow]
+name = "interp-map-optional"
+version = "1.0.0"
+{map}
+[[rules]]
+name = "scripted"
+optional = true
+input = ["data/absent.txt"]
+script = "scripts/run.py"
+output = ["out.txt"]
+"#
+        )
+    };
+
+    // Control: without the invalid map the rule is an optional-missing skip.
+    std::fs::write(&wf, workflow("")).unwrap();
+    let control = json_success(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert_eq!(
+        control["checkpoint_preview"]["plan"][0]["status"],
+        serde_json::json!("skip-optional-inputs"),
+        "the optional rule must otherwise be skipped: {control}"
+    );
+    assert_eq!(
+        control["plan"][0]["reason"],
+        serde_json::json!("optional inputs missing"),
+        "{control}"
+    );
+    assert_eq!(
+        control["optional_skipped"],
+        serde_json::json!([{"rule": "scripted", "missing": ["data/absent.txt"]}]),
+        "{control}"
+    );
+
+    // With an invalid map the workflow refuses to load on every surface,
+    // even though the rule would have been skipped for missing inputs.
+    std::fs::write(
+        &wf,
+        workflow("[workflow.interpreter_map]\n\".py\" = \"../python\""),
+    )
+    .unwrap();
+    assert_invalid_interpreter_map_refused_on_all_surfaces(dir.path(), &wf);
+}
+
+#[test]
+fn invalid_interpreter_map_rejects_fresh_output_skipped_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("data")).unwrap();
+    std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    std::fs::write(
+        dir.path().join("scripts/run.py"),
+        "open('ran.txt', 'w').write('ran')\n",
+    )
+    .unwrap();
+    let input = dir.path().join("data/in.txt");
+    let output = dir.path().join("out.txt");
+    std::fs::write(&input, "in\n").unwrap();
+    std::fs::write(&output, "out\n").unwrap();
+    filetime::set_file_mtime(&input, filetime::FileTime::from_unix_time(1_600_000_000, 0)).unwrap();
+    filetime::set_file_mtime(
+        &output,
+        filetime::FileTime::from_unix_time(1_700_000_000, 0),
+    )
+    .unwrap();
+    let wf = dir.path().join("fresh-map.oxoflow");
+    let workflow = |map: &str| {
+        format!(
+            r#"
+[workflow]
+name = "interp-map-fresh"
+version = "1.0.0"
+{map}
+[[rules]]
+name = "scripted"
+input = ["data/in.txt"]
+script = "scripts/run.py"
+output = ["out.txt"]
+"#
+        )
+    };
+
+    // Control: without the invalid map the existing fresh output skips the
+    // rule (dry-run predicts skip-fresh and run does not invoke the script).
+    std::fs::write(&wf, workflow("")).unwrap();
+    let control = json_success(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert_eq!(
+        control["checkpoint_preview"]["plan"][0]["status"],
+        serde_json::json!("skip-fresh"),
+        "the fresh-output rule must otherwise be skipped: {control}"
+    );
+    assert_eq!(
+        control["plan"][0]["reason"],
+        serde_json::json!("outputs up-to-date"),
+        "{control}"
+    );
+    let control_run = run(dir.path(), &["run", "-j", "1", wf.to_str().unwrap()]);
+    assert!(
+        control_run.status.success(),
+        "control run should skip the fresh rule: {}",
+        String::from_utf8_lossy(&control_run.stderr)
+    );
+    assert!(
+        !dir.path().join("ran.txt").exists(),
+        "fresh output must skip the rule without running the script"
+    );
+
+    // With an invalid map the workflow refuses to load even though the rule
+    // would have been skipped by the freshness gate before command prep.
+    std::fs::write(
+        &wf,
+        workflow("[workflow.interpreter_map]\n\".py\" = \"../python\""),
+    )
+    .unwrap();
+    assert_invalid_interpreter_map_refused_on_all_surfaces(dir.path(), &wf);
+}
+
+#[test]
+fn zero_ready_samples_reports_optional_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("data")).unwrap();
+    std::fs::write(dir.path().join("data/S1_R1.txt"), "x").unwrap();
+    std::fs::write(dir.path().join("data/S2_R1.txt"), "x").unwrap();
+    let wf = dir.path().join("zero-ready-optional.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "zero-ready-optional"
+sample_pattern = "data/{sample}_R1.txt"
+
+[[rules]]
+name = "pair"
+input = ["data/{sample}_R1.txt", "data/{sample}_R2.txt"]
+output = ["out/{sample}.txt"]
+shell = "mkdir -p out && cat {input} > {output}"
+
+[[rules]]
+name = "optional_qc"
+optional = true
+input = ["data/absent_optional.txt"]
+output = ["qc.txt"]
+shell = "touch qc.txt"
+"#,
+    )
+    .unwrap();
+
+    let dry = json_success(
+        dir.path(),
+        &[
+            "dry-run",
+            "--json",
+            wf.to_str().unwrap(),
+            "--samples",
+            "ready",
+        ],
+    );
+    assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+    assert_eq!(dry["nothing_runnable"], serde_json::json!(true), "{dry}");
+    assert_eq!(
+        dry["optional_skipped"],
+        serde_json::json!([{"rule": "optional_qc", "missing": ["data/absent_optional.txt"]}]),
+        "zero-ready short-circuit must still classify optional skips: {dry}"
+    );
 }
