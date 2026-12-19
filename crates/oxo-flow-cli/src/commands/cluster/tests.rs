@@ -1,3 +1,4 @@
+use super::submit::{plan_has_dependencies, submit_next_step_lines};
 use super::{
     cluster_command, first_log_source, generate_submit_helper, generate_submit_wrapper,
     instance_tsv, load_run_instances, overlay_scheduler_states, query_my_jobs, query_status,
@@ -382,6 +383,238 @@ fn dry_run_writes_the_scripts_but_no_wrapper() {
     std::fs::remove_dir_all(&scripts).unwrap();
     run(submit_action(workflow, scripts.clone(), "slurm", false)).unwrap();
     assert!(scripts.join("submit.sh").exists());
+}
+
+/// Issue #1652: only edges between rendered rules make a plan dependency-
+/// bearing; a single rule or independent siblings stay flat.
+#[test]
+fn plan_has_dependencies_detects_only_edges_inside_the_rendered_plan() {
+    let chain = dag_with(&["stats"], &["align"]);
+    assert!(plan_has_dependencies(
+        &chain,
+        &["align".to_string(), "stats".to_string()]
+    ));
+    assert!(!plan_has_dependencies(&chain, &["align".to_string()]));
+
+    let flat = dag_with(&[], &["align", "qc"]);
+    assert!(!plan_has_dependencies(
+        &flat,
+        &["align".to_string(), "qc".to_string()]
+    ));
+    let single = dag_with(&[], &["align"]);
+    assert!(!plan_has_dependencies(&single, &["align".to_string()]));
+}
+
+/// Issue #1652: flat/single-rule plans keep their historical submit hints
+/// verbatim for every backend, mode, and flag combination.
+#[test]
+fn flat_submit_hints_are_unchanged_for_every_backend() {
+    let backends = [
+        ClusterBackend::Slurm,
+        ClusterBackend::Pbs,
+        ClusterBackend::Sge,
+        ClusterBackend::Lsf,
+        ClusterBackend::Kubernetes,
+        ClusterBackend::AwsBatch,
+        ClusterBackend::GcpBatch,
+        ClusterBackend::TencentBatch,
+    ];
+    for backend in backends {
+        let dir = "cluster_scripts";
+        let flat = oxo_flow_core::cluster::submit_invocation_hint(&backend, dir, None);
+        assert_eq!(
+            submit_next_step_lines(&backend, dir, None, false, false, false),
+            vec![format!("  Submit with: {flat}")],
+            "{backend}: normal flat hint"
+        );
+        assert_eq!(
+            submit_next_step_lines(&backend, dir, None, false, true, false),
+            vec![
+                "  DRY-RUN: review the scripts, then submit with:".to_string(),
+                format!("    {flat}"),
+            ],
+            "{backend}: dry-run flat hint"
+        );
+        assert_eq!(
+            submit_next_step_lines(&backend, dir, None, false, true, true),
+            vec![
+                "  DRY-RUN: review the scripts, then submit with:".to_string(),
+                format!("    {flat}"),
+            ],
+            "{backend}: dry-run omits the wrapper even with --with-dependencies"
+        );
+        assert_eq!(
+            submit_next_step_lines(&backend, dir, None, false, false, true),
+            vec![
+                "  Submit with: bash cluster_scripts/submit.sh".to_string(),
+                format!("  Or manually: {flat}"),
+            ],
+            "{backend}: flat wrapper hint"
+        );
+    }
+}
+
+/// Issue #1652: an HPC dependency chain without --with-dependencies warns
+/// first and labels the flat glob as manual/unsafe instead of presenting
+/// `Submit with: sbatch ...` as the next step.
+#[test]
+fn dependency_submit_hint_warns_and_recommends_with_dependencies() {
+    for backend in [
+        ClusterBackend::Slurm,
+        ClusterBackend::Pbs,
+        ClusterBackend::Sge,
+        ClusterBackend::Lsf,
+    ] {
+        let lines = submit_next_step_lines(&backend, "out", None, true, false, false);
+        let text = lines.join("\n");
+        assert_eq!(
+            lines[0],
+            "  Warning: this plan has rule dependencies; the manual command below ignores \
+             dependency ordering."
+        );
+        assert!(
+            text.contains("Recommended: re-run with --with-dependencies"),
+            "{backend}: {text}"
+        );
+        assert!(text.contains("bash out/submit.sh"), "{backend}: {text}");
+        assert!(
+            text.contains("Manual submit (ignores dependencies):"),
+            "{backend}: {text}"
+        );
+        let flat = oxo_flow_core::cluster::submit_invocation_hint(&backend, "out", None);
+        assert!(text.contains(&format!("    {flat}")), "{backend}: {text}");
+        assert!(
+            !lines.iter().any(|l| *l == format!("  Submit with: {flat}")),
+            "{backend}: flat command must not be unqualified: {text}"
+        );
+    }
+}
+
+/// Issue #1652: --with-dependencies keeps submit.sh as the primary step;
+/// the manual fallback is still qualified as ignoring dependency ordering.
+#[test]
+fn dependency_submit_hint_with_wrapper_keeps_wrapper_primary() {
+    for backend in [
+        ClusterBackend::Slurm,
+        ClusterBackend::Pbs,
+        ClusterBackend::Sge,
+        ClusterBackend::Lsf,
+    ] {
+        let lines = submit_next_step_lines(&backend, "out", None, true, false, true);
+        let text = lines.join("\n");
+        assert_eq!(lines[0], "  Submit with: bash out/submit.sh");
+        let flat = oxo_flow_core::cluster::submit_invocation_hint(&backend, "out", None);
+        assert!(
+            lines.contains(&format!(
+                "  Or manually (ignores dependency ordering): {flat}"
+            )),
+            "{backend}: {text}"
+        );
+        assert!(!text.contains("--with-dependencies"), "{backend}: {text}");
+        assert!(!text.contains("Recommended:"), "{backend}: {text}");
+    }
+
+    let k8s = submit_next_step_lines(&ClusterBackend::Kubernetes, "out", None, true, false, true)
+        .join("\n");
+    assert!(k8s.contains("Submit with: bash out/submit.sh"), "{k8s}");
+    assert!(k8s.contains("no scheduler dependency flag"), "{k8s}");
+    assert!(k8s.contains("run --profile"), "{k8s}");
+    assert!(
+        k8s.contains("Or manually (ignores dependency ordering): kubectl create -f out/*.json"),
+        "{k8s}"
+    );
+}
+
+/// Issue #1652: dry-run never writes submit.sh, so a dependency chain's
+/// dry run must explain how to generate it.
+#[test]
+fn dependency_submit_hint_in_dry_run_explains_submit_sh_generation() {
+    let plain =
+        submit_next_step_lines(&ClusterBackend::Slurm, "out", None, true, true, false).join("\n");
+    assert!(plain.contains("DRY-RUN: review the scripts, then submit with:"));
+    assert!(plain.contains("    sbatch --parsable out/*.sh"), "{plain}");
+    assert!(
+        plain.contains(
+            "To generate a dependency-aware submit.sh, re-run without --dry-run \
+             and with --with-dependencies"
+        ),
+        "{plain}"
+    );
+    assert!(plain.contains("    bash out/submit.sh"), "{plain}");
+
+    let requested =
+        submit_next_step_lines(&ClusterBackend::Slurm, "out", None, true, true, true).join("\n");
+    assert!(
+        requested.contains(
+            "submit.sh is omitted in --dry-run; re-run without --dry-run \
+             (keeping --with-dependencies)"
+        ),
+        "{requested}"
+    );
+    assert!(
+        !requested.contains("To generate a dependency-aware submit.sh"),
+        "{requested}"
+    );
+}
+
+/// Issue #1652: cloud backends differ — their generated wrapper has no
+/// scheduler dependency flag, so hints point at `run --profile` instead of
+/// claiming --with-dependencies enforces ordering.
+#[test]
+fn cloud_dependency_hints_call_out_missing_scheduler_dependency_flag() {
+    for backend in [
+        ClusterBackend::Kubernetes,
+        ClusterBackend::AwsBatch,
+        ClusterBackend::GcpBatch,
+        ClusterBackend::TencentBatch,
+    ] {
+        let normal = submit_next_step_lines(&backend, "out", None, true, false, false).join("\n");
+        assert!(
+            normal.contains("Warning: this plan has rule dependencies"),
+            "{backend}: {normal}"
+        );
+        assert!(
+            normal.contains("--with-dependencies"),
+            "{backend}: {normal}"
+        );
+        assert!(
+            normal.contains("no scheduler dependency flag"),
+            "{backend}: {normal}"
+        );
+        assert!(normal.contains("run --profile"), "{backend}: {normal}");
+        assert!(
+            normal.contains("Manual submit (ignores dependencies):"),
+            "{backend}: {normal}"
+        );
+
+        let dry = submit_next_step_lines(&backend, "out", None, true, true, false).join("\n");
+        assert!(
+            dry.contains(
+                "To generate submit.sh, re-run without --dry-run and with --with-dependencies"
+            ),
+            "{backend}: {dry}"
+        );
+        assert!(
+            dry.contains("no scheduler dependency flag"),
+            "{backend}: {dry}"
+        );
+        assert!(dry.contains("run --profile"), "{backend}: {dry}");
+
+        let wrapped = submit_next_step_lines(&backend, "out", None, true, false, true).join("\n");
+        assert!(
+            wrapped.contains("Submit with: bash out/submit.sh"),
+            "{backend}: {wrapped}"
+        );
+        assert!(wrapped.contains("Warning: the"), "{backend}: {wrapped}");
+        assert!(
+            wrapped.contains("no scheduler dependency flag"),
+            "{backend}: {wrapped}"
+        );
+        assert!(
+            wrapped.contains("Or manually (ignores dependency ordering):"),
+            "{backend}: {wrapped}"
+        );
+    }
 }
 
 /// A one-rule workflow whose rule declares a singularity spec (issue #1600).

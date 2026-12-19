@@ -17,6 +17,14 @@ There are two ways to reach a scheduler, and they suit different jobs:
 
 `run --profile` is the everyday path; it inherits everything `run` does — wildcard expansion, checkpoint/resume, `--samples`, `--rerun`, config-change invalidation. See [Cluster submission](../commands/run.md#cluster-submission) for the `[cluster]` profile block. `cluster submit` remains the escape hatch and is documented below.
 
+`cluster submit` writes per-rule scripts and, unless `--with-dependencies` is
+passed, no `submit.sh`. When the plan has rule dependencies, omitting the
+wrapper prints a warning that the flat scheduler command ignores dependency
+ordering and points at `--with-dependencies` on SLURM/PBS/SGE/LSF (cloud
+backends have no scheduler dependency flag, so the hint points at
+`run --profile`); `--dry-run` explains how to generate `submit.sh` without
+writing it. Flat/single-rule plans keep the plain `Submit with:` hint.
+
 **Environment wrapping is applied automatically** — conda, mamba, docker, singularity/apptainer, pixi, venv, and modules environments are wrapped in the generated scripts. Each rule applies **one** backend: a single declared backend is used directly, while several declared backends require an explicit `prefer = [...]` priority order (issue #1605; first candidate usable on the submit host wins, and a multi-backend spec without `prefer` fails with `E026`). Selection is resolved on the submit host and baked into the job script — compute-node availability is not probed; use `OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer` to pin the order for a site. Declaring e.g. both `singularity` and `modules` fails loudly instead of silently dropping the module loads.
 
 ---
