@@ -192,8 +192,12 @@ the generated `submit.sh` does not wire job dependencies. Flat plans print
 the plain submission line unchanged. Both a real submit and `--dry-run`
 refuse the cluster-only directives (`checkpoint = true`, `localrule = true`,
 `scratch = true`) at plan time with the shared gate message, before creating
-the output directory or writing any script (issue #1659); see
-[Cluster submission](#cluster-submission-run-profile).
+the output directory (or `logs/`) or writing any script (issue #1659); see
+[Cluster submission](#cluster-submission-run-profile). Static `when`-false
+rules are pruned from the rendered set (like `run --profile` and `dry-run
+--profile` skip them), and deferred `output_pattern` consumer templates
+whose producer is in the submission set are checked conservatively by
+template name.
 
 ### Check job status
 
@@ -633,9 +637,17 @@ any script/wrapper is written), and `dry-run --profile` when the profile
 routes to a cluster (marked non-runnable/non-zero, `kind: "cluster_plan_gate"`
 entries in JSON `blocked`, no `To execute:` hint).
 Offenders are listed in sorted order and include expanded/defaulted
-`sample_pattern` instances plus runtime-discovered instances; cloud backends
-(`kubernetes`, `aws-batch`, `gcp-batch`, `tencent-batch`) apply the same
-gates. Local plans and non-cluster profiles keep honoring the directives. See
+`sample_pattern` instances and re-entry-replayed instances; deferred
+`output_pattern` consumer templates are inspected conservatively by
+`cluster submit` and cluster-routed `dry-run --profile` (reported by
+template name, since their instances are instantiated only after the
+producer runs), while `run --profile` re-checks each runtime-discovered
+instance before submission. Static `when`-false rules are treated as
+non-runnable everywhere (`cluster submit` prunes them and their unreachable
+dependents from the rendered set before the gates judge it, matching
+`run --profile`/`dry-run --profile`). Cloud backends (`kubernetes`,
+`aws-batch`, `gcp-batch`, `tencent-batch`) apply the same gates. Local plans
+and non-cluster profiles keep honoring the directives. See
 [Scratch tier ladder](../reference/workflow-format.md#scratch-tier-ladder).
 
 **Lifecycle hooks: supported by `run --profile`, partly by `cluster submit`.**

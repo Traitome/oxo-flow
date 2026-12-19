@@ -224,19 +224,15 @@ pub(super) fn submit_command(
     }
 
     // Targeted cluster runs close over the INSTANTIATED DAG
-    // (issue #247): when-gated instances never enter the set.
-    let when_false_rules: std::collections::HashSet<String> = if target.is_empty() {
-        std::collections::HashSet::new()
-    } else {
-        config
-            .rules
-            .iter()
-            .filter(|rule| {
-                crate::commands::run_preview::when_condition_false(rule, &config, &wildcard_values)
-            })
-            .map(|rule| rule.name.clone())
-            .collect()
-    };
+    // (issue #247): when-gated instances never enter the set. Compute the
+    // false-`when` seed set for BOTH full and targeted runs (issue #1659
+    // review): a full-run order keeps the direct seeds so a live executor
+    // can count their skip once, but standalone `cluster submit` has no
+    // executor — it must prune them exactly as `run --profile` / `dry-run`
+    // do, or a `when = "false"` rule carrying `scratch`/`localrule`/
+    // `checkpoint` would be rejected while the runnable surfaces accept it.
+    let when_false_rules =
+        crate::commands::run_preview::when_false_rules(&config, &wildcard_values);
     let order = if target.is_empty() {
         // When-aware closure (#882/#883), same as the `run` command:
         // raw `execution_order` would send consumers of when-gated
@@ -261,6 +257,24 @@ pub(super) fn submit_command(
         for rule_name in &pruned {
             eprintln!(
                 "{} rule '{rule_name}' is unreachable — its upstream is when-gated false; removed from the full-run execution set",
+                "Note:".yellow()
+            );
+        }
+        let mut when_skipped = Vec::new();
+        let filtered: Vec<String> = filtered
+            .into_iter()
+            .filter(|name| {
+                if when_false_rules.contains(name) {
+                    when_skipped.push(name.clone());
+                    false
+                } else {
+                    true
+                }
+            })
+            .collect();
+        for rule_name in when_skipped {
+            eprintln!(
+                "{} rule '{rule_name}' is when-gated false — it never runs; removed from the full-run execution set",
                 "Note:".yellow()
             );
         }
@@ -299,11 +313,21 @@ pub(super) fn submit_command(
     // `scratch = true` with the shared actionable message BEFORE creating
     // the output directory or rendering any job script / wrapper. `order`
     // already holds the wildcard-expanded instance names, so defaulted and
-    // discovered sample instances are named individually.
-    let plan_gate_rules: Vec<(&str, &oxo_flow_core::rule::Rule)> = order
+    // discovered sample instances are named individually. Deferred
+    // `output_pattern` consumer templates whose producer is in the plan are
+    // inspected conservatively too (their runtime instance names are not
+    // known yet; the template name is reported).
+    let order_refs: Vec<&str> = order.iter().map(String::as_str).collect();
+    let mut plan_gate_rules: Vec<(&str, &oxo_flow_core::rule::Rule)> = order_refs
         .iter()
-        .filter_map(|name| config.get_rule(name).map(|rule| (name.as_str(), rule)))
+        .filter_map(|name| config.get_rule(name).map(|rule| (*name, rule)))
         .collect();
+    plan_gate_rules.extend(
+        crate::commands::cluster_plan_gates::deferred_output_pattern_consumer_candidates(
+            &config,
+            &order_refs,
+        ),
+    );
     crate::commands::cluster_plan_gates::reject_all(plan_gate_rules)?;
 
     let cluster_config = oxo_flow_core::cluster::ClusterJobConfig {

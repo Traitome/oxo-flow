@@ -4663,11 +4663,14 @@ the rule completes. The scratch machinery is local-executor-only: every
 cluster-routed surface (`run --profile`, `cluster submit` including
 `--dry-run`, and cluster-routed `dry-run --profile`) **rejects workflows
 whose runnable rules declare `scratch = true`** at plan time with the shared
-message, naming each offender in sorted order (expanded/defaulted and
-discovered instances included), instead of silently running the job in the
-shared workdir where fixed-filename outputs collide across concurrent
-instances. Remove the directive or run those rules on the local path
-(issue #1659).
+message, naming each offender in sorted order (expanded/defaulted instances
+included; `cluster submit` and cluster-routed `dry-run --profile` also
+inspect deferred `output_pattern` consumer templates reachable from a
+planned producer by template name, and `run --profile` re-checks
+runtime-discovered instances before submission),
+instead of silently running the job in the shared workdir where
+fixed-filename outputs collide across concurrent instances. Remove the
+directive or run those rules on the local path (issue #1659).
 
 ---
 

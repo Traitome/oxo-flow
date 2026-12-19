@@ -265,10 +265,13 @@ exiting 0 and recommending execution (issue #1646):
   would execute (`scratch = true`, `localrule = true`, `checkpoint = true`)
   are refused with the SAME actionable message `run --profile` and `cluster
   submit` (including `cluster submit --dry-run`) raise, naming every
-  offender in sorted order — expanded/defaulted `sample_pattern` instances
-  and re-entry-replayed instances included. Local plans and non-cluster
-  profiles keep honoring these directives; skipped rules outside the
-  execution set are not offenders.
+  offender in sorted order — expanded/defaulted `sample_pattern` instances,
+  re-entry-replayed instances, and deferred `output_pattern` consumer
+  templates whose producer would execute (reported by template name, since
+  their instances are only known after the producer runs) included.
+  `when`-false and otherwise skipped rules outside the execution set are not
+  offenders. Local plans and non-cluster profiles keep honoring these
+  directives.
 
 When blocked, the plan still renders (so the broken rule and its command are
 visible), but `dry-run` exits non-zero **after** printing its (human or
@@ -704,10 +707,16 @@ command exits non-zero — no second document is emitted. The suggested
 `To execute:` run command is printed only for executable plans, and is
 derived from the active invocation (issue #1659): it carries the actual
 `--profile <name>`, an explicit `-d <workdir>`, selection flags (`-t`,
-`--module`, `--samples`), and the applied run context (`--rerun`,
-`--resume-failed`, `--verify-outputs`, `--skip-ref-build`, `--cache-dir`).
-A cluster-routed profile suggests `oxo-flow run <workflow> --profile <name>`
-without the local-only `-j` counter; a local plan keeps `-j <n>`.
+`--module`, `--samples`), the applied run context (`--rerun`,
+`--resume-failed`, `--verify-outputs`, `--skip-ref-build`, `--cache-dir`),
+and non-sensitive config overrides. `--arg KEY=VALUE` entries are emitted as
+flags before the trailing positional overrides (`KEY=VALUE` / `--KEY=VALUE`
+/ `--KEY VALUE`), preserving the positional-then-`--arg` precedence (a
+duplicate key keeps the `--arg` value). Sensitive overrides
+(`[config] key = { sensitive = true }`) are omitted from the suggestion so
+their values never echo into terminal output. A cluster-routed profile
+suggests `oxo-flow run <workflow> --profile <name>` without the local-only
+`-j` counter; a local plan keeps `-j <n>`.
 
 Pre-plan failures include the two shared plan-time gates, so dry-run and
 `run` refuse the same workflows with the same words: an undefined

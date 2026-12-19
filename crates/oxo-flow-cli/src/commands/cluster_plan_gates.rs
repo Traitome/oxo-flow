@@ -198,7 +198,61 @@ where
         .iter()
         .map(ClusterPlanGateFinding::message)
         .collect();
-    Err(anyhow::anyhow!("{}", messages.join("\n")))
+    Err(anyhow::anyhow!("{}", messages.join("\n\n")))
+}
+
+/// Deferred `output_pattern` consumer TEMPLATES transitively reachable from
+/// a planned producer template (issue #1659 review): these consumers are not
+/// in `config.rules` or the preview plan until runtime discovery instantiates
+/// them, so plan-time surfaces must inspect the templates conservatively.
+/// Only templates attributed to a planned producer (or to a pending consumer
+/// already reached) are returned — a consumer whose producer is outside this
+/// target/run is never instantiated. `planned_rule_names` are the planned
+/// instance names; fan-out instances map back to their template through
+/// `expansion_templates`.
+pub(crate) fn deferred_output_pattern_consumer_candidates<'a>(
+    config: &'a oxo_flow_core::config::WorkflowConfig,
+    planned_rule_names: &[&str],
+) -> Vec<(&'a str, &'a Rule)> {
+    if config.pending_output_pattern.is_empty() {
+        return Vec::new();
+    }
+    let mut reachable_templates: std::collections::BTreeSet<String> = planned_rule_names
+        .iter()
+        .map(|name| {
+            config
+                .expansion_templates
+                .get(*name)
+                .cloned()
+                .unwrap_or_else(|| (*name).to_string())
+        })
+        .collect();
+    let mut reached: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    loop {
+        let mut grew = false;
+        for rule in &config.pending_output_pattern {
+            if reached.contains(&rule.name) {
+                continue;
+            }
+            let reachable = config
+                .output_pattern_producer_of(&rule.name)
+                .is_some_and(|producer| reachable_templates.contains(&producer));
+            if reachable {
+                reached.insert(rule.name.clone());
+                reachable_templates.insert(rule.name.clone());
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    config
+        .pending_output_pattern
+        .iter()
+        .filter(|rule| reached.contains(&rule.name))
+        .map(|rule| (rule.name.as_str(), rule))
+        .collect()
 }
 
 #[cfg(test)]

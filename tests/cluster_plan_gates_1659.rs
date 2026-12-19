@@ -162,6 +162,10 @@ fn assert_directive_rejected_everywhere(case: &DirectiveCase) {
             !dir.path().join(out_name).exists(),
             "cluster submit {extra:?} must not create its output directory before the plan gate"
         );
+        assert!(
+            !dir.path().join("logs").exists(),
+            "cluster submit {extra:?} must not create the workflow logs/ dir before the plan gate"
+        );
     }
 
     // 3. `dry-run --profile` (human) — non-runnable, non-zero, no suggestion.
@@ -352,6 +356,45 @@ poll_interval = "200ms"
 "#,
     );
 
+    // dry-run --profile inspects the deferred consumer template conservatively
+    // (its runtime instance names are not known yet).
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["dry-run", "wf.oxoflow", "--profile", "slurm", "--json"]);
+    let out = output_for(root, &mut cmd);
+    assert!(
+        !out.status.success(),
+        "dry-run --profile must refuse a deferred scratch consumer template"
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["runnable"], serde_json::json!(false), "{doc}");
+    let entry = doc["blocked"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["code"] == "CLUSTER_SCRATCH")
+        .expect("deferred scratch blocker");
+    assert_eq!(entry["rules"], serde_json::json!(["collect"]), "{doc}");
+    assert!(
+        entry["message"].as_str().unwrap().contains("collect"),
+        "{doc}"
+    );
+    assert!(!root.join("results").exists(), "dry-run stays read-only");
+
+    // cluster submit refuses before rendering the producer scripts.
+    let out = cluster_submit(root, "slurm", "deferred_out", &[]);
+    assert!(
+        !out.status.success(),
+        "cluster submit must refuse a deferred scratch consumer template"
+    );
+    let submit_stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        submit_stderr.contains("`scratch = true` cannot be honored on the cluster path")
+            && submit_stderr.contains("collect"),
+        "cluster submit must use the shared message naming the template:\n{submit_stderr}"
+    );
+    assert!(!root.join("deferred_out").exists());
+    assert!(!root.join("logs").exists());
+
     let mut cmd = Command::new(workspace_bin("oxo-flow"));
     cmd.args(["run", "wf.oxoflow", "--profile", "slurm"])
         .env("MOCK_SCHEDULER_DIR", root.join("sched"));
@@ -405,6 +448,7 @@ fn cloud_backends_refuse_the_same_directives_before_rendering() {
                 "{backend} submit must not write scripts for a refused plan"
             );
         }
+        assert!(!dir.path().join("logs").exists());
 
         let mut cmd = Command::new(workspace_bin("oxo-flow"));
         cmd.args(["run", "wf.oxoflow", "--profile", "k8s"]);
@@ -415,6 +459,26 @@ fn cloud_backends_refuse_the_same_directives_before_rendering() {
             case.flag_line
         );
         assert_shared_message(&String::from_utf8_lossy(&out.stderr), case);
+
+        let mut cmd = Command::new(workspace_bin("oxo-flow"));
+        cmd.args(["dry-run", "wf.oxoflow", "--profile", "k8s", "--json"]);
+        let out = output_for(dir.path(), &mut cmd);
+        assert!(
+            !out.status.success(),
+            "dry-run --profile k8s must refuse `{}`",
+            case.flag_line
+        );
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(doc["runnable"], serde_json::json!(false), "{doc}");
+        assert!(
+            doc["blocked"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["code"] == case.code),
+            "cloud dry-run must report {} in blocked: {doc}",
+            case.code
+        );
     }
 }
 
@@ -547,6 +611,313 @@ shell = "mkdir -p work && touch work/out.txt"
     assert_eq!(doc["runnable"], serde_json::json!(true), "{doc}");
     assert_eq!(doc["blocked"], serde_json::json!([]), "{doc}");
     assert_eq!(doc["profile"], serde_json::json!("slurm"), "{doc}");
+}
+
+/// A `when = "false"` rule declaring a cluster-only directive is
+/// non-runnable on every surface: full `cluster submit`, targeted submit,
+/// `run --profile`, and `dry-run --profile` all skip it instead of refusing.
+#[test]
+fn when_false_directive_rule_is_skipped_consistently_everywhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("sched")).unwrap();
+    write_workflow(
+        root,
+        r#"[workflow]
+name = "when-false"
+version = "1.0.0"
+
+[config]
+mode = "dna"
+
+[[rules]]
+name = "gated"
+when = "config.mode == 'rna'"
+scratch = true
+output = ["gated.txt"]
+shell = "touch gated.txt"
+
+[[rules]]
+name = "always"
+output = ["always.txt"]
+shell = "touch always.txt"
+"#,
+    );
+    write_profile(
+        root,
+        "slurm",
+        r#"[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+    );
+
+    // dry-run --profile: the gated rule is skipped, so the plan is runnable.
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["dry-run", "wf.oxoflow", "--profile", "slurm", "--json"]);
+    let out = output_for(root, &mut cmd);
+    assert!(
+        out.status.success(),
+        "dry-run --profile must treat a when-false directive rule as non-runnable:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["runnable"], serde_json::json!(true), "{doc}");
+    assert_eq!(doc["blocked"], serde_json::json!([]), "{doc}");
+
+    // Full cluster submit: renders the runnable rule only, exits 0.
+    let out = cluster_submit(root, "slurm", "submit_out", &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        out.status.success(),
+        "full cluster submit must prune a when-false directive seed:\n{stderr}"
+    );
+    assert!(
+        root.join("submit_out/always.sh").exists(),
+        "runnable rule script missing:\n{stderr}"
+    );
+    assert!(
+        !root.join("submit_out/gated.sh").exists(),
+        "when-false rule must not get a rendered script:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("when-gated false"),
+        "submit should say why the seed was removed:\n{stderr}"
+    );
+
+    // --dry-run submit behaves identically.
+    let out = cluster_submit(root, "slurm", "submit_dry", &["--dry-run"]);
+    assert!(
+        out.status.success(),
+        "cluster submit --dry-run must prune a when-false directive seed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(root.join("submit_dry/always.sh").exists());
+    assert!(!root.join("submit_dry/gated.sh").exists());
+
+    // Targeted submit naming only the gated rule exits 0 with no script.
+    let out = cluster_submit(root, "slurm", "submit_target", &["-t", "gated"]);
+    assert!(
+        out.status.success(),
+        "targeted submit of a when-false rule exits 0:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!root.join("submit_target/gated.sh").exists());
+
+    // run --profile submits only the runnable rule and exits 0.
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["run", "wf.oxoflow", "--profile", "slurm"])
+        .env("MOCK_SCHEDULER_DIR", root.join("sched"));
+    let out = output_for(root, &mut cmd);
+    assert!(
+        out.status.success(),
+        "run --profile must succeed for a when-false directive rule:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(root.join("always.txt").exists());
+    assert!(!root.join("gated.txt").exists());
+}
+
+/// Multiple directives/offenders are reported once, grouped in the stable
+/// checkpoint → localrule → scratch order, with sorted offender names and a
+/// blank line between directives; human dry-run prints a concise blocker
+/// summary and the detailed refusal once (issue #1659 review NITs 4/5).
+#[test]
+fn multi_directive_refusal_is_sorted_separated_and_not_duplicated() {
+    let dir = tempfile::tempdir().unwrap();
+    write_workflow(
+        dir.path(),
+        r#"[workflow]
+name = "multi"
+version = "1.0.0"
+
+[[rules]]
+name = "zeta"
+checkpoint = true
+checkpoint_manifest = "zeta.toml"
+output = ["z.txt"]
+shell = "touch z.txt"
+
+[[rules]]
+name = "alpha"
+checkpoint = true
+checkpoint_manifest = "alpha.toml"
+output = ["a.txt"]
+shell = "touch a.txt"
+
+[[rules]]
+name = "beta"
+localrule = true
+output = ["b.txt"]
+shell = "touch b.txt"
+
+[[rules]]
+name = "gamma"
+scratch = true
+output = ["g.txt"]
+shell = "touch g.txt"
+"#,
+    );
+    write_profile(dir.path(), "slurm", PROFILE);
+
+    // Human dry-run: concise blocker lines + detailed refusal once at Error.
+    let out = dry_run_profile(dir.path(), &[]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(stderr.contains("plan is not runnable"), "{stderr}");
+    assert!(
+        stderr.contains(
+            "[CLUSTER_CHECKPOINT_REENTRY] 2 rules declare `checkpoint = true`: alpha, zeta"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("[CLUSTER_LOCALRULE] rule 'beta' declares `localrule = true`"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("[CLUSTER_SCRATCH] rule 'gamma' declares `scratch = true`"),
+        "{stderr}"
+    );
+    assert_eq!(
+        stderr
+            .matches("checkpoint re-entry is not supported")
+            .count(),
+        1,
+        "detailed checkpoint refusal must appear once:\n{stderr}"
+    );
+    assert_eq!(
+        stderr
+            .matches("`localrule = true` cannot be honored")
+            .count(),
+        1,
+        "detailed localrule refusal must appear once:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("`scratch = true` cannot be honored").count(),
+        1,
+        "detailed scratch refusal must appear once:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("  alpha\n  zeta\n\n`localrule = true` cannot be honored"),
+        "multi-directive messages need sorted offenders and a blank separator:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("  beta\n\n`scratch = true` cannot be honored"),
+        "localrule and scratch messages need a blank separator:\n{stderr}"
+    );
+
+    // cluster submit: same grouped/sorted message, once per directive.
+    let out = cluster_submit(dir.path(), "slurm", "multi_out", &[]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(
+        stderr
+            .matches("checkpoint re-entry is not supported")
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("  alpha\n  zeta\n\n`localrule = true` cannot be honored"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("  beta\n\n`scratch = true` cannot be honored"),
+        "{stderr}"
+    );
+    assert!(!dir.path().join("multi_out").exists());
+    assert!(!dir.path().join("logs").exists());
+
+    // JSON: blocked entries follow directive order with sorted rules.
+    let out = dry_run_profile(dir.path(), &["--json"]);
+    assert!(!out.status.success());
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let codes: Vec<&str> = doc["blocked"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["code"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        vec![
+            "CLUSTER_CHECKPOINT_REENTRY",
+            "CLUSTER_LOCALRULE",
+            "CLUSTER_SCRATCH"
+        ],
+        "{doc}"
+    );
+    assert_eq!(
+        doc["blocked"][0]["rules"],
+        serde_json::json!(["alpha", "zeta"]),
+        "{doc}"
+    );
+}
+
+/// The suggested command carries non-sensitive config overrides with their
+/// positional/`--arg` precedence preserved, and omits sensitive overrides.
+#[test]
+fn cluster_profile_hint_includes_overrides_and_redacts_sensitive() {
+    let dir = tempfile::tempdir().unwrap();
+    write_workflow(
+        dir.path(),
+        r#"[workflow]
+name = "overrides"
+version = "1.0.0"
+
+[config]
+x = "default"
+api_token = { default = "default-secret", sensitive = true }
+
+[[rules]]
+name = "step"
+output = ["out.txt"]
+shell = "echo {config.x} > out.txt"
+"#,
+    );
+    write_profile(dir.path(), "slurm", PROFILE);
+
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args([
+        "dry-run",
+        "wf.oxoflow",
+        "--profile",
+        "slurm",
+        "--arg",
+        "api_token=TOPSECRET",
+        "--arg",
+        "x=b",
+        "x=a",
+    ]);
+    let out = output_for(dir.path(), &mut cmd);
+    assert!(
+        out.status.success(),
+        "dry-run with overrides must succeed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("echo b > out.txt"),
+        "dry-run command must show the effective --arg value:\n{stderr}"
+    );
+    let hint = stderr
+        .lines()
+        .find(|line| line.contains("To execute:"))
+        .unwrap_or_else(|| panic!("missing To execute hint:\n{stderr}"));
+    assert!(hint.contains("--profile slurm"), "{hint}");
+    assert!(hint.contains("--arg x=b"), "{hint}");
+    assert!(hint.contains(" x=a"), "{hint}");
+    assert!(
+        hint.find("--arg x=b").unwrap() < hint.find(" x=a").unwrap(),
+        "--arg must stay a flag ahead of the trailing positional override: {hint}"
+    );
+    assert!(
+        !hint.contains("TOPSECRET") && !hint.contains("api_token"),
+        "sensitive override must be omitted from the hint: {hint}"
+    );
 }
 
 /// Keep `oxo_flow_cmd` helper path exercised so this test file stays on the
