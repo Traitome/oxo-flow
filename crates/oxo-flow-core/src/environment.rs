@@ -2717,9 +2717,326 @@ impl EnvironmentBackend for SystemBackend {
     }
 }
 
+/// Shared module-system init block: sourced by the rule wrapper and by the
+/// host module-resolution probe so both see the same module paths (issue #1656).
+const MODULE_INIT_SCRIPT: &str = r#"# Initialize module system
+if [ -f /etc/profile.d/modules.sh ]; then
+    source /etc/profile.d/modules.sh
+elif [ -f /usr/share/modules/init/bash ]; then
+    source /usr/share/modules/init/bash
+elif [ -f /usr/share/Modules/init/bash ]; then
+    source /usr/share/Modules/init/bash
+elif [ -f /opt/Modules/default/init/bash ]; then
+    source /opt/Modules/default/init/bash
+fi
+"#;
+
+/// Operator-facing diagnosis when no working module system is available.
+/// Shared by backend selection and probe failures.
+const MODULES_UNAVAILABLE_REASON: &str =
+    "environment modules (modulecmd) is not installed or not in PATH";
+
+/// Line prefix the probe shell emits for every unresolvable module.
+const MODULE_UNRESOLVED_MARKER: &str = "OXO_FLOW_UNRESOLVED_MODULE:";
+
+/// Whether `path` is a file a shell can execute.
+fn is_executable_file(path: &std::path::Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Resolve `binary` against an explicit `PATH` value (tests) or the process
+/// `PATH` (production). Core tests cannot mutate the process environment
+/// safely in edition 2024, so probe paths are passed explicitly.
+fn find_executable_on_path(
+    binary: &str,
+    path_env: Option<&std::ffi::OsStr>,
+) -> Option<std::path::PathBuf> {
+    let path_value = match path_env {
+        Some(value) => value.to_os_string(),
+        None => std::env::var_os("PATH")?,
+    };
+    std::env::split_paths(&path_value)
+        .map(|dir| dir.join(binary))
+        .find(|candidate| is_executable_file(candidate))
+}
+
+/// A successful module-system probe must produce meaningful output: a broken
+/// wrapper that exits 0 without output is not a working module system
+/// (issue #1656; same discipline as the docker daemon probe).
+fn module_probe_output_is_meaningful(stdout: &[u8], stderr: &[u8]) -> bool {
+    [stdout, stderr]
+        .into_iter()
+        .any(|bytes| std::str::from_utf8(bytes).is_ok_and(|text| !text.trim().is_empty()))
+}
+
+/// Run one version-style probe and require a successful exit plus non-empty
+/// stdout/stderr. Lmod prints its version to stderr; Environment Modules needs
+/// the shell argument first (`modulecmd bash --version`).
+fn run_module_version_probe(
+    executable: &std::path::Path,
+    args: &[&str],
+    path_env: Option<&std::ffi::OsStr>,
+) -> bool {
+    let mut command = std::process::Command::new(executable);
+    command.args(args).stdin(std::process::Stdio::null());
+    if let Some(path_value) = path_env {
+        command.env("PATH", path_value);
+    }
+    command.output().is_ok_and(|output| {
+        output.status.success() && module_probe_output_is_meaningful(&output.stdout, &output.stderr)
+    })
+}
+
+/// How a discovered `modulecmd` wrapper accepts its shell argument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModuleCmdStyle {
+    /// `modulecmd <shell> <subcommand> ...` (Environment Modules; Lmod accepts
+    /// it too).
+    ShellFirst,
+    /// `modulecmd <subcommand> ...` (Lmod and direct shims).
+    Direct,
+}
+
+/// A working module system discovered from `PATH`.
+#[derive(Debug)]
+enum DiscoveredModuleSystem {
+    Module {
+        path: std::path::PathBuf,
+    },
+    ModuleCmd {
+        path: std::path::PathBuf,
+        style: ModuleCmdStyle,
+    },
+}
+
+/// Probe `modulecmd` / `module` on `PATH` for a working module system.
+///
+/// `modulecmd bash --version` is tried first so Environment Modules (which
+/// treats the first argument as the target shell) is recognized; Lmod and
+/// plain shims that only answer `--version` fall back to the direct form.
+fn discover_module_system_with_path(
+    path_env: Option<&std::ffi::OsStr>,
+) -> Option<DiscoveredModuleSystem> {
+    if let Some(path) = find_executable_on_path("modulecmd", path_env) {
+        if run_module_version_probe(&path, &["bash", "--version"], path_env) {
+            return Some(DiscoveredModuleSystem::ModuleCmd {
+                path,
+                style: ModuleCmdStyle::ShellFirst,
+            });
+        }
+        if run_module_version_probe(&path, &["--version"], path_env) {
+            return Some(DiscoveredModuleSystem::ModuleCmd {
+                path,
+                style: ModuleCmdStyle::Direct,
+            });
+        }
+    }
+    if let Some(path) = find_executable_on_path("module", path_env)
+        && run_module_version_probe(&path, &["--version"], path_env)
+    {
+        return Some(DiscoveredModuleSystem::Module { path });
+    }
+    None
+}
+
+/// Is the host module system usable (successful spawn AND meaningful output)?
+fn modules_backend_available_with_path(path_env: Option<&std::ffi::OsStr>) -> bool {
+    discover_module_system_with_path(path_env).is_some()
+}
+
 /// HPC Modules environment backend.
 #[derive(Debug, Default)]
 pub struct ModulesBackend;
+
+/// Split and validate a module spec into module names. Commas and whitespace
+/// are separators; each name may contain only `[A-Za-z0-9._/-]`
+/// (issue #534). Invalid characters are rejected before any shell renders
+/// them (issue #1656).
+fn parse_module_tokens(spec: &str) -> Result<Vec<String>> {
+    let modules = spec.replace(',', " ");
+    if let Some(c) = modules
+        .chars()
+        .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ' ')))
+    {
+        return Err(OxoFlowError::Environment {
+            kind: "modules".to_string(),
+            message: format!(
+                "module spec contains invalid character {c:?}: {spec:?} — module names may only contain [A-Za-z0-9._/-] separated by commas or spaces"
+            ),
+        });
+    }
+    let tokens: Vec<String> = modules.split_whitespace().map(str::to_string).collect();
+    if let Some(token) = tokens.iter().find(|token| token.starts_with('-')) {
+        return Err(OxoFlowError::Environment {
+            kind: "modules".to_string(),
+            message: format!(
+                "module spec contains invalid module name {token:?} (option-like): {spec:?} — module names may not start with '-'"
+            ),
+        });
+    }
+    Ok(tokens)
+}
+
+/// Deduplicate module tokens preserving declared order (deterministic probe
+/// script and error output even when a list repeats a name).
+fn unique_module_tokens(tokens: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut unique = Vec::new();
+    for token in tokens {
+        if seen.insert(token.as_str()) {
+            unique.push(token.clone());
+        }
+    }
+    unique
+}
+
+fn render_module_names(tokens: &[String]) -> String {
+    tokens
+        .iter()
+        .map(|token| format!("'{token}'"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Render the bash probe that resolves every declared module through the host
+/// module system (issue #1656). It sources the same init block as
+/// [`ModulesBackend::wrap_command`], then checks each module with `module
+/// show`, `module --show`, and finally `module load` (the operation the rule
+/// runtime performs) and prints a marker line for each failure.
+fn build_module_probe_script(system: &DiscoveredModuleSystem, tokens: &[String]) -> String {
+    let mut script = String::from(MODULE_INIT_SCRIPT);
+    match system {
+        DiscoveredModuleSystem::Module { path } => {
+            let path = escape_for_sh_single_quote(&path.to_string_lossy());
+            script.push_str(&format!("_oxo_module() {{ '{path}' \"$@\"; }}\n"));
+        }
+        DiscoveredModuleSystem::ModuleCmd { path, style } => {
+            let path = escape_for_sh_single_quote(&path.to_string_lossy());
+            let (primary, fallback) = match style {
+                ModuleCmdStyle::ShellFirst => {
+                    (format!("'{path}' bash \"$@\""), format!("'{path}' \"$@\""))
+                }
+                ModuleCmdStyle::Direct => {
+                    (format!("'{path}' \"$@\""), format!("'{path}' bash \"$@\""))
+                }
+            };
+            script.push_str(&format!(
+                "_oxo_module() {{\n    if {primary} >/dev/null 2>&1; then return 0; fi\n    {fallback}\n}}\n"
+            ));
+        }
+    }
+    script.push_str("_oxo_failed=0\nfor _oxo_m in");
+    for token in tokens {
+        let escaped = escape_for_sh_single_quote(token);
+        script.push_str(&format!(" '{escaped}'"));
+    }
+    script.push_str("; do\n    if ! _oxo_module show \"$_oxo_m\" >/dev/null 2>&1 && ! _oxo_module --show \"$_oxo_m\" >/dev/null 2>&1 && ! _oxo_module load \"$_oxo_m\" >/dev/null 2>&1; then\n        printf '");
+    script.push_str(MODULE_UNRESOLVED_MARKER);
+    script.push_str(
+        "%s\\n' \"$_oxo_m\"\n        _oxo_failed=1\n    fi\ndone\nexit \"$_oxo_failed\"\n",
+    );
+    script
+}
+
+/// Run a bash probe script; fall back to `sh` when bash is absent.
+fn run_module_probe_shell(
+    script: &str,
+    path_env: Option<&std::ffi::OsStr>,
+) -> std::io::Result<std::process::Output> {
+    let run = |program: &str, args: &[&str]| {
+        let mut command = std::process::Command::new(program);
+        command
+            .args(args)
+            .arg(script)
+            .stdin(std::process::Stdio::null());
+        if let Some(path_value) = path_env {
+            command.env("PATH", path_value);
+        }
+        command.output()
+    };
+    match run("bash", &["--noprofile", "--norc", "-c"]) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => run("sh", &["-c"]),
+        other => other,
+    }
+}
+
+/// Probe the declared modules against the host module system. Fails closed,
+/// naming every unresolvable module in deterministic declared order.
+fn probe_module_tokens_with_path(
+    tokens: &[String],
+    path_env: Option<&std::ffi::OsStr>,
+) -> Result<()> {
+    let unique = unique_module_tokens(tokens);
+    if unique.is_empty() {
+        return Ok(());
+    }
+    let Some(system) = discover_module_system_with_path(path_env) else {
+        return Err(OxoFlowError::Environment {
+            kind: "modules".to_string(),
+            message: format!(
+                "{MODULES_UNAVAILABLE_REASON} — cannot verify module(s): {}",
+                render_module_names(&unique)
+            ),
+        });
+    };
+    let script = build_module_probe_script(&system, &unique);
+    let output =
+        run_module_probe_shell(&script, path_env).map_err(|error| OxoFlowError::Environment {
+            kind: "modules".to_string(),
+            message: format!(
+                "failed to run the module resolution probe for {}: {error}",
+                render_module_names(&unique)
+            ),
+        })?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let unresolved: Vec<String> = unique
+        .iter()
+        .filter(|token| {
+            stdout
+                .lines()
+                .any(|line| line.trim_end() == format!("{MODULE_UNRESOLVED_MARKER}{token}"))
+        })
+        .cloned()
+        .collect();
+    if !unresolved.is_empty() {
+        return Err(OxoFlowError::Environment {
+            kind: "modules".to_string(),
+            message: format!(
+                "unresolvable module(s) for the host module system: {} — the module system could not show or load them; check the declared module name(s) and MODULEPATH",
+                render_module_names(&unresolved)
+            ),
+        });
+    }
+    if !output.status.success() {
+        let detail = if output.status.code() == Some(127) {
+            MODULES_UNAVAILABLE_REASON.to_string()
+        } else {
+            format!("the module resolution probe failed ({})", output.status)
+        };
+        return Err(OxoFlowError::Environment {
+            kind: "modules".to_string(),
+            message: format!(
+                "{detail} while verifying module(s): {}",
+                render_module_names(&unique)
+            ),
+        });
+    }
+    Ok(())
+}
 
 impl EnvironmentBackend for ModulesBackend {
     fn name(&self) -> &str {
@@ -2727,14 +3044,10 @@ impl EnvironmentBackend for ModulesBackend {
     }
 
     fn is_available(&self) -> bool {
-        std::process::Command::new("modulecmd")
-            .arg("--version")
-            .output()
-            .is_ok()
-            || std::process::Command::new("module")
-                .arg("--version")
-                .output()
-                .is_ok()
+        // Issue #1656: a mere successful spawn is not proof of a working
+        // module system — a broken wrapper that exits nonzero or prints
+        // nothing must not be advertised (or selected) as available.
+        modules_backend_available_with_path(None)
     }
 
     fn wrap_command(
@@ -2747,35 +3060,43 @@ impl EnvironmentBackend for ModulesBackend {
         // #534: `module load {modules}` had no validation anywhere —
         // shell-active characters in the spec (from a workflow's
         // environment.modules) reached the generated script verbatim.
-        // Module names legitimately contain [A-Za-z0-9._/+-] and
+        // Module names legitimately contain [A-Za-z0-9._/-] and
         // comma/whitespace separators; anything else is rejected.
-        let modules = spec.replace(',', " ");
-        if let Some(c) = modules
-            .chars()
-            .find(|c| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ' ')))
-        {
-            return Err(OxoFlowError::Environment {
-                kind: "modules".to_string(),
-                message: format!(
-                    "module spec contains invalid character {c:?}: {spec:?} — module names may only contain [A-Za-z0-9._/-] separated by commas or spaces"
-                ),
-            });
-        }
+        let modules = parse_module_tokens(spec)?.join(" ");
         // Initialize module system before loading modules
-        // Different HPC sites use different module system installations
-        let module_init = r#"# Initialize module system
-if [ -f /etc/profile.d/modules.sh ]; then
-    source /etc/profile.d/modules.sh
-elif [ -f /usr/share/modules/init/bash ]; then
-    source /usr/share/modules/init/bash
-elif [ -f /usr/share/Modules/init/bash ]; then
-    source /usr/share/Modules/init/bash
-elif [ -f /opt/Modules/default/init/bash ]; then
-    source /opt/Modules/default/init/bash
+        // Different HPC sites use different module system installations.
+        // Issue #1656: when init scripts are not installed but a modulecmd
+        // binary is on PATH, synthesize the same `module` shell function the
+        // module system would define (trying the shell-first syntax, then the
+        // direct form for Lmod/direct wrappers) instead of failing the rule.
+        let module_setup = r#"if command -v module >/dev/null 2>&1; then
+    :
+elif command -v modulecmd >/dev/null 2>&1; then
+    module() {
+        _oxo_out="$(modulecmd bash "$@" 2>/dev/null)"
+        _oxo_rc=$?
+        if [ -n "$_oxo_out" ]; then
+            eval "$_oxo_out"
+            return $?
+        fi
+        if [ "$_oxo_rc" -eq 0 ]; then
+            return 0
+        fi
+        _oxo_out="$(modulecmd "$@" 2>/dev/null)"
+        _oxo_rc=$?
+        if [ -n "$_oxo_out" ]; then
+            eval "$_oxo_out"
+            return $?
+        fi
+        return "$_oxo_rc"
+    }
+else
+    echo "oxo-flow: module command not found — is environment-modules or Lmod installed?" >&2
+    exit 1
 fi
 "#;
         Ok(format!(
-            "{module_init}if ! command -v module >/dev/null 2>&1; then echo \"oxo-flow: module command not found — is environment-modules or Lmod installed?\" >&2; exit 1; fi\nmodule load {modules} && {command}"
+            "{MODULE_INIT_SCRIPT}{module_setup}module load {modules} && {command}"
         ))
     }
 
@@ -2965,6 +3286,16 @@ pub struct EnvironmentResolver {
     /// per resolver keeps a 1,000-rule workflow from spawning thousands of
     /// processes.
     availability: std::sync::Mutex<HashMap<&'static str, bool>>,
+    /// Per-resolver cache of module-resolution probes (issue #1656): keyed by
+    /// the canonical deduplicated module list so `env check`, run preflight,
+    /// and bootstrap probes spawn the host module system once per list, not
+    /// once per rule. `Ok` means every declared module resolved; `Err` holds
+    /// the fail-closed diagnosis naming the unresolvable module(s).
+    module_probes: std::sync::Mutex<HashMap<String, std::result::Result<(), String>>>,
+    /// Optional PATH override for module-system probes (tests only; production
+    /// inherits the process PATH). Core tests cannot mutate the process PATH
+    /// safely in edition 2024, so probe subprocesses receive this explicitly.
+    module_probe_path: Option<std::ffi::OsString>,
 }
 
 impl Default for EnvironmentResolver {
@@ -3009,6 +3340,8 @@ impl EnvironmentResolver {
             setup_started: std::sync::Mutex::new(HashMap::new()),
             operator_prefer: None,
             availability: std::sync::Mutex::new(HashMap::new()),
+            module_probes: std::sync::Mutex::new(HashMap::new()),
+            module_probe_path: None,
         }
     }
 
@@ -3044,7 +3377,10 @@ impl EnvironmentResolver {
             "docker" => self.docker.is_available(),
             "singularity" => self.singularity.is_available(),
             "venv" => self.venv.is_available(),
-            "modules" => self.modules.is_available(),
+            "modules" => match self.module_probe_path.as_deref() {
+                Some(path) => modules_backend_available_with_path(Some(path)),
+                None => self.modules.is_available(),
+            },
             _ => false,
         };
         if let Some(key) = crate::rule::EnvironmentSpec::BACKEND_NAMES
@@ -3070,11 +3406,61 @@ impl EnvironmentResolver {
             "venv" => {
                 "python3 venv support is missing (install python3-venv / ensurepip)".to_string()
             }
-            "modules" => {
-                "environment modules (modulecmd) is not installed or not in PATH".to_string()
-            }
+            "modules" => MODULES_UNAVAILABLE_REASON.to_string(),
             _ => format!("unknown environment backend {backend:?}"),
         }
+    }
+
+    /// Probe every declared module through the host module system (issue
+    /// #1656), cached per canonical module list. Returns the fail-closed
+    /// diagnosis naming any unresolvable modules before an environment is
+    /// reported ready.
+    fn probe_module_spec(&self, spec: &str) -> Result<()> {
+        let tokens = parse_module_tokens(spec)?;
+        let unique = unique_module_tokens(&tokens);
+        if unique.is_empty() {
+            return Ok(());
+        }
+        let key = unique.join(" ");
+        let mut cache = self
+            .module_probes
+            .lock()
+            .expect("module probe cache mutex poisoned");
+        if let Some(cached) = cache.get(&key) {
+            return match cached {
+                Ok(()) => Ok(()),
+                Err(message) => Err(OxoFlowError::Environment {
+                    kind: "modules".to_string(),
+                    message: message.clone(),
+                }),
+            };
+        }
+        let outcome = probe_module_tokens_with_path(&unique, self.module_probe_path.as_deref());
+        let stored = match &outcome {
+            Ok(()) => Ok(()),
+            Err(OxoFlowError::Environment { message, .. }) => Err(message.clone()),
+            Err(error) => Err(error.to_string()),
+        };
+        cache.insert(key, stored);
+        outcome
+    }
+
+    /// Test-only PATH override for module-system probes (see
+    /// `module_probe_path`); production always inherits the process PATH.
+    #[cfg(test)]
+    pub(crate) fn with_module_probe_path(mut self, path: impl Into<std::ffi::OsString>) -> Self {
+        self.module_probe_path = Some(path.into());
+        self
+    }
+
+    /// Test-only probe of pending bootstrap timers: `0` means no
+    /// `environment ready` report can be pending.
+    #[cfg(test)]
+    pub(crate) fn pending_bootstrap_count(&self) -> usize {
+        self.setup_started
+            .lock()
+            .expect("environment cache mutex poisoned")
+            .len()
     }
 
     /// Which candidates are in contention for STATIC spec-file validation
@@ -3465,6 +3851,13 @@ impl EnvironmentResolver {
         // no environment (system) are not a bootstrap — logging one for
         // them would be noise on every rule of a plain workflow.
         let key = self.cache_key(env_spec);
+        if backend == "modules" && !env_spec.modules.is_empty() {
+            // Issue #1656: fail closed before announcing the bootstrap or
+            // running setup — and before `cache_mark_ready` can log
+            // "environment ready" — when a declared module does not resolve
+            // on this host.
+            self.probe_module_spec(&env_spec.modules.join(","))?;
+        }
         if backend != "system" {
             tracing::info!(
                 env = %key,
@@ -3570,6 +3963,14 @@ impl EnvironmentResolver {
                         .verify_command_with_opts(conda, env_spec.conda_prefix.as_deref());
                 }
             }
+            "modules" if !env_spec.modules.is_empty() => {
+                // Host-aware verification (issue #1656): cache-hit paths call
+                // this before trusting a persisted ready entry, and the probe
+                // cache keeps repeated rules from re-spawning the module
+                // system.
+                self.probe_module_spec(&env_spec.modules.join(","))?;
+                return Ok(None);
+            }
             _ => {}
         }
         Ok(None)
@@ -3657,7 +4058,7 @@ impl EnvironmentResolver {
         if self.venv.is_available() {
             available.push("venv");
         }
-        if self.modules.is_available() {
+        if modules_backend_available_with_path(self.module_probe_path.as_deref()) {
             available.push("modules");
         }
         available
@@ -3723,6 +4124,9 @@ impl EnvironmentResolver {
             validate_spec_file_for_backend(env_spec, candidate)?;
         }
         if selected.is_some() {
+            if selected == Some("modules") && !env_spec.modules.is_empty() {
+                self.probe_module_spec(&env_spec.modules.join(","))?;
+            }
             return Ok(());
         }
         let rejected: Vec<String> = candidates
@@ -7045,9 +7449,15 @@ printf 'sif-bytes' > "$3""#,
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn resolver_accepts_modules_alone() {
-        let resolver = EnvironmentResolver::new();
+        // Issue #1656: setup now verifies the declared modules through the
+        // host module system, so the test supplies a fake `module` shim.
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls.log");
+        write_module_shim(dir.path(), "module", &fake_module_body(&log, "missing/"));
+        let resolver = EnvironmentResolver::new().with_module_probe_path(fake_path(dir.path()));
         let spec = EnvironmentSpec {
             modules: vec!["gcc/11.2".into(), "cuda/11.7".into()],
             ..Default::default()
@@ -7842,6 +8252,358 @@ environment = {{ conda = "{spec}" }}
             resolver
                 .wrap_command("echo hi", &ambiguous, None, std::path::Path::new("."))
                 .is_err()
+        );
+    }
+
+    // ── HPC module verification probes (issue #1656) ───────────────
+
+    #[cfg(unix)]
+    fn write_module_shim(dir: &std::path::Path, name: &str, body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, body).unwrap();
+        let mut perms = std::fs::metadata(&path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&path, perms).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    fn fake_path(dir: &std::path::Path) -> std::ffi::OsString {
+        std::env::join_paths([
+            dir,
+            std::path::Path::new("/usr/bin"),
+            std::path::Path::new("/bin"),
+        ])
+        .expect("test PATH is joinable")
+    }
+
+    #[cfg(unix)]
+    fn fake_module_body(log: &std::path::Path, reject: &str) -> String {
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$*\" >> '{}'\n\
+             if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)'; exit 0; fi\n\
+             if [ \"$1\" = \"show\" ] || [ \"$1\" = \"load\" ]; then\n\
+               shift\n\
+               for m in \"$@\"; do\n\
+                 case \"$m\" in *{reject}*) echo \"Unable to locate a modulefile for '$m'\" >&2; exit 1;; esac\n\
+               done\n\
+               exit 0\n\
+             fi\n\
+             exit 1\n",
+            log.display()
+        )
+    }
+
+    #[cfg(unix)]
+    fn fake_modulecmd_shell_first_body(log: &std::path::Path, reject: &str) -> String {
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$*\" >> '{}'\n\
+             if [ \"$1\" = \"bash\" ]; then shift; fi\n\
+             if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)' >&2; exit 0; fi\n\
+             if [ \"$1\" = \"show\" ] || [ \"$1\" = \"load\" ]; then\n\
+               shift\n\
+               for m in \"$@\"; do\n\
+                 case \"$m\" in *{reject}*) echo \"Unable to locate a modulefile for '$m'\" >&2; exit 1;; esac\n\
+               done\n\
+               exit 0\n\
+             fi\n\
+             exit 1\n",
+            log.display()
+        )
+    }
+
+    #[cfg(unix)]
+    fn fake_modulecmd_direct_body(log: &std::path::Path, reject: &str) -> String {
+        format!(
+            "#!/bin/sh\n\
+             printf '%s\\n' \"$*\" >> '{}'\n\
+             if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)'; exit 0; fi\n\
+             if [ \"$1\" = \"show\" ] || [ \"$1\" = \"load\" ]; then\n\
+               shift\n\
+               for m in \"$@\"; do\n\
+                 case \"$m\" in *{reject}*) echo \"Unable to locate a modulefile for '$m'\" >&2; exit 1;; esac\n\
+               done\n\
+               exit 0\n\
+             fi\n\
+             exit 1\n",
+            log.display()
+        )
+    }
+
+    #[test]
+    fn modules_spec_parser_handles_lists_and_rejects_shell_metacharacters() {
+        assert_eq!(
+            parse_module_tokens(" gcc/11.2 , cuda/11.7 ").unwrap(),
+            vec!["gcc/11.2", "cuda/11.7"]
+        );
+        assert_eq!(
+            parse_module_tokens("gcc/11.2 cuda/11.7,gcc/11.2").unwrap(),
+            vec!["gcc/11.2", "cuda/11.7", "gcc/11.2"]
+        );
+        assert_eq!(
+            unique_module_tokens(&parse_module_tokens("b/2,gcc/11,b/2").unwrap()),
+            vec!["b/2", "gcc/11"]
+        );
+        for payload in [
+            "gcc/11; touch pwn",
+            "gcc/11\nrm -rf /",
+            "gcc/$(id)",
+            "gcc/11'",
+            "gcc/11 &",
+            "--version",
+        ] {
+            let err = parse_module_tokens(payload).unwrap_err().to_string();
+            assert!(
+                err.contains("invalid character") || err.contains("invalid module name"),
+                "{payload:?} must be rejected: {err}"
+            );
+        }
+        let wrapped = ModulesBackend
+            .wrap_command(
+                "true",
+                "gcc/11.2, cuda/11.7",
+                None,
+                std::path::Path::new("."),
+            )
+            .unwrap();
+        assert!(
+            wrapped.contains("module load gcc/11.2 cuda/11.7"),
+            "{wrapped}"
+        );
+        assert!(
+            wrapped.contains("command -v modulecmd"),
+            "the wrapper must keep a modulecmd fallback when init scripts are absent: {wrapped}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn modules_availability_requires_successful_meaningful_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let log = work.path().join("calls.log");
+
+        // Environment Modules style: version on stderr, shell-first.
+        let shell_first = dir.path().join("shell-first");
+        std::fs::create_dir_all(&shell_first).unwrap();
+        write_module_shim(
+            &shell_first,
+            "modulecmd",
+            &fake_modulecmd_shell_first_body(&log, "missing/"),
+        );
+        assert!(modules_backend_available_with_path(Some(&fake_path(
+            &shell_first
+        ))));
+
+        // Direct style answers `--version` only.
+        let direct = dir.path().join("direct");
+        std::fs::create_dir_all(&direct).unwrap();
+        write_module_shim(
+            &direct,
+            "modulecmd",
+            &fake_modulecmd_direct_body(&log, "missing/"),
+        );
+        assert!(modules_backend_available_with_path(Some(&fake_path(
+            &direct
+        ))));
+
+        // A `module` shim alone is enough.
+        let module_only = dir.path().join("module-only");
+        std::fs::create_dir_all(&module_only).unwrap();
+        write_module_shim(&module_only, "module", &fake_module_body(&log, "missing/"));
+        assert!(modules_backend_available_with_path(Some(&fake_path(
+            &module_only
+        ))));
+
+        // Broken wrapper: nonzero exit even with output is unavailable.
+        let broken = dir.path().join("broken");
+        std::fs::create_dir_all(&broken).unwrap();
+        write_module_shim(
+            &broken,
+            "modulecmd",
+            "#!/bin/sh\necho 'Modules Release 5.0 (broken)'\nexit 1\n",
+        );
+        assert!(!modules_backend_available_with_path(Some(&fake_path(
+            &broken
+        ))));
+
+        // Empty output with exit 0 is unavailable.
+        let empty = dir.path().join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        write_module_shim(&empty, "modulecmd", "#!/bin/sh\nexit 0\n");
+        assert!(!modules_backend_available_with_path(Some(&fake_path(
+            &empty
+        ))));
+
+        // Host without modulecmd/module is unavailable.
+        let missing = dir.path().join("missing");
+        std::fs::create_dir_all(&missing).unwrap();
+        assert!(!modules_backend_available_with_path(Some(
+            missing.as_os_str()
+        )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn modules_probe_names_unresolvable_modules_and_caches_per_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let log = work.path().join("calls.log");
+        write_module_shim(dir.path(), "module", &fake_module_body(&log, "missing/"));
+        let resolver = EnvironmentResolver::new().with_module_probe_path(fake_path(dir.path()));
+
+        let valid = EnvironmentSpec {
+            modules: vec!["gcc/11.2".into(), "cuda/11.7".into()],
+            ..Default::default()
+        };
+        resolver.validate_spec(&valid).unwrap();
+        let calls_after_first = std::fs::read_to_string(&log).unwrap();
+        let shows = calls_after_first
+            .lines()
+            .filter(|line| line.starts_with("show "))
+            .count();
+        assert_eq!(
+            shows, 2,
+            "one show probe per declared module: {calls_after_first}"
+        );
+        resolver.validate_spec(&valid).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            calls_after_first,
+            "the second rule sharing a module list must reuse the cached probe"
+        );
+
+        let bad = EnvironmentSpec {
+            modules: vec!["gcc/11.2".into(), "missing/1".into()],
+            ..Default::default()
+        };
+        let err = resolver.validate_spec(&bad).unwrap_err().to_string();
+        assert!(
+            err.contains("missing/1"),
+            "must name the unresolvable module: {err}"
+        );
+        assert!(err.contains("unresolvable"), "{err}");
+        assert!(
+            !err.contains("gcc/11.2"),
+            "resolved modules must not be reported as unresolvable: {err}"
+        );
+        let calls_after_bad = std::fs::read_to_string(&log).unwrap();
+        let err_again = resolver.validate_spec(&bad).unwrap_err().to_string();
+        assert_eq!(err, err_again, "cached diagnosis is deterministic");
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            calls_after_bad,
+            "the failed probe is cached too"
+        );
+
+        // Bootstrap refuses before starting its timer (no ready report) and
+        // verify fails closed on the same cached diagnosis.
+        let setup_err = resolver.setup_command(&bad).unwrap_err().to_string();
+        assert!(setup_err.contains("missing/1"), "{setup_err}");
+        assert!(
+            resolver.setup_started.lock().unwrap().is_empty(),
+            "a failed module probe must not start a bootstrap timer / ready report"
+        );
+        let verify_err = resolver.verify_command(&bad).unwrap_err().to_string();
+        assert!(verify_err.contains("missing/1"), "{verify_err}");
+        assert!(resolver.verify_command(&valid).unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn modules_probe_supports_modulecmd_shell_first_and_direct_shims() {
+        let work = tempfile::tempdir().unwrap();
+        let log = work.path().join("calls.log");
+        for (name, body) in [
+            (
+                "shell-first",
+                fake_modulecmd_shell_first_body(&log, "missing/"),
+            ),
+            ("direct", fake_modulecmd_direct_body(&log, "missing/")),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write_module_shim(dir.path(), "modulecmd", &body);
+            let resolver = EnvironmentResolver::new().with_module_probe_path(fake_path(dir.path()));
+            let ok = EnvironmentSpec {
+                modules: vec!["gcc/11.2".into()],
+                ..Default::default()
+            };
+            resolver
+                .validate_spec(&ok)
+                .unwrap_or_else(|e| panic!("{name}: valid module must resolve: {e}"));
+            let bad = EnvironmentSpec {
+                modules: vec!["gcc/11.2".into(), "missing/2".into()],
+                ..Default::default()
+            };
+            let err = resolver.validate_spec(&bad).unwrap_err().to_string();
+            assert!(err.contains("missing/2"), "{name}: {err}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn modules_probe_fails_closed_when_host_or_wrapper_is_broken() {
+        let work = tempfile::tempdir().unwrap();
+        let log = work.path().join("calls.log");
+
+        // Host without modulecmd/module: existing offline availability
+        // diagnosis is preserved and setup/verify still fail closed.
+        let empty_host = tempfile::tempdir().unwrap();
+        let resolver = EnvironmentResolver::new()
+            .with_module_probe_path(empty_host.path().as_os_str().to_os_string());
+        let spec = EnvironmentSpec {
+            modules: vec!["gcc/11.2".into()],
+            ..Default::default()
+        };
+        assert!(!resolver.available_backends().contains(&"modules"));
+        let err = resolver.validate_spec(&spec).unwrap_err().to_string();
+        assert!(
+            err.contains("modulecmd") && err.contains("not installed"),
+            "{err}"
+        );
+        let err = resolver.setup_command(&spec).unwrap_err().to_string();
+        assert!(err.contains("gcc/11.2"), "{err}");
+        assert!(resolver.setup_started.lock().unwrap().is_empty());
+
+        // Broken version wrapper: unavailable.
+        let broken_version = tempfile::tempdir().unwrap();
+        write_module_shim(
+            broken_version.path(),
+            "modulecmd",
+            "#!/bin/sh\necho broken >&2\nexit 1\n",
+        );
+        let resolver =
+            EnvironmentResolver::new().with_module_probe_path(fake_path(broken_version.path()));
+        assert!(!resolver.available_backends().contains(&"modules"));
+        assert!(resolver.validate_spec(&spec).is_err());
+
+        // Version probe works but module resolution fails: availability is
+        // true, yet validation/bootstrap name the unresolvable module.
+        let broken_show = tempfile::tempdir().unwrap();
+        write_module_shim(
+            broken_show.path(),
+            "modulecmd",
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = \"bash\" ]; then shift; fi\nif [ \"$1\" = \"--version\" ]; then echo 'Modules 5.0'; exit 0; fi\necho 'module system broken' >&2\nexit 2\n",
+                log.display()
+            ),
+        );
+        let resolver =
+            EnvironmentResolver::new().with_module_probe_path(fake_path(broken_show.path()));
+        assert!(resolver.available_backends().contains(&"modules"));
+        let err = resolver.validate_spec(&spec).unwrap_err().to_string();
+        assert!(
+            err.contains("gcc/11.2") && err.contains("unresolvable"),
+            "{err}"
+        );
+        let err = resolver.setup_command(&spec).unwrap_err().to_string();
+        assert!(err.contains("gcc/11.2"), "{err}");
+        assert!(
+            resolver.setup_started.lock().unwrap().is_empty(),
+            "broken module resolution must not reach the ready report"
         );
     }
 }

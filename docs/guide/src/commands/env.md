@@ -122,6 +122,8 @@ use the same envelope (`PARSE` / `ERROR`) under `--json`.
 
 Check that all environments declared in a workflow file are valid and their backends are available. Each rule's environment is resolved with the same precedence the run uses (`env_group` → rule `environment` → `[defaults] environment`) and selected using the same `prefer` / operator preference rules as `run`, so a rule that inherits the defaults is validated against the backend that will actually execute.
 
+For the `modules` backend the check is host-aware: every declared module is resolved through the host module system (`module show` / `module --show`, falling back to `module load`, with the same init-script semantics as the rule wrapper) and a module the host cannot resolve fails closed, naming the module in the rule's `error`. Probes are cached per module list so rules sharing an environment do not repeat them. A broken `modulecmd`/`module` wrapper (nonzero exit or empty output) is reported as the backend being unavailable; hosts without a module system keep the existing unavailable-backend diagnosis. Without a workflow, global backend availability also requires `modulecmd`/`module` to answer a meaningful version probe.
+
 ```bash
 oxo-flow env check [WORKFLOW] [--json]
 ```
@@ -180,6 +182,26 @@ oxo-flow env check pipeline.oxoflow --json
 Without a workflow, `--json` reports backend availability instead
 (`backends[]` filled, `rules` empty) and `all_ok` stays `true` — availability
 is informational, matching the text path's exit `0`.
+
+A failing `modules` rule reports the unresolvable module name in `error`, and
+its `ok`/`all_ok`/exit-code verdict matches the text path:
+
+```json
+{
+  "command": "env check",
+  "workflow": "pipeline.oxoflow",
+  "all_ok": false,
+  "backends": [],
+  "rules": [
+    {
+      "name": "align",
+      "backend": "modules",
+      "ok": false,
+      "error": "environment error (modules): unresolvable module(s) for the host module system: 'samtools/9.9' — the module system could not show or load them; check the declared module name(s) and MODULEPATH"
+    }
+  ]
+}
+```
 
 ```bash
 oxo-flow env check --json

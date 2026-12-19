@@ -1309,7 +1309,16 @@ impl LocalExecutor {
                         return Ok(());
                     }
                 }
-                Err(_) => {
+                Err(error) => {
+                    // Issue #1656: a module-resolution failure is actionable
+                    // (names the unresolvable modules) and must not fall
+                    // through to a persisted ready cache hit below.
+                    if matches!(
+                        &error,
+                        OxoFlowError::Environment { kind, .. } if kind == "modules"
+                    ) {
+                        return Err(error);
+                    }
                     // Unparseable spec: let the setup path produce the
                     // proper error instead of failing here.
                 }
@@ -11606,5 +11615,101 @@ Error:   × failed to fetch python-3.12.16-hDEADBEEF_0_cpython.conda
             !dir.path().join(&markers.ok).exists(),
             "a failing hook must not write the ok marker"
         );
+    }
+
+    /// Issue #1656: bootstrap verifies declared HPC modules through the host
+    /// module system. An unresolvable module must fail before a ready report
+    /// (no setup timer is started / consumed), and a persisted ready cache
+    /// entry must not shortcut the check.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bootstrap_verifies_declared_modules_before_ready() {
+        use std::os::unix::fs::PermissionsExt;
+        let work = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let log = work.path().join("module-calls.log");
+        let shim = bin.path().join("module");
+        std::fs::write(
+            &shim,
+            format!(
+                "#!/bin/sh\n\
+                 printf '%s\\n' \"$*\" >> '{}'\n\
+                 if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)'; exit 0; fi\n\
+                 if [ \"$1\" = \"show\" ] || [ \"$1\" = \"load\" ]; then\n\
+                   shift\n\
+                   for m in \"$@\"; do\n\
+                     case \"$m\" in *missing/*) echo \"Unable to locate a modulefile for '$m'\" >&2; exit 1;; esac\n\
+                   done\n\
+                   exit 0\n\
+                 fi\n\
+                 exit 1\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&shim).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&shim, perms).unwrap();
+        let path =
+            std::env::join_paths([bin.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+        let mut ex = LocalExecutor::new(ExecutorConfig {
+            workdir: work.path().to_path_buf(),
+            ..Default::default()
+        });
+        ex.env_resolver = ex.env_resolver.with_module_probe_path(path);
+
+        let bad_rule = Rule {
+            name: "align".to_string(),
+            environment: EnvironmentSpec {
+                modules: vec!["gcc/11.2".into(), "missing/1".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let key = ex.env_resolver.cache_key(&bad_rule.environment);
+        let err = ex
+            .ensure_environment_ready(&bad_rule)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("missing/1"), "{err}");
+        assert!(
+            !ex.env_resolver.cache_is_ready(&key).await,
+            "a refused environment must not be marked ready"
+        );
+        assert!(
+            ex.env_resolver.pending_bootstrap_count() == 0,
+            "a refused bootstrap must not start/consume the ready timer"
+        );
+
+        // A persisted ready entry must not hide a module that no longer
+        // resolves (cache-hit verify failure is propagated, not swallowed).
+        ex.env_resolver.cache_mark_ready(&key).await;
+        assert!(ex.env_resolver.cache_is_ready(&key).await);
+        let err = ex
+            .ensure_environment_ready(&bad_rule)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("missing/1"), "{err}");
+        assert!(
+            ex.env_resolver.pending_bootstrap_count() == 0,
+            "cache-hit refusal must not emit a ready report"
+        );
+
+        // A resolvable list completes bootstrap and marks the environment
+        // ready (the timer is consumed by the ready report).
+        let good_rule = Rule {
+            name: "align-ok".to_string(),
+            environment: EnvironmentSpec {
+                modules: vec!["gcc/11.2".into(), "cuda/11.7".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        ex.ensure_environment_ready(&good_rule).await.unwrap();
+        let good_key = ex.env_resolver.cache_key(&good_rule.environment);
+        assert!(ex.env_resolver.cache_is_ready(&good_key).await);
+        assert!(ex.env_resolver.pending_bootstrap_count() == 0);
     }
 }

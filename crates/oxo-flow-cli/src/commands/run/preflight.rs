@@ -204,6 +204,9 @@ pub(crate) fn backend_install_hint(failure: &BackendPreflightFailure) -> &'stati
     {
         return "";
     }
+    if failure.message.starts_with("unresolvable module(s)") {
+        return "correct the declared module name(s) or adjust MODULEPATH so the host module system can resolve them";
+    }
     if failure
         .message
         .starts_with("environment declares multiple backends")

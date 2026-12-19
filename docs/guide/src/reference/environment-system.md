@@ -82,7 +82,7 @@ Before executing a rule with an environment specification:
 | Docker | `docker image inspect <image> \|\| docker pull <image>` — pull only when absent; bare names that 404 on Docker Hub get one quay.io/biocontainers retry re-tagged to the original name |
 | Singularity | Pull when needed: a URI (`docker://…`) is pulled to a derived `.sif` name; a local `.sif` path is used as-is |
 | Venv | `python3 -m venv <path> && . <path>/bin/activate && pip install -r <requirements>` — the `pip install` leg is skipped, with a warning naming the expected path, when the requirements file does not exist |
-| Modules | None (no setup — modules are loaded at execution time) |
+| Modules | None (no setup — declared modules are resolved/verified through the host module system before the environment is reported ready; modules are loaded at execution time) |
 | System | None (no setup needed — commands run directly in the current shell) |
 
 ### Setup runs with the operator's environment (accepted risk)
@@ -198,9 +198,23 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
 
 ### HPC Modules
 
-- **Detection**: Checks for `modulecmd` or `module` on `$PATH`
-- **Resolution**: Parses the module list (comma-separated) from `environment.modules`
-- **Activation**: Initializes the module system (sources `/etc/profile.d/modules.sh` or common Lmod/Modules init scripts), then runs `module load <modules>` before the command. Fails with a clear error if the `module` command is unavailable.
+- **Detection**: Checks for `modulecmd` or `module` on `$PATH` and requires a
+  successful version probe (`modulecmd bash --version` for Environment
+  Modules, `--version` for Lmod/direct shims, with version output on stdout or
+  stderr) with non-empty output. A broken wrapper (nonzero exit or empty
+  output) is reported as unavailable.
+- **Resolution**: Parses the module list from `environment.modules`
+  (comma- and/or whitespace-separated; names are limited to `[A-Za-z0-9._/-]`
+  and may not start with `-`)
+- **Verification**: `env check` and the run preflight/bootstrap resolve every
+  declared module through the host module system — `module show` / `module
+  --show`, falling back to `module load` — using the same init-script block as
+  the rule wrapper. An unresolvable module fails closed and is named in the
+  error before the environment is marked ready; probes are cached per module
+  list so rules sharing an environment do not repeat them. `validate` and
+  static spec-file checks stay offline and host-independent; on a host without
+  `modulecmd`/`module` the existing unavailable-backend diagnosis is kept.
+- **Activation**: Initializes the module system (sources `/etc/profile.d/modules.sh` or common Lmod/Modules init scripts), then runs `module load <modules>` before the command. When no init script is present but a `modulecmd` binary is on `PATH`, the wrapper synthesizes the `module` shell function from `modulecmd`. Fails with a clear error if neither `module` nor `modulecmd` is available.
 - **Usage**: Set `environment.modules = ["gcc/11.2", "cuda/11.7"]` in the rule. Modules are used only when `environment.modules` is declared alone — combining it with any other backend fails loudly instead of silently dropping the module loads.
 - **Site quirks (live-verified)**: the wrap mutates `$PATH` inside the rule's
   shell, so a same-named binary from a user-level tool manager (e.g.
