@@ -6219,7 +6219,7 @@ below list every code the engine currently emits.</p>
 </tr>
 <tr>
 <td><code>E019</code></td>
-<td>A rule's declared pixi manifest does not exist (resolved relative to the workflow directory). <code>validate</code> and <code>plan</code>/dry-run preflight it the same way they existence-check static inputs; <code>run</code> fails before executing anything</td>
+<td>A rule's declared environment spec file (local <code>conda</code>/<code>mamba</code> YAML, or <code>pixi</code> manifest) does not exist, or a supported conda YAML declares no dependencies, for a candidate in contention for selection (issue #1649: the first host-usable candidate, or every eligible candidate when none is usable; an excluded or unused fallback is not reported). <code>validate</code> and <code>plan</code>/dry-run preflight it the same way they existence-check static inputs; <code>run</code> fails before executing anything</td>
 </tr>
 <tr>
 <td><code>E020</code></td>

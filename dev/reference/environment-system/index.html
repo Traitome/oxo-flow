@@ -5165,6 +5165,13 @@ container. See
   <code>system</code> when listed). If it excludes every declared backend, selection
   fails closed with an actionable diagnostic.</li>
 </ul>
+<p>Static spec-file checks (conda/mamba YAML existence and non-empty
+<code>dependencies:</code>, pixi manifest existence) apply only to the candidate(s)
+actually in contention for selection (issue #1649): the first host-usable
+candidate under the resolved order, or every eligible candidate when none is
+usable. A selected candidate with a missing or invalid spec fails closed;
+an unused fallback's spec never fails the run, <code>env check</code>, <code>validate</code>, or
+<code>dry-run</code> (the last two share the same selection logic for their preflight).</p>
 <p>Declaring <code>modules</code> alongside any other backend is a hard error rather than a
 silent drop — a container has no module system, so the <code>module load</code>s could
 only ever be lost. <code>modules</code> is therefore selected only when declared alone.</p>

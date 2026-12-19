@@ -4576,6 +4576,10 @@
 <li><strong>Deep checks</strong> (with <code>--deep</code>) — script files, environment definition
    files, system-backend binaries, and reference data</li>
 </ol>
+<p>With <code>--deep</code>, the preliminary validate and dry-run steps skip the static
+environment-spec preflight so environment definition files stay D002
+warnings (files may be provisioned outside the repository); the deep check
+reports them instead.</p>
 <p>This is the recommended command to run before executing a workflow to
 catch issues early.</p>
 <hr />

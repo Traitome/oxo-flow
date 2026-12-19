@@ -5146,19 +5146,25 @@ outputs, and <code>validate</code> reports E009 for <code>..</code> but does not
 dangling symlink warns with dangling-target wording (local verification fails
 it as missing, not as a pass). See
 <a href="../../how-to/run-on-cluster/#symlink-outputs-policy">Symlink outputs policy</a>.</p>
-<p>Pixi manifests declared by pending rules are preflighted exactly like
-<code>run</code> does at start-up: every non-skip rule's <code>pixi = "…"</code>
-spec is resolved against the workflow directory and existence-checked.
-Missing manifests appear under the top-level key
-<code>"env_manifest_issues"</code> (an array of <code>{"rule", "spec"}</code> objects, <code>spec</code>
-already resolved), the human stderr output gains a matching block, and —
-like a cycle or a parse error — a non-empty list fails the command with a
-non-zero exit <strong>after</strong> the JSON document is printed, so machine consumers
-read the JSON from stdout and the failure reason from stderr or the exit
-code:</p>
+<p>Declared environment spec files for pending rules are preflighted exactly
+like <code>run</code> does at start-up: every non-skip rule's local <code>conda</code>/<code>mamba</code>
+YAML and <code>pixi = "…"</code> manifest spec is resolved against the workflow
+directory and existence/dependency-checked, but only when that candidate is
+in contention for selection on this host (issue #1649) — the first
+host-usable candidate under the author/operator preference order, or every
+eligible candidate when none is usable. An unused fallback's missing or
+invalid spec is not reported.
+Issues appear under the top-level key
+<code>"env_manifest_issues"</code> (an array of <code>{"rule", "spec", "backend", "message"}</code>
+objects, <code>spec</code> already resolved), the human stderr output gains a matching
+block, and — like a cycle or a parse error — a non-empty list fails the
+command with a non-zero exit <strong>after</strong> the JSON document is printed, so
+machine consumers read the JSON from stdout and the failure reason from
+stderr or the exit code:</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="nt">"env_manifest_issues"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"spec"</span><span class="p">:</span><span class="w"> </span><span class="s2">"envs/trim/pixi.toml"</span><span class="p">}</span>
-</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="p">]</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"spec"</span><span class="p">:</span><span class="w"> </span><span class="s2">"envs/trim/pixi.toml"</span><span class="p">,</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">   </span><span class="nt">"backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pixi"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pixi manifest 'envs/trim/pixi.toml' not found — …"</span><span class="p">}</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="p">]</span>
 </span></code></pre></div>
 <p>Status values: <code>run-never-completed</code>, <code>run-input-changed</code>,
 <code>run-config-changed</code>, <code>run-outputs-missing</code>, <code>run-cascaded</code>,

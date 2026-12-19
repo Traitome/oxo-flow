@@ -5969,20 +5969,26 @@ for per-backend checks.</p>
   and the hint says to create the file at the resolved path or correct the
   rule's path — installing the backend would not help when the file itself
   is absent.
-  Static spec-file checks apply to eligible candidates only (an excluded
-  <code>prefer</code>/operator backend cannot fail the run through unselected files).</li>
+  Static spec-file checks apply only to the candidate(s) actually in
+  contention for selection (issue #1649): the first host-usable candidate, or
+  every eligible candidate when none is usable. An excluded or unused
+  fallback backend cannot fail the run through its unselected files; a
+  selected candidate with a missing manifest fails closed.</li>
 <li><strong>Backend binary missing</strong> (the manifest exists, or the backend cannot be
   located for another reason): the hint is the per-backend install advice
   (<code>install pixi (https://pixi.sh) and ensure it is on PATH</code>, and so on).</li>
 </ul>
 <p>With <code>environment.prefer = [...]</code> (issue #1605) the preflight walks the
-rule's candidates in priority order and fails only when <strong>no</strong> allowed
-backend is usable, listing every candidate tried and why; the failure entry
-names <code>candidates = [...]</code>. <code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster]
+rule's candidates in priority order and fails when the selected candidate
+has a static spec-file defect (missing/invalid conda or mamba YAML, missing
+pixi manifest) or when <strong>no</strong> allowed backend is usable, listing every
+candidate tried and why; the failure entry names <code>candidates = [...]</code>.
+<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster]
 environment_prefer</code> replaces the author's order and restricts eligibility
 (the run fails closed when it excludes every declared backend). Static spec
-file checks (missing conda YAML, missing pixi manifest) apply to the eligible
-candidates only — an excluded backend cannot fail the run through its
+file checks apply only to the candidate(s) in contention for selection — the
+first host-usable candidate, or every eligible candidate when none is usable
+— so an excluded or unused fallback cannot fail the run through its
 unselected files. A
 multi-backend spec without an explicit <code>prefer</code> order is rejected at plan
 time as <a href="../../reference/glossary/#diagnostic-codes">E026</a> before any backend
@@ -5992,10 +5998,11 @@ checkpoint row (<code>rule_runs.&lt;rule&gt;.selected_backend</code>), named by 
 operator override) invalidates completed rules through the rule
 fingerprint, like any other environment change.</p>
 <p>This is the run-time safety net. <code>validate</code> and <code>plan</code>/dry-run preflight
-pixi manifests up front (error
-<a href="../../reference/glossary/#diagnostic-codes">E019</a>) so the failure surfaces before you
-commit to a run; <code>run</code> keeps the check because manifests can also be
-created between validate and run.</p>
+environment spec files up front (error
+<a href="../../reference/glossary/#diagnostic-codes">E019</a>) using the same candidate
+selection logic, so a manifest that is not in contention (an excluded or
+unused fallback) is not reported; <code>run</code> keeps the check because spec files
+can also be created between validate and run.</p>
 <h3 id="stale-pixilock-fallback">Stale pixi.lock fallback<a class="headerlink" href="#stale-pixilock-fallback" title="Permanent link">#</a></h3>
 <p>A committed <code>pixi.lock</code> pins exact package builds. When an upstream channel
 later removes one of those builds (bioconda does this occasionally — old

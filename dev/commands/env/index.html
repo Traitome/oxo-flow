@@ -4758,7 +4758,12 @@ and exits — there is nothing to collect.</p>
 <li>The check verifies backend availability <strong>and</strong> that a declared file-backed
   environment spec exists: <code>conda</code>/<code>mamba</code> YAML files and the <code>pixi</code> manifest
   are stat-checked at their resolved path (relative specs resolve against the
-  workflow file's directory). Only genuinely <strong>file-backed local</strong> specs are
+  workflow file's directory). Static spec-file checks apply only to the
+  candidate(s) actually in contention for selection — the first host-usable
+  candidate under <code>prefer</code>/operator preference, or every eligible candidate
+  when none is usable (issue #1649) — so an unused fallback's missing spec
+  does not fail <code>env check</code>, while a selected candidate's missing or invalid
+  spec fails closed. Only genuinely <strong>file-backed local</strong> specs are
   resolved against that directory; inline conda package lists, bare
   environment names (for example <code>base</code>), and remote <code>conda</code> definitions
   (<code>https://…/environment.yaml</code>, which conda fetches itself) reach the
