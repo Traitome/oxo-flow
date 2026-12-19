@@ -8798,7 +8798,7 @@ section can render inline SVG charts from declared metrics).</p>
 <td><code>localrule</code></td>
 <td>Boolean</td>
 <td>No</td>
-<td>Pin the rule to local execution: cluster paths (<code>run --profile</code> with a <code>[cluster]</code> block, <code>oxo-flow cluster submit</code>) refuse to submit such rules — they fail before any submission, naming every offender, because skipping them would unblock dependents while their outputs never materialize. Run workflows that use <code>localrule</code> on the local path (<code>oxo-flow run</code>); mixed local+cluster execution in one run needs a scheduler-side local executor and is not built yet (see <a href="../../how-to/resource-tuning/">Resource Tuning</a>)</td>
+<td>Pin the rule to local execution: cluster paths (<code>run --profile</code> with a <code>[cluster]</code> block, <code>oxo-flow cluster submit</code> real/<code>--dry-run</code>, and cluster-routed <code>dry-run --profile</code>, which marks the plan non-runnable/non-zero) refuse such rules — they fail before any submission/script write, naming every offender, because skipping them would unblock dependents while their outputs never materialize. Run workflows that use <code>localrule</code> on the local path (<code>oxo-flow run</code>); mixed local+cluster execution in one run needs a scheduler-side local executor and is not built yet (see <a href="../../how-to/resource-tuning/">Resource Tuning</a>)</td>
 </tr>
 <tr>
 <td><code>format_hint</code></td>
@@ -12681,6 +12681,11 @@ experiment-control pairs in the same round:</p>
 <li><code>dry-run</code> previews replay recorded re-entries (the preview shows the same
   static plan a run would execute) and mark checkpoint rules as possible
   re-entry points; <code>--json</code> includes a <code>reentry</code> section.</li>
+<li>Checkpoint re-entry is local-executor-only: the cluster-routed surfaces
+  (<code>run --profile</code>, <code>cluster submit</code> real/<code>--dry-run</code>, and <code>dry-run
+  --profile</code> when the profile routes to a cluster) refuse a plan whose
+  runnable rules declare <code>checkpoint = true</code> with the shared actionable
+  message (issue #1659).</li>
 </ul>
 <h2 id="runtime-discovered-outputs-output_pattern">Runtime-Discovered Outputs (<code>output_pattern</code>)<a class="headerlink" href="#runtime-discovered-outputs-output_pattern" title="Permanent link">#</a></h2>
 <p>An <code>output_pattern</code> rule declares its outputs by <strong>filesystem pattern</strong>
@@ -13182,12 +13187,18 @@ disk. The required size comes from the rule's <code>resources.disk</code> value
 (1 GiB when unset). If no tier qualifies, the scratch directory falls back
 to <code>&lt;workdir&gt;/.oxo-flow/scratch/</code> as before; without any tier configured
 the ladder is inert. Outputs are moved back to their declared paths after
-the rule completes. The scratch machinery is local-executor-only: the
-cluster path (<code>oxo-flow cluster submit</code> / <code>oxo-flow run --cluster</code> <strong>rejects
-workflows whose runnable rules declare <code>scratch = true</code></strong> at plan time,
-naming each offender, instead of silently running the job in the shared
-workdir where fixed-filename outputs collide across concurrent instances.
-Remove the directive or run those rules on the local path).</p>
+the rule completes. The scratch machinery is local-executor-only: every
+cluster-routed surface (<code>run --profile</code>, <code>cluster submit</code> including
+<code>--dry-run</code>, and cluster-routed <code>dry-run --profile</code>) <strong>rejects workflows
+whose runnable rules declare <code>scratch = true</code></strong> at plan time with the shared
+message, naming each offender in sorted order (expanded/defaulted instances
+included; <code>cluster submit</code> and cluster-routed <code>dry-run --profile</code> also
+inspect deferred <code>output_pattern</code> consumer templates reachable from a
+planned producer by template name, and <code>run --profile</code> re-checks
+runtime-discovered instances before submission),
+instead of silently running the job in the shared workdir where
+fixed-filename outputs collide across concurrent instances. Remove the
+directive or run those rules on the local path (issue #1659).</p>
 <hr />
 <h2 id="resource_groups-shared-resource-pools"><code>[resource_groups]</code> — Shared Resource Pools<a class="headerlink" href="#resource_groups-shared-resource-pools" title="Permanent link">#</a></h2>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-122-1"><a id="__codelineno-122-1" name="__codelineno-122-1" href="#__codelineno-122-1"></a><span class="k">[resource_groups.db_conn]</span>

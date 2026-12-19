@@ -5036,6 +5036,23 @@ exiting 0 and recommending execution (issue #1646):</p>
   the DAG that is absent on disk, reported with <code>run</code>'s exact
   <code>workflow is missing N required source input(s) — no rule produces …</code>
   message and per-rule lines.</li>
+<li><strong>Cluster-only directives on a cluster-routed <code>--profile</code></strong> (issue #1659) —
+  when <code>--profile</code> routes to a cluster (<code>[cluster]</code> in effect), rules that
+  would execute (<code>scratch = true</code>, <code>localrule = true</code>, <code>checkpoint = true</code>)
+  are refused with the SAME actionable message <code>run --profile</code> and <code>cluster
+  submit</code> (including <code>cluster submit --dry-run</code>) raise, naming every
+  offender in sorted order — expanded/defaulted <code>sample_pattern</code> instances,
+  re-entry-replayed instances, and deferred <code>output_pattern</code> consumer
+  templates whose producer would execute (reported by template name, since
+  their instances are only known after the producer runs) included.
+  Persisted <code>checkpoint.output_pattern_domains</code> are replayed read-only from
+  the post-invalidation checkpoint (config/input invalidation already
+  applied — the same snapshot <code>run --profile</code> replays), so replayed consumer
+  instances appear in the plan and a non-skip replayed consumer is gated
+  exactly like <code>run --profile</code> even when its producer is a completed skip; a
+  stale domain whose producer is now invalidated is not replayed. <code>when</code>-false
+  and otherwise skipped rules outside the execution set are not offenders.
+  Local plans and non-cluster profiles keep honoring these directives.</li>
 </ul>
 <p>When blocked, the plan still renders (so the broken rule and its command are
 visible), but <code>dry-run</code> exits non-zero <strong>after</strong> printing its (human or
@@ -5062,9 +5079,17 @@ the rest of the plan stays runnable.</p>
 </span><span id="__span-4-15"><a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"consume"</span><span class="p">,</span>
 </span><span id="__span-4-16"><a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a><span class="w">    </span><span class="nt">"input"</span><span class="p">:</span><span class="w"> </span><span class="s2">"data/raw.txt"</span><span class="p">,</span>
 </span><span id="__span-4-17"><a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"rule 'consume': input 'data/raw.txt' does not exist and no rule produces it"</span>
-</span><span id="__span-4-18"><a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a><span class="w">  </span><span class="p">}</span>
-</span><span id="__span-4-19"><a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="p">],</span>
-</span><span id="__span-4-20"><a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_step"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"data/absent.txt"</span><span class="p">]}]</span>
+</span><span id="__span-4-18"><a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-4-19"><a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="w">  </span><span class="p">{</span>
+</span><span id="__span-4-20"><a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="w">    </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CLUSTER_SCRATCH"</span><span class="p">,</span>
+</span><span id="__span-4-21"><a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cluster_plan_gate"</span><span class="p">,</span>
+</span><span id="__span-4-22"><a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="w">    </span><span class="nt">"directive"</span><span class="p">:</span><span class="w"> </span><span class="s2">"scratch = true"</span><span class="p">,</span>
+</span><span id="__span-4-23"><a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sort_bam"</span><span class="p">,</span>
+</span><span id="__span-4-24"><a id="__codelineno-4-24" name="__codelineno-4-24" href="#__codelineno-4-24"></a><span class="w">    </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"sort_bam"</span><span class="p">],</span>
+</span><span id="__span-4-25"><a id="__codelineno-4-25" name="__codelineno-4-25" href="#__codelineno-4-25"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"`scratch = true` cannot be honored on the cluster path — 1 rule would run directly in the shared workdir, where fixed-filename outputs collide across concurrent instances; remove `scratch = true` or run the workflow on the local path (`oxo-flow run`) instead:\n  sort_bam"</span>
+</span><span id="__span-4-26"><a id="__codelineno-4-26" name="__codelineno-4-26" href="#__codelineno-4-26"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-4-27"><a id="__codelineno-4-27" name="__codelineno-4-27" href="#__codelineno-4-27"></a><span class="p">],</span>
+</span><span id="__span-4-28"><a id="__codelineno-4-28" name="__codelineno-4-28" href="#__codelineno-4-28"></a><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_step"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"data/absent.txt"</span><span class="p">]}]</span>
 </span></code></pre></div>
 <p><code>runnable</code> is <code>true</code> only when <code>blocked</code> is empty and the existing
 <code>metadata</code> contract has no error findings and <code>env_manifest_issues</code> is empty
@@ -5073,9 +5098,14 @@ entries use <code>code: "E011"</code> / <code>kind: "shell_safety"</code> for sh
 <code>code: "COMMAND_PREP"</code> / <code>kind: "command_preparation"</code> when a rule command
 cannot be prepared (run fails the rule before spawn), <code>code:
 "WILDCARD_INJECTION"</code> / <code>kind: "wildcard_validation"</code> for rejected wildcard
-values/instance bindings, and <code>code: "MISSING_SOURCE"</code> /
-<code>kind: "missing_source"</code> for absent required sources; <code>blocked</code> is empty on
-an executable plan. <code>optional_skipped</code> is
+values/instance bindings, <code>code: "MISSING_SOURCE"</code> /
+<code>kind: "missing_source"</code> for absent required sources, and the cluster plan
+gates (<code>kind: "cluster_plan_gate"</code>) with
+<code>code: "CLUSTER_CHECKPOINT_REENTRY"</code> / <code>"CLUSTER_LOCALRULE"</code> /
+<code>"CLUSTER_SCRATCH"</code>, <code>directive</code>, <code>rules</code> (sorted
+offenders; <code>rule</code> is also present when exactly one rule declares it), and
+the shared actionable <code>message</code>; <code>blocked</code> is empty on an executable plan.
+<code>optional_skipped</code> is
 shared with <code>validate --json</code> when both judge the same effective config and
 workdir (<code>validate</code> always resolves against the workflow file's directory;
 <code>dry-run --workdir</code>, <code>--profile</code>, <code>--samples</code>, and config overrides can
@@ -5441,11 +5471,24 @@ error is wrapped in the envelope). A <code>--json</code> placed after trailing
 override tokens is still recognized as the global flag for the envelope;
 the misplaced flag itself is reported with guidance. A failure detected
 <strong>after</strong> the plan document is printed (E011 shell-safety blocks, missing
-required source inputs, metadata contract errors, or declared pixi manifests
-that do not exist) keeps the single-document contract: the plan is printed
-once with <code>runnable: false</code> (and <code>blocked</code> findings for the first two) and
-the command exits non-zero — no second document is emitted. The suggested
-<code>To execute:</code> run command is printed only for executable plans.</p>
+required source inputs, cluster-only directives on a cluster-routed
+<code>--profile</code>, metadata contract errors, or declared pixi manifests that do
+not exist) keeps the single-document contract: the plan is printed once with
+<code>runnable: false</code> (and <code>blocked</code> findings for the first three) and the
+command exits non-zero — no second document is emitted. The suggested
+<code>To execute:</code> run command is printed only for executable plans, and is
+derived from the active invocation (issue #1659): it carries the actual
+<code>--profile &lt;name&gt;</code>, an explicit <code>-d &lt;workdir&gt;</code>, selection flags (<code>-t</code>,
+<code>--module</code>, <code>--samples</code>), the applied run context (<code>--rerun</code>,
+<code>--resume-failed</code>, <code>--verify-outputs</code>, <code>--skip-ref-build</code>, <code>--cache-dir</code>),
+and non-sensitive config overrides. <code>--arg KEY=VALUE</code> entries are emitted as
+flags before the trailing positional overrides (<code>KEY=VALUE</code> / <code>--KEY=VALUE</code>
+/ <code>--KEY VALUE</code>), preserving the positional-then-<code>--arg</code> precedence (a
+duplicate key keeps the <code>--arg</code> value). Sensitive overrides
+(<code>[config] key = { sensitive = true }</code>) are omitted from the suggestion so
+their values never echo into terminal output. A cluster-routed profile
+suggests <code>oxo-flow run &lt;workflow&gt; --profile &lt;name&gt;</code> without the local-only
+<code>-j</code> counter; a local plan keeps <code>-j &lt;n&gt;</code>.</p>
 <p>Pre-plan failures include the two shared plan-time gates, so dry-run and
 <code>run</code> refuse the same workflows with the same words: an undefined
 <code>{config.&lt;key&gt;}</code> (<a href="../../reference/glossary/#diagnostic-codes">E005</a>, never softened) and an engine-reserved placeholder

@@ -6212,8 +6212,13 @@ registry access. Failures abort before submission (fail closed). See
 <a href="../../how-to/run-on-cluster/#environment-wrapping">Run on a cluster — Environment Wrapping</a>.</p>
 <p>The full story — the <code>[cluster]</code> TOML reference and driver-default fallbacks,
 profile lookup rules, <code>[cluster.singularity_sifs]</code> for submit-host SIF
-resolution, <code>TMPDIR</code> exports on job scripts, the <code>scratch = true</code>
-plan-time rejection, job arrays, the run directory layout, what <code>status.json</code>
+resolution, <code>TMPDIR</code> exports on job scripts, the shared <code>checkpoint = true</code> /
+<code>localrule = true</code> / <code>scratch = true</code> plan-time rejection (also enforced by
+<code>cluster submit</code> and cluster-routed <code>dry-run --profile</code>, issue #1659, with
+<code>when</code>-false rules pruned consistently and deferred <code>output_pattern</code>
+consumer templates inspected by template on the preview/submit surfaces and
+as discovered instances on <code>run --profile</code>), job arrays, the run directory
+layout, what <code>status.json</code>
 records, and interrupt/re-attach semantics — lives in
 <a href="../cluster/#cluster-submission-run-profile">Cluster submission</a> on the
 <a href="../cluster/"><code>cluster</code></a> page. <code>run</code> flags that are parsed but dropped on that
@@ -7138,7 +7143,16 @@ once per run; it is not gated on the file changing.</p>
   when-gated-off rules, zero-fan-out scatter rules, or <code>optional</code> rules.
   <code>dry-run</code> applies the same gate read-only and refuses the same plan with
   the same wording (exit non-zero, <code>runnable: false</code>, a <code>MISSING_SOURCE</code>
-  entry in <code>blocked</code>, and no suggested run command; issue #1646).</li>
+  entry in <code>blocked</code>, and no suggested run command; issue #1646). Its
+  suggested <code>To execute:</code> command mirrors the active invocation — including
+  <code>--profile &lt;name&gt;</code>, <code>-d &lt;workdir&gt;</code>, selection flags, and non-sensitive
+  config overrides (<code>--arg</code> before trailing positionals to keep the
+  <code>--arg</code>-wins precedence; sensitive overrides omitted) — and a
+  cluster-routed profile suggests <code>oxo-flow run --profile &lt;name&gt;</code> without
+  the local <code>-j</code> counter (issue #1659). Deferred <code>output_pattern</code> consumer
+  templates are inspected by cluster-routed <code>dry-run --profile</code> and
+  <code>cluster submit</code> by template name; <code>run --profile</code> re-checks each
+  runtime-discovered instance before submission.</li>
 </ul>
 <div class="language-console highlight"><pre><span></span><code><span id="__span-40-1"><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="gp"># </span>a<span class="w"> </span>new<span class="w"> </span>file<span class="w"> </span>appears<span class="w"> </span><span class="k">in</span><span class="w"> </span>data/<span class="w"> </span>after<span class="w"> </span>the<span class="w"> </span>last<span class="w"> </span>run
 </span><span id="__span-40-2"><a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a><span class="go">oxo-flow run pipeline.oxoflow</span>

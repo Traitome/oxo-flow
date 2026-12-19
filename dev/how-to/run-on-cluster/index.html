@@ -4957,6 +4957,29 @@ the hint points at <code>run --profile</code> instead); <code>--dry-run</code> l
 generate <code>submit.sh</code> without writing it, or points at <code>run --profile</code> on
 cloud backends, and labels the flat glob as a manual fallback. Flat/single-rule
 plans keep the plain <code>Submit with:</code> hint.</p>
+<p>All cluster-routed surfaces share the same plan gates (issue #1659):
+<code>run --profile</code>, <code>cluster submit</code> (a real submit and <code>--dry-run</code> — refused
+before the output directory/<code>logs/</code>/script/wrapper is written), and <code>dry-run
+--profile</code> when the profile routes to a cluster (non-runnable, non-zero,
+<code>kind: "cluster_plan_gate"</code> entries in JSON <code>blocked</code>, no <code>To execute:</code>
+hint). A plan whose runnable rules declare <code>checkpoint = true</code>,
+<code>localrule = true</code>, or <code>scratch = true</code> is refused with the same actionable
+message naming every offender (sorted; expanded/defaulted
+<code>sample_pattern</code> and re-entry-replayed instances included), and the same
+gates apply to cloud backends. Deferred <code>output_pattern</code> consumer templates
+whose producer is in the plan are inspected by <code>cluster submit</code> and
+cluster-routed <code>dry-run --profile</code> by template name; <code>run --profile</code>
+re-checks each runtime-discovered instance before submission. Dry-run also
+replays persisted <code>checkpoint.output_pattern_domains</code> read-only from the
+post-invalidation checkpoint (config/input invalidation applied, matching
+the snapshot <code>run --profile</code> replays), so replayed non-skip consumer
+instances are gated identically even when the producer is a completed skip
+and a stale domain of an invalidated producer is not reused. Static
+<code>when</code>-false rules are non-runnable on every surface (<code>cluster submit</code>
+prunes them from the rendered set). A runnable <code>dry-run --profile</code>
+suggestion carries the actual <code>--profile &lt;name&gt;</code>, <code>-d</code>/selection flags, and
+non-sensitive config overrides (sensitive ones omitted) instead of the local
+<code>-j</code> hint.</p>
 <p><strong>Environment wrapping is applied automatically</strong> — conda, mamba, docker, singularity/apptainer, pixi, venv, and modules environments are wrapped in the generated scripts. Each rule applies <strong>one</strong> backend: a single declared backend is used directly, while several declared backends require an explicit <code>prefer = [...]</code> priority order (issue #1605; first candidate usable on the submit host wins, and a multi-backend spec without <code>prefer</code> fails with <code>E026</code>). Selection is resolved on the submit host and baked into the job script — compute-node availability is not probed; use <code>OXO_FLOW_ENV_PREFER</code> / <code>[cluster] environment_prefer</code> to pin the order for a site. Declaring e.g. both <code>singularity</code> and <code>modules</code> fails loudly instead of silently dropping the module loads.</p>
 <hr />
 <h2 id="supported-schedulers">Supported Schedulers<a class="headerlink" href="#supported-schedulers" title="Permanent link">#</a></h2>
