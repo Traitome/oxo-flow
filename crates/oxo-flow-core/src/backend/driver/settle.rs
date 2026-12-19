@@ -765,6 +765,7 @@ async fn handle_required_rule_failure(
             *required_failure = Some(RequiredFailure {
                 rule: rule.to_string(),
                 exit_code,
+                cancelled_targets: std::collections::BTreeSet::new(),
             });
         }
         let mut siblings: Vec<(String, String, Option<String>)> = inflight
@@ -814,6 +815,9 @@ async fn handle_required_rule_failure(
                 cancelling = new_targets.len(),
                 "required rule failed — cancelling remaining in-flight jobs"
             );
+            if let Some(halt) = required_failure.as_mut() {
+                halt.cancelled_targets.extend(new_targets.iter().cloned());
+            }
             round_cancel.cancelled_this_round.extend(new_targets);
             if let Err(cancel_error) = driver.cancel_inflight(&jobs).await {
                 tracing::error!(

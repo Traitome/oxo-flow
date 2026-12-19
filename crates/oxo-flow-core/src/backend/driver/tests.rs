@@ -1130,6 +1130,167 @@ fn same_round_required_failures_report_deterministic_rule_and_exit_code() {
     }
 }
 
+/// Issue #1634 review: cancellation attribution must count only jobs the
+/// driver actually cancelled because of the required failure — a job the
+/// scheduler reports Cancelled on its own (preemption) is not the driver's
+/// cancellation. `a` fails required, `preempt` is scheduler-cancelled in the
+/// same round, `slow` is still running and cancelled by the driver, and `c`
+/// stays queued behind `max_submitted = 3`.
+#[test]
+fn required_failure_halt_counts_only_driver_cancelled_jobs() {
+    let fx = setup();
+    let mut plan = priority_plan(
+        fx.workdir.path(),
+        &[("a", 30), ("preempt", 20), ("slow", 10), ("c", 0)],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Running)
+            .with_verdict("job-1", BackendJobStatus::Failed)
+            .with_verdict("job-2", BackendJobStatus::Cancelled)
+            .with_verdict("job-3", BackendJobStatus::Running)
+            .with_accounting(
+                "job-1",
+                TerminalRecord {
+                    status: BackendJobStatus::Failed,
+                    exit_code: Some(7),
+                    ..TerminalRecord::default()
+                },
+            )
+            .cancel_settles_jobs(),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 3,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    let OxoFlowError::RequiredFailureHalt { rule, message, .. } = &err else {
+        panic!("expected RequiredFailureHalt naming the failed rule, got: {err}");
+    };
+    assert_eq!(rule, "a");
+    assert!(
+        message.contains("cancelled 1 in-flight job(s)"),
+        "only the driver-cancelled `slow` job may be counted, not scheduler-cancelled `preempt`: {message}"
+    );
+    assert!(
+        !message.contains("cancelled 2 in-flight job(s)"),
+        "scheduler-side cancellation must not be attributed to the failure: {message}"
+    );
+    let state = backend.state();
+    let st = state.lock().unwrap();
+    assert_eq!(
+        st.cancelled,
+        vec!["job-3".to_string()],
+        "the driver must have cancelled only the still-running sibling"
+    );
+    assert_eq!(
+        st.submit_count, 3,
+        "only `a`, `preempt`, and `slow` were submitted"
+    );
+}
+
+/// Issue #1634 re-review: a `required = false` failure leaves its failed
+/// rule out of the latched halt, so the non-latched fallback must (a) stay a
+/// non-halt `Execution` error (never an Ok summary that can grade completed)
+/// and (b) not label the optional failure as required or attribute the
+/// scheduler-cancelled sibling to the driver.
+#[test]
+fn optional_failure_with_scheduler_cancelled_sibling_falls_back_to_execution() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("n", 30), ("x", 20), ("y", 0)]);
+    plan.rules.get_mut("n").unwrap().rule.required = false;
+    plan.rules.get_mut("y").unwrap().dependencies = vec!["x".to_string()];
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Pending)
+            .with_verdict("job-1", BackendJobStatus::Failed)
+            .with_verdict("job-2", BackendJobStatus::Cancelled),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    let OxoFlowError::Execution { rule, message } = &err else {
+        panic!("expected non-halt Execution error for the optional-failure fallback, got: {err}");
+    };
+    assert_eq!(rule, "n");
+    assert!(
+        message.contains("rule failed (required = false)"),
+        "the optional failure must not be labeled a required-rule failure: {message}"
+    );
+    assert!(
+        !message.contains("required rule failed"),
+        "the message must not claim a required-rule failure: {message}"
+    );
+    assert!(
+        !message.contains("cancelled"),
+        "the scheduler-cancelled sibling must not be attributed to the driver: {message}"
+    );
+    assert!(
+        message.contains("not run") && message.contains('y'),
+        "the stranded dependent must be named: {message}"
+    );
+    let state = backend.state();
+    let st = state.lock().unwrap();
+    assert_eq!(st.submit_count, 2, "only `n` and `x` were submitted");
+    assert!(
+        st.cancelled.is_empty(),
+        "no failure-triggered cancellation may be claimed: {:?}",
+        st.cancelled
+    );
+}
+
 /// Issue #1634 (`-k` control): keep-going preserves the historical
 /// behavior — the required failure is recorded, its dependent stays
 /// blocked, and the next ready independent rule still dispatches.
@@ -1437,10 +1598,12 @@ fn cancelled_sibling_is_terminal_and_error_names_the_failed_rule() {
     plan.rules.get_mut("child").unwrap().dependencies = vec!["other".to_string()];
     let to_run: HashSet<String> = plan.order.iter().cloned().collect();
     // Highest-priority ready rule is submitted first (job-1) → pin it
-    // FAILED; the sibling (job-2) takes the default CANCELLED verdict.
+    // FAILED; the sibling (job-2) is still running, so the driver must
+    // cancel it (the mock flips it to CANCELLED when scancel lands).
     let backend = Arc::new(
-        MockBackend::new(true, BackendJobStatus::Cancelled)
-            .with_verdict("job-1", BackendJobStatus::Failed),
+        MockBackend::new(true, BackendJobStatus::Running)
+            .with_verdict("job-1", BackendJobStatus::Failed)
+            .cancel_settles_jobs(),
     );
     let d = BackendDriver::new(
         backend.clone(),

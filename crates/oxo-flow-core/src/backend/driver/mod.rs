@@ -16,9 +16,7 @@ use crate::error::{OxoFlowError, Result};
 use crate::executor::{JobRecord, JobStatus};
 use crate::resource_ledger::{ResourceSource, ResourceUsage};
 use chrono::{DateTime, Utc};
-use std::collections::{
-    BTreeMap, {HashMap, HashSet},
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -457,6 +455,11 @@ struct RequiredFailure {
     rule: String,
     /// The scheduler-reported exit code for that failure, when known.
     exit_code: Option<i32>,
+    /// Scheduler targets the driver requested to cancel because of this
+    /// failure, deduplicated across rounds. Tracks actual failure-triggered
+    /// cancellations so scheduler-side cancellations (for example preemption)
+    /// are never attributed to the driver in the terminal message.
+    cancelled_targets: BTreeSet<String>,
 }
 
 /// Mutable state of one driver run, threaded through the round phases (see

@@ -1389,6 +1389,94 @@ fn required_failure_halt_reports_json_counts_and_webhook() {
     assert_eq!(payload["data"]["skipped"], 1, "{payload}");
 }
 
+/// Issue #1634 re-review regression: the non-latched fallback must not be
+/// graded as a successful run when a `required = false` failure strands a
+/// dependent behind a scheduler-cancelled sibling. `n` fails optionally,
+/// `x` is scheduler-preempted, and `y` depends on `x`; before the fix the
+/// fallback became an Ok summary and `is_success()` ignored
+/// `non_required_failed`, exiting 0 with `status: "completed"`.
+#[test]
+fn non_required_failure_with_preempted_sibling_fails_the_run() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(
+        dir.path(),
+        Some(
+            r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 2
+poll_interval = "200ms"
+"#,
+        ),
+    );
+    let sched = dir.path().join("sched");
+    // x's shell scans the scheduler job dirs for the unique marker in its
+    // own copied job.sh and writes CANCELLED, simulating scheduler-side
+    // preemption without any driver scancel.
+    let workflow = format!(
+        r#"[workflow]
+name = "cluster-fallback-preemption"
+
+[[rules]]
+name = "n"
+required = false
+output = ["n.txt"]
+shell = "exit 1"
+
+[[rules]]
+name = "x"
+output = ["x.txt"]
+shell = "for d in '{sched}'/jobs/*/; do if grep -q PREEMPT_MARKER \"$d/job.sh\" 2>/dev/null; then echo CANCELLED > \"$d/state\"; fi; done; sleep 0.1; exit 0"
+
+[[rules]]
+name = "y"
+input = ["x.txt"]
+output = ["y.txt"]
+shell = "echo y > y.txt"
+"#,
+        sched = sched.display()
+    );
+    std::fs::write(dir.path().join("wf.oxoflow"), workflow).unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm", "--json"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a stranded dependent after an optional failure must fail the run:\n{stderr}"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("--json must emit a summary document");
+    assert_eq!(
+        doc["status"], "failed",
+        "the fallback must not be reported as completed: {doc}"
+    );
+    assert!(
+        stderr.contains("rule failed (required = false)"),
+        "the optional failure must not be labeled a required-rule failure:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("required rule failed"),
+        "a required=false failure must not claim the required-rule label:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("cancelled 1 in-flight job(s)"),
+        "the scheduler-preempted sibling must not be attributed to the failure:\n{stderr}"
+    );
+
+    let run_dir = dir.path().join(".oxo-flow/runs/latest");
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(
+        has_event(&events, "CANCELLED", "x"),
+        "the mock scheduler must report x cancelled:\n{events}"
+    );
+    assert!(
+        !has_event(&events, "SUBMITTED", "y"),
+        "the dependent of the cancelled sibling must never run:\n{events}"
+    );
+    assert!(!dir.path().join("y.txt").exists());
+}
+
 // ── Interrupt exit contract (issue #1093 follow-up) ────────────────────
 
 /// One rule that stays in flight until the signal, plus a dependent that
