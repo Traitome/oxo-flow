@@ -1217,6 +1217,20 @@ impl WorkflowConfig {
         rule: &Rule,
         wildcard_values: &std::collections::HashMap<String, String>,
     ) -> bool {
+        self.when_condition_false_with_base_dir(rule, wildcard_values, self.base_dir())
+    }
+
+    /// [`Self::when_condition_false`] with an explicit `file_exists(...)`
+    /// base directory. Callers sharing the `when` verdict with another
+    /// surface (sample readiness, issue #1644) pass the workflow root here
+    /// when the config was loaded from a file; in-memory configs can supply a
+    /// caller-chosen fallback root.
+    pub fn when_condition_false_with_base_dir(
+        &self,
+        rule: &Rule,
+        wildcard_values: &std::collections::HashMap<String, String>,
+        base_dir: Option<&std::path::Path>,
+    ) -> bool {
         let Some(condition) = rule.when.as_deref() else {
             return false;
         };
@@ -1237,7 +1251,7 @@ impl WorkflowConfig {
                 condition,
                 &config_values,
                 &empty_wildcards,
-                self.base_dir(),
+                base_dir,
             );
         }
         // Concrete instantiated outputs of this run are pending at plan
@@ -1251,7 +1265,7 @@ impl WorkflowConfig {
             condition,
             &config_values,
             &empty_wildcards,
-            self.base_dir(),
+            base_dir,
             &pending_outputs,
         )
     }

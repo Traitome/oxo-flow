@@ -9697,10 +9697,94 @@ fn cli_dry_run_fresh_workdir_readiness_matches_run_source_view() {
         serde_json::from_slice(&plain.stdout).expect("dry-run stdout must be pure JSON");
     assert_eq!(parsed["samples"]["ready"], 1, "{parsed}");
     assert_eq!(parsed["samples"]["ready_names"], serde_json::json!(["S1"]));
+    // Issue #1644 review: per-rule concrete input status uses the same
+    // source view as the readiness report — linked repo inputs are ✓, and the
+    // genuinely missing input is ✗.
+    let plain_stderr = String::from_utf8_lossy(&plain.stderr);
+    assert!(
+        plain_stderr.contains("input ✓: data/S1_R1.fastq.gz"),
+        "per-rule input status must agree with readiness, got:\n{plain_stderr}"
+    );
+    assert!(
+        plain_stderr.contains("input ✗: data/S2_R2.fastq.gz"),
+        "missing input status must stay ✗, got:\n{plain_stderr}"
+    );
 
     // dry-run never mutates the fresh workdir.
     assert!(!workdir.join("data/S1_R1.fastq.gz").exists());
     assert!(!workdir.join("results/S1.qc.txt").exists());
+}
+
+/// Issue #1644 review: inputs the linker skips (ancient here; baked/chunks/
+/// cleanup/references are covered by unit tests) must NOT be reported ready
+/// from the workflow repo on a fresh workdir — the run would link nothing and
+/// fail at execution time.
+#[test]
+fn cli_samples_ready_fresh_workdir_does_not_count_ancient_repo_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(repo.join("ref")).unwrap();
+    fs::write(repo.join("ref/S1_old.fa"), b"ACGT").unwrap();
+    let wf = repo.join("ancient.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"ancient-ready\"\nversion = \"1.0.0\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\n\
+         [[rules]]\nname = \"use\"\nancient = [\"ref/S1_old.fa\"]\n\
+         input = [\"ref/{sample}_old.fa\"]\noutput = [\"out.txt\"]\n\
+         shell = \"cat ref/S1_old.fa > out.txt\"\n",
+    )
+    .unwrap();
+    let workdir = dir.path().join("fresh-work");
+    fs::create_dir(&workdir).unwrap();
+
+    let dry = oxo_flow_cmd()
+        .args([
+            "dry-run",
+            wf.to_str().unwrap(),
+            "--samples",
+            "ready",
+            "--workdir",
+            workdir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        dry.status.success(),
+        "dry-run should report the waiting cohort, not fail:\n{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&dry.stdout).expect("dry-run stdout must be pure JSON");
+    assert_eq!(parsed["samples"]["ready"], 0, "{parsed}");
+    assert_eq!(parsed["samples"]["waiting"][0]["name"], "S1");
+    assert_eq!(
+        parsed["samples"]["waiting"][0]["missing"],
+        serde_json::json!(["ref/S1_old.fa"])
+    );
+
+    let run = oxo_flow_cmd()
+        .args([
+            "run",
+            wf.to_str().unwrap(),
+            "--samples",
+            "ready",
+            "--workdir",
+            workdir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!run.status.success(), "ancient input must block readiness");
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("0 of 1 samples have complete inputs"),
+        "expected waiting error, got:\n{stderr}"
+    );
+    assert!(
+        !workdir.join("ref/S1_old.fa").exists(),
+        "ancient input must not be linked"
+    );
 }
 
 // ─── Deep checks (test --deep, issue #64) ────────────────────────────────

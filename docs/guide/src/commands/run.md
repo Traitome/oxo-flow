@@ -359,8 +359,12 @@ files so they stay valid from the execution cwd:
   mentions but no rule declares are reported as a note — declaring such a
   path as a rule input links it automatically. Sample readiness
   (`--samples ready` and dry-run's readiness report) judges external inputs
-  against this same source view — the workdir plus repo files that will be
-  linked — so a fresh `--workdir` works without a separate hand-sync step.
+  against this same source view — the workdir plus repo files the linking
+  pass will actually materialize. Inputs the linker skips (ancient,
+  `expand_inputs_baked`, remote, `.oxo-flow/chunks`, `cleanup_chunks`, and
+  `[[references]]` outputs), directory targets, escaping `..` targets, and
+  workdirs that are single-directory or inside the workflow repo are not
+  counted as linked, so readiness matches what the run will link.
 - **Tool index sidecars** (zero duplication): companion index files that
   tools auto-derive from a linked file's path by convention —
   `samtools faidx`/picard/GATK (`ref.fa.fai`, `ref.fa.dict`), bwa
@@ -1226,9 +1230,12 @@ not block readiness (the executor skips them when their inputs are absent).
 Relative paths resolve against the workflow file's directory (or
 `--workdir`) — the same place rules actually run from. When `--workdir`
 differs from the workflow directory, an input the run's
-[workdir source linking](#custom-working-directory) will materialize from
-the workflow repository counts as present, so `--samples ready` agrees with
-a plain `run` in that workdir (issue #1644).
+[workdir source linking](#custom-working-directory) will actually
+materialize from the workflow repository counts as present, so `--samples
+ready` agrees with a plain `run` in that workdir (issue #1644). Skipped input
+classes (ancient, `expand_inputs_baked`, remote, chunks, cleanup,
+`[[references]]` outputs), directory and escaping targets, and workdirs
+inside the workflow repo are never counted as materialized.
 
 Semantics:
 

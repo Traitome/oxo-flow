@@ -40,13 +40,16 @@
 //! in which case it is a generated intermediate and the run builds it in
 //! the workdir as usual.
 
-use crate::commands::{compute_sha256, run_preview};
+use crate::commands::compute_sha256;
 use oxo_flow_core::config::WorkflowConfig;
 use oxo_flow_core::dag::WorkflowDag;
 use oxo_flow_core::deep_check::{interpreter_script_candidates, rendered_shell_text};
-use oxo_flow_core::executor::checkpoint::{rendered_input_patterns, resolve_pattern_files};
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use oxo_flow_core::executor::checkpoint::{
+    is_glob_pattern, rendered_input_patterns, resolve_pattern_files,
+};
+use oxo_flow_core::rule::Rule;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Component, Path, PathBuf};
 
 /// Outcome of the linking pass, one entry per touched path (relative to the
 /// workdir / repo root), in deterministic order.
@@ -101,15 +104,82 @@ enum SourceLinkingMode {
     WorkdirInsideRepo,
 }
 
+/// Absolutize `path` lexically (`.` dropped, `..` popped) without requiring
+/// it to exist, so relative and absolute spellings compare identically.
+fn lexical_absolute(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    let mut normalized = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                normalized.push(component.as_os_str());
+            }
+        }
+    }
+    normalized
+}
+
+/// Absolute containment path: resolve symlinks for the longest existing
+/// prefix and append the not-yet-created tail lexically, so the same
+/// comparison works for a fresh workdir and an existing one.
+fn containment_path(path: &Path) -> PathBuf {
+    let lexical = lexical_absolute(path);
+    let mut existing = lexical.clone();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            return lexical;
+        };
+        tail.push(name.to_os_string());
+        existing.pop();
+    }
+    let mut resolved = std::fs::canonicalize(&existing).unwrap_or(existing);
+    for part in tail.into_iter().rev() {
+        resolved.push(part);
+    }
+    resolved
+}
+
+/// Normalize a relative link target and reject anything that could escape
+/// its root: absolute paths, `..` parents, and root/prefix components.
+fn safe_relative_target(path: &Path) -> Option<String> {
+    if path.is_absolute() {
+        return None;
+    }
+    let mut clean = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => clean.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return None;
+    }
+    Some(clean.to_string_lossy().replace('\\', "/"))
+}
+
 fn source_linking_mode(workflow_dir: &Path, workdir: &Path) -> SourceLinkingMode {
-    // Canonicalize so e.g. `/link/to/repo` vs `/real/repo` still compare equal.
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    if canon(workflow_dir) == canon(workdir) {
+    let repo = containment_path(workflow_dir);
+    let workdir_path = containment_path(workdir);
+    if repo == workdir_path {
         return SourceLinkingMode::SingleDirectory;
     }
     // A workdir NESTED inside the repo (example directories, docs) would
-    // sprout symlinks inside the git tree — leave those runs alone.
-    if workdir.starts_with(workflow_dir) {
+    // sprout symlinks inside the git tree — leave those runs alone. Compare
+    // containment paths so relative/absolute and symlinked spellings agree.
+    if workdir_path.starts_with(&repo) {
         return SourceLinkingMode::WorkdirInsideRepo;
     }
     SourceLinkingMode::Active
@@ -122,7 +192,8 @@ fn source_linking_mode(workflow_dir: &Path, workdir: &Path) -> SourceLinkingMode
 ///
 /// Shared by sample readiness (issue #1644) and [`link_workflow_sources`] so
 /// `--samples ready` judges external inputs against the same source view the
-/// run will execute with.
+/// run will execute with. The containment comparison handles relative workdir
+/// spellings and a not-yet-created workdir (nearest existing ancestor).
 pub(crate) fn linked_source_dir<'a>(workflow_dir: &'a Path, workdir: &Path) -> Option<&'a Path> {
     match source_linking_mode(workflow_dir, workdir) {
         SourceLinkingMode::Active => Some(workflow_dir),
@@ -130,38 +201,121 @@ pub(crate) fn linked_source_dir<'a>(workflow_dir: &'a Path, workdir: &Path) -> O
     }
 }
 
-/// Whether a concrete, config-expanded rule `input` is available to a run
-/// executing in `workdir`: it already exists there, or it is a workflow-repo
-/// file the #837 source-linking pass will materialize into the workdir as a
-/// symlink.
-///
-/// `linked_source_dir` is the result of [`linked_source_dir`] — `None` when
-/// the run resolves paths directly or skips linking. Readiness (issue #1644)
-/// uses this shared source view so `--samples ready` agrees with the run: the
-/// workdir copy always wins, a repo file counts only when linking is active,
-/// and a workdir symlink `link_one` would leave alone (dangling or aimed
-/// elsewhere) does not make an otherwise missing input present.
-pub(crate) fn input_available(
-    input: &str,
-    workdir: &Path,
-    linked_source_dir: Option<&Path>,
+/// Outputs the `[[references]]` machinery creates during the run — never
+/// source-link targets (shared by the linker, the missing-source gate, and
+/// the readiness source view).
+pub(crate) fn reference_outputs(
+    config: &WorkflowConfig,
+    wildcard_values: &HashMap<String, String>,
+) -> HashSet<String> {
+    config
+        .references
+        .iter()
+        .map(|r| {
+            oxo_flow_core::executor::checkpoint::expand_config_in_path(&r.output, wildcard_values)
+        })
+        .collect()
+}
+
+/// Whether the #837 linking pass considers `rule` runnable under `config`:
+/// the same rule stances as [`source_link_candidates`] and the missing-source
+/// gate (non-optional, `when` not statically false, non-empty fan-out).
+fn rule_source_linkable(
+    rule: &Rule,
+    config: &WorkflowConfig,
+    wildcard_values: &HashMap<String, String>,
+    when_base_dir: Option<&Path>,
 ) -> bool {
-    let workdir_path = workdir.join(input);
-    if workdir_path.exists() {
-        return true;
+    !rule.optional.is_optional()
+        && !config.when_condition_false_with_base_dir(rule, wildcard_values, when_base_dir)
+        && !config.scatter_fan_out_is_empty(rule)
+}
+
+/// Config-expanded input patterns of `rule` that the #837 source-linking
+/// pass may materialize from the workflow repository: the linker's
+/// [`rendered_input_patterns`] skip classes (empty, `cleanup_chunks`,
+/// `.oxo-flow/chunks`, ancient, remote, `expand_inputs_baked`) minus
+/// `[[references]]` outputs. Producers are evaluated by the caller (the
+/// linker has the DAG; readiness uses its expanded producer set).
+fn linkable_input_patterns(
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+    reference_outputs: &HashSet<String>,
+) -> Vec<String> {
+    rendered_input_patterns(rule, wildcard_values)
+        .into_iter()
+        .filter(|pattern| !reference_outputs.contains(pattern))
+        .collect()
+}
+
+/// The run's source view for declared inputs (issue #1644): the workdir
+/// itself plus workflow-repo files the #837 source-linking pass will
+/// actually materialize into it.
+///
+/// Shared by sample readiness and dry-run's per-rule input status so both
+/// agree with `run` and the missing-source gate on every rule/input skip
+/// class.
+pub(crate) struct SourceView<'a> {
+    pub(crate) config: &'a WorkflowConfig,
+    pub(crate) workdir: &'a Path,
+    pub(crate) linked_source_dir: Option<&'a Path>,
+    pub(crate) wildcard_values: &'a HashMap<String, String>,
+    pub(crate) reference_outputs: &'a HashSet<String>,
+}
+
+impl SourceView<'_> {
+    /// Whether `input` (a config-expanded input path of `rule`) is available
+    /// to the run: present in the workdir, or a workflow-repo file the
+    /// source-linking pass will materialize.
+    ///
+    /// Workdir entries follow the plain readiness view (`exists`, following
+    /// symlinks; globs resolve their matches). The repo fallback applies only
+    /// when linking is active for the rule and input: the rule is
+    /// non-optional with a live `when` and non-empty fan-out, the input is
+    /// not `cleanup_chunks`/chunks/remote/ancient/`expand_inputs_baked`, and
+    /// it is not a `[[references]]` output. Repo targets must be safe
+    /// relative paths whose canonical target stays under the workflow repo.
+    /// A dangling workdir symlink that `link_one` leaves alone does not make
+    /// a source available; a symlink resolving to an existing file does
+    /// (the workdir existence check follows it, matching direct reads).
+    pub(crate) fn input_available(&self, rule: &Rule, input: &str) -> bool {
+        if is_glob_pattern(input) {
+            if !resolve_pattern_files(input, self.workdir).is_empty() {
+                return true;
+            }
+        } else if self.workdir.join(input).exists() {
+            return true;
+        }
+        let Some(source_dir) = self.linked_source_dir else {
+            return false;
+        };
+        let when_base_dir = self.config.base_dir().unwrap_or(self.workdir);
+        if !rule_source_linkable(rule, self.config, self.wildcard_values, Some(when_base_dir)) {
+            return false;
+        }
+        let patterns = linkable_input_patterns(rule, self.wildcard_values, self.reference_outputs);
+        if !patterns.iter().any(|pattern| pattern == input) {
+            return false;
+        }
+        let workdir_root = containment_path(self.workdir);
+        for (rel, _target) in safe_repo_link_targets(input, source_dir) {
+            let wd_path = self.workdir.join(&rel);
+            if let Ok(meta) = std::fs::symlink_metadata(&wd_path)
+                && meta.file_type().is_symlink()
+                && !wd_path.exists()
+            {
+                continue;
+            }
+            let Some(parent) = wd_path.parent() else {
+                continue;
+            };
+            if !containment_path(parent).starts_with(&workdir_root) {
+                continue;
+            }
+            return true;
+        }
+        false
     }
-    let Some(source_dir) = linked_source_dir else {
-        return false;
-    };
-    // Same repo-side resolution the linking pass uses to collect candidates
-    // (`source_link_candidates`): a plain path must be a regular file, and a
-    // glob resolves to its existing matches.
-    if resolve_pattern_files(input, source_dir).is_empty() {
-        return false;
-    }
-    // `link_one` leaves a workdir symlink alone when it does not resolve to
-    // the repo file: operator state is never silently replaced.
-    !std::fs::symlink_metadata(&workdir_path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 /// Link every workflow-repo file that rules in `order` reference (declared
@@ -194,13 +348,7 @@ pub(crate) fn link_workflow_sources(
 
     // Outputs the [[references]] machinery creates during the run — not
     // repo files, never link targets (mirrors the missing-source gate).
-    let reference_outputs: HashSet<String> = config
-        .references
-        .iter()
-        .map(|r| {
-            oxo_flow_core::executor::checkpoint::expand_config_in_path(&r.output, wildcard_values)
-        })
-        .collect();
+    let reference_outputs = reference_outputs(config, wildcard_values);
 
     let (linkable, sidecars, undeclared) = source_link_candidates(
         config,
@@ -252,13 +400,7 @@ fn source_link_candidates(
         let Some(rule) = config.get_rule(name) else {
             continue;
         };
-        if run_preview::when_condition_false(rule, config, wildcard_values) {
-            continue;
-        }
-        if config.scatter_fan_out_is_empty(rule) {
-            continue;
-        }
-        if rule.optional.is_optional() {
+        if !rule_source_linkable(rule, config, wildcard_values, config.base_dir()) {
             continue;
         }
         rules.push(rule);
@@ -266,16 +408,13 @@ fn source_link_candidates(
 
     for rule in &rules {
         let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
-        for pattern in rendered_input_patterns(rule, wildcard_values) {
-            if dag.input_has_producer(&pattern, input_kind, Some(rule.name.as_str()))
-                || reference_outputs.contains(&pattern)
-            {
+        let patterns = linkable_input_patterns(rule, wildcard_values, reference_outputs);
+        for pattern in patterns {
+            if dag.input_has_producer(&pattern, input_kind, Some(rule.name.as_str())) {
                 continue; // generated intermediate, owned by the DAG
             }
-            for file in resolve_pattern_files(&pattern, workflow_dir) {
-                if let Some(rel) = rel_under(&file, workflow_dir) {
-                    linkable.insert(rel);
-                }
+            for (rel, _) in safe_repo_link_targets(&pattern, workflow_dir) {
+                linkable.insert(rel);
             }
         }
         // Interpreter script arguments (`python scripts/tool.py`) are
@@ -290,10 +429,8 @@ fn source_link_candidates(
             {
                 continue;
             }
-            for file in resolve_pattern_files(&token, workflow_dir) {
-                if let Some(rel) = rel_under(&file, workflow_dir) {
-                    linkable.insert(rel);
-                }
+            for (rel, _) in safe_repo_link_targets(&token, workflow_dir) {
+                linkable.insert(rel);
             }
         }
     }
@@ -320,7 +457,7 @@ fn source_link_candidates(
             {
                 continue;
             }
-            if workflow_dir.join(&candidate).is_file() {
+            if !safe_repo_link_targets(&candidate, workflow_dir).is_empty() {
                 sidecars.insert(candidate);
             }
         }
@@ -352,7 +489,7 @@ fn source_link_candidates(
             {
                 continue;
             }
-            if workflow_dir.join(token).is_file() {
+            if !safe_repo_link_targets(token, workflow_dir).is_empty() {
                 undeclared.insert(format!("{} (rule '{}')", token, rule.name));
             }
         }
@@ -374,12 +511,34 @@ fn is_path_like_token(token: &str) -> bool {
 }
 
 fn rel_under(file: &Path, workflow_dir: &Path) -> Option<String> {
-    file.strip_prefix(workflow_dir)
-        .ok()
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
+    let relative = file.strip_prefix(workflow_dir).ok()?;
+    safe_relative_target(relative)
 }
 
-#[derive(Clone, Copy, PartialEq)]
+/// Repo-relative link targets `pattern` resolves to under `workflow_dir`,
+/// with containment enforced: the lexical relative target must be safe (no
+/// `..`/absolute components) and the resolved file must stay under the
+/// canonical repository root. Shared by candidate collection, the readiness
+/// source view, and sidecar/undeclared checks.
+fn safe_repo_link_targets(pattern: &str, workflow_dir: &Path) -> Vec<(String, PathBuf)> {
+    let repo_root = containment_path(workflow_dir);
+    let mut targets = BTreeMap::new();
+    for file in resolve_pattern_files(pattern, workflow_dir) {
+        let Some(rel) = rel_under(&file, workflow_dir) else {
+            continue;
+        };
+        let Ok(canonical) = std::fs::canonicalize(&file) else {
+            continue;
+        };
+        if !canonical.starts_with(&repo_root) {
+            continue;
+        }
+        targets.entry(rel).or_insert(canonical);
+    }
+    targets.into_iter().collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum LinkOutcome {
     Created,
     Converted,
@@ -390,12 +549,32 @@ enum LinkOutcome {
 
 /// Materialize one repo file at its relative path inside the workdir.
 fn link_one(rel: &str, workflow_dir: &Path, workdir: &Path) -> anyhow::Result<LinkOutcome> {
+    let Some(rel) = safe_relative_target(Path::new(rel)) else {
+        anyhow::bail!("refusing source link target with escaping components: {rel}");
+    };
+    let rel = rel.as_str();
+    let repo_root = containment_path(workflow_dir);
+    let workdir_root = containment_path(workdir);
     let repo_path = workflow_dir.join(rel);
-    let wd_path = workdir.join(rel);
     if !repo_path.is_file() {
         return Ok(LinkOutcome::LeftAlone);
     }
     let repo_target = std::fs::canonicalize(&repo_path)?;
+    if !repo_target.starts_with(&repo_root) {
+        anyhow::bail!(
+            "refusing source link for '{}': resolved target is outside the workflow repo",
+            repo_path.display()
+        );
+    }
+    let wd_path = workdir.join(rel);
+    if let Some(parent) = wd_path.parent()
+        && !containment_path(parent).starts_with(&workdir_root)
+    {
+        anyhow::bail!(
+            "refusing source link for '{}': target directory is outside the workdir",
+            wd_path.display()
+        );
+    }
     if wd_path.is_symlink() {
         // Idempotent when the link (whatever its textual form) resolves to
         // the same repo file; a link aimed elsewhere is operator state.
@@ -774,6 +953,26 @@ shell = "true"
         assert!(!is_path_like_token("python"));
     }
 
+    fn view_available(
+        config: &WorkflowConfig,
+        workdir: &Path,
+        linked: Option<&Path>,
+        rule_name: &str,
+        input: &str,
+    ) -> bool {
+        let wildcard_values = config.config_placeholder_values();
+        let reference_outputs = reference_outputs(config, &wildcard_values);
+        let view = SourceView {
+            config,
+            workdir,
+            linked_source_dir: linked,
+            wildcard_values: &wildcard_values,
+            reference_outputs: &reference_outputs,
+        };
+        let rule = config.get_rule(rule_name).expect("rule exists");
+        view.input_available(rule, input)
+    }
+
     #[test]
     fn linked_source_dir_matches_the_linking_gate() {
         let repo = tempfile::tempdir().unwrap();
@@ -787,22 +986,79 @@ shell = "true"
     }
 
     #[test]
+    fn relative_workdir_containment_matches_the_absolute_spelling() {
+        // Issue #1644 review: run passes a normalized absolute workflow dir
+        // and the raw relative --workdir; `repo/scratch` must still be seen
+        // as inside the repo (and a not-yet-created workdir too).
+        let cwd = std::env::current_dir().unwrap();
+        let repo_rel = Path::new("target/oxo-flow-wt-rel-gate-repo");
+        let repo_abs = cwd.join(repo_rel);
+        let nested_rel = repo_rel.join("scratch");
+        let nested_abs = repo_abs.join("scratch");
+
+        assert_eq!(linked_source_dir(&repo_abs, &nested_rel), None);
+        assert_eq!(linked_source_dir(&repo_abs, &nested_abs), None);
+        assert_eq!(linked_source_dir(repo_rel, &nested_rel), None);
+        assert_eq!(
+            linked_source_dir(&repo_abs, Path::new("target/oxo-flow-wt-rel-gate-outside")),
+            Some(repo_abs.as_path())
+        );
+    }
+
+    #[test]
     fn input_available_models_the_run_source_view() {
         let repo = tempfile::tempdir().unwrap();
         let wd = tempfile::tempdir().unwrap();
         write(&repo.path().join("data/S1.fq"), "reads\n");
+        let config = parse(
+            r#"
+[workflow]
+name = "t"
+version = "1"
+
+[[rules]]
+name = "use"
+input = ["data/S1.fq"]
+output = ["out.txt"]
+shell = "cat data/S1.fq > out.txt"
+"#,
+        );
         let linked = linked_source_dir(repo.path(), wd.path());
 
         // Present in the workflow repo and linking is active: available.
-        assert!(input_available("data/S1.fq", wd.path(), linked));
+        assert!(view_available(
+            &config,
+            wd.path(),
+            linked,
+            "use",
+            "data/S1.fq"
+        ));
         // No fallback when linking is inactive (single-directory / nested).
-        assert!(!input_available("data/S1.fq", wd.path(), None));
+        assert!(!view_available(
+            &config,
+            wd.path(),
+            None,
+            "use",
+            "data/S1.fq"
+        ));
         // Absent from both views: genuinely unavailable.
-        assert!(!input_available("data/S2.fq", wd.path(), linked));
+        assert!(!view_available(
+            &config,
+            wd.path(),
+            linked,
+            "use",
+            "data/S2.fq"
+        ));
 
         // Workdir copy always wins, even with linking inactive.
         write(&wd.path().join("data/S1.fq"), "local\n");
-        assert!(input_available("data/S1.fq", wd.path(), None));
+        assert!(view_available(
+            &config,
+            wd.path(),
+            None,
+            "use",
+            "data/S1.fq"
+        ));
     }
 
     #[cfg(unix)]
@@ -819,7 +1075,224 @@ shell = "true"
             wd.path().join("data/S1.fq"),
         )
         .unwrap();
+        let config = parse(
+            r#"
+[workflow]
+name = "t"
+version = "1"
+
+[[rules]]
+name = "use"
+input = ["data/S1.fq"]
+output = ["out.txt"]
+shell = "cat data/S1.fq > out.txt"
+"#,
+        );
         let linked = linked_source_dir(repo.path(), wd.path());
-        assert!(!input_available("data/S1.fq", wd.path(), linked));
+        assert!(!view_available(
+            &config,
+            wd.path(),
+            linked,
+            "use",
+            "data/S1.fq"
+        ));
+    }
+
+    #[test]
+    fn source_view_skips_linker_excluded_input_classes() {
+        // Issue #1644 review: ancient, baked, chunk, cleanup, and reference
+        // inputs are never linked, so the repo copies must not make them
+        // appear available in a fresh workdir.
+        let repo = tempfile::tempdir().unwrap();
+        let wd = tempfile::tempdir().unwrap();
+        for rel in [
+            "ref/old.fa",
+            "data/baked.fq",
+            ".oxo-flow/chunks/x.bam",
+            "data/cleanup.txt",
+            "ref/index.fai",
+        ] {
+            write(&repo.path().join(rel), "src\n");
+        }
+        let mut config = parse(
+            r#"
+[workflow]
+name = "t"
+version = "1"
+
+[[references]]
+name = "idx"
+source = "ref/old.fa"
+output = "ref/index.fai"
+build = "touch ref/index.fai"
+
+[[rules]]
+name = "ancient"
+ancient = ["ref/old.fa"]
+input = ["ref/old.fa", "data/baked.fq", ".oxo-flow/chunks/x.bam", "ref/index.fai"]
+output = ["out.txt"]
+shell = "cat ref/old.fa > out.txt"
+
+[[rules]]
+name = "cleanup"
+input = ["data/cleanup.txt"]
+output = ["clean.txt"]
+shell = "cp data/cleanup.txt clean.txt"
+"#,
+        );
+        let ancient_idx = config
+            .rules
+            .iter()
+            .position(|r| r.name == "ancient")
+            .unwrap();
+        config.rules[ancient_idx]
+            .expand_inputs_baked
+            .insert("data/baked.fq".to_string());
+        let cleanup_idx = config
+            .rules
+            .iter()
+            .position(|r| r.name == "cleanup")
+            .unwrap();
+        config.rules[cleanup_idx].cleanup_chunks = true;
+
+        let linked = linked_source_dir(repo.path(), wd.path());
+        for input in [
+            "ref/old.fa",
+            "data/baked.fq",
+            ".oxo-flow/chunks/x.bam",
+            "ref/index.fai",
+        ] {
+            assert!(
+                !view_available(&config, wd.path(), linked, "ancient", input),
+                "skipped input class must not be repo-backed: {input}"
+            );
+        }
+        assert!(!view_available(
+            &config,
+            wd.path(),
+            linked,
+            "cleanup",
+            "data/cleanup.txt"
+        ));
+
+        // The linker agrees: nothing in these classes is materialized.
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let report = link_workflow_sources(
+            &config,
+            &dag,
+            &order,
+            repo.path(),
+            wd.path(),
+            &config.config_placeholder_values(),
+        );
+        assert!(report.linked.is_empty(), "{report:?}");
+    }
+
+    #[test]
+    fn source_linking_rejects_parent_dir_escapes() {
+        // Issue #1644 review: `../repo/...` targets must never be deleted or
+        // turned into self-referential symlinks; containment is enforced in
+        // candidate collection, link_one, and the readiness source view.
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        let outside = root.path().join("outside");
+        let wd = root.path().join("work/deep");
+        write(&repo.join("data/S1.fq"), "repo\n");
+        write(&outside.join("secret.fq"), "secret\n");
+        std::fs::create_dir_all(&wd).unwrap();
+        let config = parse(
+            r#"
+[workflow]
+name = "t"
+version = "1"
+
+[[rules]]
+name = "escape"
+input = ["../repo/data/S1.fq", "../outside/secret.fq"]
+output = ["out.txt"]
+shell = "cat ../repo/data/S1.fq > out.txt"
+"#,
+        );
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let report = link_workflow_sources(&config, &dag, &order, &repo, &wd, &HashMap::new());
+        assert!(report.linked.is_empty(), "{report:?}");
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert!(
+            std::fs::symlink_metadata(repo.join("data/S1.fq"))
+                .unwrap()
+                .file_type()
+                .is_file(),
+            "repo source must stay a regular file"
+        );
+        assert_eq!(
+            std::fs::read_to_string(repo.join("data/S1.fq")).unwrap(),
+            "repo\n"
+        );
+
+        let linked = linked_source_dir(&repo, &wd);
+        assert!(!view_available(
+            &config,
+            &wd,
+            linked,
+            "escape",
+            "../repo/data/S1.fq"
+        ));
+        assert!(!view_available(
+            &config,
+            &wd,
+            linked,
+            "escape",
+            "../outside/secret.fq"
+        ));
+
+        let err = link_one("../repo/data/S1.fq", &repo, &wd).unwrap_err();
+        assert!(err.to_string().contains("escaping"), "{err}");
+        assert!(
+            std::fs::symlink_metadata(repo.join("data/S1.fq"))
+                .unwrap()
+                .file_type()
+                .is_file()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn canonical_target_outside_repo_is_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        let outside = root.path().join("outside");
+        let wd = root.path().join("work");
+        write(&repo.join("data/S1.fq"), "repo\n");
+        write(&outside.join("secret.fq"), "secret\n");
+        std::fs::create_dir_all(&wd).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.fq"), repo.join("data/escaped.fq"))
+            .unwrap();
+        let config = parse(
+            r#"
+[workflow]
+name = "t"
+version = "1"
+
+[[rules]]
+name = "use"
+input = ["data/escaped.fq"]
+output = ["out.txt"]
+shell = "cat data/escaped.fq > out.txt"
+"#,
+        );
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let report = link_workflow_sources(&config, &dag, &order, &repo, &wd, &HashMap::new());
+        assert!(report.linked.is_empty(), "{report:?}");
+        let linked = linked_source_dir(&repo, &wd);
+        assert!(!view_available(
+            &config,
+            &wd,
+            linked,
+            "use",
+            "data/escaped.fq"
+        ));
     }
 }

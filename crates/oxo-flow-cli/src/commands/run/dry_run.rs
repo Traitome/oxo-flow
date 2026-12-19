@@ -657,6 +657,19 @@ async fn dry_run_command_inner(
         samples::print_readiness_section(report);
     }
 
+    // Issue #1644: per-rule concrete input status uses the same source view
+    // as readiness — workdir plus workflow-repo files the #837 linking pass
+    // will actually materialize (shared skip classes, not a path-only check).
+    let source_view_reference_outputs =
+        crate::commands::workdir_sources::reference_outputs(&config, &wildcard_values);
+    let source_view = crate::commands::workdir_sources::SourceView {
+        config: &config,
+        workdir: base_dir,
+        linked_source_dir,
+        wildcard_values: &wildcard_values,
+        reference_outputs: &source_view_reference_outputs,
+    };
+
     for (i, rule_name) in order.iter().enumerate() {
         let rule = config
             .get_rule(rule_name)
@@ -773,15 +786,27 @@ async fn dry_run_command_inner(
             }
         }
 
-        // Show input file status for concrete (non-wildcard) paths.
-        // Relative paths resolve against the workflow's directory — the same
-        // place the executor runs shells from and readiness checks (issue #63
-        // follow-up: CWD-based checks contradicted the readiness report when
-        // invoked from another directory).
+        // Show input file status for concrete (non-wildcard) paths, judged
+        // against the run's source view (issue #1644): --workdir plus
+        // workflow-repo files the source-linking pass will materialize, so
+        // this line agrees with the readiness report printed above.
         for inp in &rule.input {
             let s = inp.to_string();
-            if !s.contains('{') && !s.contains('*') && !s.starts_with('/') {
-                let exists = base_dir.join(&s).exists();
+            if !s.contains('{')
+                && !oxo_flow_core::executor::checkpoint::is_glob_pattern(&s)
+                && !s.starts_with('/')
+            {
+                let expanded = oxo_flow_core::executor::checkpoint::expand_config_in_path(
+                    &s,
+                    &wildcard_values,
+                );
+                let exists = if expanded.contains('{')
+                    || oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded)
+                {
+                    base_dir.join(&s).exists()
+                } else {
+                    source_view.input_available(rule, &expanded)
+                };
                 let icon = if exists { "✓" } else { "✗" };
                 eprintln!("     input {}: {}", icon, s);
             }

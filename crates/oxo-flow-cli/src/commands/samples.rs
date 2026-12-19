@@ -11,15 +11,27 @@ use std::path::Path;
 
 /// Compute sample readiness over the source view a run uses (issue #1644):
 /// the run workdir plus, when the #837 workdir source-linking pass applies,
-/// workflow-repo files the run will materialize into it. Shared by `run` and
-/// `dry-run` so their readiness (and `--samples ready`) never disagree.
+/// workflow-repo files the run will actually materialize into it (the
+/// shared [`crate::commands::workdir_sources::SourceView`] replays the
+/// linker's rule/input skip classes). Shared by `run` and `dry-run` so their
+/// readiness (and `--samples ready`) never disagree.
 pub(crate) fn compute_run_readiness(
     config: &WorkflowConfig,
     workdir: &Path,
     linked_source_dir: Option<&Path>,
 ) -> ReadinessReport {
-    oxo_flow_core::readiness::compute_readiness_with_probe(config, workdir, |input| {
-        crate::commands::workdir_sources::input_available(input, workdir, linked_source_dir)
+    let wildcard_values = config.config_placeholder_values();
+    let reference_outputs =
+        crate::commands::workdir_sources::reference_outputs(config, &wildcard_values);
+    let view = crate::commands::workdir_sources::SourceView {
+        config,
+        workdir,
+        linked_source_dir,
+        wildcard_values: &wildcard_values,
+        reference_outputs: &reference_outputs,
+    };
+    oxo_flow_core::readiness::compute_readiness_with_probe(config, workdir, |rule, input| {
+        view.input_available(rule, input)
     })
 }
 
