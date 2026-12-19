@@ -2495,18 +2495,6 @@ impl LocalExecutor {
         // Condition evaluation happens before any remote staging so a rule
         // whose `when` is false never triggers downloads.
         if let Some(ref condition) = rule.when {
-            // Build condition values from typed config first (preserves
-            // int/float/bool for numeric comparisons), then fall back to
-            // wildcard_values (strings from CLI args and template expansion).
-            let mut config_values: HashMap<String, toml::Value> =
-                config.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-            for (k, v) in wildcard_values {
-                if let Some(key) = k.strip_prefix("config.") {
-                    config_values
-                        .entry(key.to_string())
-                        .or_insert_with(|| toml::Value::String(v.clone()));
-                }
-            }
             // `wildcard.<key>` predicates resolve against the same
             // wildcard_values map the caller rendered this rule with.
             // Expansion-time per-instance filtering bakes each kept
@@ -2525,19 +2513,21 @@ impl LocalExecutor {
             // evaluation runs on the blocking pool: this is the async
             // executor path, and a `when` over a multi-GB gzip would
             // otherwise park a tokio worker for the whole read (audit
-            // finding).
+            // finding). The shared helper also merges typed config with
+            // `config.*` bindings exactly as the cluster driver's
+            // dispatch-time gate does (issue #1627).
             let eval_result = {
                 let condition = condition.clone();
-                let config_values = config_values.clone();
+                let typed_config = config.clone();
                 let wildcard_values = wildcard_values.clone();
                 let workdir = self.config.workdir.clone();
                 let base_dir = self.config.base_dir.clone();
                 tokio::task::spawn_blocking(move || {
-                    evaluate_condition_with_workdir_and_base_dir(
+                    evaluate_condition_at_execution(
                         &condition,
-                        &config_values,
+                        &typed_config,
                         &wildcard_values,
-                        Some(&workdir),
+                        &workdir,
                         base_dir.as_deref(),
                     )
                 })
@@ -2585,7 +2575,7 @@ impl LocalExecutor {
             };
             if !verdict {
                 record.status = JobStatus::Skipped;
-                record.skip_reason = Some("condition evaluated to false".to_string());
+                record.skip_reason = Some(SKIP_REASON_CONDITION_FALSE.to_string());
                 record.finished_at = Some(Utc::now());
                 // Issue #282: persist the runtime verdict so config-change
                 // replay compares real gates (real-vs-real) instead of the
@@ -6350,6 +6340,45 @@ pub(crate) fn validate_instance_bindings(
         }
     }
     Ok(())
+}
+
+/// Skip reason recorded by the execution-time `when` gate when it decides
+/// false (issue #282). Shared by the local executor (process.rs) and the
+/// cluster driver's dispatch-time re-check (issue #1627), and matched by
+/// report/checkpoint consumers, so the literal lives in one place.
+pub const SKIP_REASON_CONDITION_FALSE: &str = "condition evaluated to false";
+
+/// Execution-time `when` gate for ONE rule instance (issues #282, #1627).
+///
+/// Merges typed `[config]` values (which win, preserving int/float/bool for
+/// numeric comparisons) with `config.*` string bindings from the wildcard
+/// scope (CLI overrides and expansion), then evaluates with the run
+/// `workdir` and the workflow `base_dir`. Relative paths in runtime
+/// file-reading atoms resolve against `workdir`; a missing file fails
+/// closed. Shared by the local executor and the cluster driver's
+/// dispatch-time re-check so the two paths cannot drift.
+pub fn evaluate_condition_at_execution(
+    condition: &str,
+    typed_config: &HashMap<String, toml::Value>,
+    wildcard_values: &HashMap<String, String>,
+    workdir: &Path,
+    base_dir: Option<&Path>,
+) -> bool {
+    let mut config_values: HashMap<String, toml::Value> = typed_config.clone();
+    for (k, v) in wildcard_values {
+        if let Some(key) = k.strip_prefix("config.") {
+            config_values
+                .entry(key.to_string())
+                .or_insert_with(|| toml::Value::String(v.clone()));
+        }
+    }
+    evaluate_condition_with_workdir_and_base_dir(
+        condition,
+        &config_values,
+        wildcard_values,
+        Some(workdir),
+        base_dir,
+    )
 }
 
 pub fn evaluate_condition(condition: &str, config_values: &HashMap<String, toml::Value>) -> bool {

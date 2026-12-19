@@ -175,6 +175,7 @@ fn run_driver_with_env(
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
                 run_dir,
                 on_checkpoint: None,
                 merge: None,

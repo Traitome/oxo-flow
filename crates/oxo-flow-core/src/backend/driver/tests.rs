@@ -341,6 +341,7 @@ fn driver_executes_chain_and_records_success() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -403,6 +404,7 @@ fn driver_settle_hook_observes_each_terminal_record() {
                 on_submit: None,
                 on_settle: Some(Box::new(on_settle)),
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -493,6 +495,7 @@ fn settle_hook_fires_for_checkpoint_hook_failure_record() {
                 on_submit: None,
                 on_settle: Some(Box::new(on_settle)),
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -565,6 +568,7 @@ fn settle_hook_does_not_fire_for_signal_interrupted_records() {
             on_submit: None,
             on_settle: Some(Box::new(on_settle)),
             cost_gate: None,
+            when_gate: None,
         },
     ));
     match result {
@@ -624,6 +628,7 @@ fn keep_going_does_not_weaken_interrupt_cancellation() {
             on_submit: None,
             on_settle: None,
             cost_gate: None,
+            when_gate: None,
         },
     ));
     match result {
@@ -664,6 +669,7 @@ fn driver_propagates_failure_and_skips_dependents() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -714,6 +720,7 @@ fn driver_blocks_transitive_dependents_of_failed_rules() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -794,6 +801,7 @@ fn required_failure_with_inflight_sibling(keep_going: bool) -> (Vec<JobRecord>, 
                 on_submit: None,
                 on_settle: Some(on_settle),
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -1532,6 +1540,7 @@ fn required_failure_does_not_cancel_finished_own_array_base() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -1582,6 +1591,7 @@ fn required_failure_cancels_blind_settled_own_array_base_once() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .expect("the blind-settlement guard must end the run");
@@ -1637,6 +1647,7 @@ fn required_failure_cancels_own_array_base_once_with_live_sibling() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .expect("cancelled sibling settles and ends the run");
@@ -1702,6 +1713,7 @@ fn cancelled_sibling_is_terminal_and_error_names_the_failed_rule() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -1768,6 +1780,7 @@ fn driver_respects_max_submitted() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -1819,6 +1832,7 @@ fn driver_runs_a_rule_whose_dependency_is_outside_to_run() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .expect("a fresh dependency must not stall the driver");
@@ -1874,6 +1888,7 @@ fn driver_errors_when_submit_binary_is_missing() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -1920,6 +1935,7 @@ fn driver_skips_rules_without_shell() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -1985,6 +2001,7 @@ shell = "cat {input} > merged.txt"
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
                 run_dir: fx.run_dir.path(),
                 on_checkpoint: None,
                 merge: None,
@@ -2117,6 +2134,7 @@ shell = "echo asm > out/{assembler}.txt"
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -2179,6 +2197,7 @@ fn post_submit_artifact_write_failures_cancel_accepted_jobs() {
                     on_submit: None,
                     on_settle: None,
                     cost_gate: None,
+                    when_gate: None,
                 },
             ))
             .unwrap_err();
@@ -2234,6 +2253,7 @@ fn cluster_job_record_command_masks_sensitive_values() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -2302,6 +2322,7 @@ fn poll_failure_after_submission_cancels_accepted_jobs() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -2355,6 +2376,7 @@ fn array_element_status_write_failure_cancels_accepted_array() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -2420,6 +2442,7 @@ fn cancel_failure_after_post_submit_write_error_reports_unresolved_job() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -2491,6 +2514,7 @@ fn cancel_failure_after_array_index_write_reports_unresolved_base() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -2820,6 +2844,7 @@ fn multi_chunk_arrays_use_per_chunk_dirs_without_overwrite() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -2914,6 +2939,7 @@ fn array_command_files_carry_the_wrapper_free_command_on_an_image_backend() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -3023,6 +3049,7 @@ fn non_element_backends_poll_by_base_and_expand_to_elements() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -3132,6 +3159,7 @@ fn completed_job_without_accounting_reports_unknown_exit_code() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -3245,6 +3273,7 @@ fn direct_backend_settles_array_elements_independently() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -3343,6 +3372,7 @@ fn kubernetes_indexed_array_settles_elements_independently() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -3500,6 +3530,7 @@ fn blind_unknown_jobs_settle_as_failed_instead_of_polling_forever() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .expect("the blind-settlement guard must end the run");
@@ -3568,6 +3599,7 @@ fn max_submitted_binds_per_submission_not_per_rule() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -3633,6 +3665,7 @@ fn on_submit_hook_records_every_accepted_job() {
                 on_submit: Some(Box::new(on_submit)),
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -3705,6 +3738,7 @@ fn array_elements_count_against_the_in_flight_cap() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -3764,6 +3798,7 @@ fn second_level_fanout_still_groups_into_one_array() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -3807,6 +3842,7 @@ fn pending_jobs_report_a_heartbeat() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -3857,6 +3893,7 @@ fn pending_jobs_report_a_heartbeat() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -3933,6 +3970,7 @@ shell = "echo asm > out/{assembler}.txt"
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -3991,6 +4029,7 @@ fn cancel_signal_cancels_inflight_and_returns_cancelled_error() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -4064,6 +4103,7 @@ fn cancel_channel_absent_runs_to_completion() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -4173,6 +4213,7 @@ fn hpc_secret_never_reaches_the_script_and_is_removed_on_settle() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -4288,6 +4329,7 @@ fn cancelled_hpc_job_leaves_no_recoverable_secret() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -4349,6 +4391,7 @@ fn driver_startup_sweeps_stale_secret_env_files() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -4406,6 +4449,7 @@ shell = "mkdir -p out && printf '%s' '{config.api_token}' > out/{assembler}.txt"
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -4501,6 +4545,7 @@ shell = "printf ok > out/{assembler}.txt 2> {log}"
                 on_settle: None,
                 output_pattern: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -4559,6 +4604,7 @@ fn inspected_run_tree_holds_no_recoverable_secret() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -4661,6 +4707,7 @@ fn restarted_run_tree_sweeps_seeded_secret_and_checkpoint() {
                 on_submit: Some(Box::new(on_submit)),
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -4746,6 +4793,7 @@ fn cancelled_run_tree_holds_no_recoverable_secret() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -4829,6 +4877,7 @@ fn output_pattern_hook_success_merges_and_submits_new_instances() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -4886,6 +4935,7 @@ fn output_pattern_hook_missing_merge_is_an_error() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -4941,6 +4991,7 @@ fn output_pattern_hook_no_new_instances_keeps_rule_success() {
                 on_submit: None,
                 on_settle: None,
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -5011,6 +5062,7 @@ fn output_pattern_hook_error_with_inflight_sibling(keep_going: bool) -> (Vec<Job
                 on_submit: None,
                 on_settle: Some(on_settle),
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap();
@@ -5122,6 +5174,7 @@ fn poll_timeout_records_failed_rules_and_fires_settle_hook_once() {
                 on_submit: None,
                 on_settle: Some(Box::new(on_settle)),
                 cost_gate: None,
+                when_gate: None,
             },
         ))
         .unwrap_err();
@@ -5151,5 +5204,156 @@ fn poll_timeout_records_failed_rules_and_fires_settle_hook_once() {
         failed_events
             .iter()
             .all(|e| e["reason"] == "poll timeout exceeded")
+    );
+}
+
+/// Dispatch-time `when` gate (issue #1627): a runtime-false ready rule is
+/// recorded Skipped without a scheduler submission, its dependent still
+/// runs (a when-false skip is not a failure and releases dependents), and
+/// the gate-only round counts as progress so the run does not trip the
+/// stall guard.
+#[test]
+fn when_gate_skips_without_submitting_and_releases_dependents() {
+    let fx = setup();
+    let mut plan = chain_plan(
+        fx.workdir.path(),
+        &[
+            ("producer", "printf go > flag.txt", "flag.txt"),
+            ("off", "echo off > off.txt", "off.txt"),
+            ("after", "echo after > after.txt", "after.txt"),
+        ],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let (d, _) = driver(&fx);
+    let settled: Arc<std::sync::Mutex<Vec<(String, JobStatus)>>> =
+        Arc::new(std::sync::Mutex::new(vec![]));
+    let settled_hook = settled.clone();
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: Some(Box::new(move |record: JobRecord| {
+                    let settled = settled_hook.clone();
+                    Box::pin(async move {
+                        settled
+                            .lock()
+                            .unwrap()
+                            .push((record.rule.clone(), record.status));
+                        Ok(())
+                    })
+                })),
+                cost_gate: None,
+                when_gate: Some(Box::new(|sr: &crate::backend::ScheduledRule| {
+                    let skip = sr.rule.name == "off";
+                    Box::pin(
+                        async move { skip.then(|| "condition evaluated to false".to_string()) },
+                    )
+                })),
+            },
+        ))
+        .unwrap();
+    let statuses: HashMap<String, JobStatus> =
+        records.iter().map(|r| (r.rule.clone(), r.status)).collect();
+    assert_eq!(statuses.get("producer"), Some(&JobStatus::Success));
+    assert_eq!(statuses.get("off"), Some(&JobStatus::Skipped));
+    assert_eq!(statuses.get("after"), Some(&JobStatus::Success));
+    let off_record = records.iter().find(|r| r.rule == "off").unwrap();
+    assert_eq!(
+        off_record.skip_reason.as_deref(),
+        Some("condition evaluated to false")
+    );
+    let ev = events(&fx);
+    assert!(
+        !ev.iter()
+            .any(|e| e["t"] == "SUBMITTED" && e["rule"] == "off"),
+        "a when-false rule must never be submitted: {ev:?}"
+    );
+    assert!(
+        ev.iter().any(|e| e["t"] == "SKIPPED" && e["rule"] == "off"),
+        "the skip must reach events.jsonl: {ev:?}"
+    );
+    let settled = settled.lock().unwrap();
+    assert!(
+        settled
+            .iter()
+            .any(|(rule, status)| rule == "off" && *status == JobStatus::Skipped),
+        "the settle hook must observe the when-skip: {settled:?}"
+    );
+}
+
+/// Array grouping must respect per-instance runtime `when` gates: a
+/// gated-off sibling is filtered out before the array is formed, so it is
+/// never submitted as an element of its live sibling's job (issue #1627).
+#[test]
+fn when_gate_filters_a_skipped_sibling_out_of_an_array() {
+    let fx = setup();
+    let plan = sibling_plan(fx.workdir.path(), 2);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    // max_submitted = 1 selects only the first sibling in the wave, so the
+    // second reaches the sibling-scan gate path rather than being gated in
+    // the selection loop.
+    let executor = Arc::new(
+        ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(fixtures_dir())
+            .with_env("MOCK_SCHEDULER_DIR", &fx._state.path().to_string_lossy()),
+    );
+    let d = BackendDriver::new(
+        executor,
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(50),
+            poll_timeout: Some(std::time::Duration::from_secs(30)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: Some(Box::new(|sr: &crate::backend::ScheduledRule| {
+                    let skip = sr.rule.name == "sib_02";
+                    Box::pin(
+                        async move { skip.then(|| "condition evaluated to false".to_string()) },
+                    )
+                })),
+            },
+        ))
+        .unwrap();
+    let statuses: HashMap<String, JobStatus> =
+        records.iter().map(|r| (r.rule.clone(), r.status)).collect();
+    assert_eq!(statuses.get("sib_01"), Some(&JobStatus::Success));
+    assert_eq!(statuses.get("sib_02"), Some(&JobStatus::Skipped));
+    let ev = events(&fx);
+    let submitted: Vec<&str> = ev
+        .iter()
+        .filter(|e| e["t"] == "SUBMITTED")
+        .filter_map(|e| e["rule"].as_str())
+        .collect();
+    assert_eq!(
+        submitted,
+        vec!["sib_01"],
+        "only the gate-true sibling may be submitted: {ev:?}"
     );
 }

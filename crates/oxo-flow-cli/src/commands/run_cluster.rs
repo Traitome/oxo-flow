@@ -10,6 +10,7 @@
 use anyhow::{Context, Result};
 use colored::Colorize;
 use oxo_flow_core::backend::ScheduledPlan;
+use oxo_flow_core::backend::ScheduledRule;
 use oxo_flow_core::backend::SingularitySifOptions;
 use oxo_flow_core::backend::cluster::ClusterExecutor;
 use oxo_flow_core::backend::driver::{BackendDriver, CancelSignal, DriverConfig, DriverOptions};
@@ -773,6 +774,29 @@ fn expanded_config(args: &ClusterRunArgs<'_>) -> WorkflowConfig {
 }
 
 async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
+    // Runtime `when` gate false at dispatch (issue #1627): persist the
+    // false verdict and the skip attempt so status, config-change replay,
+    // and resource-ledger accounting match the local executor. Dependents
+    // were already released by the driver — a when-false skip is not a
+    // failure and does not block them.
+    if record.status == JobStatus::Skipped
+        && record.skip_reason.as_deref()
+            == Some(oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE)
+    {
+        let mut ck = args.checkpoint.lock().await;
+        ck.when_verdicts.insert(record.rule.clone(), false);
+        ck.failed_rules.remove(&record.rule);
+        ck.clear_running(&record.rule);
+        ck.record_skipped_attempt(
+            &record.rule,
+            oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE,
+        );
+        ck.clear_cluster_job(&record.rule);
+        if let Err(e) = ck.save_to_file_async(args.checkpoint_path).await {
+            tracing::warn!("Failed to save checkpoint: {e}");
+        }
+        return;
+    }
     // Skip-only records carry no completion credit. Return before taking
     // the lock: a blocked downstream wave can produce thousands of these,
     // and each one would otherwise pay a full checkpoint serialization.
@@ -826,6 +850,16 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
         None
     };
     let mut ck = args.checkpoint.lock().await;
+    // A terminal record only exists for a rule whose dispatch-time `when`
+    // gate (when present) allowed submission — record the true verdict the
+    // local executor records before execution, so a later config-change
+    // replay compares real verdicts instead of a stale pre-run false.
+    if config
+        .get_rule(&record.rule)
+        .is_some_and(|r| r.when.is_some())
+    {
+        ck.when_verdicts.insert(record.rule.clone(), true);
+    }
     match record.status {
         JobStatus::Success => {
             let rule = config.get_rule(&record.rule);
@@ -2144,6 +2178,66 @@ pub(crate) async fn run_on_cluster(
             Ok(())
         },
     );
+    // Dispatch-time `when` gate (issue #1627). `plan_submissions` prunes
+    // plan-time-false rules; runtime functions (`reads_count` / `wc_lines` /
+    // `file_size` / `regex_extract`) defer at plan time and can only be
+    // decided after their producer's job has settled. Re-evaluate every
+    // ready rule here with the SAME shared evaluator the local executor
+    // uses — typed config + wildcard scope, run workdir, workflow base dir —
+    // so a false variant is skipped instead of submitted alongside its
+    // mutually exclusive twin sharing declared outputs.
+    let when_shared_config = args.shared_config.clone();
+    let when_workdir = args.workdir.to_path_buf();
+    // Same workflow root the local executor passes as `base_dir` (issue
+    // #241): `file_exists(...)` resolves relative paths against it.
+    let when_base_dir = args.workflow_dir.to_path_buf();
+    let when_gate: Option<oxo_flow_core::backend::driver::WhenGateHook<'_>> = Some(Box::new(
+        move |sr: &ScheduledRule| {
+            let shared_config = when_shared_config.clone();
+            let workdir = when_workdir.clone();
+            let base_dir = when_base_dir.clone();
+            let rule = sr.rule.clone();
+            let wildcard_values = sr.wildcard_values.clone();
+            Box::pin(async move {
+                let condition = rule.when.clone()?;
+                let typed_config = {
+                    let guard = match shared_config.lock() {
+                        Ok(guard) => guard,
+                        Err(poisoned) => {
+                            tracing::warn!("shared config lock was poisoned — recovering");
+                            poisoned.into_inner()
+                        }
+                    };
+                    guard.config.clone()
+                };
+                let rule_name = rule.name.clone();
+                let evaluated = tokio::task::spawn_blocking(move || {
+                    oxo_flow_core::executor::process::evaluate_condition_at_execution(
+                        &condition,
+                        &typed_config,
+                        &wildcard_values,
+                        &workdir,
+                        Some(&base_dir),
+                    )
+                })
+                .await;
+                match evaluated {
+                    Ok(true) => None,
+                    Ok(false) => Some(
+                        oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE.to_string(),
+                    ),
+                    Err(join_err) => {
+                        tracing::error!(
+                            rule = %rule_name,
+                            error = %join_err,
+                            "when-condition evaluation task panicked — skipping the rule (fail closed)"
+                        );
+                        Some(format!("when-condition evaluation failed: {join_err}"))
+                    }
+                }
+            })
+        },
+    ));
     let run_result = driver
         .run(
             &mut plan,
@@ -2157,6 +2251,7 @@ pub(crate) async fn run_on_cluster(
                 on_submit: Some(Box::new(on_submit)),
                 on_settle: Some(on_settle),
                 cost_gate,
+                when_gate,
             },
         )
         .await;

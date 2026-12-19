@@ -178,6 +178,26 @@ pub type CostGateHook<'a> = Box<
         + 'a,
 >;
 
+/// Dispatch-time `when` gate hook (issue #1627): consulted for each rule
+/// immediately before the driver submits it, once its declared dependencies
+/// have settled and their outputs exist. `None` submits the rule; `Some(reason)`
+/// records it as `Skipped` (no scheduler job) and lets dependents proceed —
+/// the same semantics as the local executor's execution-time gate. The gate
+/// owns the evaluation policy (config, workflow root, workdir, wildcard
+/// scope), so this crate only carries the callback shape.
+///
+/// Async because the evaluation reads files for runtime functions
+/// (`reads_count` / `wc_lines` / `file_size` / `regex_extract`) and the
+/// caller may move that I/O onto the blocking pool.
+pub type WhenGateHook<'a> = Box<
+    dyn FnMut(
+            &ScheduledRule,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send + 'a>>
+        + Send
+        + 'a,
+>;
+
 /// Runtime-discovered `output_pattern` hook (issue #1581): invoked when a
 /// rule settles as completed, with the rule name. The hook runs the shared
 /// discovery pass (a no-op for non-producers) and returns any newly
@@ -220,6 +240,12 @@ pub struct DriverOptions<'a> {
     /// message rides in the terminal [`OxoFlowError::Config`] once the
     /// in-flight wave drains (see [`CostGateHook`]).
     pub cost_gate: Option<CostGateHook<'a>>,
+    /// Dispatch-time `when` gate (issue #1627): called for each rule right
+    /// before submission, after its dependencies have settled. `Some(reason)`
+    /// marks the rule skipped (when-false) without submitting it; `None`
+    /// proceeds. Mirrors the local executor's execution-time gate so
+    /// runtime-flipped mutually exclusive variants do not all submit.
+    pub when_gate: Option<WhenGateHook<'a>>,
 }
 
 /// Executes a static plan through a backend.

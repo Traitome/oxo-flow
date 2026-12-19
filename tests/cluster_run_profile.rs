@@ -630,6 +630,113 @@ shell = "echo b > out.txt"
     );
 }
 
+/// Runtime `when` gates must be re-evaluated at cluster dispatch (issue
+/// #1627). A preceding `resolve` rule writes one of two flag files; the
+/// short and long twins both defer at plan time (their runtime-function
+/// atoms reference files that do not exist yet) and declare the same
+/// output `out.txt`. The driver must decide both gates AFTER `resolve`
+/// settles and submit only the selected twin, not both racing for the
+/// shared output (the local executor's semantics). The archive rule
+/// depends on BOTH twins: a when-false skip releases dependents, so it
+/// still runs. The plan-time-false `extra` rule stays pruned. Parameterized
+/// both ways so selection is pinned in either direction.
+#[test]
+fn runtime_when_gate_selects_only_one_of_two_mutually_exclusive_twins() {
+    for (written, selected, rejected) in [("short", "short", "long"), ("long", "long", "short")] {
+        let dir = tempfile::tempdir().unwrap();
+        let workflow = format!(
+            r#"
+[workflow]
+name = "runtime-when"
+
+[config]
+run_extra = false
+
+[[rules]]
+name = "resolve"
+output = ["{written}.flag"]
+shell = "printf '{written}\n' > {written}.flag"
+
+[[rules]]
+name = "short"
+input = ["{written}.flag"]
+output = ["out.txt"]
+when = "wc_lines('short.flag') > 0"
+shell = "printf 'short' > out.txt"
+
+[[rules]]
+name = "long"
+input = ["{written}.flag"]
+output = ["out.txt"]
+when = "wc_lines('long.flag') > 0"
+shell = "printf 'long' > out.txt"
+
+[[rules]]
+name = "archive"
+depends_on = ["short", "long"]
+output = ["archive.txt"]
+when = "wc_lines('short.flag') > 0 || wc_lines('long.flag') > 0"
+shell = "cp out.txt archive.txt"
+
+[[rules]]
+name = "extra"
+output = ["extra.txt"]
+when = "config.run_extra"
+shell = "echo extra > extra.txt"
+"#
+        );
+        std::fs::write(dir.path().join("wf.oxoflow"), workflow).unwrap();
+        let profiles = dir.path().join("profiles");
+        std::fs::create_dir_all(&profiles).unwrap();
+        std::fs::write(profiles.join("slurm.toml"), CLUSTER_PROFILE).unwrap();
+        std::fs::create_dir_all(dir.path().join("sched")).unwrap();
+
+        let out = run(dir.path(), &["--profile", "slurm"]);
+        assert!(
+            out.status.success(),
+            "{selected} run failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let submitted = submitted_rules(dir.path());
+        let mut expected = vec![
+            "archive".to_string(),
+            "resolve".to_string(),
+            selected.to_string(),
+        ];
+        expected.sort();
+        assert_eq!(
+            submitted, expected,
+            "only the runtime-selected twin may be submitted (the rejected twin and \
+             the plan-time-false rule must not be): {submitted:?}"
+        );
+        assert!(!dir.path().join(format!("{rejected}.flag")).exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+            selected,
+            "the shared output must come from the selected twin"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("archive.txt")).unwrap(),
+            selected,
+            "the archive downstream of both twins must see the selected twin's output"
+        );
+        let ck: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join(".oxo-flow/checkpoint.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            ck["when_verdicts"][selected],
+            serde_json::json!(true),
+            "the dispatched twin must record a true runtime when verdict: {ck}"
+        );
+        assert_eq!(
+            ck["when_verdicts"][rejected],
+            serde_json::json!(false),
+            "the runtime-false twin must record a false when verdict: {ck}"
+        );
+    }
+}
+
 /// Condition 4: a profile without a `[cluster]` block keeps the local path,
 /// so existing config-only profiles are unaffected.
 #[test]

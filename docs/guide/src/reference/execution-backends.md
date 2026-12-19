@@ -139,6 +139,17 @@ the cluster path runs. The `when` gate then dominates `force_rules`: a
 `when`-false rule is never submitted, even when config-drift invalidation would
 force it, matching the local executor's gate ordering so mutually exclusive
 variants that share one output can never race (issue #1576).
+
+Runtime data-dependent `when` gates are re-evaluated at dispatch (issue #1627):
+once a rule's declared dependencies have settled, the driver invokes the same
+execution-time evaluator the local executor uses — typed `[config]` values plus
+the merged wildcard scope, the run workdir, and the workflow root — and records
+a gate that is false at dispatch as `Skipped` without submitting a scheduler
+job. Dependents are released as on the local path, and plan-time-false rules
+stay pruned. The check runs when the rule becomes ready, so a gate may read only
+files produced by declared upstream dependencies; a file written by an unrelated
+rule is as racy here as on the local executor.
+
 `tests/cluster_run_profile.rs` pins that combination to what the local executor
 actually executes from identical state.
 
