@@ -842,6 +842,309 @@ fn required_failure_cancels_inflight_siblings_without_keep_going() {
     assert_eq!(status["slow"], JobStatus::Cancelled);
 }
 
+/// Issue #1634: with fail-fast (no `-k`), a required failure must suppress
+/// the NEXT submission wave. `a` fails with scheduler exit code 7, `b`
+/// depends on `a`, and independent `c` is queued behind `max_submitted = 1`.
+/// Before the fix, round 2 dispatched `c` anyway.
+#[test]
+fn required_failure_halts_queued_independent_dispatch_without_keep_going() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("a", 30), ("b", 0), ("c", 0)]);
+    plan.rules.get_mut("b").unwrap().dependencies = vec!["a".to_string()];
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Completed)
+            .with_verdict("job-1", BackendJobStatus::Failed)
+            .with_accounting(
+                "job-1",
+                TerminalRecord {
+                    status: BackendJobStatus::Failed,
+                    exit_code: Some(7),
+                    ..TerminalRecord::default()
+                },
+            ),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    // The original required failure and its exit code are preserved.
+    let OxoFlowError::Execution { rule, message } = &err else {
+        panic!("expected OxoFlowError::Execution naming the failed rule, got: {err}");
+    };
+    assert_eq!(rule, "a");
+    assert!(
+        message.contains("exit code 7"),
+        "the original scheduler exit code must survive: {message}"
+    );
+    assert!(
+        message.contains('c'),
+        "the undispatched independent rule must be named: {message}"
+    );
+    assert!(!err.to_string().contains("driver stall"), "{err}");
+    let state = backend.state();
+    let st = state.lock().unwrap();
+    assert_eq!(
+        st.submit_count, 1,
+        "independent `c` must not be dispatched after the required failure"
+    );
+    assert!(
+        st.cancelled.is_empty(),
+        "nothing was in flight at failure time: {:?}",
+        st.cancelled
+    );
+    drop(st);
+    let ev = events(&fx);
+    assert!(
+        ev.iter().any(|e| e["t"] == "FAILED" && e["rule"] == "a"),
+        "{ev:?}"
+    );
+    assert!(
+        ev.iter().any(|e| e["t"] == "SKIPPED" && e["rule"] == "b"),
+        "the dependent must be recorded blocked: {ev:?}"
+    );
+    assert!(
+        !ev.iter().any(|e| e["rule"] == "c"),
+        "`c` must never be submitted or announced: {ev:?}"
+    );
+    let status = std::fs::read_to_string(fx.run_dir.path().join("jobs/a/status.json")).unwrap();
+    assert!(status.contains(r#""state":"FAILED""#), "{status}");
+    assert!(status.contains(r#""exit_code":7"#), "{status}");
+}
+
+/// Issue #1634 in-flight path: a required failure cancels the running
+/// sibling and suppresses the queued independent rule beyond the cap. The
+/// run ends with the original failed rule and its exit code.
+#[test]
+fn required_failure_cancels_inflight_and_halts_queued_independent() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("a", 30), ("slow", 20), ("c", 0)]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Pending)
+            .with_verdict("job-1", BackendJobStatus::Failed)
+            .with_verdict("job-2", BackendJobStatus::Running)
+            .with_accounting(
+                "job-1",
+                TerminalRecord {
+                    status: BackendJobStatus::Failed,
+                    exit_code: Some(7),
+                    ..TerminalRecord::default()
+                },
+            )
+            .cancel_settles_jobs(),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let err = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .unwrap_err();
+    let OxoFlowError::Execution { rule, message } = &err else {
+        panic!("expected OxoFlowError::Execution naming the failed rule, got: {err}");
+    };
+    assert_eq!(rule, "a");
+    assert!(message.contains("exit code 7"), "{message}");
+    let state = backend.state();
+    let st = state.lock().unwrap();
+    assert_eq!(st.submit_count, 2, "only `a` and `slow` were submitted");
+    assert_eq!(
+        st.cancelled,
+        vec!["job-2".to_string()],
+        "the in-flight sibling is cancelled and `c` is never submitted"
+    );
+    drop(st);
+    let ev = events(&fx);
+    assert!(
+        ev.iter()
+            .any(|e| e["t"] == "CANCELLED" && e["rule"] == "slow"),
+        "{ev:?}"
+    );
+    assert!(
+        ev.iter()
+            .any(|e| e["t"] == "SUBMITTED" && e["rule"] == "slow"),
+        "{ev:?}"
+    );
+    assert!(
+        !ev.iter().any(|e| e["rule"] == "c"),
+        "queued `c` must not be dispatched after the failure: {ev:?}"
+    );
+}
+
+/// Issue #1634 (`-k` control): keep-going preserves the historical
+/// behavior — the required failure is recorded, its dependent stays
+/// blocked, and the next ready independent rule still dispatches.
+#[test]
+fn keep_going_required_failure_keeps_dispatching_queued_independent() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("a", 30), ("b", 0), ("c", 0)]);
+    plan.rules.get_mut("b").unwrap().dependencies = vec!["a".to_string()];
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Completed)
+            .with_verdict("job-1", BackendJobStatus::Failed)
+            .with_accounting(
+                "job-1",
+                TerminalRecord {
+                    status: BackendJobStatus::Failed,
+                    exit_code: Some(7),
+                    ..TerminalRecord::default()
+                },
+            ),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: true,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .expect("--keep-going drains the remaining independent rule");
+    let state = backend.state();
+    let st = state.lock().unwrap();
+    assert_eq!(st.submit_count, 2, "`c` must still be submitted under -k");
+    assert!(st.cancelled.is_empty());
+    drop(st);
+    let by_rule: HashMap<&str, &JobRecord> = records.iter().map(|r| (r.rule.as_str(), r)).collect();
+    assert_eq!(by_rule["a"].status, JobStatus::Failed);
+    assert_eq!(by_rule["a"].exit_code, Some(7));
+    assert_eq!(by_rule["b"].status, JobStatus::Skipped);
+    assert_eq!(by_rule["c"].status, JobStatus::Success);
+}
+
+/// Issue #1634: a `required = false` failure never latches the halt —
+/// independent ready rules still dispatch and the run returns its records.
+#[test]
+fn non_required_failure_does_not_halt_independent_dispatch() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("a", 30), ("b", 0), ("c", 0)]);
+    plan.rules.get_mut("a").unwrap().rule.required = false;
+    plan.rules.get_mut("b").unwrap().dependencies = vec!["a".to_string()];
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Completed)
+            .with_verdict("job-1", BackendJobStatus::Failed)
+            .with_accounting(
+                "job-1",
+                TerminalRecord {
+                    status: BackendJobStatus::Failed,
+                    exit_code: Some(7),
+                    ..TerminalRecord::default()
+                },
+            ),
+    );
+    let d = BackendDriver::new(
+        backend.clone(),
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 1001,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+            },
+        ))
+        .expect("a non-required failure must not halt the run");
+    let state = backend.state();
+    let st = state.lock().unwrap();
+    assert_eq!(st.submit_count, 2, "`c` must still be submitted");
+    drop(st);
+    let by_rule: HashMap<&str, &JobRecord> = records.iter().map(|r| (r.rule.as_str(), r)).collect();
+    assert_eq!(by_rule["a"].status, JobStatus::Failed);
+    assert_eq!(by_rule["b"].status, JobStatus::Skipped);
+    assert_eq!(by_rule["c"].status, JobStatus::Success);
+}
+
 /// Issue #1595 (PR #1596 review): when every element of an array settles
 /// known-terminal in the same round, the failed element's own array base
 /// has nothing left to cancel. The driver pre-removed all settled ids
@@ -1950,6 +2253,9 @@ struct MockState {
     /// Model the scheduler cancelling an array: `cancel(base)` flips every
     /// non-terminal per-element verdict under `{base}_` to `Cancelled`.
     cancel_settles_elements: bool,
+    /// Model a plain-job cancellation: `cancel(job_id)` flips that job's
+    /// pending/running verdict to `Cancelled` (issue #1634 test).
+    cancel_settles_jobs: bool,
 }
 impl MockBackend {
     fn new(direct: bool, verdict: BackendJobStatus) -> Self {
@@ -2004,6 +2310,12 @@ impl MockBackend {
     /// verdicts after a cancel).
     fn cancel_settles_elements(self) -> Self {
         self.inner.lock().unwrap().cancel_settles_elements = true;
+        self
+    }
+    /// Model a plain-job cancel that reaches the queue: a running or pending
+    /// job settles as `Cancelled` on the next poll.
+    fn cancel_settles_jobs(self) -> Self {
+        self.inner.lock().unwrap().cancel_settles_jobs = true;
         self
     }
 }
@@ -2065,6 +2377,16 @@ impl ExecutorBackend for MockBackend {
     async fn cancel(&self, job_id: &str) -> Result<()> {
         let mut st = self.inner.lock().unwrap();
         st.cancelled.push(job_id.to_string());
+        if st.cancel_settles_jobs {
+            let current = st.verdicts.get(job_id).copied().or(st.verdict);
+            if matches!(
+                current,
+                Some(BackendJobStatus::Pending | BackendJobStatus::Running)
+            ) {
+                st.verdicts
+                    .insert(job_id.to_string(), BackendJobStatus::Cancelled);
+            }
+        }
         if st.cancel_settles_elements {
             let prefix = format!("{job_id}_");
             for (id, verdict) in st.verdicts.iter_mut() {

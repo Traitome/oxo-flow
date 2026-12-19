@@ -69,7 +69,10 @@ pub struct DriverConfig {
     /// until the queue drains, and leaves dependents of the failed rule
     /// blocked — the caller still fails the run because a required rule
     /// failed. `false` keeps the local executor's
-    /// abort-on-first-required-failure default.
+    /// abort-on-first-required-failure default: the first required failure
+    /// cancels every in-flight job and suppresses any further submission
+    /// wave (issue #1634), so queued independent rules and dependents are
+    /// never dispatched.
     ///
     /// This gates ONLY the required-failure decision: interrupts
     /// ([`Self::cancel`]) and driver-internal errors always cancel every
@@ -432,6 +435,20 @@ impl BackendDriver {
     }
 }
 
+/// Fail-fast halt state (issue #1634): latched when a `required = true` rule
+/// fails while [`DriverConfig::keep_going`] is false. Once set, the driver
+/// dispatches no further submission wave; jobs already in flight were
+/// cancelled at failure time and drain to terminal, and the run terminates
+/// naming this original failed rule (with its scheduler exit code when one
+/// was reported) rather than continuing with independent ready rules.
+#[derive(Debug, Clone)]
+struct RequiredFailure {
+    /// The required rule whose failure triggered the halt.
+    rule: String,
+    /// The scheduler-reported exit code for that failure, when known.
+    exit_code: Option<i32>,
+}
+
 /// Mutable state of one driver run, threaded through the round phases (see
 /// `BackendDriver::run`). The phases borrow only the fields they touch, so
 /// each one names exactly the state it mutates.
@@ -488,6 +505,10 @@ struct RunState<'d, 'o> {
     /// gate fires so a later, partially-costed total can never un-stop a
     /// run the operator already budget-capped.
     cost_stop: Option<String>,
+    /// Fail-fast halt (issue #1634): latched on the first required-rule
+    /// failure while `keep_going` is false. Suppresses every subsequent
+    /// submission wave; the run ends with this original failure.
+    required_failure: Option<RequiredFailure>,
     /// Absolute wall-clock deadline derived from `DriverConfig::poll_timeout`.
     deadline: Option<Instant>,
 }

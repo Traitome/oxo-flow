@@ -9,9 +9,9 @@
 //! already knows what finished.
 
 use super::{
-    InFlight, PENDING_HEARTBEAT_ROUNDS, RunState, UNKNOWN_SETTLE_ROUNDS, emit, record_t,
-    return_record_failure, sanitize, terminal_resources, withheld_array_resources, write_status,
-    write_status_full,
+    InFlight, PENDING_HEARTBEAT_ROUNDS, RequiredFailure, RunState, UNKNOWN_SETTLE_ROUNDS, emit,
+    record_t, return_record_failure, sanitize, terminal_resources, withheld_array_resources,
+    write_status, write_status_full,
 };
 use crate::backend::{BackendJobStatus, TerminalRecord};
 use crate::error::{OxoFlowError, Result};
@@ -35,6 +35,7 @@ impl RunState<'_, '_> {
             inflight,
             pending_rounds,
             unknown_rounds,
+            required_failure,
             ..
         } = self;
 
@@ -452,7 +453,9 @@ impl RunState<'_, '_> {
                                         &f.rule,
                                         &job_id,
                                         f.array_base.as_deref(),
+                                        Some(1),
                                         &mut round_cancel,
+                                        required_failure,
                                     )
                                     .await;
                                     let record = JobRecord {
@@ -598,7 +601,9 @@ impl RunState<'_, '_> {
                             &f.rule,
                             &job_id,
                             f.array_base.as_deref(),
+                            acct.as_ref().and_then(|a| a.exit_code),
                             &mut round_cancel,
+                            required_failure,
                         )
                         .await;
                         JobRecord {
@@ -717,16 +722,19 @@ impl RunState<'_, '_> {
 /// Apply required-rule failure semantics shared by every failed settle path
 /// (backend Failed verdict, and an `output_pattern` discovery hook error —
 /// issue #1581 review): a required rule failing without `--keep-going`
-/// cancels the remaining in-flight siblings (fail-fast, mirroring the local
-/// executor's abort-on-first-failure default); with `--keep-going` it warns
-/// and lets independent jobs continue. Non-required rules only record the
-/// failure. The caller still records the failed verdict, so a cleanup error
-/// is logged but never replaces that verdict (issue #1156).
+/// latches the fail-fast halt state (issue #1634 — no further submission
+/// waves may dispatch) and cancels the remaining in-flight siblings
+/// (fail-fast, mirroring the local executor's abort-on-first-failure
+/// default); with `--keep-going` it warns and lets independent jobs
+/// continue. Non-required rules only record the failure. The caller still
+/// records the failed verdict, so a cleanup error is logged but never
+/// replaces that verdict (issue #1156).
 struct RoundCancelContext {
     blind_array_bases: Vec<String>,
     cancelled_this_round: Vec<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_required_rule_failure(
     driver: &super::BackendDriver,
     plan: &crate::backend::ScheduledPlan,
@@ -734,12 +742,23 @@ async fn handle_required_rule_failure(
     rule: &str,
     job_id: &str,
     array_base: Option<&str>,
+    exit_code: Option<i32>,
     round_cancel: &mut RoundCancelContext,
+    required_failure: &mut Option<RequiredFailure>,
 ) {
     if !plan.rules[rule].rule.required {
         return;
     }
     if !driver.config.keep_going {
+        // Latch the first triggering failure: even if another required rule
+        // settles as Failed in the same or a later round, the run reports
+        // this original failure and its exit code.
+        if required_failure.is_none() {
+            *required_failure = Some(RequiredFailure {
+                rule: rule.to_string(),
+                exit_code,
+            });
+        }
         let mut siblings: Vec<(String, String, Option<String>)> = inflight
             .iter()
             .map(|(id, f)| (id.clone(), f.rule.clone(), f.array_base.clone()))

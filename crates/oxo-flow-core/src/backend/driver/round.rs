@@ -31,6 +31,7 @@ impl RunState<'_, '_> {
             opts,
             cost_stop,
             deadline,
+            required_failure,
             ..
         } = self;
 
@@ -99,6 +100,32 @@ impl RunState<'_, '_> {
             && submitted_this_round == 0
             && settled_this_round == 0
         {
+            // Issue #1634: a latched fail-fast halt is the primary
+            // diagnosis — report the original required failure (with its
+            // scheduler exit code when known) and the rules that will not
+            // run, never a generic stall.
+            if let Some(halt) = required_failure.as_ref() {
+                let mut pending: Vec<String> = plan
+                    .order
+                    .iter()
+                    .filter(|n| to_run_set.contains(*n) && !done.contains_key(*n))
+                    .cloned()
+                    .collect();
+                pending.sort();
+                let exit_code = halt
+                    .exit_code
+                    .map(|code| format!(" with exit code {code}"))
+                    .unwrap_or_default();
+                let message = format!(
+                    "required rule failed{exit_code} and cancelled its remaining in-flight jobs; {} rule(s) remain unable to run: [{}]",
+                    pending.len(),
+                    pending.join(", ")
+                );
+                return Err(OxoFlowError::Execution {
+                    rule: halt.rule.clone(),
+                    message,
+                });
+            }
             let mut failed: Vec<String> = done
                 .iter()
                 .filter(|(_, s)| **s == JobStatus::Failed)

@@ -90,9 +90,10 @@ keys matching nothing declared keep the literal spelling.
     `--profile` run.
     `--provenance` and `--keep-going` are honored there: checksums are
     recorded as each job settles, exactly like a local run; by default a
-    required rule's failure cancels every in-flight job, while `-k` lets
-    already-submitted independent jobs finish (dependents of the failed
-    rule stay blocked) and the run still exits non-zero — use
+    required rule's failure cancels every in-flight job and dispatches no
+    further wave (queued independent rules stay unsubmitted), while `-k`
+    lets already-submitted independent jobs finish (dependents of the
+    failed rule stay blocked) and the run still exits non-zero — use
     `required = false` for best-effort rules. A cancelled job records a
     terminal `CANCELLED` state in its `status.json`, and the run's terminal
     error names the original failed rule. Interrupts always cancel

@@ -1143,6 +1143,139 @@ fn cancelled_sibling_reaches_terminal_state_and_names_the_failed_rule() {
     std::fs::write(dir.path().join("RELEASE"), "").unwrap();
 }
 
+// ── Fail-fast halt on queued independent rules (issue #1634) ──────────
+
+/// `a` is required and fails with exit 7, `b` depends on `a`, and `c` is
+/// independent. `max_submitted = 1` keeps `c` queued for the next wave —
+/// exactly the shape that used to dispatch `c` after the required failure.
+const FAIL_FAST_HALT_WORKFLOW: &str = r#"
+[workflow]
+name = "cluster-fail-fast-halt"
+
+[[rules]]
+name = "a"
+output = ["a.txt"]
+shell = "exit 7"
+
+[[rules]]
+name = "b"
+input = ["a.txt"]
+output = ["b.txt"]
+shell = "echo b > b.txt"
+
+[[rules]]
+name = "c"
+output = ["c.txt"]
+shell = "echo c > c.txt"
+"#;
+
+const FAIL_FAST_HALT_PROFILE: &str = r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 1
+poll_interval = "200ms"
+"#;
+
+/// Issue #1634: with default fail-fast (no `-k`), the queued independent
+/// `c` must not be dispatched after `a` fails; `b` is blocked and the run
+/// exits with the original failure (exit code 7 preserved).
+#[test]
+fn required_failure_does_not_dispatch_queued_independent_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(FAIL_FAST_HALT_PROFILE));
+    std::fs::write(dir.path().join("wf.oxoflow"), FAIL_FAST_HALT_WORKFLOW).unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a required failure must fail the run:\n{stderr}"
+    );
+    assert!(
+        stderr.contains('a'),
+        "the original failed rule must be named:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("exit code 7"),
+        "the original failure exit code must survive:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("driver stall"),
+        "the original failure must not surface as a stall:\n{stderr}"
+    );
+
+    assert_eq!(
+        submitted_rules(dir.path()),
+        vec!["a".to_string()],
+        "the queued independent rule `c` must not be dispatched after the required failure"
+    );
+    assert!(!dir.path().join("c.txt").exists());
+    assert!(!dir.path().join("b.txt").exists());
+
+    let run_dir = dir.path().join(".oxo-flow/runs/latest");
+    let events = std::fs::read_to_string(run_dir.join("events.jsonl")).unwrap();
+    assert!(has_event(&events, "SUBMITTED", "a"), "{events}");
+    assert!(has_event(&events, "FAILED", "a"), "{events}");
+    assert!(
+        has_event(&events, "SKIPPED", "b"),
+        "the dependent must be recorded blocked:\n{events}"
+    );
+    assert!(
+        !events.lines().any(|line| {
+            serde_json::from_str::<serde_json::Value>(line).is_ok_and(|v| v["rule"] == "c")
+        }),
+        "`c` must have no event at all:\n{events}"
+    );
+    let status = std::fs::read_to_string(run_dir.join("jobs/a/status.json")).unwrap();
+    assert!(status.contains(r#""exit_code":7"#), "{status}");
+    let checkpoint = dir.path().join(".oxo-flow/checkpoint.json");
+    assert_eq!(
+        rule_run_status(&checkpoint, "a").as_deref(),
+        Some("failed"),
+        "the original failure must be recorded in the checkpoint"
+    );
+    assert_eq!(
+        rule_run_status(&checkpoint, "c"),
+        None,
+        "the undispatched independent rule must have no checkpoint run record"
+    );
+}
+
+/// Issue #1634 `-k` control: keep-going still dispatches the queued
+/// independent rule while the required failure still fails the run.
+#[test]
+fn keep_going_dispatches_queued_independent_after_required_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path(), Some(FAIL_FAST_HALT_PROFILE));
+    std::fs::write(dir.path().join("wf.oxoflow"), FAIL_FAST_HALT_WORKFLOW).unwrap();
+
+    let out = run(dir.path(), &["--profile", "slurm", "-k"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a required failure must still fail the run under -k:\n{stderr}"
+    );
+    assert_eq!(
+        submitted_rules(dir.path()),
+        vec!["a".to_string(), "c".to_string()],
+        "-k must keep dispatching the queued independent rule"
+    );
+    assert!(dir.path().join("c.txt").exists(), "`c` must run under -k");
+    assert!(!dir.path().join("b.txt").exists());
+
+    let events =
+        std::fs::read_to_string(dir.path().join(".oxo-flow/runs/latest/events.jsonl")).unwrap();
+    assert!(has_event(&events, "FAILED", "a"), "{events}");
+    assert!(has_event(&events, "SKIPPED", "b"), "{events}");
+    assert!(has_event(&events, "SUBMITTED", "c"), "{events}");
+    assert!(has_event(&events, "COMPLETED", "c"), "{events}");
+    assert!(
+        !stderr.contains("driver stall"),
+        "the original failure must not surface as a stall:\n{stderr}"
+    );
+}
+
 // ── Interrupt exit contract (issue #1093 follow-up) ────────────────────
 
 /// One rule that stays in flight until the signal, plus a dependent that

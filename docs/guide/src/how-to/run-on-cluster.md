@@ -590,7 +590,10 @@ On clusters, the scheduler enforces resources based on the generated directives.
     sibling elements of the failed array are cancelled. An array whose
     elements all settled known-terminal in the same round is not
     cancelled again, and multiple elements failing in one round scancel
-    the base once. The run exits non-zero. Each
+    the base once. No further submission wave is dispatched: an
+    independent rule still queued behind `max_submitted` is never
+    submitted, and the run exits non-zero naming the original failed rule
+    and its scheduler exit code. Each
     cancelled job records a terminal `CANCELLED` state in its
     `jobs/<rule>/status.json` (and a matching `CANCELLED` event), never
     the submit-time `PENDING`; the run's terminal error names the original
@@ -1083,7 +1086,7 @@ does to in-flight work:
 
 | Mode | Required rule fails | `required = false` rule fails |
 |---|---|---|
-| default | cancels every in-flight job, then exits non-zero | never cancels; failure recorded, dependents blocked, run exits 0 |
+| default | cancels every in-flight job and dispatches no further waves (queued independent rules stay unsubmitted), then exits non-zero | never cancels; failure recorded, dependents blocked, run exits 0 |
 | `-k` / `--keep-going` | in-flight jobs finish, ready independent instances keep dispatching until the queue drains, the failed rule's dependents stay blocked — then exits non-zero (a required rule failed) | same as default |
 
 Interrupts (Ctrl-C / SIGTERM / SIGHUP) and driver-internal errors always
@@ -1104,8 +1107,10 @@ Cluster submission honors the same fairness contract as local execution:
   starvation cannot persist.
 - **In-flight jobs are cancelled on a required failure by default**: when
   a required rule fails, the driver cancels every job already submitted
-  (`scancel`/`qdel`/`bkill`) before the run exits — no orphaned cluster
-  jobs. With `-k` / `--keep-going` those jobs instead finish, ready
+  (`scancel`/`qdel`/`bkill`) and dispatches no further waves — a ready
+  independent rule still waiting behind `max_submitted` is never
+  submitted — before the run exits, so no orphaned cluster jobs exist.
+  With `-k` / `--keep-going` those jobs instead finish, ready
   independent instances keep dispatching until the queue drains, the
   failed rule's dependents stay blocked, and the run still exits
   non-zero (see [Cluster flag surface](#cluster-flag-surface)).

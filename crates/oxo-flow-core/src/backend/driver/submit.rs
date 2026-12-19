@@ -23,6 +23,13 @@ impl RunState<'_, '_> {
     /// cap, ordered by effective priority (aging, issue #134); the tail
     /// passed over this round ages +1.
     pub(super) async fn submit_ready_wave(&mut self) -> Result<usize> {
+        // Required-failure fail-fast halt (issue #1634): once a required
+        // rule has failed without `-k`, no new wave may dispatch — ready
+        // independent rules stay unsubmitted while the cancelled in-flight
+        // wave drains and the run ends with the original failure.
+        if self.required_failure.is_some() {
+            return Ok(0);
+        }
         let Self {
             driver,
             plan,
