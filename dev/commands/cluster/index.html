@@ -5083,13 +5083,13 @@ profile:</p>
 <td><code>--with-dependencies</code></td>
 <td>—</td>
 <td>—</td>
-<td>Also write a dependency-aware <code>submit.sh</code> wrapper (job chains); the wrapper is generated, never run</td>
+<td>Also write a <code>submit.sh</code> wrapper that chains job IDs on SLURM/PBS/SGE/LSF; on cloud backends the generated wrapper does not wire job dependencies and submits all jobs immediately (in plan order) without dependency links. The wrapper is generated, never run</td>
 </tr>
 <tr>
 <td><code>--dry-run</code></td>
 <td>—</td>
 <td>—</td>
-<td>Same script generation without <code>submit.sh</code> (even with <code>--with-dependencies</code>) and without the submit-wrapper wording</td>
+<td>Same script generation without <code>submit.sh</code> (even with <code>--with-dependencies</code>); dependency plans lead with how to generate <code>submit.sh</code> or use <code>run --profile</code></td>
 </tr>
 </tbody>
 </table>
@@ -5098,6 +5098,13 @@ per-rule scripts plus (with <code>--with-dependencies</code>) a <code>submit.sh<
 you run yourself; <code>--dry-run</code> writes only the per-rule scripts and omits the
 wrapper. Use <code>run --profile &lt;NAME&gt;</code> with a <code>[cluster]</code> profile for a run
 that actually submits and tracks jobs.</p>
+<p>When the plan has rule dependency edges and <code>submit.sh</code> is omitted (no
+<code>--with-dependencies</code>, or any <code>--dry-run</code>), the summary does not present the
+flat scheduler glob as an unqualified next step: it warns that the manual
+command ignores dependency ordering and points at <code>--with-dependencies</code>
+(SLURM/PBS/SGE/LSF) or <code>run --profile</code> (cloud backends, whose generated
+<code>submit.sh</code> does not wire job dependencies). Flat/single-rule plans keep the
+plain <code>Submit with:</code> hint.</p>
 <p>One script is written per <strong>rule instance</strong>: wildcards expand first, so a
 scatter rule over three samples yields three scripts whose names match the
 instances <code>dry-run</code> plans.</p>
@@ -5153,9 +5160,18 @@ rather than on every sample's.</p>
 </span></code></pre></div>
 <p><code>--dry-run</code> still writes every script/manifest to the output directory — it prints
 <code>(dry-run) generating … job scripts … nothing is submitted</code> and ends with the
-submission line to review, e.g. <code>sbatch cluster_scripts/*.sh</code> for HPC schedulers
-(<code>.sh</code> scripts for SLURM/PBS/SGE/LSF; <code>.json</code> job manifests for Kubernetes,
-AWS Batch, GCP Batch, and Tencent Batch).</p>
+submission line to review, e.g. <code>sbatch --parsable cluster_scripts/*.sh</code> for HPC
+schedulers (<code>.sh</code> scripts for SLURM/PBS/SGE/LSF; <code>.json</code> job manifests for
+Kubernetes, AWS Batch, GCP Batch, and Tencent Batch). For a plan with rule
+dependency edges, <code>--dry-run</code> still omits <code>submit.sh</code> (even when
+<code>--with-dependencies</code> is passed), leads with how to generate it — re-run
+without <code>--dry-run</code> and with <code>--with-dependencies</code>, then
+<code>bash cluster_scripts/submit.sh</code> (or, when the flag was already passed, keep
+it on the real run) — and only offers the flat command as
+<code>Manual submit (ignores dependencies):</code>. On cloud backends it instead
+recommends <code>run --profile</code> for dependency-ordered execution and notes that
+the generated <code>submit.sh</code> does not wire job dependencies. Flat plans print
+the plain submission line unchanged.</p>
 <h3 id="check-job-status">Check job status<a class="headerlink" href="#check-job-status" title="Permanent link">#</a></h3>
 <p>In a workflow directory that has run through <code>run --profile &lt;cluster&gt;</code>,
 <code>status</code> reads the newest run directory (<code>.oxo-flow/runs/latest</code>, or
@@ -5253,7 +5269,11 @@ operator verifies via the rule's output files.</p>
 </span><span id="__span-17-7"><a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a>  ✓ cluster_scripts/bwa_align_S3.sh
 </span><span id="__span-17-8"><a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a>
 </span><span id="__span-17-9"><a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a>Done: 5 scripts written to cluster_scripts
-</span><span id="__span-17-10"><a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a>  Submit with: sbatch cluster_scripts/*.sh
+</span><span id="__span-17-10"><a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a>  Warning: this plan has rule dependencies; the manual command below ignores dependency ordering.
+</span><span id="__span-17-11"><a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a>  Recommended: re-run with --with-dependencies to generate a dependency-aware submit.sh, then submit with:
+</span><span id="__span-17-12"><a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a>    bash cluster_scripts/submit.sh
+</span><span id="__span-17-13"><a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a>  Manual submit (ignores dependencies):
+</span><span id="__span-17-14"><a id="__codelineno-17-14" name="__codelineno-17-14" href="#__codelineno-17-14"></a>    sbatch --parsable cluster_scripts/*.sh
 </span></code></pre></div>
 <h3 id="with-dependencies-output">With Dependencies Output<a class="headerlink" href="#with-dependencies-output" title="Permanent link">#</a></h3>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>oxo-flow v0.36.1 — Rust-native bioinformatics pipeline engine
@@ -5267,6 +5287,7 @@ operator verifies via the rule's output files.</p>
 </span><span id="__span-18-9"><a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>
 </span><span id="__span-18-10"><a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a>Done: 6 scripts written to cluster_scripts
 </span><span id="__span-18-11"><a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a>  Submit with: bash cluster_scripts/submit.sh
+</span><span id="__span-18-12"><a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a>  Or manually (ignores dependency ordering): sbatch --parsable cluster_scripts/*.sh
 </span></code></pre></div>
 <hr />
 <h2 id="generated-script-example">Generated Script Example<a class="headerlink" href="#generated-script-example" title="Permanent link">#</a></h2>
@@ -5413,6 +5434,11 @@ the read-only mount rules are specified once in
 </tr>
 </tbody>
 </table>
+<p>These dependency links are emitted for the four HPC schedulers. The generated
+<code>submit.sh</code> for the cloud backends (<code>kubernetes</code>, <code>aws-batch</code>, <code>gcp-batch</code>,
+<code>tencent-batch</code>) does not wire job dependencies — it submits all jobs
+immediately (in plan order) without dependency links — and its header says
+so, so use <code>run --profile</code> when execution order must be enforced.</p>
 <h3 id="element-wise-array-chaining-slurm">Element-wise array chaining (SLURM)<a class="headerlink" href="#element-wise-array-chaining-slurm" title="Permanent link">#</a></h3>
 <p>When a downstream rule has exactly one upstream dependency and BOTH scripts
 declare the same straight <code>#SBATCH --array=START-END</code> range (typically via
@@ -5488,6 +5514,22 @@ recorded at submit time and removed on settle, so a checkpoint's
 finish. A rule still recorded as <code>running</code>/<code>pending</code> after a driver crash is
 reconciled by <code>resume</code> — never trusted merely because its output file exists
 (a killed job can leave a partial file).</p>
+<p><code>when</code> gates follow the local executor's ordering: plan-time-false rules are
+pruned from the submission set (and dominate config-drift invalidation), while
+runtime data-dependent gates are re-evaluated at dispatch once a rule's
+declared dependencies have settled (issues #1576, #1627). A gate that is false
+at dispatch is recorded <code>Skipped</code> without submitting a scheduler job, and its
+dependents still run. An evaluator fault (a panicked condition task) is recorded
+<code>Failed</code> with exit code <code>-1</code> and no <code>when</code> verdict, and its dependents stay
+blocked; an interrupted evaluation is recorded <code>Cancelled</code> — neither is ever
+treated as a false-condition skip. A required gate failure or cancellation
+follows the normal required-failure fail-fast contract (<code>--keep-going</code> opts
+out): dispatch halts, in-flight jobs are cancelled, and the run ends through
+the same required-failure halt/reporting path a settled required failure uses
+(when rules remain unrun, the terminal error names the failed rule). A
+cancelled rule counts as failed rather than skipped. The re-check
+reads the run workdir on the submit host, so produced files consulted by a gate
+must be visible there (the shared filesystem the compute nodes write to).</p>
 <p>The run's scratch directory (<code>[engine] tmp_dir</code> / <code>OXO_FLOW_TMPDIR</code>) travels onto the cluster too: every submitted job script exports
 <code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code> to the resolved directory before the rule's command
 runs. Each job script isolates itself behind the same
@@ -5795,7 +5837,7 @@ checkpoint entry at all keep their historical freshness semantics.</p>
   final state instead of "not in the queue". The no-ids listing shows only
   live (queued or running) jobs — that is what the scheduler itself reports.</li>
 <li>Ensure the required environments (conda envs, docker images, etc.) are available on cluster nodes before submitting</li>
-<li>Use <code>--with-dependencies</code> for workflows where rules depend on each other — this ensures proper execution order</li>
+<li>Use <code>--with-dependencies</code> for workflows where rules depend on each other on SLURM/PBS/SGE/LSF — it writes a <code>submit.sh</code> that chains job IDs; without it (or in <code>--dry-run</code>) the summary warns that the flat command ignores dependency ordering. The generated <code>submit.sh</code> for cloud backends does not wire job dependencies (it submits all jobs immediately in plan order); use <code>run --profile</code> for dependency-ordered execution</li>
 </ul>
 
 
