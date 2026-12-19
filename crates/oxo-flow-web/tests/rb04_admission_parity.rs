@@ -113,13 +113,12 @@ inputs = { default = "bam_sorted_indexed" }
 fn cli_plan_inputs(value: &Value, rule: &str) -> Vec<String> {
     value["plan"]
         .as_array()
-        .expect("plan array")
-        .iter()
+        .into_iter()
+        .flatten()
         .find(|p| p["name"] == rule)
-        .map(|p| {
-            p["inputs_expanded"]
-                .as_array()
-                .expect("inputs_expanded array")
+        .and_then(|p| p["inputs_expanded"].as_array())
+        .map(|inputs| {
+            inputs
                 .iter()
                 .map(|v| v.as_str().unwrap_or_default().to_string())
                 .collect()
@@ -129,9 +128,15 @@ fn cli_plan_inputs(value: &Value, rule: &str) -> Vec<String> {
 
 /// Run the CLI `dry-run --json` on `toml` with the given overrides.
 /// Returns `(success, resolved_node_names_sorted, total_rules, call_inputs,
-/// stderr)`. `call_inputs` is `call`'s expanded inputs — the concrete evidence
-/// that `{config.input}` was resolved through the override.
-fn cli_dry_run(toml: &str, overrides: &[&str]) -> (bool, Vec<String>, u64, Vec<String>, String) {
+/// document, stderr)`. `call_inputs` is `call`'s expanded inputs — the
+/// concrete evidence that `{config.input}` was resolved through the override.
+/// The JSON document is parsed even when the preview refuses the plan
+/// (issue #1646: a missing required source input makes dry-run exit non-zero
+/// while still emitting the resolved plan and `blocked` findings).
+fn cli_dry_run(
+    toml: &str,
+    overrides: &[&str],
+) -> (bool, Vec<String>, u64, Vec<String>, Value, String) {
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("w.oxoflow");
     std::fs::write(&path, toml).expect("write workflow");
@@ -143,21 +148,28 @@ fn cli_dry_run(toml: &str, overrides: &[&str]) -> (bool, Vec<String>, u64, Vec<S
     let out = cmd.output().expect("spawn oxo-flow dry-run");
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    if !out.status.success() {
-        return (false, Vec::new(), 0, Vec::new(), stderr);
-    }
     let value: Value = serde_json::from_str(&stdout)
         .unwrap_or_else(|e| panic!("CLI stdout not JSON ({e}): {stdout}"));
     let mut order: Vec<String> = value["execution_order"]
         .as_array()
-        .expect("execution_order array")
-        .iter()
-        .map(|v| v.as_str().unwrap_or_default().to_string())
-        .collect();
+        .map(|entries| {
+            entries
+                .iter()
+                .map(|v| v.as_str().unwrap_or_default().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
     order.sort();
     let total = value["total_rules"].as_u64().unwrap_or_default();
     let call_inputs = cli_plan_inputs(&value, "call");
-    (true, order, total, call_inputs, stderr)
+    (
+        out.status.success(),
+        order,
+        total,
+        call_inputs,
+        value,
+        stderr,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -189,11 +201,39 @@ async fn overridden_config_routing_decides_admission_exactly_like_the_cli() {
         "override must be applied BEFORE admission so the re-routed graph is admitted: {body}"
     );
 
-    // The CLI sees the same override as a reroute, not a contract violation.
-    let (cli_ok, _, _, _, cli_err) = cli_dry_run(CONFIG_ROUTED_TYPED_WORKFLOW, &["input=other"]);
+    // The CLI resolves the same override as a reroute, not a contract
+    // violation. The re-routed input (`other.sam`) is an unproduced missing
+    // source, so the dry-run preview is now non-runnable (issue #1646) while
+    // still carrying the overridden graph — no BioType violation.
+    let (cli_ok, cli_order, cli_total, cli_call_inputs, cli_json, cli_err) =
+        cli_dry_run(CONFIG_ROUTED_TYPED_WORKFLOW, &["input=other"]);
     assert!(
-        cli_ok,
-        "CLI must also admit the overridden graph: {cli_err}"
+        !cli_ok,
+        "CLI dry-run must refuse the missing-source plan: {cli_err}"
+    );
+    for code in ["TYPE-001", "TYPE-002", "TYPE-003"] {
+        assert!(
+            !cli_err.contains(code),
+            "the override must remove the BioType violation ({code}): {cli_err}"
+        );
+    }
+    assert_eq!(
+        cli_order,
+        vec!["align".to_string(), "call".to_string()],
+        "the CLI must resolve both rules on the overridden graph: {cli_json}"
+    );
+    assert_eq!(cli_total, 2, "{cli_json}");
+    assert_eq!(
+        cli_call_inputs,
+        vec!["other.sam".to_string()],
+        "the CLI must resolve {{config.input}} through the override: {cli_json}"
+    );
+    assert_eq!(cli_json["runnable"], serde_json::json!(false), "{cli_json}");
+    assert!(
+        cli_json["blocked"].as_array().is_some_and(|blocked| blocked
+            .iter()
+            .any(|entry| entry["code"] == "MISSING_SOURCE" && entry["input"] == "other.sam")),
+        "the refusal must be the missing overridden source: {cli_json}"
     );
 }
 
@@ -220,7 +260,8 @@ async fn default_routing_rejects_the_same_typed_violation_in_web_and_cli() {
         assert!(message.contains(code), "web finding {code} missing: {body}");
     }
 
-    let (cli_ok, _, _, _, cli_err) = cli_dry_run(CONFIG_ROUTED_TYPED_WORKFLOW, &["input=aligned"]);
+    let (cli_ok, _, _, _, _, cli_err) =
+        cli_dry_run(CONFIG_ROUTED_TYPED_WORKFLOW, &["input=aligned"]);
     assert!(!cli_ok, "CLI must reject the same violation");
     for code in ["TYPE-001", "TYPE-002", "TYPE-003"] {
         assert!(
@@ -274,9 +315,23 @@ async fn web_admission_and_cli_preflight_agree_on_the_resolved_dag() {
         .as_u64()
         .unwrap_or_default();
 
-    let (cli_ok, cli_order, cli_total, cli_call_inputs, cli_err) =
+    let (cli_ok, cli_order, cli_total, cli_call_inputs, cli_json, cli_err) =
         cli_dry_run(CONFIG_ROUTED_TYPED_WORKFLOW, &["input=other"]);
-    assert!(cli_ok, "CLI dry-run must succeed: {cli_err}");
+    assert!(
+        !cli_ok,
+        "CLI dry-run must refuse the unproduced overridden source (issue #1646): {cli_err}"
+    );
+    assert_eq!(
+        cli_json["runnable"],
+        serde_json::json!(false),
+        "the refused preview must still report its resolved graph: {cli_json}"
+    );
+    assert!(
+        cli_json["blocked"].as_array().is_some_and(|blocked| blocked
+            .iter()
+            .any(|entry| entry["code"] == "MISSING_SOURCE" && entry["input"] == "other.sam")),
+        "the only blocker must be the missing overridden source: {cli_json}"
+    );
 
     // Same resolved rule set and size on both paths.
     assert_eq!(

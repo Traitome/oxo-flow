@@ -166,7 +166,14 @@ def main() -> int:
         (workdir / "ai.txt").write_text(prose)
 
         hit, matched, forbid_hit = score_seed(manifest, prose)
-        broken = not exit_ok or analysis_exit != 0
+        # For `dry-run`, `analysis_exit` IS the preview command and its
+        # expected code is `run_expect_exit` (a refused non-runnable preview
+        # exits non-zero by contract, issue #1646). For the report surfaces,
+        # the run code is checked against the manifest and the separate
+        # report --ai call must exit 0.
+        broken = not exit_ok or (
+            manifest["surface"] != "dry-run" and analysis_exit != 0
+        )
         rows.append(
             {
                 "id": manifest["id"],

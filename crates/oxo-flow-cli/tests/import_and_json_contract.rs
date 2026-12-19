@@ -193,12 +193,52 @@ shell = "cp {input} {output}"
     );
 
     let (ok, stdout, stderr) = run(&["dry-run", "--json", &workflow], dir.path());
-    assert!(ok, "dry-run is a preview and stays exit 0: {stderr}");
+    assert!(
+        !ok,
+        "dry-run must refuse a plan missing required source inputs (issue #1646): {stderr}"
+    );
     let document = parse_json(&stdout);
+    assert_eq!(
+        document["runnable"],
+        serde_json::json!(false),
+        "the refused plan must be marked non-runnable: {document}"
+    );
     assert_eq!(
         document["missing_inputs"],
         serde_json::json!(["inputs/A.txt", "inputs/B.txt"]),
         "dry-run --json must expose the same unproducible inputs: {document}"
+    );
+    let blocked = document["blocked"]
+        .as_array()
+        .expect("blocked must be an array");
+    assert_eq!(
+        blocked.len(),
+        2,
+        "one blocker per missing input: {document}"
+    );
+    assert!(
+        blocked
+            .iter()
+            .all(|entry| entry["code"] == "MISSING_SOURCE" && entry["kind"] == "missing_source"),
+        "blocked entries must carry the missing-source contract: {document}"
+    );
+    let mut blocked_inputs: Vec<&str> = blocked
+        .iter()
+        .map(|entry| entry["input"].as_str().expect("blocked input"))
+        .collect();
+    blocked_inputs.sort_unstable();
+    assert_eq!(
+        blocked_inputs,
+        vec!["inputs/A.txt", "inputs/B.txt"],
+        "{document}"
+    );
+    assert!(
+        stderr.contains("workflow is missing 2 required source inputs — no rule produces them"),
+        "dry-run must use run's wording: {stderr}"
+    );
+    assert!(
+        !stderr.contains("To execute:"),
+        "a non-runnable plan must not suggest a run command: {stderr}"
     );
 }
 
