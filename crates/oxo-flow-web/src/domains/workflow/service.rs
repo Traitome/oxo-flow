@@ -185,6 +185,9 @@ pub fn validate_pipeline(
     // per-template sets also exclude the rule's own write-back outputs from
     // directory satisfaction.
     let produced_by_template = oxo_flow_core::format::expanded_produced_paths_by_template(&config);
+    let excluded_by_template = produced_by_template
+        .as_ref()
+        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer);
     let produced: std::collections::HashSet<String> = produced_by_template
         .as_ref()
         .map(|by_template| by_template.values().flatten().cloned().collect())
@@ -205,7 +208,7 @@ pub fn validate_pipeline(
             continue;
         }
         let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
-        let own_outputs = produced_by_template
+        let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
         for input in &rule.input {
@@ -991,6 +994,30 @@ shell = "true"
             resp.missing_inputs,
             vec!["data_web_1633".to_string()],
             "declared Dir filter mismatch must be reported"
+        );
+
+        // Shared output path: upstream producer and consumer both declare
+        // `qc_shared_web_1633/a.txt`; the shared path satisfies the directory.
+        let shared = r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "prep"
+output = ["qc_shared_web_1633/a.txt"]
+shell = "true"
+
+[[rules]]
+name = "summary"
+input = ["qc_shared_web_1633/"]
+output = ["qc_shared_web_1633/a.txt"]
+shell = "true"
+"#;
+        let resp = validate_pipeline(shared, Some(dir.path())).unwrap();
+        assert!(
+            resp.missing_inputs.is_empty(),
+            "shared upstream output must satisfy the directory: {:?}",
+            resp.missing_inputs
         );
     }
 

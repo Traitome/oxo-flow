@@ -568,3 +568,66 @@ shell = "mkdir -p qc_self_1633 && printf report > qc_self_1633/report.txt"
     .unwrap();
     assert_missing_parity(dir.path(), "wf.oxoflow", &["qc_self_1633/"], &[]);
 }
+
+#[test]
+fn shared_output_directory_input_is_satisfied_everywhere() {
+    // Issue #1633 re-review: an upstream producer and the consumer both
+    // declaring the same path under the input directory must satisfy the
+    // directory on validate/dry-run/lint and let run execute.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "shared-output-dir"
+version = "0.1.0"
+
+[[rules]]
+name = "prep"
+output = ["qc_shared_1633/a.txt"]
+shell = "mkdir -p qc_shared_1633 && printf 'ok\n' > qc_shared_1633/a.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc_shared_1633/"]
+output = ["qc_shared_1633/a.txt"]
+shell = "true"
+"#,
+    )
+    .unwrap();
+    let validate = json_stdout(dir.path(), &["validate", "--json", "wf.oxoflow"]);
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let lint = json_stdout(dir.path(), &["lint", "--json", "wf.oxoflow"]);
+    assert_eq!(
+        sorted_strings(&validate["missing_inputs"]),
+        Vec::<String>::new(),
+        "shared upstream output must satisfy validate"
+    );
+    assert_eq!(
+        sorted_strings(&dry["missing_inputs"]),
+        Vec::<String>::new(),
+        "shared upstream output must satisfy dry-run"
+    );
+    let w020 = w020_messages(&lint);
+    assert!(
+        w020.is_empty(),
+        "shared upstream output must not warn: {w020:?}"
+    );
+
+    let out = oxo_flow()
+        .args(["run", "wf.oxoflow", "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("spawn run");
+    assert!(
+        out.status.success(),
+        "run must succeed with shared output:\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("qc_shared_1633/a.txt")).unwrap(),
+        "ok\n"
+    );
+}

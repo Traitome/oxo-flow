@@ -107,6 +107,9 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
     let produced_by_template = expanded
         .as_ref()
         .map(crate::readiness::produced_paths_by_template);
+    let excluded_by_template = produced_by_template
+        .as_ref()
+        .map(crate::readiness::exclusive_outputs_by_producer);
     let producible: Option<std::collections::HashSet<String>> = produced_by_template
         .as_ref()
         .map(|by_template| by_template.values().flatten().cloned().collect());
@@ -149,7 +152,7 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
         let mut checked_inputs: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         let input_kind = crate::dag::InputPathKind::of(rule);
-        let own_outputs = produced_by_template
+        let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
         // Check for path traversal (..) in inputs

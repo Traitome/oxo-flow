@@ -2237,14 +2237,18 @@ pub fn input_is_produced(produced: &HashSet<String>, input: &str, kind: InputPat
     input_is_produced_excluding(produced, input, kind, None)
 }
 
-/// [`input_is_produced`] with the consuming rule's own produced paths
-/// excluded from directory matches.
+/// [`input_is_produced`] with the consuming rule's producer-exclusive own
+/// produced paths excluded from directory matches.
 ///
 /// Exact path membership keeps the historical semantics (self-output exact
 /// matches still count), while a directory input is not satisfied by the
 /// consumer's own outputs under it: a write-back rule reading `qc/` and
 /// writing `qc/report.txt` must not look like it is produced by an upstream
-/// rule. Pass `None` when no rule context exists.
+/// rule. `excluded_outputs` must contain only outputs that NO other producer
+/// declares (see [`crate::readiness::exclusive_outputs_by_producer`]): when
+/// an upstream rule emits the same path, the shared output must remain in
+/// `produced` and satisfy the directory input. Pass `None` when no rule
+/// context exists.
 #[must_use]
 pub fn input_is_produced_excluding(
     produced: &HashSet<String>,
@@ -4269,6 +4273,18 @@ mod tests {
         let upstream = make_rule("prep", vec![], vec!["qc/a.txt"]);
         let consumer = make_rule("summary", vec!["qc/"], vec!["qc/report.txt"]);
         let dag = WorkflowDag::from_rules(&[upstream, consumer]).unwrap();
+        assert_eq!(
+            dag.producers_for_input("qc/", InputPathKind::Plain, Some("summary")),
+            vec!["prep"]
+        );
+        assert!(dag.input_has_producer("qc/", InputPathKind::Plain, Some("summary")));
+
+        // Shared output path: prep and summary both declare qc/a.txt. The
+        // directory match must credit prep, not discard the path because
+        // summary also declares it.
+        let shared_prep = make_rule("prep", vec![], vec!["qc/a.txt"]);
+        let shared_consumer = make_rule("summary", vec!["qc/"], vec!["qc/a.txt"]);
+        let dag = WorkflowDag::from_rules(&[shared_prep, shared_consumer]).unwrap();
         assert_eq!(
             dag.producers_for_input("qc/", InputPathKind::Plain, Some("summary")),
             vec!["prep"]

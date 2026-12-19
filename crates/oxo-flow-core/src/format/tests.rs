@@ -5746,6 +5746,38 @@ shell = "mkdir -p qc_self_1633 && echo report > qc_self_1633/report.txt"
 }
 
 #[test]
+fn validate_shared_output_directory_input_is_not_flagged() {
+    // Issue #1633 re-review: when an upstream rule declares the SAME path as
+    // the consumer's own output under its input directory, directory
+    // satisfaction must credit the upstream producer.
+    let toml = r#"
+[workflow]
+name = "test"
+
+[[rules]]
+name = "prep"
+input = []
+output = ["qc_shared_1633/a.txt"]
+shell = "mkdir -p qc_shared_1633 && touch qc_shared_1633/a.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc_shared_1633/"]
+output = ["qc_shared_1633/a.txt"]
+shell = "touch qc_shared_1633/a.txt"
+"#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let result = validate_format(&config);
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "W020" || d.code == "E010"),
+        "a shared upstream output under the directory must satisfy it: {result:?}"
+    );
+}
+
+#[test]
 fn validate_checks_existence_of_config_routed_input() {
     // Issue #467: a pure `{config.reference}` input was never
     // existence-checked (`is_concrete` keyed on the RAW template).

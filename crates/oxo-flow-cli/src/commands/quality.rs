@@ -1280,6 +1280,9 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
     // suppressed). Per-template sets let the rule's own write-back outputs
     // be excluded from directory satisfaction.
     let produced_by_template = oxo_flow_core::format::expanded_produced_paths_by_template(cfg);
+    let excluded_by_template = produced_by_template
+        .as_ref()
+        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer);
     let producible: Option<std::collections::HashSet<String>> = produced_by_template
         .as_ref()
         .map(|by_template| by_template.values().flatten().cloned().collect());
@@ -1305,7 +1308,7 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
             continue;
         }
         let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
-        let own_outputs = produced_by_template
+        let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
         for input in &rule.input {
@@ -1652,6 +1655,29 @@ shell = "true"
             missing,
             vec!["data_q_1633".to_string(), "qc_self_q_1633/".to_string()],
             "declared Dir mismatch/absent and self write-back must be reported: {missing:?}"
+        );
+
+        let shared = r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "prep"
+input = []
+output = ["qc_shared_q_1633/a.txt"]
+shell = "true"
+
+[[rules]]
+name = "summary"
+input = ["qc_shared_q_1633/"]
+output = ["qc_shared_q_1633/a.txt"]
+shell = "true"
+"#;
+        let cfg = oxo_flow_core::config::WorkflowConfig::parse(shared).unwrap();
+        let missing = collect_missing_inputs(&cfg, dir.path());
+        assert!(
+            missing.is_empty(),
+            "a path shared with an upstream producer must satisfy the directory: {missing:?}"
         );
     }
 

@@ -174,6 +174,37 @@ pub fn produced_paths_by_template(
     by_template
 }
 
+/// Filter per-producer output sets down to outputs that producer alone
+/// declares.
+///
+/// Shared declarations (two rules/templates naming the same path) are
+/// dropped from every producer's set: directory matching must still credit
+/// a shared path to the *other* producer instead of excluding it because
+/// the consuming rule also declares it. Callers pass these exclusive sets
+/// to [`crate::dag::input_is_produced_excluding`] so a rule's own
+/// write-back output is ignored only when no upstream producer shares it.
+pub fn exclusive_outputs_by_producer(
+    by_producer: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for outputs in by_producer.values() {
+        for output in outputs {
+            *counts.entry(output.as_str()).or_insert(0) += 1;
+        }
+    }
+    by_producer
+        .iter()
+        .map(|(producer, outputs)| {
+            let exclusive = outputs
+                .iter()
+                .filter(|output| counts.get(output.as_str()) == Some(&1))
+                .cloned()
+                .collect();
+            (producer.clone(), exclusive)
+        })
+        .collect()
+}
+
 /// Compute per-sample readiness on an expanded workflow config.
 ///
 /// Relative input paths resolve against `base_dir` — the directory the
@@ -221,8 +252,10 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
 
     // Inputs produced by the workflow itself are not readiness gatekeepers —
     // producing them is the DAG's job. Keep per-rule sets so a rule's own
-    // write-back outputs under its input directory never satisfy itself.
+    // write-back outputs under its input directory never satisfy itself
+    // (outputs shared with another producer stay excluded from exclusion).
     let produced_by_rule = produced_paths_by_rule(config);
+    let excluded_by_rule = exclusive_outputs_by_producer(&produced_by_rule);
     let produced: std::collections::HashSet<String> =
         produced_by_rule.values().flatten().cloned().collect();
 
@@ -264,7 +297,7 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
         // writing under them — the same shared matcher DAG edge inference
         // uses, excluding this rule's own write-back outputs.
         let input_kind = crate::dag::InputPathKind::of(rule);
-        let own_outputs = produced_by_rule.get(&rule.name);
+        let own_outputs = excluded_by_rule.get(&rule.name);
         for input in rule.input.iter() {
             let input = crate::executor::checkpoint::expand_config_in_path(input, &wildcard_values);
             // Skip what cannot be resolved yet (unknown config vars or globs)
@@ -1066,6 +1099,29 @@ mod tests {
             shell = "cat qc/a.txt > qc/report.txt"
         "#;
         let report = readiness_for(with_upstream, dir.path());
+        assert_eq!(report.missing_global, Vec::<String>::new(), "{report:#?}");
+
+        // Shared output path: the upstream producer and consumer both declare
+        // `qc/a.txt`; the shared path must not be excluded from directory
+        // satisfaction just because the consumer also declares it.
+        let shared = r#"
+            [workflow]
+            name = "self-write-shared"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "prep"
+            input = []
+            output = ["qc/a.txt"]
+            shell = "mkdir -p qc && touch qc/a.txt"
+
+            [[rules]]
+            name = "summary"
+            input = ["qc/"]
+            output = ["qc/a.txt"]
+            shell = "touch qc/a.txt"
+        "#;
+        let report = readiness_for(shared, dir.path());
         assert_eq!(report.missing_global, Vec::<String>::new(), "{report:#?}");
     }
 }

@@ -791,8 +791,11 @@ pub(crate) fn missing_source_findings(
         .collect();
     // Each rule's own outputs, so a write-back rule (`input = ["qc/"]`,
     // `output = ["qc/report.txt"]`) is not satisfied by its own directory
-    // artifacts when checking whether an upstream producer exists.
+    // artifacts when checking whether an upstream producer exists. Shared
+    // output paths (also declared by another rule) are not excluded.
     let produced_by_rule = oxo_flow_core::readiness::produced_paths_by_rule(config);
+    let excluded_by_rule =
+        oxo_flow_core::readiness::exclusive_outputs_by_producer(&produced_by_rule);
     let mut findings = Vec::new();
     for name in order {
         let Some(rule) = config.get_rule(name) else {
@@ -821,7 +824,7 @@ pub(crate) fn missing_source_findings(
         // under the directory — the same shared matcher DAG edge inference
         // uses, excluding this rule's own write-back outputs.
         let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
-        let own_outputs = produced_by_rule.get(&rule.name);
+        let own_outputs = excluded_by_rule.get(&rule.name);
         for pattern in missing {
             if reference_outputs.contains(&pattern) {
                 // Built by the [[references]] machinery later in this run.
@@ -1595,6 +1598,39 @@ shell = "cat qc/a.txt > qc/report.txt"
         assert!(
             findings.is_empty(),
             "an upstream producer still satisfies the directory: {findings:?}"
+        );
+
+        let shared = r#"
+[workflow]
+name = "self-write-shared"
+
+[[rules]]
+name = "prep"
+input = []
+output = ["qc/a.txt"]
+shell = "mkdir -p qc && touch qc/a.txt"
+
+[[rules]]
+name = "summary"
+input = ["qc/"]
+output = ["qc/a.txt"]
+shell = "touch qc/a.txt"
+"#;
+        let config = config_with_rules(shared);
+        let wildcard_values = config_placeholder_values(&config.config);
+        let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values).unwrap();
+        let order = dag.execution_order().unwrap();
+        let findings = source_gate_call(
+            &config,
+            &dag,
+            &order,
+            dir.path(),
+            dir.path(),
+            &wildcard_values,
+        );
+        assert!(
+            findings.is_empty(),
+            "a shared output declared by an upstream producer satisfies the directory: {findings:?}"
         );
     }
 

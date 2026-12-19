@@ -152,7 +152,9 @@ input) is satisfied when any upstream produced output lies under that
 directory (matching the declared `pattern` when present) — the same directory
 matching the DAG uses to infer its dependency edge, so a produced directory is
 not reported on a fresh workdir. The consuming rule's own write-back outputs
-under its input directory are excluded from directory satisfaction. The same expansion
+under its input directory are excluded from directory satisfaction, except
+for a path an upstream rule also declares (a shared output remains
+satisfied). The same expansion
 materializes `expand_inputs` entries, so an absent concrete reference such as
 `refs/{r}.fa` over `genomes = ["hg19", "hg38"]` is reported by `validate`,
 flagged by `lint` (W020), and listed by `dry-run` alike. That conservative

@@ -1842,7 +1842,8 @@ once per run; it is not gated on the file changing.
   cascade below), directory inputs produced by an upstream rule (any
   upstream producer writing under the directory satisfies it, matching
   the DAG's directory-edge inference; the consuming rule's own write-back
-  outputs do not satisfy it, so a fresh workdir needs no hand-made
+  outputs do not satisfy it unless an upstream rule also declares that
+  shared path, so a fresh workdir needs no hand-made
   directory), `[[references]]` outputs (built later in the same run),
   inputs discoverable through the workflow's `sample_pattern` directory,
   when-gated-off rules, zero-fan-out scatter rules, or `optional` rules.
