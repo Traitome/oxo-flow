@@ -714,14 +714,20 @@ The remediation depends on **why** the spec failed:
   entry; the hint says to correct the declared module name(s), `MODULEPATH`,
   or rule `envvars`. Both exit status and captured failure diagnostics are
   checked (catching legacy zero-exit errors such as `ERROR:150` conflicts or
-  prerequisite failures), probes are cached per rule environment + module list
-  and bound by `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s), and
-  bootstrap re-verifies on the blocking pool before it can log the environment
-  ready. A found-but-broken module wrapper is reported distinctly from a
-  missing module system (with a fix-the-wrapper hint naming the module command
-  and `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` for timeouts); hosts without a
-  module system keep the existing diagnosis, and legacy Environment Modules
-  3.x version responses (exit 1 with a valid `VERSION=...` body) are accepted.
+  prerequisite failures); on exit 0 only explicit/error-shaped diagnostics
+  fail, so benign banners such as `requires glibc/2.28` or `no error` pass.
+  Probes are cached per rule environment + module list and bound by
+  `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s, capped at 86400 s); the
+  version probe requires a version-shaped response (`Modules Release`,
+  `VERSION=`, Lmod/Lua, or version digits), rejects bare error words, and
+  detects direct-only `modulecmd` wrappers from the shell-first probe's exit
+  status. Bootstrap re-verifies on the blocking pool before it can log the
+  environment ready. A found-but-broken module wrapper is reported distinctly
+  from a missing module system (with a fix-the-wrapper hint naming the module
+  command and `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` for timeouts); hosts
+  without a module system keep the existing diagnosis, and legacy Environment
+  Modules 3.x version responses (exit 1 with a valid `VERSION=...` body) are
+  accepted.
 
 With `environment.prefer = [...]` (issue #1605) the preflight walks the
 rule's candidates in priority order and fails when the selected candidate

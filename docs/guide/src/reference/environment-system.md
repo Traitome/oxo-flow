@@ -208,11 +208,15 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
   against the engine cwd), and an empty value disables init sourcing. Prefers
   `command -v module` first (a sourced init-script function **or** a `module`
   executable on PATH), then `$LMOD_CMD` (must be absolute), then `modulecmd`
-  (shell-first or direct invocation). Requires a version probe with meaningful
-  output, rejecting error-like output; legacy Environment Modules 3.x, whose
-  `module --version` exits 1 while printing a valid `VERSION=...` body, is
-  accepted. A found-but-broken wrapper is reported as such, distinct from the
-  not-installed diagnosis.
+  (shell-first or direct invocation; the shell-first probe's exit status and
+  version shape select the mode). Requires a version-shaped probe response
+  (`Modules Release`, `VERSION=`, Lmod/Lua, or version digits) and rejects bare
+  error words such as `error`, `failed`, `cannot`, `invalid`, or `broken`; a
+  non-version error body from `modulecmd bash --version` switches to direct
+  invocation instead of becoming version output. Legacy Environment Modules
+  3.x, whose `module --version` exits 1 while printing a valid `VERSION=...`
+  body, is accepted. A found-but-broken wrapper is reported as such, distinct
+  from the not-installed diagnosis.
 - **Resolution**: Parses the module list from `environment.modules`
   (comma- and/or whitespace-separated; names are limited to `[A-Za-z0-9._/-]`
   and may not start with `-`)
@@ -227,11 +231,14 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
   diagnostics in captured stdout/stderr are checked — legacy Environment
   Modules / quiet Lmod wrappers can exit 0 while printing `Unable to locate a
   modulefile ...`, `ERROR:150` conflict, `ERROR:102` Tcl failure, prerequisite,
-  or broken-module-system diagnostics. An unresolvable module fails closed and
-  is named with its reason before the environment is marked ready; probes are
+  or broken-module-system diagnostics. On exit 0 only explicit/error-shaped
+  signatures fail, so benign banners such as `Loaded gcc/11.2 (requires
+  glibc/2.28)` or `no error` pass. An unresolvable module fails closed and is
+  named with its reason before the environment is marked ready; probes are
   cached per rule environment + init selection + module list and bounded by a
-  30 s default timeout (`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS`; async callers
-  run them on the blocking pool). Dry-run and global `env list`/`env check`
+  30 s default timeout (`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS`, capped at 86400
+  s; async callers run them on the blocking pool). Dry-run and global
+  `env list`/`env check`
   availability probes also run on the blocking pool. Reference-build
   environments verify modules on every build, including warm environment-cache
   hits. `validate` and static spec-file checks stay offline and host-independent.

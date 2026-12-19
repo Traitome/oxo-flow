@@ -15,7 +15,8 @@ use crate::error::{OxoFlowError, Result};
 use crate::executor::process::sensitive_env_refs;
 use crate::module_probe::{
     DEFAULT_MODULE_PROBE_TIMEOUT, MODULES_UNAVAILABLE_REASON, ModuleInitSpec, ModuleProbeCache,
-    ModuleProbeContext, module_command_prologue, render_module_init_script,
+    ModuleProbeContext, module_command_prologue, module_probe_timeout_from_ambient,
+    parse_module_probe_timeout_secs, render_module_init_script,
 };
 use crate::rule::EnvironmentSpec;
 
@@ -2812,8 +2813,9 @@ impl EnvironmentBackend for ModulesBackend {
         // module system — a broken wrapper that exits nonzero, prints
         // nothing, or prints error-like output must not be advertised.
         let context = ModuleProbeContext::from_process_env(&HashMap::new());
+        let timeout = module_probe_timeout_from_ambient(&|name| std::env::var_os(name));
         ModuleProbeCache::default()
-            .check_availability(&context, DEFAULT_MODULE_PROBE_TIMEOUT)
+            .check_availability(&context, timeout)
             .is_ok()
     }
 
@@ -3109,13 +3111,13 @@ impl EnvironmentResolver {
     }
 
     /// Timeout for module availability/load probes: the ambient
-    /// `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (positive whole seconds) when set
-    /// and valid, else the resolver default (30 s; tests may override with
+    /// `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (positive whole seconds, capped at
+    /// [`MAX_MODULE_PROBE_TIMEOUT_SECS`]) when set and valid, else the
+    /// resolver default (30 s; tests may override with
     /// `with_module_probe_timeout`).
     fn module_probe_timeout(&self) -> std::time::Duration {
         if let Some(raw) = self.module_ambient_var("OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS")
-            && let Ok(secs) = raw.to_string_lossy().trim().parse::<u64>()
-            && secs > 0
+            && let Some(secs) = parse_module_probe_timeout_secs(&raw.to_string_lossy())
         {
             return std::time::Duration::from_secs(secs);
         }
@@ -9110,7 +9112,7 @@ environment = {{ conda = "{spec}" }}
             custom.module_probe_timeout(),
             std::time::Duration::from_secs(45)
         );
-        for invalid in ["0", "", "not-a-number"] {
+        for invalid in ["0", "", "not-a-number", "18446744073709551616"] {
             let resolver = isolated_resolver(
                 dir.path(),
                 &[("OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS", invalid)],
@@ -9121,6 +9123,41 @@ environment = {{ conda = "{spec}" }}
                 "invalid value {invalid:?} must fall back to the default"
             );
         }
+        // Oversized positive values are capped so deadline arithmetic can
+        // never overflow (issue #1656 review).
+        let max_secs = u64::MAX.to_string();
+        let trillion = "1000000000000".to_string();
+        for huge in [max_secs.as_str(), trillion.as_str()] {
+            let resolver =
+                isolated_resolver(dir.path(), &[("OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS", huge)]);
+            assert_eq!(
+                resolver.module_probe_timeout(),
+                std::time::Duration::from_secs(crate::module_probe::MAX_MODULE_PROBE_TIMEOUT_SECS),
+                "oversized timeout {huge} must be capped"
+            );
+        }
+
+        // Fully exercise a probe under the overflowing value: the cached
+        // timeout and the probe deadline must not panic.
+        write_module_shim(
+            dir.path(),
+            "module",
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)'; exit 0; fi\n\
+             if [ \"$1\" = \"load\" ]; then exit 0; fi\n\
+             exit 1\n",
+        );
+        let huge_resolver = isolated_resolver(
+            dir.path(),
+            &[("OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS", max_secs.as_str())],
+        );
+        let spec = EnvironmentSpec {
+            modules: vec!["gcc/11.2".into()],
+            ..Default::default()
+        };
+        huge_resolver
+            .validate_spec(&spec)
+            .expect("capped timeout must not overflow or poison the probe cache");
     }
 
     #[cfg(unix)]
@@ -9221,5 +9258,91 @@ environment = {{ conda = "{spec}" }}
         assert!(err.contains("found"), "{err}");
         assert!(err.contains("no version output"), "{err}");
         assert!(!err.contains("not installed"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn module_system_error_banner_exit_zero_is_rejected() {
+        // A wrapper printing a bare ending "error" word (not "error:") must
+        // not pass the version or load checks just because it contains
+        // "module" (issue #1656 review).
+        let dir = tempfile::tempdir().unwrap();
+        write_module_shim(
+            dir.path(),
+            "module",
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"--version\" ]; then echo 'module system error'; exit 0; fi\n\
+             if [ \"$1\" = \"load\" ]; then echo 'module system error'; exit 0; fi\n\
+             exit 1\n",
+        );
+        let resolver = isolated_resolver(dir.path(), &[]);
+        assert!(!resolver.available_backends().contains(&"modules"));
+        let spec = EnvironmentSpec {
+            modules: vec!["gcc/11.2".into()],
+            ..Default::default()
+        };
+        let err = resolver.validate_spec(&spec).unwrap_err().to_string();
+        assert!(err.contains("version probe failed"), "{err}");
+        assert!(err.contains("error-like"), "{err}");
+        assert!(!err.contains("not installed"), "{err}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_only_modulecmd_with_shell_probe_error_is_detected() {
+        // A direct-only wrapper rejects the shell-first form with a non-version
+        // error; style detection must fall back to direct invocation instead
+        // of treating the error text as a shell-first version response.
+        let dir = tempfile::tempdir().unwrap();
+        write_module_shim(
+            dir.path(),
+            "modulecmd",
+            "#!/bin/sh\n\
+             if [ \"$1\" = \"bash\" ]; then echo 'modulecmd: bad shell' >&2; exit 2; fi\n\
+             if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)'; exit 0; fi\n\
+             if [ \"$1\" = \"load\" ]; then exit 0; fi\n\
+             exit 1\n",
+        );
+        let resolver = isolated_resolver(dir.path(), &[]);
+        assert!(resolver.available_backends().contains(&"modules"));
+        let spec = EnvironmentSpec {
+            modules: vec!["gcc/11.2".into()],
+            ..Default::default()
+        };
+        resolver
+            .validate_spec(&spec)
+            .expect("direct-only modulecmd must be invoked without the shell argument");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn modules_probe_accepts_benign_exit_zero_load_banners() {
+        for banner in [
+            "Loaded gcc/11.2 (requires glibc/2.28)",
+            "gcc/11.2 loaded (depends on glibc/2.28)",
+            "gcc/11.2 loaded with no error",
+            "conflict resolved; gcc/11.2 loaded",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            write_module_shim(
+                dir.path(),
+                "modulecmd",
+                &format!(
+                    "#!/bin/sh\n\
+                     if [ \"$1\" = \"bash\" ]; then shift; fi\n\
+                     if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)' >&2; exit 0; fi\n\
+                     if [ \"$1\" = \"load\" ]; then echo '{banner}' >&2; exit 0; fi\n\
+                     exit 1\n"
+                ),
+            );
+            let resolver = isolated_resolver(dir.path(), &[]);
+            let spec = EnvironmentSpec {
+                modules: vec!["gcc/11.2".into()],
+                ..Default::default()
+            };
+            resolver
+                .validate_spec(&spec)
+                .unwrap_or_else(|error| panic!("benign banner {banner:?} rejected: {error}"));
+        }
     }
 }

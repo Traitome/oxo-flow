@@ -133,12 +133,18 @@ while printing `Unable to locate a modulefile ...`, `ERROR:150` conflicts,
 `ERROR:102` Tcl failures, prerequisite errors, or a broken-module-system
 message). A module the host cannot resolve fails closed, naming the module
 and reason in the rule's `error`. Probes are cached per rule environment +
-init selection + module list and bounded by a 30 s default timeout
-(`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS`). A found-but-broken module wrapper
-(nonzero exit with an invalid version body, empty output, error-like version
-output) is reported as such — legacy Environment Modules 3.x, whose
-`module --version` exits 1 while still printing a valid `VERSION=...` body,
-is accepted; hosts without a module system keep the existing
+init selection + module list and bounded by
+`OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (default 30 s, capped at 86400 s). A
+found-but-broken module wrapper (nonzero exit with an invalid version body,
+empty output, or error words in place of a version banner) is reported as
+such — the version probe requires a version-shaped response
+(`Modules Release`, `VERSION=`, Lmod/Lua, or a version number), rejects bare
+error words, and detects a direct-only `modulecmd` from the shell-first probe's
+exit status. Legacy Environment Modules 3.x, whose `module --version` exits 1 while
+still printing a valid `VERSION=...` body, is accepted. Benign load banners
+(such as `requires glibc/2.28` or `no error`) are not treated as failures,
+while `ERROR:` codes, prerequisites, and broken-module-system messages fail
+even on exit 0. Hosts without a module system keep the existing
 unavailable-backend diagnosis. Without a workflow, global backend availability
 requires a meaningful version probe and ambient `MODULEPATH` is not read
 unless passed through the rule-shell policy.

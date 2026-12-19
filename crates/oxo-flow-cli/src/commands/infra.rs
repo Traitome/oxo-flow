@@ -210,17 +210,24 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                 result?;
             }
             None => {
-                // Issue #1656 review: availability probes spawn host
-                // processes; keep them off the async worker.
-                let resolver =
-                    std::sync::Arc::new(oxo_flow_core::environment::EnvironmentResolver::new());
-                let probe_resolver = std::sync::Arc::clone(&resolver);
-                let available = tokio::task::spawn_blocking(move || {
-                    probe_resolver
+                // Issue #1656 review: availability and resolved-binary probes
+                // spawn host processes; keep them off the async worker.
+                let (available, backends) = tokio::task::spawn_blocking(move || {
+                    let resolver = oxo_flow_core::environment::EnvironmentResolver::new();
+                    let available = resolver
                         .available_backends()
                         .into_iter()
                         .map(str::to_string)
-                        .collect::<Vec<_>>()
+                        .collect::<Vec<_>>();
+                    let backends = available
+                        .iter()
+                        .map(|b| EnvBackendJson {
+                            name: b.clone(),
+                            available: true,
+                            resolved_binary: resolver.resolved_backend_binary(b.as_str()),
+                        })
+                        .collect::<Vec<_>>();
+                    (available, backends)
                 })
                 .await
                 .context("backend availability probe task failed")?;
@@ -228,14 +235,7 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                     let doc = EnvListJson {
                         command: "env list",
                         workflow: None,
-                        backends: available
-                            .iter()
-                            .map(|b| EnvBackendJson {
-                                name: b.clone(),
-                                available: true,
-                                resolved_binary: resolver.resolved_backend_binary(b.as_str()),
-                            })
-                            .collect(),
+                        backends,
                         rules: Vec::new(),
                     };
                     doc.emit();
@@ -341,21 +341,14 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                 }
                 None => {
                     // No workflow provided: report global backend availability.
-                    // Issue #1656 review: probe on the blocking pool, not the
-                    // async worker.
+                    // Issue #1656 review: availability and resolved-binary
+                    // probes run on the blocking pool, not the async worker.
                     let resolver = std::sync::Arc::new(resolver);
                     let probe_resolver = std::sync::Arc::clone(&resolver);
-                    let (available, backends) = tokio::task::spawn_blocking(move || {
-                        let available = probe_resolver
-                            .available_backends()
-                            .into_iter()
-                            .map(str::to_string)
-                            .collect::<Vec<_>>();
-                        let backends = backend_rows(&probe_resolver);
-                        (available, backends)
-                    })
-                    .await
-                    .context("backend availability probe task failed")?;
+                    let backends =
+                        tokio::task::spawn_blocking(move || backend_rows(&probe_resolver))
+                            .await
+                            .context("backend availability probe task failed")?;
                     if json {
                         let doc = EnvCheckJson {
                             command: "env check",
@@ -374,7 +367,10 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                     for backend in
                         oxo_flow_core::environment::EnvironmentResolver::all_known_backends()
                     {
-                        if available.iter().any(|b| b.as_str() == *backend) {
+                        let row = backends
+                            .iter()
+                            .find(|row| row.name.as_str() == *backend && row.available);
+                        if let Some(row) = row {
                             // Surface WHICH binary resolves — on boxes with
                             // several conda-family installs, "conda ✓" alone
                             // hides which one a run would pick (issue #433).
@@ -383,7 +379,7 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                             // modules, ...) resolve structurally, so a
                             // missing annotation must NOT print "not found"
                             // for a backend that IS available.
-                            match resolver.resolved_backend_binary(backend) {
+                            match row.resolved_binary.as_deref() {
                                 Some(bin) if bin != *backend => {
                                     eprintln!("  {} {} (resolved: {})", "✓".green(), backend, bin);
                                 }

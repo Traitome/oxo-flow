@@ -422,7 +422,11 @@ async fn dry_run_command_inner(
         if rule.environment.is_empty() {
             continue;
         }
-        let key = format!("{:?}|{:?}", rule.environment, rule.envvars);
+        // HashMap iteration order is process-random; sort envvars so the
+        // dedup key is deterministic (and mirrors preflight's spec key).
+        let mut env_pairs: Vec<(&String, &String)> = rule.envvars.iter().collect();
+        env_pairs.sort();
+        let key = format!("{:?}|{:?}", rule.environment, env_pairs);
         if seen_probe_envs.insert(key) {
             let _ = env_resolver
                 .prepare_module_availability_async(&rule.environment, &rule.envvars)

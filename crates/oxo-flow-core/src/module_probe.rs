@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::environment::escape_for_sh_single_quote;
@@ -21,6 +21,30 @@ pub(crate) const MODULES_UNAVAILABLE_REASON: &str =
 
 /// Default bound for one module-system probe spawn (issue #1656 review F6).
 pub(crate) const DEFAULT_MODULE_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Upper bound for `OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS` (24 hours). Capping
+/// protects deadline arithmetic (`Instant::checked_add`) from overflow while
+/// still allowing deliberately long site probes.
+pub(crate) const MAX_MODULE_PROBE_TIMEOUT_SECS: u64 = 86_400;
+
+/// Parse a positive whole-seconds module-probe timeout, capped at
+/// [`MAX_MODULE_PROBE_TIMEOUT_SECS`]. Zero, negative, and unparseable values
+/// are invalid (callers fall back to the default).
+pub(crate) fn parse_module_probe_timeout_secs(raw: &str) -> Option<u64> {
+    let secs = raw.trim().parse::<u64>().ok()?;
+    (secs > 0).then_some(secs.min(MAX_MODULE_PROBE_TIMEOUT_SECS))
+}
+
+/// Resolve the probe timeout from an ambient environment lookup, used by
+/// both the resolver and `ModulesBackend::is_available`.
+pub(crate) fn module_probe_timeout_from_ambient(
+    ambient: &dyn Fn(&str) -> Option<OsString>,
+) -> Duration {
+    ambient("OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS")
+        .and_then(|raw| parse_module_probe_timeout_secs(&raw.to_string_lossy()))
+        .map(Duration::from_secs)
+        .unwrap_or(DEFAULT_MODULE_PROBE_TIMEOUT)
+}
 
 const MARKER_SYSTEM_PREFIX: &str = "OXO_FLOW_MODULE_SYSTEM:";
 const MARKER_MISSING: &str = "OXO_FLOW_MODULE_MISSING";
@@ -75,13 +99,22 @@ elif command -v modulecmd >/dev/null 2>&1; then
 __MARK_MODULECMD__
     _oxo_mc_style=bash
     _oxo_mc_ver="$(modulecmd bash --version 2>&1)"
+    _oxo_mc_rc=$?
     if [ -z "$_oxo_mc_ver" ]; then
         # Empty output means the shell-first form is unsupported (a direct-only
         # wrapper fails on the extra `bash` argument).
         _oxo_mc_style=direct
+    elif [ "$_oxo_mc_rc" -ne 0 ]; then
+        # Legacy Modules 3.x exits 1 while printing a valid version body;
+        # a nonzero exit with a non-version/error body means direct-only.
+        case "$_oxo_mc_ver" in
+            *[Ee]rror*|*[Bb]roken*|*[Uu]nknown*|*[Ii]nvalid*|*"bad shell"*|*"bad option"*|*"Unable to"*|*"not supported"*|*"unsupported"*|*"not allowed"*) _oxo_mc_style=direct ;;
+            *"VERSION="*[0-9]*|*"Modules Release"*[0-9]*|"Modules "[0-9]*|*"Version"*[0-9]*|*"version"*[0-9]*|*"Lmod"*[0-9]*|*"lmod"*[0-9]*|*"Lua"*[0-9]*|*"lua"*[0-9]*) _oxo_mc_style=bash ;;
+            *) _oxo_mc_style=direct ;;
+        esac
     else
         case "$_oxo_mc_ver" in
-            *[Uu]nknown*|*[Uu]sage*|*[Ii]nvalid*|*"not found"*|*"Unable to"*|*"ERROR:"*|*[Ee]rror:*|*[Bb]roken*|*"cannot"*|*"failed"*) _oxo_mc_style=direct ;;
+            *[Uu]nknown*|*[Uu]sage*|*[Ii]nvalid*|*"not found"*|*"Unable to"*|*"ERROR:"*|*"Error:"*|*"error:"*|*[Bb]roken*|*"cannot"*|*"Cannot"*|*"failed"*|*"Failed"*|*"bad shell"*|*"bad option"*|*"module system error"*) _oxo_mc_style=direct ;;
         esac
     fi
     _oxo_module() {
@@ -340,9 +373,17 @@ fn run_probe_script(context: &ModuleProbeContext, script: &str, timeout: Duratio
     };
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let stdout_reader = std::thread::spawn(move || read_all(stdout));
-    let stderr_reader = std::thread::spawn(move || read_all(stderr));
-    let deadline = Instant::now() + timeout;
+    let (reader_tx, reader_rx) = mpsc::channel();
+    let stdout_tx = reader_tx.clone();
+    let stdout_reader = std::thread::spawn(move || {
+        let _ = stdout_tx.send((true, read_all(stdout)));
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let _ = reader_tx.send((false, read_all(stderr)));
+    });
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .unwrap_or_else(|| Instant::now() + DEFAULT_MODULE_PROBE_TIMEOUT);
     let mut timed_out = false;
     let status_code = loop {
         match child.try_wait() {
@@ -370,8 +411,40 @@ fn run_probe_script(context: &ModuleProbeContext, script: &str, timeout: Duratio
             }
         }
     };
-    let stdout = stdout_reader.join().unwrap_or_default();
-    let stderr = stderr_reader.join().unwrap_or_default();
+    // Collect reader output with a bounded grace: a descendant that escaped
+    // the probe process group (e.g. double-forked) can keep the pipe write end
+    // open forever, and an unconditional join would defeat the timeout.
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let reader_grace = if timed_out {
+        Duration::from_millis(250)
+    } else {
+        Duration::from_secs(1)
+    };
+    let reader_deadline = Instant::now().checked_add(reader_grace);
+    let mut received = 0u8;
+    while received < 2
+        && let Some(remaining) =
+            reader_deadline.and_then(|d| d.checked_duration_since(Instant::now()))
+        && !remaining.is_zero()
+    {
+        match reader_rx.recv_timeout(remaining) {
+            Ok((true, bytes)) => {
+                stdout = bytes;
+                received += 1;
+            }
+            Ok((false, bytes)) => {
+                stderr = bytes;
+                received += 1;
+            }
+            Err(_) => break,
+        }
+    }
+    // Detach any reader thread still blocked on an inherited pipe; it will
+    // exit once the descendant closes the write end.
+    drop(reader_rx);
+    drop(stdout_reader);
+    drop(stderr_reader);
     let mut combined = String::from_utf8_lossy(&stdout).into_owned();
     if !stderr.is_empty() {
         if !combined.is_empty() && !combined.ends_with('\n') {
@@ -425,11 +498,11 @@ const FAILURE_DIAGNOSTICS: &[&str] = &[
     "module command not found",
 ];
 
-/// Broad load-failure signatures (issue #1656 review): legacy Environment
-/// Modules and quiet Lmod wrappers can exit 0 while printing conflict/Tcl/
-/// dependency/broken-wrapper diagnostics. Success banners such as
-/// `Loading gcc/11.2` or `Module gcc/11.2 loaded` do not match these.
-const LOAD_FAILURE_DIAGNOSTICS: &[&str] = &[
+/// Broad load-failure hints used only to extract a diagnosis from a probe
+/// whose exit status is already nonzero. Success-exit output is judged by the
+/// explicit, error-shaped signatures in [`line_is_explicit_load_failure`], so
+/// benign banners such as `Loaded gcc/11.2 (requires glibc/2.28)` pass.
+const NONZERO_LOAD_HINTS: &[&str] = &[
     "error:",
     "error ",
     "error:102",
@@ -462,17 +535,109 @@ const LOAD_FAILURE_DIAGNOSTICS: &[&str] = &[
     "module command not found",
 ];
 
-fn first_load_failure_diagnostic(text: &str) -> Option<String> {
+fn is_benign_success_line(lower: &str) -> bool {
+    lower.contains("no error")
+        || lower.contains("0 error")
+        || lower.contains("zero error")
+        || lower.contains("without error")
+        || lower.contains("no fail")
+        || lower.contains("0 fail")
+        || lower.contains("zero fail")
+        || lower.contains("without fail")
+}
+
+fn tokens_contain_error_word(lower: &str) -> bool {
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|token| !token.is_empty())
+        .any(|token| {
+            matches!(
+                token,
+                "error"
+                    | "errors"
+                    | "failed"
+                    | "failure"
+                    | "fatal"
+                    | "cannot"
+                    | "broken"
+                    | "invalid"
+                    | "unknown"
+                    | "unable"
+            )
+        })
+}
+
+/// A line that is unambiguously a load error even when the wrapper exits 0.
+fn line_is_explicit_load_failure(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    if FAILURE_DIAGNOSTICS
+        .iter()
+        .any(|pattern| lower.contains(pattern))
+    {
+        return true;
+    }
+    if lower.contains("tcl command execution failed")
+        || lower.contains("module system broken")
+        || lower.contains("module system error")
+        || lower.contains("could not")
+        || lower.contains("cannot load")
+        || lower.contains("failed to load")
+        || lower.contains("broken module")
+    {
+        return true;
+    }
+    if is_benign_success_line(&lower) {
+        return false;
+    }
+    lower.contains("error:") || lower.starts_with("error") || tokens_contain_error_word(&lower)
+}
+
+fn first_load_failure_diagnostic(text: &str, success_exit: bool) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && line_is_explicit_load_failure(trimmed) {
+            return Some(truncate_diag(trimmed));
+        }
+    }
+    if !success_exit {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            if NONZERO_LOAD_HINTS
+                .iter()
+                .any(|pattern| lower.contains(pattern))
+            {
+                return Some(truncate_diag(trimmed));
+            }
+        }
+    }
+    None
+}
+
+/// Error words rejected in version output, by word boundary.
+fn first_version_error_word(text: &str) -> Option<String> {
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
         let lower = trimmed.to_ascii_lowercase();
-        if FAILURE_DIAGNOSTICS
-            .iter()
-            .chain(LOAD_FAILURE_DIAGNOSTICS.iter())
-            .any(|pattern| lower.contains(pattern))
+        if tokens_contain_error_word(&lower)
+            || lower.contains("could not")
+            || lower.contains("bad shell")
+            || lower.contains("bad option")
+            || lower.contains("command not found")
+            || lower.contains("not found")
+            || lower.contains("no such")
+            || lower.contains("unknown shell")
+            || lower.contains("invalid shell")
+            || lower.contains("usage:")
         {
             return Some(truncate_diag(trimmed));
         }
@@ -480,63 +645,33 @@ fn first_load_failure_diagnostic(text: &str) -> Option<String> {
     None
 }
 
-fn first_failure_diagnostic(text: &str) -> Option<String> {
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+/// Whether the output looks like a module-system version banner rather than
+/// an arbitrary string that merely mentions "module" or a digit.
+fn has_version_shape(text: &str) -> bool {
+    text.lines().any(|line| {
+        let lower = line.trim().to_ascii_lowercase();
+        let has_digit = lower.bytes().any(|byte| byte.is_ascii_digit());
+        if !has_digit {
+            return false;
         }
-        let lower = trimmed.to_ascii_lowercase();
-        if FAILURE_DIAGNOSTICS
-            .iter()
-            .any(|pattern| lower.contains(pattern))
-        {
-            return Some(truncate_diag(trimmed));
-        }
-    }
-    None
+        lower.starts_with("version=")
+            || lower.contains("version")
+            || lower.contains("lmod")
+            || lower.contains("modules based on lua")
+            || lower.starts_with("modules release")
+            || lower.starts_with("modules ")
+    })
 }
-
-const VERSION_ERROR_MARKERS: &[&str] = &[
-    "unknown shell",
-    "invalid shell",
-    "unknown option",
-    "invalid option",
-    "unknown command",
-    "invalid command",
-    "usage:",
-    "command not found",
-    "not found",
-    "no such file",
-    "error:",
-    "failed to",
-    "unable to",
-    "broken",
-    "cannot",
-];
 
 fn version_output_valid(text: &str) -> Result<(), String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err("produced no version output".to_string());
     }
-    if let Some(diag) = first_failure_diagnostic(trimmed) {
-        return Err(format!("printed an error: {diag}"));
+    if let Some(diag) = first_version_error_word(trimmed) {
+        return Err(format!("printed error-like output: {diag}"));
     }
-    for line in trimmed.lines() {
-        let lower = line.to_ascii_lowercase();
-        if VERSION_ERROR_MARKERS
-            .iter()
-            .any(|marker| lower.contains(marker))
-        {
-            return Err(format!(
-                "printed error-like output: {}",
-                truncate_diag(line.trim())
-            ));
-        }
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if !lower.contains("module") && !trimmed.chars().any(|c| c.is_ascii_digit()) {
+    if !has_version_shape(trimmed) {
         return Err(format!(
             "produced unrecognized output: {}",
             truncate_diag(trimmed)
@@ -706,7 +841,7 @@ fn probe_modules(
     for token in tokens {
         match sections.get(token) {
             Some(section) if section.rc != 0 => {
-                let reason = match first_load_failure_diagnostic(&section.body) {
+                let reason = match first_load_failure_diagnostic(&section.body, false) {
                     Some(diag) => {
                         format!("module load failed (exit status {}): {diag}", section.rc)
                     }
@@ -715,7 +850,7 @@ fn probe_modules(
                 failures.push((token.clone(), reason));
             }
             Some(section) => {
-                if let Some(diag) = first_load_failure_diagnostic(&section.body) {
+                if let Some(diag) = first_load_failure_diagnostic(&section.body, true) {
                     failures.push((
                         token.clone(),
                         format!("module load reported an error despite exit 0: {diag}"),
@@ -764,7 +899,7 @@ impl ModuleProbeCache {
         let mut cache = self
             .availability
             .lock()
-            .expect("module probe cache mutex poisoned");
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(cached) = cache.get(context.cache_key()) {
             return cached.clone();
         }
@@ -783,7 +918,7 @@ impl ModuleProbeCache {
         let mut cache = self
             .load_probes
             .lock()
-            .expect("module probe cache mutex poisoned");
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(cached) = cache.get(&key) {
             return cached.clone();
         }
@@ -831,5 +966,115 @@ mod tests {
         assert_eq!(paths, &vec![expected.clone()]);
         let rendered = render_module_init_script(&spec);
         assert!(rendered.contains(&expected), "{rendered}");
+    }
+
+    #[test]
+    fn version_output_requires_a_version_banner_and_rejects_error_words() {
+        for valid in [
+            "Modules Release 5.0 (fake)",
+            "VERSION=3.2.10",
+            "Modules based on Lua: Version 8.7.55",
+            "Modules 5.0",
+            "Lmod version 8.7.55",
+        ] {
+            assert!(
+                version_output_valid(valid).is_ok(),
+                "valid version banner rejected: {valid:?}"
+            );
+        }
+        for invalid in [
+            "module system error",
+            "modulecmd: bad shell",
+            "Modules Release 5.0 (broken)",
+            "modulecmd 5.0",
+            "command 5.0",
+            "Unable to locate a modulefile for 'x'",
+            "Unknown shell type '(--version)'",
+            "broken wrapper",
+        ] {
+            assert!(
+                version_output_valid(invalid).is_err(),
+                "invalid version output accepted: {invalid:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn exit_zero_load_diagnostics_allow_benign_banners() {
+        let benign = [
+            "Loaded gcc/11.2 (requires glibc/2.28)",
+            "gcc/11.2 loaded (depends on glibc/2.28)",
+            "gcc/11.2 loaded with no error",
+            "conflict resolved; gcc/11.2 loaded",
+            "gcc/11.2 loaded (0 errors)",
+            "gcc/11.2 loaded without failures",
+        ];
+        for line in benign {
+            assert!(
+                first_load_failure_diagnostic(line, true).is_none(),
+                "benign success banner rejected: {line:?}"
+            );
+        }
+        let errors = [
+            "module system error",
+            "ERROR:150: Module 'gcc/11.2' conflicts with 'clang/14'",
+            "ERROR:102: Tcl command execution failed: setenv(FOO,,)",
+            "ERROR:151: Module 'gcc/11.2' depends on 'dep/1'",
+            "Unable to locate a modulefile for 'missing/1'",
+            "Lmod has detected the following error: The following module(s) are unknown: \"x\"",
+            "module system broken",
+            "failed to load module gcc/11.2",
+            "gcc/11.2: error: bad modulefile",
+            "ERROR",
+        ];
+        for line in errors {
+            assert!(
+                first_load_failure_diagnostic(line, true).is_some(),
+                "error diagnostic missed on exit 0: {line:?}"
+            );
+        }
+        // On a nonzero exit the broad hints still extract a useful detail.
+        assert!(
+            first_load_failure_diagnostic("Loaded gcc/11.2 (requires glibc/2.28)", false).is_some()
+        );
+    }
+
+    #[test]
+    fn timeout_parser_caps_oversized_values() {
+        assert_eq!(parse_module_probe_timeout_secs("30"), Some(30));
+        assert_eq!(parse_module_probe_timeout_secs(" 45 "), Some(45));
+        assert_eq!(
+            parse_module_probe_timeout_secs(&u64::MAX.to_string()),
+            Some(MAX_MODULE_PROBE_TIMEOUT_SECS)
+        );
+        assert_eq!(
+            parse_module_probe_timeout_secs("1000000000000"),
+            Some(MAX_MODULE_PROBE_TIMEOUT_SECS)
+        );
+        assert_eq!(parse_module_probe_timeout_secs("0"), None);
+        assert_eq!(parse_module_probe_timeout_secs("-1"), None);
+        assert_eq!(parse_module_probe_timeout_secs("bad"), None);
+    }
+
+    #[test]
+    fn probe_cache_recovers_from_poisoned_locks() {
+        let cache = ModuleProbeCache::default();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _availability = cache.availability.lock().unwrap();
+            let _loads = cache.load_probes.lock().unwrap();
+            panic!("poison probe caches");
+        }));
+        let ambient = |name: &str| match name {
+            "OXO_FLOW_MODULE_INIT_PATHS" => Some(OsString::new()),
+            "PATH" => Some(OsString::from("/nonexistent")),
+            _ => None,
+        };
+        let context = ModuleProbeContext::new(&HashMap::new(), &ambient);
+        let _ = cache.check_availability(&context, Duration::from_millis(50));
+        let _ = cache.check_modules(
+            &["gcc/11.2".to_string()],
+            &context,
+            Duration::from_millis(50),
+        );
     }
 }

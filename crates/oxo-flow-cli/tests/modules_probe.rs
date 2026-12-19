@@ -332,6 +332,11 @@ fn broken_module_wrappers_are_unavailable() {
             "version probe failed",
         ),
         ("empty output", "#!/bin/sh\nexit 0\n", "no version output"),
+        (
+            "bare error word",
+            "#!/bin/sh\necho 'module system error'\nexit 0\n",
+            "version probe failed",
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let bin = tempfile::tempdir().unwrap();
@@ -513,6 +518,69 @@ fn modulecmd_shell_first_and_direct_shims_resolve_modules() {
         let error = v["rules"][0]["error"].as_str().unwrap();
         assert!(error.contains("missing/1"), "{label}: {v}");
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn overflowing_module_probe_timeout_is_capped_not_a_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let log = dir.path().join("module-calls.log");
+    write_fake_module(bin.path(), &log, "missing/");
+    write_file(dir.path(), "w.oxoflow", MODULE_WF);
+    let out = oxo()
+        .args(["env", "check", "w.oxoflow", "--json"])
+        .env("PATH", shim_path(bin.path()))
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .env("OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS", u64::MAX.to_string())
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "an oversized timeout must be capped, not panic: {}",
+        stderr(&out)
+    );
+    let v: Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["all_ok"], true, "{v}");
+    assert_eq!(v["rules"][0]["backend"], "modules", "{v}");
+}
+
+#[test]
+#[cfg(unix)]
+fn direct_only_modulecmd_with_shell_error_probe_still_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    write_shim(
+        bin.path(),
+        "modulecmd",
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"bash\" ]; then echo 'modulecmd: bad shell' >&2; exit 2; fi\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'Modules Release 5.0 (fake)'; exit 0; fi\n\
+         if [ \"$1\" = \"load\" ]; then exit 0; fi\n\
+         exit 1\n",
+    );
+    write_file(dir.path(), "w.oxoflow", MODULE_WF);
+    let path = shim_path(bin.path());
+
+    let out = oxo()
+        .args(["env", "check", "w.oxoflow"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+
+    let out = oxo()
+        .args(["run", "w.oxoflow"])
+        .env("PATH", &path)
+        .env("OXO_FLOW_MODULE_INIT_PATHS", "")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(dir.path().join("align.txt").exists());
 }
 
 #[test]
