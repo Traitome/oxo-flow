@@ -4510,6 +4510,7 @@ fn when_grouped_regex_escaped_parens_are_quote_aware_issue_1622() {
     // Escaped backslash before the closing quote (`\\` = literal regex
     // backslash) must still close the quoted argument: a quote after an even
     // run of backslashes is a delimiter, not an escaped quote.
+    assert!(ev(r"regex_extract('trail.txt', '([0-9]+) \\', 1) == 7"));
     assert!(!ev(r"regex_extract('trail.txt', '([0-9]+) \\', 1) > 7"));
 
     // Wildcard-scoped grouped gate (the reported form).
@@ -4522,6 +4523,72 @@ fn when_grouped_regex_escaped_parens_are_quote_aware_issue_1622() {
         &wildcards,
         Some(dir.path()),
         None
+    ));
+}
+
+#[test]
+fn when_unbalanced_quotes_fail_closed_issue_1622() {
+    // Issue #1622 review: the quote-aware scanners cannot tokenize an
+    // expression with an unterminated quote. Reject it as No up front so the
+    // evaluator never falls through to its default-Yes verdict (and never
+    // lets a true `||` branch short-circuit or `!` flip the malformed
+    // expression to yes).
+    use super::process::{
+        evaluate_condition, evaluate_condition_with_wildcards_and_base_dir,
+        evaluate_condition_with_workdir_and_base_dir,
+    };
+
+    let mut config = HashMap::new();
+    config.insert(
+        "mode".to_string(),
+        toml::Value::String("illumina".to_string()),
+    );
+    config.insert("a".to_string(), toml::Value::Boolean(true));
+    config.insert("fallback".to_string(), toml::Value::Boolean(false));
+    let empty = HashMap::new();
+    let dir = tempfile::tempdir().unwrap();
+
+    // Exact repro: unterminated quote inside a parenthesized group used to
+    // skip the stripped-group path and fall through to default Yes.
+    assert!(!evaluate_condition("(config.mode == 'fast)", &config));
+    // Even when the unterminated literal starts with the config value, the
+    // malformed expression is false rather than comparison-stripped.
+    assert!(!evaluate_condition("(config.mode == 'illumina)", &config));
+    // Both wrapper phases reject it as false.
+    assert!(!evaluate_condition_with_wildcards_and_base_dir(
+        "(config.mode == 'fast)",
+        &config,
+        &empty,
+        None
+    ));
+    assert!(!evaluate_condition_with_workdir_and_base_dir(
+        "(config.mode == 'fast)",
+        &config,
+        &empty,
+        Some(dir.path()),
+        None
+    ));
+    // Nested and compound forms: a balanced left operand must not let the
+    // malformed branch reach default Yes, short-circuit to Yes via `||`, or
+    // flip to Yes through `!`.
+    assert!(!evaluate_condition(
+        "(config.a && (config.mode == 'fast))",
+        &config
+    ));
+    assert!(!evaluate_condition(
+        "config.a || (config.mode == 'fast)",
+        &config
+    ));
+    assert!(!evaluate_condition("!(config.mode == 'fast)", &config));
+    assert!(!evaluate_condition(
+        "(config.mode == 'illumina) || config.a",
+        &config
+    ));
+    // Unterminated double-quoted strings fail closed the same way.
+    assert!(!evaluate_condition(r#"(config.mode == "fast)"#, &config));
+    assert!(!evaluate_condition(
+        r#"(config.mode == "illumina)"#,
+        &config
     ));
 }
 #[tokio::test]

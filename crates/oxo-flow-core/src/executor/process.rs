@@ -6303,6 +6303,13 @@ fn evaluate_condition_inner(
     pending_outputs: Option<&[String]>,
 ) -> ConditionVerdict {
     let s = s.trim();
+    // An unterminated quote means the expression cannot be tokenized: the
+    // quote-aware scanners cannot distinguish grouping or operators inside
+    // the string. Fail closed instead of falling through to the default-Yes
+    // verdict at the end of this function (issue #1622 review).
+    if has_unbalanced_quotes(s) {
+        return ConditionVerdict::No;
+    }
     if s.is_empty() || s == "true" {
         return ConditionVerdict::Yes;
     }
@@ -6744,6 +6751,21 @@ fn preceded_by_odd_backslashes(bytes: &[u8], i: usize) -> bool {
         j -= 1;
     }
     count % 2 == 1
+}
+
+/// Whether a `when` expression ends inside an unterminated single- or
+/// double-quoted string. Uses the same quote/escaper rules as the scanners
+/// (`QuoteState`), so escaped quotes (`\"`) and a literal backslash before a
+/// closing quote (`\\`) stay balanced. An unbalanced expression is rejected
+/// as false by the evaluator before its default-Yes fallback (issue #1622
+/// review).
+fn has_unbalanced_quotes(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut quotes = QuoteState::default();
+    for i in 0..bytes.len() {
+        quotes.advance(bytes, i);
+    }
+    quotes.in_quote()
 }
 
 /// Byte index of the `)` that balances an opening `(` already consumed by
@@ -7210,6 +7232,25 @@ mod tests {
         let call = r#"regex_extract('f', "\"a || b\": ([0-9]+) \(", 1) > 0 && config.a"#;
         assert_eq!(find_top_level_op(call, "||"), None);
         assert!(find_top_level_op(call, "&&").is_some());
+    }
+
+    /// Issue #1622 review: unterminated quotes are detected as unbalanced
+    /// so the evaluator can fail closed, while escaped quotes and `\\`
+    /// parity still terminate quoted arguments normally.
+    #[test]
+    fn when_unbalanced_quote_detection_respects_escapes() {
+        assert!(has_unbalanced_quotes("(config.mode == 'fast)"));
+        assert!(has_unbalanced_quotes(r#"(config.mode == "fast)"#));
+        assert!(has_unbalanced_quotes(
+            "(config.a && (config.mode == 'fast))"
+        ));
+        assert!(!has_unbalanced_quotes("(config.mode == 'fast')"));
+        assert!(!has_unbalanced_quotes(
+            r#"(regex_extract('f', "\"mapped\": ([0-9]+) \(", 1) == 80)"#
+        ));
+        assert!(!has_unbalanced_quotes(
+            r"regex_extract('trail.txt', '([0-9]+) \\', 1) == 7"
+        ));
     }
 
     /// A writer-less FIFO left behind by a killed run (issue #695's
