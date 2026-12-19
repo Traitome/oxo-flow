@@ -6233,3 +6233,109 @@ fn when_gate_required_cancellation_halts_and_names_the_rule() {
         "no rule may be submitted: {ev:?}"
     );
 }
+
+/// Issue #1655 review regression: a failure settling in the same round the
+/// cost gate latched must still propagate its blocked dependent before
+/// finish_round decides the terminal outcome (the next round never starts).
+#[test]
+fn cost_halt_propagates_blocked_dependent_settled_same_round() {
+    let fx = setup();
+    let plan = chain_plan(
+        fx.workdir.path(),
+        &[
+            ("bad", "exit 1", "bad.txt"),
+            ("dep", "echo dep > dep.txt", "dep.txt"),
+        ],
+    );
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Running));
+    let state = backend.state();
+    let calls = Arc::new(std::sync::Mutex::new(0usize));
+    let gate_calls = calls.clone();
+    let seen: Arc<std::sync::Mutex<Vec<(String, JobStatus)>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen_hook = seen.clone();
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 2,
+            max_array_size: 0,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(5)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan.clone(),
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: Some(Box::new(move |rec: JobRecord| {
+                    let seen = seen_hook.clone();
+                    Box::pin(async move {
+                        seen.lock().unwrap().push((rec.rule.clone(), rec.status));
+                        Ok(())
+                    })
+                })),
+                cost_gate: Some(Box::new(move || {
+                    let state = state.clone();
+                    let calls = gate_calls.clone();
+                    Box::pin(async move {
+                        let n = {
+                            let mut c = calls.lock().unwrap();
+                            *c += 1;
+                            *c
+                        };
+                        if n == 2 {
+                            // The in-flight job fails in the same round the
+                            // budget stop latches (before poll_and_settle).
+                            state
+                                .lock()
+                                .unwrap()
+                                .verdicts
+                                .insert("job-1".to_string(), BackendJobStatus::Failed);
+                            return Some("cost budget exceeded".to_string());
+                        }
+                        None
+                    })
+                })),
+                when_gate: None,
+            },
+        ))
+        .unwrap();
+    // With the dependent propagated before finish_round, every rule is
+    // terminal (the #1400 F2/F3 terminal-breach shape: records returned,
+    // nothing stranded). Without propagation finish_round would instead
+    // return the cost-stop Config error with the dependent still pending.
+    let by_rule: std::collections::HashMap<&str, JobStatus> = records
+        .iter()
+        .map(|r| (r.rule.as_str(), r.status))
+        .collect();
+    assert_eq!(by_rule.get("bad"), Some(&JobStatus::Failed));
+    assert_eq!(by_rule.get("dep"), Some(&JobStatus::Skipped));
+    let seen = seen.lock().unwrap();
+    assert_eq!(
+        seen.iter()
+            .filter(|(rule, status)| rule == "bad" && *status == JobStatus::Failed)
+            .count(),
+        1,
+        "failed job must settle once: {seen:?}"
+    );
+    assert_eq!(
+        seen.iter()
+            .filter(|(rule, status)| rule == "dep" && *status == JobStatus::Skipped)
+            .count(),
+        1,
+        "blocked dependent must be propagated in the same round: {seen:?}"
+    );
+}

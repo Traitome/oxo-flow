@@ -80,6 +80,16 @@ impl RunState<'_, '_> {
             self.propagate_blocked().await;
             let submitted_this_round = self.submit_ready_wave().await?;
             let settled_this_round = self.poll_and_settle().await?;
+            // Propagate failures settled in this round before finish_round
+            // decides on a budget stop / mandatory halt: the terminal error
+            // path must include the dependents blocked by those failures,
+            // not leave them pending for a next round that the stop never
+            // starts (issue #1655 review race).  Restricted to a latched
+            // stop so an unrelated interrupt/deadline is never delayed by
+            // blocked-rule settle hooks.
+            if self.cost_stop.is_some() || self.required_failure.is_some() {
+                self.propagate_blocked().await;
+            }
             if self
                 .finish_round(submitted_this_round, settled_this_round)
                 .await?
@@ -91,9 +101,10 @@ impl RunState<'_, '_> {
         Ok(self.records)
     }
 
-    /// Phase 1 of a round: failure propagation — pending rules blocked by a
-    /// failed dep are recorded Skipped before any dispatch, so the
-    /// dependency gate below can never release them.
+    /// Failure propagation — pending rules blocked by a failed dep are
+    /// recorded Skipped before any dispatch (run at the top of a round), and
+    /// again after polling when a budget/mandatory stop latched in this
+    /// round so the terminal summary includes dependents settled now.
     ///
     /// Issue #1655 review: each blocked record also passes the settle hook so
     /// callers observing settlements (the cluster summary live tally,
