@@ -269,9 +269,13 @@ exiting 0 and recommending execution (issue #1646):
   re-entry-replayed instances, and deferred `output_pattern` consumer
   templates whose producer would execute (reported by template name, since
   their instances are only known after the producer runs) included.
-  `when`-false and otherwise skipped rules outside the execution set are not
-  offenders. Local plans and non-cluster profiles keep honoring these
-  directives.
+  Persisted `checkpoint.output_pattern_domains` are replayed read-only before
+  the preview is finalized (the same replay `run --profile` performs), so
+  replayed consumer instances appear in the plan and a non-skip replayed
+  consumer is gated exactly like `run --profile` even when its producer is a
+  completed skip. `when`-false and otherwise skipped rules outside the
+  execution set are not offenders. Local plans and non-cluster profiles keep
+  honoring these directives.
 
 When blocked, the plan still renders (so the broken rule and its command are
 visible), but `dry-run` exits non-zero **after** printing its (human or

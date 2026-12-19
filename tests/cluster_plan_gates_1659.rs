@@ -426,6 +426,121 @@ poll_interval = "200ms"
     );
 }
 
+/// Persisted `output_pattern_domains` replay (issue #1659 review): after a
+/// local run persists the domain and the consumer outputs are missing,
+/// `dry-run --profile` must replay the same consumer instances `run
+/// --profile` does and refuse the `scratch = true` consumer instead of
+/// reporting runnable.
+#[test]
+fn persisted_output_pattern_domain_replay_blocks_cluster_dry_run_like_run_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write_workflow(
+        root,
+        r#"[workflow]
+name = "deferred-replay"
+
+[[sample_groups]]
+name = "samples"
+samples = ["S1", "S2"]
+
+[[rules]]
+name = "split"
+output_pattern = "results/chunks/{sample}_{part}.txt"
+shell = "mkdir -p results/chunks && echo part-A > results/chunks/{sample}_p1.txt && echo part-B > results/chunks/{sample}_p2.txt"
+
+[[rules]]
+name = "collect"
+input = ["results/chunks/{sample}_{part}.txt"]
+output = ["results/merged/{sample}_{part}.txt"]
+scratch = true
+shell = "mkdir -p results/merged && cat {input} > {output}"
+"#,
+    );
+    write_profile(root, "slurm", PROFILE);
+
+    // Local run persists the output_pattern domain and completes consumers.
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["run", "wf.oxoflow", "-j", "1"]);
+    let local = output_for(root, &mut cmd);
+    assert!(
+        local.status.success(),
+        "local run failed:\n{}",
+        String::from_utf8_lossy(&local.stderr)
+    );
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join(".oxo-flow/checkpoint.json")).unwrap())
+            .unwrap();
+    assert!(
+        !checkpoint["output_pattern_domains"]
+            .as_object()
+            .unwrap()
+            .is_empty(),
+        "local run must persist the output_pattern domain: {checkpoint}"
+    );
+
+    // Re-run state: consumer outputs are gone, so the replayed consumer
+    // instances are non-skip for both surfaces.
+    std::fs::remove_dir_all(root.join("results/merged")).unwrap();
+
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["dry-run", "wf.oxoflow", "--profile", "slurm", "--json"]);
+    let out = output_for(root, &mut cmd);
+    assert!(
+        !out.status.success(),
+        "dry-run --profile must replay the persisted domain and refuse scratch consumers"
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["runnable"], serde_json::json!(false), "{doc}");
+    let expected = serde_json::json!([
+        "collect_S1_p1",
+        "collect_S1_p2",
+        "collect_S2_p1",
+        "collect_S2_p2"
+    ]);
+    let entry = doc["blocked"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["code"] == "CLUSTER_SCRATCH")
+        .expect("replayed scratch blocker");
+    assert_eq!(entry["rules"], expected, "{doc}");
+    let plan = doc["plan"].as_array().unwrap();
+    let collect = plan
+        .iter()
+        .find(|entry| entry["name"] == "collect_S1_p1")
+        .expect("replayed consumer instance must be in the preview plan");
+    assert_ne!(collect["status"], serde_json::json!("skip"), "{doc}");
+    let split = plan
+        .iter()
+        .find(|entry| entry["name"] == "split_samples_S1")
+        .expect("completed producer must be in the preview plan");
+    assert_eq!(split["status"], serde_json::json!("skip"), "{doc}");
+
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["run", "wf.oxoflow", "--profile", "slurm"]);
+    let out = output_for(root, &mut cmd);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        !out.status.success(),
+        "run --profile must also refuse the replayed scratch consumers:\n{stderr}"
+    );
+    assert_shared_message(
+        &stderr,
+        &DirectiveCase {
+            flag_line: "scratch = true",
+            rule: "collect_S1_p1",
+            code: "CLUSTER_SCRATCH",
+        },
+    );
+    assert!(
+        stderr.contains("4 rules")
+            && stderr
+                .contains("  collect_S1_p1\n  collect_S1_p2\n  collect_S2_p1\n  collect_S2_p2"),
+        "run --profile must name every replayed consumer:\n{stderr}"
+    );
+}
+
 /// The shared gates apply to cloud backends too (standalone submit and
 /// cluster-routed `run --profile`), with the same wording.
 #[test]
@@ -870,6 +985,7 @@ version = "1.0.0"
 
 [config]
 x = "default"
+y = "default"
 api_token = { default = "default-secret", sensitive = true }
 
 [[rules]]
@@ -887,10 +1003,11 @@ shell = "echo {config.x} > out.txt"
         "--profile",
         "slurm",
         "--arg",
-        "api_token=TOPSECRET",
+        "api_token=1",
         "--arg",
         "x=b",
         "x=a",
+        "y=10",
     ]);
     let out = output_for(dir.path(), &mut cmd);
     assert!(
@@ -915,7 +1032,11 @@ shell = "echo {config.x} > out.txt"
         "--arg must stay a flag ahead of the trailing positional override: {hint}"
     );
     assert!(
-        !hint.contains("TOPSECRET") && !hint.contains("api_token"),
+        hint.contains("y=10"),
+        "a non-sensitive override containing the sensitive value's digits must be kept: {hint}"
+    );
+    assert!(
+        !hint.contains("api_token") && !hint.contains("api_token=1"),
         "sensitive override must be omitted from the hint: {hint}"
     );
 }

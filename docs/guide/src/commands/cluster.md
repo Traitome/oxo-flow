@@ -642,7 +642,11 @@ Offenders are listed in sorted order and include expanded/defaulted
 `cluster submit` and cluster-routed `dry-run --profile` (reported by
 template name, since their instances are instantiated only after the
 producer runs), while `run --profile` re-checks each runtime-discovered
-instance before submission. Static `when`-false rules are treated as
+instance before submission. Cluster-routed dry-run also replays persisted
+`checkpoint.output_pattern_domains` read-only (the same replay `run --profile`
+performs), so replayed consumer instances appear in its plan and
+non-skip ones are gated identically even when their producer is a completed
+skip. Static `when`-false rules are treated as
 non-runnable everywhere (`cluster submit` prunes them and their unreachable
 dependents from the rendered set before the gates judge it, matching
 `run --profile`/`dry-run --profile`). Cloud backends (`kubernetes`,

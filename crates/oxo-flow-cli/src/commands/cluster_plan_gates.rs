@@ -219,13 +219,7 @@ pub(crate) fn deferred_output_pattern_consumer_candidates<'a>(
     }
     let mut reachable_templates: std::collections::BTreeSet<String> = planned_rule_names
         .iter()
-        .map(|name| {
-            config
-                .expansion_templates
-                .get(*name)
-                .cloned()
-                .unwrap_or_else(|| (*name).to_string())
-        })
+        .map(|name| authored_template_name(config, name))
         .collect();
     let mut reached: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     loop {
@@ -239,7 +233,7 @@ pub(crate) fn deferred_output_pattern_consumer_candidates<'a>(
                 .is_some_and(|producer| reachable_templates.contains(&producer));
             if reachable {
                 reached.insert(rule.name.clone());
-                reachable_templates.insert(rule.name.clone());
+                reachable_templates.insert(authored_template_name(config, &rule.name));
                 grew = true;
             }
         }
@@ -253,6 +247,25 @@ pub(crate) fn deferred_output_pattern_consumer_candidates<'a>(
         .filter(|rule| reached.contains(&rule.name))
         .map(|rule| (rule.name.as_str(), rule))
         .collect()
+}
+
+/// Walk an expanded instance name to its AUTHORED template through any
+/// number of `expansion_templates` hops (e.g. sample-group instance →
+/// scatter instance → authored rule, mirroring `scatter_template_of`).
+/// Producer attribution uses the authored template name, so one hop is not
+/// enough when a producer is expanded in more than one stage.
+fn authored_template_name(config: &oxo_flow_core::config::WorkflowConfig, name: &str) -> String {
+    let mut current = name.to_string();
+    for _ in 0..8 {
+        let Some(parent) = config.expansion_templates.get(&current) else {
+            break;
+        };
+        if parent == &current {
+            break;
+        }
+        current = parent.clone();
+    }
+    current
 }
 
 #[cfg(test)]
@@ -320,5 +333,48 @@ mod tests {
         let clean = rule(false, false, false);
         assert!(reject_all([("clean", &clean)]).is_ok());
         assert!(findings([("clean", &clean)]).is_empty());
+    }
+
+    #[test]
+    fn deferred_consumer_walks_multi_hop_expansion_chain_to_authored_producer() {
+        // Group fan-out (`split_cohort_S1` → `split`) followed by scatter
+        // (`split_cohort_S1_L1` → `split_cohort_S1`): the producer map is
+        // keyed by the authored template `split`, so a one-hop lookup would
+        // miss the planned instance.
+        let mut config = oxo_flow_core::config::WorkflowConfig::parse(
+            r#"[workflow]
+name = "chain"
+[[rules]]
+name = "collect"
+input = ["chunks/{part}.txt"]
+output = ["merged/{part}.txt"]
+scratch = true
+shell = "true"
+"#,
+        )
+        .expect("parse minimal workflow");
+        let collect = config.get_rule("collect").expect("collect rule").clone();
+        config.pending_output_pattern.push(collect);
+        config
+            .output_pattern_producers
+            .insert("part".to_string(), "split".to_string());
+        config
+            .expansion_templates
+            .insert("split_cohort_S1".to_string(), "split".to_string());
+        config.expansion_templates.insert(
+            "split_cohort_S1_L1".to_string(),
+            "split_cohort_S1".to_string(),
+        );
+
+        let got = deferred_output_pattern_consumer_candidates(&config, &["split_cohort_S1_L1"]);
+        assert_eq!(
+            got.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            vec!["collect"]
+        );
+        assert!(
+            deferred_output_pattern_consumer_candidates(&config, &["unrelated_instance"])
+                .is_empty(),
+            "a producer outside the planned chain must not pull the consumer in"
+        );
     }
 }

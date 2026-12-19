@@ -559,6 +559,7 @@ async fn dry_run_command_inner(
     // The round-0 preview determines which checkpoint rules are up-to-date
     // (Skipped); their recorded re-entries replay and the preview recomputes
     // on the re-expanded plan — the same static plan a run would execute.
+    let mut plan_replayed = false;
     if !checkpoint_state.reentries.is_empty() {
         use crate::commands::run_preview::RuleStatus;
         let valid: std::collections::HashSet<String> = preview
@@ -583,22 +584,50 @@ async fn dry_run_command_inner(
             "dry-run",
             true,
         )?;
-        if replayed > 0 {
-            preview = crate::commands::run_preview::preview_run_plan_with(
-                &checkpoint_state,
-                &config,
-                &dag,
-                &order,
-                base_dir,
-                &wildcard_values,
-                &sensitive_keys,
-                &interpreter_map,
-                &checkpoint_path,
-                rerun,
-                resume_failed,
-                preview_options,
-            );
-        }
+        plan_replayed |= replayed > 0;
+    }
+
+    // ── Persisted output_pattern domain replay (issue #1659 review) ──────
+    // `run` / `run --profile` replay `checkpoint.output_pattern_domains`
+    // before planning, instantiating deferred consumers even when their
+    // producer is already completed (skipped). Dry-run must replay the same
+    // domains so its plan lists those consumer instances and the cluster
+    // plan gates judge them with the execution set `run --profile` will see
+    // — otherwise a completed producer hides a `scratch`/`localrule`/
+    // `checkpoint` consumer and dry-run falsely reports runnable.
+    if !checkpoint_state.output_pattern_domains.is_empty() && !rerun {
+        let replayed = replay_output_pattern_domains(
+            &mut ReplayPlan {
+                config: &mut config,
+                dag: &mut dag,
+                order: &mut order,
+                target: &target,
+                when_false_rules: &when_false_rules,
+                workdir: base_dir,
+                run_log: None,
+            },
+            &checkpoint_state,
+            rerun,
+            ReplayPlanOrdering::ParallelDisplay,
+        )?;
+        plan_replayed |= replayed > 0;
+    }
+
+    if plan_replayed {
+        preview = crate::commands::run_preview::preview_run_plan_with(
+            &checkpoint_state,
+            &config,
+            &dag,
+            &order,
+            base_dir,
+            &wildcard_values,
+            &sensitive_keys,
+            &interpreter_map,
+            &checkpoint_path,
+            rerun,
+            resume_failed,
+            preview_options,
+        );
     }
 
     // ── Strict output verification preview (issue #1426/#1646) ──────────
@@ -1845,19 +1874,22 @@ fn override_token_is_sensitive(
     sensitive_keys: &std::collections::HashSet<String>,
     sensitive_values: &[String],
 ) -> bool {
-    let key = token
-        .split_once('=')
-        .map_or(token, |(key, _)| key)
-        .trim_start_matches('-');
+    let (raw_key, value) = match token.split_once('=') {
+        Some((key, value)) => (key, value),
+        None => (token, token),
+    };
+    let key = raw_key.trim_start_matches('-');
     if !key.is_empty()
         && (sensitive_keys.contains(key)
             || oxo_flow_core::config::canonicalize_override_key(key, sensitive_keys).is_some())
     {
         return true;
     }
+    // Only an EXACT sensitive value match counts (never substring: a
+    // sensitive value `1` must not drop an unrelated `x=10` override).
     sensitive_values
         .iter()
-        .any(|value| !value.is_empty() && token.contains(value))
+        .any(|sensitive| !sensitive.is_empty() && value == sensitive)
 }
 
 /// Filter positional override tokens for the hint, preserving `--KEY VALUE`
@@ -2313,6 +2345,31 @@ shell = "touch out.txt"
         assert!(
             !cmd.contains("TOPSECRET") && !cmd.contains("api_token"),
             "{cmd}"
+        );
+    }
+
+    #[test]
+    fn suggested_command_does_not_drop_non_sensitive_overrides_containing_secret_substring() {
+        use super::{hint_arg_overrides, hint_positional_overrides};
+        use std::collections::HashSet;
+        let sensitive_keys: HashSet<String> = ["api_token".to_string()].into_iter().collect();
+        let sensitive_values = vec!["1".to_string()];
+        let positional = vec![
+            "api_token=1".to_string(),
+            "x=10".to_string(),
+            "--y".to_string(),
+            "10".to_string(),
+            "--z".to_string(),
+            "1".to_string(),
+        ];
+        let args = vec!["api_token=1".to_string(), "x=10".to_string()];
+        assert_eq!(
+            hint_positional_overrides(&positional, &sensitive_keys, &sensitive_values),
+            vec!["x=10", "--y", "10"]
+        );
+        assert_eq!(
+            hint_arg_overrides(&args, &sensitive_keys, &sensitive_values),
+            vec!["x=10"]
         );
     }
 }

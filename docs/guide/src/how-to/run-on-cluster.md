@@ -39,7 +39,10 @@ message naming every offender (sorted; expanded/defaulted
 gates apply to cloud backends. Deferred `output_pattern` consumer templates
 whose producer is in the plan are inspected by `cluster submit` and
 cluster-routed `dry-run --profile` by template name; `run --profile`
-re-checks each runtime-discovered instance before submission. Static
+re-checks each runtime-discovered instance before submission. Dry-run also
+replays persisted `checkpoint.output_pattern_domains` read-only (the same
+replay `run --profile` performs), so replayed non-skip consumer instances
+are gated identically even when the producer is a completed skip. Static
 `when`-false rules are non-runnable on every surface (`cluster submit`
 prunes them from the rendered set). A runnable `dry-run --profile`
 suggestion carries the actual `--profile <name>`, `-d`/selection flags, and
