@@ -415,7 +415,11 @@ it as missing, not as a pass). See
 
 Pixi manifests declared by pending rules are preflighted exactly like
 `run` does at start-up: every non-skip rule's `pixi = "…"`
-spec is resolved against the workflow directory and existence-checked.
+spec is resolved against the workflow directory and existence-checked, but
+only when pixi is in contention for selection on this host (issue #1649) —
+the first host-usable candidate under the author/operator preference order,
+or every eligible candidate when none is usable. An unused pixi fallback's
+missing manifest is not reported.
 Missing manifests appear under the top-level key
 `"env_manifest_issues"` (an array of `{"rule", "spec"}` objects, `spec`
 already resolved), the human stderr output gains a matching block, and —

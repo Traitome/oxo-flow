@@ -262,26 +262,27 @@ pub(crate) fn primary_env_spec(
         .unwrap_or_else(|| env.modules.join(","))
 }
 
-/// Resolved pixi manifest path for `rule` when — and only when — pixi is an
-/// ELIGIBLE candidate under the effective environment and operator preference
-/// (issue #1605): an env_group/defaults env takes precedence, and an excluded
-/// pixi fallback (e.g. `prefer = ["system"]` or an operator override) must not
-/// fail validate/dry-run through a manifest the run will never use. Returns
-/// `Some(spec)` only when the manifest is missing.
+/// Resolved pixi manifest path for `rule` when — and only when — pixi is in
+/// contention for selection under the effective environment, operator
+/// preference, and this host's capability (issues #1605, #1649): an
+/// env_group/defaults env takes precedence, paths resolve against the
+/// workflow directory, and the first host-usable candidate is the only one
+/// checked (every eligible candidate when none is usable). An unused fallback
+/// pixi manifest (e.g. `prefer = ["system", "pixi"]`, or an operator override)
+/// must not fail validate/dry-run through a manifest the run will never use.
+/// Returns `Some(spec)` only when the manifest is missing.
 pub(crate) fn missing_pixi_manifest_for_rule(
     config: &WorkflowConfig,
     rule: &oxo_flow_core::rule::Rule,
     workflow_dir: &Path,
-    operator_prefer: Option<&[String]>,
+    resolver: &oxo_flow_core::environment::EnvironmentResolver,
 ) -> Option<String> {
     let env = config.resolve_environment(rule)?;
-    if env.is_empty() {
-        return None;
-    }
-    if !env.candidate_backends(operator_prefer).contains(&"pixi") {
-        return None;
-    }
     let resolved = env.resolve_relative_paths(Some(workflow_dir));
+    let candidates = resolver.contending_spec_candidates(&resolved)?;
+    if !candidates.contains(&"pixi") {
+        return None;
+    }
     let spec = resolved.pixi?;
     oxo_flow_core::environment::validate_pixi_manifest(&spec)
         .err()

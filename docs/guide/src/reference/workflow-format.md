@@ -947,7 +947,12 @@ workflow: `OXO_FLOW_ENV_PREFER` (comma-separated backend names) wins over
 the workflow's `[cluster] environment_prefer` list. An operator override
 replaces the author's `prefer` and restricts eligibility to declared
 backends named in it (plus `system` when listed); if it excludes every
-declared backend the run fails closed with an actionable diagnostic. The
+declared backend the run fails closed with an actionable diagnostic. Static
+spec-file checks (conda/mamba YAML, pixi manifest) apply only to the
+candidate(s) in contention for selection — the first host-usable candidate,
+or every eligible candidate when none is usable (issue #1649) — so a selected
+candidate's missing manifest fails closed while an unused fallback's manifest
+does not fail the run or `env check`. The
 selected backend is recorded on the checkpoint
 (`rule_runs.<rule>.selected_backend`), named by `report`, and switching it —
 by editing `prefer`, exporting a different operator preference, or losing a

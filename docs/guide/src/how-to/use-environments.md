@@ -278,7 +278,11 @@ author's `prefer` and restricts eligibility, failing closed when it excludes
 every declared backend. On cluster paths the generated job script is wrapped
 for the backend selected from the submit host's view (compute-node capability
 is not probed); `run --locked` fails if the host would select a different
-backend than the lock pinned. The backend actually selected is recorded in
+backend than the lock pinned. Static spec-file checks follow the same
+selection (issue #1649): only the candidate(s) in contention — the first
+host-usable candidate, or every eligible candidate when none is usable — are
+checked, so an unused fallback's missing manifest does not fail the run.
+The backend actually selected is recorded in
 the checkpoint and report, and switching it (including a capability fallback)
 re-runs previously completed rules.
 

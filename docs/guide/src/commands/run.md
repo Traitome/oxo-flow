@@ -667,8 +667,11 @@ The remediation depends on **why** the spec failed:
   and the hint says to create the file at the resolved path or correct the
   rule's path — installing the backend would not help when the file itself
   is absent.
-  Static spec-file checks apply to eligible candidates only (an excluded
-  `prefer`/operator backend cannot fail the run through unselected files).
+  Static spec-file checks apply only to the candidate(s) actually in
+  contention for selection (issue #1649): the first host-usable candidate, or
+  every eligible candidate when none is usable. An excluded or unused
+  fallback backend cannot fail the run through its unselected files; a
+  selected candidate with a missing manifest fails closed.
 - **Backend binary missing** (the manifest exists, or the backend cannot be
   located for another reason): the hint is the per-backend install advice
   (`install pixi (https://pixi.sh) and ensure it is on PATH`, and so on).
@@ -679,9 +682,10 @@ backend is usable, listing every candidate tried and why; the failure entry
 names `candidates = [...]`. `OXO_FLOW_ENV_PREFER` > `[cluster]
 environment_prefer` replaces the author's order and restricts eligibility
 (the run fails closed when it excludes every declared backend). Static spec
-file checks (missing conda YAML, missing pixi manifest) apply to the eligible
-candidates only — an excluded backend cannot fail the run through its
-unselected files. A
+file checks (missing conda YAML, missing pixi manifest) apply only to the
+candidate(s) in contention for selection — the first host-usable candidate,
+or every eligible candidate when none is usable — so an excluded or unused
+fallback cannot fail the run through its unselected files. A
 multi-backend spec without an explicit `prefer` order is rejected at plan
 time as [E026](../reference/glossary.md#diagnostic-codes) before any backend
 probe. The backend that actually wrapped the rule is recorded on its
@@ -692,9 +696,10 @@ fingerprint, like any other environment change.
 
 This is the run-time safety net. `validate` and `plan`/dry-run preflight
 pixi manifests up front (error
-[E019](../reference/glossary.md#diagnostic-codes)) so the failure surfaces before you
-commit to a run; `run` keeps the check because manifests can also be
-created between validate and run.
+[E019](../reference/glossary.md#diagnostic-codes)) using the same candidate
+selection logic, so a pixi manifest that is not in contention (an excluded or
+unused fallback) is not reported; `run` keeps the check because manifests can
+also be created between validate and run.
 
 ### Stale pixi.lock fallback
 

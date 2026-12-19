@@ -548,10 +548,13 @@ async fn dry_run_command_inner(
             base_dir,
         );
 
-    // Pixi-manifest preflight (issue #848): mirror run's pending_envs —
-    // every non-skip rule's env spec, resolved against the workflow dir.
-    // plan/dry-run previously passed while a declared manifest was missing
-    // and only the run failed after the plan was already committed to.
+    // Pixi-manifest preflight (issues #848, #1649): mirror run's pending_envs
+    // — every non-skip rule's env spec, resolved against the workflow dir.
+    // The resolver's selection logic restricts the check to the candidate(s)
+    // in contention on this host (the first host-usable one, or every
+    // eligible candidate when none is usable), so an unused fallback's
+    // missing manifest cannot fail the plan while the selected pixi
+    // manifest still surfaces up front.
     let env_manifest_issues: Vec<(String, String)> = {
         let mut issues = Vec::new();
         for entry in preview.plan.iter().filter(|entry| !entry.status.is_skip()) {
@@ -562,7 +565,7 @@ async fn dry_run_command_inner(
                 &config,
                 rule,
                 &workflow_dir,
-                operator_prefer.as_deref(),
+                &env_resolver,
             ) {
                 issues.push((entry.name.clone(), spec));
             }
@@ -1185,9 +1188,10 @@ async fn dry_run_command_inner(
             "profile": profile,
             "reference_builds": reference_builds,
             // Issue #848: declared pixi manifests that do not exist (resolved
-            // against the workflow directory). Empty unless a pending rule's
-            // manifest is missing — the command still exits non-zero in that
-            // case after the document is printed.
+            // against the workflow directory) for the candidate in contention
+            // (issue #1649). Empty unless a pending rule's manifest is missing
+            // — the command still exits non-zero in that case after the
+            // document is printed.
             "env_manifest_issues": env_manifest_issues
                 .iter()
                 .map(|(rule, spec)| serde_json::json!({"rule": rule, "spec": spec}))

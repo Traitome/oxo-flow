@@ -231,6 +231,39 @@ pub fn validate_pixi_manifest(spec: &str) -> Result<()> {
     })
 }
 
+/// Static spec-file validation for ONE candidate backend (issue #1649): the
+/// conda/mamba YAML dependency + existence checks and the pixi manifest
+/// existence check. Other backends have no locally stat-checkable spec file.
+///
+/// Callers apply this only to the candidate(s) actually in contention for
+/// selection; applying it to every eligible fallback rejected a usable
+/// primary because an unused fallback's file was missing.
+fn validate_spec_file_for_backend(env_spec: &EnvironmentSpec, backend: &str) -> Result<()> {
+    match backend {
+        "conda" => {
+            if let Some(ref conda) = env_spec.conda {
+                ensure_conda_dependencies_nonempty("conda", conda)?;
+                validate_conda_spec_file("conda", conda)?;
+            }
+            Ok(())
+        }
+        "mamba" => {
+            if let Some(ref mamba) = env_spec.mamba {
+                ensure_conda_dependencies_nonempty("mamba", mamba)?;
+                validate_conda_spec_file("mamba", mamba)?;
+            }
+            Ok(())
+        }
+        "pixi" => {
+            if let Some(ref pixi) = env_spec.pixi {
+                validate_pixi_manifest(pixi)?;
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Parse `conda env list` output into the set of NAMED environments. Named
 /// rows lead with the env name; unnamed prefix installs lead with an
 /// absolute path (contains `/`) and are excluded — they are not reachable
@@ -2934,6 +2967,27 @@ impl EnvironmentResolver {
         }
     }
 
+    /// Which candidates are in contention for STATIC spec-file validation
+    /// (issue #1649): the first host-usable candidate is the only one that
+    /// can be selected, so later fallbacks are ignored; when no candidate is
+    /// usable, every candidate stays in contention so an actionable static
+    /// defect still wins over a bare "backend missing" (preserving the
+    /// single-backend host-independent diagnosis).
+    fn static_contention(
+        &self,
+        candidates: &[&'static str],
+    ) -> (Option<&'static str>, Vec<&'static str>) {
+        if let Some(selected) = candidates
+            .iter()
+            .copied()
+            .find(|candidate| self.backend_available(candidate))
+        {
+            (Some(selected), vec![selected])
+        } else {
+            (None, candidates.to_vec())
+        }
+    }
+
     /// The backend this host attributes `env_spec` to: the first usable
     /// candidate under [`Self::select_backend`], or — when every candidate
     /// is unusable — the offline attribution (issue #1605). Callers use this
@@ -3531,53 +3585,45 @@ impl EnvironmentResolver {
 
     /// Validate the environment spec against this host (issue #1605).
     ///
-    /// Static checks first (modules conflict, empty dependency sets, declared
-    /// conda/mamba files and pixi manifests must exist — so a host without
-    /// the backend still reports the actionable missing-file diagnosis),
-    /// then capability resolution: every candidate in
-    /// `candidate_backends(operator_prefer)` is probed in priority order and
-    /// the first usable one wins. A single-backend spec never falls back; a
-    /// `prefer` list or operator override that names several backends allows
-    /// trying the next when an earlier one is unusable. Fails closed when no
-    /// candidate is usable, preserving the exact per-backend diagnosis for a
-    /// single candidate and listing every candidate tried for several.
+    /// Structural checks first (modules conflict, invalid/multi-backend
+    /// preference, operator exclusion), then capability resolution: every
+    /// candidate in `candidate_backends(operator_prefer)` is probed in
+    /// priority order and the first usable one is selected. Static spec-file
+    /// checks (conda/mamba YAML existence + non-empty dependencies, pixi
+    /// manifest existence) apply ONLY to the candidate(s) in contention for
+    /// selection (issue #1649): the first host-usable candidate, or every
+    /// eligible candidate in priority order when none is usable (so a host
+    /// without the backend still reports the actionable missing-file
+    /// diagnosis). A selected candidate with a missing/invalid manifest fails
+    /// closed; an unused fallback's manifest defect never fails the run.
+    ///
+    /// A single-backend spec never falls back; a `prefer` list or operator
+    /// override that names several backends allows trying the next when an
+    /// earlier one is unusable. Fails closed when no candidate is usable,
+    /// preserving the exact per-backend diagnosis for a single candidate and
+    /// listing every candidate tried for several.
     pub fn validate_spec(&self, env_spec: &EnvironmentSpec) -> Result<()> {
         if env_spec.is_empty() {
             return Ok(());
         }
         ensure_no_backend_conflict(env_spec)?;
         let candidates = self.candidates_or_error(env_spec)?;
-        // Static spec-file checks apply to the ELIGIBLE candidates only: an
-        // excluded backend (author `prefer` / operator override) is never
-        // selected, so its manifest/dependency-set defects must not fail the
-        // run. Every eligible fallback candidate is still checked statically.
-        if candidates.contains(&"conda")
-            && let Some(ref conda) = env_spec.conda
-        {
-            ensure_conda_dependencies_nonempty("conda", conda)?;
-            validate_conda_spec_file("conda", conda)?;
+        let (selected, contention) = self.static_contention(&candidates);
+        for candidate in contention {
+            validate_spec_file_for_backend(env_spec, candidate)?;
         }
-        if candidates.contains(&"mamba")
-            && let Some(ref mamba) = env_spec.mamba
-        {
-            ensure_conda_dependencies_nonempty("mamba", mamba)?;
-            validate_conda_spec_file("mamba", mamba)?;
+        if selected.is_some() {
+            return Ok(());
         }
-        if candidates.contains(&"pixi")
-            && let Some(ref pixi_spec) = env_spec.pixi
-        {
-            validate_pixi_manifest(pixi_spec)?;
-        }
-        let mut rejected: Vec<String> = Vec::new();
-        for candidate in &candidates {
-            if self.backend_available(candidate) {
-                return Ok(());
-            }
-            rejected.push(format!(
-                "{candidate}: {}",
-                self.backend_unavailable_reason(candidate)
-            ));
-        }
+        let rejected: Vec<String> = candidates
+            .iter()
+            .map(|candidate| {
+                format!(
+                    "{candidate}: {}",
+                    self.backend_unavailable_reason(candidate)
+                )
+            })
+            .collect();
         if candidates.len() == 1 {
             return Err(OxoFlowError::Environment {
                 kind: candidates[0].to_string(),
@@ -3592,6 +3638,34 @@ impl EnvironmentResolver {
                 rejected.join("; ")
             ),
         })
+    }
+
+    /// Candidate backends whose static spec files are in contention for
+    /// selection on this host (issue #1649): the first host-usable candidate
+    /// (the only one that can be selected), or every eligible candidate in
+    /// priority order when none is usable (so an actionable static defect
+    /// still surfaces instead of a bare "backend missing"). Returns `None`
+    /// for an empty spec or a structurally invalid selection (E026 / operator
+    /// exclusion), which dedicated gates report.
+    ///
+    /// `validate` and `dry-run` preflight share this selection logic so their
+    /// static manifest checks agree with `run`/`env check` on which candidate
+    /// is actually selected; a fallback that would never be used is never
+    /// checked.
+    #[must_use]
+    pub fn contending_spec_candidates(
+        &self,
+        env_spec: &EnvironmentSpec,
+    ) -> Option<Vec<&'static str>> {
+        if env_spec.is_empty() || ensure_no_backend_conflict(env_spec).is_err() {
+            return None;
+        }
+        let candidates = env_spec.candidate_backends(self.operator_prefer.as_deref());
+        if candidates.is_empty() {
+            return None;
+        }
+        let (_, contention) = self.static_contention(&candidates);
+        Some(contention)
     }
 }
 
@@ -6930,6 +7004,176 @@ printf 'sif-bytes' > "$3""#,
             validate_conda_spec_file("conda", present.to_str().unwrap()).is_ok(),
             "an existing YAML spec must pass the file gate"
         );
+    }
+
+    /// Resolver with deterministic host availability so issue #1649 tests do
+    /// not depend on which backends happen to be installed on the test host.
+    fn resolver_with_availability(pairs: &[(&'static str, bool)]) -> EnvironmentResolver {
+        let resolver = EnvironmentResolver::new();
+        {
+            let mut cache = resolver
+                .availability
+                .lock()
+                .expect("availability cache lock");
+            for (backend, available) in pairs {
+                cache.insert(backend, *available);
+            }
+        }
+        resolver
+    }
+
+    #[test]
+    fn validate_spec_skips_unselected_conda_fallback_when_system_wins() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("envs/missing.yaml");
+        let spec = EnvironmentSpec {
+            conda: Some(missing.to_string_lossy().into_owned()),
+            prefer: vec!["conda".into(), "system".into()],
+            ..Default::default()
+        };
+
+        // Conda unavailable: system is the first host-usable candidate, so
+        // the missing conda YAML is an unused fallback and must not fail.
+        let fallback_resolver = resolver_with_availability(&[("conda", false)]);
+        assert_eq!(fallback_resolver.select_backend(&spec).unwrap(), "system");
+        assert_eq!(
+            fallback_resolver.contending_spec_candidates(&spec),
+            Some(vec!["system"])
+        );
+        assert!(fallback_resolver.validate_spec(&spec).is_ok());
+
+        // Conda usable: it IS selected, so its missing file fails closed
+        // instead of silently falling through to system.
+        let conda_resolver = resolver_with_availability(&[("conda", true)]);
+        assert_eq!(conda_resolver.select_backend(&spec).unwrap(), "conda");
+        assert_eq!(
+            conda_resolver.contending_spec_candidates(&spec),
+            Some(vec!["conda"])
+        );
+        let err = conda_resolver.validate_spec(&spec).unwrap_err().to_string();
+        assert!(
+            err.contains("environment file") && err.contains("missing.yaml"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn validate_spec_checks_conda_fallback_only_after_conda_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("envs/missing.yaml");
+        let present = dir.path().join("envs/present.yaml");
+        std::fs::create_dir_all(present.parent().unwrap()).unwrap();
+        std::fs::write(&present, "name: x\ndependencies:\n  - python=3.11\n").unwrap();
+        let spec = EnvironmentSpec {
+            conda: Some(missing.to_string_lossy().into_owned()),
+            mamba: Some(present.to_string_lossy().into_owned()),
+            prefer: vec!["conda".into(), "mamba".into()],
+            ..Default::default()
+        };
+
+        // Conda unavailable, mamba usable: mamba is selected and its present
+        // YAML validates; the skipped conda manifest is irrelevant.
+        let mamba_resolver = resolver_with_availability(&[("conda", false), ("mamba", true)]);
+        assert_eq!(mamba_resolver.select_backend(&spec).unwrap(), "mamba");
+        assert_eq!(
+            mamba_resolver.contending_spec_candidates(&spec),
+            Some(vec!["mamba"])
+        );
+        assert!(mamba_resolver.validate_spec(&spec).is_ok());
+
+        // Conda usable: conda is selected and its missing YAML fails closed
+        // even though the mamba fallback is valid.
+        let conda_resolver = resolver_with_availability(&[("conda", true), ("mamba", true)]);
+        assert_eq!(conda_resolver.select_backend(&spec).unwrap(), "conda");
+        assert_eq!(
+            conda_resolver.contending_spec_candidates(&spec),
+            Some(vec!["conda"])
+        );
+        let err = conda_resolver.validate_spec(&spec).unwrap_err().to_string();
+        assert!(err.contains("missing.yaml"), "{err}");
+    }
+
+    #[test]
+    fn validate_spec_reports_static_defect_when_no_candidate_is_usable() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("envs/missing.yaml");
+        let no_fallback = EnvironmentSpec {
+            conda: Some(missing.to_string_lossy().into_owned()),
+            mamba: Some(
+                dir.path()
+                    .join("envs/other.yaml")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+            prefer: vec!["conda".into(), "mamba".into()],
+            ..Default::default()
+        };
+        let resolver = resolver_with_availability(&[("conda", false), ("mamba", false)]);
+
+        // No candidate usable: still name the static defect (not just the
+        // missing backend binaries).
+        let err = resolver
+            .validate_spec(&no_fallback)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("environment file") && err.contains("missing.yaml"),
+            "{err}"
+        );
+        assert_eq!(
+            resolver.contending_spec_candidates(&no_fallback),
+            Some(vec!["conda", "mamba"]),
+            "with no usable candidate every eligible candidate stays in contention"
+        );
+
+        // Single-backend behavior is unchanged: the missing file fails even
+        // when the backend binary is absent.
+        let single = EnvironmentSpec {
+            conda: Some(missing.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let err = resolver.validate_spec(&single).unwrap_err().to_string();
+        assert!(
+            err.contains("environment file") && err.contains("missing.yaml"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn validate_spec_honors_operator_override_excluding_bad_candidate() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("envs/missing.yaml");
+        let present = dir.path().join("envs/present.yaml");
+        std::fs::create_dir_all(present.parent().unwrap()).unwrap();
+        std::fs::write(&present, "name: x\ndependencies:\n  - python=3.11\n").unwrap();
+        let spec = EnvironmentSpec {
+            conda: Some(missing.to_string_lossy().into_owned()),
+            mamba: Some(present.to_string_lossy().into_owned()),
+            prefer: vec!["conda".into(), "mamba".into()],
+            ..Default::default()
+        };
+
+        // Operator forces mamba: the bad conda candidate is excluded even
+        // though conda is usable on this host.
+        let mamba_override = resolver_with_availability(&[("conda", true), ("mamba", true)])
+            .with_operator_prefer(Some(vec!["mamba".to_string()]));
+        assert_eq!(mamba_override.select_backend(&spec).unwrap(), "mamba");
+        assert_eq!(
+            mamba_override.contending_spec_candidates(&spec),
+            Some(vec!["mamba"])
+        );
+        assert!(mamba_override.validate_spec(&spec).is_ok());
+
+        // Operator forces system: no declared backend is in contention, so
+        // the bad conda manifest cannot fail validation either.
+        let system_override = resolver_with_availability(&[("conda", true), ("mamba", true)])
+            .with_operator_prefer(Some(vec!["system".to_string()]));
+        assert_eq!(system_override.select_backend(&spec).unwrap(), "system");
+        assert_eq!(
+            system_override.contending_spec_candidates(&spec),
+            Some(vec!["system"])
+        );
+        assert!(system_override.validate_spec(&spec).is_ok());
     }
 
     #[test]

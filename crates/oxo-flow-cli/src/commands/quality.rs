@@ -114,11 +114,14 @@ pub async fn validate_command(
             } else {
                 cfg.metadata_contract_report()
             };
-            // Issue #1605: static environment backend selection per rule.
-            // `validate` has no host-capability context, so this reports the
-            // `prefer` / operator-preference-selected backend an operator
-            // can expect before `dry-run`/`run` probe that host.
+            // Issue #1605: the static environment-backend summary per rule
+            // reports the `prefer` / operator-preference-selected backend an
+            // operator can expect; the pixi-manifest preflight below uses the
+            // host-aware resolver (issue #1649) so an unused fallback does not
+            // fail validation.
             let operator_prefer = crate::commands::env_prefer::resolve_operator_prefer(&cfg)?;
+            let env_resolver = oxo_flow_core::environment::EnvironmentResolver::new()
+                .with_operator_prefer(operator_prefer.clone());
             let env_selections: Vec<(String, String, Vec<String>)> = cfg
                 .rules
                 .iter()
@@ -373,11 +376,11 @@ pub async fn validate_command(
             } else {
                 Vec::new()
             };
-            // Pixi manifests are env inputs the executor needs before the
-            // first rule runs (issue #848) — fail here with the same
-            // severity as missing static inputs.
+            // Pixi manifests in contention for selection are env inputs the
+            // executor needs before the first rule runs (issues #848, #1649)
+            // — fail here with the same severity as missing static inputs.
             let missing_manifests = if !as_include {
-                collect_missing_pixi_manifests(&cfg, workflow_dir, operator_prefer.as_deref())
+                collect_missing_pixi_manifests(&cfg, workflow_dir, &env_resolver)
             } else {
                 Vec::new()
             };
@@ -1445,18 +1448,21 @@ fn collect_bound_wildcard_missing_inputs(
     missing
 }
 
-/// Preflight each rule's declared pixi manifest against the workflow
-/// directory (issue #848): a missing manifest previously surfaced only at
-/// run time, after validate had already reported success. Returns
-/// (rule name, resolved spec) pairs for every declared-but-absent manifest.
-/// Mirrors `collect_missing_inputs`' skip closures — a when-gated-off rule
-/// and a zero-fan-out scatter rule can never run, so their manifests are
-/// not required. Env specs are resolved (not config-expanded) exactly as
-/// the executor does at dispatch (issue #427).
+/// Preflight each rule's declared pixi manifest for the candidate(s) in
+/// contention against the workflow directory (issues #848, #1649): a missing
+/// manifest previously surfaced only at run time, after validate had already
+/// reported success. Returns (rule name, resolved spec) pairs for
+/// every declared-but-absent pixi manifest whose candidate is in contention
+/// for selection on this host (issue #1649; the resolver applies author and
+/// operator preference and host capability). Mirrors `collect_missing_inputs`'
+/// skip closures — a when-gated-off rule and a zero-fan-out scatter rule can
+/// never run, so their manifests are not required. Env specs are resolved
+/// (not config-expanded) exactly as the executor does at dispatch (issue
+/// #427).
 fn collect_missing_pixi_manifests(
     cfg: &WorkflowConfig,
     workflow_dir: &std::path::Path,
-    operator_prefer: Option<&[String]>,
+    resolver: &oxo_flow_core::environment::EnvironmentResolver,
 ) -> Vec<(String, String)> {
     let mut missing = Vec::new();
     for rule in &cfg.rules {
@@ -1473,12 +1479,9 @@ fn collect_missing_pixi_manifests(
         if cfg.scatter_fan_out_is_empty(rule) {
             continue;
         }
-        if let Some(spec) = crate::commands::run::missing_pixi_manifest_for_rule(
-            cfg,
-            rule,
-            workflow_dir,
-            operator_prefer,
-        ) {
+        if let Some(spec) =
+            crate::commands::run::missing_pixi_manifest_for_rule(cfg, rule, workflow_dir, resolver)
+        {
             missing.push((rule.name.clone(), spec));
         }
     }
@@ -1742,6 +1745,7 @@ values_from = "config.items"
         let wf_dir = dir.path().join("wf");
         std::fs::create_dir_all(wf_dir.join("envs")).unwrap();
         std::fs::write(wf_dir.join("envs/pixi.toml"), "[project]\nname = \"x\"\n").unwrap();
+        let resolver = oxo_flow_core::environment::EnvironmentResolver::new();
         let toml = |pixi_spec: &str| {
             format!(
                 r#"
@@ -1760,23 +1764,22 @@ pixi = "{pixi_spec}"
         };
         // Resolved-and-present → silent.
         let cfg = oxo_flow_core::config::WorkflowConfig::parse(&toml("envs/pixi.toml")).unwrap();
-        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir, None).is_empty());
+        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir, &resolver).is_empty());
         // Absolute spec that exists → silent (spec passes through untouched).
         let absolute = wf_dir.join("envs/pixi.toml");
         let cfg =
             oxo_flow_core::config::WorkflowConfig::parse(&toml(&absolute.display().to_string()))
                 .unwrap();
-        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir, None).is_empty());
+        assert!(collect_missing_pixi_manifests(&cfg, &wf_dir, &resolver).is_empty());
         // Missing relative to the workflow dir → flagged with the RESOLVED
         // spec (not the raw declaration).
         let cfg = oxo_flow_core::config::WorkflowConfig::parse(&toml("envs/absent.toml")).unwrap();
-        let missing = collect_missing_pixi_manifests(&cfg, &wf_dir, None);
+        let missing = collect_missing_pixi_manifests(&cfg, &wf_dir, &resolver);
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert_eq!(missing[0].0, "r");
         assert_eq!(
-            missing,
-            vec![(
-                "r".to_string(),
-                wf_dir.join("envs/absent.toml").display().to_string()
-            )],
+            missing[0].1,
+            wf_dir.join("envs/absent.toml").display().to_string(),
             "a missing manifest must be reported with its workflow-dir-resolved path: {missing:?}"
         );
     }
@@ -1788,6 +1791,7 @@ pixi = "{pixi_spec}"
         // that can never run in this configuration does not require its
         // manifest to exist.
         let dir = tempfile::tempdir().unwrap();
+        let resolver = oxo_flow_core::environment::EnvironmentResolver::new();
         let toml = |when: &str, items: &str| {
             format!(
                 r#"
@@ -1824,12 +1828,12 @@ pixi = "envs/absent.toml"
         // when-gated-off + empty scatter list → both silent.
         let cfg =
             oxo_flow_core::config::WorkflowConfig::parse(&toml("config.prepare", "[]")).unwrap();
-        assert!(collect_missing_pixi_manifests(&cfg, dir.path(), None).is_empty());
+        assert!(collect_missing_pixi_manifests(&cfg, dir.path(), &resolver).is_empty());
         // Non-empty scatter → the rule can run → its manifest is required.
         let cfg =
             oxo_flow_core::config::WorkflowConfig::parse(&toml("config.prepare", r#"["item-a"]"#))
                 .unwrap();
-        let missing = collect_missing_pixi_manifests(&cfg, dir.path(), None);
+        let missing = collect_missing_pixi_manifests(&cfg, dir.path(), &resolver);
         assert_eq!(
             missing.len(),
             1,
@@ -1839,7 +1843,7 @@ pixi = "envs/absent.toml"
         // when-gated-on → the gated rule's manifest is required too.
         let toml_on = toml("true", "[]");
         let cfg = oxo_flow_core::config::WorkflowConfig::parse(&toml_on).unwrap();
-        let missing = collect_missing_pixi_manifests(&cfg, dir.path(), None);
+        let missing = collect_missing_pixi_manifests(&cfg, dir.path(), &resolver);
         assert!(
             missing.iter().any(|(rule, _)| rule == "gated"),
             "a when-gated-on rule's manifest must be checked: {missing:?}"

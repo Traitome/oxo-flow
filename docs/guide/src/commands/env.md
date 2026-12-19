@@ -316,7 +316,12 @@ oxo-flow env gc --dry-run
 - The check verifies backend availability **and** that a declared file-backed
   environment spec exists: `conda`/`mamba` YAML files and the `pixi` manifest
   are stat-checked at their resolved path (relative specs resolve against the
-  workflow file's directory). Only genuinely **file-backed local** specs are
+  workflow file's directory). Static spec-file checks apply only to the
+  candidate(s) actually in contention for selection — the first host-usable
+  candidate under `prefer`/operator preference, or every eligible candidate
+  when none is usable (issue #1649) — so an unused fallback's missing manifest
+  does not fail `env check`, while a selected candidate's missing or invalid
+  manifest fails closed. Only genuinely **file-backed local** specs are
   resolved against that directory; inline conda package lists, bare
   environment names (for example `base`), and remote `conda` definitions
   (`https://…/environment.yaml`, which conda fetches itself) reach the
