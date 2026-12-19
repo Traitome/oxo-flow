@@ -11725,6 +11725,7 @@ Use shell conditionals or declarative <code>[config]</code> entries to handle th
 </tbody>
 </table>
 <p>Any other token — a bare identifier like <code>params_mode</code>, or an unknown function call — is a validation <strong>error</strong> (E018): the evaluator treats unrecognizable atoms as true, so a typo'd condition would silently let the rule run. Reference config keys as <code>config.&lt;key&gt;</code>, or use a quoted literal, a <code>{...}</code> placeholder, or one of the built-in functions.</p>
+<p>Parentheses and operator text inside single- or double-quoted string arguments are data, not expression syntax. For example, <code>(config.platform == 'nanopore') || (config.platform == 'illumina' &amp;&amp; regex_extract('f.txt', '^(\d+) \+ \d+ mapped \(', 1) &gt; config.min_mapped)</code> groups exactly as written: the capture group and escaped literal <code>\(</code> inside the quoted regex pattern do not affect grouping — write regex parens as <code>\(</code>/<code>\)</code> in the expression (in a TOML basic-string <code>when</code>, write <code>\\(</code>/<code>\\)</code> as for any regex backslash); a <code>\x28</code> workaround is not required. Escaped quotes (<code>\"</code>) and escaped backslashes (<code>\\</code>) inside quoted arguments are also respected when finding the end of the argument. An expression with an unterminated quoted string is malformed and evaluates false (fail closed), including inside grouped or compound conditions.</p>
 <h3 id="data-dependent-when-gates">Data-Dependent <code>when</code> Gates<a class="headerlink" href="#data-dependent-when-gates" title="Permanent link">#</a></h3>
 <p>The runtime functions <code>reads_count(path)</code>, <code>wc_lines(path)</code>,
 <code>file_size(path)</code>, and <code>regex_extract(path, pattern, group?)</code> let a <code>when</code>
@@ -11771,7 +11772,9 @@ records:</p>
   explicit capture group) must parse as an integer. Matching is
   line-oriented (<code>(?m)</code> is applied automatically), so <code>^</code> and <code>$</code> anchor
   per line. Commas inside the pattern's <code>{}</code> quantifiers, <code>[]</code> character
-  classes, or quoted arguments do not split arguments. The extracted
+  classes, or quoted arguments do not split arguments. Parentheses inside a
+  quoted pattern — capture groups and escaped literals such as <code>\(</code> / <code>\)</code>
+  — never affect <code>when</code> grouping or operator splitting. The extracted
   value compares against literals and <code>config.*</code> thresholds exactly like
   the counting functions.</li>
 <li><strong>Change tracking</strong> — recorded verdicts participate in config-change
