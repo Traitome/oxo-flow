@@ -222,7 +222,10 @@ oxo-flow report --run results/experiment1 --diff .oxo-flow/checkpoint.json
 ### Import cluster accounting
 
 ```bash
-# sacct -o JobID,JobName,State,Elapsed,CPUTime,MaxRSS --parsable2
+# `--acct` reads comma-separated CSV; ask sacct for comma delimiters
+# explicitly (`--parsable2` alone emits pipe-separated output).
+sacct -o JobID,JobName,State,Elapsed,CPUTime,MaxRSS --parsable2 --delimiter=, \
+  > sacct.csv
 oxo-flow report --run results/experiment1 --acct sacct.csv
 ```
 
@@ -445,7 +448,10 @@ undeclared dependency drift.
 `--acct <FILE>` imports an sacct-style CSV into a **Resource Accounting**
 section: a `Rule / State / Elapsed / CPU Time / Max RSS (MB)` table plus
 import provenance and an honest coverage note listing rules without a
-record. Column detection is header-based and case-insensitive; `JobName`,
+record. The file must be comma-separated; for SLURM, request comma
+delimiters with `sacct --parsable2 --delimiter=,` (or convert pipe output to
+commas) before importing. Column detection is header-based and
+case-insensitive; `JobName`,
 `State`, `Elapsed`, `CPUTime` and `MaxRSS` are required. `JobID` is
 optional; when present, rows are grouped into scheduler submissions (the
 allocation row plus its `.batch`/`.extern`/step rows) and the latest
