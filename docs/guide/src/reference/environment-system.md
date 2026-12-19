@@ -367,13 +367,19 @@ oxo-flow env check pipeline.oxoflow
 ```
 
 The `env check` command calls the resolver's `validate_spec` for each rule's
-environment (relative file specs — `conda`/`mamba`/`pixi`/
-`venv_requirements` — resolve against the workflow directory first),
+environment (relative file specs — `conda`/`mamba`/`pixi`/`venv_requirements`
+— resolve against the workflow directory first),
 which verifies **backend availability on the current system**
 (e.g. the conda/pixi/docker/singularity binary exists and is runnable;
 a pixi spec must point at a `pixi.toml` manifest). It does not
 re-check spec files or image reference syntax — `validate` and `lint` cover
 declaration-level checks.
+
+`oxo-flow env list pipeline.oxoflow` applies the shared E026 configuration
+gate (multi-backend ambiguity, invalid `prefer`, modules conflicts, and
+operator preference exclusions across rules and `[[references]]`
+environments) and fails closed instead of reporting a selected backend for a
+non-runnable spec.
 
 ## Shared environment store (opt-in)
 
