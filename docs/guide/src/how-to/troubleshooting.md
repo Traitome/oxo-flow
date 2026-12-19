@@ -252,7 +252,12 @@ executes instead of "succeeding" from stale checkpoint outputs.
 1. Restore the source files (re-download, re-copy, or fix the path in the
    workflow config)
 2. Check the `sample_pattern`/`samples` declaration if the file layout changed
-3. If the input is genuinely optional, mark the rule `optional = true`
+3. If the input is genuinely optional, mark the rule `optional = true` (or
+   `optional = "any"` when any one of several alternative inputs should
+   suffice). If a required non-optional downstream declares the optional
+   rule's output, the skipped producer leaves that dependent blocked and the
+   run fails; mark the dependent `required = false` for best-effort behavior,
+   or give the optional rule a fallback input so it still produces output
 4. Re-run `oxo-flow validate workflow.oxoflow` to confirm the fix
 
 > **Note**: when `--workdir` points somewhere other than the workflow

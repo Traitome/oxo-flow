@@ -10759,7 +10759,9 @@ fn cli_optional_any_runs_when_one_alternative_exists() {
 
 /// When an optional rule skips without producing outputs, non-optional
 /// dependents are skipped too instead of executing a doomed shell command
-/// on missing files (issue #200).
+/// on missing files (issue #200). A required dependent that is blocked this
+/// way fails the run (issue #1624): the run must not report success with a
+/// declared output missing.
 #[test]
 fn cli_optional_skip_blocks_nonoptional_dependents() {
     let dir = tempfile::tempdir().unwrap();
@@ -10783,8 +10785,8 @@ fn cli_optional_skip_blocks_nonoptional_dependents() {
         .output()
         .unwrap();
     assert!(
-        run.status.success(),
-        "run with skipped upstream must succeed: {}",
+        !run.status.success(),
+        "a required dependent blocked by a skipped optional upstream must fail the run: {}",
         String::from_utf8_lossy(&run.stderr)
     );
     let stderr = String::from_utf8_lossy(&run.stderr);
@@ -10793,8 +10795,188 @@ fn cli_optional_skip_blocks_nonoptional_dependents() {
         "dependent must be blocked, not executed: {stderr}"
     );
     assert!(
+        stderr.contains("consumer") && stderr.contains("optional_step"),
+        "failure diagnostic must name the blocked rule and the skipped upstream: {stderr}"
+    );
+    assert!(
         !stderr.contains("Running: consumer"),
         "blocked dependent must not run its shell: {stderr}"
+    );
+    assert!(!dir.path().join("cons.txt").exists());
+
+    // JSON contract: non-success status, required failure and blocked rule
+    // counts, with the blocked run still exiting non-zero.
+    let json_run = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!json_run.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&json_run.stdout).expect("valid JSON output");
+    assert_eq!(parsed["status"], "failed");
+    assert_eq!(parsed["results"]["failed"], 1);
+    assert_eq!(parsed["results"]["blocked"], 1);
+}
+
+/// `optional = "any"` with all alternative/expanded inputs absent skips the
+/// producer (issue #200); when a non-optional consumer declares its output,
+/// the consumer is blocked and the run fails instead of reporting
+/// `completed` rc=0 with the declared output missing (issue #1624).
+#[test]
+fn cli_optional_any_all_inputs_absent_fails_blocked_consumer() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("any_absent_consumer.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"any-absent-consumer\"\nversion = \"1.0.0\"\n\n\
+         [config]\nreads = [\"r1\", \"r2\"]\n\n\
+         [[rules]]\nname = \"optional_any\"\noptional = \"any\"\n\
+         input = [\"data/static_absent.txt\"]\n\
+         expand_inputs = [\n\
+           { pattern = \"data/{reads}.bam\", variables = { reads = \"config.reads\" } },\n\
+         ]\n\
+         output = [\"opt.out\"]\n\
+         shell = \"echo ran > opt.out\"\n\n\
+         [[rules]]\nname = \"consumer\"\ninput = [\"opt.out\"]\n\
+         output = [\"final.txt\"]\n\
+         shell = \"cp opt.out final.txt\"\n",
+    )
+    .unwrap();
+    let run = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !run.status.success(),
+        "blocked required consumer of skipped optional=any must fail the run: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("optional inputs missing"),
+        "optional=any producer must skip with its skip reason: {stderr}"
+    );
+    assert!(
+        stderr.contains("blocked by skipped dependency"),
+        "consumer must be blocked, not executed: {stderr}"
+    );
+    assert!(
+        stderr.contains("consumer")
+            && stderr.contains("optional_any")
+            && stderr.contains("blocked by skipped upstream dependency"),
+        "failure must name the blocked consumer and the skipped optional upstream: {stderr}"
+    );
+    assert!(
+        !stderr.contains("Running: consumer"),
+        "blocked consumer must not execute its shell: {stderr}"
+    );
+    assert!(!dir.path().join("final.txt").exists());
+
+    // The checkpoint persists the blocked rule's failed state so `status`
+    // and `resume` do not see an empty successful checkpoint.
+    let checkpoint = dir.path().join(".oxo-flow/checkpoint.json");
+    let raw = fs::read_to_string(&checkpoint).unwrap();
+    let ck: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert!(
+        ck["failed_rules"]
+            .as_array()
+            .is_some_and(|rules| rules.iter().any(|r| r == "consumer")),
+        "blocked required consumer must be recorded failed: {raw}"
+    );
+
+    // `resume` re-evaluates the blocked chain while inputs stay absent: it
+    // must launch (not report "nothing to resume") and fail the same way.
+    let resume = oxo_flow_cmd()
+        .args(["resume", checkpoint.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !resume.status.success(),
+        "resume with absent optional inputs must still fail: {}",
+        String::from_utf8_lossy(&resume.stderr)
+    );
+    let resume_stderr = String::from_utf8_lossy(&resume.stderr);
+    assert!(
+        resume_stderr.contains("Resuming")
+            && !resume_stderr.contains("No rules have been executed yet"),
+        "resume must see the persisted failed rule: {resume_stderr}"
+    );
+    assert!(
+        resume_stderr.contains("blocked by skipped upstream dependency"),
+        "resume failure must retain the skip-chain diagnostic: {resume_stderr}"
+    );
+
+    let json_run = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!json_run.status.success());
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&json_run.stdout).expect("valid JSON output");
+    assert_eq!(parsed["status"], "failed");
+    assert_eq!(parsed["results"]["failed"], 1);
+    assert_eq!(parsed["results"]["blocked"], 1);
+
+    // Once an alternative input appears the same workflow completes.
+    fs::create_dir_all(dir.path().join("data")).unwrap();
+    fs::write(dir.path().join("data/r1.bam"), "bam").unwrap();
+    let rerun = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        rerun.status.success(),
+        "run must complete once an optional=any alternative input exists: {}",
+        String::from_utf8_lossy(&rerun.stderr)
+    );
+    assert!(dir.path().join("final.txt").exists());
+    let raw_after = fs::read_to_string(dir.path().join(".oxo-flow/checkpoint.json")).unwrap();
+    let ck_after: serde_json::Value = serde_json::from_str(&raw_after).unwrap();
+    assert!(
+        !ck_after["failed_rules"]
+            .as_array()
+            .is_some_and(|rules| rules.iter().any(|r| r == "consumer")),
+        "successful rerun must clear the blocked rule's failed state: {raw_after}"
+    );
+}
+
+/// A `required = false` consumer blocked by a skipped optional upstream is
+/// best-effort: the block is reported but the run exits 0, matching the
+/// `required = false` failure contract.
+#[test]
+fn cli_optional_skip_blocked_non_required_consumer_stays_best_effort() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("block_optional_consumer.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"block-optional-consumer\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"optional_step\"\noptional = \"any\"\n\
+         input = [\"data/absent.txt\"]\noutput = [\"opt.txt\"]\n\
+         shell = \"cp data/absent.txt opt.txt\"\n\n\
+         [[rules]]\nname = \"best_effort_consumer\"\ninput = [\"opt.txt\"]\n\
+         output = [\"cons.txt\"]\nrequired = false\n\
+         shell = \"cp opt.txt cons.txt\"\n",
+    )
+    .unwrap();
+    let run = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "required=false consumer must keep the run best-effort: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("blocked by skipped dependency") && stderr.contains("best_effort_consumer"),
+        "blocked consumer must still be reported: {stderr}"
     );
     assert!(!dir.path().join("cons.txt").exists());
 }

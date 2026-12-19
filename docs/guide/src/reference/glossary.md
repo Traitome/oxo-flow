@@ -110,6 +110,36 @@ invalidation re-executes the rule. See
 
 ---
 
+### Optional rule
+
+A rule whose declared inputs may be absent without failing the run. `optional
+= true` skips the rule when **any** declared input is missing; `optional =
+"any"` (the alternative-input pattern) runs when **at least one** declared
+input exists and skips only when none do. A skipped optional rule produces no
+outputs, so non-optional dependents that need those outputs are blocked
+instead of executing on missing files. A skipped optional rule is a successful
+skip when nothing required depends on it; if a required (`required = true`)
+non-optional dependent is blocked because an optional upstream was skipped for
+missing inputs, the run fails (exit code 1, `--json` `status: "failed"`, the
+blocked rule persisted as failed) rather than reporting `completed`. A
+`required = false` dependent stays best-effort and leaves the exit code at 0.
+See [Optional and Required Rules](workflow-format.md#optional-and-required-rules).
+
+---
+
+### Blocked rule
+
+A rule that did not execute because one of its upstream dependencies failed or
+was skipped for missing optional inputs. Its checkpoint record is not marked
+completed; a dependent of a failed or skipped rule is blocked transitively.
+Blocked rules are listed in the run's `Blocked rules (did not run)` failure
+summary and counted under `results.blocked` in `--json`. A blocked rule whose
+upstream failed with `required = false` leaves the run exit code at 0; a
+required non-optional rule blocked by a skipped optional upstream fails the run
+(issue #1624).
+
+---
+
 ## Environments
 
 ### Environment Backend

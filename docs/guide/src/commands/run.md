@@ -113,7 +113,8 @@ there is no parsed command to report. A `--json` placed after trailing
 `KEY=VALUE` override tokens is still recognized as the global flag for this
 document; the misplaced flag itself is rejected with actionable guidance
 (command flags belong before the overrides). `status` is `"completed"` only
-when the run finished with zero required failures and was not interrupted;
+when the run finished with zero required failures and no required non-optional
+rule was blocked by a skipped optional upstream, and was not interrupted;
 every other exit is `"failed"`. A run stopped by a `[resource_budget]
 max_cost` cap reports the structured status `cost_budget_exceeded` in this
 summary; a run whose last settle breaches the cap with nothing left
@@ -2452,7 +2453,7 @@ reviewed-patch repair is a `run`-time decision.
 |---|---|
 | `0` | Success — the run finished with zero required-rule failures |
 | `1` | Validation or parse failure — the workflow file could not be read, parsed, or validated |
-| `1` | Run failure — a `required` rule failed (a plain `--keep-going` failure summary still exits non-zero; only `required = false` failures leave the exit code at 0) |
+| `1` | Run failure — a `required` rule failed, or a required non-optional rule was blocked because an optional upstream rule was skipped for missing inputs (a plain `--keep-going` failure summary still exits non-zero; only `required = false` failures/blocked rules leave the exit code at 0) |
 | `130` / `143` / `129` | Interrupted — SIGINT / SIGTERM / SIGHUP stopped the run. In-flight rules are recorded as interrupted and `--json` reports status `"failed"`; this holds on the local and `run --profile` cluster paths, and even when every interrupted rule is `required = false` (an interrupt is never reported as success) |
 
 Validation and run failures both exit `1`; the distinction is in the stderr
@@ -2476,6 +2477,16 @@ and [`test`](test.md#exit-codes).
   `required` rule failed — scripts and the web UI (which classifies by
   exit code) see the truth. Only `required = false` failures leave the
   exit code at 0.
+- **Optional rules with blocked dependents:** an optional rule skipped because
+  its inputs are absent (`optional = true` or `optional = "any"`) is a
+  successful skip when nothing required depends on its output. If a
+  non-optional dependent is blocked because the skipped producer wrote no
+  output, a `required = true` dependent fails the run (non-zero exit,
+  `--json` `status: "failed"`, the blocked rule in `results.failed` and
+  `results.blocked`, and a failure summary naming the blocked rule and the
+  skipped optional upstream); a `required = false` dependent stays
+  best-effort and leaves the exit code at 0. See
+  [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).
 - The `--retry` flag re-runs failed jobs up to N times before marking them as failed
 - A timeout of `0` means no timeout
 - Resource constraints (`threads`, `memory`) in rules are checked against available resources before execution
