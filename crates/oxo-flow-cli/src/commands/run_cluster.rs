@@ -781,6 +781,18 @@ fn is_when_gate_skip(record: &JobRecord) -> bool {
             == Some(oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE)
 }
 
+/// Whether `record` is a dispatch-time `when`-gate failure or cancellation
+/// that happened before any scheduler job was submitted. Such records carry no
+/// submit/start timestamps, exactly like local executor records that return
+/// before the rule body/hook path: they must not fire rule-level
+/// `on_failure` and must not leave a pre-run `when_verdicts` entry behind
+/// (issue #1627 re-review).
+fn is_gate_originated_failure(record: &JobRecord) -> bool {
+    matches!(record.status, JobStatus::Failed | JobStatus::Cancelled)
+        && record.enqueued_at.is_none()
+        && record.started_at.is_none()
+}
+
 /// Whether the checkpoint records `rule` as skipped by a false `when` gate.
 ///
 /// A recorded true verdict wins over a stale runtime-false skip-attempt marker
@@ -1003,7 +1015,13 @@ async fn fold_record(args: &ClusterRunArgs<'_>, record: &JobRecord) {
     // A when-true verdict is recorded at submit acceptance time (`on_submit`),
     // matching the local executor's before-execution insert. A gate failure or
     // cancellation never reaches `on_submit`, so no when verdict is persisted
-    // for it (issue #1627 review SHOULD-FIX 2 / NIT).
+    // for it; config-impact replay can have prepopulated a pre-run verdict
+    // (typically false for a previously gated-off rule), so clear it — status's
+    // `reconcile_failed_rules` must report this as a real failure, not a
+    // skipped-by-when rule (issue #1627 re-review NIT 1).
+    if is_gate_originated_failure(record) {
+        ck.when_verdicts.remove(&record.rule);
+    }
     match record.status {
         JobStatus::Success => {
             let rule = config.get_rule(&record.rule);
@@ -1138,6 +1156,16 @@ async fn run_settle_rule_hook(
         tracing::debug!(
             rule = %record.rule,
             "pre_exec failed before the rule started; suppressing on_failure"
+        );
+        return;
+    }
+    if hook_field == "on_failure" && is_gate_originated_failure(record) {
+        // Local executor panics/cancellations at the execution-time `when`
+        // gate return before the rule hook path; mirror that here instead of
+        // firing `on_failure` for a gate failure that never started a job.
+        tracing::debug!(
+            rule = %record.rule,
+            "when-gate evaluation failed before any job started; suppressing on_failure"
         );
         return;
     }
@@ -2467,6 +2495,18 @@ pub(crate) async fn run_on_cluster(
     // (success, interrupt, cost halt, driver error) before the records are
     // folded/reported (issue #1627 review SHOULD-FIX 3).
     flush_when_gate_skip_saves(&args, &when_skip_save_batch).await;
+    // Current invocation's execution set (to_run plus runtime-discovered
+    // consumers): terminal hooks on the error/cost paths count only rules in
+    // this scope, never historical checkpoint entries (issue #1627 re-review
+    // NIT 2).
+    let mut execution_scope: HashSet<String> = to_run.clone();
+    {
+        let discovered = match args.discovered.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        execution_scope.extend(discovered.iter().cloned());
+    }
     signal_task.abort();
     // Safety drain for Kubernetes image records queued by the merge hook
     // when no checkpoint-writing hook ran after the merge (e.g. a merge right
@@ -2563,7 +2603,7 @@ pub(crate) async fn run_on_cluster(
                 summary.cost_halt = true;
                 flush_when_gate_skip_saves(&args, &when_skip_save_batch).await;
                 warn_if_nothing_recorded(&args).await;
-                terminal_hook_from_checkpoint(&args).await;
+                terminal_hook_from_checkpoint(&args, &execution_scope).await;
                 return Ok(summary);
             }
             // A real failure after a latched cap: the failure keeps its
@@ -2582,7 +2622,7 @@ pub(crate) async fn run_on_cluster(
             // error), and at least one failure is forced so `on_error` is
             // selected even when the driver failed before any rule settled.
             flush_when_gate_skip_saves(&args, &when_skip_save_batch).await;
-            terminal_hook_from_checkpoint(&args).await;
+            terminal_hook_from_checkpoint(&args, &execution_scope).await;
             return Err(anyhow::anyhow!("cluster execution failed: {e}"));
         }
     };
@@ -2731,7 +2771,10 @@ pub(crate) async fn run_on_cluster(
 /// truth because every record was folded by `on_settle`. A non-success
 /// terminal outcome forces `failed >= 1` so `on_error` — not `on_complete`
 /// — is selected.
-async fn terminal_hook_from_checkpoint(args: &ClusterRunArgs<'_>) {
+async fn terminal_hook_from_checkpoint(
+    args: &ClusterRunArgs<'_>,
+    execution_scope: &HashSet<String>,
+) {
     let (succeeded, failed, skipped) = {
         let ck = args.checkpoint.lock().await;
         let succeeded = ck.completed_rules.len();
@@ -2747,12 +2790,15 @@ async fn terminal_hook_from_checkpoint(args: &ClusterRunArgs<'_>) {
         // Skipped rules are terminal too — count scheduler-skipped
         // `rule_runs` plus runtime `when`-false rules (which live in
         // `when_verdicts` / `skipped_attempts`, not `completed_rules` or
-        // `failed_rules`; issue #1627 review SHOULD-FIX 4).
+        // `failed_rules`; issue #1627 review SHOULD-FIX 4). Restricted to the
+        // current execution set so historical skipped entries outside this
+        // run/target never inflate the hook's {skipped} counter (re-review NIT 2).
         let mut skipped_rules: HashSet<&str> = ck
             .rule_runs
             .iter()
             .filter(|(rule, rec)| {
-                !known.contains(rule.as_str())
+                execution_scope.contains(rule.as_str())
+                    && !known.contains(rule.as_str())
                     && matches!(
                         rec.status.as_deref(),
                         Some("cancelled") | Some("skipped") | Some("timed_out")
@@ -2764,7 +2810,11 @@ async fn terminal_hook_from_checkpoint(args: &ClusterRunArgs<'_>) {
             .when_verdicts
             .keys()
             .chain(ck.skipped_attempts.keys())
-            .filter(|rule| !known.contains(rule.as_str()) && when_gate_skipped_rule(&ck, rule))
+            .filter(|rule| {
+                execution_scope.contains(rule.as_str())
+                    && !known.contains(rule.as_str())
+                    && when_gate_skipped_rule(&ck, rule)
+            })
         {
             skipped_rules.insert(rule.as_str());
         }
@@ -4482,45 +4532,64 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
     /// compare a fabricated true/false verdict.
     #[tokio::test]
     async fn gate_failure_fold_persists_failed_without_when_verdict() {
-        let f = FoldFixture::new(
-            "[workflow]\nname = \"gate\"\n\
-             [[rules]]\nname = \"twin\"\nwhen = \"false\"\n\
-             output = [\"out.txt\"]\nshell = \"true\"\n",
-        );
-        let prov = ClusterProvenance::new(false);
-        let now = chrono::Utc::now();
-        let record = JobRecord {
-            selected_backend: None,
-            resources: None,
-            rule: "twin".to_string(),
-            status: JobStatus::Failed,
-            enqueued_at: None,
-            started_at: None,
-            finished_at: Some(now),
-            exit_code: Some(-1),
-            stdout: None,
-            stderr: Some("when-condition evaluation task panicked: injected".to_string()),
-            command: None,
-            retries: 0,
-            skip_reason: None,
-            max_rss_mb: None,
-            cpu_seconds: None,
-            caption: None,
-            signal: None,
-        };
-        f.fold(&prov, &record).await;
-        let ck = f.checkpoint.lock().await;
-        assert!(ck.failed_rules.contains("twin"));
-        assert_eq!(
-            ck.when_verdicts.get("twin"),
-            None,
-            "an evaluator panic must not persist a when verdict"
-        );
-        assert!(!ck.skipped_attempts.contains_key("twin"));
-        assert!(
-            !ck.completed_rules.contains("twin"),
-            "a failed evaluator must not complete the rule"
-        );
+        for status in [JobStatus::Failed, JobStatus::Cancelled] {
+            let f = FoldFixture::new(
+                "[workflow]\nname = \"gate\"\n\
+                 [[rules]]\nname = \"twin\"\nwhen = \"false\"\n\
+                 output = [\"out.txt\"]\nshell = \"true\"\n",
+            );
+            let prov = ClusterProvenance::new(false);
+            let now = chrono::Utc::now();
+            // Config-impact replay prepopulates `when_verdicts` for every
+            // when-rule before dispatch; a gate failure must clear that pre-run
+            // verdict so status does not reconcile it as skipped-by-when.
+            {
+                let mut ck = f.checkpoint.lock().await;
+                ck.when_verdicts.insert("twin".to_string(), false);
+            }
+            let record = JobRecord {
+                selected_backend: None,
+                resources: None,
+                rule: "twin".to_string(),
+                status,
+                enqueued_at: None,
+                started_at: None,
+                finished_at: Some(now),
+                exit_code: (status == JobStatus::Failed).then_some(-1),
+                stdout: None,
+                stderr: (status == JobStatus::Failed)
+                    .then(|| "when-condition evaluation task panicked: injected".to_string()),
+                command: None,
+                retries: 0,
+                skip_reason: (status == JobStatus::Cancelled)
+                    .then(|| "when-condition evaluation interrupted by run abort".to_string()),
+                max_rss_mb: None,
+                cpu_seconds: None,
+                caption: None,
+                signal: None,
+            };
+            f.fold(&prov, &record).await;
+            let ck = f.checkpoint.lock().await;
+            assert!(ck.failed_rules.contains("twin"));
+            assert_eq!(
+                ck.when_verdicts.get("twin"),
+                None,
+                "a gate {status:?} must clear the pre-run when verdict"
+            );
+            assert!(!ck.skipped_attempts.contains_key("twin"));
+            assert!(
+                !ck.completed_rules.contains("twin"),
+                "a gate failure/cancellation must not complete the rule"
+            );
+            let (failed, skipped) = crate::commands::run::status::reconcile_failed_rules(
+                &ck.failed_rules,
+                &ck.when_verdicts,
+            );
+            assert!(
+                failed.contains(&"twin") && !skipped.contains(&"twin"),
+                "status reconcile must report the gate failure as failed, not skipped-by-when"
+            );
+        }
     }
 
     /// Regression (issue #1627 review SHOULD-FIX 3): folding the same
@@ -4887,5 +4956,126 @@ shell = "mkdir -p out/S1 && echo started > out/S1/done.txt && sleep 45 && echo d
         );
         assert_eq!(summary.skipped, 0, "cancelled is not skipped");
         assert!(!summary.is_success());
+    }
+
+    /// Regression (issue #1627 re-review SHOULD-FIX): a gate-originated
+    /// failure never started a scheduler job, so it must suppress the rule's
+    /// `on_failure` hook exactly like the local executor's pre-hook evaluator
+    /// return; an ordinary failed job still fires it.
+    #[tokio::test]
+    async fn gate_failure_suppresses_rule_on_failure_hook() {
+        let f = FoldFixture::new(
+            "[workflow]\nname = \"hooks\"\n\
+             [[rules]]\nname = \"twin\"\noutput = [\"out.txt\"]\n\
+             on_failure = \"touch fired.txt\"\nshell = \"true\"\n",
+        );
+        let prov = ClusterProvenance::new(false);
+        let sensitive_keys = std::collections::HashSet::new();
+        let force_rules = std::collections::HashSet::new();
+        let args = f.args(&prov, &sensitive_keys, &force_rules);
+        let registry: super::HookRuleRegistry = std::sync::Arc::new(std::sync::Mutex::new(
+            f.config
+                .rules
+                .iter()
+                .map(|r| (r.name.clone(), (r.clone(), HashMap::new())))
+                .collect(),
+        ));
+        let now = chrono::Utc::now();
+        let gate_record = JobRecord {
+            selected_backend: None,
+            resources: None,
+            rule: "twin".to_string(),
+            status: JobStatus::Failed,
+            enqueued_at: None,
+            started_at: None,
+            finished_at: Some(now),
+            exit_code: Some(-1),
+            stdout: None,
+            stderr: Some("when-condition evaluation task panicked: injected".to_string()),
+            command: None,
+            retries: 0,
+            skip_reason: None,
+            max_rss_mb: None,
+            cpu_seconds: None,
+            caption: None,
+            signal: None,
+        };
+        super::run_settle_rule_hook(&args, &registry, "tok", &gate_record).await;
+        assert!(
+            !f.workdir.join("fired.txt").exists(),
+            "a gate failure that never started a job must not fire on_failure"
+        );
+        let submitted_failure = JobRecord {
+            status: JobStatus::Failed,
+            enqueued_at: Some(now),
+            started_at: Some(now),
+            exit_code: Some(1),
+            stderr: None,
+            skip_reason: None,
+            ..gate_record
+        };
+        super::run_settle_rule_hook(&args, &registry, "tok", &submitted_failure).await;
+        assert!(
+            f.workdir.join("fired.txt").exists(),
+            "an ordinary failed job still fires on_failure"
+        );
+    }
+
+    /// Regression (issue #1627 re-review NIT 2): checkpoint-derived terminal
+    /// hook counters count skipped rules only from the current execution set,
+    /// never historical skipped entries outside this run/target.
+    #[tokio::test]
+    async fn checkpoint_terminal_hook_skips_historical_rules_outside_scope() {
+        let f = FoldFixture::new(
+            "[workflow]\nname = \"hook-scope\"\n\
+             on_error = \"echo '{succeeded}/{failed}/{skipped}' > {workdir}/hook.txt\"\n\
+             [[rules]]\nname = \"a_skip\"\nwhen = \"false\"\n\
+             output = [\"a.txt\"]\nshell = \"true\"\n\
+             [[rules]]\nname = \"cur_skip\"\noutput = [\"c.txt\"]\nshell = \"true\"\n",
+        );
+        let prov = ClusterProvenance::new(false);
+        {
+            let mut ck = f.checkpoint.lock().await;
+            ck.failed_rules.insert("failed".to_string());
+            ck.when_verdicts.insert("a_skip".to_string(), false);
+            ck.when_verdicts
+                .insert("historical_when".to_string(), false);
+            ck.record_skipped_attempt(
+                "a_skip",
+                oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE,
+            );
+            ck.record_skipped_attempt(
+                "historical_when",
+                oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE,
+            );
+            ck.rule_runs.insert(
+                "cur_skip".to_string(),
+                RuleRunRecord {
+                    status: Some("skipped".to_string()),
+                    ..Default::default()
+                },
+            );
+            ck.rule_runs.insert(
+                "historical_run".to_string(),
+                RuleRunRecord {
+                    status: Some("skipped".to_string()),
+                    ..Default::default()
+                },
+            );
+        }
+        let scope: std::collections::HashSet<String> = ["a_skip", "cur_skip"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let sensitive_keys = std::collections::HashSet::new();
+        let force_rules = std::collections::HashSet::new();
+        let args = f.args(&prov, &sensitive_keys, &force_rules);
+        super::terminal_hook_from_checkpoint(&args, &scope).await;
+        let content = std::fs::read_to_string(f.workdir.join("hook.txt")).unwrap();
+        assert_eq!(
+            content.trim(),
+            "0/1/2",
+            "only current-scope skipped rules count: {content}"
+        );
     }
 }
