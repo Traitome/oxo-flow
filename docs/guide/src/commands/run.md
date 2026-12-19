@@ -114,8 +114,8 @@ there is no parsed command to report. A `--json` placed after trailing
 document; the misplaced flag itself is rejected with actionable guidance
 (command flags belong before the overrides). `status` is `"completed"` only
 when the run finished with zero required failures and no required non-optional
-rule was blocked by a skipped optional upstream, and was not interrupted;
-every other exit is `"failed"`. A run stopped by a `[resource_budget]
+rule was blocked (directly or transitively) by a skipped optional upstream,
+and was not interrupted; every other exit is `"failed"`. A run stopped by a `[resource_budget]
 max_cost` cap reports the structured status `cost_budget_exceeded` in this
 summary; a run whose last settle breaches the cap with nothing left
 undispatched keeps its own `completed`/`failed` status and instead carries
@@ -2453,7 +2453,7 @@ reviewed-patch repair is a `run`-time decision.
 |---|---|
 | `0` | Success — the run finished with zero required-rule failures |
 | `1` | Validation or parse failure — the workflow file could not be read, parsed, or validated |
-| `1` | Run failure — a `required` rule failed, or a required non-optional rule was blocked because an optional upstream rule was skipped for missing inputs (a plain `--keep-going` failure summary still exits non-zero; only `required = false` failures/blocked rules leave the exit code at 0) |
+| `1` | Run failure — a `required` rule failed, or a required non-optional rule was blocked (directly or transitively) because an optional upstream rule was skipped for missing inputs. A `required = false` rule failure still leaves the exit code at 0 (its dependents are blocked); a `required = false` dependent blocked by a skipped optional upstream also stays best-effort (exit 0). A plain `--keep-going` failure summary still exits non-zero |
 | `130` / `143` / `129` | Interrupted — SIGINT / SIGTERM / SIGHUP stopped the run. In-flight rules are recorded as interrupted and `--json` reports status `"failed"`; this holds on the local and `run --profile` cluster paths, and even when every interrupted rule is `required = false` (an interrupt is never reported as success) |
 
 Validation and run failures both exit `1`; the distinction is in the stderr
@@ -2481,11 +2481,16 @@ and [`test`](test.md#exit-codes).
   its inputs are absent (`optional = true` or `optional = "any"`) is a
   successful skip when nothing required depends on its output. If a
   non-optional dependent is blocked because the skipped producer wrote no
-  output, a `required = true` dependent fails the run (non-zero exit,
-  `--json` `status: "failed"`, the blocked rule in `results.failed` and
-  `results.blocked`, and a failure summary naming the blocked rule and the
-  skipped optional upstream); a `required = false` dependent stays
-  best-effort and leaves the exit code at 0. See
+  output — directly or transitively through a blocked intermediate, including
+  a `required = false` one — a `required = true` dependent fails the run
+  (non-zero exit, `--json` `status: "failed"`, each blocked required rule in
+  `results.failed` and `results.blocked`, and a failure summary naming the
+  blocked rule and the skipped optional upstream). A `required = false`
+  dependent stays best-effort and leaves the exit code at 0, but a required
+  rule downstream of it still fails. The skipped-optional verdict is a
+  **local-executor** contract: `run --profile` (cluster driver) does not
+  evaluate the local `optional_inputs_missing` gate, so this skip/blocked
+  accounting and required-failure verdict do not apply there. See
   [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).
 - The `--retry` flag re-runs failed jobs up to N times before marking them as failed
 - A timeout of `0` means no timeout

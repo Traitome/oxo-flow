@@ -254,10 +254,13 @@ executes instead of "succeeding" from stale checkpoint outputs.
 2. Check the `sample_pattern`/`samples` declaration if the file layout changed
 3. If the input is genuinely optional, mark the rule `optional = true` (or
    `optional = "any"` when any one of several alternative inputs should
-   suffice). If a required non-optional downstream declares the optional
-   rule's output, the skipped producer leaves that dependent blocked and the
-   run fails; mark the dependent `required = false` for best-effort behavior,
-   or give the optional rule a fallback input so it still produces output
+   suffice). In local runs, if a required non-optional downstream (directly or
+   transitively, even through a `required = false` blocked intermediate)
+   declares the optional rule's output, the skipped producer leaves that
+   dependent blocked and the local run fails; mark a final best-effort
+   dependent `required = false`, or give the optional rule a fallback input so
+   it still produces output. The `run --profile` cluster driver does not
+   evaluate `optional_inputs_missing`
 4. Re-run `oxo-flow validate workflow.oxoflow` to confirm the fix
 
 > **Note**: when `--workdir` points somewhere other than the workflow

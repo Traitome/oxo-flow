@@ -146,9 +146,10 @@ Rules are judged per sample:
   absent from `output`), and downstream `expand_inputs` consumers read
   them during the run, so they are not "missing".
 - Optional rules (`optional = true` / `optional = "any"`) do not block
-  readiness — the executor skips them when their inputs are absent. (A
-  required non-optional downstream that would be blocked by such a skip
-  fails the run at execution time; see
+  readiness — the executor skips them when their inputs are absent. (In local
+  `run`, a required non-optional downstream blocked directly or transitively
+  by such a skip fails the run at execution time; the `run --profile` cluster
+  driver does not evaluate `optional_inputs_missing`. See
   [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).)
 - Missing files that belong to no specific sample (shared references) are
   reported as workflow-level inputs that block every sample.

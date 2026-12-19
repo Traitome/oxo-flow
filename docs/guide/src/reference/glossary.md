@@ -119,11 +119,15 @@ input exists and skips only when none do. A skipped optional rule produces no
 outputs, so non-optional dependents that need those outputs are blocked
 instead of executing on missing files. A skipped optional rule is a successful
 skip when nothing required depends on it; if a required (`required = true`)
-non-optional dependent is blocked because an optional upstream was skipped for
-missing inputs, the run fails (exit code 1, `--json` `status: "failed"`, the
-blocked rule persisted as failed) rather than reporting `completed`. A
-`required = false` dependent stays best-effort and leaves the exit code at 0.
-See [Optional and Required Rules](workflow-format.md#optional-and-required-rules).
+non-optional dependent is blocked directly or transitively (including through
+a `required = false` blocked intermediate) because an optional upstream was
+skipped for missing inputs, the run fails (exit code 1, `--json` `status:
+"failed"`, each blocked required rule persisted as failed) rather than
+reporting `completed`. A `required = false` dependent stays best-effort and
+leaves the exit code at 0, but a required rule downstream of it still fails.
+This skipped-optional verdict is **local-executor-only**: `run --profile` does
+not evaluate `optional_inputs_missing`. See
+[Optional and Required Rules](workflow-format.md#optional-and-required-rules).
 
 ---
 
@@ -133,10 +137,13 @@ A rule that did not execute because one of its upstream dependencies failed or
 was skipped for missing optional inputs. Its checkpoint record is not marked
 completed; a dependent of a failed or skipped rule is blocked transitively.
 Blocked rules are listed in the run's `Blocked rules (did not run)` failure
-summary and counted under `results.blocked` in `--json`. A blocked rule whose
-upstream failed with `required = false` leaves the run exit code at 0; a
+summary and counted under `results.blocked` in `--json`. The exit code depends
+on which rule is required and why it was blocked: a `required = false` rule
+failure leaves the run exit code at 0 (its dependents stay blocked), while a
 required non-optional rule blocked by a skipped optional upstream fails the run
-(issue #1624).
+(exit code 1); a `required = false` dependent blocked by that skip also stays
+best-effort (exit 0). The skipped-optional verdict is local-executor-only —
+`run --profile` does not evaluate `optional_inputs_missing` (issue #1624).
 
 ---
 

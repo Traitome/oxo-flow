@@ -10981,6 +10981,249 @@ fn cli_optional_skip_blocked_non_required_consumer_stays_best_effort() {
     assert!(!dir.path().join("cons.txt").exists());
 }
 
+/// Multi-hop blocked chain (issue #1624 review): a blocked pass that spawns
+/// nothing must loop back and classify newly-unlocked dependents instead of
+/// breaking on an empty JoinSet. With `--keep-going` every required hop is
+/// reported as failed and persisted.
+#[test]
+fn cli_optional_skip_blocked_chain_all_required() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("chain_all_required.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"chain-all-required\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"opt\"\noptional = \"any\"\n\
+         input = [\"data/absent.txt\"]\noutput = [\"opt.txt\"]\n\
+         shell = \"cp data/absent.txt opt.txt\"\n\n\
+         [[rules]]\nname = \"r1\"\ninput = [\"opt.txt\"]\n\
+         output = [\"r1.txt\"]\nshell = \"cp opt.txt r1.txt\"\n\n\
+         [[rules]]\nname = \"r2\"\ninput = [\"r1.txt\"]\n\
+         output = [\"r2.txt\"]\nshell = \"cp r1.txt r2.txt\"\n",
+    )
+    .unwrap();
+    let run = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-k", "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !run.status.success(),
+        "blocked required chain must fail the run: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&run.stdout).expect("valid JSON output");
+    assert_eq!(parsed["status"], "failed");
+    assert_eq!(parsed["results"]["skipped"], 1);
+    assert_eq!(parsed["results"]["failed"], 2);
+    assert_eq!(parsed["results"]["blocked"], 2);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("r1") && stderr.contains("r2") && stderr.contains("opt"),
+        "failure summary must name every blocked hop and the optional root: {stderr}"
+    );
+    assert!(
+        !dir.path().join("r1.txt").exists() && !dir.path().join("r2.txt").exists(),
+        "no blocked hop may execute"
+    );
+    let raw = fs::read_to_string(dir.path().join(".oxo-flow/checkpoint.json")).unwrap();
+    let ck: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let failed: Vec<&str> = ck["failed_rules"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    assert!(
+        failed.contains(&"r1") && failed.contains(&"r2"),
+        "every blocked required hop must be persisted failed: {raw}"
+    );
+
+    // Default fail-fast must classify the same blocked chain deterministically
+    // (Repro A): preventing new dispatch does not drop already-blocked hops.
+    let default_run = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-j", "4", "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!default_run.status.success());
+    let parsed_default: serde_json::Value =
+        serde_json::from_slice(&default_run.stdout).expect("valid JSON output");
+    assert_eq!(parsed_default["status"], "failed");
+    assert_eq!(parsed_default["results"]["skipped"], 1);
+    assert_eq!(parsed_default["results"]["failed"], 2);
+    assert_eq!(parsed_default["results"]["blocked"], 2);
+}
+
+/// A `required = false` blocked middle rule stays best-effort itself, but a
+/// required rule downstream of it is still blocked by the skipped-optional
+/// chain and fails the run (issue #1624 review, Repro B).
+#[test]
+fn cli_optional_skip_blocked_required_false_middle_still_fails_required_final() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("required_false_middle.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"required-false-middle\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"opt\"\noptional = \"any\"\n\
+         input = [\"data/absent.txt\"]\noutput = [\"opt.txt\"]\n\
+         shell = \"cp data/absent.txt opt.txt\"\n\n\
+         [[rules]]\nname = \"mid\"\ninput = [\"opt.txt\"]\n\
+         output = [\"mid.txt\"]\nrequired = false\n\
+         shell = \"cp opt.txt mid.txt\"\n\n\
+         [[rules]]\nname = \"final\"\ninput = [\"mid.txt\"]\n\
+         output = [\"final.txt\"]\nshell = \"cp mid.txt final.txt\"\n",
+    )
+    .unwrap();
+    let run = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !run.status.success(),
+        "required rule downstream of a best-effort blocked mid must fail the run: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&run.stdout).expect("valid JSON output");
+    assert_eq!(parsed["status"], "failed");
+    assert_eq!(parsed["results"]["failed"], 1);
+    assert_eq!(parsed["results"]["skipped"], 2);
+    assert_eq!(parsed["results"]["blocked"], 2);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("final") && stderr.contains("opt"),
+        "failure must name the blocked final rule and the optional root: {stderr}"
+    );
+    assert!(!dir.path().join("mid.txt").exists());
+    assert!(!dir.path().join("final.txt").exists());
+}
+
+/// Dispatch-time required failure honors the fail-fast default (issue #1624
+/// review): an in-flight slow sibling is cancelled and its dependent is never
+/// dispatched, instead of running to completion before the run exits 1.
+#[test]
+fn cli_optional_blocked_required_failure_cancels_inflight_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("blocked_fail_fast.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"blocked-fail-fast\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"opt\"\noptional = \"any\"\n\
+         input = [\"data/absent.txt\"]\noutput = [\"opt.txt\"]\n\
+         shell = \"cp data/absent.txt opt.txt\"\n\n\
+         [[rules]]\nname = \"consumer\"\ninput = [\"opt.txt\"]\n\
+         output = [\"final.txt\"]\nshell = \"cp opt.txt final.txt\"\n\n\
+         [[rules]]\nname = \"slow\"\noutput = [\"slow.txt\"]\n\
+         shell = \"sleep 2; echo slow > slow.txt\"\n\n\
+         [[rules]]\nname = \"after_slow\"\ninput = [\"slow.txt\"]\n\
+         output = [\"after.txt\"]\nshell = \"cp slow.txt after.txt\"\n",
+    )
+    .unwrap();
+    let run = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-j", "4"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !run.status.success(),
+        "blocked required consumer must fail the run: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        !stderr.contains("✓ slow") && !stderr.contains("Running: after_slow"),
+        "fail-fast must cancel the slow sibling and suppress after_slow: {stderr}"
+    );
+    assert!(
+        !dir.path().join("slow.txt").exists()
+            && !dir.path().join("after.txt").exists()
+            && !dir.path().join("final.txt").exists(),
+        "neither the cancelled sibling nor its dependent may produce output"
+    );
+}
+
+/// A required consumer blocked by BOTH a failed non-required dependency and a
+/// skipped optional dependency must fail the #1624 contract regardless of
+/// which dependency appears first in the DAG / completes first (issue #1624
+/// review). Two shapes cover both completion orders.
+#[test]
+fn cli_mixed_failed_nonrequired_and_skipped_optional_fails_required_consumer() {
+    // Shape 1: optional skip lands first, then the non-required failure.
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("mixed_fail_after_skip.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"mixed-fail-after-skip\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"f\"\nrequired = false\noutput = [\"f.txt\"]\n\
+         shell = \"sleep 1; exit 1\"\n\n\
+         [[rules]]\nname = \"o\"\noptional = \"any\"\n\
+         input = [\"data/absent.txt\"]\noutput = [\"o.txt\"]\n\
+         shell = \"cp data/absent.txt o.txt\"\n\n\
+         [[rules]]\nname = \"c\"\ninput = [\"f.txt\", \"o.txt\"]\n\
+         output = [\"c.txt\"]\nshell = \"cat f.txt o.txt > c.txt\"\n",
+    )
+    .unwrap();
+    let run = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap(), "-j", "4", "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !run.status.success(),
+        "mixed failed+skipped dependencies must fail the required consumer: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&run.stdout).expect("valid JSON output");
+    assert_eq!(parsed["status"], "failed");
+    assert_eq!(parsed["results"]["failed"], 1);
+    assert_eq!(parsed["results"]["non_required_failed"], 1);
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("c") && stderr.contains("optional rule 'o'"),
+        "failure must attribute the skipped optional dependency: {stderr}"
+    );
+    assert!(!dir.path().join("c.txt").exists());
+
+    // Shape 2: the non-required failure lands first while the optional
+    // producer is still pending behind a slow dependency; the skipped root
+    // arriving second must still classify the required consumer as failed.
+    let dir2 = tempfile::tempdir().unwrap();
+    let wf2 = dir2.path().join("mixed_skip_after_fail.oxoflow");
+    fs::write(
+        &wf2,
+        "[workflow]\nname = \"mixed-skip-after-fail\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"f\"\nrequired = false\noutput = [\"f.txt\"]\n\
+         shell = \"exit 1\"\n\n\
+         [[rules]]\nname = \"delay\"\noutput = [\"delay.txt\"]\n\
+         shell = \"sleep 1; echo d > delay.txt\"\n\n\
+         [[rules]]\nname = \"o\"\noptional = \"any\"\ndepends_on = [\"delay\"]\n\
+         input = [\"data/absent.txt\"]\noutput = [\"o.txt\"]\n\
+         shell = \"cp data/absent.txt o.txt\"\n\n\
+         [[rules]]\nname = \"c\"\ninput = [\"o.txt\", \"f.txt\"]\n\
+         output = [\"c.txt\"]\nshell = \"cat o.txt f.txt > c.txt\"\n",
+    )
+    .unwrap();
+    let run2 = oxo_flow_cmd()
+        .args(["run", wf2.to_str().unwrap(), "-j", "4", "--json"])
+        .current_dir(dir2.path())
+        .output()
+        .unwrap();
+    assert!(
+        !run2.status.success(),
+        "deferred mixed-dependency consumer must fail once the skip lands: {}",
+        String::from_utf8_lossy(&run2.stderr)
+    );
+    let parsed2: serde_json::Value =
+        serde_json::from_slice(&run2.stdout).expect("valid JSON output");
+    assert_eq!(parsed2["status"], "failed");
+    assert_eq!(parsed2["results"]["failed"], 1);
+    assert_eq!(parsed2["results"]["non_required_failed"], 1);
+    let stderr2 = String::from_utf8_lossy(&run2.stderr);
+    assert!(
+        stderr2.contains("c") && stderr2.contains("optional rule 'o'"),
+        "failure must attribute the skipped optional dependency: {stderr2}"
+    );
+    assert!(!dir2.path().join("c.txt").exists());
+}
+
 /// Hook commands expand {config.x} / {input} / {output} placeholders like
 /// the main shell command (issue #75).
 #[test]

@@ -12,6 +12,141 @@ use std::path::Path;
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::Mutex;
 
+/// Why a rule is blocked, classified from its dependency statuses. Shared by
+/// dispatch-time blocking and transitive propagation so the two paths cannot
+/// disagree (issue #1624 review).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BlockedDependency {
+    /// Blocked by a skipped-optional chain: `dep` is the direct upstream that
+    /// produced no output, `root` is the optional producer whose missing
+    /// inputs started the chain.
+    Skipped { dep: String, root: String },
+    /// Blocked by a failed upstream dependency.
+    Failed { dep: String },
+}
+
+impl BlockedDependency {
+    pub(crate) fn dep(&self) -> &str {
+        match self {
+            Self::Skipped { dep, .. } | Self::Failed { dep } => dep,
+        }
+    }
+
+    pub(crate) fn skipped_root(&self) -> Option<&str> {
+        match self {
+            Self::Skipped { root, .. } => Some(root),
+            Self::Failed { .. } => None,
+        }
+    }
+
+    pub(crate) fn skip_reason(&self) -> &'static str {
+        match self {
+            Self::Skipped { .. } => "blocked by skipped upstream dependency",
+            Self::Failed { .. } => "blocked by failed upstream dependency",
+        }
+    }
+
+    pub(crate) fn detail(&self) -> String {
+        match self {
+            Self::Skipped { dep, root } => format!(
+                "blocked by skipped upstream dependency '{dep}' (optional rule '{root}' \
+                 skipped: optional inputs missing)"
+            ),
+            Self::Failed { .. } => "blocked by failed upstream dependency".to_string(),
+        }
+    }
+}
+
+/// Order-independent classification of a rule's blocking dependencies.
+///
+/// Skipped-optional chains take precedence over failed dependencies: a
+/// required rule blocked by both must fail under the #1624 contract even when
+/// one upstream failed with `required = false`. Within each class the
+/// lexicographically smallest dependency is chosen so the reported and
+/// persisted reason cannot depend on edge insertion order.
+pub(crate) fn classify_blocked_dependencies(
+    deps: &[String],
+    failed_rules: &HashSet<String>,
+    skipped_no_output: &HashMap<String, String>,
+) -> Option<BlockedDependency> {
+    if let Some(dep) = deps
+        .iter()
+        .filter(|d| skipped_no_output.contains_key(d.as_str()))
+        .min()
+    {
+        let root = skipped_no_output
+            .get(dep.as_str())
+            .cloned()
+            .unwrap_or_else(|| dep.clone());
+        return Some(BlockedDependency::Skipped {
+            dep: dep.clone(),
+            root,
+        });
+    }
+    deps.iter()
+        .filter(|d| failed_rules.contains(d.as_str()))
+        .min()
+        .map(|dep| BlockedDependency::Failed { dep: dep.clone() })
+}
+
+/// The lexicographically smallest failed dependency, if any. Used when an
+/// optional rule also has a failed dependency (it must not be left Pending on
+/// a `Failed` dependency status, which would never become ready).
+fn failed_blocking_dependency(deps: &[String], failed_rules: &HashSet<String>) -> Option<String> {
+    deps.iter()
+        .filter(|d| failed_rules.contains(d.as_str()))
+        .min()
+        .cloned()
+}
+
+/// Build the scheduler's terminal `Skipped` record for a blocked rule.
+pub(crate) fn blocked_job_record(
+    config: &WorkflowConfig,
+    workdir: &Path,
+    rule_name: &str,
+    blocked: &BlockedDependency,
+) -> JobRecord {
+    JobRecord {
+        selected_backend: crate::commands::env_prefer::selected_backend_for_rule(config, rule_name),
+        resources: None,
+        signal: None,
+        rule: rule_name.to_string(),
+        status: JobStatus::Skipped,
+        enqueued_at: None,
+        started_at: None,
+        finished_at: None,
+        exit_code: None,
+        stdout: None,
+        stderr: None,
+        command: None,
+        retries: 0,
+        skip_reason: Some(blocked.skip_reason().into()),
+        max_rss_mb: None,
+        cpu_seconds: None,
+        caption: config
+            .get_rule(rule_name)
+            .and_then(|r| oxo_flow_core::executor::process::rule_report_caption(r, workdir)),
+    }
+}
+
+/// Persist a required rule blocked by a skipped optional upstream as a failed
+/// attempt so `status` and `resume` see the incomplete state.
+pub(crate) async fn persist_blocked_required_failure(
+    checkpoint: &Mutex<CheckpointState>,
+    workdir: &Path,
+    rule_name: &str,
+    blocked: &BlockedDependency,
+    record: &JobRecord,
+) {
+    let mut ck_record = record.clone();
+    ck_record.status = JobStatus::Failed;
+    ck_record.skip_reason = Some(blocked.detail());
+    let mut ck = checkpoint.lock().await;
+    ck.record_run(&ck_record, &TailCapture::from_env(workdir));
+    ck.mark_failed(rule_name);
+    ck.mark_dirty();
+}
+
 /// Parameters needed to clean up and report on a run failure abort.
 pub(crate) struct AbortContext<'a> {
     pub executor: &'a LocalExecutor,
@@ -543,7 +678,11 @@ pub(crate) struct TransitiveFailureContext<'a> {
     pub rule_names: &'a [String],
     pub submitted: &'a mut HashSet<String>,
     pub failed_rules_set: &'a Mutex<HashSet<String>>,
+    pub skipped_no_output: &'a Mutex<HashMap<String, String>>,
     pub skipped_count: &'a AtomicUsize,
+    pub fail_count: &'a AtomicUsize,
+    pub failures: &'a Mutex<Vec<(String, String)>>,
+    pub checkpoint: &'a Mutex<CheckpointState>,
     pub blocked: &'a Mutex<Vec<(String, String)>>,
     pub sched: &'a mut oxo_flow_core::scheduler::SchedulerState,
     pub config: &'a WorkflowConfig,
@@ -552,98 +691,181 @@ pub(crate) struct TransitiveFailureContext<'a> {
     pub progress: &'a indicatif::ProgressBar,
 }
 
-/// Propagate failures transitively: when continuing past failures (keep_going or non-required),
-/// every unsubmitted rule that depends on a failed rule is marked as skipped and blocked.
-pub(crate) async fn propagate_transitive_failures(ctx: TransitiveFailureContext<'_>) {
-    // Seed the worklist with every rule that directly depends on a
-    // failed rule and has not been submitted yet.
-    let frs = ctx.failed_rules_set.lock().await;
-    let mut worklist: Vec<String> = Vec::new();
-    for rule_name in ctx.rule_names {
-        if ctx.submitted.contains(rule_name) {
+/// Enqueue every unsubmitted rule whose dependencies are all terminal and at
+/// least one of them is blocked (failed or skipped-optional). Deferring rules
+/// with a still-running dependency keeps classification deterministic: a
+/// later skipped-optional dependency can still turn a mixed-dependency required
+/// consumer into a #1624 failure instead of a failed-blocked skip.
+#[allow(clippy::too_many_arguments)]
+async fn enqueue_eligible_blocked(
+    dag: &WorkflowDag,
+    rule_names: &[String],
+    submitted: &HashSet<String>,
+    failed_rules_set: &Mutex<HashSet<String>>,
+    skipped_no_output: &Mutex<HashMap<String, String>>,
+    sched: &oxo_flow_core::scheduler::SchedulerState,
+    queued: &mut HashSet<String>,
+    queue: &mut Vec<String>,
+) {
+    let frs = failed_rules_set.lock().await;
+    let sno = skipped_no_output.lock().await;
+    for name in rule_names {
+        if submitted.contains(name) || queued.contains(name) {
             continue;
         }
-        let deps = ctx.dag.dependencies(rule_name).unwrap_or_default();
-        if deps.iter().any(|d| frs.contains(d.as_str())) {
-            worklist.push(rule_name.to_string());
+        let Ok(deps) = dag.dependencies(name) else {
+            continue;
+        };
+        if deps.is_empty() {
+            continue;
+        }
+        let all_terminal = deps.iter().all(|d| match sched.status(d) {
+            None => true,
+            Some(
+                oxo_flow_core::executor::JobStatus::Pending
+                | oxo_flow_core::executor::JobStatus::Running,
+            ) => false,
+            Some(_) => true,
+        });
+        if !all_terminal {
+            continue;
+        }
+        if deps
+            .iter()
+            .any(|d| frs.contains(d.as_str()) || sno.contains_key(d.as_str()))
+        {
+            queued.insert(name.clone());
+            queue.push(name.clone());
         }
     }
-    drop(frs);
+}
 
-    // Process transitively: when a rule is blocked, its own dependents
-    // may also become blockable.
+/// Propagate failures transitively: when continuing past failures (keep_going or non-required),
+/// every unsubmitted rule blocked by a failed or skipped-optional dependency is marked. A
+/// required rule blocked by a skipped-optional chain is counted as a required failure and
+/// persisted as failed (issue #1624). Returns the first such required-failure rule so the
+/// caller can honor fail-fast when `--keep-going` is off.
+pub(crate) async fn propagate_transitive_failures(
+    ctx: TransitiveFailureContext<'_>,
+) -> Option<String> {
+    let mut queued: HashSet<String> = HashSet::new();
+    let mut queue: Vec<String> = Vec::new();
+    enqueue_eligible_blocked(
+        ctx.dag,
+        ctx.rule_names,
+        ctx.submitted,
+        ctx.failed_rules_set,
+        ctx.skipped_no_output,
+        ctx.sched,
+        &mut queued,
+        &mut queue,
+    )
+    .await;
+
     let mut idx = 0;
-    while idx < worklist.len() {
-        let name = &worklist[idx];
-        if ctx.submitted.contains(name.as_str()) {
-            idx += 1;
+    let mut first_required_failure: Option<String> = None;
+    while idx < queue.len() {
+        let name = queue[idx].clone();
+        idx += 1;
+        if ctx.submitted.contains(&name) {
             continue;
         }
-        ctx.submitted.insert(name.clone());
-        ctx.skipped_count
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        {
-            let mut frs = ctx.failed_rules_set.lock().await;
-            frs.insert(name.clone());
+        let deps = ctx.dag.dependencies(&name).unwrap_or_default();
+        if deps.is_empty() {
+            continue;
         }
-        ctx.sched
-            .mark_completed(oxo_flow_core::executor::JobRecord {
-                selected_backend: crate::commands::env_prefer::selected_backend_for_rule(
-                    ctx.config, name,
-                ),
-                resources: None,
-                signal: None,
-                rule: name.clone(),
-                status: oxo_flow_core::executor::JobStatus::Skipped,
-                enqueued_at: None,
-                started_at: None,
-                finished_at: None,
-                exit_code: None,
-                stdout: None,
-                stderr: None,
-                command: None,
-                retries: 0,
-                skip_reason: Some("blocked by failed upstream dependency".into()),
-                max_rss_mb: None,
-                cpu_seconds: None,
-                caption: ctx.config.get_rule(name).and_then(|r| {
-                    oxo_flow_core::executor::process::rule_report_caption(r, ctx.workdir_actual)
-                }),
-            });
+        let (blocked, failed_dep) = {
+            let frs = ctx.failed_rules_set.lock().await;
+            let sno = ctx.skipped_no_output.lock().await;
+            (
+                classify_blocked_dependencies(&deps, &frs, &sno),
+                failed_blocking_dependency(&deps, &frs),
+            )
+        };
+        let Some(blocked) = blocked else {
+            continue;
+        };
+        let rule_is_optional = ctx
+            .config
+            .get_rule(&name)
+            .is_some_and(|r| r.optional.is_optional());
+        let rule_required = ctx.config.get_rule(&name).is_none_or(|r| r.required);
+        if rule_is_optional && blocked.skipped_root().is_some() && failed_dep.is_none() {
+            // Optional dependents evaluate their own inputs when their
+            // blocking chain is skip-only (matching dispatch). A mixed
+            // failed+skipped dependency cannot run on the Failed status and
+            // is blocked through the skipped chain below.
+            continue;
+        }
+
+        ctx.submitted.insert(name.clone());
+        let record = blocked_job_record(ctx.config, ctx.workdir_actual, &name, &blocked);
+        match &blocked {
+            BlockedDependency::Skipped { root, .. } => {
+                ctx.skipped_no_output
+                    .lock()
+                    .await
+                    .insert(name.clone(), root.clone());
+                if rule_required && !rule_is_optional {
+                    ctx.fail_count
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    ctx.failures
+                        .lock()
+                        .await
+                        .push((name.clone(), blocked.detail()));
+                    persist_blocked_required_failure(
+                        ctx.checkpoint,
+                        ctx.workdir_actual,
+                        &name,
+                        &blocked,
+                        &record,
+                    )
+                    .await;
+                    if first_required_failure.is_none() {
+                        first_required_failure = Some(name.clone());
+                    }
+                } else {
+                    ctx.skipped_count
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            BlockedDependency::Failed { .. } => {
+                ctx.skipped_count
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                ctx.failed_rules_set.lock().await.insert(name.clone());
+            }
+        }
+        ctx.blocked
+            .lock()
+            .await
+            .push((name.clone(), blocked.dep().to_string()));
+        ctx.sched.mark_completed(record);
         ctx.progress.inc(1);
         if !ctx.is_tty {
             narrate_console_line(format_args!(
-                "  {} {} (blocked by failed dependency)",
+                "  {} {} (blocked by {} dependency)",
                 "⊘".yellow(),
-                name
+                name,
+                if blocked.skipped_root().is_some() {
+                    "skipped"
+                } else {
+                    "failed"
+                }
             ));
         }
 
-        // Find transitive dependents of this newly-blocked rule.
-        {
-            let frs = ctx.failed_rules_set.lock().await;
-            for other in ctx.rule_names {
-                if ctx.submitted.contains(other) || worklist.contains(other) {
-                    continue;
-                }
-                let deps = ctx.dag.dependencies(other).unwrap_or_default();
-                if deps.iter().any(|d| frs.contains(d.as_str())) {
-                    worklist.push(other.to_string());
-                }
-            }
-        }
-
-        idx += 1;
+        enqueue_eligible_blocked(
+            ctx.dag,
+            ctx.rule_names,
+            ctx.submitted,
+            ctx.failed_rules_set,
+            ctx.skipped_no_output,
+            ctx.sched,
+            &mut queued,
+            &mut queue,
+        )
+        .await;
     }
 
-    // Record blocked rules for final summary
-    {
-        let frs = ctx.failed_rules_set.lock().await;
-        for name in &worklist {
-            let deps = ctx.dag.dependencies(name).unwrap_or_default();
-            if let Some(dep) = deps.into_iter().find(|d| frs.contains(d.as_str())) {
-                ctx.blocked.lock().await.push((name.clone(), dep));
-            }
-        }
-    }
+    first_required_failure
 }
