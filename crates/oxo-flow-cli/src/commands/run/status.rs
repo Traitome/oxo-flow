@@ -852,7 +852,7 @@ async fn handle_status_inner(
                     "  {} {} — {}",
                     "⊘".yellow(),
                     rule,
-                    "condition evaluated to false".dimmed()
+                    oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE.dimmed()
                 );
             }
         }

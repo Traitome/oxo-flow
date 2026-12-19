@@ -233,7 +233,7 @@ pub(crate) async fn reconcile_checkpoint(
         }
         for name in &skipped_by_gate {
             let reason = if when_false_direct.contains(name) {
-                "condition evaluated to false"
+                oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE
             } else {
                 "pruned by an upstream when-false rule"
             };

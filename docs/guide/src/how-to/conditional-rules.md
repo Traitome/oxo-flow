@@ -94,6 +94,22 @@ not written yet, the two phases behave differently:
 - **Execution**: a missing or unreadable file makes the condition
   evaluate to `false` (fail-closed) — a gate that cannot count what it
   was asked to count does not run the rule.
+- **Cluster dispatch (`run --profile`):** the same execution-time check runs
+  on the submit host when a rule's declared dependencies have settled and the
+  rule is about to be submitted (issue #1627). A runtime-false gate is recorded
+  as `Skipped` (`condition evaluated to false`) without creating a scheduler
+  job, and its dependents are released exactly as in a local run. A panicked
+  evaluator is recorded `Failed` (exit `-1`, no `when` verdict) and keeps its
+  dependents blocked; an interrupted evaluation is recorded `Cancelled` and
+  counts as a failed rule for the run outcome. A required failure or
+  cancellation follows the fail-fast contract (dispatch halts and in-flight
+  jobs are cancelled unless `--keep-going`), ending through the same
+  required-failure halt error a settled required failure produces when rules
+  remain unrun. Plan-time
+  pruning still applies first, so a rule whose gate is already false at
+  planning is never dispatched. Declare the producer as an upstream dependency
+  (an input/output edge or `depends_on`) so the re-check runs after it
+  finishes.
 
 Verdicts are recorded in the checkpoint's `when_verdicts` map; when a
 threshold like `config.min_reads` changes between runs, only instances

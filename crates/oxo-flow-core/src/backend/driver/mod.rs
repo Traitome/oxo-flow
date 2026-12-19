@@ -178,6 +178,57 @@ pub type CostGateHook<'a> = Box<
         + 'a,
 >;
 
+/// Outcome of a dispatch-time [`WhenGateHook`] consult (issue #1627).
+///
+/// Mirrors the local executor's execution-time gate decisions, including the
+/// two `JoinError` cases (see `executor/process.rs` issue #374): a panicked
+/// evaluator is a rule failure, never a false-condition skip, and an
+/// interrupted evaluator is a cancellation with no persisted verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WhenGateDecision {
+    /// Condition true (or no condition): submit the rule.
+    Run,
+    /// Condition evaluated false: record `Skipped` with this reason, release
+    /// dependents, and free the submission slot.
+    Skip(String),
+    /// Evaluator failed (panicked task): record `Failed` with no when
+    /// verdict; dependents stay blocked. Matches the local executor's
+    /// panicked-evaluator record (`exit_code = -1`, stderr text).
+    Failed {
+        /// Process exit code recorded for the failure (`Some(-1)` for a
+        /// panicked evaluator).
+        exit_code: Option<i32>,
+        /// Failure detail stored in the record's stderr.
+        stderr: String,
+    },
+    /// Evaluation was interrupted/cancelled: record `Cancelled` with this
+    /// reason and no when verdict; dependents are not released.
+    Cancelled(String),
+}
+
+/// Dispatch-time `when` gate hook (issue #1627): consulted for each rule
+/// immediately before the driver submits it, once its declared dependencies
+/// have settled and their outputs exist. [`WhenGateDecision::Run`] submits
+/// the rule; [`WhenGateDecision::Skip`] records it as `Skipped` (no scheduler
+/// job) and lets dependents proceed — the same semantics as the local
+/// executor's execution-time gate. A failure or cancellation decision is
+/// recorded like the equivalent local terminal record and never persisted as
+/// a when-false verdict. The gate owns the evaluation policy (config, workflow
+/// root, workdir, wildcard scope), so this crate only carries the callback
+/// shape.
+///
+/// Async because the evaluation reads files for runtime functions
+/// (`reads_count` / `wc_lines` / `file_size` / `regex_extract`) and the
+/// caller may move that I/O onto the blocking pool.
+pub type WhenGateHook<'a> = Box<
+    dyn FnMut(
+            &ScheduledRule,
+        )
+            -> std::pin::Pin<Box<dyn std::future::Future<Output = WhenGateDecision> + Send + 'a>>
+        + Send
+        + 'a,
+>;
+
 /// Runtime-discovered `output_pattern` hook (issue #1581): invoked when a
 /// rule settles as completed, with the rule name. The hook runs the shared
 /// discovery pass (a no-op for non-producers) and returns any newly
@@ -220,6 +271,12 @@ pub struct DriverOptions<'a> {
     /// message rides in the terminal [`OxoFlowError::Config`] once the
     /// in-flight wave drains (see [`CostGateHook`]).
     pub cost_gate: Option<CostGateHook<'a>>,
+    /// Dispatch-time `when` gate (issue #1627): called for each rule right
+    /// before submission, after its dependencies have settled. `Some(reason)`
+    /// marks the rule skipped (when-false) without submitting it; `None`
+    /// proceeds. Mirrors the local executor's execution-time gate so
+    /// runtime-flipped mutually exclusive variants do not all submit.
+    pub when_gate: Option<WhenGateHook<'a>>,
 }
 
 /// Executes a static plan through a backend.

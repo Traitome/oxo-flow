@@ -95,11 +95,23 @@ impl RunState<'_, '_> {
         // does), so those dependents stay pending with nothing left to
         // run. That failed rule is already recorded — surface it by name
         // instead of a generic stall that masked the real failure.
+        // A deadline expiry or interrupt request is a real terminal outcome,
+        // not a plan stall: do not let the fallback below mask it when the
+        // submit wave stopped early to service the signal/deadline (issue
+        // #1627 review — gate I/O must not delay cancellation).
+        let deadline_expired = deadline.is_some_and(|d| Instant::now() > d);
+        let cancel_requested = driver
+            .config
+            .cancel
+            .as_ref()
+            .is_some_and(|rx| rx.borrow().is_some());
         if cost_stop.is_none()
             && !all_done
             && inflight.is_empty()
             && submitted_this_round == 0
             && settled_this_round == 0
+            && !deadline_expired
+            && !cancel_requested
         {
             // Issue #1634: a latched fail-fast halt is the primary
             // diagnosis — report the original required failure (with its

@@ -736,13 +736,17 @@ impl RunState<'_, '_> {
 /// continue. Non-required rules only record the failure. The caller still
 /// records the failed verdict, so a cleanup error is logged but never
 /// replaces that verdict (issue #1156).
-struct RoundCancelContext {
+///
+/// `pub(super)`/`Default` keep the shared context constructible by the
+/// dispatch-time `when` gate in `submit.rs` (issue #1627).
+#[derive(Default)]
+pub(super) struct RoundCancelContext {
     blind_array_bases: Vec<String>,
     cancelled_this_round: Vec<String>,
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn handle_required_rule_failure(
+pub(super) async fn handle_required_rule_failure(
     driver: &super::BackendDriver,
     plan: &crate::backend::ScheduledPlan,
     inflight: &HashMap<String, InFlight>,
