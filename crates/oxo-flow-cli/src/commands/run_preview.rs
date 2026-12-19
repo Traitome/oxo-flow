@@ -303,16 +303,18 @@ pub fn preview_run_plan(
     //    before config / manifest detection so those analyses observe the
     //    same post-invalidation completion set `run` does.
     //
-    //    when-false rules and their pruned dependents are excluded: reconcile
-    //    resolves their transient markers into the durable rerun veto without
-    //    seeding downstream invalidation (they will not run in this config),
-    //    so preview must NOT cascade them into preserved completed downstream
-    //    (issue #1630 re-review parity with reconcile).
-    let (_, when_blocked) = when_blocked_rules(config, dag, wildcard_values);
+    //    Direct when-false rules and the dependents the source-aware plan
+    //    actually prunes are excluded: reconcile resolves their transient
+    //    markers into the durable rerun veto without seeding downstream
+    //    invalidation (they will not run in this config). Dependents that
+    //    remain in the order (pre-built input file exists) are NOT excluded —
+    //    they stay seeds and cascade into completed downstream (issue #1630
+    //    re-review parity with reconcile).
+    let (_, when_skipped) = when_skipped_rules(config, dag, wildcard_values, workdir);
     let interrupted_seeds: HashSet<String> = ck
         .stale_interrupted_rule_names()
         .into_iter()
-        .filter(|name| !when_blocked.contains(name))
+        .filter(|name| !when_skipped.contains(name))
         .collect();
     let mut interrupted_invalidated: HashSet<String> = HashSet::new();
     if !interrupted_seeds.is_empty() {
@@ -444,7 +446,7 @@ pub fn preview_run_plan(
             // string wildcard values); a false condition dominates every
             // other consideration — even forced re-runs.
             RuleStatus::SkippedByWhen
-        } else if !when_blocked.contains(name)
+        } else if !when_skipped.contains(name)
             && (ck.was_interrupted(name) || interrupted_seeds.contains(name))
         {
             // Issue #1083/#1630: a `running`/`pending` execution record, a
@@ -1149,29 +1151,35 @@ pub(crate) fn when_false_rules(
         .collect()
 }
 
-/// `(direct, blocked)`: rules whose own `when` gate evaluates false under
-/// `config`, and that set closed over transitive DAG dependents — the
-/// when-aware pruned set `run` skips without cascading interrupted-rerun
-/// invalidation into preserved downstream (shared by reconcile and preview
-/// so their plans cannot drift; issue #1630 re-review).
-pub(crate) fn when_blocked_rules(
+/// `(direct, when_skipped)`: rules whose own `when` gate evaluates false
+/// under `config`, plus the dependents the SOURCE-AWARE execution-order
+/// predicate actually prunes (absent from the plan). Unlike a pure DAG
+/// closure, a dependent whose hard input file already exists in `workdir`
+/// is NOT pruned and stays in the order — so it must remain an interrupted
+/// rerun seed and cascade into its completed downstream (issue #1630
+/// re-review). Shared by reconcile and preview so plans cannot drift.
+pub(crate) fn when_skipped_rules(
     config: &WorkflowConfig,
     dag: &WorkflowDag,
     wildcard_values: &HashMap<String, String>,
+    workdir: &Path,
 ) -> (HashSet<String>, HashSet<String>) {
     let direct = when_false_rules(config, wildcard_values);
-    let mut blocked = direct.clone();
-    let mut frontier: Vec<String> = blocked.iter().cloned().collect();
-    while let Some(name) = frontier.pop() {
-        if let Ok(dependents) = dag.dependents(&name) {
-            for dependent in dependents {
-                if blocked.insert(dependent.clone()) {
-                    frontier.push(dependent);
-                }
-            }
-        }
-    }
-    (direct, blocked)
+    // The DAG-level full-order predicate is the same source-aware one
+    // `run`/`dry-run` use (`run_workdir_check`); its second element is the
+    // set of newly-pruned dependents (the direct seeds stay in order).
+    let newly_pruned: HashSet<String> = dag
+        .execution_order_for_targets_skipping_with_source_check(&[], &direct, &|path| {
+            crate::commands::run::run_workdir_check(Some(workdir), path)
+        })
+        .map(|(_, pruned)| pruned.into_iter().collect())
+        // Fail safe on an unexpected DAG error: only direct seeds are
+        // skipped; dependents stay active seeds rather than trusting stale
+        // outputs.
+        .unwrap_or_default();
+    let mut skipped = direct.clone();
+    skipped.extend(newly_pruned);
+    (direct, skipped)
 }
 
 /// The profile names available in `<workflow-dir>/profiles/` — `<NAME>`
@@ -1954,9 +1962,10 @@ version = "1.0"
     #[test]
     fn when_blocked_rerun_required_rule_does_not_cascade_downstream() {
         // Issue #1630 re-review parity: a rerun_required rule whose `when`
-        // gate is false (and its when-pruned downstream) must NOT cascade
-        // invalidation into preserved completed downstream — reconcile
-        // excludes when_blocked seeds, so preview/status must agree.
+        // gate is false (and the dependents the source-aware plan actually
+        // prunes) must NOT cascade invalidation into preserved completed
+        // downstream — reconcile excludes the same when_skipped set, so
+        // preview/status must agree.
         let dir = tempfile::tempdir().unwrap();
         let wf = dir.path().join("wf.oxoflow");
         std::fs::write(

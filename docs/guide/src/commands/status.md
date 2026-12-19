@@ -142,8 +142,10 @@ checkpoint keeps its exact prior bytes):
 On the next `run` or `resume`, rules still in the expanded workflow are
 re-executed — their partial outputs never pass the freshness gate — and their
 completed downstream is invalidated with them. Rules **removed from the
-workflow**, and rules **skipped by a `when` gate** (including their pruned
-dependents), instead have their transient running/interrupted markers cleared
+workflow**, and rules **skipped by a `when` gate** (including the dependents
+the source-aware plan actually prunes; a dependent whose hard input file
+already exists is not pruned and remains an interrupted seed), instead have
+their transient running/interrupted markers cleared
 so they are not shown as phantom running; the untrusted-output veto is moved
 to the durable `rerun_required` set, which is **not** displayed under
 `Running` but makes a later eligible run (when gate re-enabled, rule re-added)

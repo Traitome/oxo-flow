@@ -188,13 +188,24 @@ pub(crate) async fn reconcile_checkpoint(
     // `force_rules` carries this closure past the executor freshness gate;
     // removing the completion records keeps the scheduler pre-skip and the
     // downstream cascade honest. The execution-pass save below persists it.
-    // Rules whose `when` gate is false (and their DAG dependents, which are
-    // pruned the same way) are terminal skips in this configuration: their
+    // Rules whose `when` gate is false (and the dependents the source-aware
+    // plan actually prunes) are terminal skips in this configuration: their
     // stale interrupted markers must not outlive the skip (issue #1630
     // review — static when-false rules never reach the executor's skip path).
-    let (when_false_direct, when_blocked) = {
+    // A dependent whose hard input file still exists is NOT pruned and stays
+    // an interrupted seed, invalidating its completed downstream.
+    // Same absolutized run workdir used for `when` replay and persisted on the
+    // checkpoint (computed here because the source-aware when-pruning check
+    // below must resolve relative inputs exactly like the run plan).
+    let run_workdir = absolutize(workdir.unwrap_or(workdir_default))?;
+    let (when_false_direct, when_skipped) = {
         let wildcard_values = crate::commands::run::config_placeholder_values(&config.config);
-        crate::commands::run_preview::when_blocked_rules(config, dag, &wildcard_values)
+        crate::commands::run_preview::when_skipped_rules(
+            config,
+            dag,
+            &wildcard_values,
+            &run_workdir,
+        )
     };
     let interrupted_invalidated = {
         let mut ck = checkpoint.lock().await;
@@ -214,7 +225,7 @@ pub(crate) async fn reconcile_checkpoint(
         };
         let skipped_by_gate: Vec<String> = stale_names
             .iter()
-            .filter(|name| known_rules.contains(*name) && when_blocked.contains(*name))
+            .filter(|name| known_rules.contains(*name) && when_skipped.contains(*name))
             .cloned()
             .collect();
         for name in &removed {
@@ -231,7 +242,7 @@ pub(crate) async fn reconcile_checkpoint(
         let interrupted: std::collections::BTreeSet<String> = ck
             .interrupted_rule_names()
             .into_iter()
-            .filter(|name| known_rules.contains(name) && !when_blocked.contains(name))
+            .filter(|name| known_rules.contains(name) && !when_skipped.contains(name))
             .collect();
         if removed.is_empty() && skipped_by_gate.is_empty() && interrupted.is_empty() {
             drop(ck);
@@ -359,7 +370,7 @@ pub(crate) async fn reconcile_checkpoint(
         if let Some(discovery) = sample_discovery {
             ck.record_sample_pattern_domain(&discovery.pattern, discovery.combos());
         }
-        ck.set_workdir(&absolutize(workdir.unwrap_or(workdir_default))?);
+        ck.set_workdir(&run_workdir);
         // Record the per-rule environment-lock identity (issue #1274, design
         // bet 4): the resolved container digest / env lock hash / explicit
         // sentinel for each rule's environment. Persisted in the checkpoint so
@@ -388,7 +399,6 @@ pub(crate) async fn reconcile_checkpoint(
     // Same absolutized run workdir, reused by the config-change replay below
     // (issue #282): runtime file functions in `when` resolve their relative
     // paths against it so threshold changes get real verdicts.
-    let run_workdir = absolutize(workdir.unwrap_or(workdir_default))?;
 
     Ok(CheckpointReconciliation {
         sensitive_keys,

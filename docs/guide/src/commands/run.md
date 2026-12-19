@@ -1316,8 +1316,11 @@ outputs are not mistaken for finished work. Loading clears the stale
 its completed downstream closure are invalidated and forced to re-execute,
 and the marker is cleared when the rule reaches a terminal execution verdict.
 A stale marker for a rule removed from the workflow, or for a rule skipped by
-a `when` gate (and its pruned dependents), has its transient running state
-cleared (so `status` does not show a phantom running rule) while a durable
+a `when` gate (and the dependents the source-aware plan actually prunes — a
+dependent whose hard input file already exists is not pruned and stays an
+interrupted seed that re-executes with its completed downstream), has its
+transient running state cleared (so `status` does not show a phantom running
+rule) while a durable
 `rerun_required` veto is retained — when the rule becomes eligible again
 (gate re-enabled, rule re-added), its partial outputs are still re-executed,
 never trusted as up-to-date. Its non-terminal `rule_runs` record is rewritten

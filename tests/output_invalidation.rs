@@ -894,6 +894,226 @@ fn removed_readded_interrupted_rule_reruns_partial_output() {
     );
 }
 
+/// Issue #1630 re-review: when-pruning must follow the SAME source-aware
+/// order as the run plan. With `a` when-gated, `b` interrupted, and `a.txt`
+/// already on disk, `b` is NOT pruned (its hard input exists) — so it stays
+/// an interrupted seed and completed `c` cascades and re-runs against the
+/// rebuilt `b` output (never silently consuming the stale B-1). Both a
+/// running-only crash and a killed `--rerun` are covered.
+#[test]
+fn source_aware_when_prune_keeps_interrupted_dependent_and_cascades() {
+    for killed_rerun in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("wf.oxoflow");
+        fs::write(
+            &wf,
+            r#"[workflow]
+name = "source-aware-gate"
+version = "1.0.0"
+
+[[rules]]
+name = "a"
+when = "file_exists('gate.txt')"
+output = ["a.txt"]
+shell = "echo a >> exec.log; echo A > {output}"
+
+[[rules]]
+name = "b"
+input = ["a.txt"]
+output = ["b.txt"]
+shell = "echo b >> exec.log; echo B-$(cat stamp.txt) > {output}"
+
+[[rules]]
+name = "c"
+input = ["b.txt"]
+output = ["c.txt"]
+shell = "echo c >> exec.log; cp {input[0]} {output}"
+"#,
+        )
+        .unwrap();
+        fs::write(dir.path().join("gate.txt"), "open\n").unwrap();
+        fs::write(dir.path().join("stamp.txt"), "1\n").unwrap();
+        let baseline = oxo_flow_cmd()
+            .args(["run", wf.to_str().unwrap()])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            baseline.status.success(),
+            "baseline (killed_rerun={killed_rerun}) failed: {}",
+            String::from_utf8_lossy(&baseline.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("b.txt")).unwrap(),
+            "B-1\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("c.txt")).unwrap(),
+            "B-1\n"
+        );
+
+        // Interrupt b while a.txt stays on disk; close the gate for a.
+        let cp_path = dir.path().join(".oxo-flow/checkpoint.json");
+        let mut ck = read_json(&cp_path);
+        ck["running"] = serde_json::json!(["b"]);
+        if !ck["rule_runs"].is_object() {
+            ck["rule_runs"] = serde_json::json!({});
+        }
+        if killed_rerun {
+            ck["rule_runs"]["b"] = serde_json::json!({
+                "status": "running",
+                "command": "echo b >> exec.log; echo B-$(cat stamp.txt) > b.txt"
+            });
+        } else {
+            let completed: Vec<String> = ck["completed_rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|v| v.as_str())
+                .filter(|name| *name != "b")
+                .map(str::to_string)
+                .collect();
+            ck["completed_rules"] = serde_json::json!(completed);
+            ck["rule_runs"].as_object_mut().unwrap().remove("b");
+        }
+        write_json(&cp_path, &ck);
+        fs::remove_file(dir.path().join("gate.txt")).unwrap();
+        fs::write(dir.path().join("stamp.txt"), "2\n").unwrap();
+        fs::write(dir.path().join("exec.log"), "").unwrap();
+
+        // Dry-run/status parity: b is Interrupted (not pruned) and c cascades.
+        let dry = oxo_flow_cmd()
+            .args(["dry-run", wf.to_str().unwrap(), "--json"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            dry.status.success(),
+            "dry-run (killed_rerun={killed_rerun}) failed: {}",
+            String::from_utf8_lossy(&dry.stderr)
+        );
+        let dry_doc: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+        let plan = dry_doc["checkpoint_preview"]["plan"].as_array().unwrap();
+        let status_for = |name: &str| -> Option<String> {
+            plan.iter()
+                .find(|entry| entry["name"] == name)
+                .and_then(|entry| entry["status"].as_str())
+                .map(str::to_string)
+        };
+        assert_eq!(
+            status_for("a").as_deref(),
+            Some("skip-when-condition"),
+            "direct when-false rule stays skipped (killed_rerun={killed_rerun}): {dry_doc}"
+        );
+        assert_eq!(
+            status_for("b").as_deref(),
+            Some("run-interrupted"),
+            "existing a.txt keeps b in source-aware order; b must stay interrupted \
+             (killed_rerun={killed_rerun}): {dry_doc}"
+        );
+        assert_eq!(
+            status_for("c").as_deref(),
+            Some("run-cascaded"),
+            "completed c must cascade from interrupted b (killed_rerun={killed_rerun}): {dry_doc}"
+        );
+
+        let status = oxo_flow_cmd()
+            .args([
+                "status",
+                "--workdir",
+                dir.path().to_str().unwrap(),
+                "--json",
+            ])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(status.status.success());
+        let status_doc: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+        assert_eq!(
+            status_doc["staleness"]["c"]["status"], "cascaded",
+            "status must report completed c as cascading (killed_rerun={killed_rerun}): {status_doc}"
+        );
+        if killed_rerun {
+            assert_eq!(
+                status_doc["staleness"]["b"]["status"], "interrupted",
+                "status must report completed b as interrupted: {status_doc}"
+            );
+        }
+
+        // Actual run: b and c both re-execute; c consumes the new B-2 output.
+        let run = oxo_flow_cmd()
+            .args(["run", wf.to_str().unwrap()])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "restart (killed_rerun={killed_rerun}) failed: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let run_err = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            !run_err.contains("cleared 1 stale interrupted marker for skipped rule(s): b"),
+            "b is kept in the source-aware order and must not be cleared as skipped:\n{run_err}"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("exec.log")).unwrap(),
+            "b\nc\n",
+            "b and c must re-execute while completed a stays skipped (killed_rerun={killed_rerun})"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("b.txt")).unwrap(),
+            "B-2\n",
+            "interrupted b must rebuild its output (killed_rerun={killed_rerun})"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("c.txt")).unwrap(),
+            "B-2\n",
+            "downstream c must consume the rebuilt b output, never stale B-1 \
+             (killed_rerun={killed_rerun})"
+        );
+        let after = read_json(&cp_path);
+        for rule in ["a", "b", "c"] {
+            assert!(
+                after["completed_rules"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v == rule),
+                "completed {rule} after restart (killed_rerun={killed_rerun}): {after}"
+            );
+        }
+        for key in ["running", "interrupted_rules", "rerun_required"] {
+            assert!(
+                after
+                    .get(key)
+                    .is_none_or(|v| v.as_array().is_none_or(|a| a.is_empty())),
+                "{key} must be empty after re-execution (killed_rerun={killed_rerun}): {after}"
+            );
+        }
+        let clean = oxo_flow_cmd()
+            .args([
+                "status",
+                "--workdir",
+                dir.path().to_str().unwrap(),
+                "--json",
+            ])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(clean.status.success());
+        let clean_doc: serde_json::Value = serde_json::from_slice(&clean.stdout).unwrap();
+        assert!(
+            clean_doc.get("running").is_none(),
+            "status must have no running rules after restart: {clean_doc}"
+        );
+        assert!(
+            clean_doc.get("staleness").is_none(),
+            "status must have no staleness after restart: {clean_doc}"
+        );
+    }
+}
+
 /// Issue #1630 re-review preview/status vs run parity: a when-blocked
 /// `rerun_required` rule must not make preview/status claim its preserved
 /// completed downstream will cascade — actual reconcile preserves b, so
@@ -1011,5 +1231,81 @@ fn when_blocked_rerun_required_preview_and_status_match_run() {
     assert!(
         doc.get("staleness").is_none(),
         "preserved completed downstream must not be reported as cascading: {doc}"
+    );
+
+    // Source-missing variant: with pre-built a.txt absent too, b is genuinely
+    // pruned out of run's source-aware order. Its completion must still be
+    // preserved, and dry-run/status must keep agreeing.
+    fs::remove_file(dir.path().join("a.txt")).unwrap();
+    let dry_pruned = oxo_flow_cmd()
+        .args(["dry-run", wf.to_str().unwrap(), "--json"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        dry_pruned.status.success(),
+        "source-missing dry-run failed: {}",
+        String::from_utf8_lossy(&dry_pruned.stderr)
+    );
+    let dry_pruned_doc: serde_json::Value = serde_json::from_slice(&dry_pruned.stdout).unwrap();
+    let pruned_plan = dry_pruned_doc["checkpoint_preview"]["plan"]
+        .as_array()
+        .unwrap();
+    assert!(
+        pruned_plan
+            .iter()
+            .any(|e| e["name"] == "a" && e["status"] == "skip-when-condition"),
+        "a remains the direct when-false seed: {dry_pruned_doc}"
+    );
+    assert!(
+        pruned_plan.iter().all(|e| e["name"] != "b"),
+        "b must be absent from the source-aware order when its input is missing: {dry_pruned_doc}"
+    );
+    let run_pruned = oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        run_pruned.status.success(),
+        "source-missing run failed: {}",
+        String::from_utf8_lossy(&run_pruned.stderr)
+    );
+    let after_pruned = read_json(&cp_path);
+    let completed_pruned: Vec<&str> = after_pruned["completed_rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        completed_pruned.contains(&"a") && completed_pruned.contains(&"b"),
+        "source-missing when-prune must preserve completed a/b: {after_pruned}"
+    );
+    assert_eq!(
+        after_pruned["rerun_required"],
+        serde_json::json!(["a"]),
+        "only the direct when-false rule keeps the durable veto: {after_pruned}"
+    );
+    let status_pruned = oxo_flow_cmd()
+        .args([
+            "status",
+            "--workdir",
+            dir.path().to_str().unwrap(),
+            "--json",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(status_pruned.status.success());
+    let pruned_status_doc: serde_json::Value =
+        serde_json::from_slice(&status_pruned.stdout).unwrap();
+    assert!(
+        pruned_status_doc.get("running").is_none(),
+        "source-missing status must not report phantom running: {pruned_status_doc}"
+    );
+    assert!(
+        pruned_status_doc.get("staleness").is_none(),
+        "source-missing status must not report staleness: {pruned_status_doc}"
     );
 }
