@@ -767,19 +767,34 @@ absolute symlink to `{config.fasta}`):
 component, such as `refs/link.fa -> data/link.fa`. Archive link validation
 is syntactic: for any transferred tree the destination must be empty or
 contain only regular files, so no pre-existing symlink can be traversed;
-absolute and `..` link targets are always rejected.
+absolute and `..` link targets are always rejected. A dangling symlink is
+never a pass: local verification reports it as a missing declared output
+(and the W046 wording says so rather than claiming the symlink passed).
 
 The engine surfaces this policy as early as it can decide it, without
 pretending to know a fresh run's runtime-created links in advance:
 
-- `validate`, `lint`, and `dry-run` inspect declared output paths that
-  already exist and warn with [`W046`](../reference/glossary.md#diagnostic-codes)
-  when one is an absolute/`..` symlink. This covers re-validation of an
-  existing workdir; a fresh run's symlink does not exist yet, so no warning
-  is fabricated before the rule executes.
+- `validate` (stderr and JSON `warnings[]`), `lint` (when given the workflow
+  directory; JSON `diagnostics`), and `dry-run` (stderr `Output symlink
+  warnings:` block and additive JSON `output_symlink_warnings[]`) inspect
+  concrete declared output paths that already exist under the workflow /
+  workdir base and warn with [`W046`](../reference/glossary.md#diagnostic-codes)
+  when one is an absolute/`..` symlink. Web `POST /api/pipelines/validate`
+  reports the same warning in `warnings[]` when a `base_dir` is supplied.
+  Inspection is limited to lexically contained paths with no intermediate
+  symlink traversal; absolute/`..` declared output paths are already E009/W017
+  and are not inspected. `validate`/`lint` skip wildcard and `output_pattern`
+  templates (for example `results/{sample}.bam`; `dry-run` inspects
+  plan-expanded concrete instances when expansion succeeds), and all preflight
+  surfaces skip `scratch = true` rules (relative outputs anchor to the
+  run-time scratch directory). A fresh run's symlink does not exist yet, so no
+  warning is fabricated before the rule executes.
 - Output verification warns `W046` immediately after a rule completes (and
-  when an up-to-date output is reused) on the local executor and the
-  cluster settle / adoption paths.
+  when an up-to-date output is reused) on the local executor, cluster plan
+  reuse (checkpoint-completed / fresh skips), cluster settle, and cluster
+  adoption paths. A dangling symlink still fails local verification as a
+  missing declared output; the warning states this rather than claiming every
+  symlink passes.
 - The transfer boundary fails closed: extraction names the offending
   member, target, policy, and remediation in the pull error (persisted in
   `artifacts_incomplete`), and the Web files API refuses symlink paths with

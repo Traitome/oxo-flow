@@ -160,6 +160,39 @@ async fn execute_warns_w046_for_transfer_blocking_symlink_output() {
     );
 }
 
+/// Issue #1621: a relative in-tree symlink target (no `..`) is accepted by
+/// archive extraction after pull, so local output verification must not
+/// emit W046 for it (only absolute/`..` targets are transfer-blocking).
+#[cfg(unix)]
+#[tokio::test]
+async fn execute_does_not_warn_w046_for_relative_in_tree_symlink_output() {
+    let workdir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(workdir.path().join("refs")).unwrap();
+    std::fs::write(workdir.path().join("refs/genome.fa"), b">ref\nACGT\n").unwrap();
+
+    let config = ExecutorConfig {
+        max_jobs: 1,
+        dry_run: false,
+        workdir: workdir.path().to_path_buf(),
+        ..Default::default()
+    };
+    let executor = LocalExecutor::new(config);
+    let mut rule = make_rule("stage_ref", "ln -s genome.fa refs/reference.fa");
+    rule.output = FilePatterns::List(vec!["refs/reference.fa".to_string()]);
+
+    let record = executor.execute_rule(&rule, &HashMap::new()).await.unwrap();
+    assert_eq!(record.status, JobStatus::Success, "{record:?}");
+    let stderr = record.stderr.unwrap_or_default();
+    assert!(
+        !stderr.contains("W046"),
+        "relative in-tree symlink must not warn W046: {stderr}"
+    );
+    assert_eq!(
+        std::fs::read_link(workdir.path().join("refs/reference.fa")).unwrap(),
+        std::path::PathBuf::from("genome.fa")
+    );
+}
+
 #[tokio::test]
 async fn execute_dry_run() {
     let config = ExecutorConfig {

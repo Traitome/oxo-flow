@@ -955,6 +955,46 @@ shell = "ln -s {config.fasta} refs/reference.fa"
         );
     }
 
+    /// Issue #1621 review: an output path outside the sandboxed `base_dir`
+    /// (absolute or `..` escaping) must never be `lstat`/`read_link`ed and
+    /// must not disclose a host symlink target through W046.
+    #[cfg(unix)]
+    #[test]
+    fn validate_pipeline_does_not_follow_outside_output_paths() {
+        let base = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("host-target-secret-name");
+        std::fs::write(&target, b"secret").unwrap();
+        let probe = outside.path().join("probe-link");
+        std::os::unix::fs::symlink(&target, &probe).unwrap();
+
+        let absolute = probe.to_string_lossy().into_owned();
+        let toml = format!(
+            r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "probe"
+output = ["{absolute}", "../probe-link"]
+shell = "true"
+"#,
+            absolute = absolute.replace('\\', "\\\\").replace('"', "\\\"")
+        );
+        let resp = validate_pipeline(&toml, Some(base.path())).unwrap();
+        assert!(
+            resp.warnings.iter().all(|w| w.code != "W046")
+                && resp.errors.iter().all(|e| e.code != "W046"),
+            "out-of-root outputs must not produce W046: {:?}",
+            resp.warnings
+        );
+        let rendered = serde_json::to_string(&resp).unwrap();
+        assert!(
+            !rendered.contains("host-target-secret-name"),
+            "response must not disclose a host symlink target: {rendered}"
+        );
+    }
+
     /// The ownership-filtered pipelines the handler already loaded must be
     /// scored — ignoring them returned empty results for a user whose saved
     /// pipeline matched the query but no template did.

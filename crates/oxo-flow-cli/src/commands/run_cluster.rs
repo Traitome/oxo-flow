@@ -1314,6 +1314,31 @@ async fn plan_submissions(
         })
         .map(|p| p.name.clone())
         .collect();
+    // Issue #1621: reused/skipped cluster rules (checkpoint-completed or
+    // fresh outputs) never reach settle/adoption — warn on transfer-blocking
+    // declared output symlinks here, matching the local pre-completed path.
+    for entry in &preview.plan {
+        if !matches!(
+            entry.status,
+            crate::commands::run_preview::RuleStatus::Skipped
+                | crate::commands::run_preview::RuleStatus::SkippedFresh
+        ) || to_run.contains(&entry.name)
+        {
+            continue;
+        }
+        let Some(rule) = config.get_rule(&entry.name) else {
+            continue;
+        };
+        let mut scope = wildcard_values.clone();
+        for (key, value) in config.instance_bindings(&entry.name) {
+            scope.insert(key, value);
+        }
+        for diagnostic in
+            oxo_flow_core::symlink_policy::rule_output_symlink_diagnostics(rule, workdir, &scope)
+        {
+            tracing::warn!(rule = %entry.name, "{}", diagnostic);
+        }
+    }
     SubmissionPlan {
         to_run,
         skipped_fresh,

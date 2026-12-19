@@ -1974,6 +1974,74 @@ shell = "ln -s /data/genome/ref.fa refs/reference.fa"
         );
     }
 
+    /// Issue #1621: `dry-run` reports existing escaping output symlinks in
+    /// both the human `Output symlink warnings:` block and the additive JSON
+    /// `output_symlink_warnings` array.
+    #[cfg(unix)]
+    #[test]
+    fn dry_run_reports_existing_escaping_output_symlink_w046() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("refs")).unwrap();
+        std::os::unix::fs::symlink("/data/genome/ref.fa", dir.path().join("refs/reference.fa"))
+            .unwrap();
+        let workflow = dir.path().join("workflow.oxoflow");
+        std::fs::write(
+            &workflow,
+            r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "stage_ref"
+output = ["refs/reference.fa"]
+shell = "ln -s /data/genome/ref.fa refs/reference.fa"
+"#,
+        )
+        .unwrap();
+
+        let assert = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .arg("dry-run")
+            .arg("--json")
+            .arg("--workdir")
+            .arg(dir.path())
+            .arg(&workflow)
+            .assert()
+            .success();
+        let stdout = String::from_utf8_lossy(&assert.get_output().stdout).to_string();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&stdout).expect("dry-run --json emits JSON");
+        let warnings = parsed["output_symlink_warnings"]
+            .as_array()
+            .expect("output_symlink_warnings array");
+        assert!(
+            warnings.iter().any(|w| {
+                w["code"] == "W046"
+                    && w["rule"] == "stage_ref"
+                    && w["message"].as_str().is_some_and(|m| {
+                        m.contains("refs/reference.fa") && m.contains("/data/genome/ref.fa")
+                    })
+            }),
+            "dry-run JSON must carry the W046 diagnostic: {parsed}"
+        );
+
+        let assert = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .arg("dry-run")
+            .arg("--workdir")
+            .arg(dir.path())
+            .arg(&workflow)
+            .assert()
+            .success();
+        let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+        assert!(
+            stderr.contains("Output symlink warnings:")
+                && stderr.contains("[W046]")
+                && stderr.contains("regular file"),
+            "dry-run human output must name W046 and remediation: {stderr}"
+        );
+    }
+
     #[test]
     fn lint_json_reports_parse_failures() {
         // Audit P4-6: `lint --json` on an unparseable workflow used to print

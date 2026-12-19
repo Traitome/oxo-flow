@@ -278,14 +278,24 @@ fn normalize_member_path(raw: &Path) -> io::Result<PathBuf> {
         match component {
             Component::Prefix(_) | Component::RootDir => {
                 return Err(io::Error::other(format!(
-                    "archive member '{}' is an absolute path — refusing to extract",
+                    "archive member '{}' is an absolute path — refusing to extract. Archive \
+                     path policy for transferred result trees (Web remote result pull, bundle \
+                     extraction, and `oxo-flow pull`): absolute member paths are rejected so \
+                     extraction stays confined. Fix: archive relative member paths (for a \
+                     symlink output, replace it with a regular file or a relative in-tree \
+                     symlink with no '..' component)",
                     raw.display()
                 )));
             }
             Component::CurDir => {}
             Component::ParentDir => {
                 return Err(io::Error::other(format!(
-                    "archive member '{}' contains '..' — refusing to extract",
+                    "archive member '{}' contains '..' — refusing to extract. Archive path \
+                     policy for transferred result trees (Web remote result pull, bundle \
+                     extraction, and `oxo-flow pull`): any '..' member path is rejected so \
+                     extraction stays confined. Fix: archive relative member paths without \
+                     '..' (for a symlink output, replace it with a regular file or a relative \
+                     in-tree symlink with no '..' component)",
                     raw.display()
                 )));
             }
@@ -553,9 +563,16 @@ mod tests {
         let dest = parent.path().join("dest");
         let err = extract_tar(bytes.as_slice(), &dest).expect_err("a '..' member must be rejected");
 
+        let message = err.to_string();
         assert!(
-            err.to_string().contains("../escape.txt"),
-            "offending member must be named: {err}"
+            message.contains("../escape.txt"),
+            "offending member must be named: {message}"
+        );
+        assert!(
+            message.contains("policy")
+                && message.contains("regular file")
+                && message.contains("relative in-tree"),
+            "member rejection must name the policy and remediation: {message}"
         );
         assert!(
             !parent.path().join("escape.txt").exists(),
@@ -573,9 +590,16 @@ mod tests {
         let err = extract_tar(bytes.as_slice(), dest.path())
             .expect_err("an absolute member must be rejected");
 
+        let message = err.to_string();
         assert!(
-            err.to_string().contains("/abs/evil.txt"),
-            "offending member must be named: {err}"
+            message.contains("/abs/evil.txt"),
+            "offending member must be named: {message}"
+        );
+        assert!(
+            message.contains("policy")
+                && message.contains("regular file")
+                && message.contains("relative in-tree"),
+            "member rejection must name the policy and remediation: {message}"
         );
         assert!(
             !dest.path().join("abs").exists(),
