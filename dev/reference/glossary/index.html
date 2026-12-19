@@ -6089,7 +6089,10 @@ notarization: it proves internal consistency, not authorship.</p>
 rule failed with fail-fast (no <code>-k</code>). An in-flight sibling cancelled that
 way records a terminal <code>CANCELLED</code> state in its
 <code>jobs/&lt;rule&gt;/status.json</code> and a matching <code>CANCELLED</code> event — never the
-submit-time <code>PENDING</code>. A job stopped by a signal that interrupts the run
+submit-time <code>PENDING</code>. Such a fail-fast collateral cancellation is
+<strong>incomplete, not failed</strong>: it is excluded from <code>failed_rules</code>, JSON failure
+counts, and the <code>Failed rules:</code> listing on both local and cluster paths
+(issues #498/#1655). A job stopped by a signal that interrupts the run
 (see the exit-code table in <code>commands/run.md</code>) is recorded differently:
 <code>FAILED</code> in <code>status.json</code>, a <code>FAILED</code> event, and <code>JobStatus::Failed</code>
 with <code>skip_reason</code> <code>"interrupted by &lt;signal&gt;"</code> — an interrupt is never

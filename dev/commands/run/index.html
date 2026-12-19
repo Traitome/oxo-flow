@@ -5469,6 +5469,36 @@ summary; a run whose last settle breaches the cap with nothing left
 undispatched keeps its own <code>completed</code>/<code>failed</code> status and instead carries
 the <code>cost_budget</code> detail object with the final accrual (see
 <a href="#limit-resource-usage">Limit resource usage</a>).</p>
+<p><code>results</code> follows one counting contract on the local and <code>run --profile</code>
+cluster paths, including interrupts and terminal-hook counters:</p>
+<ul>
+<li>Every settled terminal rule outcome contributes to exactly one primary
+  bucket: <code>succeeded</code>, <code>skipped</code>, <code>failed</code>, or <code>non_required_failed</code>.
+  <code>blocked</code> additionally counts every rule blocked by an upstream
+  dependency.</li>
+<li>A rule blocked by a failed upstream dependency — required or best-effort —
+  counts in <code>skipped</code> and <code>blocked</code>.</li>
+<li>A required non-optional rule blocked by a skipped-optional chain counts in
+  <code>failed</code> and <code>blocked</code>; a <code>required = false</code> dependent of that chain stays
+  best-effort and counts in <code>skipped</code> and <code>blocked</code> (see
+  <a href="#notes">Optional rules with blocked dependents</a>).</li>
+<li>A <code>when</code>-gated false skip, an up-to-date skip, or any other legitimate skip
+  counts in <code>skipped</code> only and does not block dependents.</li>
+<li>A rule merely cancelled by a fail-fast abort after a required failure is
+  <strong>incomplete</strong>, not failed (issues #498/#1655): it is recorded as cancelled
+  in the checkpoint, excluded from every primary bucket and from the
+  <code>Failed rules:</code> / blocked listings, and never added to <code>failed_rules</code>. A
+  rule cancelled by a scheduler-side preemption or a <code>when</code>-gate cancellation
+  is a failure under the shared contract.</li>
+<li>A run stopped by SIGINT/SIGTERM/SIGHUP exits <code>128 + signum</code> and its <code>--json</code>
+  summary (and <code>workflow_failed</code> webhook) carries the actual counters of the
+  rules that settled before the signal plus the interrupted in-flight rules,
+  never all zeros. Settled records include blocked dependents and no-shell
+  skips; both the local and cluster human summaries list failed and blocked
+  rules consistently (<code>Failed rules:</code> and <code>Blocked rules (did not run):</code>).
+  Cost-budget halts and driver-internal cluster errors likewise print the
+  terminal summary and emit a <code>--json</code> document with the settled counts.</li>
+</ul>
 <p>Human progress and result output on stderr is <strong>not</strong> suppressed — this flag
 appends the summary, it does not switch the run to machine-only mode.</p>
 <p><code>resources</code> lists every benchmarked rule (<code>rule</code>, <code>status</code>,
@@ -7733,7 +7763,7 @@ and <a href="../test/#exit-codes"><code>test</code></a>.</p>
 <li><strong>Deadlock detection:</strong> If pending rules remain while nothing is running and none can become ready (typically an upstream failure), the engine reports <code>Deadlock detected: N rules stuck</code> with the stuck rule names. Resource waits cannot deadlock: over-capacity requests are clamped, and explicit budget violations fail fast before any rule runs.</li>
 <li><strong>Target-aware execution:</strong> The <code>-t</code> flag supports prefix matching — <code>-t al</code> matches all rules whose names start with "al". Use this to run a subset of the workflow, similar to <code>make &lt;target&gt;</code>. Only the named targets and their transitive upstream dependencies are executed; downstream rules are excluded.</li>
 <li><strong>Default targets:</strong> rules marked <code>target = true</code> are what <code>run</code>/<code>dry-run</code> build when neither <code>-t</code> nor <code>--module</code> selects anything — the marked rules and their transitive producers. With no marked rule the full DAG runs (backward compatible); an explicit <code>-t</code>/<code>--module</code> always wins.</li>
-<li><strong>Abort cancellation semantics:</strong> with fail-fast aborts, rules that were merely <em>killed</em> by the abort (signal death, no exit code) are recorded as <strong>cancelled</strong>, not failed — they are excluded from <code>failed_rules</code> and the failure counts, and narrated like skips. A sibling that failed on its own merit (exit code present) keeps its failure record. The checkpoint's per-rule <code>rule_runs</code> entries distinguish the two via their <code>status</code>/<code>skip_reason</code>/<code>signal</code> fields.</li>
+<li><strong>Abort cancellation semantics:</strong> with fail-fast aborts, rules that were merely <em>killed</em> by the abort (signal death, no exit code) are recorded as <strong>cancelled</strong>, not failed — they are excluded from <code>failed_rules</code> and the failure counts, and narrated like skips. A sibling that failed on its own merit (exit code present) keeps its failure record. The same contract applies on <code>run --profile</code>: a sibling cancelled by the driver's fail-fast abort is recorded <code>CANCELLED</code>, excluded from <code>failed_rules</code>, failure counts, and the <code>Failed rules:</code> listing. The checkpoint's per-rule <code>rule_runs</code> entries distinguish the two via their <code>status</code>/<code>skip_reason</code>/<code>signal</code> fields.</li>
 <li>Setting <code>--max-threads 0</code> or <code>--max-memory 0</code> auto-detects system resources</li>
 <li><strong>Cgroup-aware auto-detection:</strong> on Linux the auto-detected memory ceiling
   is clamped to the tightest cgroup v2 <code>memory.max</code> applying to the engine
