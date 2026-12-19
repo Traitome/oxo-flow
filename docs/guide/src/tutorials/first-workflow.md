@@ -292,7 +292,7 @@ Summary: 7 rules, total 26 threads declared, max 4 threads/rule
 To execute:  oxo-flow run qc-pipeline.oxoflow -j 2
 ```
 
-The dry-run has expanded the `{sample}` wildcard into per-sample tasks: the three per-sample rules became one task per discovered sample (`_auto-discovered_sample1`, `_auto-discovered_sample2`), while `multiqc` — whose inputs and outputs contain no `{sample}` — stays a single task: 7 tasks in total. (The transcript above is abridged — real output also prints a checkpoint line, per-task `input ✓/✗` status for concrete paths, and a `command:` line for every task.) Missing inputs do not fail dry-run — it exits 0; `run` is what fails.
+The dry-run has expanded the `{sample}` wildcard into per-sample tasks: the three per-sample rules became one task per discovered sample (`_auto-discovered_sample1`, `_auto-discovered_sample2`), while `multiqc` — whose inputs and outputs contain no `{sample}` — stays a single task: 7 tasks in total. (The transcript above is abridged — real output also prints a checkpoint line, per-task `input ✓/✗` status for concrete paths, and a `command:` line for every task.) A missing required source input that no rule produces — or an E011-blocked shell — fails `dry-run` too (exit non-zero, the same refusal `run` reports, with the plan still printed for inspection and no suggested run command); optional rules with absent inputs are classified as skipped and keep the plan runnable.
 
 !!! warning "`validate` warns; it does not gate"
 

@@ -738,7 +738,8 @@ pub(crate) fn undefined_config_findings(config: &WorkflowConfig) -> Vec<String> 
 ///   but sample data legitimately lives where sample_pattern found it.
 ///
 /// Returns human-readable findings, or empty when every required external
-/// source is present.
+/// source is present. Test-oriented wrapper over [`missing_source_records`].
+#[cfg(test)]
 pub(crate) fn missing_source_findings(
     config: &WorkflowConfig,
     dag: &WorkflowDag,
@@ -747,6 +748,83 @@ pub(crate) fn missing_source_findings(
     workflow_dir: &Path,
     wildcard_values: &HashMap<String, String>,
 ) -> Vec<String> {
+    missing_source_records(config, dag, order, workdir, workflow_dir, wildcard_values)
+        .iter()
+        .map(MissingSourceFinding::describe)
+        .collect()
+}
+
+/// One required source input that no rule produces and that is absent now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MissingSourceFinding {
+    pub rule: String,
+    pub input: String,
+}
+
+impl MissingSourceFinding {
+    /// The exact per-finding line `run`'s missing-source gate prints.
+    pub(crate) fn describe(&self) -> String {
+        format!(
+            "rule '{}': input '{}' does not exist and no rule produces it",
+            self.rule, self.input
+        )
+    }
+}
+
+/// The shared missing-source gate error `run` returns before scheduling and
+/// `dry-run` refuses with after printing its document — one wording for both
+/// surfaces (issue #1646).
+pub(crate) fn missing_source_error(findings: &[MissingSourceFinding]) -> anyhow::Error {
+    let lines: Vec<String> = findings
+        .iter()
+        .map(MissingSourceFinding::describe)
+        .collect();
+    anyhow::anyhow!(
+        "workflow is missing {} required source input{} — no rule produces {}:\n  {}",
+        findings.len(),
+        if findings.len() == 1 { "" } else { "s" },
+        if findings.len() == 1 { "it" } else { "them" },
+        lines.join("\n  ")
+    )
+}
+
+/// Structured missing-source findings for the configured workdir.
+pub(crate) fn missing_source_records(
+    config: &WorkflowConfig,
+    dag: &WorkflowDag,
+    order: &[String],
+    workdir: &Path,
+    workflow_dir: &Path,
+    wildcard_values: &HashMap<String, String>,
+) -> Vec<MissingSourceFinding> {
+    missing_source_records_with_view(
+        config,
+        dag,
+        order,
+        workdir,
+        workflow_dir,
+        wildcard_values,
+        None,
+    )
+}
+
+/// [`missing_source_records`] with dry-run's shared read-only source view
+/// (issue #1644/#1646): in the two-directory mode `run` links referenced
+/// workflow-repo files — regular files only, through the shared activation
+/// and materialization rules — into the workdir before this gate, so a repo
+/// source the linking pass would materialize is NOT a missing source.
+/// Dry-run never mutates the workdir, so it consults the same
+/// [`SourceView`](crate::commands::workdir_sources::SourceView) readiness
+/// uses instead.
+pub(crate) fn missing_source_records_with_view(
+    config: &WorkflowConfig,
+    dag: &WorkflowDag,
+    order: &[String],
+    workdir: &Path,
+    workflow_dir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    source_view: Option<&crate::commands::workdir_sources::SourceView<'_>>,
+) -> Vec<MissingSourceFinding> {
     // Outputs the reference-build machinery will create during this run —
     // absent from the DAG by design, so a missing one is not a dead source.
     let reference_outputs =
@@ -792,7 +870,7 @@ pub(crate) fn missing_source_findings(
     let produced_by_rule = oxo_flow_core::readiness::produced_paths_by_rule(config);
     let excluded_by_rule =
         oxo_flow_core::readiness::exclusive_outputs_by_producer(&produced_by_rule);
-    let mut findings = Vec::new();
+    let mut findings: Vec<MissingSourceFinding> = Vec::new();
     for name in order {
         let Some(rule) = config.get_rule(name) else {
             continue;
@@ -815,6 +893,14 @@ pub(crate) fn missing_source_findings(
             workdir,
             wildcard_values,
         );
+        // Dry-run's shared read-only source view: a pattern the linking pass
+        // would materialize (regular files only, shared activation/parent
+        // rules) is not missing. Directory inputs are never linked, so a
+        // repo directory remains missing exactly as it does in `run`.
+        let missing: Vec<String> = missing
+            .into_iter()
+            .filter(|pattern| !source_view.is_some_and(|view| view.input_available(rule, pattern)))
+            .collect();
         // Directory inputs (`qc/`, extensionless paths, or declared
         // `FilePatterns::Dir`) are satisfied by any upstream producer writing
         // under the directory — the same shared matcher DAG edge inference
@@ -857,12 +943,108 @@ pub(crate) fn missing_source_findings(
             {
                 continue;
             }
-            findings.push(format!(
-                "rule '{name}': input '{pattern}' does not exist and no rule produces it"
-            ));
+            findings.push(MissingSourceFinding {
+                rule: name.clone(),
+                input: pattern,
+            });
         }
     }
     findings
+}
+
+/// One rendered command (rule shell or `pre_exec`) the executor's workdir-aware
+/// shell-safety gate (`validate_shell_safety_in_workdir`) refuses with E011.
+/// Shared by dry-run's refusal preview so the diagnostic and remediation text
+/// are the exact error `run` reports at spawn (issue #1646).
+#[derive(Debug, Clone)]
+pub(crate) struct ShellSafetyFinding {
+    pub code: &'static str,
+    pub kind: &'static str,
+    pub rule: String,
+    pub source: &'static str,
+    pub description: &'static str,
+    pub message: String,
+    pub suggestion: Option<String>,
+}
+
+/// Evaluate one rendered command against the same workdir-aware shell-safety
+/// gate `run` applies. Returns `None` for a safe command.
+pub(crate) fn shell_safety_finding(
+    rule_name: &str,
+    source: &'static str,
+    rendered: &str,
+    workdir: &Path,
+    sensitive_values: &[String],
+) -> Option<ShellSafetyFinding> {
+    let error =
+        oxo_flow_core::executor::validate_shell_safety_in_workdir(rendered, workdir).err()?;
+    let message =
+        oxo_flow_core::executor::process::mask_sensitive(&error.to_string(), sensitive_values);
+    let suggestion = error
+        .suggestion()
+        .map(|hint| oxo_flow_core::executor::process::mask_sensitive(&hint, sensitive_values));
+    let description = oxo_flow_core::format::shell_blocking_pattern(rendered)
+        .map(|(_, description)| description)
+        .unwrap_or("dangerous shell command");
+    Some(ShellSafetyFinding {
+        code: "E011",
+        kind: "shell_safety",
+        rule: rule_name.to_string(),
+        source,
+        description,
+        message,
+        suggestion,
+    })
+}
+
+/// A command that `run` fails to prepare before spawn (for example a rejected
+/// interpreter override) — previewed as a blocker so dry-run does not present
+/// a plan `run` cannot execute (issue #1646 review).
+pub(crate) fn command_preparation_finding(
+    rule_name: &str,
+    source: &'static str,
+    error: &oxo_flow_core::OxoFlowError,
+    sensitive_values: &[String],
+) -> ShellSafetyFinding {
+    ShellSafetyFinding {
+        code: "COMMAND_PREP",
+        kind: "command_preparation",
+        rule: rule_name.to_string(),
+        source,
+        description: "command preparation failed",
+        message: oxo_flow_core::executor::process::mask_sensitive(
+            &error.to_string(),
+            sensitive_values,
+        ),
+        suggestion: error
+            .suggestion()
+            .map(|hint| oxo_flow_core::executor::process::mask_sensitive(&hint, sensitive_values)),
+    }
+}
+
+/// A wildcard-value/instance-binding validation failure (`$(` / backtick
+/// injection) that `run` rejects before spawning — shared by dry-run preview
+/// so the runnable contract matches execution (issue #1646 re-review).
+pub(crate) fn wildcard_validation_finding(
+    rule_name: &str,
+    source: &'static str,
+    error: &oxo_flow_core::OxoFlowError,
+    sensitive_values: &[String],
+) -> ShellSafetyFinding {
+    ShellSafetyFinding {
+        code: "WILDCARD_INJECTION",
+        kind: "wildcard_validation",
+        rule: rule_name.to_string(),
+        source,
+        description: "wildcard value validation failed",
+        message: oxo_flow_core::executor::process::mask_sensitive(
+            &error.to_string(),
+            sensitive_values,
+        ),
+        suggestion: error
+            .suggestion()
+            .map(|hint| oxo_flow_core::executor::process::mask_sensitive(&hint, sensitive_values)),
+    }
 }
 
 /// Per-rule listing for the loud empty-cascade warning: names each affected

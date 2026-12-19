@@ -53,6 +53,13 @@ pub enum RuleStatus {
     /// Nothing proves the rule finished — its declared outputs may be
     /// partially written — so the freshness gate must not skip it.
     Interrupted,
+    /// Optional rule whose absent inputs make the executor skip it
+    /// (`optional_inputs_missing`, issue #1646 preview parity).
+    SkippedOptional,
+    /// Checkpoint-completed rule whose recorded output manifest failed
+    /// strict verification (`--verify-outputs` / `resume` default); the rule
+    /// and its completed downstream re-execute.
+    OutputVerificationFailed { reason: String },
 }
 
 impl RuleStatus {
@@ -63,17 +70,23 @@ impl RuleStatus {
     pub fn is_skip(&self) -> bool {
         matches!(
             self,
-            RuleStatus::Skipped | RuleStatus::SkippedByWhen | RuleStatus::SkippedFresh
+            RuleStatus::Skipped
+                | RuleStatus::SkippedByWhen
+                | RuleStatus::SkippedFresh
+                | RuleStatus::SkippedOptional
         )
     }
 
-    /// Whether this status flags degraded validity — changed inputs or
-    /// missing outputs. The stderr listing styles these loud-yellow (with
-    /// the cascades) so the eye lands on *why* a rule re-runs.
+    /// Whether this status flags degraded validity — changed inputs, missing
+    /// outputs, or a failed strict output verification. The stderr listing
+    /// styles these loud-yellow (with the cascades) so the eye lands on *why*
+    /// a rule re-runs.
     pub fn is_warning(&self) -> bool {
         matches!(
             self,
-            RuleStatus::InputInvalidated | RuleStatus::OutputsMissing
+            RuleStatus::InputInvalidated
+                | RuleStatus::OutputsMissing
+                | RuleStatus::OutputVerificationFailed { .. }
         )
     }
 
@@ -144,6 +157,18 @@ impl RuleStatus {
                 "interrupted mid-run — outputs may be partial".to_string(),
                 None,
             ),
+            RuleStatus::SkippedOptional => (
+                "skip",
+                "skip-optional-inputs",
+                "optional inputs missing".to_string(),
+                None,
+            ),
+            RuleStatus::OutputVerificationFailed { reason } => (
+                "run",
+                "run-output-verification-failed",
+                reason.clone(),
+                None,
+            ),
         }
     }
 }
@@ -173,6 +198,10 @@ pub struct RunPreview {
     pub protected_outside: usize,
     /// Cascade chains (seed → … → queue-level rule) for the display.
     pub cascade_chains: Vec<Vec<String>>,
+    /// Checkpoint clone after the same pre-strict invalidation phases `run`
+    /// applies (interrupted, config-change, input-manifest): the state
+    /// strict output verification must judge (issue #1646 review).
+    pub(crate) post_invalidation_checkpoint: CheckpointState,
 }
 
 /// The executor's freshness gate for a rule with no checkpoint entry:
@@ -228,6 +257,54 @@ pub fn storage_resolver() -> oxo_flow_core::storage::StorageResolver {
     resolver
 }
 
+/// One rule whose recorded output manifest failed strict verification, as
+/// previewed by dry-run (`--verify-outputs`). Mirrors run's
+/// `ManifestFailure::describe()` evidence — never a fabricated verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrictVerificationFailure {
+    pub rule: String,
+    pub path: Option<String>,
+    pub reason: String,
+}
+
+/// Read-only preview of strict output verification (`run --verify-outputs`
+/// / `resume` default). `failures` are the completed rules whose recorded
+/// manifest failed; `invalidated` is the sorted completion-rerun closure
+/// within the previewed execution set (failed rules plus completed downstream
+/// that would re-run now; never-completed and out-of-target rules excluded).
+#[derive(Debug, Clone, Default)]
+pub struct StrictVerificationPreview {
+    pub failures: Vec<StrictVerificationFailure>,
+    pub invalidated: Vec<String>,
+}
+
+/// Preview-layer switches shared by dry-run and other callers. Defaults keep
+/// every existing caller byte-identical (no optional gate, no strict
+/// invalidation).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct PreviewOptions<'a> {
+    /// Classify optional rules with absent inputs as `SkippedOptional`
+    /// (local executor semantics; `run --profile` does not run that gate).
+    pub optional_skip_gate: bool,
+    /// Precomputed strict output verification preview.
+    pub strict_verification: Option<&'a StrictVerificationPreview>,
+}
+
+/// Tombstone-aware skip set: tombstoned rules whose dependents are all still
+/// completed stay skipped. Shared by `run`'s plan gates and the dry-run
+/// strict-verification preview so both exempt the same rules.
+pub(crate) fn tombstone_keep_set(ck: &CheckpointState, dag: &WorkflowDag) -> HashSet<String> {
+    ck.tombstones
+        .keys()
+        .filter(|rule| {
+            dag.dependents(rule)
+                .map(|deps| deps.iter().all(|d| ck.completed_rules.contains(d)))
+                .unwrap_or(true)
+        })
+        .cloned()
+        .collect()
+}
+
 /// Compute the read-only preview for an execution set.
 ///
 /// Mirrors `run`'s preprocessing exactly: config-impact detection first,
@@ -247,6 +324,39 @@ pub fn preview_run_plan(
     rerun: bool,
     resume_failed: bool,
 ) -> RunPreview {
+    preview_run_plan_with(
+        ck,
+        config,
+        dag,
+        order,
+        workdir,
+        wildcard_values,
+        sensitive_keys,
+        interpreter_map,
+        checkpoint_path,
+        rerun,
+        resume_failed,
+        PreviewOptions::default(),
+    )
+}
+
+/// [`preview_run_plan`] with explicit optional-skip / strict-verification
+/// preview switches.
+#[allow(clippy::too_many_arguments)]
+pub fn preview_run_plan_with(
+    ck: &CheckpointState,
+    config: &WorkflowConfig,
+    dag: &WorkflowDag,
+    order: &[String],
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    sensitive_keys: &HashSet<String>,
+    interpreter_map: &HashMap<String, String>,
+    checkpoint_path: &Path,
+    rerun: bool,
+    resume_failed: bool,
+    options: PreviewOptions<'_>,
+) -> RunPreview {
     let completed_original: std::collections::BTreeSet<String> = ck.completed_rules.clone();
     let mut clone = ck.clone();
     // `--resume-failed` re-executes failed rules: `run` clears the failed
@@ -264,15 +374,28 @@ pub fn preview_run_plan(
         let mut plan = Vec::with_capacity(order.len());
         let mut will_skip = 0usize;
         for name in order {
-            let status = if config
-                .get_rule(name)
-                .is_some_and(|rule| when_condition_false(rule, config, wildcard_values))
-            {
+            let rule = config.get_rule(name);
+            let status =
+                if rule.is_some_and(|rule| when_condition_false(rule, config, wildcard_values)) {
+                    RuleStatus::SkippedByWhen
+                } else if options.optional_skip_gate
+                    && rule.is_some_and(|rule| {
+                        oxo_flow_core::executor::checkpoint::optional_inputs_missing(
+                            rule,
+                            workdir,
+                            wildcard_values,
+                        )
+                    })
+                {
+                    // The executor evaluates `optional_inputs_missing` before
+                    // freshness even under `--rerun` (issue #1646).
+                    RuleStatus::SkippedOptional
+                } else {
+                    RuleStatus::Forced
+                };
+            if status.is_skip() {
                 will_skip += 1;
-                RuleStatus::SkippedByWhen
-            } else {
-                RuleStatus::Forced
-            };
+            }
             plan.push(PreviewRule {
                 name: name.clone(),
                 status,
@@ -291,6 +414,7 @@ pub fn preview_run_plan(
                 .filter(|name| !order.contains(name))
                 .count(),
             cascade_chains: Vec::new(),
+            post_invalidation_checkpoint: clone,
         };
     }
 
@@ -397,16 +521,28 @@ pub fn preview_run_plan(
 
     // 3b. Tombstone-aware skip: a tombstoned rule stays skipped while every
     //     dependent remains completed (mirrors run's skip loop).
-    let tombstone_keep: HashSet<String> = clone
-        .tombstones
-        .keys()
-        .filter(|rule| {
-            dag.dependents(rule)
-                .map(|deps| deps.iter().all(|d| clone.completed_rules.contains(d)))
-                .unwrap_or(true)
-        })
-        .cloned()
-        .collect();
+    let tombstone_keep: HashSet<String> = tombstone_keep_set(&clone, dag);
+    // Snapshot the state run's strict verification judges: the checkpoint
+    // after reconcile/config/input invalidation, before strict removal and
+    // tombstone cascade-up (issue #1646 review MUST-FIX 4).
+    let post_invalidation_checkpoint = clone.clone();
+
+    // 3b-strict. Preview of strict output verification (`run --verify-outputs`
+    // / `resume` default, issue #1426/#1646): the precomputed failure closure
+    // is treated exactly like `run`'s post-replay invalidation — remove the
+    // completed credit so classification and the tombstone cascade-up below
+    // see the will-run set the executor forces.
+    let strict_seeds: HashSet<String> = options
+        .strict_verification
+        .map(|strict| strict.failures.iter().map(|f| f.rule.clone()).collect())
+        .unwrap_or_default();
+    let strict_invalidated: HashSet<String> = options
+        .strict_verification
+        .map(|strict| strict.invalidated.iter().cloned().collect())
+        .unwrap_or_default();
+    for name in strict_invalidated.iter().chain(strict_seeds.iter()) {
+        clone.completed_rules.remove(name);
+    }
 
     // 3c. Rules that WILL execute (never completed, invalidated, cascaded,
     //     or completed with outputs missing) may depend on tombstoned
@@ -434,13 +570,13 @@ pub fn preview_run_plan(
         .cloned()
         .collect();
     seeds_for_cascade.extend(interrupted_seeds.iter().cloned());
+    seeds_for_cascade.extend(strict_seeds.iter().cloned());
     let order_set: HashSet<&str> = order.iter().map(String::as_str).collect();
     let mut plan = Vec::with_capacity(order.len());
     let mut will_skip = 0usize;
     for name in order {
-        let status = if config
-            .get_rule(name)
-            .is_some_and(|rule| when_condition_false(rule, config, wildcard_values))
+        let rule = config.get_rule(name);
+        let status = if rule.is_some_and(|rule| when_condition_false(rule, config, wildcard_values))
         {
             // Evaluated exactly like run does (typed config values win over
             // string wildcard values); a false condition dominates every
@@ -456,6 +592,17 @@ pub fn preview_run_plan(
             // the freshness gate is bypassed — whether or not an older
             // completion record survived from an earlier run.
             RuleStatus::Interrupted
+        } else if let Some(failure) = options
+            .strict_verification
+            .and_then(|strict| strict.failures.iter().find(|failure| failure.rule == *name))
+        {
+            RuleStatus::OutputVerificationFailed {
+                reason: format!("strict output verification failed: {}", failure.reason),
+            }
+        } else if strict_invalidated.contains(name) && completed_original.contains(name) {
+            RuleStatus::Cascaded {
+                from: nearest_seed(name, dag, &strict_seeds),
+            }
         } else if !completed_original.contains(name) {
             // A rule absent from the checkpoint can still be config-
             // invalidated — `run` puts it in force_rules, which bypasses
@@ -510,6 +657,23 @@ pub fn preview_run_plan(
         } else {
             RuleStatus::Skipped
         };
+        // Optional skip gate (local executor semantics): an optional rule
+        // with absent inputs skips before any would-run state, including
+        // strict-verification and forced invalidations.
+        let status = if options.optional_skip_gate
+            && rule.is_some_and(|rule| {
+                oxo_flow_core::executor::checkpoint::optional_inputs_missing(
+                    rule,
+                    workdir,
+                    wildcard_values,
+                )
+            })
+            && !status.is_skip()
+        {
+            RuleStatus::SkippedOptional
+        } else {
+            status
+        };
         if status.is_skip() {
             will_skip += 1;
         }
@@ -548,6 +712,7 @@ pub fn preview_run_plan(
         will_skip,
         protected_outside,
         cascade_chains,
+        post_invalidation_checkpoint,
     }
 }
 

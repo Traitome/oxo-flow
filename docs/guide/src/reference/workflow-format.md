@@ -350,6 +350,11 @@ name = "custom-interpreters"
 ```
 
 This mapping applies only to the [`script`](#script-execution-script) field.
+Every mapped interpreter value is validated against the same interpreter-path
+rules as an explicit `interpreter` field (see
+[Interpreter Path Validation](#interpreter-detection)) when the
+workflow loads, so an unsafe mapping refuses `validate`, `dry-run`, and
+`run` alike.
 
 ---
 
@@ -1282,18 +1287,23 @@ for the shell to resolve and are not anchored.
     paths only).
 3.  **Built-in defaults** based on file extension (bare script paths only).
 
-**Interpreter Path Validation:** an explicit `interpreter` that contains a
-path separator is validated before use. Bare command names (`python`,
-`Rscript`) are always allowed; absolute paths must live under a safe
-directory (`/usr/bin`, `/usr/local/bin`, `/bin`, `/opt`, `/home`, `/Users`).
-Rejected: relative paths containing a separator (`./evil`, `bin/evil`),
-paths whose prefix merely resembles a safe directory (`/home_evil/x`,
-`/opt_bad/x`), Windows drive-letter/backslash paths, and anything
-containing `..`.
-A rejected interpreter is a **hard error**: workflow validation fails (E002
-from `oxo-flow validate`) and the workflow refuses to load; at run time the
-rule fails with the same validation error rather than silently running the
-script under an auto-detected interpreter.
+**Interpreter Path Validation:** every explicit rule-level `interpreter`
+and every value in `[workflow.interpreter_map]` that contains a path
+separator is validated when the workflow loads. Bare command names
+(`python`, `Rscript`) are always allowed; absolute paths must live under a
+safe directory (`/usr/bin`, `/usr/local/bin`, `/bin`, `/opt`, `/home`,
+`/Users`). Rejected: relative paths containing a separator (`./evil`,
+`bin/evil`), paths whose prefix merely resembles a safe directory
+(`/home_evil/x`, `/opt_bad/x`), Windows drive-letter/backslash paths, and
+anything containing `..`.
+A rejected value is a **hard error**: workflow loading/validation refuses
+the workflow (`oxo-flow validate` reports the load-time validation error
+and exits non-zero; the formatter's rule-validation diagnostic family is
+`E002`), so `validate`, `dry-run`, and `run` all refuse it before any plan
+or command is produced — including rules that would otherwise be skipped
+for missing optional inputs or fresh outputs. At run time command
+construction re-checks the value as defense in depth rather than silently
+running the script under an auto-detected interpreter.
 
 ### Lifecycle Hooks
 

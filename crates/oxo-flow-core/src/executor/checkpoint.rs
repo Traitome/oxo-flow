@@ -3577,17 +3577,47 @@ pub fn optional_inputs_missing(
     workdir: &Path,
     wildcard_values: &HashMap<String, String>,
 ) -> bool {
+    optional_missing_inputs(rule, workdir, wildcard_values).is_some()
+}
+
+/// Missing concrete inputs that cause an optional rule to be skipped, or
+/// `None` when the rule is not optional or has enough inputs to run.
+///
+/// The single definition behind [`optional_inputs_missing`] and the
+/// plan-time optional-skip classification (`readiness::optional_skip_statuses`,
+/// `validate`/`dry-run` JSON): `optional = true` (`All`) skips on ANY missing
+/// input and reports every missing concrete path; `optional = "any"` skips
+/// only when NONE exist and reports all of them. Engine wildcard inputs are
+/// assumed present (a "any" rule with one runs), matching the executor;
+/// remote storage URIs are likewise unknown here (skipped like
+/// `rendered_input_patterns`), never counted as locally missing.
+pub fn optional_missing_inputs(
+    rule: &Rule,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+) -> Option<Vec<String>> {
     if !rule.optional.is_optional() || rule.input.is_empty() {
-        return false;
+        return None;
     }
     let any_mode = rule.optional.is_any();
+    let mut missing = Vec::new();
+    let mut any_unknown = false;
     for input in rule.input.to_vec() {
         let expanded = expand_config_in_path(&input, wildcard_values);
         if expanded.contains('{') {
             // Engine wildcard — assume present. In "any" mode one assumed
             // present is enough to run the rule.
             if any_mode {
-                return false;
+                return None;
+            }
+            continue;
+        }
+        if crate::storage::StoragePath::parse(&expanded).is_remote() {
+            // Remote URI: resolved by staging, not a local path — unknown
+            // here (never counted as missing). For `"any"`, an unknown input
+            // may be the one that exists, so it also vetoes a skip.
+            if any_mode {
+                any_unknown = true;
             }
             continue;
         }
@@ -3601,14 +3631,22 @@ pub fn optional_inputs_missing(
         };
         if any_mode {
             if exists {
-                return false; // at least one input exists — run
+                return None; // at least one input exists — run
             }
+            missing.push(expanded);
         } else if !exists {
-            return true; // "all" mode — any missing input skips the rule
+            missing.push(expanded); // "all" mode — any missing input skips
         }
     }
-    // "any" mode: none of the inputs existed — skip.
-    any_mode
+    if any_mode {
+        // "any" mode: none of the inputs existed — skip, unless an unknown
+        // remote input could satisfy the rule.
+        (!any_unknown).then_some(missing)
+    } else if missing.is_empty() {
+        None
+    } else {
+        Some(missing)
+    }
 }
 
 /// Check if a rule should be skipped based on output freshness, optionally

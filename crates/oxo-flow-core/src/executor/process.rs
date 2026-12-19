@@ -89,6 +89,9 @@ pub fn detect_interpreter(
 
     if let Some(ref extension) = ext {
         if let Some(interp) = custom_map.get(extension) {
+            // Custom mappings obey the same interpreter-path trust boundary
+            // as a rule-level override (absolute safe dir or bare name).
+            super::security::validate_interpreter_path(interp)?;
             return Ok(Some(interp.clone()));
         }
         if let Some(interp) = DEFAULT_INTERPRETER_MAP.get(extension) {
@@ -914,22 +917,30 @@ impl LocalExecutor {
         }
         let (routed, mut envs) =
             route_sensitive_values_through_env(cmd, &self.config.sensitive_values);
+        self.add_sensitive_env_aliases(rule, &mut envs);
+        (routed, envs)
+    }
+
+    /// Singularity/apptainer read per-container env from prefixed host
+    /// variables, so routed sensitive bindings also get `SINGULARITYENV_`/
+    /// `APPTAINERENV_` aliases. Shared by the main shell path and hook routing.
+    fn add_sensitive_env_aliases(&self, rule: &Rule, envs: &mut HashMap<String, String>) {
         if self
             .env_resolver
             .selected_backend_or_offline(&rule.environment)
-            == "singularity"
+            != "singularity"
         {
-            let prefixed: Vec<(String, String)> = envs
-                .iter()
-                .flat_map(|(name, value)| {
-                    sensitive_env_aliases(name, "singularity")
-                        .into_iter()
-                        .map(|alias| (alias, value.clone()))
-                })
-                .collect();
-            envs.extend(prefixed);
+            return;
         }
-        (routed, envs)
+        let prefixed: Vec<(String, String)> = envs
+            .iter()
+            .flat_map(|(name, value)| {
+                sensitive_env_aliases(name, "singularity")
+                    .into_iter()
+                    .map(|alias| (alias, value.clone()))
+            })
+            .collect();
+        envs.extend(prefixed);
     }
 
     /// Snapshot of the in-flight child pid per rule (issue #131). The
@@ -2668,45 +2679,22 @@ impl LocalExecutor {
         // `{log}` stay workdir-relative: inputs are addressed from the run
         // cwd (the freshness/optional gates probe workdir-relative paths),
         // and the engine creates log parent dirs under the workdir.
-        let base_cmd = if rule.scratch {
-            build_execution_command_in_scratch(
-                &rule,
-                wildcard_values,
-                &self.config.interpreter_map,
-                &self.config.workdir,
-                crate::scheduler::ResourceLimits {
-                    threads: self.system_threads,
-                    memory_mb: self.system_memory_mb,
-                },
-            )
-        } else if let Some(workflow_root) = self.config.workflow_root.as_deref() {
-            build_execution_command_with_root(
-                &rule,
-                wildcard_values,
-                &self.config.interpreter_map,
-                workflow_root,
-                crate::scheduler::ResourceLimits {
-                    threads: self.system_threads,
-                    memory_mb: self.system_memory_mb,
-                },
-            )
-        } else {
-            build_execution_command(
-                &rule,
-                wildcard_values,
-                &self.config.interpreter_map,
-                crate::scheduler::ResourceLimits {
-                    threads: self.system_threads,
-                    memory_mb: self.system_memory_mb,
-                },
-            )
-        };
-        // A rejected interpreter override (or any other command-construction
-        // failure) fails the rule instead of silently running the script
-        // under a different interpreter (issue #1013). The error text embeds
-        // the declared path — mask it like every other captured surface.
-        let base_cmd = match base_cmd {
-            Ok(Some(cmd)) => cmd,
+        // Shared with dry-run's E011 preview (issue #1646): validation sees
+        // the identical effective command (script build, prelude, routing).
+        let prepared = match prepare_rule_command(
+            &rule,
+            wildcard_values,
+            &self.config.interpreter_map,
+            &self.config.workdir,
+            self.config.workflow_root.as_deref(),
+            self.config.shell_prelude.as_deref(),
+            &self.config.sensitive_values,
+            crate::scheduler::ResourceLimits {
+                threads: self.system_threads,
+                memory_mb: self.system_memory_mb,
+            },
+        ) {
+            Ok(Some(prepared)) => prepared,
             Ok(None) => {
                 record.status = JobStatus::Skipped;
                 record.finished_at = Some(Utc::now());
@@ -2724,6 +2712,11 @@ impl LocalExecutor {
                 return Ok(record);
             }
             Err(e) => {
+                // A rejected interpreter override (or any other
+                // command-construction failure) fails the rule instead of
+                // silently running the script under a different interpreter
+                // (issue #1013). The error text embeds the declared path —
+                // mask it like every other captured surface.
                 record.status = JobStatus::Failed;
                 record.finished_at = Some(Utc::now());
                 record.exit_code = Some(-1);
@@ -2734,21 +2727,17 @@ impl LocalExecutor {
                 return Ok(record);
             }
         };
-        // Workflow-global shell prelude (issue #92): prepended BEFORE the
-        // environment wrapper resolves, so the prelude runs INSIDE the
-        // container/conda wrapper — the local and cluster paths share one
-        // semantics.
-        let base_cmd =
-            crate::config::prepend_shell_prelude(&base_cmd, self.config.shell_prelude.as_deref());
         // Issue #1177: keep the command BEFORE sensitive routing — container
         // backends discover their automatic host bind mounts from this text,
         // which still carries the real host paths.
-        let unrouted_cmd = base_cmd.clone();
+        let unrouted_cmd = prepared.unrouted;
         // Sensitive values leave the command line here (audit A1): what the
         // shell runs references environment variables instead, and the
         // recorded command shows those references — the same masked surface
         // the report, the checkpoint, and `--debug` display.
-        let (base_cmd, sensitive_envs) = self.route_sensitive_values(&base_cmd, &rule);
+        let base_cmd = prepared.routed;
+        let mut sensitive_envs = prepared.sensitive_envs;
+        self.add_sensitive_env_aliases(&rule, &mut sensitive_envs);
         let mut rule_envs = rule.envvars.clone();
         for (var, value) in &sensitive_envs {
             rule_envs.insert(var.clone(), value.clone());
@@ -3347,29 +3336,18 @@ impl LocalExecutor {
         let mut execution_counted = false;
         if let Some(ref pre_cmd) = rule.pre_exec {
             // Scratch rules render inputs absolute into the MAIN workdir
-            // (the scratch dir is only the shell's cwd).
-            let rendered = if scratch_dir.is_some() {
-                render_shell_command_in_scratch(
-                    pre_cmd,
-                    &rule,
-                    wildcard_values,
-                    &self.config.workdir,
-                    crate::scheduler::ResourceLimits {
-                        threads: self.system_threads,
-                        memory_mb: self.system_memory_mb,
-                    },
-                )
-            } else {
-                render_shell_command(
-                    pre_cmd,
-                    &rule,
-                    wildcard_values,
-                    crate::scheduler::ResourceLimits {
-                        threads: self.system_threads,
-                        memory_mb: self.system_memory_mb,
-                    },
-                )
-            };
+            // (the scratch dir is only the shell's cwd). Shared renderer
+            // keeps dry-run's E011 preview identical (issue #1646).
+            let rendered = render_pre_exec_command(
+                &rule,
+                pre_cmd,
+                wildcard_values,
+                &self.config.workdir,
+                crate::scheduler::ResourceLimits {
+                    threads: self.system_threads,
+                    memory_mb: self.system_memory_mb,
+                },
+            );
             if let Err(e) = validate_shell_safety_in_workdir(&rendered, &self.config.workdir) {
                 // Nothing ran yet — drop the empty scratch dir rather than
                 // leaking one per attempt (the lifecycle contract: no
@@ -4503,6 +4481,56 @@ pub(crate) fn build_execution_command_in_scratch(
         limits,
         None,
     )
+}
+
+/// The effective rule command prepared exactly as the local executor does
+/// before spawning — used by both the executor and plan-time previews
+/// (`dry-run` E011 validation, issue #1646).
+pub struct PreparedRuleCommand {
+    /// Command after build + shell prelude, before sensitive routing (used by
+    /// container bind-mount discovery).
+    pub unrouted: String,
+    /// Command after sensitive-value routing — what `validate_rendered_command`
+    /// validates and what is eventually executed.
+    pub routed: String,
+    /// `OXO_FLOW_SENSITIVE_<n>` bindings spliced out of the command.
+    pub sensitive_envs: HashMap<String, String>,
+}
+
+/// Build a rule's effective command with the local executor's full pipeline:
+/// script/interpreter construction, scratch or workflow-root anchoring, shell
+/// prelude, and sensitive-value routing. Returns `None` when the rule declares
+/// no shell/script. Shared by the executor and dry-run so previews validate
+/// the same effective command `run` executes (issue #1646).
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_rule_command(
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+    interpreter_map: &HashMap<String, String>,
+    workdir: &Path,
+    workflow_root: Option<&Path>,
+    shell_prelude: Option<&str>,
+    sensitive_values: &[String],
+    limits: crate::scheduler::ResourceLimits,
+) -> Result<Option<PreparedRuleCommand>> {
+    let base_cmd = if rule.scratch {
+        build_execution_command_in_scratch(rule, wildcard_values, interpreter_map, workdir, limits)?
+    } else if let Some(root) = workflow_root {
+        build_execution_command_with_root(rule, wildcard_values, interpreter_map, root, limits)?
+    } else {
+        build_execution_command(rule, wildcard_values, interpreter_map, limits)?
+    };
+    let Some(base_cmd) = base_cmd else {
+        return Ok(None);
+    };
+    let base_cmd = crate::config::prepend_shell_prelude(&base_cmd, shell_prelude);
+    let unrouted = base_cmd.clone();
+    let (routed, sensitive_envs) = route_sensitive_values_through_env(&base_cmd, sensitive_values);
+    Ok(Some(PreparedRuleCommand {
+        unrouted,
+        routed,
+        sensitive_envs,
+    }))
 }
 
 fn build_execution_command_inner(
@@ -6013,6 +6041,24 @@ pub(crate) fn render_shell_command_in_scratch(
     render_shell_command_inner(cmd, rule, wildcard_values, Some(workdir), limits)
 }
 
+/// Render a rule's `pre_exec` hook exactly as the executor validates it:
+/// scratch mode renders inputs absolute under the main workdir, otherwise the
+/// plain workdir-relative render. Shared by the executor and dry-run's E011
+/// preview (issue #1646 review).
+pub fn render_pre_exec_command(
+    rule: &Rule,
+    pre_cmd: &str,
+    wildcard_values: &HashMap<String, String>,
+    workdir: &Path,
+    limits: crate::scheduler::ResourceLimits,
+) -> String {
+    if rule.scratch {
+        render_shell_command_in_scratch(pre_cmd, rule, wildcard_values, workdir, limits)
+    } else {
+        render_shell_command(pre_cmd, rule, wildcard_values, limits)
+    }
+}
+
 /// Root for `{input}` / `{log}` placeholder anchoring. `None` renders raw
 /// (workdir-relative). Outputs are ALWAYS raw — they are run artifacts
 /// addressed from the execution cwd.
@@ -6311,10 +6357,7 @@ pub(crate) fn render_wildcard_value(value: &str) -> String {
 /// (samplesheet row, discovered filename, `[[values]]` entry,
 /// `values_from` config override). A template's own `$(date …)` never
 /// contains an instance value, so it passes untouched.
-pub(crate) fn validate_instance_bindings(
-    cmd: &str,
-    bindings: &HashMap<String, String>,
-) -> Result<()> {
+pub fn validate_instance_bindings(cmd: &str, bindings: &HashMap<String, String>) -> Result<()> {
     for (name, value) in bindings {
         if name.starts_with("config.") {
             continue; // trusted: workflow author / operator override

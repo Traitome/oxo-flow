@@ -41,6 +41,47 @@ fn json_stdout(dir: &Path, args: &[&str]) -> serde_json::Value {
         .unwrap_or_else(|e| panic!("`{} --json` is not JSON: {e}", args.join(" ")))
 }
 
+/// Dry-run JSON for a plan `run` refuses before scheduling (missing required
+/// source, issue #1646): must exit non-zero, print one JSON document with
+/// `runnable: false` + non-empty `blocked`, and never suggest `To execute:`.
+fn refused_dry_run_json(dir: &Path, wf: &str) -> serde_json::Value {
+    let out = oxo_flow()
+        .args(["dry-run", "--json", wf])
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap_or_else(|e| panic!("failed to spawn dry-run --json {wf}: {e}"));
+    assert!(
+        !out.status.success(),
+        "dry-run must refuse a plan run rejects (issue #1646):\n--- stdout ---\n{}\n--- stderr ---\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("To execute:") && !stderr.contains("oxo-flow run "),
+        "a non-runnable plan must not suggest a run command: {stderr}"
+    );
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "dry-run --json refusal must still print one JSON document: {e}\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        )
+    });
+    assert_eq!(
+        value["runnable"],
+        serde_json::json!(false),
+        "refused dry-run must report runnable=false: {value}"
+    );
+    assert!(
+        value["blocked"]
+            .as_array()
+            .is_some_and(|blocked| !blocked.is_empty()),
+        "refused dry-run must report blocked findings: {value}"
+    );
+    value
+}
+
 fn sorted_strings(value: &serde_json::Value) -> Vec<String> {
     let mut paths: Vec<String> = value
         .as_array()
@@ -75,7 +116,7 @@ fn assert_missing_parity(dir: &Path, wf: &str, expected_missing: &[&str], produc
     expected.sort();
 
     let validate = json_stdout(dir, &["validate", "--json", wf]);
-    let dry = json_stdout(dir, &["dry-run", "--json", wf]);
+    let dry = refused_dry_run_json(dir, wf);
     let lint = json_stdout(dir, &["lint", "--json", wf]);
 
     assert_eq!(
@@ -87,6 +128,14 @@ fn assert_missing_parity(dir: &Path, wf: &str, expected_missing: &[&str], produc
         sorted_strings(&dry["missing_inputs"]),
         expected,
         "dry-run --json missing set (the reference surface)"
+    );
+    assert!(
+        dry["blocked"].as_array().is_some_and(|blocked| {
+            blocked
+                .iter()
+                .any(|entry| entry["code"] == "MISSING_SOURCE")
+        }),
+        "dry-run refusal must carry a MISSING_SOURCE blocked entry: {dry}"
     );
 
     let w020 = w020_messages(&lint);
@@ -181,7 +230,7 @@ fn gallery_wildcard_intermediates_are_known_producers() {
     std::fs::write(dir.path().join("pipeline.oxoflow"), gallery).unwrap();
 
     let validate = json_stdout(dir.path(), &["validate", "--json", "pipeline.oxoflow"]);
-    let dry_run = json_stdout(dir.path(), &["dry-run", "--json", "pipeline.oxoflow"]);
+    let dry_run = refused_dry_run_json(dir.path(), "pipeline.oxoflow");
     let lint = json_stdout(dir.path(), &["lint", "--json", "pipeline.oxoflow"]);
 
     let validate_missing = sorted_strings(&validate["missing_inputs"]);

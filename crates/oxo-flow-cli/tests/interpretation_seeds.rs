@@ -9,8 +9,9 @@
 //! contracts — fail-fast on a missing required source input
 //! (`docs/guide/src/commands/run.md` → "missing required source input"),
 //! the wildcard safe-default charset gate
-//! (`docs/guide/src/reference/wildcards.md`), and declared resource-group
-//! capacity.
+//! (`docs/guide/src/reference/wildcards.md`), declared resource-group
+//! capacity, and the dry-run E011 shell-safety refusal
+//! (`docs/guide/src/commands/dry-run.md`, issue #1646).
 //!
 //! The gate exists because the benchmark runner marks a seed whose exit
 //! mismatches as `broken` and EXCLUDES it from the denominator instead of

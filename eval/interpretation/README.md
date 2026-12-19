@@ -39,7 +39,8 @@ Lessons already paid for during prototyping — do not regress them:
   is a contract: the planted fault must still be *reachable* under the
   documented run-time contracts — fail-fast on a missing required source
   input (`docs/guide/src/commands/run.md`), the wildcard charset gate,
-  declared resource-group capacity, and output validation. A runtime fault
+  declared resource-group capacity, output validation, and the dry-run
+  E011 shell-safety refusal (issue #1646; `s06-destructive-rm`). A runtime fault
   that the readiness gate aborts first can never be observed, and the
   benchmark runner would mark the seed `broken` (excluded from the
   denominator) rather than fail — that is how `s04` silently stopped
@@ -94,7 +95,11 @@ The benchmark covers both AI analysis surfaces:
   runner detects a silently skipped AI block; without that check a preview
   echo can masquerade as a diagnosis hit (observed: the engine's E011 gate
   echoes the blocked `rm -rf` command into the preview, which the s06 regex
-  matched before the stdout capture was fixed).
+  matched before the stdout capture was fixed). A non-runnable preview now
+  exits non-zero by contract (issue #1646), so a dry-run seed's
+  `run_expect_exit` records that documented refusal — `s06-destructive-rm`
+  expects `1` from the E011 shell-safety gate, and the runner treats the
+  dry-run exit code itself as the manifest-checked analysis exit.
 
 ## Negative controls
 

@@ -99,7 +99,7 @@ pub(crate) async fn resolve_run_setup(
     // Issue #427: absolutize the effective workdir once — the lock file
     // path, workflow_root comparison, and expand.rs's runtime_workdir
     // comparison all want canonical forms.
-    let workdir_effective = normalize_dots(absolutize(workdir.unwrap_or(&workdir_default))?);
+    let workdir_effective = effective_workdir(workdir, &workdir_default)?;
     // Surface the lock error's suggestion (issue #158): without it a user
     // hitting a busy workdir learns WHAT is wrong but not that the lock
     // auto-releases when the other process exits.
@@ -624,7 +624,7 @@ pub(crate) async fn link_sources_and_gate(
     // is absent NOW the run can never succeed, so fail before scheduling
     // instead of exiting 0 with stale outputs. Generated intermediates are
     // excluded (they have producers and are owned by the manifest cascade).
-    let missing_sources = missing_source_findings(
+    let missing_sources = missing_source_records(
         config,
         dag,
         order,
@@ -634,17 +634,7 @@ pub(crate) async fn link_sources_and_gate(
     );
     if !missing_sources.is_empty() {
         json_summary.emit("failed", &RunCounts::default(), vec![]);
-        return Err(anyhow::anyhow!(
-            "workflow is missing {} required source input{} — no rule produces {}:\n  {}",
-            missing_sources.len(),
-            if missing_sources.len() == 1 { "" } else { "s" },
-            if missing_sources.len() == 1 {
-                "it"
-            } else {
-                "them"
-            },
-            missing_sources.join("\n  ")
-        ));
+        return Err(missing_source_error(&missing_sources));
     }
     emit_execution_event(oxo_flow_core::executor::ExecutionEvent::WorkflowStarted {
         workflow_name: config.workflow.name.clone(),

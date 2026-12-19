@@ -102,17 +102,21 @@ Output paths are validated to prevent file system escape:
 |-------|----------|------------|
 | `..` in path | Blocked — prevents directory traversal | E009 |
 | Absolute paths outside workdir | Lint warning (W017); blocked at runtime when they escape the workdir | W017 |
-| Interpreter paths | Only simple names or paths under `/usr/bin`, `/usr/local/bin`, `/opt`, `/home`, `/Users` | Parse/validate (E002) + run time |
+| Interpreter paths | Only simple names or paths under `/usr/bin`, `/usr/local/bin`, `/opt`, `/home`, `/Users` | Parse/validate + run time |
 
 Interpreter paths are enforced at **two points** (`validate_interpreter_path`):
 
-- **Parse/validate time**: an `interpreter` override that fails the checks
-  fails workflow validation (`Rule::validate_field_formats`), so `oxo-flow
-  validate` reports it as E002 and the workflow refuses to load — the script
-  can never silently run under a different interpreter.
+- **Parse/validate time**: an `interpreter` override or any
+  `[workflow.interpreter_map]` value that fails the checks fails workflow
+  loading/validation (`Rule::validate_field_formats` and
+  `WorkflowConfig::validate`), so `oxo-flow validate` reports the load-time
+  validation error (formatter rule-validation diagnostics use the `E002`
+  family) and the workflow refuses to load on `validate`, `dry-run`, and
+  `run` — including skipped rules — so the script can never silently run
+  under a different interpreter.
 - **Run time** (defense in depth): command construction re-checks the
-  override and fails the rule with the validation error instead of falling
-  back to auto-detection.
+  override and map values and fails the rule with the validation error
+  instead of falling back to auto-detection.
 
 ---
 

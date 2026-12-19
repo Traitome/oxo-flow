@@ -87,6 +87,7 @@ fn supported_import_fixtures_import_and_pass_the_static_gates() {
             // materialize minimal valid spec files for every referenced
             // file-backed environment before the static gates run.
             materialize_env_spec_files(&config, work.path());
+            materialize_source_inputs(&config, work.path());
             if file_name == "expand.ok.smk" {
                 assert!(
                     stderr.contains("explicit value list is not materialized"),
@@ -249,15 +250,66 @@ fn materialize_env_spec_files(config: &WorkflowConfig, base_dir: &Path) {
     }
 }
 
+/// Materialize placeholder external source inputs for dry-run's
+/// missing-required-source gate (issue #1646). The corpus fixtures are
+/// source-only imports with no data tree, so their declared entry inputs are
+/// absent; static acceptance needs files on disk without changing the
+/// imported workflow's structure. Inputs produced by another rule are left
+/// alone (the DAG supplies them), as are remaining wildcard templates that
+/// expansion has not bound to a concrete instance.
+fn materialize_source_inputs(config: &WorkflowConfig, base_dir: &Path) {
+    let config_vars = config.config_placeholder_values();
+    let produced = oxo_flow_core::readiness::produced_paths(config);
+
+    // The harness previews sample_pattern workflows with `--samples SAMPLE01`
+    // (the documented template-workflow form), so the matching source file
+    // makes that instance concrete and present.
+    if let Some(pattern) = config.workflow.sample_pattern.as_deref() {
+        let expanded =
+            oxo_flow_core::executor::checkpoint::expand_config_in_path(pattern, &config_vars);
+        let sample_path = expanded.replace("{sample}", "SAMPLE01");
+        if !sample_path.contains('{')
+            && !oxo_flow_core::storage::StoragePath::parse(&sample_path).is_remote()
+        {
+            materialize_fixture_file(base_dir, Path::new(&sample_path), "fixture\n");
+        }
+    }
+
+    for rule in &config.rules {
+        for input in rule.input.to_vec() {
+            let expanded =
+                oxo_flow_core::executor::checkpoint::expand_config_in_path(&input, &config_vars);
+            if expanded.is_empty()
+                || expanded.contains('{')
+                || expanded.starts_with(".oxo-flow/chunks")
+                || produced.contains(&expanded)
+                || oxo_flow_core::storage::StoragePath::parse(&expanded).is_remote()
+            {
+                continue;
+            }
+            // Literal glob inputs (an imported `data/*.bam` form) need one
+            // concrete file for the pattern to resolve.
+            let concrete = expanded
+                .replace("**", "fixture")
+                .replace('*', "fixture")
+                .replace('?', "x");
+            materialize_fixture_file(base_dir, Path::new(&concrete), "fixture\n");
+        }
+    }
+}
+
 /// Write `contents` to a relative spec path under `base_dir`, creating parent
 /// directories. Absolute paths are left untouched so the harness never writes
 /// outside its tempdir; existing files are kept.
 fn materialize_minimal_spec(base_dir: &Path, spec: &str, contents: &str) {
-    let path = Path::new(spec);
-    if path.is_absolute() {
+    materialize_fixture_file(base_dir, Path::new(spec), contents);
+}
+
+fn materialize_fixture_file(base_dir: &Path, relative: &Path, contents: &str) {
+    if relative.is_absolute() {
         return;
     }
-    let path = base_dir.join(path);
+    let path = base_dir.join(relative);
     if path.exists() {
         return;
     }

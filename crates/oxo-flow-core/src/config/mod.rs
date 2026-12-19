@@ -265,6 +265,36 @@ impl WorkflowConfig {
             rule.validate_field_formats()?;
         }
 
+        // [workflow.interpreter_map] values are interpreter decisions too
+        // (issue #1013/#1646): reject an unsafe path at parse/validate just
+        // like an explicit rule `interpreter`, so a skipped rule or a rule
+        // that never reaches command preparation cannot hide it until a
+        // later run. Validate in sorted key order so the first reported
+        // extension is deterministic.
+        let mut extensions: Vec<&String> = self.workflow.interpreter_map.keys().collect();
+        extensions.sort();
+        for extension in extensions {
+            let interpreter = &self.workflow.interpreter_map[extension];
+            crate::executor::security::validate_interpreter_path(interpreter).map_err(|e| {
+                let (message, suggestion) = match &e {
+                    OxoFlowError::Validation {
+                        message,
+                        suggestion,
+                        ..
+                    } => (message.clone(), suggestion.clone()),
+                    _ => (e.to_string(), None),
+                };
+                OxoFlowError::Validation {
+                    message: format!(
+                        "workflow.interpreter_map for extension '{}': {message}",
+                        extension
+                    ),
+                    rule: None,
+                    suggestion,
+                }
+            })?;
+        }
+
         // `protected_output` patterns must parse as globs (H-4): a
         // protection typo (`***`, mid-component `**`, invalid `[a-b]`) must
         // fail at load time, never silently degrade to "unprotected" on a

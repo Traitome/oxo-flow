@@ -470,6 +470,18 @@ pub enum Commands {
         /// flag's execution set.
         #[arg(long)]
         resume_failed: bool,
+        /// Preview strict output verification (`run --verify-outputs` /
+        /// `resume` default): verify recorded output manifests read-only for
+        /// checkpoint-completed rules and show which rules (and their
+        /// completed downstream) would re-execute.
+        #[arg(
+            long,
+            help = "Preview strict output verification (`run --verify-outputs` / `resume` default): \
+                    verify recorded output manifests read-only for completed rules and show which \
+                    rules (plus their completed downstream) would re-execute. Never mutates the \
+                    checkpoint or output files"
+        )]
+        verify_outputs: bool,
     },
     /// Validate a .oxoflow workflow file.
     Validate {

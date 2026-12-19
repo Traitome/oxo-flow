@@ -272,10 +272,7 @@ pub(crate) fn build_local_executor_setup(
         // cwd = workdir, and anchored {input}/{log} rendering assumes a
         // usable base. A raw relative value would only resolve from the
         // invocation directory.
-        workdir: match workdir {
-            Some(p) => normalize_dots(absolutize(p)?),
-            None => workdir_default.to_path_buf(),
-        },
+        workdir: effective_workdir(workdir, workdir_default)?,
         sensitive_values: sensitive_values.to_vec(),
         shell_prelude: config.defaults.shell_prelude.clone(),
         keep_going,
