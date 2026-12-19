@@ -951,8 +951,8 @@ declared backend the run fails closed with an actionable diagnostic. Static
 spec-file checks (conda/mamba YAML, pixi manifest) apply only to the
 candidate(s) in contention for selection — the first host-usable candidate,
 or every eligible candidate when none is usable (issue #1649) — so a selected
-candidate's missing manifest fails closed while an unused fallback's manifest
-does not fail the run or `env check`. The
+candidate's missing or invalid spec fails closed while an unused fallback's
+spec does not fail the run, `env check`, `validate`, or `dry-run`. The
 selected backend is recorded on the checkpoint
 (`rule_runs.<rule>.selected_backend`), named by `report`, and switching it —
 by editing `prefer`, exporting a different operator preference, or losing a

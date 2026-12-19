@@ -190,6 +190,22 @@ fn shim_path(bin_dir: &Path) -> String {
     format!("{}:/usr/bin:/bin", bin_dir.display())
 }
 
+/// A backend probe shim that records every invocation in `log` and exits 1.
+/// Used to assert a command performed no backend-availability probing.
+#[cfg(unix)]
+fn write_probe_shim(bin_dir: &Path, binary: &str, log: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = bin_dir.join(binary);
+    let script = format!(
+        "#!/bin/sh\nprintf '%s %s\\n' '{binary}' \"$*\" >> '{}'\nexit 1\n",
+        log.display()
+    );
+    fs::write(&path, script).unwrap();
+    let mut perms = fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&path, perms).unwrap();
+}
+
 #[test]
 fn validate_reports_selected_backend_and_candidates() {
     let dir = tempfile::tempdir().unwrap();
@@ -1318,15 +1334,63 @@ fn unselected_conda_fallback_manifest_does_not_fail_any_surface() {
 
 #[test]
 #[cfg(unix)]
-fn selected_conda_manifest_defect_fails_run_and_env_check_closed() {
+fn selected_conda_manifest_defect_fails_closed_on_every_surface() {
     // Issue #1649: with conda usable it is the selected candidate, so its
-    // missing YAML must fail closed on the host-aware gates (run/env check)
+    // missing YAML must fail closed on validate, dry-run, env check, and run
     // rather than silently falling back.
     let dir = tempfile::tempdir().unwrap();
     let fake_bin = tempfile::tempdir().unwrap();
     write_backend_shim(fake_bin.path(), "conda", true);
     write(dir.path(), "w.oxoflow", MISSING_CONDA_FALLBACK_WF);
     let path = shim_path(fake_bin.path());
+
+    let out = oxo()
+        .args(["validate", "--json", "w.oxoflow"])
+        .env("PATH", &path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "validate must fail on selected conda"
+    );
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert_eq!(v["valid"], false, "{v}");
+    assert!(
+        v["errors"].as_array().unwrap().iter().any(|e| {
+            e["code"] == "E019"
+                && e["message"].as_str().unwrap().contains("envs/missing.yaml")
+                && e["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("conda environment file")
+        }),
+        "{v}"
+    );
+
+    let out = oxo()
+        .args(["dry-run", "w.oxoflow", "--json"])
+        .env("PATH", &path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "dry-run must fail on selected conda");
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let issues = v["env_manifest_issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 1, "{v}");
+    assert_eq!(issues[0]["backend"], "conda", "{v}");
+    assert!(
+        issues[0]["spec"]
+            .as_str()
+            .unwrap()
+            .contains("envs/missing.yaml"),
+        "{v}"
+    );
+    assert!(
+        stderr(&out).contains("missing or invalid"),
+        "{}",
+        stderr(&out)
+    );
 
     let out = oxo()
         .args(["env", "check", "w.oxoflow", "--json"])
@@ -1524,8 +1588,7 @@ shell = "echo ok > out.txt"
 #[cfg(unix)]
 fn no_usable_fallback_still_reports_the_static_defect() {
     // Issue #1649: when no candidate is host-usable, the static defect still
-    // wins over the bare "no usable backend" diagnosis on the resolver gates
-    // (run/env check).
+    // wins over the bare "no usable backend" diagnosis on every surface.
     let dir = tempfile::tempdir().unwrap();
     let fake_bin = tempfile::tempdir().unwrap();
     write_backend_shim(fake_bin.path(), "conda", false);
@@ -1553,6 +1616,38 @@ shell = "echo ok > out.txt"
 "#,
     );
     let path = shim_path(fake_bin.path());
+
+    let out = oxo()
+        .args(["validate", "--json", "w.oxoflow"])
+        .env("PATH", &path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "validate must fail on static defect");
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert!(
+        v["errors"].as_array().unwrap().iter().any(|e| {
+            e["code"] == "E019" && e["message"].as_str().unwrap().contains("envs/missing.yaml")
+        }),
+        "{v}"
+    );
+
+    let out = oxo()
+        .args(["dry-run", "w.oxoflow", "--json"])
+        .env("PATH", &path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "dry-run must fail on static defect");
+    let v: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    assert!(
+        v["env_manifest_issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["spec"].as_str().unwrap().contains("envs/missing.yaml")),
+        "{v}"
+    );
 
     let out = oxo()
         .args(["env", "check", "w.oxoflow", "--json"])
@@ -1822,4 +1917,75 @@ fn operator_override_excluding_bad_pixi_manifest_succeeds_on_all_surfaces() {
         .unwrap();
     assert!(out.status.success(), "run: {}", stderr(&out));
     assert!(dir.path().join("out.txt").exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn validate_does_not_probe_backends_when_no_static_spec_file_is_declared() {
+    // Issue #1649 review: static spec-file preflight must not make a plain
+    // `validate` spawn availability probes (mamba/micromamba/apptainer from
+    // resolver construction, or docker/conda from candidate contention) for
+    // environments with no statically checkable file: container-only,
+    // single-candidate conda with an existing YAML (no probe needed for a
+    // sole contender), and multi-candidate inline conda + docker.
+    let dir = tempfile::tempdir().unwrap();
+    let fake_bin = tempfile::tempdir().unwrap();
+    let log = dir.path().join("probes.log");
+    for binary in [
+        "conda",
+        "mamba",
+        "micromamba",
+        "docker",
+        "singularity",
+        "apptainer",
+        "pixi",
+    ] {
+        write_probe_shim(fake_bin.path(), binary, &log);
+    }
+    fs::create_dir_all(dir.path().join("envs")).unwrap();
+    write(
+        dir.path(),
+        "envs/tools.yaml",
+        "name: tools\ndependencies:\n  - samtools=1.21\n",
+    );
+    write(
+        dir.path(),
+        "w.oxoflow",
+        r#"
+[workflow]
+name = "no-probe"
+version = "1.0"
+
+[[rules]]
+name = "docker_only"
+environment = { docker = "ubuntu:22.04" }
+output = ["docker.txt"]
+shell = "echo docker > docker.txt"
+
+[[rules]]
+name = "conda_only"
+environment = { conda = "envs/tools.yaml" }
+output = ["conda.txt"]
+shell = "echo conda > conda.txt"
+
+[[rules]]
+name = "inline_mixed"
+environment = { conda = "bioconda::samtools=1.21", docker = "ubuntu:22.04", prefer = ["docker", "conda"] }
+output = ["mixed.txt"]
+shell = "echo mixed > mixed.txt"
+"#,
+    );
+    let path = shim_path(fake_bin.path());
+    let out = oxo()
+        .args(["validate", "--json", "w.oxoflow"])
+        .env("PATH", &path)
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let probes = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        probes.is_empty(),
+        "validate must not probe backend availability for statically non-checkable specs: {probes:?}"
+    );
 }

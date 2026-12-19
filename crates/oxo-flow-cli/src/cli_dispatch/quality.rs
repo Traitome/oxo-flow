@@ -56,7 +56,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
             as_include,
             ai,
         } => {
-            validate_command(workflow, as_include, global_json, ai, false).await?;
+            validate_command(workflow, as_include, global_json, ai, false, false).await?;
         }
         Commands::Format {
             workflow,
@@ -128,11 +128,12 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
             // step 4's D001 deep check: it also scans plain interpreter
             // invocations in `shell` and resolves against `--workdir`, and a
             // plan-time E025 here would preempt that richer, workdir-aware
-            // surface before step 4 runs.
+            // surface before step 4 runs. Environment definition files are
+            // likewise left to D002, which reports them as warnings.
             eprintln!("{} Validation...", "1.".bold());
             step!(
                 "validate",
-                validate_command(workflow.clone(), false, false, false, deep).await
+                validate_command(workflow.clone(), false, false, false, deep, deep).await
             );
             // 2. Lint
             eprintln!("{} Lint...", "2.".bold());
@@ -160,6 +161,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                     vec![],
                     false,
                     false,
+                    deep,
                 )
                 .await
             );

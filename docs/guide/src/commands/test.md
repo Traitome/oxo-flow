@@ -18,6 +18,11 @@ Performs a full pre-flight check on a workflow:
 4. **Deep checks** (with `--deep`) — script files, environment definition
    files, system-backend binaries, and reference data
 
+With `--deep`, the preliminary validate and dry-run steps skip the static
+environment-spec preflight so environment definition files stay D002
+warnings (files may be provisioned outside the repository); the deep check
+reports them instead.
+
 This is the recommended command to run before executing a workflow to
 catch issues early.
 

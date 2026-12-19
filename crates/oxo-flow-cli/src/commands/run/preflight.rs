@@ -262,31 +262,85 @@ pub(crate) fn primary_env_spec(
         .unwrap_or_else(|| env.modules.join(","))
 }
 
-/// Resolved pixi manifest path for `rule` when — and only when — pixi is in
-/// contention for selection under the effective environment, operator
-/// preference, and this host's capability (issues #1605, #1649): an
+/// Static environment spec-file issue for `rule` when — and only when — the
+/// offending candidate is in contention for selection under the resolver's
+/// operator preference and this host's capability (issue #1649): an
 /// env_group/defaults env takes precedence, paths resolve against the
 /// workflow directory, and the first host-usable candidate is the only one
-/// checked (every eligible candidate when none is usable). An unused fallback
-/// pixi manifest (e.g. `prefer = ["system", "pixi"]`, or an operator override)
-/// must not fail validate/dry-run through a manifest the run will never use.
-/// Returns `Some(spec)` only when the manifest is missing.
-pub(crate) fn missing_pixi_manifest_for_rule(
+/// checked (the same rule as `run`/`env check`). An unused fallback's
+/// missing/invalid spec cannot fail validate/dry-run; when no candidate is
+/// usable, every eligible candidate is checked so the actionable defect still
+/// surfaces. Workspaces with nothing statically checkable (container-only,
+/// venv/modules, inline/named/remote conda) return `None` without probing.
+pub(crate) fn env_spec_issue_for_rule(
     config: &WorkflowConfig,
     rule: &oxo_flow_core::rule::Rule,
     workflow_dir: &Path,
     resolver: &oxo_flow_core::environment::EnvironmentResolver,
-) -> Option<String> {
+) -> Option<oxo_flow_core::environment::StaticSpecIssue> {
     let env = config.resolve_environment(rule)?;
-    let resolved = env.resolve_relative_paths(Some(workflow_dir));
-    let candidates = resolver.contending_spec_candidates(&resolved)?;
-    if !candidates.contains(&"pixi") {
+    if env.is_empty() {
         return None;
     }
-    let spec = resolved.pixi?;
-    oxo_flow_core::environment::validate_pixi_manifest(&spec)
-        .err()
-        .map(|_| spec)
+    let resolved = env.resolve_relative_paths(Some(workflow_dir));
+    resolver.static_spec_issue(&resolved)
+}
+
+/// Stable user-facing message for a static environment spec-file issue
+/// (E019, issue #1649). Preserves the established pixi wording and extends
+/// the same code to conda/mamba YAML specs; non-existence defects (e.g. an
+/// empty dependency list) carry the shared resolver diagnosis verbatim.
+pub(crate) fn static_spec_issue_message(
+    issue: &oxo_flow_core::environment::StaticSpecIssue,
+) -> String {
+    if issue.message.contains("not found") {
+        match issue.backend {
+            "pixi" => format!("pixi manifest '{}' declared by rule not found", issue.spec),
+            "conda" | "mamba" => format!(
+                "{} environment file '{}' declared by rule not found",
+                issue.backend, issue.spec
+            ),
+            _ => format!(
+                "environment spec '{}' declared by rule not found",
+                issue.spec
+            ),
+        }
+    } else {
+        issue.message.clone()
+    }
+}
+
+/// Remediation hint paired with [`static_spec_issue_message`].
+pub(crate) fn static_spec_issue_suggestion(
+    issue: &oxo_flow_core::environment::StaticSpecIssue,
+) -> String {
+    if issue.message.contains("not found") {
+        return match issue.backend {
+            "pixi" => "create the manifest at the resolved path or correct the rule's \
+                       `pixi` path (resolved relative to the workflow directory)"
+                .to_string(),
+            other => format!(
+                "create the environment file or correct the rule's `{other}` path \
+                 (resolved relative to the workflow directory)"
+            ),
+        };
+    }
+    if issue.message.contains("declares no dependencies") {
+        return "add at least one package under `dependencies:` or remove the rule's \
+                environment declaration"
+            .to_string();
+    }
+    "fix the declared environment spec at the resolved path (resolved relative to the \
+     workflow directory)"
+        .to_string()
+}
+
+/// True when every recorded static spec issue is a pixi-manifest issue, so
+/// dry-run/validate keep the historical pixi wording for that common case.
+pub(crate) fn env_spec_issues_are_pixi_only(
+    issues: &[(String, oxo_flow_core::environment::StaticSpecIssue)],
+) -> bool {
+    issues.iter().all(|(_, issue)| issue.backend == "pixi")
 }
 
 /// Validate each unique environment spec among the pending rules once
@@ -820,10 +874,10 @@ name = "test"
             rendered.contains("required by 2 pending rules"),
             "the message must carry the cohort size: {rendered}"
         );
-        // Whether THIS test observes the manifest mode depends on whether
-        // the pixi binary happens to be on PATH (validate_spec checks the
-        // binary first); the hint split itself is covered without that
-        // dependency by backend_install_hint_splits_manifest_not_found…
+        // A single-candidate spec's sole pixi candidate is always in
+        // contention, so the missing manifest is reported statically whether
+        // or not the pixi binary is on PATH; the hint split itself is covered
+        // without that dependency by backend_install_hint_splits_manifest_not_found…
     }
 
     #[test]
@@ -859,22 +913,23 @@ name = "test"
 
     #[test]
     fn backend_preflight_missing_backend_binary_still_advises_install() {
-        // Issue #848: the OTHER failure mode — pixi the BINARY is absent —
-        // keeps the install advice. validate_spec checks the binary first,
-        // so an unresolvable spec with pixi absent from PATH yields the
-        // "not installed" message, distinct from the manifest check.
+        // Issue #848: the OTHER failure mode — pixi the BINARY is absent
+        // while the declared manifest exists — keeps the install advice.
+        // Whether pixi is installed is host-dependent, so assert the failure
+        // mode only when the resolver actually reports the missing binary (a
+        // host with pixi validates the existing manifest cleanly).
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("pixi.toml");
+        std::fs::write(&manifest, "[project]\nname = \"x\"\n").unwrap();
         let resolver = oxo_flow_core::environment::EnvironmentResolver::new();
-        let pending = vec![("trim_S1".to_string(), pixi_env("envs/absent/pixi.toml"))];
+        let pending = vec![("trim_S1".to_string(), pixi_env(manifest.to_str().unwrap()))];
         let failures = backend_preflight_failures(&pending, &resolver);
-        // The exact mode depends on whether pixi is on PATH in the test
-        // sandbox; assert the hint MATCHES whichever mode fired.
-        let rendered = failures[0].to_string();
-        if failures[0].message.contains("not found") {
+        if let Some(failure) = failures.first() {
+            let rendered = failure.to_string();
             assert!(
-                rendered.contains("create the manifest"),
-                "manifest mode must carry the file advice: {rendered}"
+                !failure.message.contains("not found"),
+                "an existing manifest must not report manifest mode: {rendered}"
             );
-        } else {
             assert!(
                 rendered.contains("install pixi"),
                 "binary mode must keep the install advice: {rendered}"

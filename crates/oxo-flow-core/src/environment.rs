@@ -231,6 +231,87 @@ pub fn validate_pixi_manifest(spec: &str) -> Result<()> {
     })
 }
 
+/// A static spec-file defect for one candidate backend (issue #1649).
+///
+/// Produced only for the candidate(s) in contention for selection on this
+/// host (see [`EnvironmentResolver::static_spec_issue`]); an eligible
+/// fallback that would never be selected is never reported here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaticSpecIssue {
+    /// Candidate backend whose spec failed the check (`conda`, `mamba`,
+    /// `pixi`).
+    pub backend: &'static str,
+    /// Declared spec path (already resolved against the workflow directory
+    /// by the caller).
+    pub spec: String,
+    /// Actionable diagnosis shared with the resolver's run preflight.
+    pub message: String,
+}
+
+/// The spec field backing a static-checkable backend, for issue reporting.
+fn static_spec_field_for_backend<'a>(
+    env_spec: &'a EnvironmentSpec,
+    backend: &str,
+) -> Option<&'a str> {
+    match backend {
+        "conda" => env_spec.conda.as_deref(),
+        "mamba" => env_spec.mamba.as_deref(),
+        "pixi" => env_spec.pixi.as_deref(),
+        _ => None,
+    }
+}
+
+/// True when a conda/mamba spec is a local file-backed definition whose
+/// existence and dependency list can be checked statically. Inline package
+/// lists, bare environment names, and remote URLs are consumed by the
+/// backend without a local file and are not stat-checked.
+fn conda_spec_is_statically_checkable(spec: &str) -> bool {
+    EnvironmentSpec::inline_conda_packages(spec).is_none()
+        && EnvironmentSpec::spec_is_file_backed(spec)
+        && !EnvironmentSpec::spec_is_remote(spec)
+}
+
+/// True when `backend`'s declared spec for `env_spec` can fail a static
+/// file check (`conda`/`mamba` local YAML, `pixi` manifest). Docker,
+/// singularity, venv, modules, system, and inline/named/remote conda specs
+/// have no locally stat-checkable file.
+fn backend_has_static_spec_check(env_spec: &EnvironmentSpec, backend: &str) -> bool {
+    match backend {
+        "conda" => env_spec
+            .conda
+            .as_deref()
+            .is_some_and(conda_spec_is_statically_checkable),
+        "mamba" => env_spec
+            .mamba
+            .as_deref()
+            .is_some_and(conda_spec_is_statically_checkable),
+        "pixi" => env_spec.pixi.is_some(),
+        _ => false,
+    }
+}
+
+/// True when `env_spec` has an eligible candidate whose declared spec can
+/// fail a static file check (local conda/mamba YAML or pixi manifest).
+///
+/// Callers use this to skip building/probing an [`EnvironmentResolver`] for
+/// workflows with nothing to stat-check (environmentless, container-only,
+/// venv/modules, or inline/named/remote conda), and structural selection
+/// errors (E026 / operator exclusion) return `false` because dedicated gates
+/// report them.
+#[must_use]
+pub fn has_statically_checkable_spec(
+    env_spec: &EnvironmentSpec,
+    operator_prefer: Option<&[String]>,
+) -> bool {
+    if env_spec.is_empty() || ensure_no_backend_conflict(env_spec).is_err() {
+        return false;
+    }
+    env_spec
+        .candidate_backends(operator_prefer)
+        .into_iter()
+        .any(|backend| backend_has_static_spec_check(env_spec, backend))
+}
+
 /// Static spec-file validation for ONE candidate backend (issue #1649): the
 /// conda/mamba YAML dependency + existence checks and the pixi manifest
 /// existence check. Other backends have no locally stat-checkable spec file.
@@ -261,6 +342,35 @@ fn validate_spec_file_for_backend(env_spec: &EnvironmentSpec, backend: &str) -> 
             Ok(())
         }
         _ => Ok(()),
+    }
+}
+
+/// Static spec-file issue for ONE candidate already known to be in
+/// contention (issue #1649). Pure: no host probing. Returns `None` when the
+/// candidate has no statically checkable spec or its spec passes.
+#[must_use]
+pub fn static_spec_issue_for_candidate(
+    env_spec: &EnvironmentSpec,
+    backend: &'static str,
+) -> Option<StaticSpecIssue> {
+    if !backend_has_static_spec_check(env_spec, backend) {
+        return None;
+    }
+    match validate_spec_file_for_backend(env_spec, backend) {
+        Ok(()) => None,
+        Err(err) => {
+            let message = match err {
+                OxoFlowError::Environment { message, .. } => message,
+                other => other.to_string(),
+            };
+            Some(StaticSpecIssue {
+                backend,
+                spec: static_spec_field_for_backend(env_spec, backend)
+                    .unwrap_or_default()
+                    .to_string(),
+                message,
+            })
+        }
     }
 }
 
@@ -3648,10 +3758,9 @@ impl EnvironmentResolver {
     /// for an empty spec or a structurally invalid selection (E026 / operator
     /// exclusion), which dedicated gates report.
     ///
-    /// `validate` and `dry-run` preflight share this selection logic so their
-    /// static manifest checks agree with `run`/`env check` on which candidate
-    /// is actually selected; a fallback that would never be used is never
-    /// checked.
+    /// A single eligible candidate is host-independent (it is the only
+    /// contender whether or not its backend is installed), so no availability
+    /// probe runs for it.
     #[must_use]
     pub fn contending_spec_candidates(
         &self,
@@ -3664,8 +3773,40 @@ impl EnvironmentResolver {
         if candidates.is_empty() {
             return None;
         }
+        if candidates.len() == 1 {
+            return Some(candidates);
+        }
         let (_, contention) = self.static_contention(&candidates);
         Some(contention)
+    }
+
+    /// The first static spec-file issue (if any) for the candidate(s) in
+    /// contention for selection on this host (issue #1649), using the same
+    /// contention rule as [`Self::validate_spec`].
+    ///
+    /// Returns `None` without host probing when the spec has no statically
+    /// checkable candidate (container/venv/modules/system, or inline/named/
+    /// remote conda), and for a single-candidate spec never probes at all
+    /// (the sole candidate is the only contender). `validate` and `dry-run`
+    /// preflight share this method so their static spec checks agree with
+    /// `run`/`env check`; an unused fallback is never checked.
+    #[must_use]
+    pub fn static_spec_issue(&self, env_spec: &EnvironmentSpec) -> Option<StaticSpecIssue> {
+        if !has_statically_checkable_spec(env_spec, self.operator_prefer.as_deref()) {
+            return None;
+        }
+        let candidates = env_spec.candidate_backends(self.operator_prefer.as_deref());
+        let contention: Vec<&'static str> = if candidates.len() == 1 {
+            candidates
+        } else {
+            self.static_contention(&candidates).1
+        };
+        for candidate in contention {
+            if let Some(issue) = static_spec_issue_for_candidate(env_spec, candidate) {
+                return Some(issue);
+            }
+        }
+        None
     }
 }
 
@@ -6963,8 +7104,10 @@ printf 'sif-bytes' > "$3""#,
     fn validate_spec_rejects_a_missing_conda_or_mamba_spec_file() {
         // Audit C3: `env check` reported ✓ for a declared-but-absent
         // conda/venv environment file, then `run` died with conda's
-        // EnvironmentFileNotFound. The file gate runs before the backend
-        // availability probe, so this test is host-independent.
+        // EnvironmentFileNotFound. A single-backend spec's sole candidate is
+        // the only possible contender, so when the backend is absent
+        // `validate_spec` still applies the static check to that candidate
+        // and reports the missing file — keeping this test host-independent.
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("envs/nope.yaml");
         let resolver = EnvironmentResolver::new();

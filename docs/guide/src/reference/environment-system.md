@@ -297,10 +297,9 @@ Static spec-file checks (conda/mamba YAML existence and non-empty
 `dependencies:`, pixi manifest existence) apply only to the candidate(s)
 actually in contention for selection (issue #1649): the first host-usable
 candidate under the resolved order, or every eligible candidate when none is
-usable. A selected candidate with a missing or invalid manifest fails closed;
-an unused fallback's manifest never fails the run or `env check`, and
-`validate`/`dry-run` apply the same selection logic to their pixi-manifest
-preflight.
+usable. A selected candidate with a missing or invalid spec fails closed;
+an unused fallback's spec never fails the run, `env check`, `validate`, or
+`dry-run` (the last two share the same selection logic for their preflight).
 
 Declaring `modules` alongside any other backend is a hard error rather than a
 silent drop — a container has no module system, so the `module load`s could

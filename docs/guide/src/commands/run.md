@@ -677,15 +677,17 @@ The remediation depends on **why** the spec failed:
   (`install pixi (https://pixi.sh) and ensure it is on PATH`, and so on).
 
 With `environment.prefer = [...]` (issue #1605) the preflight walks the
-rule's candidates in priority order and fails only when **no** allowed
-backend is usable, listing every candidate tried and why; the failure entry
-names `candidates = [...]`. `OXO_FLOW_ENV_PREFER` > `[cluster]
+rule's candidates in priority order and fails when the selected candidate
+has a static spec-file defect (missing/invalid conda or mamba YAML, missing
+pixi manifest) or when **no** allowed backend is usable, listing every
+candidate tried and why; the failure entry names `candidates = [...]`.
+`OXO_FLOW_ENV_PREFER` > `[cluster]
 environment_prefer` replaces the author's order and restricts eligibility
 (the run fails closed when it excludes every declared backend). Static spec
-file checks (missing conda YAML, missing pixi manifest) apply only to the
-candidate(s) in contention for selection — the first host-usable candidate,
-or every eligible candidate when none is usable — so an excluded or unused
-fallback cannot fail the run through its unselected files. A
+file checks apply only to the candidate(s) in contention for selection — the
+first host-usable candidate, or every eligible candidate when none is usable
+— so an excluded or unused fallback cannot fail the run through its
+unselected files. A
 multi-backend spec without an explicit `prefer` order is rejected at plan
 time as [E026](../reference/glossary.md#diagnostic-codes) before any backend
 probe. The backend that actually wrapped the rule is recorded on its
@@ -695,11 +697,11 @@ operator override) invalidates completed rules through the rule
 fingerprint, like any other environment change.
 
 This is the run-time safety net. `validate` and `plan`/dry-run preflight
-pixi manifests up front (error
+environment spec files up front (error
 [E019](../reference/glossary.md#diagnostic-codes)) using the same candidate
-selection logic, so a pixi manifest that is not in contention (an excluded or
-unused fallback) is not reported; `run` keeps the check because manifests can
-also be created between validate and run.
+selection logic, so a manifest that is not in contention (an excluded or
+unused fallback) is not reported; `run` keeps the check because spec files
+can also be created between validate and run.
 
 ### Stale pixi.lock fallback
 
