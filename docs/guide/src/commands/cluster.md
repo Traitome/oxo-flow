@@ -71,14 +71,22 @@ export OXO_FLOW_CLUSTER_BACKEND=pbs   # or sge / lsf / kubernetes / aws-batch / 
 | `--output` | `-o` | `cluster_scripts` | Directory for generated scripts |
 | `--target` | `-t` | — | Target rule(s) to execute |
 | `--module` | — | — | Run one include module plus the producers of its declared inputs (repeatable; unions with `--target`). Module names are the include's `name` field or its file stem |
-| `--with-dependencies` | — | — | Also write a dependency-aware `submit.sh` wrapper (job chains); the wrapper is generated, never run |
-| `--dry-run` | — | — | Same script generation without `submit.sh` (even with `--with-dependencies`) and without the submit-wrapper wording |
+| `--with-dependencies` | — | — | Also write a `submit.sh` wrapper that chains job IDs on SLURM/PBS/SGE/LSF; on cloud backends the generated wrapper does not wire job dependencies and submits all jobs immediately (in plan order) without dependency links. The wrapper is generated, never run |
+| `--dry-run` | — | — | Same script generation without `submit.sh` (even with `--with-dependencies`); dependency plans lead with how to generate `submit.sh` or use `run --profile` |
 
 Neither mode of `cluster submit` submits anything: the default writes the
 per-rule scripts plus (with `--with-dependencies`) a `submit.sh` wrapper that
 you run yourself; `--dry-run` writes only the per-rule scripts and omits the
 wrapper. Use `run --profile <NAME>` with a `[cluster]` profile for a run
 that actually submits and tracks jobs.
+
+When the plan has rule dependency edges and `submit.sh` is omitted (no
+`--with-dependencies`, or any `--dry-run`), the summary does not present the
+flat scheduler glob as an unqualified next step: it warns that the manual
+command ignores dependency ordering and points at `--with-dependencies`
+(SLURM/PBS/SGE/LSF) or `run --profile` (cloud backends, whose generated
+`submit.sh` does not wire job dependencies). Flat/single-rule plans keep the
+plain `Submit with:` hint.
 
 One script is written per **rule instance**: wildcards expand first, so a
 scatter rule over three samples yields three scripts whose names match the
@@ -170,9 +178,18 @@ oxo-flow cluster submit pipeline.oxoflow -b slurm -q compute --dry-run
 
 `--dry-run` still writes every script/manifest to the output directory — it prints
 `(dry-run) generating … job scripts … nothing is submitted` and ends with the
-submission line to review, e.g. `sbatch cluster_scripts/*.sh` for HPC schedulers
-(`.sh` scripts for SLURM/PBS/SGE/LSF; `.json` job manifests for Kubernetes,
-AWS Batch, GCP Batch, and Tencent Batch).
+submission line to review, e.g. `sbatch --parsable cluster_scripts/*.sh` for HPC
+schedulers (`.sh` scripts for SLURM/PBS/SGE/LSF; `.json` job manifests for
+Kubernetes, AWS Batch, GCP Batch, and Tencent Batch). For a plan with rule
+dependency edges, `--dry-run` still omits `submit.sh` (even when
+`--with-dependencies` is passed), leads with how to generate it — re-run
+without `--dry-run` and with `--with-dependencies`, then
+`bash cluster_scripts/submit.sh` (or, when the flag was already passed, keep
+it on the real run) — and only offers the flat command as
+`Manual submit (ignores dependencies):`. On cloud backends it instead
+recommends `run --profile` for dependency-ordered execution and notes that
+the generated `submit.sh` does not wire job dependencies. Flat plans print
+the plain submission line unchanged.
 
 ### Check job status
 
@@ -297,7 +314,11 @@ Cluster: Generating slurm job scripts for 5 rule instances
   ✓ cluster_scripts/bwa_align_S3.sh
 
 Done: 5 scripts written to cluster_scripts
-  Submit with: sbatch cluster_scripts/*.sh
+  Warning: this plan has rule dependencies; the manual command below ignores dependency ordering.
+  Recommended: re-run with --with-dependencies to generate a dependency-aware submit.sh, then submit with:
+    bash cluster_scripts/submit.sh
+  Manual submit (ignores dependencies):
+    sbatch --parsable cluster_scripts/*.sh
 ```
 
 ### With Dependencies Output
@@ -314,6 +335,7 @@ Cluster: Generating slurm job scripts for 5 rule instances
 
 Done: 6 scripts written to cluster_scripts
   Submit with: bash cluster_scripts/submit.sh
+  Or manually (ignores dependency ordering): sbatch --parsable cluster_scripts/*.sh
 ```
 
 ---
@@ -463,6 +485,12 @@ Different backends use different dependency syntax:
 | PBS | `-W depend=afterok:jobid` |
 | SGE | `-hold_jid jobid` |
 | LSF | `-w "ended(jobid)"` |
+
+These dependency links are emitted for the four HPC schedulers. The generated
+`submit.sh` for the cloud backends (`kubernetes`, `aws-batch`, `gcp-batch`,
+`tencent-batch`) does not wire job dependencies — it submits all jobs
+immediately (in plan order) without dependency links — and its header says
+so, so use `run --profile` when execution order must be enforced.
 
 ### Element-wise array chaining (SLURM)
 
@@ -920,4 +948,4 @@ checkpoint entry at all keep their historical freshness semantics.
   final state instead of "not in the queue". The no-ids listing shows only
   live (queued or running) jobs — that is what the scheduler itself reports.
 - Ensure the required environments (conda envs, docker images, etc.) are available on cluster nodes before submitting
-- Use `--with-dependencies` for workflows where rules depend on each other — this ensures proper execution order
+- Use `--with-dependencies` for workflows where rules depend on each other on SLURM/PBS/SGE/LSF — it writes a `submit.sh` that chains job IDs; without it (or in `--dry-run`) the summary warns that the flat command ignores dependency ordering. The generated `submit.sh` for cloud backends does not wire job dependencies (it submits all jobs immediately in plan order); use `run --profile` for dependency-ordered execution
