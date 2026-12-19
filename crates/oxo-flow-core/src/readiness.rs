@@ -123,7 +123,10 @@ fn rule_produced_paths(
         let concrete = crate::config::expand_rule_shell(pattern, &bindings);
         let concrete =
             crate::executor::checkpoint::expand_config_in_path(&concrete, wildcard_values);
-        if concrete.is_empty() || concrete.contains('{') || concrete.contains('*') {
+        if concrete.is_empty()
+            || concrete.contains('{')
+            || crate::executor::checkpoint::is_glob_pattern(&concrete)
+        {
             continue;
         }
         produced.insert(concrete);
@@ -212,6 +215,28 @@ pub fn exclusive_outputs_by_producer(
 /// The executor spawns shells with that working directory, so readiness must
 /// judge existence from the same place or it predicts execution wrong.
 pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) -> ReadinessReport {
+    compute_readiness_with_probe(config, base_dir, |_rule, input| {
+        base_dir.join(input).exists()
+    })
+}
+
+/// Compute per-sample readiness with a caller-supplied existence probe for
+/// concrete external input paths.
+///
+/// [`compute_readiness`] is the plain `base_dir` view. Surfaces whose run
+/// uses a richer source view — for example a `--workdir` run whose source
+/// linking pass materializes workflow-repo files into the workdir (issue
+/// #1644) — pass a probe that answers for that whole view. The probe receives
+/// the consuming `rule` and its config-expanded input path so it can replay
+/// the linker's rule-level skip classes (ancient, remote, baked, chunks,
+/// cleanup, optional/when-stances, references outputs). `base_dir` is only a
+/// fallback `when` root for in-memory configs; a file-loaded config evaluates
+/// `when` against its workflow directory, matching the plan-time gate.
+pub fn compute_readiness_with_probe(
+    config: &WorkflowConfig,
+    base_dir: &std::path::Path,
+    input_exists: impl Fn(&crate::rule::Rule, &str) -> bool,
+) -> ReadinessReport {
     // Sample universe: group samples in workflow order, then pair
     // experiment/control names, deduplicated. Pairs without a control side
     // contribute only the experiment name.
@@ -238,18 +263,6 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
     // the executor does at execution time.
     let wildcard_values = config_vars(config);
 
-    // Bare-key [config] values for `when` evaluation — the same shape
-    // `expand_wildcards` builds for its pair gate (keys WITHOUT the
-    // `config.` prefix, `toml::Value`-typed). Deliberately NOT
-    // [`config_vars`]: that map is `config.<key>` → String, the path-
-    // expansion namespace; the `when` evaluator resolves `config.x`
-    // references itself and would see no bare keys through it.
-    let config_values: std::collections::HashMap<String, toml::Value> = config
-        .config
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-
     // Inputs produced by the workflow itself are not readiness gatekeepers —
     // producing them is the DAG's job. Keep per-rule sets so a rule's own
     // write-back outputs under its input directory never satisfy itself
@@ -269,22 +282,21 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
         if rule.optional.is_optional() {
             continue;
         }
+        // A scatter rule with zero fan-out never instantiates (issue #616) —
+        // the linker and missing-source gate skip it too.
+        if config.scatter_fan_out_is_empty(rule) {
+            continue;
+        }
         // A rule whose `when` gate is statically false under the current
         // [config] never executes (the DAG prunes it; the executor would
-        // skip it), so its inputs must not be cited as missing. Config-only
-        // conditions survive expansion un-baked — expansion only bakes
-        // wildcard/meta-dependent `when` text — so they are evaluated here.
-        // Unbound references → false (#199) matches the executor's verdict;
-        // wildcard/meta conditions were already baked to concrete verdicts
-        // during expansion, so re-evaluating them reproduces the same result.
-        if let Some(when) = rule.when.as_deref()
-            && !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                when,
-                &config_values,
-                &std::collections::HashMap::new(),
-                Some(base_dir),
-            )
-        {
+        // skip it), so its inputs must not be cited as missing. Use the same
+        // evaluator the linker and missing-source gate call
+        // (`WorkflowConfig::when_condition_false`), which resolves
+        // `file_exists(...)` against the workflow root and applies the
+        // pending-output runtime-reader semantics (issue #1644). In-memory
+        // configs without a workflow root keep the legacy base_dir fallback.
+        let when_base_dir = config.base_dir().unwrap_or(base_dir);
+        if config.when_condition_false_with_base_dir(rule, &wildcard_values, Some(when_base_dir)) {
             continue;
         }
         let scoped: &[String] = config
@@ -304,7 +316,7 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
             // and what the workflow itself produces.
             if input.is_empty()
                 || input.contains('{')
-                || input.contains('*')
+                || crate::executor::checkpoint::is_glob_pattern(&input)
                 || crate::dag::input_is_produced_excluding(
                     &produced,
                     &input,
@@ -314,7 +326,7 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
             {
                 continue;
             }
-            if base_dir.join(&input).exists() {
+            if input_exists(rule, input.as_str()) {
                 continue;
             }
             if let Some(name) = longest_matching_sample(&input, scoped) {
@@ -1123,5 +1135,106 @@ mod tests {
         "#;
         let report = readiness_for(shared, dir.path());
         assert_eq!(report.missing_global, Vec::<String>::new(), "{report:#?}");
+    }
+    #[test]
+    fn source_view_probe_counts_inputs_outside_the_workdir() {
+        // Issue #1644: readiness judges external inputs through the caller's
+        // source-view probe. Inputs present only in the workflow repo (which
+        // a run's source-linking pass will materialize into the workdir) make
+        // a sample ready; a genuinely missing input keeps it waiting.
+        let repo = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let data = repo.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("S1_R1.fastq.gz"), b"x").unwrap();
+        std::fs::write(data.join("S1_R2.fastq.gz"), b"x").unwrap();
+        std::fs::write(data.join("S2_R1.fastq.gz"), b"x").unwrap();
+
+        let toml = r#"
+            [workflow]
+            name = "t"
+            version = "1.0.0"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1", "S2"]
+
+            [[rules]]
+            name = "qc"
+            input = ["data/{sample}_R1.fastq.gz", "data/{sample}_R2.fastq.gz"]
+            output = ["results/{sample}.qc.txt"]
+            shell = "cat {input} > {output}"
+        "#;
+        let mut config = WorkflowConfig::parse(toml).expect("parse workflow");
+        config.apply_defaults();
+        config.expand_wildcards().expect("expand wildcards");
+
+        // Plain workdir view: nothing is on disk there yet.
+        let plain = compute_readiness(&config, work.path());
+        assert!(plain.ready.is_empty(), "{plain:#?}");
+        assert_eq!(plain.waiting.len(), 2);
+
+        // Run source view: workdir plus the workflow repo it will link from.
+        let source_view = compute_readiness_with_probe(&config, work.path(), |_rule, input| {
+            work.path().join(input).exists() || repo.path().join(input).is_file()
+        });
+        assert_eq!(source_view.total, 2);
+        assert_eq!(source_view.ready.len(), 1, "{source_view:#?}");
+        assert_eq!(source_view.ready[0].name, "S1");
+        assert_eq!(source_view.waiting.len(), 1);
+        assert_eq!(source_view.waiting[0].name, "S2");
+        assert_eq!(
+            source_view.waiting[0].missing,
+            vec!["data/S2_R2.fastq.gz".to_string()]
+        );
+    }
+
+    #[test]
+    fn when_file_exists_uses_the_workflow_directory_as_base_dir() {
+        // Issue #1644: readiness must evaluate `when` file atoms against the
+        // same workflow root as the linker / plan-time gate, not the workdir.
+        let repo = tempfile::tempdir().unwrap();
+        let work = tempfile::tempdir().unwrap();
+        let wf = repo.path().join("wf.oxoflow");
+        std::fs::write(
+            &wf,
+            r#"
+            [workflow]
+            name = "when-base"
+            version = "1.0.0"
+
+            [[sample_groups]]
+            name = "cohort"
+            samples = ["S1"]
+
+            [[rules]]
+            name = "qc"
+            when = "file_exists('flag')"
+            input = ["data/{sample}.fq"]
+            output = ["results/{sample}.txt"]
+            shell = "cat {input} > {output}"
+            "#,
+        )
+        .unwrap();
+        let mut config = WorkflowConfig::from_file(&wf).expect("load workflow");
+        config.apply_defaults();
+        config.expand_wildcards().expect("expand wildcards");
+
+        // Flag exists in the workflow repo: the rule is active, and its
+        // missing workdir input must be reported (matching the linker gate).
+        std::fs::write(repo.path().join("flag"), b"1").unwrap();
+        let report = compute_readiness(&config, work.path());
+        assert_eq!(report.ready.len(), 0, "{report:#?}");
+        assert_eq!(report.waiting.len(), 1, "{report:#?}");
+        assert_eq!(report.waiting[0].name, "S1");
+        assert_eq!(report.waiting[0].missing, vec!["data/S1.fq".to_string()]);
+
+        // Flag only in the workdir does not activate the rule: file_exists
+        // resolves against the workflow directory.
+        std::fs::remove_file(repo.path().join("flag")).unwrap();
+        std::fs::write(work.path().join("flag"), b"1").unwrap();
+        let report = compute_readiness(&config, work.path());
+        assert_eq!(report.ready.len(), 1, "{report:#?}");
+        assert_eq!(report.ready[0].name, "S1");
     }
 }

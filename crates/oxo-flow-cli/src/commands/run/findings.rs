@@ -749,13 +749,8 @@ pub(crate) fn missing_source_findings(
 ) -> Vec<String> {
     // Outputs the reference-build machinery will create during this run —
     // absent from the DAG by design, so a missing one is not a dead source.
-    let reference_outputs: HashSet<String> = config
-        .references
-        .iter()
-        .map(|r| {
-            oxo_flow_core::executor::checkpoint::expand_config_in_path(&r.output, wildcard_values)
-        })
-        .collect();
+    let reference_outputs =
+        crate::commands::workdir_sources::reference_outputs(config, wildcard_values);
     // Directory sample_pattern discovery scanned (parse.rs anchoring):
     // absolute patterns anchor at their own parent, relative ones at the
     // workflow file's parent. Bare relative inputs may live here instead

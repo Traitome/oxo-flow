@@ -3378,8 +3378,10 @@ pub fn resolve_pattern_files(pattern: &str, base_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Literal glob characters — distinct from `{engine}` wildcards
-/// (`crate::wildcard::has_wildcards` only matches braces).
-fn is_glob_pattern(pattern: &str) -> bool {
+/// (`crate::wildcard::has_wildcards` only matches braces). Shared by path
+/// resolution, readiness, and the workdir source view (issue #1644) so every
+/// surface classifies `*`, `?`, and `[` patterns identically.
+pub fn is_glob_pattern(pattern: &str) -> bool {
     pattern.contains('*') || pattern.contains('?') || pattern.contains('[')
 }
 

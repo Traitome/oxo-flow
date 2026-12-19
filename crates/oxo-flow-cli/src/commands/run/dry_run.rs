@@ -109,6 +109,20 @@ async fn dry_run_command_inner(
     // directory — the same base the executor uses for run (issue #68).
     let base_dir = workdir.as_deref().unwrap_or(&workflow_dir);
 
+    // Issue #1644: readiness (and `--samples ready`) must judge external
+    // inputs against the same source view a `run` in this workdir uses.
+    // Normalize the workflow directory exactly as `resolve_run_setup` does
+    // and pass the same raw-or-default workdir form `link_workflow_sources`
+    // receives, so the #837 activation gate (workdir source linking) agrees;
+    // it is `None` in single-directory mode or when the workdir sits inside
+    // the workflow repo, where a run would not link.
+    let readiness_workflow_dir = normalize_dots(absolutize(oxo_flow_core::parent_dir(&workflow))?);
+    let readiness_workdir = workdir.as_deref().unwrap_or(&readiness_workflow_dir);
+    let linked_source_dir = crate::commands::workdir_sources::linked_source_dir(
+        &readiness_workflow_dir,
+        readiness_workdir,
+    );
+
     // Issue #751: same discovery fallback as run — bundle extractions live
     // under the temp dir, and --workdir may hold the data. The fallback is
     // a no-op unless the two roots differ.
@@ -147,7 +161,13 @@ async fn dry_run_command_inner(
     // the full cohort so the readiness section stays informative even when
     // the listing is filtered (issue #63).
     let ready_report = if !samples_filter.is_empty() {
-        samples::apply_samples_filter(&mut config, &samples_filter, false, base_dir)?
+        samples::apply_samples_filter(
+            &mut config,
+            &samples_filter,
+            false,
+            base_dir,
+            linked_source_dir,
+        )?
     } else {
         None
     };
@@ -627,13 +647,28 @@ async fn dry_run_command_inner(
     // (possibly filtered) expanded config.
     let readiness_report = match ready_report {
         Some(report) => Some(report),
-        None => Some(oxo_flow_core::readiness::compute_readiness(
-            &config, base_dir,
+        None => Some(samples::compute_run_readiness(
+            &config,
+            base_dir,
+            linked_source_dir,
         )),
     };
     if let Some(report) = &readiness_report {
         samples::print_readiness_section(report);
     }
+
+    // Issue #1644: per-rule concrete input status uses the same source view
+    // as readiness — workdir plus workflow-repo files the #837 linking pass
+    // will actually materialize (shared skip classes, not a path-only check).
+    let source_view_reference_outputs =
+        crate::commands::workdir_sources::reference_outputs(&config, &wildcard_values);
+    let source_view = crate::commands::workdir_sources::SourceView {
+        config: &config,
+        workdir: base_dir,
+        linked_source_dir,
+        wildcard_values: &wildcard_values,
+        reference_outputs: &source_view_reference_outputs,
+    };
 
     for (i, rule_name) in order.iter().enumerate() {
         let rule = config
@@ -751,15 +786,35 @@ async fn dry_run_command_inner(
             }
         }
 
-        // Show input file status for concrete (non-wildcard) paths.
-        // Relative paths resolve against the workflow's directory — the same
-        // place the executor runs shells from and readiness checks (issue #63
-        // follow-up: CWD-based checks contradicted the readiness report when
-        // invoked from another directory).
+        // Show input file status for concrete (non-wildcard) external
+        // paths, judged against the run's source view (issue #1644):
+        // --workdir plus workflow-repo files the source-linking pass will
+        // materialize, so this line agrees with the readiness report printed
+        // above. DAG-produced intermediates are skipped (readiness and
+        // missing_inputs do not gate them).
+        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
         for inp in &rule.input {
             let s = inp.to_string();
-            if !s.contains('{') && !s.contains('*') && !s.starts_with('/') {
-                let exists = base_dir.join(&s).exists();
+            if !s.contains('{')
+                && !oxo_flow_core::executor::checkpoint::is_glob_pattern(&s)
+                && !s.starts_with('/')
+            {
+                let expanded = oxo_flow_core::executor::checkpoint::expand_config_in_path(
+                    &s,
+                    &wildcard_values,
+                );
+                let concrete = !expanded.contains('{')
+                    && !oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded);
+                if concrete
+                    && dag.input_has_producer(&expanded, input_kind, Some(rule.name.as_str()))
+                {
+                    continue;
+                }
+                let exists = if concrete {
+                    source_view.input_available(rule, &expanded)
+                } else {
+                    base_dir.join(&s).exists()
+                };
                 let icon = if exists { "✓" } else { "✗" };
                 eprintln!("     input {}: {}", icon, s);
             }

@@ -740,21 +740,27 @@ fn rebuild_and_clear(
         WorkflowConfig::from_file_with_discovery_fallback(workflow, discovery_fallback)
             .with_context(|| format!("failed to parse patched {}", workflow.display()))?;
     apply_cli_override_phase(&mut config, workflow, config_args, "run")?;
+    let workflow_dir = normalize_dots(absolutize(oxo_flow_core::parent_dir(workflow))?);
     // Mirror mod.rs: apply the `--samples` selection BEFORE expansion so the
     // rebuilt plan fans out the SAME subset the user asked for. Dropping this
     // would silently run the full cohort after a repair (issue #1265 review P2,
     // mirroring the pre-seam block in mod.rs). The shared helper is called, not
     // retyped, so execution and preview can never drift (reuse invariant).
+    // Readiness uses the same run source view as `prepare_config` (issue
+    // #1644): a fresh workdir counts workflow-repo files that source linking
+    // will materialize before execution.
     if !samples_filter.is_empty() {
+        let linked_source_dir =
+            crate::commands::workdir_sources::linked_source_dir(&workflow_dir, samples_base_dir);
         let _ = crate::commands::samples::apply_samples_filter(
             &mut config,
             samples_filter,
             true,
             samples_base_dir,
+            linked_source_dir,
         )?;
     }
     if let Some(profile_name) = profile {
-        let workflow_dir = normalize_dots(absolutize(oxo_flow_core::parent_dir(workflow))?);
         crate::commands::run_preview::merge_profile(&mut config, profile_name, &workflow_dir)?;
     }
     config.apply_defaults();
