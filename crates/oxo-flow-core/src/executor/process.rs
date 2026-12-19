@@ -6303,6 +6303,13 @@ fn evaluate_condition_inner(
     pending_outputs: Option<&[String]>,
 ) -> ConditionVerdict {
     let s = s.trim();
+    // An unterminated quote means the expression cannot be tokenized: the
+    // quote-aware scanners cannot distinguish grouping or operators inside
+    // the string. Fail closed instead of falling through to the default-Yes
+    // verdict at the end of this function (issue #1622 review).
+    if has_unbalanced_quotes(s) {
+        return ConditionVerdict::No;
+    }
     if s.is_empty() || s == "true" {
         return ConditionVerdict::Yes;
     }
@@ -6705,13 +6712,14 @@ fn runtime_threshold_as_i64(value: &toml::Value) -> Option<i64> {
     }
 }
 
-/// Byte index of the `)` that balances the `(` implied by the caller's
-/// `strip_prefix("len(")` — i.e., relative to the string starting just
-/// after that `(`. Respects nesting and quoted strings.
 /// Quote-state tracking shared by the when-string scanners. A quote
 /// toggles its state only when NOT backslash-escaped: regex patterns
 /// legitimately contain escaped quotes (`\"mapped\"`), and treating them
-/// as delimiters desyncs the scanner (issue #312 review).
+/// as delimiters desyncs the scanner (issue #312 review, #1622).
+///
+/// Escaping is decided by the parity of the preceding backslash run: a
+/// quote after `\\` (a literal regex backslash) is a delimiter, not an
+/// escaped quote — only an odd run escapes it.
 #[derive(Default)]
 pub(crate) struct QuoteState {
     in_double: bool,
@@ -6721,7 +6729,7 @@ pub(crate) struct QuoteState {
 impl QuoteState {
     pub(crate) fn advance(&mut self, bytes: &[u8], i: usize) {
         let b = bytes[i];
-        let escaped = i > 0 && bytes[i - 1] == b'\\';
+        let escaped = preceded_by_odd_backslashes(bytes, i);
         match b {
             b'"' if !escaped && !self.in_single => self.in_double = !self.in_double,
             b'\'' if !escaped && !self.in_double => self.in_single = !self.in_single,
@@ -6733,6 +6741,37 @@ impl QuoteState {
     }
 }
 
+/// Whether the byte at `i` is escaped by an odd-length run of backslashes
+/// immediately before it.
+fn preceded_by_odd_backslashes(bytes: &[u8], i: usize) -> bool {
+    let mut count = 0usize;
+    let mut j = i;
+    while j > 0 && bytes[j - 1] == b'\\' {
+        count += 1;
+        j -= 1;
+    }
+    count % 2 == 1
+}
+
+/// Whether a `when` expression ends inside an unterminated single- or
+/// double-quoted string. Uses the same quote/escaper rules as the scanners
+/// (`QuoteState`), so escaped quotes (`\"`) and a literal backslash before a
+/// closing quote (`\\`) stay balanced. An unbalanced expression is rejected
+/// as false by the evaluator before its default-Yes fallback (issue #1622
+/// review).
+fn has_unbalanced_quotes(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    let mut quotes = QuoteState::default();
+    for i in 0..bytes.len() {
+        quotes.advance(bytes, i);
+    }
+    quotes.in_quote()
+}
+
+/// Byte index of the `)` that balances an opening `(` already consumed by
+/// the caller — the input starts just after that `(`. Respects nesting and
+/// quoted strings (quote-aware: parens inside single- or double-quoted
+/// arguments are data, issue #1622).
 pub(crate) fn find_matching_paren(s: &str) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut depth = 1i32;
@@ -6948,7 +6987,10 @@ fn compare_runtime_count(
     ConditionVerdict::No
 }
 
-fn find_top_level_op(s: &str, op: &str) -> Option<usize> {
+/// Byte index of the first top-level (paren-depth-zero, outside quoted
+/// strings) occurrence of `op` in `s`. Shared with the lint layer so a lint
+/// pass and the evaluator agree on how a `when` expression splits.
+pub(crate) fn find_top_level_op(s: &str, op: &str) -> Option<usize> {
     let op_bytes = op.as_bytes();
     let op_len = op_bytes.len();
     let bytes = s.as_bytes();
@@ -6975,23 +7017,18 @@ fn find_top_level_op(s: &str, op: &str) -> Option<usize> {
     None
 }
 
+/// Whether `s` is exactly ONE parenthesized group: the leading `(` matches
+/// the trailing `)`, with no earlier balance point. Quote-aware like the
+/// other scanners — parentheses inside single- or double-quoted arguments
+/// are data, not grouping (issue #1622).
 fn balanced_parens(s: &str) -> bool {
     let bytes = s.as_bytes();
     if bytes.first() != Some(&b'(') || bytes.last() != Some(&b')') {
         return false;
     }
-    let mut depth = 0i32;
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'(' {
-            depth += 1;
-        } else if b == b')' {
-            depth -= 1;
-        }
-        if depth == 0 && i < bytes.len() - 1 {
-            return false;
-        }
-    }
-    true
+    // `find_matching_paren` starts at depth 1 for the leading `(`; it must
+    // return the final byte of the string, not an earlier close.
+    find_matching_paren(&s[1..]) == Some(s.len() - 2)
 }
 
 fn compare_config_value(val: Option<&toml::Value>, op: &str, rhs: &str) -> bool {
@@ -7158,6 +7195,62 @@ mod tests {
                 ("HIP_VISIBLE_DEVICES".to_string(), "0,2".to_string()),
             ]
         );
+    }
+
+    /// Issue #1622: the when-string scanners treat parentheses inside
+    /// single- or double-quoted arguments as data: grouping must not count
+    /// them, and an escaped backslash before a closing quote still closes
+    /// the string.
+    #[test]
+    fn when_paren_scanners_are_quote_aware() {
+        // A grouped expression whose first group contains an escaped literal
+        // `(` plus a capture group is not one outer group.
+        assert!(!balanced_parens(
+            r"(config.a && regex_extract('f', '^(\d+) \+ \d+ mapped \(', 1) > 0) || (config.b)"
+        ));
+        assert!(balanced_parens(
+            r"((config.a && regex_extract('f', '^(\d+) \+ \d+ mapped \(', 1) > 0) || (config.b))"
+        ));
+        // Escaped literal `)` inside a quoted argument does not close the
+        // group early.
+        assert!(balanced_parens(
+            r"(regex_extract('f', 'mapped: ([0-9]+) \)', 1) > 0)"
+        ));
+        assert!(balanced_parens(
+            r#"(regex_extract("f", "mapped: ([0-9]+) \)", 1) > 0)"#
+        ));
+        // Quote parity: `\\` is a literal regex backslash, so the following
+        // quote closes the argument (only an odd run escapes a quote).
+        let args = split_top_level_commas(r"'trail.txt', '([0-9]+) \\', 1");
+        assert_eq!(args.len(), 3);
+        assert_eq!(args[1].trim(), r"'([0-9]+) \\'");
+        let rest = r#""\"mapped\": ([0-9]+) \(", 1) > 0"#;
+        let close = find_matching_paren(rest).expect("balanced call");
+        assert_eq!(rest[close + 1..].trim(), "> 0");
+        // Top-level operator splitting ignores operators inside quoted
+        // arguments (including patterns with escaped quotes and parens).
+        let call = r#"regex_extract('f', "\"a || b\": ([0-9]+) \(", 1) > 0 && config.a"#;
+        assert_eq!(find_top_level_op(call, "||"), None);
+        assert!(find_top_level_op(call, "&&").is_some());
+    }
+
+    /// Issue #1622 review: unterminated quotes are detected as unbalanced
+    /// so the evaluator can fail closed, while escaped quotes and `\\`
+    /// parity still terminate quoted arguments normally.
+    #[test]
+    fn when_unbalanced_quote_detection_respects_escapes() {
+        assert!(has_unbalanced_quotes("(config.mode == 'fast)"));
+        assert!(has_unbalanced_quotes(r#"(config.mode == "fast)"#));
+        assert!(has_unbalanced_quotes(
+            "(config.a && (config.mode == 'fast))"
+        ));
+        assert!(!has_unbalanced_quotes("(config.mode == 'fast')"));
+        assert!(!has_unbalanced_quotes(
+            r#"(regex_extract('f', "\"mapped\": ([0-9]+) \(", 1) == 80)"#
+        ));
+        assert!(!has_unbalanced_quotes(
+            r"regex_extract('trail.txt', '([0-9]+) \\', 1) == 7"
+        ));
     }
 
     /// A writer-less FIFO left behind by a killed run (issue #695's
