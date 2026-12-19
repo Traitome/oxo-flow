@@ -3157,6 +3157,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#output-symlinks-w046" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output symlinks (W046)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#placeholder-validation-strict-by-default" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5328,6 +5339,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#output-symlinks-w046" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output symlinks (W046)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#placeholder-validation-strict-by-default" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6807,6 +6829,25 @@ missing file and the one that was removed:</p>
 </span><span id="__span-29-2"><a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>[oxo-flow] declared outputs of the failed rule are rolled back
 </span><span id="__span-29-3"><a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a>  (deleted or moved aside as *.oxo-failed): …/merge.vcf.idx
 </span></code></pre></div>
+<h3 id="output-symlinks-w046">Output symlinks (<code>W046</code>)<a class="headerlink" href="#output-symlinks-w046" title="Permanent link">#</a></h3>
+<p>Declared outputs that are symlinks are accepted by local CLI and Slurm
+output verification when the target exists (a dangling target fails as a
+missing declared output), but an absolute target or a target containing <code>..</code>
+cannot cross a transferred result boundary: bundle extraction, <code>oxo-flow
+pull</code>, and Web remote result pulls reject it and fail the whole extraction,
+and Web file serving never follows symlinks. Output verification therefore
+logs a <code>W046</code> warning (and adds it to the rule's captured stderr) when a rule
+produces — or reuses as up to date — a declared output symlink with an
+absolute/<code>..</code> target; cluster plan reuse and settle/adoption log the same
+warning. <code>validate</code>, <code>lint</code>, <code>dry-run</code>, and Web <code>POST /api/pipelines/validate</code>
+surface <code>W046</code> for concrete declared outputs that already exist (see each
+command's docs for the exact output field); wildcard/<code>output_pattern</code>
+templates, <code>scratch = true</code> rules, and fresh run's runtime-created symlinks are
+not preflight-inspected. Write a regular file (copy or reflink the target) to
+make the workflow portable; a relative in-tree symlink without <code>..</code> is
+extracted verbatim by archive transfer but is still not served by the Web API.
+Full policy and remediation:
+<a href="../../how-to/run-on-cluster/#symlink-outputs-policy">Symlink outputs policy</a>.</p>
 <h3 id="placeholder-validation-strict-by-default">Placeholder validation (strict by default)<a class="headerlink" href="#placeholder-validation-strict-by-default" title="Permanent link">#</a></h3>
 <p>Every executing rule's rendered command is scanned for engine placeholders
 that survived rendering — <code>{sample}</code>, <code>{group}</code>, <code>{pair_id}</code>,

@@ -5054,7 +5054,22 @@ with the same freshness helper as <code>run</code>; <code>--skip-ref-build</code
 a cluster (<code>--profile</code>) run shares this plan and materializes these builds on
 the submit host before submitting jobs — issue #1580). <code>"orphaned_completions"</code> appears only
 when a previously discovered sample is gone from the <code>sample_pattern</code>
-domain (see <a href="#orphaned-sample_pattern-completions">Orphaned <code>sample_pattern</code> completions</a>).</p>
+domain (see <a href="#orphaned-sample_pattern-completions">Orphaned <code>sample_pattern</code> completions</a>).
+<code>"output_symlink_warnings"</code> is additive and appears only when a concrete
+declared output already exists under the preview base as an absolute/<code>..</code>
+symlink (<a href="../../reference/glossary/#diagnostic-codes">W046</a>, the same
+existing-output check <code>validate</code> runs; a fresh run's runtime-created symlink is
+not decidable at preview time) — an array of <code>{"code", "rule", "message",
+"suggestion"}</code> objects, mirrored by an <code>Output symlink warnings:</code> block on
+stderr. Dry-run inspects plan-expanded concrete instances (when expansion
+succeeds): unresolved wildcard/<code>output_pattern</code> templates and <code>scratch = true</code>
+rules are skipped, and absolute/<code>..</code> declared output paths are never
+inspected. Dry-run emits neither E009 nor W017 for such paths (those are format
+diagnostics: <code>lint</code> reports W017 for absolute outputs and E009 for <code>..</code>
+outputs, and <code>validate</code> reports E009 for <code>..</code> but does not surface W017). A
+dangling symlink warns with dangling-target wording (local verification fails
+it as missing, not as a pass). See
+<a href="../../how-to/run-on-cluster/#symlink-outputs-policy">Symlink outputs policy</a>.</p>
 <p>Pixi manifests declared by pending rules are preflighted exactly like
 <code>run</code> does at start-up: every non-skip rule's <code>pixi = "…"</code>
 spec is resolved against the workflow directory and existence-checked.

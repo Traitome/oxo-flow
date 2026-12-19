@@ -1674,6 +1674,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Browser-Based Cluster Monitoring">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#symlink-outputs-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Symlink outputs policy
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -4764,6 +4781,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Browser-Based Cluster Monitoring">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#symlink-outputs-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Symlink outputs policy
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5774,8 +5808,91 @@ never missing. The structured report is stored in the run's
 run. Result trees that intentionally leave symlinks pointing outside the
 workdir (for example an externally rooted <code>OXO_FLOW_ENV_STORE</code> link, or
 any link target containing <code>..</code>) are rejected — pulled results must be
-self-contained.</p>
+self-contained. A rejected link member names the source path, target,
+policy, and fix; see <a href="#symlink-outputs-policy">Symlink outputs policy</a>
+below.</p>
 </div>
+<h3 id="symlink-outputs-policy">Symlink outputs policy<a class="headerlink" href="#symlink-outputs-policy" title="Permanent link">#</a></h3>
+<p>Local execution and Web/cluster execution deliberately treat symlinks
+differently. A workflow that passes local verification can still fail a
+Web remote pull if it declares an escaping symlink output (the common
+shape is a reference output <code>refs/BismarkIndex/reference.fa</code> created as an
+absolute symlink to <code>{config.fasta}</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Surface</th>
+<th>Absolute target</th>
+<th>Target containing <code>..</code></th>
+<th>Relative in-tree target (no <code>..</code>)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Local CLI / Slurm output verification (<code>validate_outputs</code>, output manifests)</td>
+<td>followed — passes</td>
+<td>followed — passes</td>
+<td>followed — passes</td>
+</tr>
+<tr>
+<td>Bundle extraction, <code>oxo-flow pull</code>, Web remote result pull</td>
+<td><strong>rejected</strong> — whole extraction fails</td>
+<td><strong>rejected</strong> — whole extraction fails</td>
+<td>accepted — symlink extracted verbatim</td>
+</tr>
+<tr>
+<td>Web file serving / directory zip (<code>GET /api/runs/{id}/files</code>)</td>
+<td><strong>never followed</strong> — <code>415 NOT_REGULAR_FILE</code></td>
+<td><strong>never followed</strong> — <code>415 NOT_REGULAR_FILE</code></td>
+<td><strong>never followed</strong> — refused; zip walker skips symlink entries</td>
+</tr>
+</tbody>
+</table>
+<p>"Relative in-tree" means a lexical target with no <code>/</code> root and no <code>..</code>
+component, such as <code>refs/link.fa -&gt; data/link.fa</code>. Archive link validation
+is syntactic: for any transferred tree the destination must be empty or
+contain only regular files, so no pre-existing symlink can be traversed;
+absolute and <code>..</code> link targets are always rejected. A dangling symlink is
+never a pass: local verification reports it as a missing declared output
+(and the W046 wording says so rather than claiming the symlink passed).</p>
+<p>The engine surfaces this policy as early as it can decide it, without
+pretending to know a fresh run's runtime-created links in advance:</p>
+<ul>
+<li><code>validate</code> (stderr and JSON <code>warnings[]</code>), <code>lint</code> (when given the workflow
+  directory; JSON <code>diagnostics</code>), and <code>dry-run</code> (stderr <code>Output symlink
+  warnings:</code> block and additive JSON <code>output_symlink_warnings[]</code>) inspect
+  concrete declared output paths that already exist under the workflow /
+  workdir base and warn with <a href="../../reference/glossary/#diagnostic-codes"><code>W046</code></a>
+  when one is an absolute/<code>..</code> symlink. Web <code>POST /api/pipelines/validate</code>
+  reports the same warning in <code>warnings[]</code> when a <code>base_dir</code> is supplied.
+  Inspection is limited to lexically contained paths with no intermediate
+  symlink traversal; absolute and <code>..</code> declared output paths are not inspected
+  for W046 and are left to the format diagnostics per surface: <code>lint</code> reports
+  W017 for absolute outputs and E009 for <code>..</code> outputs; <code>validate</code> reports E009
+  for <code>..</code> (an absolute output's W017 is not surfaced by <code>validate</code>); <code>dry-run</code>
+  emits neither E009 nor W017. <code>validate</code>/<code>lint</code> skip wildcard and
+  <code>output_pattern</code> templates (for example <code>results/{sample}.bam</code>; <code>dry-run</code>
+  inspects plan-expanded concrete instances when expansion succeeds), and all
+  preflight surfaces skip <code>scratch = true</code> rules (relative outputs anchor to
+  the run-time scratch directory). A fresh run's symlink does not exist yet,
+  so no warning is fabricated before the rule executes.</li>
+<li>Output verification warns <code>W046</code> immediately after a rule completes (and
+  when an up-to-date output is reused) on the local executor, cluster plan
+  reuse (checkpoint-completed / fresh skips), cluster settle, and cluster
+  adoption paths. A dangling symlink still fails local verification as a
+  missing declared output; the warning states this rather than claiming every
+  symlink passes.</li>
+<li>The transfer boundary fails closed: extraction names the offending
+  member, target, policy, and remediation in the pull error (persisted in
+  <code>artifacts_incomplete</code>), and the Web files API refuses symlink paths with
+  the same policy in its structured error and suggestion.</li>
+</ul>
+<p>To make a workflow portable across local, Slurm, Web remote, and Web file
+serving, write the declared output as a regular file (<code>cp --reflink=auto</code>
+or a copy) instead of a symlink. A relative in-tree symlink is accepted by
+archive transfer verbatim, but Web file serving and zip downloads still
+never follow it, so copy the real file when the artifact must be served or
+downloaded over the Web API.</p>
 <p>Cluster connection management is admin-only outside personal mode.
 Details: <a href="../../reference/web-api/#cluster-connections-remote-execution">Cluster Connections &amp; Remote
 Execution</a>

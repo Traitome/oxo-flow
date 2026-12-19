@@ -4738,6 +4738,25 @@ identifiable script file (<code>python -m module</code>), and a <code>scratch = 
 rule's relative script (anchored to the run workdir) are skipped rather
 than guessed at. <code>lint</code> needs the workflow's directory for this check; a
 bare-config caller without one stays silent.</p>
+<p><a href="../../reference/glossary/#diagnostic-codes">W046</a> flags a concrete
+(non-wildcard) declared output that already exists under the workflow
+directory as a symlink with an absolute target or a target containing <code>..</code> —
+local CLI/Slurm verification follows the link only when the target exists (a
+dangling target fails as a missing declared output), while transferred-archive
+extraction (bundle extraction, <code>oxo-flow pull</code>, Web remote cluster pulls)
+rejects the whole extraction and Web file serving never follows symlinks.
+<code>validate</code> reports the same condition as a warning (exit 0), and Web
+<code>POST /api/pipelines/validate</code> reports it when a <code>base_dir</code> is supplied;
+<code>run</code> / cluster reuse, settle, and adoption warn at runtime too. The warning
+carries the remediation (write a regular file / copy or reflink, or a relative
+in-tree symlink with no <code>..</code> if only archive transfer matters). <code>lint</code>
+inspects only lexically contained existing outputs: wildcard/<code>output_pattern</code>
+templates (for example <code>results/{sample}.bam</code>), <code>scratch = true</code> rules, and
+fresh run-time-created symlinks are not inspected; absolute declared outputs
+are reported by <code>lint</code> as W017 and <code>..</code> declared outputs as E009. <code>lint</code> without a workflow base
+directory stays silent, and <code>lint --json</code> carries the warning in its
+<code>diagnostics</code> array. See
+<a href="../../how-to/run-on-cluster/#symlink-outputs-policy">Symlink outputs policy</a>.</p>
 <hr />
 <h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
 <ul>

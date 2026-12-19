@@ -4604,6 +4604,11 @@ Every failure is reported with a pointer to the
 <p>Every downloaded bundle is verified against its <code>manifest.json</code> before being
 saved. If any file's SHA-256 checksum doesn't match the manifest, the download
 is rejected with a clear error message showing which file failed.</p>
+<p>Bundle extraction uses the same validated archive reader as Web remote result
+pulls: absolute/<code>..</code> member paths and absolute/<code>..</code> symlink or hard-link
+targets are rejected by name with the policy and remediation, while relative
+in-tree symlink targets without <code>..</code> are extracted verbatim. See
+<a href="../../how-to/run-on-cluster/#symlink-outputs-policy">Symlink outputs policy</a>.</p>
 <h3 id="size-limit">Size limit<a class="headerlink" href="#size-limit" title="Permanent link">#</a></h3>
 <p>Bundles are buffered in memory before verification, so every source — GitHub
 releases, HTTP(S) URLs, and local files (<code>pull &lt;file&gt;.tar.zst</code>) — is capped at
