@@ -150,24 +150,72 @@ fn containment_path(path: &Path) -> PathBuf {
     resolved
 }
 
-/// Normalize a relative link target and reject anything that could escape
-/// its root: absolute paths, `..` parents, and root/prefix components.
+/// Normalize a relative link target lexically (`.` dropped, in-tree `..`
+/// resolved) and reject targets that escape the root: leading `..`, absolute
+/// paths, and root/prefix components. An in-tree spelling such as
+/// `sub/../data/S1.fq` normalizes to `data/S1.fq`.
 fn safe_relative_target(path: &Path) -> Option<String> {
     if path.is_absolute() {
         return None;
     }
-    let mut clean = PathBuf::new();
+    let mut parts: Vec<&std::ffi::OsStr> = Vec::new();
     for component in path.components() {
         match component {
-            Component::Normal(part) => clean.push(part),
+            Component::Normal(part) => parts.push(part),
             Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
         }
     }
-    if clean.as_os_str().is_empty() {
+    if parts.is_empty() {
         return None;
     }
+    let clean: PathBuf = parts.into_iter().collect();
     Some(clean.to_string_lossy().replace('\\', "/"))
+}
+
+/// Whether `link_one` can materialize a link at relative target `rel` under
+/// `workdir`: every existing ancestor down from `workdir` must be a real
+/// directory (or a symlink resolving to one), and any absent tail can be
+/// created. A dangling symlink or non-directory ancestor (for example
+/// `workdir/data` is a file or dangling link) would make `create_dir_all`
+/// fail, so the source view must not promise the link either.
+fn workdir_parent_creatable(workdir: &Path, rel: &str) -> bool {
+    let check = |path: &Path| -> Option<bool> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) => {
+                if meta.file_type().is_symlink() {
+                    Some(std::fs::canonicalize(path).is_ok_and(|target| target.is_dir()))
+                } else {
+                    Some(meta.is_dir())
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => Some(false),
+        }
+    };
+    match check(workdir) {
+        Some(true) => {}
+        Some(false) => return false,
+        None => return true, // make_symlink creates the workdir itself
+    }
+    let mut current = workdir.to_path_buf();
+    if let Some(parent) = Path::new(rel).parent() {
+        for component in parent.components() {
+            let Component::Normal(part) = component else {
+                return false;
+            };
+            current.push(part);
+            match check(&current) {
+                Some(true) => {}
+                Some(false) => return false,
+                None => return true,
+            }
+        }
+    }
+    true
 }
 
 fn source_linking_mode(workflow_dir: &Path, workdir: &Path) -> SourceLinkingMode {
@@ -310,6 +358,9 @@ impl SourceView<'_> {
                 continue;
             };
             if !containment_path(parent).starts_with(&workdir_root) {
+                continue;
+            }
+            if !workdir_parent_creatable(self.workdir, &rel) {
                 continue;
             }
             return true;
@@ -515,25 +566,21 @@ fn rel_under(file: &Path, workflow_dir: &Path) -> Option<String> {
     safe_relative_target(relative)
 }
 
-/// Repo-relative link targets `pattern` resolves to under `workflow_dir`,
-/// with containment enforced: the lexical relative target must be safe (no
-/// `..`/absolute components) and the resolved file must stay under the
-/// canonical repository root. Shared by candidate collection, the readiness
-/// source view, and sidecar/undeclared checks.
+/// Repo-relative link targets `pattern` resolves to under `workflow_dir`.
+/// The lexical relative target is normalized and must stay inside the
+/// repository root (in-tree `..` normalized, escapes and absolute targets
+/// rejected). Repo-child symlinks that resolve outside the repository are
+/// allowed: operator-created links are a supported input feature. Shared by
+/// candidate collection, the readiness source view, and sidecar/undeclared
+/// checks.
 fn safe_repo_link_targets(pattern: &str, workflow_dir: &Path) -> Vec<(String, PathBuf)> {
-    let repo_root = containment_path(workflow_dir);
     let mut targets = BTreeMap::new();
     for file in resolve_pattern_files(pattern, workflow_dir) {
         let Some(rel) = rel_under(&file, workflow_dir) else {
             continue;
         };
-        let Ok(canonical) = std::fs::canonicalize(&file) else {
-            continue;
-        };
-        if !canonical.starts_with(&repo_root) {
-            continue;
-        }
-        targets.entry(rel).or_insert(canonical);
+        let target = std::fs::canonicalize(&file).unwrap_or(file);
+        targets.entry(rel).or_insert(target);
     }
     targets.into_iter().collect()
 }
@@ -553,25 +600,24 @@ fn link_one(rel: &str, workflow_dir: &Path, workdir: &Path) -> anyhow::Result<Li
         anyhow::bail!("refusing source link target with escaping components: {rel}");
     };
     let rel = rel.as_str();
-    let repo_root = containment_path(workflow_dir);
     let workdir_root = containment_path(workdir);
     let repo_path = workflow_dir.join(rel);
     if !repo_path.is_file() {
         return Ok(LinkOutcome::LeftAlone);
     }
     let repo_target = std::fs::canonicalize(&repo_path)?;
-    if !repo_target.starts_with(&repo_root) {
-        anyhow::bail!(
-            "refusing source link for '{}': resolved target is outside the workflow repo",
-            repo_path.display()
-        );
-    }
     let wd_path = workdir.join(rel);
     if let Some(parent) = wd_path.parent()
         && !containment_path(parent).starts_with(&workdir_root)
     {
         anyhow::bail!(
             "refusing source link for '{}': target directory is outside the workdir",
+            wd_path.display()
+        );
+    }
+    if !workdir_parent_creatable(workdir, rel) {
+        anyhow::bail!(
+            "refusing source link for '{}': a workdir parent is not a directory",
             wd_path.display()
         );
     }
@@ -1259,7 +1305,10 @@ shell = "cat ../repo/data/S1.fq > out.txt"
 
     #[cfg(unix)]
     #[test]
-    fn canonical_target_outside_repo_is_rejected() {
+    fn repo_child_symlink_to_external_file_is_linked_and_available() {
+        // Issue #1644 re-review: an operator-created repo symlink pointing
+        // outside the repository is a supported input feature and must still
+        // be materialized into the workdir (not rejected by containment).
         let root = tempfile::tempdir().unwrap();
         let repo = root.path().join("repo");
         let outside = root.path().join("outside");
@@ -1267,8 +1316,7 @@ shell = "cat ../repo/data/S1.fq > out.txt"
         write(&repo.join("data/S1.fq"), "repo\n");
         write(&outside.join("secret.fq"), "secret\n");
         std::fs::create_dir_all(&wd).unwrap();
-        std::os::unix::fs::symlink(outside.join("secret.fq"), repo.join("data/escaped.fq"))
-            .unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.fq"), repo.join("data/ref.fq")).unwrap();
         let config = parse(
             r#"
 [workflow]
@@ -1277,22 +1325,144 @@ version = "1"
 
 [[rules]]
 name = "use"
-input = ["data/escaped.fq"]
+input = ["data/ref.fq"]
 output = ["out.txt"]
-shell = "cat data/escaped.fq > out.txt"
+shell = "cat data/ref.fq > out.txt"
 "#,
         );
         let dag = WorkflowDag::from_rules(&config.rules).unwrap();
         let order = dag.execution_order().unwrap();
         let report = link_workflow_sources(&config, &dag, &order, &repo, &wd, &HashMap::new());
-        assert!(report.linked.is_empty(), "{report:?}");
+        assert_eq!(report.linked, vec!["data/ref.fq"], "{report:?}");
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert_eq!(
+            std::fs::read_to_string(wd.join("data/ref.fq")).unwrap(),
+            "secret\n",
+            "the workdir link must resolve through the repo symlink to its target"
+        );
         let linked = linked_source_dir(&repo, &wd);
-        assert!(!view_available(
+        assert!(view_available(&config, &wd, linked, "use", "data/ref.fq"));
+    }
+
+    #[test]
+    fn in_tree_parent_dir_input_normalizes_to_the_repo_child() {
+        // Issue #1644 re-review: `sub/../data/S1.fq` stays in-tree and is
+        // normalized; only escaping `..` paths are rejected.
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        let wd = root.path().join("work");
+        write(&repo.join("data/S1.fq"), "reads\n");
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        std::fs::create_dir_all(&wd).unwrap();
+        let config = parse(
+            r#"
+[workflow]
+name = "t"
+version = "1"
+
+[[rules]]
+name = "use"
+input = ["sub/../data/S1.fq"]
+output = ["out.txt"]
+shell = "cat sub/../data/S1.fq > out.txt"
+"#,
+        );
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let report = link_workflow_sources(&config, &dag, &order, &repo, &wd, &HashMap::new());
+        assert_eq!(report.linked, vec!["data/S1.fq"], "{report:?}");
+        let linked = linked_source_dir(&repo, &wd);
+        assert!(view_available(
             &config,
             &wd,
             linked,
             "use",
-            "data/escaped.fq"
+            "sub/../data/S1.fq"
         ));
+    }
+
+    #[test]
+    fn source_view_rejects_non_directory_workdir_ancestor() {
+        // Issue #1644 re-review: link_one cannot create a link under a
+        // non-directory workdir ancestor, so readiness must not promise it.
+        let repo = tempfile::tempdir().unwrap();
+        let wd = tempfile::tempdir().unwrap();
+        write(&repo.path().join("data/S1.fq"), "reads\n");
+        write(&wd.path().join("data"), "not a directory\n");
+        let config = parse(
+            r#"
+[workflow]
+name = "t"
+version = "1"
+
+[[rules]]
+name = "use"
+input = ["data/S1.fq"]
+output = ["out.txt"]
+shell = "cat data/S1.fq > out.txt"
+"#,
+        );
+        let linked = linked_source_dir(repo.path(), wd.path());
+        assert!(!view_available(
+            &config,
+            wd.path(),
+            linked,
+            "use",
+            "data/S1.fq"
+        ));
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let report = link_workflow_sources(
+            &config,
+            &dag,
+            &order,
+            repo.path(),
+            wd.path(),
+            &HashMap::new(),
+        );
+        assert!(report.linked.is_empty(), "{report:?}");
+        assert!(!report.errors.is_empty(), "{report:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_view_rejects_dangling_workdir_ancestor() {
+        let repo = tempfile::tempdir().unwrap();
+        let wd = tempfile::tempdir().unwrap();
+        write(&repo.path().join("data/S1.fq"), "reads\n");
+        std::os::unix::fs::symlink(wd.path().join("missing-dir"), wd.path().join("data")).unwrap();
+        let config = parse(
+            r#"
+[workflow]
+name = "t"
+version = "1"
+
+[[rules]]
+name = "use"
+input = ["data/S1.fq"]
+output = ["out.txt"]
+shell = "cat data/S1.fq > out.txt"
+"#,
+        );
+        let linked = linked_source_dir(repo.path(), wd.path());
+        assert!(!view_available(
+            &config,
+            wd.path(),
+            linked,
+            "use",
+            "data/S1.fq"
+        ));
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let order = dag.execution_order().unwrap();
+        let report = link_workflow_sources(
+            &config,
+            &dag,
+            &order,
+            repo.path(),
+            wd.path(),
+            &HashMap::new(),
+        );
+        assert!(report.linked.is_empty(), "{report:?}");
+        assert!(!report.errors.is_empty(), "{report:?}");
     }
 }

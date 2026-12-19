@@ -9586,6 +9586,104 @@ fn cli_run_samples_ready_fresh_workdir_counts_linked_repo_sources() {
     );
 }
 
+/// Issue #1644 re-review: an operator-created repo-child symlink resolving
+/// outside the repository is a supported input. Readiness counts it, the run
+/// links it into the fresh workdir, and the rule reads through the link.
+#[cfg(unix)]
+#[test]
+fn cli_samples_ready_fresh_workdir_links_repo_symlink_to_external_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    let external = dir.path().join("external");
+    fs::create_dir_all(repo.join("data")).unwrap();
+    fs::create_dir_all(&external).unwrap();
+    fs::write(external.join("S1_R1.fastq.gz"), b"S1ext1").unwrap();
+    fs::write(external.join("S1_R2.fastq.gz"), b"S1ext2").unwrap();
+    std::os::unix::fs::symlink(
+        external.join("S1_R1.fastq.gz"),
+        repo.join("data/S1_R1.fastq.gz"),
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(
+        external.join("S1_R2.fastq.gz"),
+        repo.join("data/S1_R2.fastq.gz"),
+    )
+    .unwrap();
+    let wf = repo.join("symlink.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"symlink-ready\"\nversion = \"1.0.0\"\n\n\
+         [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\n\
+         [[rules]]\nname = \"qc\"\n\
+         input = [\"data/{sample}_R1.fastq.gz\", \"data/{sample}_R2.fastq.gz\"]\n\
+         output = [\"results/{sample}.qc.txt\"]\n\
+         shell = \"cat {input} > {output}\"\n",
+    )
+    .unwrap();
+    let workdir = dir.path().join("fresh-work");
+    fs::create_dir(&workdir).unwrap();
+
+    let dry = oxo_flow_cmd()
+        .args([
+            "dry-run",
+            wf.to_str().unwrap(),
+            "--samples",
+            "ready",
+            "--workdir",
+            workdir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        dry.status.success(),
+        "dry-run:\n{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&dry.stdout).expect("dry-run stdout must be pure JSON");
+    assert_eq!(parsed["samples"]["ready"], 1, "{parsed}");
+    assert_eq!(parsed["samples"]["ready_names"], serde_json::json!(["S1"]));
+    let dry_stderr = String::from_utf8_lossy(&dry.stderr);
+    assert!(
+        dry_stderr.contains("input ✓: data/S1_R1.fastq.gz"),
+        "repo-child symlink must show present status, got:\n{dry_stderr}"
+    );
+
+    let run = oxo_flow_cmd()
+        .args([
+            "run",
+            wf.to_str().unwrap(),
+            "--samples",
+            "ready",
+            "--workdir",
+            workdir.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "run:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(
+        fs::symlink_metadata(workdir.join("data/S1_R1.fastq.gz"))
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "external-target repo symlink must be linked into the workdir"
+    );
+    assert_eq!(
+        fs::read_to_string(workdir.join("data/S1_R1.fastq.gz")).unwrap(),
+        "S1ext1"
+    );
+    let produced = fs::read_to_string(workdir.join("results/S1.qc.txt")).unwrap();
+    assert!(
+        produced.contains("S1ext1") && produced.contains("S1ext2"),
+        "rule must read through the external-target link, got {produced:?}"
+    );
+}
+
 /// Issue #1644: a genuinely missing input stays missing even with the
 /// workflow-repo source view — a fresh workdir must still abort with zero
 /// ready samples and must not link or execute anything.
@@ -9713,6 +9811,53 @@ fn cli_dry_run_fresh_workdir_readiness_matches_run_source_view() {
     // dry-run never mutates the fresh workdir.
     assert!(!workdir.join("data/S1_R1.fastq.gz").exists());
     assert!(!workdir.join("results/S1.qc.txt").exists());
+}
+
+/// Issue #1644 re-review: dry-run's per-rule input status skips DAG-produced
+/// intermediates (the readiness report/missing_inputs never gate them) while
+/// still showing external repo-linked inputs.
+#[test]
+fn cli_dry_run_per_rule_status_skips_produced_intermediates() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    fs::write(repo.join("raw.txt"), b"raw").unwrap();
+    let wf = repo.join("prod.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"produced-status\"\nversion = \"1.0.0\"\n\n\
+         [[rules]]\nname = \"prep\"\ninput = [\"raw.txt\"]\n\
+         output = [\"work/out.txt\"]\nshell = \"cat raw.txt > work/out.txt\"\n\n\
+         [[rules]]\nname = \"use\"\ninput = [\"work/out.txt\"]\n\
+         output = [\"final.txt\"]\nshell = \"cat work/out.txt > final.txt\"\n",
+    )
+    .unwrap();
+    let workdir = dir.path().join("fresh-work");
+    fs::create_dir(&workdir).unwrap();
+    let out = oxo_flow_cmd()
+        .args([
+            "dry-run",
+            wf.to_str().unwrap(),
+            "--workdir",
+            workdir.to_str().unwrap(),
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "dry-run:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("input ✓: raw.txt"),
+        "external repo-linked input must still show present, got:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("input ✗: work/out.txt") && !stderr.contains("input ✓: work/out.txt"),
+        "DAG-produced intermediate must not get an input status line, got:\n{stderr}"
+    );
 }
 
 /// Issue #1644 review: inputs the linker skips (ancient here; baked/chunks/

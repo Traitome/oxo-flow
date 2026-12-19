@@ -786,10 +786,13 @@ async fn dry_run_command_inner(
             }
         }
 
-        // Show input file status for concrete (non-wildcard) paths, judged
-        // against the run's source view (issue #1644): --workdir plus
-        // workflow-repo files the source-linking pass will materialize, so
-        // this line agrees with the readiness report printed above.
+        // Show input file status for concrete (non-wildcard) external
+        // paths, judged against the run's source view (issue #1644):
+        // --workdir plus workflow-repo files the source-linking pass will
+        // materialize, so this line agrees with the readiness report printed
+        // above. DAG-produced intermediates are skipped (readiness and
+        // missing_inputs do not gate them).
+        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
         for inp in &rule.input {
             let s = inp.to_string();
             if !s.contains('{')
@@ -800,12 +803,17 @@ async fn dry_run_command_inner(
                     &s,
                     &wildcard_values,
                 );
-                let exists = if expanded.contains('{')
-                    || oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded)
+                let concrete = !expanded.contains('{')
+                    && !oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded);
+                if concrete
+                    && dag.input_has_producer(&expanded, input_kind, Some(rule.name.as_str()))
                 {
-                    base_dir.join(&s).exists()
-                } else {
+                    continue;
+                }
+                let exists = if concrete {
                     source_view.input_available(rule, &expanded)
+                } else {
+                    base_dir.join(&s).exists()
                 };
                 let icon = if exists { "✓" } else { "✗" };
                 eprintln!("     input {}: {}", icon, s);

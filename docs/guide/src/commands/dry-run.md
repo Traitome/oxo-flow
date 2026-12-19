@@ -151,18 +151,24 @@ Rules are judged per sample:
   by such a skip fails the run at execution time; the `run --profile` cluster
   driver does not evaluate `optional_inputs_missing`. See
   [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).)
-- Missing files that belong to no specific sample (shared references) are
-  reported as workflow-level inputs that block every sample.
+- Missing files that belong to no specific sample (such as shared references
+  whose path names no sample) are reported under `missing_global`. They do
+  **not** change individual samples' ready/waiting counts — a sample can
+  report ready while a workflow-level input is missing — and a required
+  missing source still fails `run`'s missing-source gate.
 - Relative paths resolve against the workflow file's directory, or
   `--workdir` when given — the same place rules run from — so the report is
   accurate even when you invoke `dry-run` from another directory. When
   `--workdir` differs from the workflow directory, workflow-repo inputs the
   run's [workdir source linking](run.md#custom-working-directory) will
   actually materialize there count as present, and the per-rule input status
-  uses that same view. Skipped input classes (ancient, `expand_inputs_baked`,
-  remote, chunks, cleanup, `[[references]]` outputs), directory and escaping
-  targets, and workdirs inside the workflow repo are not counted as
-  materialized, so preview and run agree on readiness (issue #1644).
+  uses that same view (DAG-produced intermediates are not listed). Skipped
+  input classes (ancient, `expand_inputs_baked`, remote, chunks, cleanup,
+  `[[references]]` outputs), directory and escaping targets, unusable
+  workdir ancestor paths (a non-directory or dangling symlink in the target
+  parent chain), and workdirs inside the workflow repo are not counted as
+  materialized, so the readiness report and per-rule status agree on which
+  external inputs are present (issue #1644).
 - `--samples ready` previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.
 - When **zero** samples are ready the preview is an empty no-op: the command
