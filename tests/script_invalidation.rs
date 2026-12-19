@@ -527,3 +527,110 @@ fn edited_script_body_is_lock_drift() {
         "a regenerated lock checks clean"
     );
 }
+
+/// Issue #1623: an interpreter-led declaration (`python scripts/gen.py …`)
+/// ran with a separate `--workdir` used to root the WHOLE declaration, so
+/// the shell tried to execute `<workflow_root>/python` and exited 127. The
+/// executor must anchor only the script-path token, leaving the interpreter
+/// prefix and arguments intact. A fake `python` on PATH keeps the probe
+/// hermetic while exercising the real executor/shell path.
+#[cfg(unix)]
+#[test]
+fn interpreter_led_script_runs_with_a_custom_workdir() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    let work = root.path().join("work");
+    fs::create_dir_all(repo.join("scripts")).unwrap();
+    fs::create_dir_all(repo.join("bin")).unwrap();
+    fs::create_dir_all(&work).unwrap();
+
+    fs::write(
+        repo.join("scripts/gen.py"),
+        "#!/bin/sh\necho \"ran $1\" > \"$2\"\necho \"done $1\"\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("scripts/helper.sh"),
+        "#!/bin/sh\necho \"bash ran $1\" > \"$1\"\n",
+    )
+    .unwrap();
+    let fake_python = repo.join("bin/python");
+    fs::write(&fake_python, "#!/bin/sh\nexec sh \"$@\"\n").unwrap();
+    let mut mode = fs::metadata(&fake_python).unwrap().permissions();
+    mode.set_mode(0o755);
+    fs::set_permissions(&fake_python, mode).unwrap();
+
+    let workflow = repo.join("wf.oxoflow");
+    fs::write(
+        &workflow,
+        r#"[workflow]
+name = "interpreter-led-workdir"
+version = "1.0.0"
+
+[[rules]]
+name = "gen"
+output = ["out.txt"]
+log = "gen.log"
+script = "python scripts/gen.py filter {output[0]} > {log} 2>&1"
+
+[[rules]]
+name = "helper"
+output = ["helper.txt"]
+script = "bash scripts/helper.sh {output[0]}"
+"#,
+    )
+    .unwrap();
+
+    // Static validation still agrees with the interpreter-led resolver.
+    let validate = oxo_flow_cmd()
+        .args(["validate", "wf.oxoflow"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(
+        validate.status.success(),
+        "validate must accept the interpreter-led declaration: {}",
+        stderr(&validate)
+    );
+
+    let path = format!(
+        "{}:{}",
+        repo.join("bin").display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run1 = oxo_flow_cmd()
+        .env("PATH", &path)
+        .args(["run", "wf.oxoflow", "--workdir", work.to_str().unwrap()])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    assert!(
+        run1.status.success(),
+        "interpreter-led script must run with a custom workdir: {}",
+        stderr(&run1)
+    );
+    assert!(
+        !stderr(&run1).contains("No such file or directory"),
+        "the interpreter prefix must not become a path: {}",
+        stderr(&run1)
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("out.txt")).unwrap(),
+        "ran filter\n",
+        "the script must run from the workflow-anchored path and write into the workdir"
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("gen.log")).unwrap(),
+        "done filter\n",
+        "arguments and {{log}} rendering must survive untouched: {}",
+        stderr(&run1)
+    );
+    assert_eq!(
+        fs::read_to_string(work.join("helper.txt")).unwrap(),
+        "bash ran helper.txt\n",
+        "a real shell interpreter-led declaration must run too: {}",
+        stderr(&run1)
+    );
+}

@@ -5154,6 +5154,43 @@ fn lint_w021_script_content_referencing_output_without_edge() {
 }
 
 #[test]
+fn lint_w021_interpreter_led_script_content_referencing_output_without_edge() {
+    // Issue #1486/#1623: an interpreter-led declaration executes the script
+    // argument; W021 must read that file's content, not try to open a file
+    // literally named `python scripts/merge.py`.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("scripts")).unwrap();
+    std::fs::write(
+        dir.path().join("scripts/merge.py"),
+        "for f in 00_fastq/*.fastq.gz:\n    merge(f)\n",
+    )
+    .unwrap();
+    let toml = r#"
+        [workflow]
+        name = "test"
+        version = "1.0.0"
+
+        [[rules]]
+        name = "dump"
+        output = ["00_fastq/{sample}.fastq.gz"]
+        shell = "echo hi > 00_fastq/x.fastq.gz"
+
+        [[rules]]
+        name = "merge"
+        script = "python scripts/merge.py --out merged.fastq.gz"
+        output = ["merged.fastq.gz"]
+    "#;
+    let config: WorkflowConfig = toml::from_str(toml).unwrap();
+    let diagnostics = lint_format(&config, Some(dir.path()));
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == "W021" && d.rule.as_deref() == Some("merge")),
+        "interpreter-led script content must be scanned: {diagnostics:?}"
+    );
+}
+
+#[test]
 fn lint_no_w021_when_ordering_edge_exists() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("scripts")).unwrap();

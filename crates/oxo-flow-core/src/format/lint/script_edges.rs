@@ -42,10 +42,16 @@ pub(super) fn check_script_edges(
             };
             let mut scanned = script_path.to_string();
             if let Some(base) = script_base {
+                // Read the file the declaration actually executes: the script
+                // argument for an interpreter-led form (`python scripts/x.py`),
+                // the bare path otherwise (shared resolver, issue #1486/#1623).
+                let resolved_path = crate::deep_check::script_target(script_path)
+                    .filter(|target| target.is_static())
+                    .map_or_else(|| script_path.to_string(), |target| target.path);
                 // Stat-first regular-file gate (issue #714, pattern from
                 // #695/#706): read on a writer-less FIFO blocks the format
                 // run.
-                let script_file = base.join(script_path);
+                let script_file = base.join(&resolved_path);
                 if std::fs::metadata(&script_file)
                     .map(|m| m.is_file())
                     .unwrap_or(false)

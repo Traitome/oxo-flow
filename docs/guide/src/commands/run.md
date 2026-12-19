@@ -320,7 +320,11 @@ files so they stay valid from the execution cwd:
   `venv_requirements` file specs resolve against the workflow directory.
 - **Rule scripts**: workflow-relative script files render absolute
   (workflow-rooted) so rule shells — which run with cwd = the workdir —
-  can execute them.
+  can execute them. This covers both a bare path and the script argument of
+  an interpreter-led declaration (`python scripts/x.py`, `bash scripts/x.sh`,
+  `/usr/bin/env python scripts/x.py`): only the script-path token is
+  anchored; the interpreter prefix and arguments stay untouched. A
+  shell-expanded token (`$PWD/…`, `~/…`, `$VAR`) is left to the shell.
 - **Workflow source files** (zero duplication): declared rule inputs that
   no rule produces, plus interpreter script paths (`python scripts/x.py`),
   are materialized in the workdir as **symlinks** into the workflow

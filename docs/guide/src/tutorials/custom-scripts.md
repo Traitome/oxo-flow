@@ -172,10 +172,15 @@ the same condition as warning `W045`. The declaration may be interpreter-led
 `/usr/bin/env python scripts/x.py`) — including path-qualified and
 version-suffixed interpreter names (`/usr/bin/python3`, `python3.11`): the
 fingerprint, the lock, and the existence check all follow the script
-argument, not the interpreter token.
-A shell-expanded token (`$PWD/…`, `~/…`, quotes) and a form with no
-identifiable script file (`python -m module`) are left to the shell — no
-existence error, no content tag, no lock pin. Wildcards and `{config.*}`
+argument, not the interpreter token. At execution the interpreter-led form
+runs the declared interpreter (or the explicit `interpreter` override, which
+replaces the declared interpreter token) with the script path anchored to the
+workflow directory; the interpreter token and arguments are never treated as
+the script path. A form with no identifiable script file (`python -m module`,
+inline `bash -c 'inline'`) runs as a shell command as written.
+For these static checks, a shell-expanded token (`$PWD/…`, `~/…`, quotes)
+and a form with no identifiable script file (`python -m module`) are left to
+the shell — no existence error, no content tag, no lock pin. Wildcards and `{config.*}`
 are expanded per instance before a run fingerprints the rule, so each
 expanded script file is content-checked; only the as-authored declaration
 seen by `validate`/`lint` and the workflow lock cannot resolve a wildcard
@@ -199,7 +204,9 @@ shell = "samtools view -h {input[0]} | python scripts/filter.py > {output[0]}"
 
 ## Interpreter Detection
 
-The interpreter is detected automatically, in this order:
+For a bare script path the interpreter is detected automatically, in this
+order (an interpreter-led declaration uses its own interpreter token; an
+explicit `interpreter` field replaces that token):
 
 1. **Explicit `interpreter` field** on the rule
 2. **Custom `[workflow.interpreter_map]`** in the workflow metadata
@@ -242,7 +249,7 @@ Outputs are verified **after both** complete.
 |---|---|---|
 | Best for | Short commands, one-liners, pipes | Multi-step logic, complex programs |
 | Language | Any shell (bash, sh) | Any language with an interpreter |
-| Interpreter | Shell itself | Auto-detected from extension, `interpreter` field, or `[workflow.interpreter_map]` |
+| Interpreter | Shell itself | Auto-detected from extension, `interpreter` field, or `[workflow.interpreter_map]`; an interpreter-led `script` declaration uses its own interpreter token unless overridden |
 | Dependency tracking | Same | Same |
 | Output verification | Same — declared outputs must exist after completion | Same |
 

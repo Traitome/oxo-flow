@@ -813,7 +813,7 @@ memory = "32G"
 | `output` | Array of strings | No | Output file paths. Optional (defaults to empty) — a shell-only rule with no declared outputs validates and runs; pair with `depends_on` for ordering |
 | `output_pattern` | String | No | Runtime-discovered output pattern: outputs enumerated by a filesystem scan after the rule completes; downstream consumers of its wildcard instantiate per discovered value. A `[[values]]` wildcard in the pattern is a plan-time fan-out trigger instead. Mutually exclusive with `output`/`transform`/`input_groups` — see [Runtime-Discovered Outputs](#runtime-discovered-outputs-output_pattern) |
 | `shell` | String | No | Shell command to execute |
-| `script` | String | No | Script file path (auto-detects interpreter) |
+| `script` | String | No | Script file path with optional arguments (auto-detects the interpreter), or an interpreter-led command form such as `python scripts/gen.py --arg` |
 | `description` | String | No | Human-readable description of what this rule does |
 | `report` | String or Table | No | Report annotation rendered by the `rule-captions` report section. Inline text: `report = "# QC summary\nReads trimmed with fastp."` (markdown allowed). Or a table: `report = { file = "notes/qc.md", caption = "Alignment QC" }` where `file` is a markdown/text file resolved relative to the workdir (at least one of `file`/`caption` required) — see [Rule Captions](#rule-captions) |
 | `threads` | Integer | No | *(Deprecated)* CPU threads — use `resources.threads` instead. Still honored, but `oxo-flow lint` flags it with a W025 suggestion to move it under `[rules.resources]` |
@@ -1209,20 +1209,39 @@ the remaining tokens (and the interpreter itself) are the command
 prefix/arguments. The file is part of the rule's identity: the
 engine fingerprints its **content** as well as its path, so an in-place
 edit re-executes the rule on the next run, and the workflow lock pins the
-same digest (`LOCK-008` on drift). A shell-expanded token (`$PWD/…`,
-`~/…`, quotes) or a form with no identifiable script file
-(`python -m module`) is dynamic: it gets no content tag, no lock pin, and
-no existence error. Wildcard/config expansion runs before a run
+same digest (`LOCK-008` on drift). For these static checks, a token carrying
+shell syntax (`$PWD/…`, `~/…`, quotes, wildcards) or a form with no
+identifiable script file (`python -m module`) is dynamic: it gets no content
+tag, no lock pin, and no existence error. Wildcard/config expansion runs before a run
 fingerprints the rule, so expanded per-instance script files are
 content-checked; the as-authored wildcard declaration seen by
 `validate`/`lint` and the lock is not statically resolvable. A static path
 that does not exist is a plan-time error (`validate` E025, lint W045).
 
+At execution an interpreter-led declaration runs as written: the declared
+interpreter prefix — or the explicit `interpreter` override, which replaces
+the declared interpreter token — invokes the script file, only the script-path
+token is anchored to the workflow directory when `--workdir` differs (a
+shell-quoted script path is anchored as one shell word), and every
+remaining token is passed through as arguments. The interpreter token and arguments are never
+treated as the script path or prefixed with the workflow root. A bare script
+path keeps the detection order below and prepends the resolved interpreter. A
+form with no identifiable script file (`python -m module`, inline
+`bash -c 'inline'`) runs as the declared shell command without script
+anchoring; no existence error, content tag, or lock pin applies to it.
+A relative glob in a bare script path is prefixed so the shell expands it
+under the workflow root; shell-expanded tokens (`$PWD/…`, `~/…`, `$VAR`) stay
+for the shell to resolve and are not anchored.
+
 **Interpreter Detection Order:**
 
-1.  **Explicit `interpreter` field** on the rule.
-2.  **Custom `[workflow.interpreter_map]`** in the metadata.
-3.  **Built-in defaults** based on file extension.
+1.  **Explicit `interpreter` field** on the rule. For an interpreter-led
+    `script` declaration this replaces the declared interpreter token
+    (preserving flags and an `/usr/bin/env` wrapper); for a bare script path
+    it chooses the interpreter prefix.
+2.  **Custom `[workflow.interpreter_map]`** in the metadata (bare script
+    paths only).
+3.  **Built-in defaults** based on file extension (bare script paths only).
 
 **Interpreter Path Validation:** an explicit `interpreter` that contains a
 path separator is validated before use. Bare command names (`python`,
