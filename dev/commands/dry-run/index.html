@@ -4886,11 +4886,26 @@ batches:</p>
   by such a skip fails the run at execution time; the <code>run --profile</code> cluster
   driver does not evaluate <code>optional_inputs_missing</code>. See
   <a href="../../reference/workflow-format/#optional-and-required-rules">Optional and Required Rules</a>.)</li>
-<li>Missing files that belong to no specific sample (shared references) are
-  reported as workflow-level inputs that block every sample.</li>
-<li>Relative paths resolve against the workflow file's directory — the same
-  place rules run from — so the report is accurate even when you invoke
-  <code>dry-run</code> from another directory.</li>
+<li>Missing files that belong to no specific sample (such as shared references
+  whose path names no sample) are reported under <code>missing_global</code>. They do
+  <strong>not</strong> change individual samples' ready/waiting counts — a sample can
+  report ready while a workflow-level input is missing — and a required
+  missing source still fails <code>run</code>'s missing-source gate.</li>
+<li>Relative paths resolve against the workflow file's directory, or
+  <code>--workdir</code> when given — the same place rules run from — so the report is
+  accurate even when you invoke <code>dry-run</code> from another directory. When
+  <code>--workdir</code> differs from the workflow directory, workflow-repo inputs the
+  run's <a href="../run/#custom-working-directory">workdir source linking</a> will
+  actually materialize there count as present, and the per-rule input status
+  uses that same view (DAG-produced intermediates are not listed). Skipped
+  input classes (ancient, <code>expand_inputs_baked</code>, remote, chunks, cleanup,
+  <code>[[references]]</code> outputs), directory targets, repo-relative targets
+  containing <code>..</code> (not linked — use the normalized path; for example
+  <code>sub/../data/S1.fq</code> stays unlinked), unusable workdir ancestor paths (a
+  non-directory or dangling symlink in the target parent chain), and workdirs
+  inside the workflow repo are not counted as materialized, so the readiness
+  report and per-rule status agree on which external inputs are present
+  (issue #1644).</li>
 <li><code>--samples ready</code> previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.</li>
 <li>When <strong>zero</strong> samples are ready the preview is an empty no-op: the command

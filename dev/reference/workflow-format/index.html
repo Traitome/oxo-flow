@@ -8894,7 +8894,8 @@ backends without <code>prefer</code>, an invalid <code>prefer</code>, a <code>pr
 nothing, <code>modules</code> combined with another backend, or an operator preference
 that excludes every declared backend is validation error
 <a href="../glossary/#diagnostic-codes">E026</a> — also a plan-time gate
-for <code>run</code>/<code>dry-run</code>/<code>cluster submit</code> and lock paths. <code>prefer</code> is accepted on a rule's <code>environment</code>,
+for <code>run</code>/<code>dry-run</code>/<code>cluster submit</code>, lock paths, and <code>env list &lt;workflow&gt;</code>.
+<code>prefer</code> is accepted on a rule's <code>environment</code>,
 <code>[defaults].environment</code>, and <code>[env_groups.*]</code>.</p>
 <p>The operator can override the workflow's selection without editing the
 workflow: <code>OXO_FLOW_ENV_PREFER</code> (comma-separated backend names) wins over

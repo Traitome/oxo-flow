@@ -5219,13 +5219,18 @@ declares no environment spec, or explicitly as a <code>prefer</code> entry.</p>
 </span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow
 </span></code></pre></div>
 <p>The <code>env check</code> command calls the resolver's <code>validate_spec</code> for each rule's
-environment (relative file specs — <code>conda</code>/<code>mamba</code>/<code>pixi</code>/
-<code>venv_requirements</code> — resolve against the workflow directory first),
+environment (relative file specs — <code>conda</code>/<code>mamba</code>/<code>pixi</code>/<code>venv_requirements</code>
+— resolve against the workflow directory first),
 which verifies <strong>backend availability on the current system</strong>
 (e.g. the conda/pixi/docker/singularity binary exists and is runnable;
 a pixi spec must point at a <code>pixi.toml</code> manifest). It does not
 re-check spec files or image reference syntax — <code>validate</code> and <code>lint</code> cover
 declaration-level checks.</p>
+<p><code>oxo-flow env list pipeline.oxoflow</code> applies the shared E026 configuration
+gate (multi-backend ambiguity, invalid <code>prefer</code>, modules conflicts, and
+operator preference exclusions across rules and <code>[[references]]</code>
+environments) and fails closed instead of reporting a selected backend for a
+non-runnable spec.</p>
 <h2 id="shared-environment-store-opt-in">Shared environment store (opt-in)<a class="headerlink" href="#shared-environment-store-opt-in" title="Permanent link">#</a></h2>
 <p>By default every workflow is <strong>self-contained</strong>: pixi and venv environments
 materialize inside the workflow tree (<code>.pixi</code> next to the manifest, the venv
