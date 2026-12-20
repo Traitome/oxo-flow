@@ -735,7 +735,7 @@ pub struct Reservation {
     /// observed allocated CPUs plus prior unreflected reservations. A fresh
     /// snapshot allocation that fully covers this baseline plus this
     /// reservation is treated as reflecting the reservation (no partial
-    /// credit from a smaller delta — see [`Self::unreflected_cpus`]).
+    /// credit from a smaller delta — see `unreflected_cpus`).
     pub baseline_cpus_allocated: Option<u32>,
     /// Effective memory-allocation baseline at reservation time.
     pub baseline_mem_allocated_mb: Option<u64>,
@@ -1804,14 +1804,19 @@ pub mod probes {
 
     /// Parse `scontrol show node -o` output (`slurm`).
     ///
-    /// Required fields per node: `NodeName`, `CPUTot`, `CPUAlloc`,
-    /// `RealMemory`, `State`, `Partitions`. Usable states use a conservative
-    /// allowlist: base state `IDLE`, `MIXED`, or `ALLOCATED`, optionally with
-    /// only the benign dynamic/cloud flags `DYNAMIC`, `DYNAMIC_NORM`, `CLOUD`
-    /// (e.g. `IDLE+DYNAMIC`, `MIXED+CLOUD`). Every other flag (`DRAIN`,
-    /// `DOWN`, `RESERVED`, `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`,
-    /// `PLANNED`, `PERFCTRS`, `REBOOT_ISSUED`, `INVALID_REG`, …) excludes the
-    /// node (e.g. `IDLE+RESERVED`, `IDLE+MAINTENANCE+RESERVED`).
+    /// Nodes with no partition membership (missing, empty, or `(null)`
+    /// `Partitions`) are skipped before any pool-node field is validated:
+    /// control/login/storage nodes outside every configured pool must not fail
+    /// the probe, and they never count toward partition coverage. Required
+    /// fields per pool node: `NodeName`, `CPUTot`, `CPUAlloc`, `RealMemory`,
+    /// `State`, and a non-empty `Partitions` list. Usable states use a
+    /// conservative allowlist: base state `IDLE`, `MIXED`, or `ALLOCATED`,
+    /// optionally with only the benign dynamic/cloud flags `DYNAMIC`,
+    /// `DYNAMIC_NORM`, `CLOUD` (e.g. `IDLE+DYNAMIC`, `MIXED+CLOUD`). Every
+    /// other flag (`DRAIN`, `DOWN`, `RESERVED`, `MAINT`/`MAINTENANCE`,
+    /// `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`, `PERFCTRS`, `REBOOT_ISSUED`,
+    /// `INVALID_REG`, …) excludes the node (e.g. `IDLE+RESERVED`,
+    /// `IDLE+MAINTENANCE+RESERVED`).
     ///
     /// Memory accounting: `AllocMem` / `AllocTRES mem` are used when they
     /// report a positive allocation. When both are absent or zero (typical
@@ -1848,6 +1853,22 @@ pub mod probes {
                     )
                 })?
                 .clone();
+            let partitions: BTreeSet<String> = attrs
+                .get("Partitions")
+                .map(|raw| raw.split(',').map(str::trim))
+                .into_iter()
+                .flatten()
+                .filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case("(null)"))
+                .map(str::to_string)
+                .collect();
+            if partitions.is_empty() {
+                // `scontrol show node -o` lists nodes that belong to no
+                // partition (login, storage, management nodes) with a missing,
+                // empty, or `(null)` Partitions field. They cannot match any
+                // configured pool; skip them without requiring pool-node
+                // fields or counting toward partition coverage.
+                continue;
+            }
             let cpus_total = parse_required_u32(&attrs, "CPUTot", &name)?;
             let cpus_allocated = parse_required_u32(&attrs, "CPUAlloc", &name)?;
             let mem_total_raw = attrs
@@ -1860,20 +1881,6 @@ pub mod probes {
                 .get("State")
                 .ok_or_else(|| format!("malformed scontrol node '{name}': missing State"))?;
             let usable = slurm_state_usable(state_raw);
-            let partitions_raw = attrs
-                .get("Partitions")
-                .ok_or_else(|| format!("malformed scontrol node '{name}': missing Partitions"))?;
-            let partitions: BTreeSet<String> = partitions_raw
-                .split(',')
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-                .map(str::to_string)
-                .collect();
-            if partitions.is_empty() {
-                return Err(format!(
-                    "malformed scontrol node '{name}': empty Partitions list"
-                ));
-            }
             let cfg_tres = parse_tres(attrs.get("CfgTRES"));
             let alloc_tres = attrs.get("AllocTRES").map(|v| parse_tres(Some(v)));
             let gpus_total = slurm_gpu_total(&attrs, &cfg_tres);

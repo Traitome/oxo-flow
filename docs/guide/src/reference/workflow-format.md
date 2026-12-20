@@ -4468,7 +4468,10 @@ cannot be parsed, placement fails closed for that rule.
 **Snapshot completeness.** A probe is the whole scheduler view: every
 configured pool partition must have at least one reported node (usable or
 not). Malformed output, a non-zero exit, a timeout, or a snapshot with a
-pool partition missing is a probe failure — never a partial selection. An
+pool partition missing is a probe failure — never a partial selection. A
+SLURM node reported with missing, empty, or `(null)` `Partitions` belongs to
+no pool and is skipped rather than failing the probe; it does not count
+toward any pool partition. An
 LSF queue whose `HOSTS` membership is unresolved (host group or unknown host)
 is recorded in `unresolved_partitions` on every node: it is never routed to,
 but it does not make the other usable queues look like a truncated probe.

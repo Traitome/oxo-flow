@@ -290,6 +290,55 @@ memory = "12G"
 }
 
 #[test]
+fn partitionless_slurm_nodes_are_skipped_without_failing_the_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    sched_dir(root);
+    write_profile(root, "slurm", MOST_FREE_PROFILE);
+    write_workflow(
+        root,
+        r#"
+[workflow]
+name = "placement-partitionless"
+
+[[rules]]
+name = "step"
+output = ["step.txt"]
+shell = "echo ok > step.txt"
+[rules.resources]
+threads = 1
+memory = "12G"
+"#,
+    );
+    write_scontrol_out(
+        root,
+        &format!(
+            "NodeName=fat07 Arch=x86_64 CPUAlloc=0 CPUTot=80 RealMemory=258000 State=IDLE\n\
+             NodeName=hpc-login01 Arch=x86_64 CPUAlloc=0 CPUTot=16 RealMemory=32000 State=IDLE Partitions=\n\
+             NodeName=hpc-mu01 Arch=x86_64 CPUAlloc=0 CPUTot=16 RealMemory=32000 State=IDLE Partitions=(null)\n\
+             {}{}",
+            node_line("cpu01", "cpu", 64, 131_072, 120_000),
+            node_line("gpu01", "gpu", 64, 131_072, 120_000),
+        ),
+    );
+
+    let out = run(root, &["--profile", "slurm"], &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run failed:\n{stderr}");
+    let calls = std::fs::read_to_string(sched_dir(root).join("scontrol-calls.log")).unwrap();
+    assert_eq!(
+        calls.lines().count(),
+        1,
+        "partitionless nodes must not fail or retry the probe: {calls}"
+    );
+    let status = placement_status(root, "step");
+    assert_eq!(status["state"], "COMPLETED", "{status}");
+    assert_eq!(status["placement"]["source"], "placement", "{status}");
+    assert_eq!(status["placement"]["partition"], "cpu", "{status}");
+    assert_eq!(status["placement"]["node"], "cpu01", "{status}");
+}
+
+#[test]
 fn in_flight_reservations_spread_a_wave_across_nodes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

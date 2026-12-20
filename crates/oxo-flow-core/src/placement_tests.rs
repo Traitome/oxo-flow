@@ -277,6 +277,30 @@ fn parse_slurm_real_shaped_output() {
 }
 
 #[test]
+fn parse_slurm_skips_partitionless_nodes_but_coverage_still_requires_pool_partition() {
+    let text = "\
+NodeName=fat07 Arch=x86_64 State=IDLE
+NodeName=hpc-login01 Arch=x86_64 CPUAlloc=0 CPUTot=16 RealMemory=32000 State=IDLE Partitions=
+NodeName=hpc-mu01 Arch=x86_64 CPUAlloc=0 CPUTot=16 RealMemory=32000 State=IDLE Partitions=(null)
+NodeName=fr01 CPUTot=64 CPUAlloc=0 RealMemory=515000 AllocMem=0 FreeMem=511000 State=IDLE Partitions=fr Gres=(null) CfgTRES=cpu=64,mem=515000M
+";
+    let nodes = probes::parse_slurm_nodes(text).unwrap();
+    assert_eq!(nodes.len(), 1, "partitionless nodes are skipped: {nodes:?}");
+    assert!(nodes.contains_key("fr01"));
+    assert!(!nodes.contains_key("fat07"));
+    assert!(!nodes.contains_key("hpc-login01"));
+    assert!(!nodes.contains_key("hpc-mu01"));
+    assert!(validate_snapshot_coverage(&nodes, &["fr".to_string()]).is_ok());
+    let err =
+        validate_snapshot_coverage(&nodes, &["fr".to_string(), "gpu".to_string()]).unwrap_err();
+    assert!(err.contains("incomplete") && err.contains("'gpu'"), "{err}");
+    assert!(
+        probes::parse_slurm_nodes("NodeName=hpc-login01 Arch=x86_64 State=IDLE").is_err(),
+        "a snapshot with no partition member is still an empty inventory"
+    );
+}
+
+#[test]
 fn parse_slurm_malformed_and_unusable_states() {
     assert!(probes::parse_slurm_nodes("").is_err());
     assert!(probes::parse_slurm_nodes("garbage line").is_err());

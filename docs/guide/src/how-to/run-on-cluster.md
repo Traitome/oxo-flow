@@ -1099,10 +1099,12 @@ accurately), non-zero exit, malformed output, or incomplete snapshot
 takes `fallback`: `profile-partition` (default; existing rule/profile
 precedence, no node pin, warning event `PLACEMENT_FALLBACK`), `fail` (fail
 closed, nothing submitted), or `scheduler` (hand the pool to the scheduler as
-its native multi-partition/queue request; rejected on PBS). A terminal probe
-failure is cached for 30s per run so a large ready wave does not repeat the
-timeout chain. `fallback = "fail"` also applies when a successful probe
-yields no fitting node.
+its native multi-partition/queue request; rejected on PBS). SLURM nodes
+reported with missing, empty, or `(null)` `Partitions` are outside every pool
+and are skipped without failing the probe. A terminal probe failure is cached
+for 30s per run so a large ready wave does not repeat the timeout chain.
+`fallback = "fail"` also applies when a successful probe yields no fitting
+node.
 
 Every decision is observable: `status.json` and `events.jsonl` carry
 `placement: {partition, node, source, strategy?, fallback_reason?}` (`node`
