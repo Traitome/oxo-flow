@@ -1,4 +1,6 @@
-# 13 — 胚系变异检测（简单链） {#13-germline-variant-calling-simple-chain}
+# 13 — 生殖系变异检测（简单链） {#13-germline-variant-calling-simple-chain}
+
+
 
 
 
@@ -9,7 +11,7 @@
 
     [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/simple-variant-calling/)
 
-逐样本的 GATK 胚系分析链：FastQC + fastp 质控、带读组的 BWA-MEM2 比对、MarkDuplicates、BQSR 和 HaplotypeCaller GVCF。它是 [WGS 胚系变异检测](wgs-germline.md) 的简化版本，后者还包含联合检测、VQSR 和注释。
+逐样本的 GATK 生殖系分析链：FastQC + fastp 质控、带读组的 BWA-MEM2 比对、MarkDuplicates、BQSR 和 HaplotypeCaller GVCF。它是 [WGS 生殖系变异检测](wgs-germline.md) 的简化版本，后者还包含联合检测、VQSR 和注释。
 
 ## 演示内容 {#what-it-demonstrates}
 
@@ -29,7 +31,7 @@ graph TD
     Q[fastqc]
 ```
 
-三个样本（`NA12878`、`NA12891`、`NA12892`）将每条规则展开为三个并行实例。主干是一条严格的六阶段链，终止于 HaplotypeCaller；`fastqc` 是独立质控规则，没有下游消费者 —— 它独立于该链运行。
+三个样本（`NA12878`、`NA12891`、`NA12892`）将每条规则展开为三个并行实例。主干是一条严格的六阶段链，终止于 HaplotypeCaller；`fastqc` 是独立质控规则，没有下游使用方 —— 它独立于该链运行。
 
 ## 工作流定义 {#workflow-definition}
 
@@ -95,7 +97,7 @@ Depth: 6, Width: 2, Critical path: 6 steps
 Critical path: fastp → bwa_align → mark_duplicates → base_recalibrator → apply_bqsr → haplotype_caller
 ```
 
-`graph` 展示的是模板 DAG（展开前 —— 参见[图库索引](index.md#quick-start)中的说明）。`apply_bqsr` 同时依赖 `base_recalibrator`（重校准表）和 `mark_duplicates`（去重 BAM）。
+`graph` 展示的是模板 DAG（展开前 —— 参见[画廊索引](index.md#quick-start)中的说明）。`apply_bqsr` 同时依赖 `base_recalibrator`（重校准表）和 `mark_duplicates`（去重 BAM）。
 
 ## 预期输出 {#expected-outputs}
 
@@ -111,7 +113,7 @@ Critical path: fastp → bwa_align → mark_duplicates → base_recalibrator →
 
 ## 接下来？ {#whats-next}
 
-- 完整流程：[WGS 胚系变异检测](wgs-germline.md) —— 在此链基础上增加队列联合基因分型、VQSR 和 VEP 注释。
+- 完整流程：[WGS 生殖系变异检测](wgs-germline.md) —— 在此链基础上增加队列联合基因分型、VQSR 和 VEP 注释。
 - 字段参考：[规则](../reference/workflow-format.md#rules-rule-definitions) —— `environment` 后端和逐规则资源。
 
 !!! note "输入数据和环境"

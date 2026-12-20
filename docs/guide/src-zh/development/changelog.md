@@ -5,6 +5,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -81,7 +82,7 @@
 
 - **参考资源：** 为路径迁移证明解析已存储的源路径 (#1588) (#1592) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1592](https://github.com/Traitome/oxo-flow/pull/1592))
 - **导入：** 为 --into 原地更新引用表 (#1588) (#1591) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1591](https://github.com/Traitome/oxo-flow/pull/1591))
-- **集群：** 将 tmp_dir 导出应用到运行时发现的 output_pattern 消费者 (#1588) (#1590) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1590](https://github.com/Traitome/oxo-flow/pull/1590))
+- **集群：** 将 tmp_dir 导出应用到运行时发现的 output_pattern 使用方 (#1588) (#1590) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1590](https://github.com/Traitome/oxo-flow/pull/1590))
 - **集群：** 集群路径上的运行时 output_pattern 发现 (#1581) (#1586) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1586](https://github.com/Traitome/oxo-flow/pull/1586))
 - **集群：** 在集群脚本和数组中创建声明的规则日志父目录 (#1582) (#1585) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1585](https://github.com/Traitome/oxo-flow/pull/1585))
 - **集群：** 在集群提交之前于提交主机上构建 [[references]] (#1580) (#1584) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1584](https://github.com/Traitome/oxo-flow/pull/1584))
@@ -187,7 +188,7 @@
 - **评估：** 实测裁判层冗余、精选契约对照、执行层预注册 (OPT-13 S 范围) (#1541) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1541](https://github.com/Traitome/oxo-flow/pull/1541))
 - **评估：** 协调 v3 夹具冻结/审计记录 (OPT-15) (#1539) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1539](https://github.com/Traitome/oxo-flow/pull/1539))
 - 在就绪审计中记录 v0.32.0 发布 (#1518) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1518](https://github.com/Traitome/oxo-flow/pull/1518))
-- 在首页添加类型化变异检测图库卡片 (#1517) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1517](https://github.com/Traitome/oxo-flow/pull/1517))
+- 在首页添加带类型生殖系变异检测画廊卡片 (#1517) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1517](https://github.com/Traitome/oxo-flow/pull/1517))
 
 ### 功能 {#features_4}
 
@@ -204,7 +205,7 @@
 
 ### 性能 {#performance_1}
 
-- **运行：** 为运行结束扫描建立索引式 output_pattern 消费者发现 (OPT-10) (#1540) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1540](https://github.com/Traitome/oxo-flow/pull/1540))
+- **运行：** 为运行结束扫描建立索引式 output_pattern 使用方发现 (OPT-10) (#1540) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1540](https://github.com/Traitome/oxo-flow/pull/1540))
 - **核心：** 为 WorkflowConfig::get_rule 建立 O(1) 规则查找索引，并先进行测量 (OPT-09) (#1536) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1536](https://github.com/Traitome/oxo-flow/pull/1536))
 - **Web：** 检查点/工作流/DAG 状态的轮询路径解析缓存 (OPT-06) (#1531) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1531](https://github.com/Traitome/oxo-flow/pull/1531))
 - **执行：** 逐运行内容哈希记忆化，并在检查点锁外计算来源哈希 (OPT-04) (#1529) ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1529](https://github.com/Traitome/oxo-flow/pull/1529))
@@ -257,7 +258,7 @@
 - **AI：** 根据注入的环境快照解析已保存的提供商配置 (#1404)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1404](https://github.com/Traitome/oxo-flow/pull/1404))
 - **站点：** 在首页页脚加入 WangLabCSU；去除文档 GitHub 图标重复 (#1393)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1393](https://github.com/Traitome/oxo-flow/pull/1393))
 - **文档：** 在每个 PR 上执行 MD032 门禁，并修复导致 main 变红的列表 (#1385)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1385](https://github.com/Traitome/oxo-flow/pull/1385))
-- **核心：** expand_inputs 汇集绝不裁剪消费者（计划期 when 跳过） (#1380)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1380](https://github.com/Traitome/oxo-flow/pull/1380))
+- **核心：** expand_inputs 汇集绝不裁剪使用方（计划期 when 跳过） (#1380)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1380](https://github.com/Traitome/oxo-flow/pull/1380))
 - **Web：** 返回启动错误，弥合暂存与快照可靠性缺口 (#1375)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1375](https://github.com/Traitome/oxo-flow/pull/1375))
 - **文档/审计：** 消除子命令/计数漂移，并加固 JSON/勾选访问 (#1373)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1373](https://github.com/Traitome/oxo-flow/pull/1373))
 - **Web：** 使 Landlock 运行沙箱端到端可用 (#1129) (#1374)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1374](https://github.com/Traitome/oxo-flow/pull/1374))
@@ -339,7 +340,7 @@
 - 解决文档审查活动发现的问题 ([@ShixiangWang](https://github.com/ShixiangWang))
 - 在 2026-12-01 刷新后更新知识库示例 (#1500) (#1507)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1507](https://github.com/Traitome/oxo-flow/pull/1507))
 - 清理内部标记并改善可读性 (#1485) (#1487)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1487](https://github.com/Traitome/oxo-flow/pull/1487))
-- 修正首页 CLI 计数，并对图库标签/卡片一致性设置门禁 (#1473)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1473](https://github.com/Traitome/oxo-flow/pull/1473))
+- 修正首页 CLI 计数，并对画廊标签/卡片一致性设置门禁 (#1473)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1473](https://github.com/Traitome/oxo-flow/pull/1473))
 - 修正无来源的性能声明和非空泛措辞 (L2c of #1445) (#1457)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1457](https://github.com/Traitome/oxo-flow/pull/1457))
 - **预注册：** 正式记录 PR-05 预签署状态 (L0 of #1445) (#1448)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1448](https://github.com/Traitome/oxo-flow/pull/1448))
 - **审计：** 综合测量/基准基础审计 (#1445) (#1446)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1446](https://github.com/Traitome/oxo-flow/pull/1446))
@@ -562,7 +563,7 @@
 
 ### 错误修复 {#bug-fixes_11}
 
-- 注册 Azure Blob 后端（#1069），并对判定为 false 的消费者跳过零输入守卫（#1070）（#1074） ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1074](https://github.com/Traitome/oxo-flow/pull/1074))
+- 注册 Azure Blob 后端（#1069），并对判定为 false 的使用方跳过零输入守卫（#1070）（#1074） ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1074](https://github.com/Traitome/oxo-flow/pull/1074))
 - 改写 --quiet 帮助文字以匹配实际行为 (#1066) (#1067)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#1067](https://github.com/Traitome/oxo-flow/pull/1067))
 
 ### 文档 {#documentation_7}
@@ -707,7 +708,7 @@
 - **核心：** 解除 container/webhook/report/cluster 功能门控；CI 特性检查 (#982 P1-2) (#984)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#984](https://github.com/Traitome/oxo-flow/pull/984))
 - **诊断：** 在 validate 中呈现 W024；去重运行时占位符警告；修复 W008 提示和 E017 措辞 (#973 F6+F7) (#983)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#983](https://github.com/Traitome/oxo-flow/pull/983))
 - **命令行：** 将 env gc 年龄门槛提高到 90 天；移除运行后缓存老化 (#975 #974) (#980)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#980](https://github.com/Traitome/oxo-flow/pull/980))
-- **Schema：** 接受图库记录的 scatter/expand/config 形式 (#973 F5) (#979)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#979](https://github.com/Traitome/oxo-flow/pull/979))
+- **Schema：** 接受画廊记录的 scatter/expand/config 形式 (#973 F5) (#979)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#979](https://github.com/Traitome/oxo-flow/pull/979))
 - **Web：** 逐资源 SPA 完整性检查与按状态条件缓存资源 (#973 F1+F2) (#977)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#977](https://github.com/Traitome/oxo-flow/pull/977))
 
 ### 文档 {#documentation_12}
@@ -745,7 +746,7 @@
 - **Web：** GitHub OAuth 身份获取在 /user 响应格式错误时失败关闭 (#944) (#945)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#945](https://github.com/Traitome/oxo-flow/pull/945))
 - **Web：** #924 审查小问题——拒绝 unknown ORCID ID、记录 OAuth 503、合并 now_iso (#943)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#943](https://github.com/Traitome/oxo-flow/pull/943))
 - **核心：** 感知符号链接的输入清单、逐文件漂移差异和首次发现符号链接通知 (#926 P0) (#934)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#934](https://github.com/Traitome/oxo-flow/pull/934))
-- **核心：** expand_inputs 删除过滤器遵循实时生产者；零输入消费者在计划期失败 (#931) (#933)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#933](https://github.com/Traitome/oxo-flow/pull/933))
+- **核心：** expand_inputs 删除过滤器遵循实时生产者；零输入使用方在计划期失败 (#931) (#933)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#933](https://github.com/Traitome/oxo-flow/pull/933))
 - **Web：** 400 不产生幽灵行；重试重放配置覆盖 (#930 NIT-3/NIT-8) (#932)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#932](https://github.com/Traitome/oxo-flow/pull/932))
 - **核心：** 终止 StoreKind::in_tree_path 中的相对规范解析 (#928) (#929)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#929](https://github.com/Traitome/oxo-flow/pull/929))
 - **核心：** 配置展开的 expand_inputs 删除过滤器和预烘焙来源证明 (#927)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#927](https://github.com/Traitome/oxo-flow/pull/927))
@@ -948,7 +949,7 @@
 - **核心：** diff_workflows 漏掉 script 字段变化 (#787)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#787](https://github.com/Traitome/oxo-flow/pull/787))
 - **Web：** /api/metrics uptime_secs 报告主机启动时间而非进程运行时间 (#786)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#786](https://github.com/Traitome/oxo-flow/pull/786))
 - **运行：** 缺少外部源输入时快速失败——绝不因陈旧信用退出 0 (#782)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#782](https://github.com/Traitome/oxo-flow/pull/782))
-- **模板：** 复制图库模板 04-15 引用的 conda 环境文件 (#781)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#781](https://github.com/Traitome/oxo-flow/pull/781))
+- **模板：** 复制画廊模板 04-15 引用的 conda 环境文件 (#781)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#781](https://github.com/Traitome/oxo-flow/pull/781))
 - **预检：** SCI-AGG-RACE 漏掉输出使用 {config.*} 路径的竞争 (#779)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#779](https://github.com/Traitome/oxo-flow/pull/779))
 - **文档：** DAG 边推断是尽力而为的宽匹配，而非仅精确字符串 (#776)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#776](https://github.com/Traitome/oxo-flow/pull/776))
 - **报告：** 在扫描说明中呈现 ScanStats::unreadable (#774) (#775)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#775](https://github.com/Traitome/oxo-flow/pull/775))
@@ -960,8 +961,8 @@
 - 记录连字符/下划线覆盖键规范化 (issue #794) (#796)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#796](https://github.com/Traitome/oxo-flow/pull/796))
 - **参考：** 记录 E018——when 条件拒绝无法识别的裸标识符 (#793)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#793](https://github.com/Traitome/oxo-flow/pull/793))
 - **AI：** 澄清 translate 草稿 ID 与已保存 pipeline_id 语义 (#790)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#790](https://github.com/Traitome/oxo-flow/pull/790))
-- **图库 03：** 显示真实 validate 输出及预期缺失输入警告 (#785)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#785](https://github.com/Traitome/oxo-flow/pull/785))
-- **图库 16：** 所有样本低于稀释深度的失败与补救 (#784)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#784](https://github.com/Traitome/oxo-flow/pull/784))
+- **画廊 03：** 显示真实 validate 输出及预期缺失输入警告 (#785)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#785](https://github.com/Traitome/oxo-flow/pull/785))
+- **画廊 16：** 所有样本低于稀释深度的失败与补救 (#784)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#784](https://github.com/Traitome/oxo-flow/pull/784))
 - **运行：** 记录缺失源输入快速失败门禁 (#783)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#783](https://github.com/Traitome/oxo-flow/pull/783))
 - 修正三个对照实时运行验证的过期输出样例 (#777)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#777](https://github.com/Traitome/oxo-flow/pull/777))
 
@@ -1125,11 +1126,11 @@
 - **诊断：** v0.20.1..HEAD 独立审计——与引擎一致的 SCI-AGG-RACE、配置路由 W033、确定性来源产物（#472） ([@ShixiangWang](https://github.com/ShixiangWang)) ([#472](https://github.com/Traitome/oxo-flow/pull/472))
 - **AI：** 零配置自动检测、空密钥守卫、统一 Claude 密钥链 (#465)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#465](https://github.com/Traitome/oxo-flow/pull/465))
 - **预检：** #443——样本扇出聚合规则的计划期警告 (#464)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#464](https://github.com/Traitome/oxo-flow/pull/464))
-- **图库：** 12 队列——SILENT 严格度与 GATK 链 BAM 索引 (#449)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#449](https://github.com/Traitome/oxo-flow/pull/449))
-- **图库：** plain-bwa 读组制表符处理与 mosdepth BAM 索引 (#448)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#448](https://github.com/Traitome/oxo-flow/pull/448))
+- **画廊：** 12 队列——SILENT 严格度与 GATK 链 BAM 索引 (#449)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#449](https://github.com/Traitome/oxo-flow/pull/449))
+- **画廊：** plain-bwa 读组制表符处理与 mosdepth BAM 索引 (#448)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#448](https://github.com/Traitome/oxo-flow/pull/448))
 - **信息：** 顶层提取前解析输入/输出目录中的 {config.*} (#460)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#460](https://github.com/Traitome/oxo-flow/pull/460))
 - **格式：** 确定键顺序；阻止 config_meta 泄漏到格式化 TOML (#459)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#459](https://github.com/Traitome/oxo-flow/pull/459))
-- **图库：** 真实路径 rmarkdown 渲染与图库 09 TOML 转义陷阱 (#450)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#450](https://github.com/Traitome/oxo-flow/pull/450))
+- **画廊：** 真实路径 rmarkdown 渲染与画廊 09 TOML 转义陷阱 (#450)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#450](https://github.com/Traitome/oxo-flow/pull/450))
 
 ### 持续集成/持续交付 {#cicd_5}
 
@@ -1148,17 +1149,17 @@
 - **指南：** 参考审计修正（批处理退出码、lint --quiet、dry-run 警告、术语、Web API 凭据、31 子命令） (#506)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#506](https://github.com/Traitome/oxo-flow/pull/506))
 - **集群：** 无 sacct 站点上集群日志不回退到 scontrol (#502)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#502](https://github.com/Traitome/oxo-flow/pull/502))
 - **集群：** SLURM/PBS/SGE 示例脚本固定工作目录 (#501)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#501](https://github.com/Traitome/oxo-flow/pull/501))
-- **图库：** 04/10 演示数据供应与实时运行结果 (#499)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#499](https://github.com/Traitome/oxo-flow/pull/499))
+- **画廊：** 04/10 演示数据供应与实时运行结果 (#499)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#499](https://github.com/Traitome/oxo-flow/pull/499))
 - **DAG 引擎：** 删除已移除的 detect_output_collisions——指向 lint W033 (#491)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#491](https://github.com/Traitome/oxo-flow/pull/491))
-- 最终审计小问题——gpus 措辞、文件内知识计数、图库 07 索引伴随文件 (#488)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#488](https://github.com/Traitome/oxo-flow/pull/488))
+- 最终审计小问题——gpus 措辞、文件内知识计数、画廊 07 索引伴随文件 (#488)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#488](https://github.com/Traitome/oxo-flow/pull/488))
 - **故障排查：** 修复条件工作流链接深度——mkdocs --strict 失败 (#487)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#487](https://github.com/Traitome/oxo-flow/pull/487))
 - **格式：** 如实标注已解析但未执行字段 (issue #469) (#481)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#481](https://github.com/Traitome/oxo-flow/pull/481))
 - 在 AGENTS.md 增加工程不变量 (#474)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#474](https://github.com/Traitome/oxo-flow/pull/474))
 - **temp_output：** Rustdoc 说明仅失败契约 (#456) (#463)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#463](https://github.com/Traitome/oxo-flow/pull/463))
-- **图库 16：** 实测注意事项——sklearn 分类器门禁、元数据格式、DADA2 IUPAC 陷阱 (#452)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#452](https://github.com/Traitome/oxo-flow/pull/452))
-- **图库 07：** 实测 VQSR 零方差失败模式 (#453)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#453](https://github.com/Traitome/oxo-flow/pull/453))
+- **画廊 16：** 实测注意事项——sklearn 分类器门禁、元数据格式、DADA2 IUPAC 陷阱 (#452)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#452](https://github.com/Traitome/oxo-flow/pull/452))
+- **画廊 07：** 实测 VQSR 零方差失败模式 (#453)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#453](https://github.com/Traitome/oxo-flow/pull/453))
 - **命令：** status/validate/lint/run/touch 实时验证修正 (#461)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#461](https://github.com/Traitome/oxo-flow/pull/461))
-- **图库：** 输入供应运行区段与多组学链特异性说明 (#451)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#451](https://github.com/Traitome/oxo-flow/pull/451))
+- **画廊：** 输入供应运行区段与多组学链特异性说明 (#451)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#451](https://github.com/Traitome/oxo-flow/pull/451))
 - **资源预算：** 说明仅集群路径执行与 max_jobs 缺口 (#454)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#454](https://github.com/Traitome/oxo-flow/pull/454))
 - **参考：** 刷新 bioconda 知识计数；记录 EnvironmentSpec gpus 语义 (#447)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#447](https://github.com/Traitome/oxo-flow/pull/447))
 - **格式：** 将 pipe/input_function/checksum/format_hint 标记为已解析未实现 (#446)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#446](https://github.com/Traitome/oxo-flow/pull/446))
@@ -1286,7 +1287,7 @@
 ### 错误修复 {#bug-fixes_29}
 
 - **引擎：** #374 通配符/when 门禁语义与 #375 UX（lint 噪声、警告泛滥、input_groups） ([@ShixiangWang](https://github.com/ShixiangWang))
-- **图库：** 08 bismark 链——--basename/--multicore 冲突与去重输出路径 (#357) (#372)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#372](https://github.com/Traitome/oxo-flow/pull/372))
+- **画廊：** 08 bismark 链——--basename/--multicore 冲突与去重输出路径 (#357) (#372)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#372](https://github.com/Traitome/oxo-flow/pull/372))
 - **运行：** 逐并行组 -j 建议——按各波次最重规则评估 (#361) (#369)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#369](https://github.com/Traitome/oxo-flow/pull/369))
 - **环境：** Pixi 包装必须将完整命令放入 pixi run (#354) (#367)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#367](https://github.com/Traitome/oxo-flow/pull/367))
 - **基准：** parsing_bench 配对夹具增加必需 pair_id (#360) (#366)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#366](https://github.com/Traitome/oxo-flow/pull/366))
@@ -1315,7 +1316,7 @@
 
 ### 测试 {#testing_5}
 
-- **Web：** 生产规模 SSE 压力配置——64 次运行、8 个订阅者、慢消费者 (#363) (#368)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#368](https://github.com/Traitome/oxo-flow/pull/368))
+- **Web：** 生产规模 SSE 压力配置——64 次运行、8 个订阅者、慢使用方 (#363) (#368)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#368](https://github.com/Traitome/oxo-flow/pull/368))
 
 ## [0.18.1] — 2026-09-12 {#0181-2026-09-12}
 
@@ -1406,7 +1407,7 @@
 
 ### 功能 {#features_25}
 
-- Lint W031——消费者无条件展开 when 门禁生产者输出时警告 ([@ShixiangWang](https://github.com/ShixiangWang))
+- Lint W031——使用方无条件展开 when 门禁生产者输出时警告 ([@ShixiangWang](https://github.com/ShixiangWang))
 - 地铁图——模块分区、阶段线路、used_by 展开通道 (#318)  ([@ShixiangWang](https://github.com/ShixiangWang)) ([#318](https://github.com/Traitome/oxo-flow/pull/318))
 - 增加 regex_extract(path, pattern, group?) 运行时 when 函数 ([@ShixiangWang](https://github.com/ShixiangWang))
 
@@ -2985,8 +2986,8 @@
 - **核心：** 添加类型系统功能——WorkflowState、RuleBuilder、newtypes、临床类型 ([@Copilot](https://github.com/Copilot))
 - 集成 oxo-license，添加认证/登录系统、export/cluster CLI 子命令 ([@Copilot](https://github.com/Copilot))
 - **核心：** 全面增强 oxo-flow-core ([@Copilot](https://github.com/Copilot))
-- 增强科学传播信息，在 README/文档中添加图库，添加 CLI 集成测试 ([@Copilot](https://github.com/Copilot))
-- 添加包含 8 个示例的工作流图库，从基础到多组学，并附文档和测试 ([@Copilot](https://github.com/Copilot))
+- 增强科学传播信息，在 README/文档中添加画廊，添加 CLI 集成测试 ([@Copilot](https://github.com/Copilot))
+- 添加包含 8 个示例的工作流画廊，从基础到多组学，并附文档和测试 ([@Copilot](https://github.com/Copilot))
 - 移除所有 Snakemake 引用，确立创新优先的传播信息 ([@Copilot](https://github.com/Copilot))
 - 改进验证、来源信息、诊断和 DAG 指标 ([@Copilot](https://github.com/Copilot))
 - **Web：** 添加内嵌前端、新 API 端点、SSE 和 base path 支持 ([@Copilot](https://github.com/Copilot))

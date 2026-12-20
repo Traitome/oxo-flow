@@ -4,12 +4,14 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
     [阅读英文原文](https://traitome.github.io/oxo-flow/latest/commands/agent-docs/)
 
-将面向智能体的文档脚手架生成到项目中，以便 AI 智能体能够安全地操作项目：一个可编辑的 `AGENTS.md` 入口文件、一行 `CLAUDE.md` 导入，以及完整的规范 `SKILL.md` 操作手册。
+将面向智能体的文档脚手架生成到项目中，让 AI 智能体能够安全地操作项目：一个可编辑的 `AGENTS.md` 入口文件、一行 `CLAUDE.md` 导入，以及完整的规范 `SKILL.md` 操作手册。
 
 ---
 
@@ -19,7 +21,7 @@
 oxo-flow agent-docs [OPTIONS]
 ```
 
-适用于任何项目目录——无论是新建还是现有。`oxo-flow init --agent`
+适用于任何项目目录——无论项目是新建还是已有。`oxo-flow init --agent`
 在创建项目时会运行相同的脚手架。
 
 ---
@@ -58,7 +60,7 @@ oxo-flow agent-docs
 
 ### 在 oxo-flow 升级后刷新 {#refresh-after-an-oxo-flow-upgrade}
 
-生成的文件带有写入它们的版本；升级 oxo-flow 后，刷新骨架（这会**覆盖**你对 `AGENTS.md` 的编辑——请先将其复制出来，或将项目特定内容保留在“项目备注”部分，然后再合并回去）：
+生成的文件会带有写入时的版本。升级 oxo-flow 后，刷新骨架（这会**覆盖**你对 `AGENTS.md` 的编辑——请先复制出原有内容，或将项目特定内容保留在“项目备注”部分，刷新后再合并回去）：
 
 ```bash
 oxo-flow agent-docs --force

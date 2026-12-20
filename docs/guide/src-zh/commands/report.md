@@ -227,7 +227,7 @@ oxo-flow report pipeline.oxoflow --versions-yml versions.yml
 
 报告按以下真实性顺序读取三类数据：
 
-1. **检查点**（`.oxo-flow/checkpoint.json`）——实际发生的情况：逐规则成功/失败、退出码、展开命令、stderr/stdout 尾部（检查点携带有界内联摘录——默认每个流前 1 KiB + 后 1 KiB，`OXO_FLOW_TAIL_EXCERPT_BYTES`——失败诊断从 `.oxo-flow/rule-logs/` 下逐运行旁文件读取完整的有界尾部，每流 `OXO_FLOW_OUTPUT_TAIL_BYTES`；旁文件缺失或不可读时降级为内联摘录并明确说明）、耗时/峰值内存/CPU 采样基准、输入文件清单（路径、大小、mtime）和输出校验和（`sha256:`）。由 `oxo-flow run` 生成。
+1. **检查点**（`.oxo-flow/checkpoint.json`）——实际发生的情况：逐规则成功/失败、退出码、展开命令、stderr/stdout 尾部（检查点携带有界内联摘录——默认每个流前 1 KiB + 后 1 KiB，`OXO_FLOW_TAIL_EXCERPT_BYTES`——失败诊断从 `.oxo-flow/rule-logs/` 下逐运行伴随文件读取完整的有界尾部，每流 `OXO_FLOW_OUTPUT_TAIL_BYTES`；伴随文件缺失或不可读时降级为内联摘录并明确说明）、耗时/峰值内存/CPU 采样基准、输入文件清单（路径、大小、mtime）和输出校验和（`sha256:`）。由 `oxo-flow run` 生成。
 2. **工作流配置**——声明的规则、环境和 `[report]` 设置。仅在执行数据不存在处直接使用，并明确标记（“声明模板——无执行记录”）。
 3. **运行时事实**——oxo-flow 引擎版本和平台。
 
@@ -235,7 +235,7 @@ oxo-flow report pipeline.oxoflow --versions-yml versions.yml
 
 ### 失败诊断 {#failure-diagnosis}
 
-失败运行报告以 **Failure Diagnosis** 部分开头：对每条失败规则，列出退出码、受影响下游规则（传递 DAG 依赖者）、可用的 stderr 摘录，以及基于常见失败特征的建议后续步骤（退出 127 命令未找到、退出 137 OOM 终止、退出 124 超时、磁盘已满等）。展示的摘录是规则**完整记录的尾部**：自 OPT-02 起，检查点记录引用旁文件时，报告读取逐运行旁文件（`.oxo-flow/rule-logs/…`），旧检查点则回退到内联文本。旁文件缺失、截断或不可读时，渲染摘录并附加明确的“Stderr/Stdout Tail Unavailable”说明——绝不会静默清空诊断。
+失败运行报告以 **Failure Diagnosis** 部分开头：对每条失败规则，列出退出码、受影响下游规则（传递 DAG 依赖者）、可用的 stderr 摘录，以及基于常见失败特征的建议后续步骤（退出 127 命令未找到、退出 137 OOM 终止、退出 124 超时、磁盘已满等）。展示的摘录是规则**完整记录的尾部**：自 OPT-02 起，检查点记录引用伴随文件时，报告读取逐运行伴随文件（`.oxo-flow/rule-logs/…`），旧检查点则回退到内联文本。伴随文件缺失、截断或不可读时，渲染摘录并附加明确的“Stderr/Stdout Tail Unavailable”说明——绝不会静默清空诊断。
 
 ### 来源证明 {#provenance}
 
@@ -469,7 +469,7 @@ cost_unknown_rules,incomplete_metrics
 
 四个成本预算列（`budget_amount,budget_currency,accrued_cost,cost_unknown_rules`）位于 `recorded_as` 与 `incomplete_metrics` 之间。与其他运行级字段一样，它们在 `TOTAL` 行填写、逐规则行为空。除非工作流声明 `[resource_budget] max_cost` 表，否则为空。无法计算累计时 `accrued_cost` 为空（JSON `accrued` 为 `null`；见 [成本累计](#cost-accrual)），`cost_unknown_rules` 是问题规则名的紧凑列表。无 `max_cost` 的工作流仍输出相同列，四列全空。
 
-未知值留空。秒保留毫秒精度（`10.000`）；字节为整数。保留指标列（`user_seconds`、`system_seconds`、`peak_memory_bytes`）镜像 JSON 模式，在后端报告前保持为空——现在携带它们，可避免未来测量只能到 JSON 消费者。`source_raw_fields` 是 JSON 携带的同一按键排序调度器字段映射，序列化为一个带引号单元格内的紧凑 JSON（source 未记录时为空）。`TOTAL` 行的规则专用列为空，并在 `incomplete_metrics` 中列出部分报告的指标（与 JSON `*_complete` 标志信息相同）。
+未知值留空。秒保留毫秒精度（`10.000`）；字节为整数。保留指标列（`user_seconds`、`system_seconds`、`peak_memory_bytes`）镜像 JSON 模式，在后端报告前保持为空——现在携带它们，可避免未来测量只能被 JSON 使用方读取。`source_raw_fields` 是 JSON 携带的同一按键排序调度器字段映射，序列化为一个带引号单元格内的紧凑 JSON（source 未记录时为空）。`TOTAL` 行的规则专用列为空，并在 `incomplete_metrics` 中列出部分报告的指标（与 JSON `*_complete` 标志信息相同）。
 
 ### Benchmarks CPU 列 {#benchmarks-cpu-column}
 
@@ -493,6 +493,8 @@ cost_unknown_rules,incomplete_metrics
 - `--ai` 将解读作为 AI 生成报告部分纳入（带模型名称和“依赖前请审查”说明）；未配置 AI 提供方时降级为标准报告并警告
 - `--no-timestamps` / `--ci` 控制生成时间戳；`--ci` 遵循 `SOURCE_DATE_EPOCH` 以支持可复现构建
 - PDF 输出使用 `wkhtmltopdf` 转换（上游已归档；二进制缺失时降级为可打印 HTML）：`brew install wkhtmltopdf`（macOS）或 `apt install wkhtmltopdf`（Linux）
+
+
 
 
 

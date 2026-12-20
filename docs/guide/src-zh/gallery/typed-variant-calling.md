@@ -1,4 +1,6 @@
-# 17 — 类型化胚系变异检测 {#17-typed-germline-variant-calling}
+# 17 — 带类型生殖系变异检测 {#17-typed-germline-variant-calling}
+
+
 
 
 
@@ -9,14 +11,14 @@
 
     [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/typed-variant-calling/)
 
-[图库 13](simple-variant-calling.md) 的逐样本 GATK 分析链，增加了完整的
+[画廊 13](simple-variant-calling.md) 的逐样本 GATK 分析链，增加了完整的
 **生物学类型契约**层：每条跨规则边都携带声明的 `[types.*]` 契约 —— 格式、排序顺序、配套索引、参考基因组版本、读组和压缩方式 —— 因此静态 BioType 检查器会在**任何命令运行之前**验证整个数据流。
 
 ## 演示内容 {#what-it-demonstrates}
 
 - 具名、可复用的 `[types.<name>]` 表按名称绑定到规则通道
 - 逐规则 `[rules.types]` 的 `inputs` / `outputs` 通道映射，跨边配对通道
-- 每条跨边界边**两侧都有**契约：生产者格式/排序/索引/版本/读组/压缩与消费者要求对照
+- 每条跨边界边**两侧都有**契约：生产者格式/排序/索引/版本/读组/压缩与使用方要求对照
 - 未类型化的规则（`fastqc`）与类型化规则共存 —— 因为没有规则消耗其输出，检查器保持沉默
 - 真实的预检失败：同一流水线只需破坏一个契约，就会在 `validate` 阶段被 `TYPE-001` 诊断拒绝，而不是运行时才失败
 
@@ -51,7 +53,7 @@ graph TD
 | `dedup_bam` | `bam`、坐标排序、`bai` 索引、`GRCh38`、读组 |
 | `recal_table` | `tsv`（无比对契约 —— 不是 reads 文件） |
 | `recal_bam` | `bam`、坐标排序、`GRCh38`、读组、**无**配套索引 |
-| `germline_gvcf` | `vcf`、bgzip、`GRCh38`、胚系变异属性 |
+| `germline_gvcf` | `vcf`、bgzip、`GRCh38`、生殖系变异属性 |
 
 ## 运行工作流 {#running-the-workflow}
 
@@ -67,11 +69,11 @@ $ oxo-flow validate examples/gallery/17_typed_variant_calling.oxoflow
     ...
 ```
 
-Validate 以 0 退出，并报告**没有错误，也没有类型诊断**：每条跨边界边都恰好形成一对匹配的生产者/消费者通道，因此契约得到满足。`raw/` FASTQ 警告与图库 13 的预期缺失输入提示相同 —— 只有在准备好真实数据后才会消失。
+Validate 以 0 退出，并报告**没有错误，也没有类型诊断**：每条跨边界边都恰好形成一对匹配的生产者/消费方通道，因此契约得到满足。`raw/` FASTQ 警告与画廊 13 的预期缺失输入提示相同 —— 只有在准备好真实数据后才会消失。
 
 ### 契约确实发挥作用 {#the-contract-is-load-bearing}
 
-修改一个消费者要求，使其不再匹配生产者输出 —— 此处要求 `mark_duplicates` 使用 `SAM`，而 `bwa_align` 生成的是 `BAM`：
+修改一个使用方要求，使其不再匹配生产者输出 —— 此处要求 `mark_duplicates` 使用 `SAM`，而 `bwa_align` 生成的是 `BAM`：
 
 ```toml
 [rules.types]
@@ -96,7 +98,7 @@ Plan: would run: 21 | skip: 0 | completed: 0 (DAG size: 21)
 Sample readiness: 0/3 complete, 3 waiting
 ```
 
-计划与图库 13 相同 —— 类型是**静态验证层**；它们不改变执行语义，只影响预检接受哪些内容。7 条模板规则展开为 21 个任务（7 条规则 × 3 个样本）。
+计划与画廊 13 相同 —— 类型是**静态验证层**；它们不改变执行语义，只影响预检接受哪些内容。7 条模板规则展开为 21 个任务（7 条规则 × 3 个样本）。
 
 ### DAG 结构 {#dag-structure}
 
@@ -122,8 +124,8 @@ Critical path: fastp → bwa_align → mark_duplicates → base_recalibrator →
 
 ## 接下来？ {#whats-next}
 
-- 未类型化的基础流水线：[胚系变异检测（简单链）](simple-variant-calling.md)
-- 带队列联合基因分型的完整流水线：[WGS 胚系变异检测](wgs-germline.md)
+- 未带类型的基础流水线：[生殖系变异检测（简单链）](simple-variant-calling.md)
+- 带队列联合基因分型的完整流水线：[WGS 生殖系变异检测](wgs-germline.md)
 - 字段参考：[生物学类型](../reference/workflow-format.md) —— `[types.*]` 表、`[rules.types]` 通道映射和 `TYPE-0xx` 诊断目录。
 
 !!! note "输入数据和环境"

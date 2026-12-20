@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -92,12 +94,10 @@ oxo-flow batch -e "conda: bwa_env" "bwa mem ref.fa {item}" *.fastq.gz
 ```
 
 `conda:` 形式通过引擎自身的 conda 系列命令构建器进行包装
-（参见[环境系统](../reference/environment-system.md#shared-conda-family-lifecycle-create-use-decommission)）：
-每个项都在 `oxo-flow run` 规则会使用的同一环境中运行——
-对于基于文件的规格，为 `<yaml name|stem>-<hash8>`——并将环境的
-`bin/` 置于 `PATH` 的最前面，因此引擎已创建的环境会被
-复用，而不是按手工推导的名称查找。相对规格路径
-会相对于 `--workdir` 解析（与 `run` 使用的锚点相同），而裸
+（参见[环境系统](../reference/environment-system.md#shared-conda-family-lifecycle-create-use-decommission)）。
+每个项都会在 `oxo-flow run` 规则会使用的同一环境中运行；对于基于文件的规格，该环境名为 `<yaml name|stem>-<hash8>`。包装器会将环境的
+`bin/` 置于 `PATH` 最前面，因此会复用引擎已创建的环境，而不是按手工推导的名称查找。相对规格路径
+会相对于 `--workdir` 解析（与 `run` 使用的锚点相同）。裸
 环境名（`-e bwa_env`，无 `kind:` 前缀）会按原样使用——
 诸如 `r-4.4` 这样的带点名称不会被截断。`mamba:` 会被接受并使用
 相同的共享构建器；`pixi:`/`venv:`/`modules:` 会被拒绝，而不是
@@ -108,9 +108,8 @@ oxo-flow batch -e "conda: bwa_env" "bwa mem ref.fa {item}" *.fastq.gz
 再加上 `PATH`、`HOME`、`LANG`、每个 `LC_*`
 变量、`OXO_FLOW_ENV_PASSTHROUGH` 名称，以及
 由 `OXO_FLOW_TMPDIR` 派生的 `TMPDIR`/`TMP`/`TEMP` 三元组——绝不包含
-操作员的环境。`docker:`/`singularity:` 项仅在
-一个方向上属于例外：由于包装器正是从该 shell 运行 `docker run` /
-`singularity exec`，容器守护进程变量
+操作员的环境。`docker:`/`singularity:` 项只有一处单向例外：包装器正是从这个 shell 运行 `docker run` /
+`singularity exec`，因此容器守护进程变量
 （`DOCKER_HOST`、`DOCKER_TLS_VERIFY`、`DOCKER_CERT_PATH`、`DOCKER_CONFIG`、
 `APPTAINER_*`、`SINGULARITY_*`）会为它重新放行，正如规则
 执行器为容器规则放行这些变量一样。参见
@@ -137,9 +136,9 @@ oxo-flow batch -n "fastqc {item}" *.fastq.gz
 ### 试运行 JSON 预览 {#dry-run-json-preview}
 
 使用 `--json-output`（或全局 `--json`）时，试运行预览也会
-以 JSON 形式写入 stdout——在试运行中，预览就是结果，因此
+以 JSON 形式写入 stdout。在试运行中，预览就是结果，因此
 脚本可以消费将要运行的确切命令，而无需执行
-任何内容。无论哪种方式，人类可读的预览都保留在 stderr 上，
+任何内容。无论采用哪种方式，人类可读的预览都保留在 stderr 上，
 因此重定向 stdout 始终会得到纯 JSON：
 
 ```bash
@@ -183,7 +182,7 @@ oxo-flow batch -n --json-output "samtools flagstat {item}" *.bam > preview.json
 - **1** — 任一项失败。逐项失败仍会列在
   输出中以及 `--json-output` 的 `results` 数组中。`--stop-on-error`
   （`-x`）还会在第一个失败项处中止批次，而不是
-  运行其余项。
+  继续运行其余项。
 
 共享的 CLI 退出码约定（`0`/`1`/`2` 在各命令中的含义）
 记录在 [`run`](run.md#exit-codes) 中。

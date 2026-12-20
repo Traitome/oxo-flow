@@ -5,6 +5,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -34,7 +36,7 @@ oxo-flow diff <WORKFLOW_A> <WORKFLOW_B>
 ## 全局选项 {#global-options}
 
 与所有 oxo-flow 命令一样，`diff` 接受全局标志 `--verbose` /
-`-v`（调试级别日志）、`--quiet`（抑制信息性输出——省略版本横幅；`Diff:` 报告和退出码不受影响）、`--no-color`（禁用彩色输出；也遵循 `NO_COLOR` 环境变量），以及 `--json`（在 stdout 上输出一份机器可读的差异文档；抑制人类可读/彩色报告——参见下方的 [JSON 输出](#json-output)）。
+`-v`（调试级别日志）、`--quiet`（抑制信息性输出——省略版本横幅；`Diff:` 报告和退出码不受影响）、`--no-color`（禁用彩色输出，也遵循 `NO_COLOR` 环境变量），以及 `--json`（在 stdout 上输出一份机器可读的差异文档，并抑制人类可读/彩色报告——参见下方的 [JSON 输出](#json-output)）。
 
 ---
 
@@ -66,7 +68,7 @@ Diff: 2 difference(s) between v1.oxoflow and v2.oxoflow:
 
 ## JSON 输出 {#json-output}
 
-使用 `--json` 时，`diff` 会向 stdout 写入**一份** JSON 文档并抑制人类可读报告，因此 CI 和工具可以直接使用该差异：
+使用 `--json` 时，`diff` 会向 stdout 写入**一份** JSON 文档，并抑制人类可读报告，因此 CI 和工具可以直接消费该差异：
 
 ```json
 {

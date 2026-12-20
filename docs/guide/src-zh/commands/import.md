@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -11,7 +13,7 @@
 
 > **要迁移整条流水线？从这里开始：** [从 Nextflow 或 Snakemake 迁移](../how-to/migrate-from-nextflow-snakemake.md) 会带你走完决策树、门禁序列和保真度检查清单。本页是命令参考。
 
-将 Nextflow DSL2 或 Snakemake 的**受支持的确定性子集**转译为原生 `.oxoflow` 工作流，或将 `CITATION.cff` 文件导入工作流 `[citation]` 表。
+将 Nextflow DSL2 或 Snakemake 的**受支持的确定性子集**转译为原生 `.oxoflow` 工作流；或将 `CITATION.cff` 文件导入工作流的 `[citation]` 表。
 
 ## 用法 {#usage}
 
@@ -21,13 +23,13 @@ oxo-flow import [OPTIONS] <SOURCE>
 
 ## 描述 {#description}
 
-`oxo-flow import` 将 process/rule 定义、资源指令、环境、字面量 I/O 模式和 shell 主体提取到 `.oxoflow` 中。它是**确定性转译器，而非解释器**：与源引擎不存在语义对等性，文档化子集之外的每个构造都是硬错误，并会指出该构造（解析级错误会携带源行号）。导入器绝不会凭空生成路径、丢弃语义指令，或写出它无法转译的工作流。
+`oxo-flow import` 会将 process/rule 定义、资源指令、环境、字面量 I/O 模式和 shell 主体提取到 `.oxoflow` 中。它是**确定性转译器，而非解释器**：它与源引擎没有语义对等性。文档化子集之外的每个构造都是硬错误，并会指出该构造（解析级错误会携带源行号）。导入器绝不会凭空生成路径、丢弃语义指令，或写出它无法转译的工作流。
 
-在返回之前，生成的 TOML 会由引擎解析并进行静态校验（`WorkflowConfig::parse` + `validate_format`）。如果生成器产生了无法运行的工作流，导入会失败，且不会写出任何输出文件。
+在返回之前，生成的 TOML 会由引擎解析并进行静态校验（`WorkflowConfig::parse` + `validate_format`）。如果生成器产生了无法运行的工作流，导入会失败，并且不会写出任何输出文件。
 
 ### CITATION.cff {#citationcff}
 
-`oxo-flow import CITATION.cff` 从 Citation File Format 文件（CFF 1.2.0）导入 `[citation]` 表。未提供 `--into` 时，它会生成一个最小工作流（`[workflow]` 名称/版本加上 `[citation]`）；提供 `--into workflow.oxoflow` 时，它会在源 TOML 中**原地**更新顶层 `[citation]` 表：注释、格式、`[[include]]` 指令以及所有其他表均保持不变。现有的 `[citation]` 表会被替换（绝不会重复），如果工作流没有该表，则新增一个。由于源文件是直接编辑而非重新加载，include 模块绝不会被内联，加载时解析的数据（例如 `pairs_file` 或 `sample_pattern` 发现项）也绝不会被具体化。`--from citation-cff` 可作为 `--from cff` 的别名接受。`[[references]]` 不会从 CFF 填充。缺失或非 1.2.0 的 `cff-version` 会被拒绝，并给出明确错误。参见[引用元数据](../reference/workflow-format.md#citation--citation-metadata)。
+`oxo-flow import CITATION.cff` 从 Citation File Format 文件（CFF 1.2.0）导入 `[citation]` 表。未提供 `--into` 时，它会生成一个最小工作流（`[workflow]` 名称/版本加上 `[citation]`）；提供 `--into workflow.oxoflow` 时，它会在源 TOML 中**原地**更新顶层 `[citation]` 表：注释、格式、`[[include]]` 指令以及所有其他表均保持不变。现有的 `[citation]` 表会被替换（绝不会重复）；如果工作流没有该表，则新增一个。由于源文件是直接编辑而非重新加载，include 模块绝不会被内联，加载时解析的数据（例如 `pairs_file` 或 `sample_pattern` 发现项）也绝不会被具体化。`--from citation-cff` 可作为 `--from cff` 的别名接受。`[[references]]` 不会从 CFF 填充。缺失或非 1.2.0 的 `cff-version` 会被拒绝，并给出明确错误。参见[引用元数据](../reference/workflow-format.md#citation--citation-metadata)。
 
 导入的 CFF 值会被规范化，以便生成的工作流始终可以重新导出：作者字段和可选字符串（`doi`、`url`、`repository-code`、`version`、`date-released`、`license`、`abstract`、`type`）会被去除首尾空白，空白的可选值会变为未设置，空白的 `keywords` 条目会被丢弃。空白的普通作者，或所有字段均为空白的结构化作者，会被拒绝并给出明确错误。
 
@@ -166,7 +168,7 @@ scripts/import-execution-equivalence.sh --require-executed --bin ./target/debug/
 scripts/import-execution-equivalence.sh --strict --require-executed --bin ./target/debug/oxo-flow
 ```
 
-`--strict` 和 `--require-executed` 相互独立：`--strict` 仅对实际执行过的 fixture 因**漂移**而失败（退出码 1）——在 `--strict` 下全部 SKIPPED 的运行仍以 0 退出——而 `--require-executed` 在所有 fixture 都因缺少运行时或后端而被 SKIPPED 时因**空泛**而失败（退出码 3）。同时通过两者要求确实发生了运行*并且*没有任何漂移。默认仍为仅报告。使用 `--require-executed` 时，未生成完整报告的 harness（任何非 0、1 或 3 的运行器状态）会被暴露出来，而不是被仅报告模式吞掉；用法错误（包括缺少 `--bin` 值）以 2 退出。
+`--strict` 和 `--require-executed` 相互独立：`--strict` 仅在实际执行过的 fixture 出现**漂移**时失败（退出码 1）——在 `--strict` 下全部 SKIPPED 的运行仍以 0 退出。`--require-executed` 则在所有 fixture 都因缺少运行时或后端而被 SKIPPED 时，因报告**空泛**而失败（退出码 3）。同时通过两者要求确实发生了运行，*并且*没有任何漂移。默认仍为仅报告。使用 `--require-executed` 时，未生成完整报告的 harness（任何非 0、1 或 3 的运行器状态）会被暴露出来，而不是被仅报告模式吞掉；用法错误（包括缺少 `--bin` 值）以 2 退出。
 
 ## 示例 {#examples}
 

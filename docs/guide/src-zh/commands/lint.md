@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -78,17 +80,17 @@ Summary: 0 errors, 1 warning, 3 info
 
 `Summary: N errors, M warnings, K info` 属于输出契约，在**每次**人类可读运行时打印——包括解析失败：lint 在错误块和退出 1 结果前打印 `Summary: 1 error, 0 warnings, 0 info`（解析错误计为一个错误）。因此抓取摘要的脚本在 lint 失败时也能依赖它。
 
-`lint` 包含每个 `validate` 错误，包括 [E024](../reference/glossary.md#diagnostic-codes)：引擎保留占位符在当前界面永远无法替换（无 `log =` 的 `{log}`/`{log[0]}`，N > 0 的 `{log[N]}`，无内存的 `{memory}`，transform combine shell 外的 `{chunks}`，以及无 `[[values]]` 表或规则扇出绑定可提供的 `{values.<name>}` 引用——这是无歧义命名空间形式，而裸 `{name}` 可能是合法 shell 花括号程序并保持字面）。声明表、样本对/组元数据列、`sample`/`group`、`input_groups` 键，或真实消费者上发现的 `output_pattern` 通配符，都会绑定 `{values.<name>}` 并抑制发现；scatter 变量不会（scatter 仅处理通配符——裸 `{scatter_variable}` 有效，`{values.<scatter_variable>}` 为 E024），`envvars` 值、字符串参数值和 `benchmark` 路径也不会——即使声明表或绑定组合名称，这些界面也绝不接受命名空间展开。完整界面列表见 [`validate`](validate.md)。
+`lint` 包含每个 `validate` 错误，包括 [E024](../reference/glossary.md#diagnostic-codes)：引擎保留占位符在当前界面永远无法替换（无 `log =` 的 `{log}`/`{log[0]}`，N > 0 的 `{log[N]}`，无内存的 `{memory}`，transform combine shell 外的 `{chunks}`，以及无 `[[values]]` 表或规则扇出绑定可提供的 `{values.<name>}` 引用——这是无歧义命名空间形式，而裸 `{name}` 可能是合法 shell 花括号程序并保持字面）。声明表、样本对/组元数据列、`sample`/`group`、`input_groups` 键，或真实使用方上发现的 `output_pattern` 通配符，都会绑定 `{values.<name>}` 并抑制发现；scatter 变量不会（scatter 仅处理通配符——裸 `{scatter_variable}` 有效，`{values.<scatter_variable>}` 为 E024），`envvars` 值、字符串参数值和 `benchmark` 路径也不会——即使声明表或绑定组合名称，这些界面也绝不接受命名空间展开。完整界面列表见 [`validate`](validate.md)。
 
 `W034`（越界 `{input[N]}`/`{output[N]}` 引用或规则未声明的命名键）和 `W024`（无声明来源通配符）为警告；措辞现区分界面：`output` 路径未绑定通配符由 `run` 在规则派生前拒绝，`input` 路径未绑定通配符保持字面，仅 shell token 按字面执行。通配符名匹配 `[config]` 键时，W024 提示可能拼写错误（`{outdir}` → `{config.outdir}`）。
 
 W024 扫描 **shell** 界面，使用引擎 shell 感知花括号遍历（与执行期占位符门禁相同）：`${VAR}` 是 shell 参数展开而非引擎占位符，因此 `shell = "X=1; echo ${X} > {output}"` 不产生通配符警告。逐实例扇出展开和执行器渲染器应用相同规则并保持整个 `${...}` 组不变（`echo ${threads}` 原样到达 shell，绝不变成 `${4}`；即使 `{sample}` 扇出，`${q:-{sample}}` 仍保持字面）。路径界面——`input`、`output`、`log`、`benchmark` 和 `script`——由引擎渲染而非 shell 解析，因此保留普通通配符扫描；即使解释器引导的 `script` 声明也作为一个路径界面字段扫描，而非按 shell 解析。
 
-[W007](../reference/glossary.md#diagnostic-codes) 建议 `target = true`：标记为 target 的规则在 `oxo-flow run` 无显式 `-t` 时默认构建，因此标记最终叶规则（如上 `fastqc`）使其进入默认运行——见[工作流格式：优先级与目标](../reference/workflow-format.md#priority-and-targeting)。[W025](../reference/glossary.md#diagnostic-codes) 标记已弃用的规则级 `threads = N` / `memory = "8G"` 字段（v0.4 起由 `[rules.resources]` 取代），使旧工作流显现迁移而非静默沿用旧设置——见[工作流格式：规则资源](../reference/workflow-format.md#resources-extended)。[W031](../reference/glossary.md#diagnostic-codes) 标记读取 `when` 门控生产者输出、却无自身 `when` 门禁的消费者：生产者门禁关闭时文件不出现，消费者输入在计划期无法解析（dry-run `input ✗`）或运行直接失败。通配符模板在规范化每个 `{...}` 占位符后匹配，完全字面路径按字面匹配——门控生产者的字面输入同样危险。修复为消费者加匹配 `when` 门禁，或拆成 `when` 门控变体（`multiqc`/`multiqc_pseudo` 惯例）。声明容忍缺失生产者的消费者不标记：`optional = true` / `"any"` 规则、`input_groups` 磁盘发现回退，以及已有任何 `when` 门禁的消费者。
+[W007](../reference/glossary.md#diagnostic-codes) 建议 `target = true`：标记为 target 的规则在 `oxo-flow run` 无显式 `-t` 时默认构建，因此标记最终叶规则（如上 `fastqc`）使其进入默认运行——见[工作流格式：优先级与目标](../reference/workflow-format.md#priority-and-targeting)。[W025](../reference/glossary.md#diagnostic-codes) 标记已弃用的规则级 `threads = N` / `memory = "8G"` 字段（v0.4 起由 `[rules.resources]` 取代），使旧工作流显现迁移而非静默沿用旧设置——见[工作流格式：规则资源](../reference/workflow-format.md#resources-extended)。[W031](../reference/glossary.md#diagnostic-codes) 标记读取 `when` 门控生产者输出、却无自身 `when` 门禁的使用方：生产者门禁关闭时文件不出现，使用方输入在计划期无法解析（dry-run `input ✗`）或运行直接失败。通配符模板在规范化每个 `{...}` 占位符后匹配，完全字面路径按字面匹配——门控生产者的字面输入同样危险。修复为使用方加匹配 `when` 门禁，或拆成 `when` 门控变体（`multiqc`/`multiqc_pseudo` 惯例）。声明容忍缺失生产者的使用方不标记：`optional = true` / `"any"` 规则、`input_groups` 磁盘发现回退，以及已有任何 `when` 门禁的使用方。
 
-[W033](../reference/glossary.md#diagnostic-codes) 标记两规则写同一输出路径——包括同模板不同通配符名（`variants/{smp}.vcf` 对 `variants/{sample}.vcf`）和相同字面路径。引擎不拒绝运行：两规则均执行，后完成者静默覆盖前者（实测运行报告成功且两冲突规则均执行），因此下游消费错误文件。修复为每写入者独立输出目录——或两规则为互斥替代时加 `when` 门禁（`wgs_coverage`/`wes_coverage` 惯例）。多生产者输出仍是支持功能，因此为警告而非错误。`{config.*}` 占位符在比较模板前按解析配置展开，因此 `out_dir = "results"` 时 `{config.out_dir}/{sample}.vcf` 与字面 `results/{sample}.vcf` 冲突；值不同时不与 `{config.alt_dir}/{sample}.vcf` 冲突。
+[W033](../reference/glossary.md#diagnostic-codes) 标记两条规则写同一输出路径——包括同模板不同通配符名（`variants/{smp}.vcf` 对 `variants/{sample}.vcf`）和相同字面路径。引擎不会拒绝运行：两条规则均执行，后完成者会静默覆盖前者（实测运行报告成功，且两条冲突规则均执行），因此下游会消费错误的文件。修复方式是为每个写入者使用独立的输出目录；或在两条规则互斥替代时添加 `when` 门禁（`wgs_coverage`/`wes_coverage` 惯例）。多生产者输出仍是受支持的功能，因此这里为警告而非错误。`{config.*}` 占位符在比较模板前按解析配置展开，因此 `out_dir = "results"` 时，`{config.out_dir}/{sample}.vcf` 与字面 `results/{sample}.vcf` 冲突；值不同时不与 `{config.alt_dir}/{sample}.vcf` 冲突。
 
-两写入者均带 meaningful `when` 门禁，且为同一表达式的**互补空字符串检查**——一侧 `X != ''`，另一侧 `X == ''`（配对/仅肿瘤 `mutect2_paired`/`mutect2_tumoronly` 形态）——每规则恰在另一规则不运行时运行，因此永不竞争，运行时冲突不可达。W033 随后降为 **info** 注记并点名共享表达式（“… their `when` gates are complementary on 'X' — collision is not reachable at runtime”）而非警告。检测有意保持狭窄：仅单个顶层 `==`/`!=`，右侧为字面空字符串 `''` 或 `""`，左侧两侧为相同裸 `config.<name>` 或 `wildcard.<name>` 引用。这些是执行器以精确互补语义比较的唯一左侧形式——复合条件（`&&`/`||`）、其他比较运算符（`==`/`!=` 除外）、函数调用或无资格标识符左侧、不同表达式、非空或未加引号右侧，以及任一写入者无门禁，均保持普通警告——语法互补不能证明运行时互补（共享析取项会使两门禁都短路为真；执行器无法解析为引用的内容回退默认真判决）。参见[故障排除 → 输出冲突](../how-to/troubleshooting.md#output-collisions-silent-overwrite)。
+两个写入者均带有有意义的 `when` 门禁，且为同一表达式的**互补空字符串检查**——一侧 `X != ''`，另一侧 `X == ''`（配对/仅肿瘤 `mutect2_paired`/`mutect2_tumoronly` 形态）。此时每条规则恰好只在另一条规则不运行时运行，因此永不竞争，运行时冲突不可达。W033 随后降为 **info** 注记并点名共享表达式（“… their `when` gates are complementary on 'X' — collision is not reachable at runtime”），而不是警告。检测有意保持狭窄：仅单个顶层 `==`/`!=`，右侧为字面空字符串 `''` 或 `""`，左侧两侧为相同裸 `config.<name>` 或 `wildcard.<name>` 引用。这些是执行器以精确互补语义比较的唯一左侧形式。复合条件（`&&`/`||`）、其他比较运算符（`==`/`!=` 除外）、函数调用或无资格标识符左侧、不同表达式、非空或未加引号右侧，以及任一写入者无门禁，均保持普通警告——语法互补不能证明运行时互补（共享析取项会使两个门禁都短路为真；执行器无法解析为引用的内容会回退默认真判决）。参见[故障排除 → 输出冲突](../how-to/troubleshooting.md#output-collisions-silent-overwrite)。
 
 [W034](../reference/glossary.md#diagnostic-codes) 标记越界 `{input[N]}` / `{output[N]}` 占位符，或规则未声明的 `{input.key}` / `{output.key}`。替换循环仅渲染 `0..len` 索引（列表形式：声明顺序；映射形式：键排序；目录形式：单条目），且仅渲染已声明命名键——其他内容在渲染后保持字面花括号文本，工具收到 `{input[5]}` 等路径并以无关“文件不存在”错误失败，掩盖真正错误。修复取决于输入形状：使用范围内索引（映射索引遵循排序键而非文本顺序），改用裸 `{input}` / `{output}` 插值全部条目，或——带角色 IO 的首选——声明映射并使用命名访问（`tumor = "..."` + `{input.tumor}`），也可抵御重排。渲染脚本中的注释行豁免，`script` 路径与内联 `shell` 同样检查。
 
@@ -101,11 +103,11 @@ api_token = { default = "sk-...", sensitive = true }
 
 声明敏感键经环境路由并在磁盘脱敏，因此 W032 绝不标记它们——见 [`[config]`——配置变量](../reference/workflow-format.md#config-configuration-variables)。
 
-[W035](../reference/glossary.md#diagnostic-codes) 标记命令读取 shell glob（如 `cat stats/*.count.txt`）却无输入声明的规则。glob 由 shell 运行时展开，DAG 构建器看不到具体文件：规则不会与生产者建立边，可能在文件存在前调度，并以 `cat: 'stats/*.count.txt': No such file or directory` 失败。修复为在 `input = [...]` 声明 glob——glob 输入由 DAG 构建器编译并连接每个匹配生产者输出，因此创建真实边——或汇集/扇入步骤用 `expand_inputs` 列出文件。模式参数（`find data -name '*.tmp'`）和清理命令（`rm -rf build/*`）不是数据读取，不标记。
+[W035](../reference/glossary.md#diagnostic-codes) 标记命令读取 shell glob（如 `cat stats/*.count.txt`）却没有输入声明的规则。glob 由 shell 在运行时展开，DAG 构建器看不到具体文件：规则不会与生产者建立边，可能在文件存在前调度，并以 `cat: 'stats/*.count.txt': No such file or directory` 失败。修复方式是在 `input = [...]` 中声明 glob——glob 输入由 DAG 构建器编译并连接到每个匹配的生产者输出，因此会创建真实边；或在汇集/扇入步骤中用 `expand_inputs` 列出文件。模式参数（`find data -name '*.tmp'`）和清理命令（`rm -rf build/*`）不是数据读取，不会标记。
 
-[W036](../reference/glossary.md#diagnostic-codes) 标记声明 `input_function` 的规则。该字段会被解析和往返，但引擎不执行动态输入解析——函数绝不调用，因此规则输入列表保持声明原样。由于 `input_function` 还会抑制 W035 的 glob-only 启发式，未声明 glob 规则否则看似静默安全；W036 同时触发，使缺失动态行为绝不不可见。修复为静态声明输入（`input = [...]`、glob 输入或 `expand_inputs`）。
+[W036](../reference/glossary.md#diagnostic-codes) 标记声明 `input_function` 的规则。该字段会被解析并往返，但引擎不执行动态输入解析——函数绝不会被调用，因此规则输入列表保持声明原样。由于 `input_function` 还会抑制 W035 的 glob-only 启发式，未声明 glob 输入的规则看起来会静默安全；W036 会同时触发，使缺失的动态行为绝不不可见。修复方式是静态声明输入（`input = [...]`、glob 输入或 `expand_inputs`）。
 
-[W037](../reference/glossary.md#diagnostic-codes) 标记 `resource_hint` 设置 `runtime` 或 `io_bound` 的规则。两字段会被解析和往返，但无消费者——内存估算器只读 `input_size` 和 `memory_scale`。修复为声明强制限制（`resources.time_limit`、`resources.memory`、`resources.threads`）；保留提示仍是合法 TOML，外部工具可继续写入。
+[W037](../reference/glossary.md#diagnostic-codes) 标记 `resource_hint` 设置 `runtime` 或 `io_bound` 的规则。两字段会被解析和往返，但无使用方——内存估算器只读 `input_size` 和 `memory_scale`。修复为声明强制限制（`resources.time_limit`、`resources.memory`、`resources.threads`）；保留提示仍是合法 TOML，外部工具可继续写入。
 
 [W039](../reference/glossary.md#diagnostic-codes) 标记带引擎不识别的点分 `{namespace.key}` 占位符——如本意 `{meta.batch}` 却写 `{metadata.batch}`。裸 `{token}` 通配符已有未知通配符警告，`{input.…}`/`{output.…}` 错误有各自 W034 检查，但不认识的*点分*命名空间曾穿过所有守卫：token 渲染为字面花括号文本，工具在看似有效输入上失败。拼写为前缀扩展或截断形式时，诊断建议最近识别命名空间（`metadata` → `meta`，`conf` → `config`）；awk `'{print $1}'` 等 shell 花括号文本和注释行不标记。
 

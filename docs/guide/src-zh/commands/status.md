@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -133,7 +135,7 @@ Running rules:
 "running": ["align"]
 ```
 
-下次 `run` 或 `resume` 时，仍在展开工作流中的规则会重新执行——其部分输出绝不会通过新鲜度门禁——其已完成下游也会随之失效。**从工作流移除的**规则和**被 `when` 门禁跳过的**规则（包括来源感知计划实际剪除的依赖者；硬输入文件已存在的依赖者不会被剪除，并保持为中断种子）则会清除临时运行/中断标记，避免显示为幽灵运行；不可信输出否决转移到持久化 `rerun_required` 集合，它**不**显示在 `Running` 下，但会使后续符合条件的运行（门禁重新启用、规则重新加入）失效并重新执行规则，而不是信任部分输出。终止执行和显式失效会清除否决；对于永久从工作流移除的规则，其否决会无限期保留，因此重新加入它仍会重新执行部分输出（`resume` 会持续提示，直到它被重新执行、失效或检查点被清理）。每种终止判定——成功、失败、取消或任何跳过（when-false、可选输入缺失、无 shell/脚本）——都会清除临时标记；当跳过/剪除规则有非终止 `rule_runs` 记录时，该记录会重写为终止 `skipped` 并注明原因，同时保留命令/时间戳/尾部。在 `--samples` 试点/子集运行期间，移除规则剪除会**完全**跳过（包括真正从工作流移除的规则），因此没有配置实例会在试点中途丢失中断标记；下次未过滤运行会剪除真正移除的规则，并重新执行未选中的实例。检查点无法判断存活进程是否拥有 `running` 条目；活跃运行会保留标记直到规则结算。最近一次尝试被中断的已完成规则也会出现在[陈旧原因](#staleness-reasons)下，原因为 `interrupted`。
+下次 `run` 或 `resume` 时，仍在展开工作流中的规则会重新执行——其部分输出绝不会通过新鲜度门禁——其已完成下游也会随之失效。**从工作流移除的**规则和**被 `when` 门禁跳过的**规则（包括来源感知计划实际剪枝的下游规则；硬输入文件已存在的下游规则不会被剪枝，并保持为中断种子）则会清除临时运行/中断标记，避免显示为幽灵运行；不可信输出否决转移到持久化 `rerun_required` 集合，它**不**显示在 `Running` 下，但会使后续符合条件的运行（门禁重新启用、规则重新加入）失效并重新执行规则，而不是信任部分输出。终止执行和显式失效会清除否决；对于永久从工作流移除的规则，其否决会无限期保留，因此重新加入它仍会重新执行部分输出（`resume` 会持续提示，直到它被重新执行、失效或检查点被清理）。每种终止判定——成功、失败、取消或任何跳过（when-false、可选输入缺失、无 shell/脚本）——都会清除临时标记；当跳过/剪枝规则有非终止 `rule_runs` 记录时，该记录会重写为终止 `skipped` 并注明原因，同时保留命令/时间戳/尾部。在 `--samples` 试点/子集运行期间，移除规则剪枝会**完全**跳过（包括真正从工作流移除的规则），因此没有配置实例会在试点中途丢失中断标记；下次未过滤运行会剪枝真正移除的规则，并重新执行未选中的实例。检查点无法判断存活进程是否拥有 `running` 条目；活跃运行会保留标记直到规则结算。最近一次尝试被中断的已完成规则也会出现在[陈旧原因](#staleness-reasons)下，原因为 `interrupted`。
 
 !!! note "Web 运行监控界面"
     CLI `status` 视图直接读取检查点（包括持久化 `interrupted_rules` 标记）。Web 运行监控器的节点投影（`/api/runs/{id}/status`）从运行行和检查点 `running` 集合/执行日志派生实时节点，目前不消费 CLI 专有的 `interrupted_rules`/`rerun_required` 标记——如果对账已清除 `running` 但下次运行尚未执行时在那里检查检查点，这会是一个残余问题。
@@ -282,7 +284,7 @@ Rule timings: (top 3, total 45.2s)
 }
 ```
 
-检查点解析/加载失败时 `code` 为 `CHECKPOINT`；消息携带与人工 stderr 报告相同的细节（包括将工作流文件当作检查点的错误）。因此消费者可在 `validate`、`lint`、`dry-run` 和 `status` 间解析同一种文档形状。
+检查点解析/加载失败时 `code` 为 `CHECKPOINT`；消息携带与供人阅读的 stderr 报告相同的细节（包括将工作流文件当作检查点的错误）。因此使用方可在 `validate`、`lint`、`dry-run` 和 `status` 间解析同一种文档形状。
 
 **零字节或仅空白**检查点会以相同 `CHECKPOINT` 信封被拒绝，而不是报告 `Completed: 0` 并退出 0——它不是“完成了零个工作”的运行，而是尚无运行写入状态的文件。措辞与 [`wait`](wait.md) **逐字**共享（同一句子，无命令前缀）：`the checkpoint at '…' is empty — no run has
 written its state there`（`wait` 保持其文档规定的 no-run 退出码 `4`；`status` 退出 `1`）。
@@ -360,7 +362,7 @@ written its state there`（`wait` 保持其文档规定的 no-run 退出码 `4`�
 
 `rule_runs` 按规则实例记录上次执行尝试实际做了什么：退出码、展开命令、终止 `status`、`skip_reason`、`signal`、`started_at`/`finished_at` 和捕获输出尾部。自 issue #1520 OPT-02 起，内联 `stdout_tail` / `stderr_tail` 是**有界摘录**——每流最多 2 KiB（前 1 KiB + 后 1 KiB，`OXO_FLOW_TAIL_EXCERPT_BYTES`），由 `…` 标记连接——而完整受限尾部（`OXO_FLOW_OUTPUT_TAIL_BYTES`，默认每流 64 KiB）位于检查点旁 `.oxo-flow/rule-logs/` 下的每运行**伴随文件**，由记录的 `stdout_tail_sidecar` / `stderr_tail_sidecar` 引用（相对于工作目录的路径，实例名称百分号编码，例如 `trim%3Afastq.stderr.tail`），并附带精确 `*_tail_sidecar_bytes` 长度。输出可装入摘录的安静规则完全不记录伴随文件；需要完整尾部的 `report` 和 AI 入口通过 stat-first 门禁读取伴随文件，缺失、非普通、截断或超限伴随文件会报告为未知（摘录加明确的不可用说明）——绝不会是空成功。OPT-02 前写入的检查点将完整尾部内联且无伴随文件引用，仍可原样读取。
 
-上述每个键为空时都会从 JSON 省略——没有 `[config]`、临时规则、when 门禁和重入的最小工作流写入小得多的检查点，仅含 15 个键：`checkpoint_format_version`、`completed_rules`、`failed_rules`、`benchmarks`、`workflow_path`、`workdir`、`env_lock_identity`、`hostname`、`rule_fingerprints`、`rule_fingerprints_no_input`、`output_manifests`、`resource_usage`、`rule_runs`、`workflow_content_hash` 和 `workflow_resolved_hash`。
+上述每个键为空时都会从 JSON 中省略——没有 `[config]`、临时规则、when 门禁和重入的最小工作流写入小得多的检查点，仅含 15 个键：`checkpoint_format_version`、`completed_rules`、`failed_rules`、`benchmarks`、`workflow_path`、`workdir`、`env_lock_identity`、`hostname`、`rule_fingerprints`、`rule_fingerprints_no_input`、`output_manifests`、`resource_usage`、`rule_runs`、`workflow_content_hash` 和 `workflow_resolved_hash`。
 
 ---
 

@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -114,7 +115,7 @@ when = "wildcard.group == 'case' && config.min_coverage >= 20"
 
 **逐实例条件中的运行时文件探测与读取器（`W047`）。** 将 `wildcard.<key>`（或 `{meta.<column>}`）谓词与 `file_exists('results/reference/.long_contig.flag')` 等运行时文件原子或运行时读取器（`wc_lines`、`reads_count`、`file_size`、`regex_extract`）混合的逐实例条件仍在 DAG 构建时决定（遵循 `wildcard.`/`{meta.}` 规则）。在新工作目录上，生产者规则在运行期间写入的标志尚不存在，因此计划时判定为 false，该实例绝不进入计划。后续生产者无法重新接纳被丢弃的实例 —— 互补的 `!file_exists(...)` 可能先被计划，然后在标志存在时于运行时跳过，导致没有输出。因此 `dry-run` 和 `run` 会发出 **W047**，指明规则、引用的 `wildcard.<key>` / `{meta.<column>}` 上下文和值（结构化记录中的 `wildcard_context` / `meta_context`）、原始条件、展开后的具体缺失路径，以及任何生产者规则；`--json` 的 `plan_warnings` 中出现相同结构化警告。变通方案：计划前确保正向缺失路径存在（例如 `touch results/reference/.long_contig.flag`），安排输入使其在构建计划时存在，或将运行时文件项替换为计划阶段谓词（`config.*`、`wildcard.*`、`{meta.*}`）。非匹配通配符或配置标志的普通计划阶段裁剪保持静默 —— 只有无法确定的运行时文件原子实际导致丢弃时，W047 才会触发。
 
-极性和归属决定补救方式：只为正向极性、非待生成目标的缺失路径提供预创建建议。`!file_exists(...)` 下的缺失目标已因不存在而满足，绝不报告或建议预创建（预创建会关闭门禁）；同时依赖 `!file_exists('a.flag')` 和 `file_exists('b.flag')` 的丢弃只指明 `b.flag`。运行时读取器路径在通配符展开后记录（`counts/S1.txt`，绝不是 `counts/{sample}.txt`）。待生成输出和 `produced_by` 匹配在域值（样本组、配对、`[[values]]`、scatter）上展开的**具体实例化**输出路径，绝非原始模板：单样本 `S1` 的生产者声明 `out/{sample}.txt`，生成 `out/S1.txt`，因此陈旧或缺失的 `out/summary.txt` 属于普通路径（非待生成），不归因于该生产者。陈旧的待生成输出（磁盘存在且是本次运行的具体输出）即使在 `!(wc_lines('counts.txt') > 100)` 这类否定运行时读取器下也会报告；待生成输出路径使用非预创建措辞（`pending output path(s) not yet regenerated`，说明生产者会在运行期间重新生成），而缺失的否定 `file_exists` 或缺失的非待生成读取器路径不报告。运行中实例化的运行时 `output_pattern` 消费者使用相同警告，但措辞针对运行时（`during runtime output_pattern instantiation`），即使警告在计划后记录，`run --json` 也会携带。
+极性和归属决定补救方式：只为正向极性、非待生成目标的缺失路径提供预创建建议。`!file_exists(...)` 下的缺失目标已因不存在而满足，绝不报告或建议预创建（预创建会关闭门禁）；同时依赖 `!file_exists('a.flag')` 和 `file_exists('b.flag')` 的丢弃只指明 `b.flag`。运行时读取器路径在通配符展开后记录（`counts/S1.txt`，绝不是 `counts/{sample}.txt`）。待生成输出和 `produced_by` 匹配在域值（样本组、配对、`[[values]]`、scatter）上展开的**具体实例化**输出路径，绝非原始模板：单样本 `S1` 的生产者声明 `out/{sample}.txt`，生成 `out/S1.txt`，因此陈旧或缺失的 `out/summary.txt` 属于普通路径（非待生成），不归因于该生产者。陈旧的待生成输出（磁盘存在且是本次运行的具体输出）即使在 `!(wc_lines('counts.txt') > 100)` 这类否定运行时读取器下也会报告；待生成输出路径使用非预创建措辞（`pending output path(s) not yet regenerated`，说明生产者会在运行期间重新生成），而缺失的否定 `file_exists` 或缺失的非待生成读取器路径不报告。运行中实例化的运行时 `output_pattern` 使用方使用相同警告，但措辞针对运行时（`during runtime output_pattern instantiation`），即使警告在计划后记录，`run --json` 也会携带。
 
 **作用域与发出说明。** W047 仅在通配符或运行时 `output_pattern` 展开期间求值逐实例 `when` 时产生。非通配符规则级 `when` 不会从计划过滤（没有逐实例展开），因此在执行时求值，绝不会从计划丢弃，也不发 W047。核心使用 `tracing::warn!` 发出警告，因此任何展开通配符的命令（`validate`、`lint`、`touch`、`dry-run --samples` 等）都可能每进程打印一次 W047 行；相同警告的重复展开会去重，`dry-run --json` 和 `run --json` 提供结构化 `plan_warnings` JSON 键。规则级待生成检测（`when = "wc_lines('out/S1.txt') > 100"` 等非实例化条件）也使用具体实例输出，因此匹配原始通配符模板的未实例化名称不会被错误延迟。每次展开最多保留 100 条不同警告，并抑制完全重复项。
 

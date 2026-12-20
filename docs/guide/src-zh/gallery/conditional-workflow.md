@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -32,7 +34,7 @@ graph TD
     E --> F
 ```
 
-`align` 和 `fastqc` 并行启动。比对结果供给三个消费者：胚系变异检测，以及两个互斥的覆盖度规则 —— `wgs_coverage` 和 `wes_coverage`，每次调用由 `config.sequencing_mode` 选择其中一个运行。注释由 `config.run_annotation && config.min_coverage >= 20` 控制，最终报告收集所有内容，包括质控分支。
+`align` 和 `fastqc` 并行启动。比对结果供给三个下游通道：生殖系变异检测，以及两个互斥的覆盖度规则 —— `wgs_coverage` 和 `wes_coverage`，每次调用由 `config.sequencing_mode` 选择其中一个运行。注释由 `config.run_annotation && config.min_coverage >= 20` 控制，最终报告收集所有内容，包括质控分支。
 
 ## 工作流定义 {#workflow-definition}
 
@@ -88,7 +90,7 @@ Depth: 4, Width: 3, Critical path: 4 steps
 Critical path: align → haplotype_caller → vep_annotate → report
 ```
 
-`graph` 命令展示的是模板 DAG（展开前 —— 参见[图库索引](index.md#quick-start)中的说明）。关键路径经过变异检测和注释；覆盖度规则与 `fastqc` 是挂接在其上的并行分支。
+`graph` 命令展示的是模板 DAG（展开前 —— 参见[画廊索引](index.md#quick-start)中的说明）。关键路径经过变异检测和注释；覆盖度规则与 `fastqc` 是挂接在其上的并行分支。
 
 ## 预期输出 {#expected-outputs}
 

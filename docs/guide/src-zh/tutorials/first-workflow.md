@@ -4,19 +4,21 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
     [阅读英文原文](https://traitome.github.io/oxo-flow/latest/tutorials/first-workflow/)
 
-本教程从零带你构建真实的生物信息学工作流。你将创建一条质控流水线，使用 FastQC 和 fastp 处理 FASTQ 文件，然后生成汇总报告。
+本教程带你从零构建一个贴近实际使用的生物信息学工作流。你将创建一条质控流水线，先用 FastQC 和 fastp 处理 FASTQ 文件，再生成汇总报告。
 
 ---
 
 ## 前提条件 {#prerequisites}
 
 - [已安装 oxo-flow](./installation.md)
-- 双端 FASTQ 文件（或愿意创建测试文件）
+- 双端 FASTQ 文件（或自行创建测试文件）
 - 环境管理需要 **conda** 或 **mamba**。
     - *如果没有，我们推荐 [Miniforge3](https://github.com/conda-forge/miniforge#miniforge3)，它同时包含 conda 和 mamba。*
 
@@ -57,7 +59,7 @@ dependencies:
     `{config.samples_dir}` 引用 `[config]` 部分定义的 `samples_dir` 变量。这样可以集中管理路径和设置。
 
 !!! info "通配符模式"
-    下方文件路径中的 `{sample}` 是**通配符**。要展开它，请在 `[workflow]` 部分声明 `sample_pattern`：oxo-flow 扫描 `raw_data` 目录中匹配 `{sample}_R1.fastq.gz` 的文件，提取样本名称，并为找到的每个样本自动生成任务。
+    下方文件路径中的 `{sample}` 是**通配符**。要展开它，请在 `[workflow]` 部分声明 `sample_pattern`。oxo-flow 会扫描 `raw_data` 目录中匹配 `{sample}_R1.fastq.gz` 的文件，提取样本名称，并为找到的每个样本自动生成任务。
 
 ```toml
 [workflow]
@@ -176,7 +178,7 @@ graph TD
 !!! info "两种依赖机制"
     oxo-flow 支持两种依赖声明方式：
 
-    1. **基于文件（自动）** —— 如果规则 B 的 `input` 与规则 A 的 `output` 匹配，则推断出边。本教程只使用此机制：`fastp_trim → fastqc_trimmed`（修剪后的 reads）和 `fastqc_raw / fastqc_trimmed → multiqc`（质控报告）。
+    1. **基于文件（自动）** —— 如果规则 B 的 `input` 与规则 A 的 `output` 匹配，则自动推断依赖边。本教程只使用此机制：`fastp_trim → fastqc_trimmed`（修剪后的 reads）和 `fastqc_raw / fastqc_trimmed → multiqc`（质控报告）。
     2. **`depends_on`（显式）** —— 列出必须先完成的规则名称，即使不存在直接文件匹配。适用于无输出的设置规则：
 
     ```toml
@@ -197,7 +199,7 @@ graph TD
 
 ## 5. 准备测试数据 {#5-prepare-test-data}
 
-本教程创建最小测试文件供 oxo-flow 处理。它们必须是*可解析* FASTQ —— 每条记录 4 行，序列和质量行长度相同 —— 否则 FastQC/fastp 会以 `SequenceFormatException` 中止，而不是生成报告：
+本教程创建最小测试文件供 oxo-flow 处理。这些文件必须是*可解析* FASTQ —— 每条记录占 4 行，且序列行和质量行长度相同 —— 否则 FastQC/fastp 会因 `SequenceFormatException` 中止，而不是生成报告：
 
 ```bash
 mkdir -p raw_data
@@ -298,7 +300,7 @@ Summary: 7 rules, total 26 threads declared, max 4 threads/rule
 To execute:  oxo-flow run qc-pipeline.oxoflow -j 2
 ```
 
-试运行已将 `{sample}` 通配符展开为逐样本任务：三条逐样本规则变为每个发现的样本一个任务（`_auto-discovered_sample1`、`_auto-discovered_sample2`），而 `multiqc`（输入输出均不含 `{sample}`）保持单任务，共 7 个任务。（上方记录经过删节 —— 真实输出还打印检查点行、每个具体路径的任务 `input ✓/✗` 状态，以及每个任务的 `command:` 行。）没有规则生产的必需源输入缺失 —— 或被 E011 阻止的 shell —— 也会使 `dry-run` 失败（非零退出，与 `run` 相同的拒绝，但仍打印计划供检查，不提供建议运行命令）；输入缺失的可选规则被归类为跳过，计划仍可运行。
+试运行已将 `{sample}` 通配符展开为逐样本任务：三条逐样本规则变为每个发现的样本一个任务（`_auto-discovered_sample1`、`_auto-discovered_sample2`），而 `multiqc`（输入输出均不含 `{sample}`）保持单任务，共 7 个任务。（上方记录经过删节 —— 真实输出还打印检查点行、每个具体路径的任务 `input ✓/✗` 状态，以及每个任务的 `command:` 行。）没有规则能生成的必需源输入缺失，或 shell 被 E011 阻止时，`dry-run` 也会失败（非零退出，并给出与 `run` 相同的拒绝原因，但仍打印计划供检查，不提供建议运行命令）；输入缺失的可选规则会被归类为跳过，计划仍可运行。
 
 !!! warning "`validate` 只警告，不设门禁"
 
@@ -306,7 +308,7 @@ To execute:  oxo-flow run qc-pipeline.oxoflow -j 2
 
 !!! warning "聚合规则不得逐样本展开"
 
-    本教程早期版本将 `multiqc` 的输入绑定到 `{sample}` 通配符。这使聚合展开为每个样本一个任务 —— 由于每个任务聚合相同的 `results` 目录并写入相同的 `results/multiqc/` 输出，逐样本任务**并发**运行，两个 MultiQC 进程同时清除/写入 `results/multiqc/multiqc_data`，以 `FileExistsError`/`FileNotFoundError` 失败。此类工作流重新运行会失败；上方列表已使用修正形式。当聚合规则的输出不含逐样本路径时，绝不要在输入中保留 `{sample}`。
+    本教程早期版本将 `multiqc` 的输入绑定到 `{sample}` 通配符，使聚合规则展开为每个样本一个任务。由于每个任务都聚合同一个 `results` 目录并写入同一批 `results/multiqc/` 输出，逐样本任务会**并发**运行；两个 MultiQC 进程同时清除并写入 `results/multiqc/multiqc_data`，因此以 `FileExistsError`/`FileNotFoundError` 失败。这类工作流重新运行时会失败；上方列表已使用修正形式。当聚合规则的输出不含逐样本路径时，绝不要在输入中保留 `{sample}`。
 
     修正形式将聚合绑定到一个样本的输出，让 MultiQC 自己重新扫描整个 `results/` 树（它会收集每个样本的报告）：
 
@@ -323,7 +325,7 @@ To execute:  oxo-flow run qc-pipeline.oxoflow -j 2
     规则不再包含 `{sample}`，因此成为单任务，通过文件匹配等待 `fastqc_raw`/`fastqc_trimmed`，最终报告覆盖所有样本。当多个任务会写入同一输出路径时，引擎会在计划阶段以 `SCI-AGG-RACE` 预检警告标记，并建议 `expand_inputs`；无需先试运行或运行，`oxo-flow
     validate` 就会报告相同警告。
 
-建议的 `-j 2` 来自机器 CPU 线程数除以工作流最大逐规则线程声明（10 / 4 → 2，向下取整）—— 运行更多作业会使 CPU 超额订阅。如果规则受 I/O 限制，可以提高。
+建议的 `-j 2` 由机器 CPU 线程数除以工作流最大逐规则线程声明得出（10 / 4 → 2，向下取整）—— 运行更多作业会使 CPU 超额订阅。如果规则主要受 I/O 限制，可以提高该值。
 
 !!! note "列表顺序反映并行层级"
     `fastp_trim` 和 `fastqc_raw` 相邻列出，因为它们独立，并将在同一 DAG 层级**并行**运行。同层规则按字母排序；`fastqc_trimmed` 等待 `fastp_trim`，`multiqc` 等待全部三者。

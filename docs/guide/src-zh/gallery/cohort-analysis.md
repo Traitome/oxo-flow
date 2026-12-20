@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -96,7 +98,7 @@ Depth: 6, Width: 2, Critical path: 6 steps
 Critical path: fastp → bwa_mem2 → markdup → haplotype_caller → combine_gvcfs → genotype_gvcfs
 ```
 
-`graph` 展示的是模板 DAG（展开前 —— 参见[图库索引](index.md#quick-start)中的说明）：一条深度为 6 的线性主干，`multiqc` 在 `markdup` 之后分支出去。
+`graph` 展示的是模板 DAG（展开前 —— 参见[画廊索引](index.md#quick-start)中的说明）：一条深度为 6 的线性主干，`multiqc` 在 `markdup` 之后分支出去。
 
 ## 预期输出 {#expected-outputs}
 

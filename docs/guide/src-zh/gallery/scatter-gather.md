@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -35,7 +37,7 @@
 2. **处理**：每个分散作业运行限定在单条染色体上的 GATK HaplotypeCaller（`-L {chr}`），生成一个逐染色体 GVCF。
 3. **汇集**：`gather_gvcf` 规则接收所有分散作业的输出作为 `{input}`，并使用 GATK GatherVcfs 合并。
 
-分散变量（此处为 `{chr}`）**不是**通配符 —— 扇出来自 `scatter` 声明，而不是路径中的 `{...}`（区别见[通配符](../reference/wildcards.md)）。在每个分散作业内，变量会替换到 `input`、`output`、`shell`、`log`、`script` 和钩子字段（`pre_exec` / `on_success` / `on_failure`）—— 因此 `script = "scripts/call_{chr}.sh"` 这类逐染色体脚本调用会按实例解析。当模式是在单条规则内完成拆分 → 映射 → 合并时，请使用 [`transform` 运算符](../reference/workflow-format.md#transform-unified-scatter-gather-operator) —— 参见 [Transform 运算符](transform-operator.md) 图库。
+分散变量（此处为 `{chr}`）**不是**通配符 —— 扇出来自 `scatter` 声明，而不是路径中的 `{...}`（区别见[通配符](../reference/wildcards.md)）。在每个分散作业内，变量会替换到 `input`、`output`、`shell`、`log`、`script` 和钩子字段（`pre_exec` / `on_success` / `on_failure`）—— 因此 `script = "scripts/call_{chr}.sh"` 这类逐染色体脚本调用会按实例解析。当模式是在单条规则内完成拆分 → 映射 → 合并时，请使用 [`transform` 运算符](../reference/workflow-format.md#transform-unified-scatter-gather-operator) —— 参见 [Transform 运算符](transform-operator.md) 画廊。
 
 !!! info "Gather 路由是声明的，不是推断的"
     每条 scatter 规则都通过 `gather = "..."` 字段**显式指定其 gather 规则** —— 引擎按声明路由输出，从不猜测：

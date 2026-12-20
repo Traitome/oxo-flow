@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -93,7 +95,7 @@ Depth: 8, Width: 2, Critical path: 8 steps
 Critical path: fastp_control → bwa_mem2_control → markdup_control → bqsr_control → mutect2 → filter_mutect_calls → annotate_somatic → clinical_report
 ```
 
-`graph` 展示的是模板 DAG（展开前 —— 参见[图库索引](index.md#quick-start)中的说明）。与单对工作流 14 不同，配对规则在**每一层都显示跨分支依赖** —— `bwa_mem2_control [depends: fastp_control, fastp_experiment]` 和 `markdup_control [depends: bwa_mem2_control, bwa_mem2_experiment]` —— 因为每个分支的文件必须按配对唯一命名，所以每个阶段都要等待实验和对照两个上游实例完成，才能写入自己配对作用域的输出。
+`graph` 展示的是模板 DAG（展开前 —— 参见[画廊索引](index.md#quick-start)中的说明）。与单对工作流 14 不同，配对规则在**每一层都显示跨分支依赖** —— `bwa_mem2_control [depends: fastp_control, fastp_experiment]` 和 `markdup_control [depends: bwa_mem2_control, bwa_mem2_experiment]` —— 因为每个分支的文件必须按配对唯一命名，所以每个阶段都要等待实验和对照两个上游实例完成，才能写入自己配对作用域的输出。
 
 ## 预期输出 {#expected-outputs}
 

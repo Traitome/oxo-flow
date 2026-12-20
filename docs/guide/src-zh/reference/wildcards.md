@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -202,7 +203,7 @@ expand_inputs = [
 output = ["variants/cohort.g.vcf.gz"]
 ```
 
-展开与逐样本规则克隆在同一次处理中进行——先物化逐样本规则，再针对注入的 `samples_list` 解析 `expand_inputs`——因此展开输入参与普通输入→输出依赖推断，汇集规则从每个生产者获得边。（完整端到端示例见 [WGS 胚系示例库](../gallery/wgs-germline.md)。）
+展开与逐样本规则克隆在同一次处理中进行——先物化逐样本规则，再针对注入的 `samples_list` 解析 `expand_inputs`——因此展开输入参与普通输入→输出依赖推断，汇集规则从每个生产者获得边。（完整端到端示例见 [WGS 生殖系示例](../gallery/wgs-germline.md)。）
 
 完整字段参考：工作流格式参考中的 [Expand Inputs](./workflow-format.md#expand-inputs)。
 

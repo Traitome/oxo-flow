@@ -4,18 +4,20 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
     [阅读英文原文](https://traitome.github.io/oxo-flow/latest/tutorials/variant-calling/)
 
-本教程使用 oxo-flow 构建完整的**配对体细胞变异检测**流水线 —— 从原始 FASTQ 到过滤后的 VCF 输出。它演示多环境工作流、肿瘤-正常配对、资源调度和真实生物信息学模式。
+本教程使用 oxo-flow 构建完整的**配对体细胞变异检测**流水线 —— 从原始 FASTQ 到过滤后的 VCF 输出。它演示多环境工作流、肿瘤-正常配对、资源调度，以及贴近真实项目的生物信息学模式。
 
 ---
 
 ## 概览 {#overview}
 
-流水线遵循配对肿瘤-正常检测的 GATK 最佳实践：
+流水线遵循 GATK 配对肿瘤-正常检测的最佳实践：
 
 ```mermaid
 graph TD
@@ -52,7 +54,7 @@ cd variant-calling
     - **参考 FASTA**（`hg38.fa`）：来自 [UCSC](https://hgdownload.soe.ucsc.edu/downloads.html)、[GENCODE](https://www.gencodegenes.org/) 或 [ENA](https://www.ebi.ac.uk/ena) 的 GRCh38/hg38 主组装。在旁边生成 GATK 所需索引（`.fai` 和 `.dict`）—— 见下文。
     - **dbSNP VCF**（`dbsnp_146.hg38.vcf.gz`）：从 [NCBI dbSNP](https://www.ncbi.nlm.nih.gov/snp/) 下载（hg38 使用 build 146）。
     - **Mills indel VCF**（`Mills_and_1000G_gold_standard.indels.hg38.vcf.gz`）：来自 [GATK 资源包](https://gatk.broadinstitute.org/hc/en-us/articles/360035890811)或 [1000 Genomes FTP](https://ftp.1000genomes.ebi.ac.uk/)。
-    - **胚系资源 / 正常样本 panel**（`af-only-gnomad.hg38.vcf.gz`、`1000g_pon.hg38.vcf.gz`）：gnomAD 等位基因频率资源，以及由你自己的正常样本队列构建的 PoN（1000G PoN 是常用起点）。PoN 可选 —— 如果没有，移除 `--panel-of-normals` 标志和 `panel_of_normals` 配置项。
+    - **生殖系资源 / 正常样本 panel**（`af-only-gnomad.hg38.vcf.gz`、`1000g_pon.hg38.vcf.gz`）：gnomAD 等位基因频率资源，以及由你自己的正常样本队列构建的 PoN（1000G PoN 是常用起点）。PoN 可选 —— 如果没有，移除 `--panel-of-normals` 标志和 `panel_of_normals` 配置项。
 
     将这些路径全部替换为数据实际位置 —— 本教程只假定文件存在且已建立索引。
 
@@ -244,7 +246,7 @@ oxo-flow validate variant-calling.oxoflow
 # ✓ variant-calling.oxoflow — 7 rules, 7 dependencies
 ```
 
-对于 2 对样本，全部 7 条规则展开为 14 个具体规则实例 —— `trim_reads_P001`、`align_P001`、`mutect2_P001` 等。每条预处理规则处理一对样本中的肿瘤和正常样本，使 DAG 在展开时保持完全连接。
+对于 2 对样本，全部 7 条规则会展开为 14 个具体规则实例 —— `trim_reads_P001`、`align_P001`、`mutect2_P001` 等。每条预处理规则都处理一对样本中的肿瘤和正常样本，使 DAG 在展开后保持完整连接。
 
 ### 预览 {#preview}
 
@@ -252,7 +254,7 @@ oxo-flow validate variant-calling.oxoflow
 oxo-flow dry-run variant-calling.oxoflow
 ```
 
-试运行列出所有展开后的规则，并按每个并行波次建议 `-j` 值 —— 核数除以该波次中最重的规则，再受波次宽度限制，取最宽波次的建议。
+试运行会列出所有展开后的规则，并按每个并行波次建议 `-j` 值。计算方式是：用可用核数除以该波次中最重规则的线程需求，再结合波次宽度限制，最终采用最宽波次的建议值。
 
 ### 执行 {#execute}
 
@@ -264,7 +266,7 @@ oxo-flow run variant-calling.oxoflow -j 2 -r 1
 oxo-flow run variant-calling.oxoflow -j 2 -k
 ```
 
-引擎资源池调度作业，使并发规则绝不会让 CPU 超额订阅 —— 在 16 核机器上，`align`（16 线程）不会与其他重规则同时运行。
+引擎通过资源池调度作业，确保并发规则不会让 CPU 超额订阅。在 16 核机器上，`align`（16 线程）不会与其他重规则同时运行。
 
 ### 生成报告 {#generate-a-report}
 

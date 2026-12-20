@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -107,4 +108,4 @@ X-OxoFlow-Signature: hmac-sha256=abcdef1234567890abcdef1234567890abcdef123456789
 
 **不跟随重定向。** Webhook URL 通常内嵌凭据（Slack/Discord incoming-webhook 令牌位于路径中），请求头绑定到该单一端点——`X-OxoFlow-Signature` HMAC 和你配置的任何自定义 `headers`。因此 oxo-flow 绝不会将请求重放到重定向目标：3xx 响应报告为非成功状态，请求错误也绝不在消息中回显配置 URL（凭据）。如果端点移动，请直接配置最终 URL。
 
-**旧方案。** 原实现使用非标准带密钥 SHA-256（`sha256=hex(sha256(secret‖body))`）签名，尽管头名称如此，它*不是* HMAC-SHA256。现有消费者仍可通过 `signature_scheme = "sha256-keyed"` 使用，且已冻结：发出警告，请将验证器切换到 `hmac-sha256`，该旧方案将在未来大版本移除。默认值为 `"hmac-sha256"`。
+**旧方案。** 原实现使用非标准带密钥 SHA-256（`sha256=hex(sha256(secret‖body))`）签名，尽管头名称如此，它*不是* HMAC-SHA256。现有使用方仍可通过 `signature_scheme = "sha256-keyed"` 使用，且已冻结：发出警告，请将验证器切换到 `hmac-sha256`，该旧方案将在未来大版本移除。默认值为 `"hmac-sha256"`。

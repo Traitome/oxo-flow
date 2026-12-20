@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -19,13 +21,13 @@ oxo-flow diagnostics <ACTION> [WHAT] [--format <FORMAT>]
 
 ## 描述 {#description}
 
-`oxo-flow diagnostics` 将引擎自身的诊断表作为数据公开。
+`oxo-flow diagnostics` 将引擎自身的诊断目录作为数据公开。
 存在两个目录，二者均内置于二进制文件中：
 
 - **runtime** — 运行时 [`DiagnosticsEngine`](../reference/diagnostics-engine.md) 用于匹配捕获的 stdout/stderr 的 31 个失败模式。每个条目报告其 id、错误类别、单行摘要、是否可自动修复、可修复它的配置路径（如有），以及它所涵盖的工具退出码。
 - **scientific** — [Scientific Preflight Engine](../reference/diagnostics-engine.md#scientific-preflight-biological-contract-catalog) 在执行前检查 DAG 时发出的 55 条 `SCI-*` 科学预检规则。每个条目报告其稳定代码和单行摘要。
 
-该命令读取引擎自身使用的表（`DiagnosticsEngine::catalog` 和 `sci_catalog`），因此绝不会枚举出引擎不知道的 id——并且有一项测试断言该命令的 id 与内部目录的 id 完全相等。向任一表添加模式或规则却未将其公开（或反之），都会导致该测试失败。
+该命令读取引擎自身使用的表（`DiagnosticsEngine::catalog` 和 `sci_catalog`），因此绝不会枚举出引擎不知道的 id；并且有一项测试断言该命令的 id 与内部目录的 id 完全相等。向任一表添加模式或规则却未将其公开（或反之），都会导致该测试失败。
 
 提供一个操作：
 

@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -65,17 +67,17 @@ oxo-flow template 07_wgs_germline -o projects/wgs/
 | `04_scatter_gather` | 基于染色体的 scatter-gather 模式 |
 | `05_conda_environments` | 多环境工作流 |
 | `06_rnaseq_quantification` | RNA-seq 定量流水线 |
-| `07_wgs_germline` | WGS 胚系变异检测 |
+| `07_wgs_germline` | WGS 生殖系变异检测 |
 | `08_multiomics_integration` | 多组学整合 |
 | `09_single_cell_rnaseq` | 单细胞 RNA-seq 处理 |
 | `10_transform_operator` | Transform 运算符演示 |
 | `11_conditional_workflow` | 条件执行 |
 | `12_cohort_analysis` | 队列级 QC 聚合 |
-| `13_simple_variant_calling` | 简单胚系变异检测 |
+| `13_simple_variant_calling` | 简单生殖系变异检测 |
 | `14_paired_experiment_control` | 体细胞变异检测（单对） |
 | `15_paired_experiment_control_pairs` | 体细胞变异检测（多对） |
 | `16_16s_qiime2_amplicon` | 使用 QIIME2 的 16S 扩增子分析 |
-| `17_typed_variant_calling` | 类型化胚系变异检测（每条边均有 `[types.*]` 契约） |
+| `17_typed_variant_calling` | 带类型生殖系变异检测（每条边均有 `[types.*]` 契约） |
 
 ## 另请参阅 {#see-also}
 

@@ -207,7 +207,7 @@ Summary: 1 matched, 1 differing, 1 only left, 1 only right
 
 ### JSON 输出 {#json-output_1}
 
-使用 `--json` 时，文档写入 stdout（stdout 不包含其他内容；人类表格保留在 stderr）：
+使用 `--json` 时，文档写入 stdout（stdout 不包含其他内容；供人阅读的表格保留在 stderr）：
 
 ```
 {
@@ -254,7 +254,7 @@ oxo-flow provenance attest-verify run.attestation.json --key attest.key --json
 
 ### 文档绑定内容 {#what-the-document-binds}
 
-- `workflow`：路径、git HEAD SHA、脏标记、原始内容摘要、考虑覆盖的解析指纹、消费带类型队列表时的规范元数据摘要，以及——增量地，仅在运行受锁强制时——已验证工作流的 `lock_digest`
+- `workflow`：路径、git HEAD SHA、脏标记、原始内容摘要、考虑覆盖的解析指纹、消费带类型队列元数据表时的规范元数据摘要，以及——增量地，仅在运行受锁强制时——已验证工作流的 `lock_digest`
 - `includes`：记录的 include checkout SHA（repo@ref → HEAD）
 - `config`：解析后的配置快照；敏感值在检查点中已是 SHA-256 摘要，绝非明文
 - `inputs`：记录的输入清单（`rule:path` → 哈希，大文件/旧文件回退为大小/mtime）
@@ -285,11 +285,11 @@ oxo-flow provenance attest-verify run.attestation.json --key attest.key --json
 
 ### JSON 输出 {#json-output_2}
 
-`--json` 向 stdout 打印 `{command, file, signature_status, format, workflow_content_hash, outcome_status}`；人类报告保留在 stderr。
+`--json` 向 stdout 打印 `{command, file, signature_status, format, workflow_content_hash, outcome_status}`；供人阅读的报告保留在 stderr。
 
 ## Workflow Run RO-Crate 导出（`provenance export-crate`） {#workflow-run-ro-crate-export-provenance-export-crate}
 
-将一次运行的记录证据导出为 **Workflow Run RO-Crate**：符合 Workflow Run Crate（`--profile workflow`，默认）或 Provenance Run Crate（`--profile provenance`）配置的 RO-Crate 1.3 元数据文档（`ro-crate-metadata.json`），规范版本 0.6（<https://w3id.org/ro/wfrun/workflow/0.6>）。这是面向归档式消费者的互操作界面；上述证明是自我验证界面。
+将一次运行的记录证据导出为 **Workflow Run RO-Crate**：符合 Workflow Run Crate（`--profile workflow`，默认）或 Provenance Run Crate（`--profile provenance`）配置的 RO-Crate 1.3 元数据文档（`ro-crate-metadata.json`），规范版本 0.6（<https://w3id.org/ro/wfrun/workflow/0.6>）。这是面向归档式使用方的互操作界面；上述证明是可自我验证的界面。
 
 ### 用法 {#usage_3}
 
@@ -330,6 +330,10 @@ oxo-flow provenance export-crate .oxo-flow/checkpoint.json -o my-run-crate \
 
 - [oxo-flow run](run.md)——使用 `--provenance` 启用校验和跟踪；运行日志（`.oxo-flow/logs/oxo-flow.log`）和报告快照携带相同工作流版本头
 - [REPRODUCIBILITY.md](https://github.com/Traitome/oxo-flow/blob/main/REPRODUCIBILITY.md)
+
+
+
+
 
 
 

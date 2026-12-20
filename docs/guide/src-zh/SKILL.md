@@ -3,6 +3,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -11,15 +13,15 @@
 ---
 name: oxo-flow-scientific-analysis
 description: >-
-  使用 oxo-flow 流水线引擎从自然语言任务运行可复现的生物信息学分析：规划工作流、编写 .oxoflow TOML 项目、通过静态关口（validate/dry-run/lint）、在本地或集群后端执行、通过检查点恢复监控并纠正失败、独立进行输出 QC，并交付报告以及可复现性回执。
+  使用 oxo-flow 流水线引擎从自然语言任务运行可复现的生物信息学分析：规划工作流；编写 .oxoflow TOML 项目；通过静态门禁（validate/dry-run/lint）；在本地或集群后端执行；通过检查点恢复监控并纠正失败；独立进行输出 QC；交付报告和可复现性回执。
   将输入数据视为只读，将智能体临时工作和日志记录限制在项目工作目录内，并在任何破坏性操作前要求人工授权。
   当用户要求使用 oxo-flow 分析测序数据、设计或修复 oxo-flow 工作流、运行/验证/调试 oxo-flow，或生成可复现的分析报告或回执时使用。
 ---
 
 # oxo-flow 科学分析 {#oxo-flow-scientific-analysis}
 
-oxo-flow 是一个 Rust 原生的生物信息学工作流引擎：DAG 执行、8 种环境后端、样本通配符、检查点/恢复、来源证明。
-本技能是面向智能体的精简操作手册——每个任务完整阅读一次；需要时通过链接查看详情。
+oxo-flow 是一个 Rust 原生的生物信息学工作流引擎：提供 DAG 执行、8 种环境后端、样本通配符、检查点/恢复和来源证明。
+本技能是面向智能体的精简操作手册。每个任务应完整阅读一次；需要更多细节时，再通过链接查看对应文档。
 
 | 规范入口 | URL |
 |---|---|
@@ -36,33 +38,33 @@ oxo-flow 是一个 Rust 原生的生物信息学工作流引擎：DAG 执行、8
 
 ## 分析循环 {#the-analysis-loop}
 
-七个阶段，四个审批关口（阶段 0、1、2 和 6）。每个阶段都以**完成条件**结束——未满足不得继续。
+共七个阶段、四个审批关口（阶段 0、1、2 和 6）。每个阶段都以**完成条件**结束——条件未满足时不得继续。
 
 ### 0. 数据与任务契约 {#0-data-task-contract}
 
-- 将自然语言任务重述为：科学问题、输入、预期输出、成功标准、计算预算。
+- 将自然语言任务重述为五个要素：科学问题、输入、预期输出、成功标准、计算预算。
 - **在文件系统上验证每个输入路径**（`ls`/`stat`）；绝不编造或假设路径。
 - 完成条件：所有输入均存在、格式已识别、PI 角色批准。
 
 ### 1. 规划工作流形态 {#1-plan-the-workflow-shape}
 
-- 优先使用现有基础：文档库（已验证的示例工作流）、社区库、`examples/gallery`。仅当没有匹配的基础时才编写新工作流。
-- 通过知识库选择工具（见链接索引）；容器必须完全限定（`quay.io/...`）——不存在隐式注册表回退。
+- 优先复用现有基础：文档库（已验证的示例工作流）、社区库和 `examples/gallery`。只有在没有匹配基础时才编写新工作流。
+- 通过知识库选择工具（见链接索引）；容器引用必须完全限定（`quay.io/...`）——不存在隐式注册表回退。
 - 确定样本维度（`sample_pattern`、`[[pairs]]`、`[[sample_groups]]`）、8 种环境后端之一（默认每条规则一个；仅当有显式 `prefer = [...]` 顺序时才可使用多个，否则 E026），以及规则之间的显式 `depends_on`。
 - 完成条件：规则草图 + 工具列表 + 所选基础经 PI 批准。
 
 ### 2. 编写 .oxoflow 项目 {#2-author-the-oxoflow-project}
 
-- `oxo-flow init` 用于搭建项目；编写工作流 TOML（+ 脚本）；将其保留在 git 中——版本管理就是可复现性。
-- **任何计算前必须按顺序通过静态关口：**
+- `oxo-flow init` 用于搭建项目；然后编写工作流 TOML（以及脚本），并将它们保留在 git 中——版本管理是可复现性的基础。
+- **任何计算前必须按顺序通过静态门禁：**
   1. `oxo-flow validate --json <workflow.oxoflow>`——结构、缺失输入
   2. `oxo-flow dry-run --json <workflow.oxoflow>`——展开预览、资源审计（容量/预算）、`-j` 建议
   3. `oxo-flow lint <workflow.oxoflow>`——最佳实践
 - 修复并重新运行直至无问题；使用 `oxo-flow graph` 目视检查 DAG。
-  边推断是尽力而为但覆盖面广：当生产者的输出匹配时，精确字符串、glob 和目录输入都会形成边；对于文件无法表达的排序（仅副作用步骤），保留 `depends_on`。
+  边推断是尽力而为但覆盖面广的机制：当生产者的输出匹配时，精确字符串、glob 和目录输入都会形成边；对于文件匹配无法表达的排序（例如仅副作用步骤），保留 `depends_on`。
 - 可选 AI 辅助：工作流中的 `[ai] enabled = true` 可激活 AI 验证/lint/调试/恢复。
-- 可复现性锁定（建议在交付前执行）：`oxo-flow lock <workflow.oxoflow>` 会写入 `oxo-flow.lock`，固定工作流/配置哈希、include 图、每条规则的环境标识、声明的软件，以及可静态解析的 `script` 文件内容。提交它；用 `oxo-flow lock --check` 为 CI 设关口，并用 `run --locked`（或 `[engine] locked = true`）运行，以便在发生漂移时失败关闭。该锁定是已声明输入的证据，而非逐位可复现性——请在固定镜像可在本地获取的环境中生成它，因为无法解析的摘要会记录 `unresolved` 且永远不会匹配。
-- 完成条件：所有关口通过；引擎 QC 角色签核。
+- 可复现性锁定（建议在交付前执行）：`oxo-flow lock <workflow.oxoflow>` 会写入 `oxo-flow.lock`，固定工作流/配置哈希、include 图、每条规则的环境标识、声明的软件，以及可静态解析的 `script` 文件内容。提交该锁文件；在 CI 中用 `oxo-flow lock --check` 设门禁，并用 `run --locked`（或 `[engine] locked = true`）运行，以便在发生漂移时失败关闭。该锁定是已声明输入的证据，而非逐位可复现性——请在固定镜像可在本地获取的环境中生成它，因为无法解析的摘要会记录为 `unresolved`，永远不会匹配。
+- 完成条件：所有门禁通过；引擎 QC 角色签核。
 
 ### 3. 提交与执行 {#3-submit-execute}
 
@@ -74,8 +76,8 @@ oxo-flow 是一个 Rust 原生的生物信息学工作流引擎：DAG 执行、8
 
 ### 4. 监控与纠正 {#4-monitor-correct}
 
-- 使用 `oxo-flow status`（或 `cluster status`）直至完成。
-- 失败时：读取结构化诊断、诊断、修复、重新运行静态关口，然后恢复——`oxo-flow resume <checkpoint>`（或 `run --resume-failed`）（检查点可避免重新计算）。可选 AI 恢复：`run --ai-recover --ai-max-retries 3`。已应用的修复通过一次自动重跑验证：引擎会输出 `REPAIR_APPLIED`，随后输出 `REPAIR_RERUN_SUCCEEDED`/`REPAIR_RERUN_FAILED`/`REPAIR_RERUN_SKIPPED` 契约行，并在检查点中记录 `repair_record`。
+- 使用 `oxo-flow status`（或 `cluster status`）持续监控，直至完成。
+- 失败时：读取结构化诊断，然后诊断、修复、重新运行静态门禁，最后恢复——`oxo-flow resume <checkpoint>`（或 `run --resume-failed`）；检查点可避免重新计算。可选 AI 恢复：`run --ai-recover --ai-max-retries 3`。已应用的修复通过一次自动重跑验证：引擎会输出 `REPAIR_APPLIED`，随后输出 `REPAIR_RERUN_SUCCEEDED`/`REPAIR_RERUN_FAILED`/`REPAIR_RERUN_SKIPPED` 契约行，并在检查点中记录 `repair_record`。
 - CLUSTER 运行崩溃后，恢复会重新附加到已记录的调度器作业（`--profile <NAME>`，默认使用已记录的 profile），若没有则失败关闭；`resume --abandon-jobs` 会先取消这些作业。普通的 `run` 不会重新附加。
 - `resume` 默认会验证每条已完成规则所记录的输出清单（大小 + 有上限的 sha256，`OXO_FLOW_MANIFEST_HASH_MAX_BYTES`，默认 64 MiB）：缺失、大小变化或内容变化的输出会重新运行该规则**及其已完成的下游**，而不是被报告为最新（`run --verify-outputs` 使普通运行也采用相同检查）。超过上限的输出和非普通文件输出在此默认下未经验证——可提高上限或传入 `--trust-mtime` 以接受历史的大小+mtime 判定。Web 重试路径（`run --resume-failed`）以及 `resume`/`resume-checkpoint` 应用相同的严格检查；本地由 Web 启动的运行会转发 `OXO_FLOW_MANIFEST_HASH_MAX_BYTES`，因此操作员的上限在那里同样适用。普通 `run` 保留历史关口，除非 `run --verify-outputs` 选择启用。
 - 重试预算：最多 3 次纠正循环，之后升级给人工。
@@ -97,7 +99,7 @@ oxo-flow 是一个 Rust 原生的生物信息学工作流引擎：DAG 执行、8
 
 ## 数据安全与工作区纪律（强制） {#data-safety-workspace-discipline-binding}
 
-你是用户数据的实际操作者。输入数据为**只读**。引擎在运行时保护规则 shell（shell 命令守卫会阻止运行工作目录之外的删除——lint 代码 E011 会提前标记该模式；`[engine] protected_data_trees` 检测漂移），但这些关口并不覆盖你自己的终端。以下规则约束你运行的每条命令：
+你是用户数据的实际操作者。输入数据为**只读**。引擎在运行时保护规则 shell（shell 命令守卫会阻止运行工作目录之外的删除——lint 代码 E011 会提前标记该模式；`[engine] protected_data_trees` 检测漂移），但这些守卫并不覆盖你自己的终端。以下规则约束你运行的每条命令：
 
 1. **未经明确人工授权，绝不删除或覆盖输入。** 这包括 `rm`、`mv`、`truncate`、`dd of=`、`sed -i`、`git checkout
    --`、`git clean`，以及任何重定向到你在本任务中未创建的路径的 `>`。先询问：引用确切命令、指明目标、说明原因——然后等待人工“是”。破坏性操作 + 无法联系到人工 = 停止。
@@ -113,7 +115,7 @@ oxo-flow 是一个 Rust 原生的生物信息学工作流引擎：DAG 执行、8
 
 - **证据优先**——没有检查点/报告证据，绝不声称成功。
 - **仅使用真实路径**——引用输入前先验证其存在。
-- **计算前先过静态关口**——每次编辑工作流都重新运行 validate → dry-run → lint。未绑定的占位符（`{sample}`、`{meta.<col>}`、`{config.<key>}`）默认是硬性运行时错误；lint W041 会指出样本域没有绑定的规则，而 `singleton = true` 声明一个有意为之的单实例规则。Shell `${...}` 永远不是占位符。
+- **计算前先过静态门禁**——每次编辑工作流都重新运行 validate → dry-run → lint。未绑定的占位符（`{sample}`、`{meta.<col>}`、`{config.<key>}`）默认是硬性运行时错误；lint W041 会指出样本域没有绑定的规则，而 `singleton = true` 声明一个有意为之的单实例规则。Shell `${...}` 永远不是占位符。
 - **纠正，而非重启**——除非输入已失效，否则优先检查点恢复。
 - **显式边**——边推断覆盖精确字符串、glob 和目录输入；对于文件匹配无法表达的排序，`depends_on` 仍是应急出口。
 - **为一切做版本管理**——工作流放入 git；其 SHA 会写入检查点和报告。

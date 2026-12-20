@@ -1,5 +1,13 @@
 # Web 系统架构 {#web-system-architecture}
 
+
+
+
+
+
+
+
+
 oxo-flow-web 是 oxo-flow 的 Web 控制平面——并非 CLI 的薄包装。
 
 ---
@@ -107,14 +115,14 @@ Web crate 遵循**领域驱动模块化单体**模式。每个领域包含：
 - 限流器为滑动窗口（默认 100 请求/60 秒），按客户端 IP 计数：默认使用传输层对端地址（可伪造的 `X-Forwarded-For`/`X-Real-IP` 头被忽略，除非 `OXO_FLOW_TRUSTED_PROXY` 标明部署在受控反向代理后，此时尊重转发头）。超限请求得到 `429`、标准结构化错误体（`{"code":"RATE_LIMITED", ...}`）和 `Retry-After` 头；时间戳全部过期的键机会性清除（每 1024 次检查，无后台任务）。
 - `/api/events` 仅依赖 axum 15 秒 `KeepAlive` 注释 ping。订阅者落后于 100 槽广播缓冲区时，服务器发出合成 `{"type":"lagged","time":"…","data":{"missed":N}}` 事件，使客户端可重新获取，而非静默错过运行状态转换。
 
-分享 URL 实情：
+分享 URL 的实际行为：
 
 - 服务器无原生 TLS，因此生成的分享 URL 默认使用实际绑定主机/端口（加 `--base-path` 前缀）的 `oxo+http://`——硬编码 `oxo+https://` 会宣传进程从未提供的 TLS。IPv6 主机字面量加方括号以保持 URL 可解析。
 - `OXO_FLOW_PUBLIC_URL`（例如 `https://flows.example.com`）让反向代理部署声明公共源；生成 URL 的 scheme 和 authority 取自该覆盖。值若还带挂载路径（`https://flows.example.com/oxo-flow`，子路径部署配方），则替换本地 `--base-path` 前缀而非追加；无 scheme 的值仍生成 `oxo+http://` 但记录警告；空值警告并视为未设置；不含主机的值（包括仅端口 `:8080`）被忽略并警告，改为生成本地 URL；覆盖路径上的 IPv6 字面量加方括号。导入接受两种 scheme，因此旧 `oxo+https://` 链接继续可用。
 
 ### 操作者变量与内部/测试变量 {#operator-variables-and-internaltest-variables}
 
-下文及部署指南记录的环境变量是面向操作者的配置项。有些变量仅供测试框架或内部进程协调（例如 `OXO_FLOW_BACKGROUND_PID_FILE`、`OXO_FLOW_TRACK_PGID`、`OXO_FLOW_STDERR_ALREADY_REDIRECTED` 和 `OXO_FLOW_TEST_*` 前缀名）。内部/测试名称属于实现细节，不是受支持的公共配置契约，可能在没有操作者发布保证的情况下变化。操作者应仅使用文档变量；测试框架拥有并固定其内部名称。
+下文及部署指南记录的环境变量是面向操作者的配置项。有些变量仅供测试框架或内部进程协调（例如 `OXO_FLOW_BACKGROUND_PID_FILE`、`OXO_FLOW_TRACK_PGID`、`OXO_FLOW_STDERR_ALREADY_REDIRECTED` 和 `OXO_FLOW_TEST_*` 前缀名）。内部/测试名称属于实现细节，不是受支持的公共配置契约，可能在没有操作者发布保证的情况下变化。操作者应仅使用已文档化的变量；测试框架拥有并固定其内部名称。
 
 服务器进程环境：
 
@@ -313,7 +321,7 @@ SPA 已发布界面由 `frontend/e2e/` 中 Playwright 规格针对真实 Web 服
 | `EDIT_HISTORY_UNAVAILABLE` | 409 | 此身份 + 流水线无 DAG 编辑历史（从未编辑，或服务器重启/LRU 淘汰丢失）；undo/redo 失败关闭 |
 | `EDIT_HISTORY_STALE` | 409 | 提供的 `toml_content` 不是记录 DAG 编辑历史末端；不应用任何内容 |
 | `OAUTH_INVALID_STATE` | 400 | OAuth CSRF state 缺失、未知、格式错误、重放或超过 10 分钟 TTL |
-| `OAUTH_STATE_MISMATCH` | 400 | OAuth CSRF state 为不同提供方、redirect URI 或浏览器签发（绑定 cookie 缺失/不匹配）。浏览器绑定不匹配不披露具体失败组件；提供方/重定向不匹配按设计注明期望值 |
+| `OAUTH_STATE_MISMATCH` | 400 | OAuth CSRF state 为不同提供商、redirect URI 或浏览器签发（绑定 cookie 缺失/不匹配）。浏览器绑定不匹配不会披露具体失败的组件；提供商/重定向不匹配按设计注明期望值 |
 | `OAUTH_REDIRECT_NOT_ALLOWED` | 400 | OAuth 重定向目标源不在服务器允许列表 |
 | `RATE_LIMITED` | 429 | 超过请求速率 |
 | `AUDIT_WRITE_FAILED` | 500 | 安全相关操作的**必需**审计行无法持久化；请求失败关闭。审计行在变更前写入（handler 前持久 `pending` 意图，之后收尾），使崩溃不会留下已提交变更却无审计行 |
@@ -388,8 +396,8 @@ data: {"pipeline_id": "...", ...}
 
 - **可折叠部分**：设置部分、Rule Inspector 字段组（输入/输出、资源、高级）和运行监控告警卡 + Recent Events 表折叠在可点击标题后（`role="button"`、`aria-expanded`、Enter/Space 切换、旋转 chevron）。设置和 Rule Inspector 默认展开，监控告警卡默认展开（每告警一张）；Recent Events 对每次运行默认折叠，避免告警爆发淹没实时视图。折叠只隐藏子元素；表单状态在父组件，因此不丢失草稿。
 - **统一样式确认对话框**：破坏性操作（删除流水线）打开共享 `Modal` 而非 `window.confirm`——原生对话框无法设置样式，且阻塞内嵌桌面 shell 事件循环。Modal 支持 Escape/背景关闭、焦点陷阱和焦点恢复。
-- **如实呈现 AI 禁用状态**：未配置 AI 提供方时，Dashboard 入口卡显示链接 `/settings` 的“configure AI”行动号召（注明服务端配置），聊天编辑器交接 CTA 只在编辑器上下文外渲染。
-- **统一应用导航**：SPPA 只有一个主导航——在 `Layout.tsx` 定义一次的分区侧栏（`WORKSPACE` / `INTELLIGENCE` / `INFRASTRUCTURE` / `ADMINISTRATION`），逐项角色门禁；头部有意不放导航。≥1280px 侧栏可折叠（240px ↔ 72px 图标栏，每设备 localStorage 持久化，Ctrl/Cmd+B 切换）；1024–1279px 强制图标栏；低于 1024px 变为头部按钮打开的抽屉——`role="dialog"`，带焦点陷阱、打开时移入焦点、Escape/遮罩/路由变化关闭。图标栏 tooltip 在悬停和键盘聚焦时显示。版本和许可证在每个应用内路由页脚显示；Dashboard 另从 `health.version` 渲染 Version 统计卡（运行引擎版本一眼可见）。`/login` 是应用 shell 外的独立居中卡片（与 `/share` 同模式），不显示应用页脚。
+- **如实呈现 AI 禁用状态**：未配置 AI 提供商时，Dashboard 入口卡显示链接 `/settings` 的“configure AI”行动号召（注明服务端配置），聊天编辑器交接 CTA 只在编辑器上下文外渲染。
+- **统一应用导航**：SPA 只有一个主导航——在 `Layout.tsx` 定义一次的分区侧栏（`WORKSPACE` / `INTELLIGENCE` / `INFRASTRUCTURE` / `ADMINISTRATION`），逐项角色门禁；头部有意不放导航。≥1280px 侧栏可折叠（240px ↔ 72px 图标栏，每设备 localStorage 持久化，Ctrl/Cmd+B 切换）；1024–1279px 强制图标栏；低于 1024px 变为头部按钮打开的抽屉——`role="dialog"`，带焦点陷阱、打开时移入焦点、Escape/遮罩/路由变化关闭。图标栏 tooltip 在悬停和键盘聚焦时显示。版本和许可证在每个应用内路由页脚显示；Dashboard 另从 `health.version` 渲染 Version 统计卡（运行引擎版本一眼可见）。`/login` 是应用 shell 外的独立居中卡片（与 `/share` 同模式），不显示应用页脚。
 - **轮询稳定 UI 状态**：运行监控展开/折叠选择以稳定告警标识（`alert_id`，回退 `rule-prediction`）为键，因此跨 5 秒轮询重渲染保留。
 - **监控画布真实环境标签**：运行监控 DAG 画布按运行实际包装环境绘制每规则——`GET /api/runs/{id}/dag-status` 以运行路径相同方式从运行自身流水线快照解析（与 `run`/`dry-run` 相同 `apply_defaults` 合并：`env_group` → 规则内联环境 → `[defaults] environment`），画布渲染该类型（`conda`、`mamba`、`pixi`、`docker`、`singularity`、`venv`、`modules`、`system`），而非全部画成 `system`。编辑工作流后不再映射快照规则的节点（孤立实例）标为 `unknown`——画布绝不猜测 `system`。标签逐规则，因此同规则实例共享；Metro 视图流程分组按真实环境拆分站点。
 - **端到端工作流生命周期与命令面板**：Command Center（`Dashboard.tsx`）展示 5 阶段生命周期架构网格（`1. Data & Samples` → `2. Author & AI` → `3. Validate & Lint` → `4. Execute & Guard` → `5. Provenance & Report`），直链对应编辑器模态框（`/editor?modal=data`、`/editor?modal=engine`）和监控标签。`Layout.tsx` 中全局键盘 Command Palette（`⌘K` / `Ctrl+K`）可快速搜索页面、生命周期模态框和主题/语言切换，不增加头部导航链接。编辑器集成样本表队列解析（`POST /api/data/samplesheet/parse`）、工作区文件上传（`GET/POST /api/files`）、厂商 MD5 交付验证（`POST /api/data/verify`）、`[engine]` 磁盘压力和受保护树配置、规范格式化（`POST /api/pipelines/format`）及最佳实践 lint（`POST /api/pipelines/lint`）；运行启动器和监控暴露 `--provenance`（`GET /api/runs/{id}/provenance-verify`）、`--allow-protected-drift`（`GET /api/runs/{id}/protected-drift`）、`--arg KEY=VALUE` 覆盖和输出文件预览/下载（`GET /api/runs/{id}/files`）。
@@ -420,6 +428,7 @@ SPA 是 Vite 构建的 React 19 + TypeScript 应用（`frontend/`）。客户端
 - `frontend/src/api/client.ts`——带结构化错误处理的类型化 API 客户端
 - `frontend/src/api/types.ts`——匹配 Rust API 响应的 TypeScript 类型
 - `frontend/src/utils/identityStorage.ts`——身份作用域客户端状态（issue #1144 / UX-02）；见[浏览器存储与账户切换](../how-to/web-editor.md#browser-storage-and-account-switching)。不要在此模块外新增账户作用域 `localStorage` 键
+
 
 
 

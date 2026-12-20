@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -48,7 +50,7 @@ oxo-flow 内置 REST API 服务，用于构建、验证、运行和监控生物�
 
 #### 数据库错误 {#database-errors}
 
-依赖存储的路由分为两类响应，并有具名例外：
+依赖存储的路由分为两类响应，并有具名例外。这里的资源归属按当前发起请求的用户解析：
 
 - **未初始化存储后端** → `503 {"code":"DB_ERROR","message":"Database not available"}`，由共享 `get_backend()` 门禁产生。运行端点则位于路由器层的 `503 RUNS_REQUIRE_STORAGE_BACKEND` 门禁之后。有三条路由有意在无存储时继续服务：`GET /api/audit` 返回 200 空页（不可能存在审计行），`GET`/`PUT /api/quota` 基于进程内限制和用量返回 200，`GET /api/health` 返回 200 且 `status: "degraded"`。
 - **存储操作失败**（查询、插入、更新、删除）→ `500 {"code":"DB_ERROR","message":"Internal database error"}`，由共享 `db_err(context)` 映射器产生，并记录操作上下文。对于 `db_err`/`DB_ERROR` 生成的响应，底层驱动错误绝不回传给客户端。
@@ -157,7 +159,7 @@ GET /api/audit?days=7&page=1&per_page=50
 
 REQUIRED 审计失败仍然**不会**回滚操作：流水线可能已经删除，运行重试可能已经启动，密钥撤销可能已经生效，账户可能已经存在。`500 AUDIT_WRITE_FAILED` 响应体说明操作“可能已经应用”，其 `suggestion` 要求调用方在重试前验证受影响资源（列出/检查它），因为盲目重试可能重复效果（例如第二次派生/删除资源或第二次运行）。按路由的含义：上文列出的每条 REQUIRED 路由都可能在应用变更**之后**返回此 500；应将 500 视为“状态未知”，而不是“什么都没发生”。
 
-两个类别共用一个写入器（存储后端的 `record_audit_log`），通过具名的 `audit_required` / `audit_best_effort` 辅助函数调用；没有处理器直接写表。中间件为其处理的每次变更发出结构化 `audit` 事件，包括数据库插入失败时，因此机器消费者仍能看到尝试。
+两个类别共用一个写入器（存储后端的 `record_audit_log`），通过具名的 `audit_required` / `audit_best_effort` 辅助函数调用；没有处理器直接写表。中间件为其处理的每次变更发出结构化 `audit` 事件，包括数据库插入失败时，因此机器使用方仍能看到尝试。
 
 成功登录是唯一由处理器自行负责的 REQUIRED 行：中间件只能看到认证前请求，会把该行错误归因于 `default` 伪用户，因此 `POST /api/auth/login` 自行记录规范 `users.id` 的行。该写入为 REQUIRED，所以存储损坏时成功登录返回同样的 `500 AUDIT_WRITE_FAILED`，而不是计算出的 200——这里的排序诚实性同样适用：会话在审计写入**之前**持久化，因此 500 表示可能已经为该账户签发会话令牌，尽管登录响应失败。重试前应验证会话状态。失败登录尝试仍是由中间件写入的 REQUIRED 行。许可证上传的元数据行保持 best-effort：中间件已经为 `POST /api/license/upload` 写入 REQUIRED 行。
 
@@ -212,7 +214,7 @@ GET /api/audit/chain/export
 GET /api/audit/chain/verify
 ```
 
-**仅管理员可用。** 在一个快照事务中读取已存链和审计行——就链追加而言保持一致；在 PostgreSQL READ COMMITTED 下，并发的账户删除级联可能落在普通 `SELECT` 之间，使未篡改的链出现瞬态 `MISSING_LOG_ROW`（见架构说明）——并返回 `{ok, events, head, findings}`。篡改是 **200** 响应且 `ok: false`，绝不是 HTTP 错误，但有一个已说明的例外：缺失/删除 `audit_chain_head` 行等结构性损坏无法表示，因此两个端点都返回 `500 DB_ERROR`（失败关闭；所有审计写入也会失败）。
+**仅管理员可用。** 在一个快照事务中读取已落库的链和审计行——就链追加而言保持一致；在 PostgreSQL READ COMMITTED 下，并发的账户删除级联可能落在普通 `SELECT` 之间，使未篡改的链出现瞬态 `MISSING_LOG_ROW`（见架构说明）——并返回 `{ok, events, head, findings}`。篡改是 **200** 响应且 `ok: false`，绝不是 HTTP 错误，但有一个已说明的例外：缺失/删除 `audit_chain_head` 行等结构性损坏无法表示，因此两个端点都返回 `500 DB_ERROR`（失败关闭；所有审计写入也会失败）。
 
 篡改响应示例：
 
@@ -456,13 +458,13 @@ Content-Type: application/json
 
 {"toml_content": "<workflow TOML>", "max_jobs": 4, "dry_run": false, "keep_going": false, "pipeline_id": "<uuid>", "cluster_id": "<cluster-id>", "samples": ["S1", "S2"], "targets": ["rule_name"], "include_files": {"envs/clinical/pixi.toml": "[env] ..."}, "config_overrides": ["min_quality=30"], "allow_protected_drift": false}
 ```
-`toml_content` 是工作流源（必填——运行由它创建，而不是由已保存流水线创建）；`max_jobs`、`dry_run`、`keep_going`、`pipeline_id`、`cluster_id`、`samples`、`targets`、`include_files`、`config_overrides` 和 `allow_protected_drift` 都是顶层字段（不嵌套在 `config` 对象中）。在 `personal` 模式之外，`viewer` 角色对持久化工作流和运行资源只读（运行变更、包括回滚/派生/共享/导入在内的流水线和模板 CRUD、multipart 文件上传以及计费 AI/聊天端点返回 `403 ACCESS_DENIED`；viewer 仍可管理自己的 API 密钥、SSE 票据，并通过 `PUT /api/ai/config/user` 设置个人 AI 偏好），且 `pipeline_id` 必须能被当前用户读取。这种扁平形状就是类型化 `CreateRunRequest` schema——OpenAPI 规范将它声明为端点的 `requestBody`，处理器精确解析该类型，因此规范、服务器和 TypeScript 客户端保持同步。返回 `{ run_id, status: "queued", estimated_resources, execution_plan }`。
+`toml_content` 是工作流源（必填——运行由它创建，而不是由已保存流水线创建）；`max_jobs`、`dry_run`、`keep_going`、`pipeline_id`、`cluster_id`、`samples`、`targets`、`include_files`、`config_overrides` 和 `allow_protected_drift` 都是顶层字段（不嵌套在 `config` 对象中）。在 `personal` 模式之外，`viewer` 角色对持久化工作流和运行资源只读（运行变更、包括回滚/派生/共享/导入在内的流水线和模板 CRUD、multipart 文件上传以及计费 AI/聊天端点返回 `403 ACCESS_DENIED`；viewer 仍可管理自己的 API 密钥、SSE 票据，并通过 `PUT /api/ai/config/user` 设置个人 AI 偏好），且 `pipeline_id` 必须能被当前发起请求的用户读取。这种扁平形状就是类型化 `CreateRunRequest` schema——OpenAPI 规范将它声明为端点的 `requestBody`，处理器精确解析该类型，因此规范、服务器和 TypeScript 客户端保持同步。返回 `{ run_id, status: "queued", estimated_resources, execution_plan }`。
 
 `execution_plan` 和 `estimated_resources` 从**解析后的**工作流派生，而非仅从 `toml_content` 派生：提供 `include_files` 时，源文件写入 `workflow.oxoflow` 旁，并通过执行器使用的同一 `from_file` 路径加载，然后构建计划。因此 `[[include]]` 贡献的规则——以及基线位于 include 中的规则级 `extends`——会出现在报告的计划和资源估算中。没有暂存源文件时，与以前一样使用单文件解析。暂存 include 贡献的 BioType 违规仍保留稳定的 `400 TYPE_CONTRACT_VIOLATION` 代码。
 
 准入还运行 CLI 的计划期 [E005](glossary.md#diagnostic-codes) 未定义配置门禁：规则引用未定义的 `{config.<key>}`——无论出现在命令、`script`、输入/输出/日志路径、`output_pattern`、`benchmark`、hook 还是 `when` 条件中——都会在写入任何运行行之前被拒绝，并返回与 CLI `run`/`dry-run` 预检相同的 `400 {"code":"RUN_ERROR","message":"workflow references undefined config variables …"}`。门禁在应用 `config_overrides` **之后**评估**解析后的**配置（include 已合并），因此通过覆盖提供的键（或在 `[config]` 中声明、或由模块默认提供）能满足引用并允许运行——与启动的 CLI 一致，否则 Web 已持久化运行后 CLI 才拒绝。与其他所有准入门禁一样，它失败关闭：不会留下幽灵 `queued` 行或孤立 `runs/<uuid>/` 目录（见下文失败关闭说明）。
 
-同一准入流程还应用 CLI 计划期 **E024** 门禁：规则在其表面上无法绑定的引擎保留占位符会被拒绝，返回 `400 {"code":"RUN_ERROR","message":"workflow references engine-reserved placeholders with no binding …"}`，且发生在任何运行行写入之前。该谓词与 CLI `run`/`dry-run` 预检使用**相同**的核心检测器（`oxo_flow_core::format::reserved_placeholder_findings`），并像 CLI 一样在解析后的配置上求值。诊断类别包括：没有 `log =` 的 `{log}`/`{log[0]}`（即使声明 `log =`，所有 N > 0 的 `{log[N]}` 也会被拒绝）、没有内存声明的 `{memory}`、位于 transform combine shell 之外的 `{chunks}`，以及没有任何来源可提供的 `{values.<name>}` 引用（没有声明的 `[[values]]` 表、pair/group metadata 列或 `sample`/`group`、`input_groups` 键，或真实消费者上发现的 `output_pattern` 通配符；scatter 变量只绑定其裸形式，`envvars`/字符串参数/`benchmark` 表面绝不接收命名空间展开——应使用无歧义的命名空间形式；没有声明表的裸 `{name}` 保持字面量，因为它可能是合法的 shell 花括号程序）。扫描的表面与执行期门禁一致：shell / 脚本路径 / 生命周期 hooks / `log` / `benchmark`、transform map shell 和 combine shell、仅在 map 路由命令插值该模式（`{input}`、`{input[i]}`、`{input.key}`）时的输入模式、仅在渲染命令使用 `{params.<key>}` 时的字符串参数、每个 `envvars` 值和每个输出路径。fan-out 实际绑定的保留样式名称（`scatter = { variable = "log", … }`、名为 `log` 的 `[[sample_groups]]` metadata 列、`[[values]]` 表）不会被标记——展开记录的逐实例绑定是模型的一部分，且只有规则 fan-out 的**每个**组合都绑定它时才豁免（只在部分 `[[sample_groups]]`/`[[pairs]]` 条目声明的列不豁免）。已记录的 `[engine] strict_placeholders = false` 逃生舱与 CLI 完全一致地生效（允许工作流，启动的 CLI 按字面令牌执行）。例外是输出路径中的裸 `{log}`/`{memory}`/`{chunks}`/`{threads}`/`{effective_threads}`/`{effective_memory_mb}`/`{input}`/`{output}`：输出路径门禁无条件运行，因此即使有逃生舱，准入也会拒绝，运行不会启动。完整范围见 [`validate`](../commands/validate.md)。
+同一准入流程还应用 CLI 计划期 **E024** 门禁：规则在其表面上无法绑定的引擎保留占位符会被拒绝，返回 `400 {"code":"RUN_ERROR","message":"workflow references engine-reserved placeholders with no binding …"}`，且发生在任何运行行写入之前。该谓词与 CLI `run`/`dry-run` 预检使用**相同**的核心检测器（`oxo_flow_core::format::reserved_placeholder_findings`），并像 CLI 一样在解析后的配置上求值。诊断类别包括：没有 `log =` 的 `{log}`/`{log[0]}`（即使声明 `log =`，所有 N > 0 的 `{log[N]}` 也会被拒绝）、没有内存声明的 `{memory}`、位于 transform combine shell 之外的 `{chunks}`，以及没有任何来源可提供的 `{values.<name>}` 引用（没有声明的 `[[values]]` 表、pair/group metadata 列或 `sample`/`group`、`input_groups` 键，或真实使用方上发现的 `output_pattern` 通配符；scatter 变量只绑定其裸形式，`envvars`/字符串参数/`benchmark` 表面绝不接收命名空间展开——应使用无歧义的命名空间形式；没有声明表的裸 `{name}` 保持字面量，因为它可能是合法的 shell 花括号程序）。扫描的表面与执行期门禁一致：shell / 脚本路径 / 生命周期 hooks / `log` / `benchmark`、transform map shell 和 combine shell、仅在 map 路由命令插值该模式（`{input}`、`{input[i]}`、`{input.key}`）时的输入模式、仅在渲染命令使用 `{params.<key>}` 时的字符串参数、每个 `envvars` 值和每个输出路径。fan-out 实际绑定的保留样式名称（`scatter = { variable = "log", … }`、名为 `log` 的 `[[sample_groups]]` metadata 列、`[[values]]` 表）不会被标记——展开记录的逐实例绑定是模型的一部分，且只有规则 fan-out 的**每个**组合都绑定它时才豁免（只在部分 `[[sample_groups]]`/`[[pairs]]` 条目声明的列不豁免）。已记录的 `[engine] strict_placeholders = false` 逃生舱与 CLI 完全一致地生效（允许工作流，启动的 CLI 按字面令牌执行）。例外是输出路径中的裸 `{log}`/`{memory}`/`{chunks}`/`{threads}`/`{effective_threads}`/`{effective_memory_mb}`/`{input}`/`{output}`：输出路径门禁无条件运行，因此即使有逃生舱，准入也会拒绝，运行不会启动。完整范围见 [`validate`](../commands/validate.md)。
 
 准入还评估工作流的 **metadata 契约**（`[workflow.metadata_schema]` 加 `metadata_file` 表，issue #1368），使用与 CLI `validate` / `dry-run` / `run` 预检**相同**的核心评估器、相同的解析并应用覆盖后的配置、按作者原始形式（准入没有 `--samples` 过滤——正是 CLI 预检记录的评估点）。错误发现会使运行被拒绝，返回 `400 {"code":"RUN_ERROR","message":"metadata contract failed: N errors …"}`，且发生在任何运行行、配额预留或工作目录存在**之前**——遵循 E005/E024/BioType 门禁已有的先于写行原则，因此错误表格不再消耗配额并在启动的 CLI 内部才失败。`detail` 每行携带一个发现（`error [META-003] row 2 column 'sample' id 'S1': …`），按评估器规范的 `(code, row, column, id)` 排序——与 `validate --json` 在 `metadata` 数组中报告的元组及顺序完全相同——`suggestion` 指出 `[workflow.metadata_schema]` 逃生舱。警告发现（`coverage = "warn"`，或无 schema 的表格——后者只能警告）被记录，运行继续，与 CLI 一致。契约针对暂存在工作流**旁**的表格判断：通过 `include_files` 提交该表（键为声明的 `metadata_file` 路径），以便准入读取。未暂存或不可读的表格绝不会进入契约门禁：解析工作流加载失败关闭，返回 `400 RUN_ERROR` 并指出文件，然后才进行任何持久化——准入绝不猜测无法读取的表格。准入不自行计算或存储 `metadata_digest`；引擎在检查点中为每次运行记录规范摘要（`provenance verify` 会报告）。没有 metadata 的工作流评估为空结果——该门禁是 no-op，不增加 I/O 或新错误路径。
 
@@ -515,7 +517,7 @@ GET /api/runs/{id}/status
 
 **延续运行与状态来源。** `retry`、`apply-repair` 和 `resume-checkpoint` 启动一个**新**运行行，并在**前驱**工作目录中继续，因此共享检查点。`status` 跟随执行器拥有的运行行：当该行为 `queued`、`running` 或 `paused` 时，即使共享检查点仍保留前驱的失败节点，端点也报告该活跃状态——这关闭了启动后第一次轮询曾出现 `status: failed, phase: executing`、而新 CLI 仍在解析的窗口。`phase` 来自同一行，因此状态和阶段一致。终态（`completed`/`failed`/`cancelled`）是执行器对**本次**运行的结果。`nodes` 表始终反映工作目录的最新检查点：后继运行重写它后，前驱运行的节点表可能显示后继的最终节点状态，而前驱自己的终态 `status` 仍保留历史结果——前驱行绝不重写，其 `failed_rules` 视图同样读取共享检查点。自 issue #1520 OPT-07 起，默认载荷不再在失败节点上携带 `stdout_tail`/`stderr_tail`（对 1000 个失败节点的测量显示，默认约 110 KB，而每个轮询者都带摘录时约 4.3 MB，且没有 SPA 组件在此读取它们）；传入 `?include=tails` 可添加有界摘录，每个节点的完整记录尾部见[逐节点尾部](#per-node-tail)。
 
-`nodes[]` 的时间保证：实际执行的终态节点（`success`、`failed` 或运行级 `cancelled`）根据检查点 `rule_runs` 的开始/结束时间对报告 `started_at`（RFC 3339 UTC）和 `duration_ms`——完成规则将记录的开始时间与 benchmark wall time 配对；失败和取消规则从时间对计算时长。底层数据确实不存在时，两个字段均为 `null`：`pending`、`running`、`skipped`、合成的“outputs up-to-date”完成（规则未在本次运行执行），以及时间字段引入前引擎写出的检查点。唯一旧版例外是旧检查点中记录了 benchmark 但没有开始时间的 `success` 节点：它保留真实 `duration_ms`，`started_at: null`，而不是捏造开始时间。
+`nodes[]` 的时间保证：实际执行的终态节点（`success`、`failed` 或运行级 `cancelled`）根据检查点 `rule_runs` 中的开始/结束时间对报告 `started_at`（RFC 3339 UTC）和 `duration_ms`——完成规则将记录的开始时间与 benchmark wall time 配对；失败和取消规则从时间对计算时长。底层数据确实不存在时，两个字段均为 `null`：`pending`、`running`、`skipped`、合成的“outputs up-to-date”完成（规则未在本次运行执行），以及时间字段引入前引擎写出的检查点。唯一旧版例外是旧检查点中记录了 benchmark 但没有开始时间的 `success` 节点：它保留真实 `duration_ms`，`started_at: null`，而不是捏造开始时间。
 
 ### DAG 状态 {#dag-status}
 ```
@@ -619,15 +621,15 @@ Content-Type: application/json
 
 ### 运行状态退出码与失败尾部 {#run-status-exit-codes-and-failure-tails}
 
-`GET /api/runs/{id}/status`、`/dag-status` 和 `/instances` 从检查点的 `rule_runs` 记录填充 `exit_code` 和终态时间字段：记录带退出码的规则（完成规则的 `0` 或失败时记录的退出码）会报告它。自 issue #1520 OPT-07 起，逐节点 `stderr_tail`/`stdout_tail` 默认**省略**于这些轮询响应之外——没有 SPA 组件在此读取它们，且携带它们会成倍增加每个轮询者的载荷（测量：合成的 1000 失败节点检查点默认序列化约 110 KB，带摘录约 4.3 MB）。外部消费者可通过 `?include=tails` 按请求选择重新加入有界摘录；每个节点的完整记录证据由[逐节点尾部](#per-node-tail)提供。无法识别的 `include` token（例如拼错的 `include=tail`）被静默忽略——按设计向前兼容，因此消费者不会意外扩大响应；扩大但错误的载荷始终是已记录的默认值。自 issue #1520 OPT-02 起，检查点尾部为有界**摘录**——每个流最多 2 KiB，前 1 KiB + 后 1 KiB（`OXO_FLOW_TAIL_EXCERPT_BYTES`）——而完整有界尾部（`OXO_FLOW_OUTPUT_TAIL_BYTES`，默认 64 KiB）保存在 `<workdir>/.oxo-flow/rule-logs/` 下的逐运行 sidecar 中，轮询状态端点有意**绝不打开**它（诊断读取不应在热路径上变成每次请求的文件 I/O）；逐节点尾部端点、CLI `report` 和 AI 解释通过 stat-first 门禁读取 sidecar，并将缺失/截断/超大 sidecar 报告为未知，绝不呈现为空成功。记录中仍带完整内联尾部且无 sidecar 引用的旧检查点按原样可读。引擎在**没有**会计记录时结算的规则——合成的已是最新行、升级前检查点或后端无法结算的集群会计——报告 `exit_code: null`：未知绝不会渲染为捏造的 `0`，监控器显示 `-`。AI 监控器（`/ai-status`）在**内部**接收相同尾部——响应边界只在 `/status`、`/dag-status` 和 `/instances` 剥离它们——并在回退到仅退出码特征之前，通过共享 `DiagnosticsEngine` 模式表分类失败；其告警携带稳定的 `alert_id` 以便跨轮询去重。AI 聊天的 `get_run_status` 工具同样仍携带摘录（它正是用这些数据回答“我的规则为什么失败？”）。
+`GET /api/runs/{id}/status`、`/dag-status` 和 `/instances` 从检查点的 `rule_runs` 记录填充 `exit_code` 和终态时间字段：记录带退出码的规则（完成规则的 `0` 或失败时记录的退出码）会报告它。自 issue #1520 OPT-07 起，逐节点 `stderr_tail`/`stdout_tail` 默认**省略**于这些轮询响应之外——没有 SPA 组件在此读取它们，且携带它们会成倍增加每个轮询者的载荷（测量：合成的 1000 失败节点检查点默认序列化约 110 KB，带摘录约 4.3 MB）。外部使用方可通过 `?include=tails` 按请求选择重新加入有界摘录；每个节点的完整记录证据由[逐节点尾部](#per-node-tail)提供。无法识别的 `include` token（例如拼错的 `include=tail`）被静默忽略——按设计向前兼容，因此使用方不会意外扩大响应；扩大但错误的载荷始终是已记录的默认值。自 issue #1520 OPT-02 起，检查点尾部为有界**摘录**——每个流最多 2 KiB，前 1 KiB + 后 1 KiB（`OXO_FLOW_TAIL_EXCERPT_BYTES`）——而完整有界尾部（`OXO_FLOW_OUTPUT_TAIL_BYTES`，默认 64 KiB）保存在 `<workdir>/.oxo-flow/rule-logs/` 下的逐运行 sidecar 中，轮询状态端点有意**绝不打开**它（诊断读取不应在热路径上变成每次请求的文件 I/O）；逐节点尾部端点、CLI `report` 和 AI 解释通过 stat-first 门禁读取 sidecar，并将缺失/截断/超大 sidecar 报告为未知，绝不呈现为空成功。记录中仍带完整内联尾部且无 sidecar 引用的旧检查点按原样可读。引擎在**没有**会计记录时结算的规则——合成的已是最新行、升级前检查点或后端无法结算的集群会计——报告 `exit_code: null`：未知绝不会渲染为捏造的 `0`，监控器显示 `-`。AI 监控器（`/ai-status`）在**内部**接收相同尾部——响应边界只在 `/status`、`/dag-status` 和 `/instances` 剥离它们——并在回退到仅退出码特征之前，通过共享 `DiagnosticsEngine` 模式表分类失败；其告警携带稳定的 `alert_id` 以便跨轮询去重。AI 聊天的 `get_run_status` 工具同样仍携带摘录（它正是用这些数据回答“我的规则为什么失败？”）。
 
 ### 检查点读取门禁 {#checkpoint-read-gates}
 
-每个运行监控端点都通过引擎的 stat-first、大小上限读取器加载运行检查点（上限 `OXO_FLOW_CHECKPOINT_MAX_BYTES`，默认 64 MiB）。检查点**不存在**表示运行从未开始，保留历史契约：`/status`、`/dag-status` 和其他读取端点返回正常的空 200。检查点**存在但不可信**时绝不打开或缓冲：非常规文件（预置 FIFO、socket 或设备——对无写入者的 FIFO 调用 `open` 会永远阻塞轮询端点）、超过读取上限的文件和损坏 JSON 都返回 `400 INVALID_CHECKPOINT`，消息为 `run checkpoint could not be read: …`（结构化 `{code, message, detail, suggestion}` 格式）。该映射适用于 `GET /api/runs/{id}/status`、`/dag-status`、`/diagnostics`、`/instances`、`/ai-status`、`POST /api/runs/{id}/report/visualize`、`POST /api/runs/{id}/retry` 和 `POST /api/ai/explain`；AI 聊天的 `get_run_status` 工具以相同条件抛出工具错误。有两个消费者有意降级而非失败：运行报告（不可读检查点贡献空诊断——报告保持不会失败）和终态 webhook 投递（best-effort；规则计数回退为零）。监控端点背后的解析工作流快照读取（`<workdir>/.oxo-flow/resolved-workflow.oxoflow`）使用相同门禁（常规文件、16 MiB 上限），但**静默**回退：非常规或超大的快照使端点使用运行行的宿主快照——暂存 include 运行的已记录来源——而不是报错。
+每个运行监控端点都通过引擎的 stat-first、大小上限读取器加载运行检查点（上限 `OXO_FLOW_CHECKPOINT_MAX_BYTES`，默认 64 MiB）。检查点**不存在**表示运行从未开始，保留历史契约：`/status`、`/dag-status` 和其他读取端点返回正常的空 200。检查点**存在但不可信**时绝不打开或缓冲：非常规文件（预置 FIFO、socket 或设备——对无写入者的 FIFO 调用 `open` 会永远阻塞轮询端点）、超过读取上限的文件和损坏 JSON 都返回 `400 INVALID_CHECKPOINT`，消息为 `run checkpoint could not be read: …`（结构化 `{code, message, detail, suggestion}` 格式）。该映射适用于 `GET /api/runs/{id}/status`、`/dag-status`、`/diagnostics`、`/instances`、`/ai-status`、`POST /api/runs/{id}/report/visualize`、`POST /api/runs/{id}/retry` 和 `POST /api/ai/explain`；AI 聊天的 `get_run_status` 工具以相同条件抛出工具错误。有两个使用方有意降级而非失败：运行报告（不可读检查点贡献空诊断——报告保持不会失败）和终态 webhook 投递（best-effort；规则计数回退为零）。监控端点背后的解析工作流快照读取（`<workdir>/.oxo-flow/resolved-workflow.oxoflow`）使用相同门禁（常规文件、16 MiB 上限），但**静默**回退：非常规或超大的快照使端点使用运行行的宿主快照——暂存 include 运行的已记录来源——而不是报错。
 
 ### 轮询路径缓存 {#poll-path-caching}
 
-轮询监控端点（`/status`、`/dag-status`、`/instances`、`/ai-status`）以每个文件的 stat 身份（Unix 上为 `dev + ino + size + mtime_ns`）为键，缓存解析后的检查点、派生的节点向量、解析后的工作流/DAG 状态和指标窗口，因此未变化的检查点从内存回答，无需每次请求重新解析（issue #1520 OPT-06）。消费者可依赖的语义：
+轮询监控端点（`/status`、`/dag-status`、`/instances`、`/ai-status`）以每个文件的 stat 身份（Unix 上为 `dev + ino + size + mtime_ns`）为键，缓存解析后的检查点、派生的节点向量、解析后的工作流/DAG 状态和指标窗口，因此未变化的检查点从内存回答，无需每次请求重新解析（issue #1520 OPT-06）。使用方可依赖的语义：
 
 - **新鲜度：** 引擎通过暂存原子写协议（临时文件 + rename）写入每个检查点，因此重写会产生新 inode 和新键——写入后的轮询立即反映新内容，绝不会得到陈旧缓存。缓存另有 1 秒 TTL 作为粗时间戳文件系统（NFS）的后备，因为同大小重写可能沿用旧键；本地文件系统上纳秒身份会先失效。
 - **字节一致性：** 检查点未变化时，检查点派生的 `nodes` 载荷在轮询间字节一致；`timeline` 和 `resources` 是实时字段，不在保证范围内。
@@ -748,7 +750,7 @@ GET /api/runs/{id}/nodes/{rule}/tail?stream=stdout
 
 - `source: "sidecar"`——通过 OPT-02 门禁读取器（stat-first 常规文件检查加精确记录长度匹配）从 `<workdir>/.oxo-flow/rule-logs/` 下逐规则 sidecar 读取的完整有界尾部。这是精确记录的尾部，最多 `OXO_FLOW_OUTPUT_TAIL_BYTES`（默认 64 KiB）。
 - `source: "inline"`——记录中的内联文本**就是**完整记录尾部：OPT-02 之前的旧检查点、能容纳在 2 KiB 摘录内的输出，或记录时 sidecar 写入降级。
-- `source: "excerpt"`——引用的 sidecar **无法可信**（缺失、非常规、截断、超大、不可读）：以内联摘录作为当前最佳证据提供，`note` 说明发生了什么。未知绝不会渲染为空成功——消费者始终能区分“工具没有输出”和“尾部不可用”。
+- `source: "excerpt"`——引用的 sidecar **无法可信**（缺失、非常规、截断、超大、不可读）：以内联摘录作为当前最佳证据提供，`note` 说明发生了什么。未知绝不会渲染为空成功——使用方始终能区分“工具没有输出”和“尾部不可用”。
 - `source: "not_recorded"`——此流没有捕获任何内容；`tail` 省略而不是空字符串。
 
 错误：`404 NODE_NOT_FOUND`（检查点中没有该规则/实例的执行记录）、`404 NO_WORKDIR`、`404 NO_CHECKPOINT`、`400 INVALID_CHECKPOINT`（见[检查点读取门禁](#checkpoint-read-gates)）、`400 INVALID_TAIL_STREAM`，未知或非当前用户运行返回 `404`。
@@ -1369,7 +1371,7 @@ POST /api/pipeline/{id}/redo      # Re-apply the last undone edit (JSON body: {"
 
 - **范围**——历史以当前身份**和**流水线 id 为键。身份与其他流水线处理器解析的 `users.id` 相同（已认证会话/API 密钥用户；personal 模式为 `default` 伪用户）。两个用户编辑同一流水线 id 时拥有独立栈，不能看到或撤销对方的编辑。
 - **上限**——每个栈最多 `MAX_EDIT_HISTORY_DEPTH`（50）个转换，溢出时丢弃最旧项。进程内最多保留 `MAX_EDIT_HISTORY_PIPELINES`（256）个栈；为新身份/流水线对记录编辑会淘汰最近最少使用的栈。
-- **生命周期**——历史仅在内存中。服务器重启会清空所有栈，之后 `undo`/`redo` 以 HTTP `409` 和代码 `EDIT_HISTORY_UNAVAILABLE` 失败关闭（建议重新应用变更），而不是静默 no-op 或猜测撤销目标。客户端文档不是记录历史 tip 时，以 HTTP `409` 和 `EDIT_HISTORY_STALE` 拒绝；`404 NO_UNDO` / `NO_REDO` 表示历史存在但该方向已耗尽。
+- **生命周期**——历史仅在内存中。服务器重启会清空所有栈，之后 `undo`/`redo` 以 HTTP `409` 和代码 `EDIT_HISTORY_UNAVAILABLE` 失败关闭（建议重新应用变更），而不是静默 no-op 或猜测撤销目标。当客户端提交的 TOML 不是已记录的历史 tip 时，请求以 HTTP `409` 和 `EDIT_HISTORY_STALE` 拒绝；`404 NO_UNDO` / `NO_REDO` 表示历史存在但该方向已耗尽。
 
 完整命令参考见 [DAG 编辑 API](dag-edit-api.md)。
 

@@ -1,4 +1,6 @@
-# 工作流图库 {#workflow-gallery}
+# 工作流画廊 {#workflow-gallery}
+
+
 
 
 
@@ -9,9 +11,9 @@
 
     [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/index/)
 
-工作流图库是一组精心策划、经过验证的完整示例工作流，从基础概念逐步深入到参考规模的生物信息学流水线。图库中的每个工作流都通过 `oxo-flow validate`，并展示真实的 CLI 输出。
+工作流画廊是一组精心策划、经过验证的完整示例工作流，从基础概念逐步深入到参考规模的生物信息学流水线。画廊中的每个工作流都通过 `oxo-flow validate`，并展示真实的 CLI 输出。
 
-使用图库逐步学习 oxo-flow —— 每个示例都建立在前一个示例的概念之上。
+使用画廊逐步学习 oxo-flow —— 每个示例都建立在前一个示例的概念之上。
 
 对于更大型的参考工作流 —— 流行 nf-core 与 Snakemake 流水线的移植、原创设计和社区提交 —— 请参阅 **[oxo-flow-community 目录](https://oxo-flow-community.github.io/)**。
 
@@ -27,23 +29,23 @@
 | 04 | [分散-汇集](scatter-gather.md) | ⭐⭐⭐ | 数据分区、并行分块处理、结果合并 |
 | 05 | [环境管理](environment-mgmt.md) | ⭐⭐⭐ | 逐规则 conda、docker 和 singularity 环境 |
 | 06 | [RNA-seq 定量](rnaseq.md) | ⭐⭐⭐⭐ | 完整转录组流水线、STAR、featureCounts、MultiQC |
-| 07 | [WGS 胚系检测](wgs-germline.md) | ⭐⭐⭐⭐⭐ | GATK 最佳实践、BQSR、HaplotypeCaller、VEP 注释 |
+| 07 | [WGS 生殖系检测](wgs-germline.md) | ⭐⭐⭐⭐⭐ | GATK 最佳实践、BQSR、HaplotypeCaller、VEP 注释 |
 | 08 | [多组学整合](multiomics.md) | ⭐⭐⭐⭐⭐ | WGS + RNA-seq + 甲基化、分支 DAG、跨组学整合 |
 | 09 | [单细胞 RNA-seq](single-cell-rnaseq.md) | ⭐⭐⭐⭐ | 液滴 scRNA-seq、10x Genomics、CellRanger、Seurat |
 | 10 | [Transform 运算符](transform-operator.md) | ⭐⭐⭐ | 统一拆分 → 映射 → 合并，单规则分散-汇集 |
 | 11 | [条件执行](conditional-workflow.md) | ⭐⭐⭐ | `when` 条件、WGS/WES 模式切换、配置控制分支 |
 | 12 | [队列分析](cohort-analysis.md) | ⭐⭐⭐⭐ | 多组样本、队列级联合基因分型、质控聚合、逐规则环境 |
-| 13 | [胚系变异检测](simple-variant-calling.md) | ⭐⭐⭐⭐ | 逐样本 GATK 链：FastQC/fastp → BWA-MEM2 → BQSR → HaplotypeCaller |
+| 13 | [生殖系变异检测](simple-variant-calling.md) | ⭐⭐⭐⭐ | 逐样本 GATK 链：FastQC/fastp → BWA-MEM2 → BQSR → HaplotypeCaller |
 | 14 | [配对实验-对照](paired-experiment-control.md) | ⭐⭐⭐⭐⭐ | 单对体细胞检测：Mutect2、FilterMutectCalls、VEP、报告 |
 | 15 | [配对实验-对照（多对）](paired-experiment-control-pairs.md) | ⭐⭐⭐⭐⭐ | 由 `[[pairs]]` 驱动的 14 号可扩展版本 |
 | 16 | [16S 扩增子（QIIME2）](16s-qiime2.md) | ⭐⭐⭐⭐ | QIIME2 构件链、DADA2 去噪、系统发育多样性 |
-| 17 | [类型化胚系变异检测](typed-variant-calling.md) | ⭐⭐⭐⭐ | BioType 契约：每条跨边界边上的 `[types.*]` / `[rules.types]` |
+| 17 | [带类型生殖系变异检测](typed-variant-calling.md) | ⭐⭐⭐⭐ | BioType 契约：每条跨边界边上的 `[types.*]` / `[rules.types]` |
 
 ---
 
 ## 快速开始 {#quick-start}
 
-图库中的每个工作流都可以使用 oxo-flow CLI 进行验证、检查和试运行：
+画廊中的每个工作流都可以使用 oxo-flow CLI 进行验证、检查和试运行：
 
 ```bash
 # Validate a workflow
@@ -60,7 +62,7 @@ oxo-flow lint examples/gallery/07_wgs_germline.oxoflow
 ```
 
 !!! note "`graph` 显示模板 DAG，`dry-run` 显示展开 DAG"
-    `oxo-flow graph` 展示工作流在通配符/样本/scatter 展开**之前**的结构 —— 用于检查规则级结构。`oxo-flow dry-run` 展示完全展开的 DAG，包括所有逐样本/逐染色体作业实例及具体依赖。对于包含 `[[sample_groups]]`、`scatter` 或 `expand_inputs` 的图库工作流，两种视图会有所不同。
+    `oxo-flow graph` 展示工作流在通配符/样本/scatter 展开**之前**的结构 —— 用于检查规则级结构。`oxo-flow dry-run` 展示完全展开的 DAG，包括所有逐样本/逐染色体作业实例及具体依赖。对于包含 `[[sample_groups]]`、`scatter` 或 `expand_inputs` 的画廊工作流，两种视图会有所不同。
 
 ---
 
@@ -81,13 +83,13 @@ oxo-flow lint examples/gallery/07_wgs_germline.oxoflow
 构建参考规模生物信息学流水线，涵盖 RNA-seq、全基因组测序、多组学整合和单细胞分析，使用检查点驱动的报告和复杂 DAG 拓扑，并掌握用于分散-汇集并行的统一 `transform` 运算符。
 
 ### 应用模式（工作流 11–17） {#applied-patterns-workflows-1117}
-真实研究设计的参考流水线：条件控制分支、具有队列级联合基因分型的群体队列、逐样本胚系检测、配对肿瘤/对照体细胞检测（单对和 `[[pairs]]` 扩展）、使用 QIIME2 的 16S 扩增子分析，以及在预检阶段检查生物学契约的完全类型化流水线。
+真实研究设计的参考流水线：条件控制分支、具有队列级联合基因分型的群体队列、逐样本生殖系检测、配对肿瘤/对照体细胞检测（单对和 `[[pairs]]` 扩展）、使用 QIIME2 的 16S 扩增子分析，以及在预检阶段检查生物学契约的带类型流水线。
 
 ---
 
 ## 所有工作流均经过测试 {#all-workflows-are-tested}
 
-图库中的每个工作流都作为 oxo-flow 持续集成流水线的一部分进行验证。每页展示的验证输出都是真实 CLI 输出 —— 并非模拟。
+画廊中的每个工作流都作为 oxo-flow 持续集成流水线的一部分进行验证。每页展示的验证输出都是真实 CLI 输出 —— 并非模拟。
 
 ```
 $ oxo-flow validate examples/gallery/01_hello_world.oxoflow
@@ -98,4 +100,4 @@ $ oxo-flow validate examples/gallery/08_multiomics_integration.oxoflow
 ```
 
 !!! note "验证与实时执行"
-    CI 对每个图库工作流进行*验证*（解析、DAG 构建、lint）。越来越多的子集还会使用真实/模拟数据**实时执行**，并记录结果 —— 参见各页的“实时运行验证”说明（例如 [16S 扩增子](16s-qiime2.md)、[WGS 胚系检测](wgs-germline.md)、[分散-汇集](scatter-gather.md)）。凡实时运行暴露依赖环境或数据的注意事项（sklearn 分类器版本门槛、VQSR 方差要求、元数据格式规则），相应页面都会记录确切错误和补救方法，以便自行诊断同样的问题。
+    CI 对每个画廊工作流进行*验证*（解析、DAG 构建、lint）。越来越多的子集还会使用真实/模拟数据**实时执行**，并记录结果 —— 参见各页的“实时运行验证”说明（例如 [16S 扩增子](16s-qiime2.md)、[WGS 生殖系检测](wgs-germline.md)、[分散-汇集](scatter-gather.md)）。凡实时运行暴露依赖环境或数据的注意事项（sklearn 分类器版本门槛、VQSR 方差要求、元数据格式规则），相应页面都会记录确切错误和补救方法，以便自行诊断同样的问题。

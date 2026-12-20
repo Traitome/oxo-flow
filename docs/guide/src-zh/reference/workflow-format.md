@@ -5,6 +5,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -370,11 +372,7 @@ samples   = { required = true, type = "path", must_exist = true }
 >   并在引用的 secret 上授予 Batch 服务账号 `roles/secretmanager.secretAccessor` 权限。
 > - **Tencent Batch** — `Task.EnvVars` 仅支持明文，SubmitJob 没有 secret 引用字段（Tencent 的 `Authentications` 是 COS 挂载机制，并非环境变量）。CVM 镜像或作业环境必须提供每个 `OXO_FLOW_SENSITIVE_<n>` 名称；否则引用展开为空，规则失败。
 >
-> 本地 `docker`/`singularity` 运行按名称转发相同变量
-> (`docker run -e NAME`, and `APPTAINERENV_NAME`/`SINGULARITYENV_NAME` in the
-> 子进程环境），因此该值也不会进入容器 argv。本身为绝对主机路径的敏感值会保留自动只读 bind mount：挂载由主机 shell 从路由后的变量展开
-> (`-v "$OXO_FLOW_SENSITIVE_<n>":"$OXO_FLOW_SENSITIVE_<n>":ro`), so the
-> 包装器字符串和规则 shell 的 argv 只携带引用。docker 客户端本身必然收到展开后的路径作为挂载源 — 若不看到路径，运行时就无法表达 bind mount — 而嵌入更长路径内部的值会被跳过（并警告），不会把该值重新物化为字面量。若操作者未提供 secret，引用展开为空，规则会明确失败，而不是把值泄漏到制品中。
+> 本地 `docker`/`singularity` 运行按名称转发相同变量（`docker run -e NAME`，以及子进程环境中的 `APPTAINERENV_NAME`/`SINGULARITYENV_NAME`），因此该值也不会进入容器 argv。本身为绝对主机路径的敏感值会保留自动只读 bind mount：挂载由主机 shell 从路由后的变量展开（`-v "$OXO_FLOW_SENSITIVE_<n>":"$OXO_FLOW_SENSITIVE_<n>":ro`），因此包装器字符串和规则 shell 的 argv 只携带引用。docker 客户端本身必然收到展开后的路径作为挂载源 — 若不看到路径，运行时就无法表达 bind mount — 而嵌入更长路径内部的值会被跳过（并警告），不会把该值重新物化为字面量。若操作者未提供 secret，引用展开为空，规则会明确失败，而不是把值泄漏到制品中。
 >
 > **HPC 调度器后端**（`slurm`、`pbs`、`sge`、`lsf`）通过各自的通道采用相同路由方式：提交规则前，驱动程序在运行目录旁写入私有的 `0o600` 环境文件（`<rule>.<n>.secrets.env`），其中只保存该规则命令实际使用的引用；生成的作业脚本在 `env -i` 包装器内、执行命令前加载该文件。因此调度器脚本正文只携带 `$OXO_FLOW_SENSITIVE_<n>`，绝不携带字面值，`squeue`/`qstat`/`bjobs` 和批处理系统自身日志也都不会看到该值。数组作业每条规则使用一个环境文件（数组元素共享），重新提交时刷新，chunk 结算时删除。短于 4 个字符的 `sensitive = true` 值仍按云路径的完全相同方式，以字面形式保留在命令行中。
 
@@ -625,7 +623,7 @@ memory = "32G"
 | `name` | String | **是** | 唯一规则标识符 |
 | `input` | Array of strings | 否 | 输入文件路径。可选（默认空）——无 `input` 的规则合法（如纯生产者或设置步骤；需要排序时与 `depends_on` 配合） |
 | `output` | Array of strings | 否 | 输出文件路径。可选（默认空）——无声明输出的纯 shell 规则可验证并运行；排序请与 `depends_on` 配合 |
-| `output_pattern` | String | 否 | 运行时发现的输出模式：规则完成后由文件系统扫描枚举输出；其通配符的下游消费者按发现值实例化。模式中的 `[[values]]` 通配符改为计划期 fan-out 触发器。与 `output`/`transform`/`input_groups` 互斥——见[运行时发现的输出](#runtime-discovered-outputs-output_pattern) |
+| `output_pattern` | String | 否 | 运行时发现的输出模式：规则完成后由文件系统扫描枚举输出；其通配符的下游使用方按发现值实例化。模式中的 `[[values]]` 通配符改为计划期 fan-out 触发器。与 `output`/`transform`/`input_groups` 互斥——见[运行时发现的输出](#runtime-discovered-outputs-output_pattern) |
 | `shell` | String | 否 | 要执行的 shell 命令 |
 | `script` | String | 否 | 带可选参数的脚本文件路径（自动检测解释器），或解释器引导的命令形式，如 `python scripts/gen.py --arg` |
 | `description` | String | 否 | 规则作用的人类可读描述 |
@@ -739,12 +737,8 @@ environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml", prefer = ["p
 
 **容器 daemon 配置：** 规则 shell 在清空环境下运行（见 [`[engine]`——运行时磁盘压力防护](#engine-runtime-disk-pressure-guard)），本地 `docker run` / `apptainer exec` 包装器在该 shell 内执行。为使远程 docker daemon、操作者配置的镜像缓存或站点 bind mount 继续工作，选中后端为 `docker` 或 `singularity` 的规则（声明多个时按 `prefer` 顺序）会自动重新准入以下环境变量（设置时）：
 
-- Docker CLI: `DOCKER_HOST`, `DOCKER_CONFIG`, `DOCKER_CERT_PATH`,
-  `DOCKER_TLS_VERIFY`, `DOCKER_BUILDKIT`
-- Apptainer/Singularity: `APPTAINER_CACHEDIR`, `SINGULARITY_CACHEDIR`,
-  `APPTAINER_BIND`, `SINGULARITY_BIND`, `APPTAINER_TMPDIR`,
-  `SINGULARITY_TMPDIR`, `APPTAINER_LOCALCACHEDIR`,
-  `SINGULARITY_LOCALCACHEDIR`
+- Docker CLI：`DOCKER_HOST`、`DOCKER_CONFIG`、`DOCKER_CERT_PATH`、`DOCKER_TLS_VERIFY`、`DOCKER_BUILDKIT`
+- Apptainer/Singularity：`APPTAINER_CACHEDIR`、`SINGULARITY_CACHEDIR`、`APPTAINER_BIND`、`SINGULARITY_BIND`、`APPTAINER_TMPDIR`、`SINGULARITY_TMPDIR`、`APPTAINER_LOCALCACHEDIR`、`SINGULARITY_LOCALCACHEDIR`
 
 列表按精确名称匹配，绝不是 `DOCKER_*`/`APPTAINER_*` 前缀——未来未知的凭据变量不会被意外准入——且只适用于容器规则：裸（非容器）路径的允许列表不变。规则声明的 [`envvars`](#environment-variables-envvars) 仍优先于环境副本。容器工具需要的其他内容（代理设置、私有 registry 令牌、站点变量）必须通过规则级 `envvars` 条目或操作者级 `OXO_FLOW_ENV_PASSTHROUGH` 列表提供。没有接入 `podman` 后端，因此 `PODMAN_*` 不准入。
 
@@ -1202,7 +1196,7 @@ output = [
 | `localrule` | Boolean | `false` | 将规则固定到本地执行 — 集群路径拒绝提交（在任何提交前快速失败并指出规则） |
 | `checkpoint` | Boolean | `false` | 启用检查点重入（要求 `checkpoint_manifest`；规则不得使用 `{sample}`/`{group}`） |
 
-**DAG 边推断**——规则的 `input` 路径与另一规则 `output` 路径匹配时形成边，覆盖所有输入形式：模板路径、`expand_inputs` 模式（运行时展开的具体路径和模板级图中的原始模式——因此 MultiQC 式聚合器即使在不带 `--expanded` 的 `graph -f dot` 中也连接到贡献者）、glob 模式（`raw/*.fastq.gz`）和目录输入（写入该目录下的每个生产者）。相同目录匹配 governs 缺失来源、就绪、validate 和 lint 检查：目录输入（`qc/`、无扩展名路径或声明的 `{ path = ..., pattern = ... }` 输入）在任一规则声明其下输出时即满足，即使新工作目录中目录尚不存在。目录输入由任一上游规则声明其下输出满足；消费者自身写回输入目录的输出不满足，除非上游也声明同一共享路径。占位符名称不同但模板相同（相同位置仅通配符名不同）的输入仍连接（`bqsr/{experiment}/{experiment}.bam` 匹配 `bqsr/{sample}/{sample}.bam`）——最终比较前每个 `{...}` 占位符规范化为 `{}`。形状或任何 literal 段不同的模板绝不连接。声明**相同**输出字符串的规则（共享 bins/staging 目录，如两个 assembler 变体写入同一 `GenomeBinning/<tool>/bins`）连接**所有**生产者：共享路径的每个消费者都排在每个写入者之后。文件无法表达的排序仍可用 `depends_on`，重复边去重。
+**DAG 边推断**——规则的 `input` 路径与另一规则 `output` 路径匹配时形成边，覆盖所有输入形式：模板路径、`expand_inputs` 模式（运行时展开的具体路径和模板级图中的原始模式——因此 MultiQC 式聚合器即使在不带 `--expanded` 的 `graph -f dot` 中也连接到贡献者）、glob 模式（`raw/*.fastq.gz`）和目录输入（写入该目录下的每个生产者）。相同目录匹配决定缺失来源、就绪、validate 和 lint 检查：目录输入（`qc/`、无扩展名路径或声明的 `{ path = ..., pattern = ... }` 输入）在任一规则声明其下输出时即满足，即使新工作目录中目录尚不存在。目录输入由任一上游规则声明其下输出满足；使用方自身写回输入目录的输出不满足，除非上游也声明同一共享路径。占位符名称不同但模板相同（相同位置仅通配符名不同）的输入仍连接（`bqsr/{experiment}/{experiment}.bam` 匹配 `bqsr/{sample}/{sample}.bam`）——最终比较前每个 `{...}` 占位符规范化为 `{}`。形状或任何字面段不同的模板绝不连接。声明**相同**输出字符串的规则（共享 bins/staging 目录，如两个 assembler 变体写入同一 `GenomeBinning/<tool>/bins`）连接**所有**生产者：共享路径的每个使用方都排在每个写入者之后。文件无法表达的排序仍可用 `depends_on`，重复边去重。
 
 ```toml
 [[rules]]
@@ -1237,12 +1231,12 @@ shell = "cat {input} > {output}"
 - `keep`——可选限制：哪些**其他**模式通配符绑定到组**第一个**（排序后）文件，并作为 `{wildcard}` 用于 `output`/`shell`。省略 = 所有其他通配符。接受字符串或字符串数组。`group_by = "meta.<column>"` 时不允许（metadata 分组实例只绑定列名）。
 - `{input}`——组全部匹配文件，以稳定排序顺序用空格连接（按路径排序；第一个文件提供 `keep` 绑定，因此结果绝不依赖 readdir 顺序）。
 - `{input_group.<wildcard>}`——逐组捕获值列表（空格连接），如 `{input_group.lane}` 渲染 `L1 L2`。这是**列表**：用于 shell 循环/命令，不作单一路径。
-- 文件在**计划期**从两个来源发现：工作流根下已有磁盘文件，以及上游规则的 literal 输出——因此文件中先声明的生产者规则（如逐 `{sample}_{lane}`）直接流入组 `{input}`，DAG 边由这些计划期已知路径推断。
+- 文件在**计划期**从两个来源发现：工作流根下已有磁盘文件，以及上游规则的字面输出——因此文件中先声明的生产者规则（如逐 `{sample}_{lane}`）直接流入组 `{input}`，DAG 边由这些计划期已知路径推断。
 - 普通 `input` 条目可共存：组文件先渲染，声明输入追加到 `{input}` 之后。
 - 零文件的组键**不实例化任何内容**——该键规则跳过并警告（无实例 = 无需运行）。
 - 工作流声明样本域（`[[sample_groups]]`、`sample_pattern` 或 `[[pairs]]`）时，`group_by = "sample"` 组键必须在该域内——域外键修剪并警告。值为声明样本下划线后缀形式（声明 `S1` 的 `S1_REP1`）的键保留：复制后缀按 base id 折叠，与组模式自身约定相同。
 
-v1 约束：每条规则最多**一个** `input_groups` 条目；`pattern` 支持 `**` 递归（裸 `*` 限单段；`**/` 也匹配零目录）；生产者必须声明在其 `input_groups` 消费者**之前**；`keep` 绑定仅来自第一个排序文件（每个文件的逐组值仍可通过 `{input_group.*}` 获取）；`pattern` 中 `{config.x}` 按工作流配置解析。输出为目录模式（如 `results/star/{sample}/`）的生产者只向候选池贡献目录路径本身——其中文件不匹配 `input_groups` 模式（要分组请将生产者文件声明为输出）。
+v1 约束：每条规则最多**一个** `input_groups` 条目；`pattern` 支持 `**` 递归（裸 `*` 限单段；`**/` 也匹配零目录）；生产者必须声明在其 `input_groups` 使用方**之前**；`keep` 绑定仅来自第一个排序文件（每个文件的逐组值仍可通过 `{input_group.*}` 获取）；`pattern` 中 `{config.x}` 按工作流配置解析。输出为目录模式（如 `results/star/{sample}/`）的生产者只向候选池贡献目录路径本身——其中文件不匹配 `input_groups` 模式（要分组请将生产者文件声明为输出）。
 
 ```toml
 # A multiqc-style aggregator over grouped files: one instance per
@@ -1358,7 +1352,7 @@ target = true   # built by `run`/`dry-run` when no -t is given
 
 | 字段 | 类型 | 描述 |
 |---|---|---|
-| `optional` | Boolean 或 `"any"` | `true`：任一声明输入缺失时跳过（不报错）——字面 glob 仅无匹配时算缺失。`"any"`：至少一个声明输入存在时运行，全不存在才跳过——替代输入模式，如接受任一 mapper/aligner 所写文件的消费者。`false`（默认）：所有输入必须存在 |
+| `optional` | Boolean 或 `"any"` | `true`：任一声明输入缺失时跳过（不报错）——字面 glob 仅无匹配时算缺失。`"any"`：至少一个声明输入存在时运行，全不存在才跳过——替代输入模式，如接受任一 mapper/aligner 所写文件的使用方。`false`（默认）：所有输入必须存在 |
 | `required` | Boolean | `false` 时此规则失败不使运行失败：记录并列出失败，阻塞下游，运行退出 0（best-effort/continue-on-error，如 QC）。默认 `true`——必需失败使运行失败（或有 `--keep-going` 时继续运行但仍非零退出并列出失败：keep-going 改变调度，绝不改变判定） |
 
 ```toml
@@ -1437,9 +1431,7 @@ protocol = "Illumina_NovaSeq_6000"
 
 ### Scatter-Gather（旧版） {#scatter-gather-legacy}
 
-`scatter` 字段提供对变量的 fan-out 并行及可选 gather。新工作流优先统一
-[`transform`](#transform-unified-scatter-gather-operator) operator.
-算子。
+`scatter` 字段提供对变量的 fan-out 并行及可选 gather。新工作流优先使用统一的 [`transform`](#transform-unified-scatter-gather-operator) 算子。
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -1522,9 +1514,7 @@ expand_inputs = [
 
 内联字面量（直接写在 `variables` 中的普通字符串，如 `sample = "S1,S2"`）始终作为单值，绝不拆分——逗号拆分只适用于 `config.*` 引用。
 
-引擎用逗号连接字符串注入合并样本列表（`config.samples_list`、`config.samples_<group_name>`——见
-[Merging Multiple Sample Sources](#merging-multiple-sample-sources)), so
-因此可直接引用。
+引擎用逗号连接字符串注入合并样本列表（`config.samples_list`、`config.samples_<group_name>`——见 [合并多个样本来源](#merging-multiple-sample-sources)），因此可直接引用。
 
 **聚合惯用法**——多样本 merge/collapse 步骤通过 `{input}` 消费展开输入，渲染为空格连接：
 
@@ -1538,9 +1528,7 @@ output = ["merged.bam"]
 shell = "samtools merge {output[0]} {input}"   # aln/S1.bam aln/S2.bam ...
 ```
 
-同一列表的 shell 循环行为相同（`for f in {input}; do ...; done`——社区目录中 MultiQC 聚合规则使用的模式）。注意有意区分：`config.samples_list` 在展开 fan-out 时是**逗号连接**，而 `{input}` 在 shell 消费时是**空格连接**。不要直接对 `{config.samples_list}` 做 shell 循环——逗号连接值会作为单个词迭代；仅在展开形式确实不可用时用 `tr ',' ' '`。chunk 级聚合使用 transform 算子的 `combine` 阶段（见
-[Transform Operator](../gallery/transform-operator.md)).
-。
+同一列表的 shell 循环行为相同（`for f in {input}; do ...; done`——社区目录中 MultiQC 聚合规则使用的模式）。注意有意区分：`config.samples_list` 在展开 fan-out 时是**逗号连接**，而 `{input}` 在 shell 消费时是**空格连接**。不要直接对 `{config.samples_list}` 做 shell 循环——逗号连接值会作为单个词迭代；仅在展开形式确实不可用时用 `tr ',' ' '`。chunk 级聚合使用 transform 算子的 `combine` 阶段（见 [Transform Operator](../gallery/transform-operator.md)）。
 
 **与 `[[values]]` 表的命名空间冲突**——expand_inputs 模式中匹配 `[[values]]` 表名的裸 `{name}` 被视为该表：规则按每个表项 fan-out，逐项展开模式（`values = ["chr1", …, "chrM"]` 的 `{chr}` 表示 24 个独立实例，而不是“一次全部染色体”）。因此，为*字面*含义（“收集所有 chr 的 calls”）复用表名的聚合规则会静默产生逐项 scatter，其实例通常共享输出路径并竞态——修复是为聚合读取使用不同变量名，或为真正逐项规则按表通配符键控输出：
 
@@ -1595,9 +1583,7 @@ control = "P2_N"
 ```
 
 两个“RIGHT”形式的基数不同：`variables` 绑定聚合产生一个实例，其 `{input}` 列出所有染色体；裸通配符 scatter 每染色体一个实例（通常再对键控输出做下游聚合）。
-预检将竞态形状报告为 `SCI-AGG-RACE`，指出未键控 fan-out 维度（见
-[`oxo-flow dry-run` → Scientific Preflight](../commands/dry-run.md#scientific-preflight)).
-）。
+预检将竞态形状报告为 `SCI-AGG-RACE`，指出未键控 fan-out 维度（见 [`oxo-flow dry-run` → Scientific Preflight](../commands/dry-run.md#scientific-preflight)）。
 检查是静态的，因此 [`oxo-flow validate`](../commands/validate.md#aggregation-race-sci-agg-race-surfaced-in-validate) 也以警告报告同一代码——竞态形状在任何展开或执行前已知。
 
 ---
@@ -1726,7 +1712,7 @@ shell = "{assembler} -o {output} {input}"
 !!! note "配置键必须在验证时存在"
     验证先于 CLI 覆盖应用，因此引用的键必须声明在工作流的 `[config]` 中（数组或逗号分隔字符串）— 可以先声明空默认值，再在命令行替换。若键不存在，验证会在考虑任何 `--arg` 之前失败：
     `[[values]] table 'x' has no values: values_from 'config.x' resolved
-    to no values` before any `--arg` is considered.
+    to no values`，之后才会考虑任何 `--arg`。
 
 - 多个 `[[values]]` 表彼此以及与样本组/配对之间形成笛卡尔积（顺序确定：第一个表变化最慢）。
 - 实例名称沿用现有约定：
@@ -2251,7 +2237,7 @@ shell = "fastqc {input[0]} -o qc/"
 | `config.<key> == true\|false` | `config.skip == false` | 布尔相等 |
 | `config.<key> > N` | `config.min_cov >= 20` | 数值比较（`>`、`>=`、`<`、`<=`） |
 | `len(config.<key>)` | `len(config.gene_sets) > 0` | 元素计数比较：数组项、字符串字符或表键，与整数比较（`==`、`!=`、`>=`、`<=`、`>`、`<`）。缺少键计为 0。裸 `len(config.<key>)` 在非空时为真。注意裸 `config.<key>` 数组即使为空也为真 — `len(...) > 0` 才是“列表非空”门控。与非数字字面量比较会触发 lint 警告 W029，且始终求值为 false |
-| `file_exists("path")` | `file_exists("panel.bed")` | File existence test. Relative paths resolve against the **workflow root** (the workflow file's directory), not the process working directory, and every evaluation site (plan time, execution re-check, config-change analysis) resolves the same way. In per-instance predicates (`wildcard.<key>` / `{meta.<column>}`) it is evaluated at **plan time** — the instance set is fixed when the DAG is built, so files produced mid-run cannot gate instances. Dropping a per-instance rule because its `file_exists` target is missing (or a runtime reader sees only a stale pending output) emits warning `W047` naming the rule, `wildcard.*`/`{meta.*}` context, condition, expanded concrete missing path(s), and producer attribution — only positive, non-pending missing targets are offered for pre-creation (a missing target under `!` is already satisfied and omitted); pending outputs match concrete instantiated instance paths (not raw templates), and stale pending reads — including under `!` — warn with pending-output (non-pre-create) wording; runtime `output_pattern` consumers warn with runtime-phase wording, and `dry-run --json`/`run --json` expose `plan_warnings`. A non-wildcard rule-level `when` is not filtered at plan time and does not emit W047. Workarounds: pre-create only positive missing paths before planning, arrange inputs so they exist when the gate is evaluated, or express the gate with plan-time values (`{meta.*}`/`config.*`) or an execution-time `config` gate instead |
+| `file_exists("path")` | `file_exists("panel.bed")` | 文件存在性测试。相对路径相对于**工作流根目录**（工作流文件所在目录）解析，而不是进程工作目录；所有求值位置（计划期、执行期复查、配置变更分析）都使用同一解析方式。在逐实例谓词（`wildcard.<key>` / `{meta.<column>}`）中，它会在**计划期**求值——构建 DAG 时实例集合已固定，因此运行中途生成的文件不能裁剪实例。当逐实例规则的 `file_exists` 目标缺失（或运行期读取器只看到陈旧待定输出）而使实例被丢弃时，发出 `W047` 警告，指出规则、`wildcard.*`/`{meta.*}` 上下文、条件、展开后的具体缺失路径和生产者归属——只有正向、非待定的缺失目标会提供预创建建议（`!` 下的缺失目标已经满足，因此省略）；待定输出匹配已展开的具体实例路径（不是原始模板），包括 `!` 下的陈旧待定读取也以待定输出措辞（而非预创建措辞）警告；运行时 `output_pattern` 使用方使用运行期措辞，`dry-run --json`/`run --json` 在 `plan_warnings` 中暴露这些发现。不含通配符的规则级 `when` 不会在计划期过滤，也不会发出 W047。规避方式：在规划前预创建正向缺失路径，安排输入使其在门控求值时存在，或改用计划期值（`{meta.*}`/`config.*`）或执行期 `config` 门控 |
 | `reads_count("path")` / `wc_lines("path")` / `file_size("path")` | `reads_count('trimmed/{sample}.fq.gz') > config.min_reads` | 数据相关门控 — 执行时统计 FASTQ 记录（4 行记录，纯文本或 `.gz`）、解压后内容的文本行数（纯文本或 `.gz`），或 **运行工作目录**中的文件字节数。参见[数据相关 `when` 门控](#data-dependent-when-gates) |
 | `regex_extract("path", "pattern", group?)` | `regex_extract('alignment/{sample}.flagstat', '(\\d+) \\+ \\d+ mapped', 1) > config.min_mapped_reads` | 数据相关门控 — 从文本报告首次正则匹配中解析整数。`group` 默认为 0（整个匹配，此时模式必须匹配裸数字）；使用组 1 及以上可提取嵌入周围文本的数字（samtools flagstat 的 mapped 计数、bcftools-stats 记录数）。捕获文本必须可解析为整数；执行时缺文件、无匹配或非数字捕获均失败关闭。调用格式错误（元数错误、组非数字、模式无法编译）标记为 W030 |
 | `wildcard.<key> == "value"` | `wildcard.control != ""` | 逐实例配对/组通配符比较（`pair_id`、`experiment`、`control`、`tumor`、`normal`、`experiment_type`、`tumor_type`、`group`、`sample`，以及 `[[pairs]]` / `[[sample_groups]]` 上声明的任意 `metadata` 键和 `[[values]]` 表名）— DAG 构建时按每个展开组合求值；不匹配的实例绝不进入 DAG（类似 snakemake 的 morphing） |
@@ -2295,18 +2281,18 @@ shell = "caller --input {input[0]} --output {output[0]}"
 
 逐实例通配符和 `{meta.<column>}` 绑定在展开时固化到保留规则的 `when` 中，因此执行时复查会重新求值完全相同的逐实例判定；仅配置谓词继续像以前一样在执行时门控。
 
-### 被 `when` 跳过的实例与下游消费者 {#when-skipped-instances-and-downstream-consumers}
+### 被 `when` 跳过的实例与下游使用方 {#when-skipped-instances-and-downstream-consumers}
 
-配对/组级门控会在展开时裁剪不满足条件的实例，但通过 `expand_inputs` 对 `config.pairs_list` 扇出输入的下游**队列消费者**仍会把每个配对的具体路径固化到 `rule.input` — 包括从未运行的实例路径。引擎分两层弥合此差距：
+配对/组级门控会在展开时裁剪不满足条件的实例，但通过 `expand_inputs` 对 `config.pairs_list` 扇出输入的下游**队列使用方**仍会把每个配对的具体路径固化到 `rule.input` — 包括从未运行的实例路径。引擎分两层弥合此差距：
 
-- **固化输入** — 被 `when` 跳过实例的输出路径会从消费者的固化输入列表中删除，并给出指出被删路径的警告（`expand_inputs entries dropped: no live producer instance declares these paths`；消费者自身的仅配置 `when` 在计划时已判定为 false 时抑制 — 见下文）。比较会展开两侧的 `{config.*}` 标记（记录的生产者输出保持原始形式），因此 `ref_{config.genome}.fai` 等模式也能正确删除。完整列表保留在 `expand_inputs_baked` 溯源中（配置已展开，与快照遍历比较方式一致），因此快照失效仍跟踪每个声明条目。
-- **全运行计划** — 若某**硬 `input`** 组的每个生产者都被 `when` 门控为 false（且输入未预建于磁盘、非 `optional = "any"`），消费者会从全运行执行计划中裁剪，并附注记（“rule … is unreachable — its upstream is when-gated false”），而非在运行时因文件缺失失败。相同的死亡传播已应用于 `--target` 运行，未给目标时同样适用。`expand_inputs` 通道 — 包括计划展开固化到 `input` 的具体路径（`expand_inputs_baked`）— 均为**汇集**：唯一生产者被 `when` 门控为 false 的通道在运行时展开为空，绝不裁剪消费者（oxo-flow-rnaseq 的 `multiqc` 回归）。被 `when` 门控的规则本身留在计划中：执行器求值其 `when`，并恰好计为跳过一次。
+- **固化输入** — 被 `when` 跳过实例的输出路径会从使用方的固化输入列表中删除，并给出指出被删路径的警告（`expand_inputs entries dropped: no live producer instance declares these paths`；使用方自身的仅配置 `when` 在计划时已判定为 false 时抑制 — 见下文）。比较会展开两侧的 `{config.*}` 标记（记录的生产者输出保持原始形式），因此 `ref_{config.genome}.fai` 等模式也能正确删除。完整列表保留在 `expand_inputs_baked` 溯源中（配置已展开，与快照遍历比较方式一致），因此快照失效仍跟踪每个声明条目。
+- **全运行计划** — 若某**硬 `input`** 组的每个生产者都被 `when` 门控为 false（且输入未预建于磁盘、非 `optional = "any"`），使用方会从全运行执行计划中裁剪，并附注记（“rule … is unreachable — its upstream is when-gated false”），而非在运行时因文件缺失失败。相同的死亡传播已应用于 `--target` 运行，未给目标时同样适用。`expand_inputs` 通道 — 包括计划展开固化到 `input` 的具体路径（`expand_inputs_baked`）— 均为**汇集**：唯一生产者被 `when` 门控为 false 的通道在运行时展开为空，绝不裁剪使用方（oxo-flow-rnaseq 的 `multiqc` 回归）。被 `when` 门控的规则本身留在计划中：执行器求值其 `when`，并恰好计为跳过一次。
 
 固化输入删除是**存活生产者感知**的：仅当无存活最终 DAG 实例声明相同路径时，才从固化输入列表删除已记录的 when-skipped 路径。互补的 `when` 门控生产者孪生项（如配对模式 `mutect2` 和仅肿瘤 `mutect2_tumoronly` 声明相同 `calls.vcf.gz`）是此形状的常见情形 — 被否决孪生项的记录绝不能删除其存活孪生项将满足的条目。某条目被删除时（DAG 中无任何存活生产者拥有该路径），它仍保留在 `expand_inputs_baked` 中作为快照失效溯源。
 
-若**每个**展开条目均被删除，消费者会以空 `{input}` 参数执行 — 因此计划会失败，并以验证错误指出规则。请修正生产者的 `when` 条件/配置，使存活实例覆盖这些路径，或为消费者提供后备输入。例外：消费者自身的 `when` 是仅配置条件（无 `wildcard.`/`{meta.` 项）且已在计划时求值为 false 时，消费者永不执行 — 跳过空输入错误，并抑制该规则的删除警告。
+若**每个**展开条目均被删除，使用方会以空 `{input}` 参数执行 — 因此计划会失败，并以验证错误指出规则。请修正生产者的 `when` 条件/配置，使存活实例覆盖这些路径，或为使用方提供后备输入。例外：使用方自身的 `when` 是仅配置条件（无 `wildcard.`/`{meta.` 项）且已在计划时求值为 false 时，使用方永不执行 — 跳过空输入错误，并抑制该规则的删除警告。
 
-避免对两条规则均声明的输出路径使用 `expand_inputs`，除非两者是互补的 when 门控（重复所有者形状 lint [W033](../commands/lint.md) 会警告其他形状）。在 `run` 侧，若缺失输入的唯一剩余生产者实例在扇出时被其 `when` 否决，则豁免缺失来源门控 — 展开会将被否决实例的声明输出记录到 `when_skipped_outputs`（包括在运行时实例化中被否决的延迟 `output_pattern` 消费者组合），门控豁免其中发现的任何缺失模式，并在比较时配置展开，使带 `{config.*}` 的记录模式匹配其展开后的门控形式。该文件属于在此队列中永不运行的规则。
+避免对两条规则均声明的输出路径使用 `expand_inputs`，除非两者是互补的 when 门控（重复所有者形状 lint [W033](../commands/lint.md) 会警告其他形状）。在 `run` 侧，若缺失输入的唯一剩余生产者实例在扇出时被其 `when` 否决，则豁免缺失来源门控 — 展开会将被否决实例的声明输出记录到 `when_skipped_outputs`（包括在运行时实例化中被否决的延迟 `output_pattern` 使用方组合），门控豁免其中发现的任何缺失模式，并在比较时配置展开，使带 `{config.*}` 的记录模式匹配其展开后的门控形式。该文件属于在此队列中永不运行的规则。
 
 ```toml
 [[pairs]]
@@ -2395,7 +2381,7 @@ input = ["intermediate.txt"]   # depends on step1
 
 ## 生物类型契约（`[types.*]`） {#biological-type-contracts-types}
 
-可选类型系统为流经 DAG 边的文件附加**生物数据契约** — 格式、排序、伴随索引、参考基因组版本、压缩、读段组和可扩展属性。契约在任何计算前静态检查：输出违反消费者声明类型的生产者会使 `oxo-flow validate` 失败（错误），并使 `oxo-flow run` 在预检中以 `[TYPE-0xx]` 诊断中止（参见 [TYPE-001..010](diagnostics-engine.md#biological-subtyping-violations-type-)）。诊断附带修复提示；修复为机械操作时，它们会合成命令（如 `samtools view -b` 或 `samtools sort`）；TYPE-004 和 TYPE-007 仅提供建议。另有三个代码为*建议性*：`TYPE-008` 标记有类型的消费者而其生产者未声明任何 `[types]`；`TYPE-009` 标记消费者声明 `reference_build` 而生产者省略；`TYPE-010` 标记双方均声明类型但没有输出通道名与输入通道名配对的边。三者均将无法验证的边（契约缺失或无法配对，而非不匹配）报告为警告，绝不使运行失败。
+可选类型系统为流经 DAG 边的文件附加**生物数据契约** — 格式、排序、伴随索引、参考基因组版本、压缩、读段组和可扩展属性。契约在任何计算前静态检查：输出违反使用方声明类型的生产者会使 `oxo-flow validate` 失败（错误），并使 `oxo-flow run` 在预检中以 `[TYPE-0xx]` 诊断中止（参见 [TYPE-001..010](diagnostics-engine.md#biological-subtyping-violations-type-)）。诊断附带修复提示；修复为机械操作时，它们会合成命令（如 `samtools view -b` 或 `samtools sort`）；TYPE-004 和 TYPE-007 仅提供建议。另有三个代码为*建议性*：`TYPE-008` 标记有类型的使用方而其生产者未声明任何 `[types]`；`TYPE-009` 标记使用方声明 `reference_build` 而生产者省略；`TYPE-010` 标记双方均声明类型但没有输出通道名与输入通道名配对的边。三者均将无法验证的边（契约缺失或无法配对，而非不匹配）报告为警告，绝不使运行失败。
 
 ### 命名类型声明 {#named-type-declarations}
 
@@ -2420,13 +2406,13 @@ index = "bai"
 | `sort_order` | `unsorted`、`queryname`、`coordinate`、`unknown` | 比对/变异文件内的记录顺序 |
 | `index` | `bai`、`csi`、`crai`、`tbi`、`fai` | 文件必须伴随的索引文件 |
 | `reference_build` | String（例如 `"GRCh38"`） | 生成数据所依据的参考基因组版本 |
-| `compression` | `none`、`gzip`、`bgzip`、`zstd` | 文件的块/流压缩。BAM 按规范使用 BGZF，因此声明普通 `bam` 的生产者已满足消费者的 `compression=bgzip` 要求。CRAM *不是* BGZF（其容器采用自身的块级 gzip/bzip2/LZMA 封装，没有 BGZF `BC` 额外字段），因此 CRAM 生产者必须显式声明压缩；其他格式也需如此 |
-| `read_groups` | Table：`{ required = true, fields = ["ID", "SM", ...] }` | 消费者要求的 `@RG` 头元数据 |
+| `compression` | `none`、`gzip`、`bgzip`、`zstd` | 文件的块/流压缩。BAM 按规范使用 BGZF，因此声明普通 `bam` 的生产者已满足使用方的 `compression=bgzip` 要求。CRAM *不是* BGZF（其容器采用自身的块级 gzip/bzip2/LZMA 封装，没有 BGZF `BC` 额外字段），因此 CRAM 生产者必须显式声明压缩；其他格式也需如此 |
+| `read_groups` | Table：`{ required = true, fields = ["ID", "SM", ...] }` | 使用方要求的 `@RG` 头元数据 |
 | `attributes` | string → string 映射 | 可扩展契约属性（例如 `variant_type = "germline"`） |
 
 ### 使用 `[rules.types]` 标注规则 {#annotating-rules-with-rulestypes}
 
-通过 `[rules.types]` 表为规则通道附加契约。`inputs` 和 `outputs` 将**通道**映射到*类型表达式*。通道名为 `default`（没有逐通道拆分时覆盖规则文件列表），或来自生产者输出映射与消费者输入映射（按惯例为共享路径片段，例如输出文件名 `out.bam`）：
+通过 `[rules.types]` 表为规则通道附加契约。`inputs` 和 `outputs` 将**通道**映射到*类型表达式*。通道名为 `default`（没有逐通道拆分时覆盖规则文件列表），或来自生产者输出映射与使用方输入映射（按惯例为共享路径片段，例如输出文件名 `out.bam`）：
 
 ```toml
 [[rules]]
@@ -2462,13 +2448,11 @@ outputs = { default = "GVCF[compression=bgzip]" }
 inputs  = { default = "BAM[sort_order=coordinate,index=bai]" }
 ```
 
-内联属性键接受与表形式相同的字段（`sort_order`、`index`、`reference_build`、`compression`、`attributes`）。特殊拼写 `gvcf` 是内置别名：解析为 `vcf` 并预置属性 `variant_type = "germline"`，因此普通 `VCF` 生产者若向 `gvcf` 消费者供数，会以 `TYPE-007` 失败，直至生产者声明相同属性。
+内联属性键接受与表形式相同的字段（`sort_order`、`index`、`reference_build`、`compression`、`attributes`）。特殊拼写 `gvcf` 是内置别名：解析为 `vcf` 并预置属性 `variant_type = "germline"`，因此普通 `VCF` 生产者若向 `gvcf` 使用方供数，会以 `TYPE-007` 失败，直至生产者声明相同属性。
 
 ### 检查内容 {#what-is-checked}
 
-检查器遍历 DAG 中每条生产者 → 消费者边，并累积格式（`TYPE-001`）、排序顺序（`TYPE-002`）、伴随索引（`TYPE-003`）、参考基因组版本（`TYPE-004`）、读段组（`TYPE-005`）、压缩（`TYPE-006`）和属性（`TYPE-007`）违规；通道引用未匹配任何 `[types.*]` 声明（或内联规范无法解析）时报告 `TYPE-UNKNOWN`。检查器无法证明的边以建议性 `TYPE-008`（有类型的消费者对应无类型生产者）、`TYPE-009`（消费者指定构建而生产者省略）和 `TYPE-010`（双方有类型但无通道名配对）报告；这些是警告而非失败，因此部分标注的工作流仍可运行。通道语义：相同通道名始终匹配；任一方只声明一个通道时 `default` 匹配；双方各只有一个通道时，共享输出/输入路径也匹配。除静态检查外，`oxo-flow test` 深度检查（`D005`）会读取磁盘上现有输入文件的头部并与声明契约比较 — 参见
-[Biological Subtyping Violations](diagnostics-engine.md#biological-subtyping-violations-type-)
-获取包含强制转换提示的完整诊断表。
+检查器遍历 DAG 中每条生产者 → 使用方边，并累积格式（`TYPE-001`）、排序顺序（`TYPE-002`）、伴随索引（`TYPE-003`）、参考基因组版本（`TYPE-004`）、读段组（`TYPE-005`）、压缩（`TYPE-006`）和属性（`TYPE-007`）违规；通道引用未匹配任何 `[types.*]` 声明（或内联规范无法解析）时报告 `TYPE-UNKNOWN`。检查器无法证明的边以建议性 `TYPE-008`（有类型的使用方对应无类型生产者）、`TYPE-009`（使用方指定构建而生产者省略）和 `TYPE-010`（双方有类型但无通道名配对）报告；这些是警告而非失败，因此部分标注的工作流仍可运行。通道语义：相同通道名始终匹配；任一方只声明一个通道时 `default` 匹配；双方各只有一个通道时，共享输出/输入路径也匹配。除静态检查外，`oxo-flow test` 深度检查（`D005`）会读取磁盘上现有输入文件的头部并与声明契约比较 — 参见 [生物类型违规](diagnostics-engine.md#biological-subtyping-violations-type-) 获取包含强制转换提示的完整诊断表。
 
 ---
 
@@ -2645,11 +2629,11 @@ transform 各阶段使用与规则自身 `shell` 相同的逐实例绑定，但�
 
 - 任一阶段引用的 `[[values]]` 表 — 包括*仅*在该阶段引用的表 — 与在 `input`/`output`/`shell` 中引用一样驱动 values 扇出。裸 `{lane}` 和命名空间 `{values.lane}` 均在生成的 map 与 combine 命令中渲染该值。
 - 当 transform 规则自身扇出（`[[sample_groups]]`、`[[pairs]]` 或 `[[values]]` 表）时，扇出过程在 transform 算子生成 map/combine 规则前将逐实例组合固化到作者阶段文本中，生成规则也携带该组合，因此绑定名称在本地和集群路径均可解析。
-- `{values.<name>}` 是扇出绑定的命名空间形式，不仅限于 `[[values]]` 表：配对/组元数据列（如 `metadata = { lane = "L1" }` 的 `{values.lane}`）、`sample`/`group`、`input_groups` 键，以及真实消费者上发现的 `output_pattern` 通配符，均可通过它解析。
+- `{values.<name>}` 是扇出绑定的命名空间形式，不仅限于 `[[values]]` 表：配对/组元数据列（如 `metadata = { lane = "L1" }` 的 `{values.lane}`）、`sample`/`group`、`input_groups` 键，以及真实使用方上发现的 `output_pattern` 通配符，均可通过它解析。
 - **scatter 变量仅绑定裸 `{variable}` 形式。**scatter 过程只展开通配符占位符，因此 `{values.<scatter_variable>}` 为 E024，而裸 `{scatter_variable}` 有效。
 - `envvars` 值、字符串参数值和 `benchmark` 路径绝不接受 values 命名空间展开（执行器在这些表面只展开裸通配符键），因此即使声明的表或扇出绑定在命令表面提供同名值，这些表面上的 `{values.<name>}` 仍为 E024。
 - 既不匹配声明的 `[[values]]` 表也不匹配扇出绑定的裸 `{name}` 保持字面量：它与合法 shell 花括号程序（如 `awk '{print $1}'`）无法区分，因此不存在宽泛的 shell 花括号扫描器。
-- 只有当**没有任何来源**能提供 `{values.<name>}` 时，它才是 `validate`/`lint` 中的错误 [E024](../reference/glossary.md#diagnostic-codes)，也是 `run`/`dry-run` 计划时门控错误：无声明的 `[[values]]` 表，无规则的扇出绑定（元数据列、`sample`/`group`、`input_groups` 键、真实消费者上发现的生产者通配符），且尚未由生成的实例组合绑定。`validate --as-include` 跳过此 E024：片段可引用宿主工作流声明的表或绑定。
+- 只有当**没有任何来源**能提供 `{values.<name>}` 时，它才是 `validate`/`lint` 中的错误 [E024](../reference/glossary.md#diagnostic-codes)，也是 `run`/`dry-run` 计划时门控错误：无声明的 `[[values]]` 表，无规则的扇出绑定（元数据列、`sample`/`group`、`input_groups` 键、真实使用方上发现的生产者通配符），且尚未由生成的实例组合绑定。`validate --as-include` 跳过此 E024：片段可引用宿主工作流声明的表或绑定。
 
 完整契约由 `config::transform_semantics_tests` 固定（`crates/oxo-flow-core/src/config/transform_semantics_tests.rs`）：测试工厂填充每个 `Rule` 字段，断言辅助函数解构结构体时不使用 rest 模式，因此向 `Rule` 添加字段会使该测试套件在编译时失败，直至新字段被覆盖。
 
@@ -2822,24 +2806,24 @@ output = ["results/merged/{i}.txt"]
 shell = "cat {input} > {output}"
 ```
 
-`split` 生成 `results/chunks/1.txt`、`results/chunks/2.txt`、`results/chunks/3.txt`；引擎在运行时实例化 `collect_1`、`collect_2`、`collect_3` 并插入计划，因此运行以三个合并文件结束。新通配符可与现有样本通配符结合 — 按 `{sample}` 扇出的生产者按样本实例贡献其域，消费者按并集实例化。
+`split` 生成 `results/chunks/1.txt`、`results/chunks/2.txt`、`results/chunks/3.txt`；引擎在运行时实例化 `collect_1`、`collect_2`、`collect_3` 并插入计划，因此运行以三个合并文件结束。新通配符可与现有样本通配符结合 — 按 `{sample}` 扇出的生产者按样本实例贡献其域，使用方按并集实例化。
 
 语义：
 
 - `output_pattern` 与 `output`、`transform` 和 `input_groups` 互斥（验证错误）。模式至少需要一个通配符 — 固定模式永远无法枚举域。
 - 模式中的 `{config.x}` 在扫描前从工作流配置解析；发现文件为字面量，因此精确匹配的边推导照常工作。
-- 模式中的 `[[values]]` 通配符**不是新值** — 它是计划时绑定维度。生产者按每个值扇出，并将模式按实例固化，同时在 DAG 生产者侧注册该模式（使逐值消费者物化的输入精确匹配自己的生产者实例）；若模式通配符全部以这种方式绑定，则完全跳过运行时扫描 — 静态实例即构成域。混合模式（`results/{assembler}/{chunk}.txt`）可组合：values 维度按实例固化，新通配符仍在运行时发现，延迟消费者按带两种绑定的并集实例化。
-- 计划时：引用新通配符的消费者域为空，
-  实例化**零个**实例，整体延迟。与生产者模式共享的通配符随发现绑定；消费者自身引用的 `[[values]]` 表在实例化时投影为额外笛卡尔维度，采用与静态扇出相同的计划时语义 — 过滤 `wildcard_constraints` 并求值逐实例 `when` 门控，因此被门控关闭的组合绝不成为实例。声明在生产者**之前**的消费者合法，但会收到警告
+- 模式中的 `[[values]]` 通配符**不是新值** — 它是计划时绑定维度。生产者按每个值扇出，并将模式按实例固化，同时在 DAG 生产者侧注册该模式（使逐值使用方物化的输入精确匹配自己的生产者实例）；若模式通配符全部以这种方式绑定，则完全跳过运行时扫描 — 静态实例即构成域。混合模式（`results/{assembler}/{chunk}.txt`）可组合：values 维度按实例固化，新通配符仍在运行时发现，延迟使用方按带两种绑定的并集实例化。
+- 计划时：引用新通配符的使用方域为空，
+  实例化**零个**实例，整体延迟。与生产者模式共享的通配符随发现绑定；使用方自身引用的 `[[values]]` 表在实例化时投影为额外笛卡尔维度，采用与静态扇出相同的计划时语义 — 过滤 `wildcard_constraints` 并求值逐实例 `when` 门控，因此被门控关闭的组合绝不成为实例。声明在生产者**之前**的使用方合法，但会收到警告
   (`output_pattern consumer declared BEFORE its producer; the fan-out still
   resolves, but declare the producer first for stable run attribution`).
-  一条规则引用两个生产者的新通配符是错误；同时作为新通配符消费者和生产者的链式规则受支持。
-- 运行时：生产者**实例**完成时，引擎扫描其模式，并将发现值并入生产者模板的域。生产者**所有**实例完成后，延迟消费者实例化（每个域值 × 自身 values 绑定一个实例，确定命名为 `consumer_<own values>_<values>`，并将 `expand_inputs` 模式物化为具体输入），新实例向前插入剩余计划 — 前向安全性来自完成顺序，而非 DAG 拓扑，与检查点重入相同。
-- 与 `resume` 的交互：发现的域会持久化（先持久化，再扇出）。`resume` 重放持久化域，且仅当**每个**生产者实例均已完成时才实例化延迟消费者；若失败实例仍需重跑，其消费者保持等待，由实时运行阶段从最终域并集实例化 — 最终消费者集合等于所有逐实例发现的并集，绝非部分切片。
+  一条规则引用两个生产者的新通配符是错误；同时作为新通配符使用方和生产者的链式规则受支持。
+- 运行时：生产者**实例**完成时，引擎扫描其模式，并将发现值并入生产者模板的域。生产者**所有**实例完成后，延迟使用方实例化（每个域值 × 自身 values 绑定一个实例，确定命名为 `consumer_<own values>_<values>`，并将 `expand_inputs` 模式物化为具体输入），新实例向前插入剩余计划 — 前向安全性来自完成顺序，而非 DAG 拓扑，与检查点重入相同。
+- 与 `resume` 的交互：发现的域会持久化（先持久化，再扇出）。`resume` 重放持久化域，且仅当**每个**生产者实例均已完成时才实例化延迟使用方；若失败实例仍需重跑，其使用方保持等待，由实时运行阶段从最终域并集实例化 — 最终使用方集合等于所有逐实例发现的并集，绝非部分切片。
 - 生产者成功后零发现会**明确告警**：发出警告，
-  消费者仍未实例化（后续生产者实例仍可能贡献）。生产者**失败**时消费者保持未实例化，失败摘要将其归因 — 结构化失败条目显示 `not instantiated — output_pattern producer 'X' failed`，在本地和集群运行中均列于“Failed rules:”之下 — 绝非静默零匹配。生产者自身的 `output_pattern` 发现扫描失败属于规则失败：必需规则使发现实例失败（携带扫描错误的合成失败记录），且在无 `--keep-going` 时取消运行中的兄弟规则；有 `--keep-going` 时兄弟规则和独立规则继续执行。
-- 检查点持久化发现的域（`output_pattern_domains`），因此 `resume` 重新实例化消费者，**无需重新运行生产者**；重新实例化幂等（相同名称、相同计划）。
-- 集群路径对等（`oxo-flow run --profile`）：相同运行时发现通过后端驱动程序运行。生产者实例在调度器完成时，驱动程序扫描其模式，并将发现的消费者实例合并到实时计划，随后在同一集群运行中提交。零匹配警告、必需规则失败取消/`--keep-going` 语义及失败/跳过归因均与本地路径一致。由于发现的消费者实例在运行时实例化，计划时集群拒绝门控（预算、检查点重入、`localrule`、`scratch`、未绑定占位符、Kubernetes 镜像溯源）会在每个新合并实例提交前重新应用；违反会使运行在实例派发前失败。发现实例还会注册其结算时 `on_success` / `on_failure` hooks.
+  使用方仍未实例化（后续生产者实例仍可能贡献）。生产者**失败**时使用方保持未实例化，失败摘要将其归因 — 结构化失败条目显示 `not instantiated — output_pattern producer 'X' failed`，在本地和集群运行中均列于“Failed rules:”之下 — 绝非静默零匹配。生产者自身的 `output_pattern` 发现扫描失败属于规则失败：必需规则使发现实例失败（携带扫描错误的合成失败记录），且在无 `--keep-going` 时取消运行中的兄弟规则；有 `--keep-going` 时兄弟规则和独立规则继续执行。
+- 检查点持久化发现的域（`output_pattern_domains`），因此 `resume` 重新实例化使用方，**无需重新运行生产者**；重新实例化幂等（相同名称、相同计划）。
+- 集群路径对等（`oxo-flow run --profile`）：相同运行时发现通过后端驱动程序运行。生产者实例在调度器完成时，驱动程序扫描其模式，并将发现的使用方实例合并到实时计划，随后在同一集群运行中提交。零匹配警告、必需规则失败取消/`--keep-going` 语义及失败/跳过归因均与本地路径一致。由于发现的使用方实例在运行时实例化，计划时集群拒绝门控（预算、检查点重入、`localrule`、`scratch`、未绑定占位符、Kubernetes 镜像溯源）会在每个新合并实例提交前重新应用；违反会使运行在实例派发前失败。发现实例还会注册其结算时 `on_success` / `on_failure` hooks.
 
 ## `[webhook]` — 工作流级通知 {#webhook-workflow-level-notifications}
 
@@ -2919,9 +2903,9 @@ git add my_pipeline.oxoflow oxo-flow.lock
 
 `dispatch_order` 只决定有效优先级相同的就绪规则之间的*平局决胜* — 两种模式下 `priority` 仍是主键，总工作量、依赖顺序和资源上限均不变。
 
-默认 `"rule"` 下实例按名称排序。由于展开名称为 `<rule>_<group>_<sample>`，同一规则的所有实例被归在一起，因此逐样本 fan-out/fan-in 工作流按全局阶段序列运行：所有样本的生产者，然后所有样本的消费者，依此类推。
+默认 `"rule"` 下实例按名称排序。由于展开名称为 `<rule>_<group>_<sample>`，同一规则的所有实例被归在一起，因此逐样本 fan-out/fan-in 工作流按全局阶段序列运行：所有样本的生产者，然后所有样本的使用方，依此类推。
 
-使用 `"sample"` 时，实例按展开所依据的扇出绑定（sample、group、pair 或 `[[values]]` 值）排序，再按规则在文件中的声明顺序排序。在有效优先级相同的规则中，一个样本的所有就绪阶段都先于下一个样本调度，从而保持各样本阶段相邻，避免每条规则一个完整全局阶段。优先级老化仍然生效：等待一轮的已就绪但未提交生产者获得 +1，可以先于另一个样本新就绪的消费者运行，因此逐样本排空是尽力而为，而非保证。
+使用 `"sample"` 时，实例按展开所依据的扇出绑定（sample、group、pair 或 `[[values]]` 值）排序，再按规则在文件中的声明顺序排序。在有效优先级相同的规则中，一个样本的所有就绪阶段都先于下一个样本调度，从而保持各样本阶段相邻，避免每条规则一个完整全局阶段。优先级老化仍然生效：等待一轮的已就绪但未提交生产者获得 +1，可以先于另一个样本新就绪的使用方运行，因此逐样本排空是尽力而为，而非保证。
 
 ```toml
 [engine]
@@ -2958,7 +2942,7 @@ Hold 期间若有规则运行中，运行中规则会完成（其输出可能触
 - `tmp_dir` 路由作用于 shell 环境层：覆盖每条规则 shell 及其中任何遵循 `TMPDIR`/`TMP`/`TEMP` 的工具。硬编码临时路径的工具会忽略它 — 对这些工具请设置其自身参数。规则级钩子（`pre_exec`、`on_success`、`on_failure`）和工作流级 `on_complete`/`on_error` 钩子获得相同注入。容器后端（docker/singularity）默认看不到主机环境变量；请将镜像的临时目录设置指向挂载路径，或等待显式 `-e` 透传支持。集群提交（带 `[cluster]` 的 `run --profile`）也遵循它：每个作业脚本在规则命令前将 `TMPDIR`/`TMP`/`TEMP` 导出到解析后的目录（该目录必须存在于节点共享文件系统 — 参见[集群提交](../commands/run.md#cluster-submission)）。`OXO_FLOW_TMPDIR` 覆盖值原样使用：必须已经是绝对路径，`~` 和 `..` 不展开，相对值锚定到进程工作目录 — 不同于锚定到工作流文件目录的配置值。
 - **规则 shell 在清空后的环境中运行。**每条规则 shell、`pre_exec` 钩子、规则级 `on_success`/`on_failure` 钩子，以及工作流级 `on_complete`/`on_error` 钩子，都从空环境加固定白名单开始 — 绝不继承引擎的环境变量。白名单为 `PATH`、`HOME`、`LANG`、所有 `LC_*` 变量、规则自身声明的 `envvars`（最后应用，因此优先）以及来自 `tmp_dir` 的 `TMPDIR`/`TMP`/`TEMP` 三元组。这关闭了凭据泄漏通道：未声明环境的规则原本可以直接从进程环境读取引擎 API 密钥和云令牌。确实需要环境变量的工作流可通过 `OXO_FLOW_ENV_PASSTHROUGH`（逗号分隔名称，如 `OXO_FLOW_ENV_PASSTHROUGH=SLURM_JOB_ID,USER`）按调用选择性恢复；这是主机/调用关注点，而非可移植工作流属性，因此刻意采用环境变量而非 `[engine]` 键。未列出的名称保持隐藏。引擎工具命令（conda/pixi/venv 环境设置、拆除和 `env_verify`）通过不同路径启动，并保留环境变量。
 - **HPC 作业脚本应用相同白名单。**`oxo-flow cluster submit` 用显式 `env -i` 前缀包装规则命令 — 以及数组派发行 — 仅接纳白名单名称、操作者的 `OXO_FLOW_ENV_PASSTHROUGH` 列表，以及（对于通过本地容器运行时运行的规则，与本地启动路径完全相同）`CONTAINER_DAEMON_ENV_VARS` 中的精确容器守护进程名称，因此 SLURM/PBS/SGE/LSF 作业不会通过调度器默认导出的行为（`--export=ALL`、`-V`、`-env`）继承提交 shell 的环境。命令在 `bash -c` 下运行（脚本自身的 shebang），与本地执行器优先 bash 的选择一致。参见[运行命令参考](../commands/run.md#hpc-cluster-submissions)。本地 `docker`/`singularity` 派发在同一清空后的规则 shell *内部*运行（由相同白名单覆盖，仅加上上述窄守护进程变量列表）。云派发（Kubernetes、AWS Batch、GCP Batch）绝不转发提交主机的任何环境 — 参见[环境规范](#environment-specification)。
-- *运行中*扇出生产者（带逐实例值的 `output_pattern`）的回收仅在有完整实例归属时触发：将 `checkpoint.output_pattern_domains` 记录的实例组合展开为具体路径，每个组合必须可解析，且每个消费者（结构化检测 — 模式生产者不注册 DAG 边）都必须在删除前完成。若任何实例组合无法归属（缺少域、组合不可解析），则跳过**整条**规则，并给出每规则一次警告 — 绝不写入部分墓碑。运行后扫描无论如何都会覆盖它们（见下文）。
+- *运行中*扇出生产者（带逐实例值的 `output_pattern`）的回收仅在有完整实例归属时触发：将 `checkpoint.output_pattern_domains` 记录的实例组合展开为具体路径，每个组合必须可解析，且每个使用方（结构化检测 — 模式生产者不注册 DAG 边）都必须在删除前完成。若任何实例组合无法归属（缺少域、组合不可解析），则跳过**整条**规则，并给出每规则一次警告 — 绝不写入部分墓碑。运行后扫描无论如何都会覆盖它们（见下文）。
 - 仅回收规则声明的路径（其 `output` 条目/匹配的 `output_pattern` 实例）；命令未声明而写入的伴随文件绝不触碰。请显式声明索引伴随文件（例如 `genome.fa` 规则同时声明 `genome.fa.fai`），以便回收 + 清理跟踪它们。
 - 配置 `[engine]` 阈值时，成功路径的 `temporary` 扫描受与运行中回收相同的回收下限门控：若运行结束时工作目录剩余空间处于/高于 `reclaim_free_disk`，临时输出会**保留**（单行 ℹ 注记给出两个数值），使下次运行跳过已完成生产者，而非重新物化。仅当运行结束于下限以下（或任何无 `[engine]` 节的运行，匹配历史无条件行为）才执行扫描。若剩余空间无法测量（非 Unix），以预防方式保留输出。
 
@@ -2972,7 +2956,7 @@ Hold 期间若有规则运行中，运行中规则会完成（其输出可能触
 
 选择前会探测每个层级根目录的剩余容量；无法探测的层级（目录不存在、statfs 错误）会**被跳过并发出警告**，绝不会把大型任务送到未经验证、近乎写满的磁盘。所需容量取自规则的 `resources.disk` 值（未设置时为 1 GiB）。若没有层级满足条件，临时目录会照旧回退到 `<workdir>/.oxo-flow/scratch/`；未配置任何层级时，阶梯不生效。规则完成后，输出会移回其声明路径。
 
-临时存储机制仅适用于本地执行器：所有集群路由入口（`run --profile`、`cluster submit` 及其 `--dry-run`，以及路由到集群的 `dry-run --profile`）都会在计划时**拒绝可运行规则声明 `scratch = true` 的工作流**，使用共享错误消息并按排序逐项指出违规规则（包括展开后/应用默认值后的实例）；`cluster submit` 和集群路由的 `dry-run --profile` 还会检查从已计划生产者按模板名可达的延迟 `output_pattern` 消费者模板，`run --profile` 则会在提交前重新检查运行时发现的实例。这样可避免固定文件名输出在并发实例间发生冲突，而不是让作业静默地在共享工作目录运行。移除该指令，或让这些规则改走本地路径（issue #1659）。
+临时存储机制仅适用于本地执行器：所有集群路由入口（`run --profile`、`cluster submit` 及其 `--dry-run`，以及路由到集群的 `dry-run --profile`）都会在计划时**拒绝可运行规则声明 `scratch = true` 的工作流**，使用共享错误消息并按排序逐项指出违规规则（包括展开后/应用默认值后的实例）；`cluster submit` 和集群路由的 `dry-run --profile` 还会检查从已计划生产者按模板名可达的延迟 `output_pattern` 使用方模板，`run --profile` 则会在提交前重新检查运行时发现的实例。这样可避免固定文件名输出在并发实例间发生冲突，而不是让作业静默地在共享工作目录运行。移除该指令，或让这些规则改走本地路径（issue #1659）。
 
 ### 回收内容 {#scratch-tier-ladder}
 

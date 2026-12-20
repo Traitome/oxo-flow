@@ -1,4 +1,6 @@
-# 07 — WGS 胚系变异检测 {#07-wgs-germline-variant-calling}
+# 07 — WGS 生殖系变异检测 {#07-wgs-germline-variant-calling}
+
+
 
 
 
@@ -9,7 +11,7 @@
 
     [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/wgs-germline/)
 
-遵循 GATK 最佳实践的完整全基因组测序（WGS）胚系变异检测流水线：质控 → 比对 → 去重 → BQSR → 变异检测 → 联合基因分型 → VQSR → 注释。
+遵循 GATK 最佳实践的完整全基因组测序（WGS）生殖系变异检测流水线：质控 → 比对 → 去重 → BQSR → 变异检测 → 联合基因分型 → VQSR → 注释。
 
 !!! info "涵盖的概念"
 

@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -182,18 +183,18 @@ Pattern {
 
 | 诊断代码 | 类别 | 生物学违规 | 自动强制转换/修复 |
 |---|---|---|---|
-| `TYPE-001` | 格式 | 生产者与消费者通道数据格式不兼容（如 SAM 送入 BAM 消费者） | 合成转换规则（如 `samtools view -b`） |
-| `TYPE-002` | 排序顺序 | 排序冲突（如 queryname 排序 BAM 管道到依赖坐标索引的消费者） | 插入排序步骤（`samtools sort`） |
+| `TYPE-001` | 格式 | 生产者与使用方通道数据格式不兼容（如 SAM 送入 BAM 使用方） | 合成转换规则（如 `samtools view -b`） |
+| `TYPE-002` | 排序顺序 | 排序冲突（如 queryname 排序 BAM 管道到依赖坐标索引的使用方） | 插入排序步骤（`samtools sort`） |
 | `TYPE-003` | 索引 | 缺少伴随索引产物（如 BAM 无 `.bai`、VCF 无 `.tbi`） | 生成索引规则（`samtools index`、`tabix -p vcf`） |
 | `TYPE-004` | 参考组装 | 参考版本冲突（如 GRCh38 BAM 被 GRCh37 变异检测器消费） | 仅修复提示——按匹配参考重新比对或 liftover（无合成命令） |
 | `TYPE-005` | 元数据 | 缺少下游工具所需读组 `@RG` 元数据字段 | 合成 `gatk AddOrReplaceReadGroups …`（也可在比对时加读组，如 `bwa mem -R`） |
 | `TYPE-006` | 压缩 | 块压缩流不匹配（如需随机访问 BGZF 却传普通 gzip）。BAM 或 CRAM 按规范本身即 BGZF，因此普通 `BAM` 满足 `compression=bgzip`；仅真实不匹配（如 `BAM` 对 `compression=zstd`，或 `VCF` 对 `compression=bgzip`）拒绝 | 重新压缩流（`bgzip`） |
-| `TYPE-007` | 属性 | 可扩展属性契约不匹配：消费者声明的 `[types.*]` 属性（如 `gvcf` 隐含 `variant_type=germline`）在生产者侧缺失或值不同 | 在生产者输出类型上声明缺失 `key=value` 属性 |
+| `TYPE-007` | 属性 | 可扩展属性契约不匹配：使用方声明的 `[types.*]` 属性（如 `gvcf` 隐含 `variant_type=germline`）在生产者侧缺失或值不同 | 在生产者输出类型上声明缺失 `key=value` 属性 |
 | `TYPE-UNKNOWN` | 解析 | 规则输入/输出的 `types.<name>` 引用无匹配 `[types.*]` 声明（或内联规格解析失败） | 修正类型名或补 `[types.*]` 声明 |
 | `TYPE-INSPECT` | 内省 | 声明类型文件的头内省失败（不可读/损坏/空头），无法检查生物学契约 | 验证文件完整性和权限，或从生产者恢复 |
-| `TYPE-008` | 不可验证边（建议性） | 有类型消费者从完全未声明 `[types]` 的生产者读取，边无法检查——契约未知而非违规 | 在 `[rules.types].outputs`（或 `[types.<name>]`）声明生产者输出类型，使生物学输出可验证 |
-| `TYPE-009` | 不可验证构建（建议性） | 消费者声明 `reference_build` 而生产者省略，无法检查比对兼容性（仅双方均声明构建时才触发检查） | 声明生产者 `reference_build`，使针对消费者所需构建的比对可验证 |
-| `TYPE-010` | 不可配对边（建议性） | 两规则均声明 `[types]`，但生产者无输出通道名匹配消费者输入通道名，因此无契约可配对，类型边本会静默通过。每边仅触发一次，且仅零通道配对时 | 用相同通道名键控生产者 `[rules.types].outputs` 和消费者 `[rules.types].inputs`（或与规则输入/输出路径对齐），使契约可配对 |
+| `TYPE-008` | 不可验证边（建议性） | 有类型使用方从完全未声明 `[types]` 的生产者读取，边无法检查——契约未知而非违规 | 在 `[rules.types].outputs`（或 `[types.<name>]`）声明生产者输出类型，使生物学输出可验证 |
+| `TYPE-009` | 不可验证构建（建议性） | 使用方声明 `reference_build` 而生产者省略，无法检查比对兼容性（仅双方均声明构建时才触发检查） | 声明生产者 `reference_build`，使针对使用方所需构建的比对可验证 |
+| `TYPE-010` | 不可配对边（建议性） | 两规则均声明 `[types]`，但生产者无输出通道名匹配使用方输入通道名，因此无契约可配对，类型边本会静默通过。每边仅触发一次，且仅零通道配对时 | 用相同通道名键控生产者 `[rules.types].outputs` 和使用方 `[rules.types].inputs`（或与规则输入/输出路径对齐），使契约可配对 |
 
 `TYPE-001` .. `TYPE-007` 为已证实违规：使 `oxo-flow validate` 失败并在预检中中止 `oxo-flow run`。`TYPE-008`、`TYPE-009`、`TYPE-010` 为**建议性**——报告*不可验证*边（契约缺失或不可配对，而非不匹配），以警告出现（如科学预检目录中），绝不使运行失败。
 
@@ -203,13 +204,13 @@ Pattern {
 
 确定性、有证据的规则，覆盖基因组学、转录组学、表观基因组学、宏基因组学和 DAG 硬件执行。权威列表请用 [`oxo-flow diagnostics list scientific`](../commands/diagnostics.md) 枚举，它读取引擎自身规则表。
 
-#### 1. 胚系与体细胞变异检测 {#1-germline-somatic-variant-calling}
+#### 1. 生殖系与体细胞变异检测 {#1-germline-somatic-variant-calling}
 
 - `SCI-VQSR-COHORT`：VariantRecalibrator 运行样本少于 30；GATK 建议 WGS/WES 最少约 30 样本训练高斯混合模型。小队列应使用硬过滤（`VariantFiltration`）。
 - `SCI-BQSR-NO-KNOWN-SITES`：BaseRecalibrator 调用未带 `--known-sites` 资源（如 dbSNP、Mills）；无基线多态位点无法为真实变异建模。
-- `SCI-MUTECT2-TUMOR-ONLY`：Mutect2 无匹配正常样本执行；体细胞调用严格依赖群体等位基因频率，会漏掉私有胚系变异和比对伪影。
+- `SCI-MUTECT2-TUMOR-ONLY`：Mutect2 无匹配正常样本执行；体细胞调用严格依赖群体等位基因频率，会漏掉私有生殖系变异和比对伪影。
 - `SCI-MUTECT2-NO-PON`：仅肿瘤模式 Mutect2 缺少 Panel of Normals（`--panel-of-normals`）；重复测序伪影会被称为体细胞突变。
-- `SCI-MUTECT2-NO-GERMLINE`：仅肿瘤模式 Mutect2 缺少 `--germline-resource`；无法用群体等位基因频率先验过滤常见胚系泄漏。
+- `SCI-MUTECT2-NO-GERMLINE`：仅肿瘤模式 Mutect2 缺少 `--germline-resource`；无法用群体等位基因频率先验过滤常见生殖系泄漏。
 - `SCI-HAPLOTYPECALLER-GVCF-ERC`：HaplotypeCaller 生成 `.g.vcf` 路径却无 `-ERC GVCF` 或 `--emit-ref-confidence GVCF`；输出无参考置信块的平铺 VCF。
 - `SCI-GENOTYPEGVCFS-NO-NEW-QUAL`：GenotypeGVCFs 未带显式质量评分标志；旧 Phred 计算在大队列中抬高变异分数。
 - `SCI-DEEPVARIANT-MODEL-TYPE`：DeepVariant 未指定 `--model_type`；CNN 权重须匹配测序化学类型（`WGS`、`WES`、`PACBIO`、`ONT`）。

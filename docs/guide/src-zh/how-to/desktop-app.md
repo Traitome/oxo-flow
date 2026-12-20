@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -71,7 +72,7 @@ oxo-flow.app (macOS)
 
 ## macOS（.app + .dmg） {#macos-app-dmg}
 
-GitHub 发布版提供 CI 构建的手工 `.app` + `.dmg`（包含桌面 shell 二进制、图标、SPA 和临时签名）。不打包 locally 运行 shell：
+GitHub 发布版提供 CI 构建的手工打包 `.app` + `.dmg`（包含桌面 shell 二进制、图标、SPA 和临时签名）。若要在不打包的情况下本地运行 shell：
 
 ```bash
 cd crates/oxo-flow-desktop && cargo run --release

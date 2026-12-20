@@ -78,7 +78,7 @@ oxo-flow run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 
 ### JSON 输出 {#json-output}
 
-文档携带 `command`、`status`、`results` 计数和 `resources`。参数解析后**每条**退出路径都输出——完成、失败和中止（预检失败、预算超限、集群运行、普通失败中止、矛盾 flag 组合）——因此命令一旦启动，`--json` 消费者绝不会得到零字节。**例外：** clap 级解析错误（未知选项/子命令、缺少必需参数）退出 2，stderr 给出 clap 诊断且**无** JSON 文档；没有已解析命令可报告。`--json` 放在尾部 `KEY=VALUE` 覆盖之后仍被识别为全局标志；错放标志本身会被拒绝并给出可操作指引（命令标志应位于覆盖之前）。只有运行以零必需失败、无必需非可选规则被跳过可选上游直接或传递阻塞、且未中断时，`status` 才为 `"completed"`；其他退出均为 `"failed"`。`[resource_budget] max_cost` 上限停止的运行在汇总中报告结构化状态 `cost_budget_exceeded`；最后一次结算突破上限且无未派发工作的运行保留自身 `completed`/`failed` 状态，改为携带含最终累计的 `cost_budget` 详情对象（见[限制资源使用](#limit-resource-usage)）。
+文档携带 `command`、`status`、`results` 计数和 `resources`。参数解析后**每条**退出路径都输出——完成、失败和中止（预检失败、预算超限、集群运行、普通失败中止、矛盾 flag 组合）——因此命令一旦启动，`--json` 使用方绝不会得到零字节。**例外：** clap 级解析错误（未知选项/子命令、缺少必需参数）退出 2，stderr 给出 clap 诊断且**无** JSON 文档；没有已解析命令可报告。`--json` 放在尾部 `KEY=VALUE` 覆盖之后仍被识别为全局标志；错放标志本身会被拒绝并给出可操作指引（命令标志应位于覆盖之前）。只有运行以零必需失败、无必需非可选规则被跳过可选上游直接或传递阻塞、且未中断时，`status` 才为 `"completed"`；其他退出均为 `"failed"`。`[resource_budget] max_cost` 上限停止的运行在汇总中报告结构化状态 `cost_budget_exceeded`；最后一次结算突破上限且无未派发工作的运行保留自身 `completed`/`failed` 状态，改为携带含最终累计的 `cost_budget` 详情对象（见[限制资源使用](#limit-resource-usage)）。
 
 `results` 在本地和 `run --profile` 集群路径使用同一计数契约，包括中断和终止钩子计数：
 
@@ -86,7 +86,7 @@ oxo-flow run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 - 被失败上游阻塞的规则——必需或尽力而为——计入 `skipped` 和 `blocked`。
 - 被跳过可选链阻塞的必需非可选规则计入 `failed` 和 `blocked`；该链的 `required = false` 依赖仍为尽力而为，计入 `skipped` 和 `blocked`（见[带阻塞依赖的可选规则](#notes)）。
 - `when` false 跳过、最新跳过或其他合法跳过仅计入 `skipped`，不阻塞依赖。
-- 必需失败后快速中止 merely cancelled 的规则为**未完成**，不是失败（issue #498/#1655）：检查点记录为 cancelled，排除所有主桶及 `Failed rules:`/阻塞列表，绝不加入 `failed_rules`。调度器侧抢占或 `when` 门禁取消按共享契约算失败。
+- 必需规则失败后快速中止时，仅被取消的规则为**未完成**，不是失败（issue #498/#1655）：检查点记录为 cancelled，排除所有主桶及 `Failed rules:`/阻塞列表，绝不加入 `failed_rules`。调度器侧抢占或 `when` 门禁取消按共享契约算失败。
 - SIGINT/SIGTERM/SIGHUP 停止的运行退出 `128 + signum`，其 `--json` 汇总（及 `workflow_failed` webhook）携带信号到达前已结算规则加中断在途规则的真实计数，绝非全零。结算记录包括阻塞依赖和无 shell 跳过；本地和集群人类汇总一致列出失败与阻塞规则（`Failed rules:` 和 `Blocked rules (did not run):`）。成本预算停止和集群驱动器内部错误同样打印终止汇总并输出带结算计数的 `--json` 文档。
 
 stderr 上的人类进度和结果输出**不**被抑制——此 flag 追加汇总，不切换到仅机器模式。
@@ -95,7 +95,7 @@ stderr 上的人类进度和结果输出**不**被抑制——此 flag 追加汇
 
 已验证修复循环应用 AI 修复并运行验证重跑时（见 [AI 错误恢复](#ai-error-recovery-ai-recover)），文档还携带 `repair` 对象（`applied`、`session_id`、`rerun_attempted`、`rerun_succeeded`）。已验证修复（`rerun_succeeded: true`）状态为正常 `"completed"`——重跑以零失败完成工作流——计数描述最终状态（failed `0`、blocked `0`）；`repair` 用于区分已验证修复运行与干净通过。
 
-逐实例 `when` 警告（当前为 **W047**：因求值时运行时文件原子不可用而丢弃的 `wildcard.<key>` / `{meta.<column>}` 门禁实例）增量出现在 `plan_warnings` 数组——仅非空时存在，因此不受影响运行保持字节相同 JSON。相同警告在 stderr 打印规则、`wildcard.*` 和 `{meta.*}` 上下文/值、条件、展开具体缺失路径、生产者归因和变通方法。仅为正向、非 pending 缺失目标提供预创建建议（`!file_exists(...)` 下缺失目标已满足，故省略）。Pending 输出和 `produced_by` 使用具体实例化输出而非原始模板；陈旧 pending 输出——包括 `!(wc_lines('counts.txt') > 100)` 等否定读取器下——使用 pending 措辞且不提供预创建/`touch` 修复。运行时 `output_pattern` 消费者在运行中实例化被丢弃时记录相同警告，带运行时措辞（`during runtime output_pattern instantiation`），并包含在终止 `run --json` 文档中；重复展开对相同警告去重，每次最多保留 100 条。其他展开通配符命令（`validate`、`lint`、`touch`、`dry-run --samples`）可能每进程打印一次追踪 W047 行。非通配符规则级 `when` 在执行时评估，不从计划过滤，绝不发 W047。见[条件规则](../how-to/conditional-rules.md)。
+逐实例 `when` 警告（当前为 **W047**：因求值时运行时文件原子不可用而丢弃的 `wildcard.<key>` / `{meta.<column>}` 门禁实例）增量出现在 `plan_warnings` 数组——仅非空时存在，因此不受影响的运行保持字节相同的 JSON。相同警告会在 stderr 打印规则、`wildcard.*` 和 `{meta.*}` 上下文/值、条件、展开后的具体缺失路径、生产者归因和变通方法。只有正向、非 pending 的缺失目标才提供预创建建议（`!file_exists(...)` 下的缺失目标已满足，故省略）。Pending 输出和 `produced_by` 使用具体实例化输出而非原始模板；陈旧 pending 输出——包括 `!(wc_lines('counts.txt') > 100)` 等否定读取器下——使用 pending 措辞且不提供预创建/`touch` 修复。运行时 `output_pattern` 使用方在运行中实例化被丢弃时记录相同警告，带运行时措辞（`during runtime output_pattern instantiation`），并包含在终止 `run --json` 文档中；重复展开对相同警告去重，每次最多保留 100 条。其他展开通配符的命令（`validate`、`lint`、`touch`、`dry-run --samples`）可能每进程打印一次追踪 W047 行。非通配符规则级 `when` 在执行时评估，不从计划过滤，绝不发出 W047。见[条件规则](../how-to/conditional-rules.md)。
 
 ### 快速参考 {#quick-reference}
 
@@ -232,9 +232,9 @@ oxo-flow run https://example.com/team/pipeline.git
 oxo-flow run file:///path/to/pipeline
 ```
 
-裸 `owner/pipeline` 参数解释为 GitHub 仓库，除非它指代文件系统真实对象：存在的路径、以 `.` 开头或以 `.oxoflow` 结尾的始终视为本地工作流路径。仅单斜杠 `owner/name`——可带 `@ref` 和尾部 `.git`——映射到 `https://github.com/owner/name.git`。（因此缺失 `data/pipeline.oxoflow` 仍报正常“工作流文件未找到”，而非尝试 clone。）`https://…/*.git` URL 直接运行仓库；`file://<dir>` 运行现有本地 checkout。
+裸 `owner/pipeline` 参数解释为 GitHub 仓库，除非它指代文件系统中的真实对象：存在的路径、以 `.` 开头或以 `.oxoflow` 结尾的参数始终视为本地工作流路径。仅单斜杠 `owner/name`——可带 `@ref` 和尾部 `.git`——映射到 `https://github.com/owner/name.git`。（因此缺失 `data/pipeline.oxoflow` 仍会报正常“工作流文件未找到”，而不是尝试 clone。）`https://…/*.git` URL 直接运行仓库；`file://<dir>` 运行现有本地 checkout。
 
-仓库 checkout 到当前目录下 `.oxo-flow/repos/<host>-<owner>-<name>`（如 `.oxo-flow/repos/github.com-owner-pipeline`；后续复用——删除目录强制新 clone；主机和所有者前缀避免不同所有者/主机同名仓库共享 checkout），工作流文件自动发现（先 `main.oxoflow`）。clone 是只读缓存，因此仓库运行工作目录默认为**当前目录**——输出、检查点和工作目录锁落在数据旁，而非 clone 内。其余运行语义不变：`--samples`、`--rerun`、配置覆盖、`--workdir`、检查点感知 dry-run 预览等。
+仓库会 checkout 到当前目录下 `.oxo-flow/repos/<host>-<owner>-<name>`（如 `.oxo-flow/repos/github.com-owner-pipeline`）。后续运行会复用该目录；删除它会强制重新 clone。主机和所有者前缀可避免不同所有者/主机上的同名仓库共享 checkout。工作流文件自动发现（先 `main.oxoflow`）。clone 是只读缓存，因此仓库运行工作目录默认为**当前目录**——输出、检查点和工作目录锁落在数据旁，而非 clone 内。其余运行语义不变：`--samples`、`--rerun`、配置覆盖、`--workdir`、检查点感知 dry-run 预览等。
 
 `github.com` clone 先尝试官方 URL，再自动尝试 `ghfast.top` / `gh-proxy.com` 镜像（见[中国镜像](../how-to/china-mirrors.md)）。
 
@@ -245,7 +245,7 @@ oxo-flow run file:///path/to/pipeline
 - **环境**：相对 `conda` / `mamba` / `pixi` / `venv_requirements` 文件规范基于工作流目录解析。
 - **规则脚本**：工作流相对脚本渲染为绝对（工作流根锚定），使 cwd = 工作目录的规则 shell 可执行。包括裸路径和解释器引导声明的脚本参数（`python scripts/x.py`、`bash scripts/x.sh`、`/usr/bin/env python scripts/x.py`）：仅脚本路径 token 锚定，解释器前缀和参数不变。shell 展开 token（`$PWD/…`、`~/…`、`$VAR`）交给 shell。
 - **工作流来源文件**（零复制）：无规则生产的声明规则输入，加解释器脚本路径（`python scripts/x.py`），在运行启动时以**符号链接**物化到工作目录，指向工作流目录——仓库保留每份源文件单一副本。工作目录已有字节相同副本会被符号链接替换并提示；*不同*副本保留用于本次运行并警告（可能是有意覆盖）。shell 命令提及但无规则声明的仓库路径报告为说明——将其声明为规则输入即自动链接。样本就绪度（`--samples ready` 和 dry-run 报告）按同一来源视图判断外部输入——工作目录加链接 pass 实际物化的仓库文件。链接器跳过的输入（ancient、`expand_inputs_baked`、远程、`.oxo-flow/chunks`、`cleanup_chunks` 和 `[[references]]` 输出）、目录目标、含 `..` 的仓库相对目标（不链接——用规范化路径，如 `sub/../data/S1.fq` 保持未链接）、工作目录父链不可用（目标父链中非目录或悬空符号链接），以及单目录或位于工作流仓库内的工作目录均不计为已链接，因此就绪度与运行实际链接一致。仓库子符号链接（包括解析到仓库外的链接）仍支持，按解析目标链接。
-- **工具索引旁文件**（零复制）：工具按约定从链接文件路径自动派生伴随索引——`samtools faidx`/picard/GATK（`ref.fa.fai`、`ref.fa.dict`）、bwa（`ref.fa.amb/.ann/.bwt/.pac/.sa`）、minimap2（`.mmi`）和 bgzip/tabix/htsfile 索引（`.gzi`、`.tbi`、`.csi`、`.crai`、`.bai`）——与文件一并链接。这些路径从不出现在 shell 命令，静态分析无法看到；引擎链接链接工作流文件旁所有存在的此类旁文件，除非规则自行生产旁文件（专用索引规则保留所有权）。通过裸索引前缀驱动的工具（bowtie2 `-x index`）应直接将索引文件声明为规则输入。
+- **工具索引伴随文件**（零复制）：工具按约定从链接文件路径自动派生伴随索引——`samtools faidx`/picard/GATK（`ref.fa.fai`、`ref.fa.dict`）、bwa（`ref.fa.amb/.ann/.bwt/.pac/.sa`）、minimap2（`.mmi`）和 bgzip/tabix/htsfile 索引（`.gzi`、`.tbi`、`.csi`、`.crai`、`.bai`）——与文件一并链接。这些路径从不出现在 shell 命令，静态分析无法看到；引擎链接工作流文件旁所有存在的此类伴随文件，除非规则自行生产伴随文件（专用索引规则保留所有权）。通过裸索引前缀驱动的工具（bowtie2 `-x index`）应直接将索引文件声明为规则输入。
 - **`{input}` 和 `{log}`**：保持工作目录相对。输入从运行 cwd 寻址（新鲜度/可选输入门禁探测工作目录相对路径），引擎在工作目录下创建日志父目录。工作流消费数据放在工作目录（或传绝对路径）。
 - **input_groups 磁盘扫描**：相对模式扫描工作流目录，向 `{input}` 输出工作流绝对路径。
 - **参考来源**：`[references].source` 基于工作流目录解析；参考输出仍落在工作目录。
@@ -287,11 +287,11 @@ oxo-flow run pipeline.oxoflow -j 8 -r 2
 oxo-flow run pipeline.oxoflow -t align -t sort
 ```
 
-目标名可为前缀：`-t align` 匹配所有以 `align` 开头的规则（包括 `align_cohort_S1` 等展开实例名）。闭包遍历**实例化 DAG**——包括每目标及计划期 `when` 门禁后仍存活的全部上游，并完全跳过被 when 门禁的变体：有效配置下 `when` false 的变体绝不进入执行集，不拉入其上游，其（从未生产的）输出消费者也被剪除。显式指定 when-false 目标会报告它并以“nothing to run”中止，而非规划无法产出输出的运行。
+目标名可为前缀：`-t align` 匹配所有以 `align` 开头的规则（包括 `align_cohort_S1` 等展开实例名）。闭包遍历**实例化 DAG**——包括每目标及计划期 `when` 门禁后仍存活的全部上游，并完全跳过被 when 门禁的变体：有效配置下 `when` false 的变体绝不进入执行集，不拉入其上游，其（从未生产的）输出使用方也被剪除。显式指定 when-false 目标会报告它并以“nothing to run”中止，而非规划无法产出输出的运行。
 
 目标也可为**声明输出产物**：`-t results/x.txt` 解析到声明该精确输出的规则，再运行它及上游闭包（原则 4 的反向设计形式）。匹配针对实例化计划的声明 `output` 字符串：具体展开路径（规则声明 `out/{sample}.txt` 且 `sample = "S1"` 时 `-t out/S1.txt`）解析到生产者，未展开模板本身（`-t 'out/{sample}.txt'`）不解析。多个实例共享模板时指定规则名，或传一个具体实例路径。两条不同规则声明同一输出时，产物目标有歧义，运行在执行前拒绝并注明两个生产者——改为显式选择规则名。
 
-相同 when 感知闭包适用于**完整运行**（无 `--target`）和 `--module` 运行：消费者输入组无任何存活生产者（生产者全部 when-false、文件未预构建在磁盘、且组非 `optional = "any"`）时，带说明从计划移除——`rule '...' is unreachable — its upstream is when-gated false; removed from the full-run execution set`——而非在从未生产的文件上中途失败。when 门禁规则自身仍在计划中，由执行器恰好计为一次跳过。消费者烘焙 `expand_inputs` 列表如何在同一轮清理见[when 跳过实例](../reference/workflow-format.md#when-skipped-instances-and-downstream-consumers)。
+相同 when 感知闭包适用于**完整运行**（无 `--target`）和 `--module` 运行：使用方输入组无任何存活生产者（生产者全部 when-false、文件未预构建在磁盘、且组非 `optional = "any"`）时，带说明从计划移除——`rule '...' is unreachable — its upstream is when-gated false; removed from the full-run execution set`——而非在从未生产的文件上中途失败。when 门禁规则自身仍在计划中，由执行器恰好计为一次跳过。使用方烘焙 `expand_inputs` 列表如何在同一轮清理见[when 跳过实例](../reference/workflow-format.md#when-skipped-instances-and-downstream-consumers)。
 
 ### 设置逐作业超时 {#set-a-per-job-timeout}
 
@@ -322,7 +322,7 @@ max_memory = "32G"
 max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001, gb_second_rate = 0.00002 }
 ```
 
-`amount` 和 `currency` 必需；`cpu_second_rate` / `gb_second_rate` 至少一个存在。累计成本达到 `amount` 时不派发新规则，让在途规则如实结算（不杀死、不回滚），并在无在途且有 pending 规则时以结构化状态 `cost_budget_exceeded` 中止，注明方法、累计金额（或“unknown”）、上限和未知剩余量。锁存停止优先于死锁诊断（阻塞于失败上游的规则是预算搁浅，不是 DAG 错误）。若在最后一次结算时突破上限——无未派发工作——运行按自身计数结束，汇总携带 `cost_budget` 详情而非中止。账本绝不报告规则未生产的指标，因此依赖缺失指标的累计为 `null` 而非 `0`；默认 `on_unknown = "refuse"` 失败关闭，`on_unknown = "report"` 继续运行并报告无法界定的剩余量。无 `max_cost` 的工作流行为完全不变。见[资源预算](../how-to/resource-tuning.md#resource-budgets)。
+`amount` 和 `currency` 必需；`cpu_second_rate` / `gb_second_rate` 中至少一个存在。累计成本达到 `amount` 后不派发新规则；在途规则会如实结算（不杀死、不回滚）。当无在途规则且仍有 pending 规则时，运行以结构化状态 `cost_budget_exceeded` 中止，并注明方法、累计金额（或 “unknown”）、上限和未知剩余量。锁存停止优先于死锁诊断——阻塞于失败上游的规则是预算搁浅，不是 DAG 错误。若在最后一次结算时突破上限（无未派发工作），运行按自身计数结束，汇总携带 `cost_budget` 详情而非中止状态。账本绝不报告规则未生产的指标，因此依赖缺失指标的累计为 `null` 而非 `0`。默认 `on_unknown = "refuse"` 失败关闭；`on_unknown = "report"` 继续运行并报告无法界定的剩余量。无 `max_cost` 的工作流行为完全不变。见[资源预算](../how-to/resource-tuning.md#resource-budgets)。
 
 ### 本地 GPU 容量 {#local-gpu-capacity}
 
@@ -336,7 +336,7 @@ oxo-flow run pipeline.oxoflow --max-gpus 1
 OXO_FLOW_MAX_GPUS=2 oxo-flow run pipeline.oxoflow
 ```
 
-- **先容量，后设备固定。** `N` 是并发运行规则可持有的 GPU 单元数；池不枚举主机。预留后引擎分配最低空闲设备索引（`0..N-1`），在规则 shell（及 `pre_exec` 钩子）导出为 `CUDA_VISIBLE_DEVICES` 和 `HIP_VISIBLE_DEVICES`，使两条并发 GPU 规则不都落在设备 0。规则显式 `envvars` 优先。这是固定而非隔离：引擎不划分设备内存或计算，忽略可见性变量的工具仍看到所有暴露设备。固定适用于主机进程后端（`system`、`conda`、`mamba`、`pixi`、`venv`、`modules`），并传入继承主机环境的 Singularity/Apptainer 容器。Docker 不将变量转发进容器；其 `environment.gpus` 控制设备暴露，且不计调度需求。
+- **先容量，后设备固定。** `N` 是并发运行规则可持有的 GPU 单元数；池不枚举主机。预留后，引擎分配最低空闲设备索引（`0..N-1`），并在规则 shell（及 `pre_exec` 钩子）中导出 `CUDA_VISIBLE_DEVICES` 和 `HIP_VISIBLE_DEVICES`，使两条并发 GPU 规则不会都落在设备 0。规则显式 `envvars` 优先。这是固定而非隔离：引擎不划分设备内存或计算，忽略可见性变量的工具仍能看到所有暴露设备。固定适用于主机进程后端（`system`、`conda`、`mamba`、`pixi`、`venv`、`modules`），并传入继承主机环境的 Singularity/Apptainer 容器。Docker 不将这些变量转发进容器；其 `environment.gpus` 控制设备暴露，且不计调度需求。
 - **需求与预留。** 规则需求为 `max(resources.gpu, resources.gpu_spec.count)`——两字段是同一需求的替代拼写，绝不相加。预留为 `min(demand, N)`。需求超过 `N` 的规则预留整个池并独占运行。
 - **所有终止路径释放。** 成功、失败和取消都归还**存储的**预留（绝非原始需求），超容量规则不会留下幽灵容量。
 - **未设置或 `0` 禁用强制。** 未设置/`OXO_FLOW_MAX_GPUS=0` 保留历史纯元数据行为，与 `--max-threads`/`--max-memory` 约定一致；显式 `--max-gpus 0` **覆盖**已设 `OXO_FLOW_MAX_GPUS`——这是包装脚本或 CI 导出上限时的文档化退出方式。本地路径上非数字或负 `OXO_FLOW_MAX_GPUS` 是**硬错误**——拼写错误绝不会静默禁用上限。
@@ -352,7 +352,7 @@ OXO_FLOW_MAX_GPUS=2 oxo-flow run pipeline.oxoflow
 oxo-flow run pipeline.oxoflow --cache-dir .oxo-flow/cache
 ```
 
-缓存**不**自动老化——`--cache-dir` 仅选择环境设置状态位置，状态是小型就绪清单，条目缺失时下次运行自行重建。HPC 集群路径（`run --profile`）上 `--cache-dir` 还缓存拉取的 singularity SIF（`<cache-dir>/<derived>.sif` 及 `.source.json` 旁文件）：它们是大文件，目录必须位于计算节点共享文件系统，`oxo-flow env gc` **不**删除它们——手动回收。`cluster submit` 无 `--cache-dir`；使用 `<workflow-dir>/.oxo-flow/env-cache`（也缓存 SIF）。环境磁盘占用主要部分应针对共享环境存储回收：运行 `oxo-flow env gc`（见 [env](env.md)），按 `--min-age-days` 门限（默认 90）收集 `OXO_FLOW_ENV_STORE` 目录，使近期运行仍可能引用的条目保留。
+缓存**不**自动老化——`--cache-dir` 仅选择环境设置状态位置，状态是小型就绪清单，条目缺失时下次运行自行重建。HPC 集群路径（`run --profile`）上 `--cache-dir` 还缓存拉取的 singularity SIF（`<cache-dir>/<derived>.sif` 及 `.source.json` 伴随文件）：它们是大文件，目录必须位于计算节点共享文件系统，`oxo-flow env gc` **不**删除它们——手动回收。`cluster submit` 无 `--cache-dir`；使用 `<workflow-dir>/.oxo-flow/env-cache`（也缓存 SIF）。环境磁盘占用主要部分应针对共享环境存储回收：运行 `oxo-flow env gc`（见 [env](env.md)），按 `--min-age-days` 门限（默认 90）收集 `OXO_FLOW_ENV_STORE` 目录，使近期运行仍可能引用的条目保留。
 
 !!! note "已移除：`cache_max_age_days`"
 
@@ -368,11 +368,11 @@ oxo-flow run pipeline.oxoflow --skip-env-setup
 
 ### 共享环境存储（pixi/venv，可选） {#shared-environment-store-pixivenv-opt-in}
 
-Pixi 和 venv 环境可按**内容键**在共享存储中物化一次（可选：将 `$OXO_FLOW_ENV_STORE` 设为非空路径——位置**就是**激活；未设置时环境仍自包含在各工作流树内，与存储出现前完全一致）。启用后工作流树只保存指向存储的符号链接：同一流水线十个 checkout 共享一个环境而非下载十次，存储目录删除会自愈——下次运行检测断链并重建。用 [`oxo-flow env gc`](env.md#env-gc) 清理无引用环境。Conda、Docker、Singularity 保持原生缓存布局且不受影响——存储按设计仅 pixi/venv（理由见 [`env` 命令](env.md#notes)：conda 命名环境已共享中央 prefix，conda prefix 不可重定位，容器使用自己的 registry，模块来自集群）。
+Pixi 和 venv 环境可按**内容键**在共享存储中物化一次。这是可选功能：将 `$OXO_FLOW_ENV_STORE` 设为非空路径即激活（位置**就是**激活方式）；未设置时环境仍自包含在各工作流树内，与该存储出现前完全一致。启用后，工作流树只保存指向存储的符号链接：同一流水线的十个 checkout 共享一个环境，而不是下载十次。存储目录被删除会自愈——下次运行检测断链并重建。用 [`oxo-flow env gc`](env.md#env-gc) 清理无引用环境。Conda、Docker、Singularity 保持原生缓存布局且不受影响——存储按设计仅用于 pixi/venv（理由见 [`env` 命令](env.md#notes)：conda 命名环境已共享中央 prefix，conda prefix 不可重定位，容器使用自己的 registry，模块来自集群）。
 
 ### 后端预检：缺失环境后端时快速失败 {#backend-preflight-fail-fast-on-a-missing-environment-backend}
 
-DAG 构建后、任何规则执行前，`run` 验证待执行规则中每个唯一环境规范——每规范一次（规则模板跨 N 样本 fan-out 同一规范，大队列规范集也很小）。必需后端二进制缺失（`conda`/`mamba`/`pixi`/`docker`/`singularity`/`modules`）或声明 HPC 模块无法在本主机解析时，运行在执行任何内容前中止：
+DAG 构建后、任何规则执行前，`run` 会验证待执行规则中的每个唯一环境规范——每个规范验证一次（规则模板跨 N 个样本 fan-out 时复用同一规范，大队列的规范集也很小）。必需后端二进制缺失（`conda`/`mamba`/`pixi`/`docker`/`singularity`/`modules`），或声明的 HPC 模块无法在本主机解析时，运行会在执行任何内容前中止：
 
 ```
 2 environment backends required by pending rules are unavailable; no rules were run:
@@ -509,7 +509,7 @@ profile_mode = "override"   # fill | override (default: fill)
 
 文件型 HPC 调度器（SLURM、PBS、SGE、LSF）上，singularity pull URI（`docker://`、`https://` 等）在提交任何脚本前于提交主机解析为本地 SIF 路径——考虑镜像源拉取到 `<env-cache>/<derived>.sif`、使用那里预暂存 SIF，或通过 `[cluster.singularity_sifs]` 配置键映射以支持气隙站点——脚本渲染本地 SIF 路径，使计算节点无需 registry。失败在提交前中止（失败关闭）。见[集群运行 — 环境包装](../how-to/run-on-cluster.md#environment-wrapping)。
 
-完整内容——`[cluster]` TOML 参考和驱动器默认回退、配置查找规则、提交主机 SIF 解析的 `[cluster.singularity_sifs]`、作业脚本 `TMPDIR` 导出、共享 `checkpoint = true` / `localrule = true` / `scratch = true` 计划期拒绝（`cluster submit` 和集群路由 `dry-run --profile` 也强制，issue #1659，when-false 一致剪除，延迟 `output_pattern` 消费者模板在预览/提交界面按模板检查、在 `run --profile` 按发现实例检查）、作业数组、运行目录布局、`status.json` 记录及中断/重新附着语义——见 [`cluster`](cluster.md) 页的[集群提交](cluster.md#cluster-submission-run-profile)。该路径解析但丢弃的 `run` 标志（`--retry`、`--timeout`、`--max-threads`/`--max-memory`、`--max-gpus` / `OXO_FLOW_MAX_GPUS`）见表[集群标志界面](../how-to/run-on-cluster.md#cluster-flag-surface)（`--provenance` 和 `--keep-going` 在那里受支持——校验和逐作业结算记录，`-k` 让在途独立任务在必需失败后继续）。`[[references]]` 自动构建在提交任何作业前于提交主机物化（与本地相同共享辅助函数；构建失败提交前中止，`--skip-ref-build` 在那里也跳过——issue #1580）。
+完整内容——`[cluster]` TOML 参考和驱动器默认回退、配置查找规则、提交主机 SIF 解析的 `[cluster.singularity_sifs]`、作业脚本 `TMPDIR` 导出、共享 `checkpoint = true` / `localrule = true` / `scratch = true` 计划期拒绝（`cluster submit` 和集群路由 `dry-run --profile` 也强制，issue #1659，when-false 一致剪除，延迟 `output_pattern` 使用方模板在预览/提交界面按模板检查、在 `run --profile` 按发现实例检查）、作业数组、运行目录布局、`status.json` 记录及中断/重新附着语义——见 [`cluster`](cluster.md) 页的[集群提交](cluster.md#cluster-submission-run-profile)。该路径解析但丢弃的 `run` 标志（`--retry`、`--timeout`、`--max-threads`/`--max-memory`、`--max-gpus` / `OXO_FLOW_MAX_GPUS`）见表[集群标志界面](../how-to/run-on-cluster.md#cluster-flag-surface)（`--provenance` 和 `--keep-going` 在那里受支持——校验和逐作业结算记录，`-k` 让在途独立任务在必需失败后继续）。`[[references]]` 自动构建在提交任何作业前于提交主机物化（与本地相同共享辅助函数；构建失败提交前中止，`--skip-ref-build` 在那里也跳过——issue #1580）。
 
 集群调度器提交（SLURM、PBS、SGE、LSF、Kubernetes、AWS Batch、GCP Batch、Tencent Batch）单独配置——见 [`cluster`](cluster.md) 命令。
 
@@ -658,7 +658,7 @@ oxo-flow run pipeline.oxoflow --samples ready
 #   Done: 5 succeeded, 87 skipped — the checkpoint skips completed samples
 ```
 
-样本的所有外部输入都存在即为**就绪**——即工作流自身不生产的每条规则输入（通配符和 `{config.x}` 展开后）。规则 `protected_output` 声明的文件算工作流生产（昂贵次级产物可只声明在那里，下游 `expand_inputs` 消费者在运行中读取）。中间产物绝不检查（生产是 DAG 的事），`optional = true` 规则不阻塞就绪度（输入缺失时执行器跳过）。相对路径基于工作流文件目录（或 `--workdir`）解析——与规则实际运行起点相同。`--workdir` 不同于工作流目录时，运行的[工作目录来源链接](#custom-working-directory)实际会从仓库物化的输入计为存在，因此来源视图可用性与普通 `run` 在该目录链接内容一致（issue #1644）。跳过输入类（ancient、`expand_inputs_baked`、远程、分块、清理、`[[references]]` 输出）、目录目标、含 `..` 的仓库相对目标（不链接——用规范化路径）、工作目录父链不可用，以及工作流仓库内工作目录绝不计为已物化。不属于特定样本的输入单独报告为 `missing_global`，不使个体样本等待。
+样本的所有外部输入都存在即为**就绪**——即工作流自身不生产的每条规则输入（通配符和 `{config.x}` 展开后）。规则 `protected_output` 声明的文件算工作流生产（昂贵次级产物可只声明在那里，下游 `expand_inputs` 使用方在运行中读取）。中间产物绝不检查（生产是 DAG 的事），`optional = true` 规则不阻塞就绪度（输入缺失时执行器跳过）。相对路径基于工作流文件目录（或 `--workdir`）解析——与规则实际运行起点相同。`--workdir` 不同于工作流目录时，运行的[工作目录来源链接](#custom-working-directory)实际会从仓库物化的输入计为存在，因此来源视图可用性与普通 `run` 在该目录链接内容一致（issue #1644）。跳过输入类（ancient、`expand_inputs_baked`、远程、分块、清理、`[[references]]` 输出）、目录目标、含 `..` 的仓库相对目标（不链接——用规范化路径）、工作目录父链不可用，以及工作流仓库内工作目录绝不计为已物化。不属于特定样本的输入单独报告为 `missing_global`，不使个体样本等待。
 
 语义：
 
@@ -736,7 +736,7 @@ oxo-flow 在每条规则完成后自动将执行状态持久化到**检查点文
 
 一个有意付出的可诊断性取舍：因为子进程退出时即释放 `-j` running-count 槽（在运行后记账前），子进程成功但随后记账挂起（死 NFS 挂载上 stat 阻塞、清单哈希卡住）的规则不再进入 watchdog running 集合——OPT-03 前 watchdog 每 30 秒叙述并最终重新排队，而子进程已成功意味着杀死已完成规则并整体重跑。现在挂起使运行停驻到外层 watchdog/死锁边界；卡住的记账规则在 `status`/运行日志可见，重新排队回归是代价。
 
-读回检查点先检查文件状态并限制大小（`OXO_FLOW_CHECKPOINT_MAX_BYTES`，默认 64 MiB）：存在但非普通文件——FIFO、socket、设备，打开无写入者 FIFO 会永久阻塞——不打开直接拒绝；普通文件超限则注明大小和上限后拒绝，而非整体缓冲后才解析失败。检查点缺失保持历史行为。每个检查点读取器共享门禁：`run`/`resume` 重放、`status`、`wait`、`report`、`repair` 和 Web 运行监控端点。尾部移入逐运行旁文件前（issue #1520 OPT-02）默认为 256 MiB——仍携带完整内联尾部的**旧**检查点可能超过 64 MiB，读取需调高 `OXO_FLOW_CHECKPOINT_MAX_BYTES`。
+读回检查点先检查文件状态并限制大小（`OXO_FLOW_CHECKPOINT_MAX_BYTES`，默认 64 MiB）：存在但非普通文件——FIFO、socket、设备，打开无写入者 FIFO 会永久阻塞——不打开直接拒绝；普通文件超限则注明大小和上限后拒绝，而非整体缓冲后才解析失败。检查点缺失保持历史行为。每个检查点读取器共享门禁：`run`/`resume` 重放、`status`、`wait`、`report`、`repair` 和 Web 运行监控端点。尾部移入逐运行伴随文件前（issue #1520 OPT-02）默认为 256 MiB——仍携带完整内联尾部的**旧**检查点可能超过 64 MiB，读取需调高 `OXO_FLOW_CHECKPOINT_MAX_BYTES`。
 
 **集群**运行检查点还携带每个接受调度作业 ID 和运行配置/后端，因此 `oxo-flow resume` 不会盲目重跑作业可能仍活跃的规则：通过记录配置重新附着，等待记录作业结算，接纳已验证终止成功，仅重跑已证明失败——或使用 `--abandon-jobs` 先取消记录作业。无可用配置时失败关闭并列出作业。普通 `oxo-flow run` 不核对；集群运行崩溃或中断后用 [`resume`](resume.md#cluster-runs-re-attach-or-abandon)。
 
@@ -760,18 +760,18 @@ oxo-flow status .oxo-flow/smoke.checkpoint.json   # inspect it
 
 ### 检查点中的规则运行记录 {#rule-run-records-in-the-checkpoint}
 
-每条执行规则在 `checkpoint.json` 有 `rule_runs` 条目，包含展开命令、进程退出码、有界 stdout/stderr 尾部、解析后的报告标题，以及（自取消语义变更起）终止 **`status`**（`"failed"`、`"cancelled"`、`"timed_out"` 等）、未运行完成的 **`skip_reason`** 和进程因此信号终止时的 **`signal`**。三个较新字段（`status`、`skip_reason`、`signal`）可选，旧引擎检查点缺失——消费者必须像以前一样推断旧记录（在 `failed_rules` 中即失败）。条目还持久化执行 **`started_at`** 和 **`finished_at`** 时间戳，使状态消费者可同时报告节点开始和耗时，完成与失败规则均如此（见 Web API [Run Status](../reference/web-api.md#run-status)）；旧检查点和执行未启动规则均缺失。
+每条执行规则在 `checkpoint.json` 有 `rule_runs` 条目，包含展开命令、进程退出码、有界 stdout/stderr 尾部、解析后的报告标题，以及（自取消语义变更起）终止 **`status`**（`"failed"`、`"cancelled"`、`"timed_out"` 等）、未运行完成的 **`skip_reason`** 和进程因此信号终止时的 **`signal`**。三个较新字段（`status`、`skip_reason`、`signal`）可选，旧引擎检查点缺失——使用方必须像以前一样推断旧记录（在 `failed_rules` 中即失败）。条目还持久化执行 **`started_at`** 和 **`finished_at`** 时间戳，使状态使用方可同时报告节点开始和耗时，完成与失败规则均如此（见 Web API [Run Status](../reference/web-api.md#run-status)）；旧检查点和执行未启动规则均缺失。
 
 时间戳语义：执行尝试提交时引擎标记 **`enqueued_at`**，规则取得资源后才标记 **`started_at`**——即实际执行开始。两者之差是规则在资源池等待时间（与集群驱动器 `queue_wait_secs` 相同拆分），所有耗时报告（`duration_ms`、报告 Benchmarks `Wall Time` 列、`benchmarks.wall_time_secs`）从 `started_at` 测量，因此资源繁忙导致等待不会膨胀报告运行时间。检查点在 `rule_runs` 条目自身持久化这些时间戳（并通过 `benchmarks.wall_time_secs` 保存结果耗时），集群运行另在 `jobs/<rule>/status.json` 逐作业持久化 `queue_wait_secs`（见[已完成作业记录内容](#what-a-finished-job-records)）。`enqueued_at` 仍仅在内存。
 
 尾部位于两处（issue #1520 OPT-02）：
 
-- **检查点内联摘录**——每流最多 **2 KiB**（前 1 KiB + 后 1 KiB，以相同 `…` 连接），存于 `rule_runs[*].stdout_tail`/`stderr_tail`。`status`、Web 监控和 AI 诊断读取它：足以分类失败，而不会让噪声工具膨胀后续每次检查点重写（旧式每规则 64 KiB 尾部使 100 规则噪声检查点膨胀 54 倍）。用 `OXO_FLOW_TAIL_EXCERPT_BYTES` 调整（字节；`0` 完全不记录内联摘录——仅旁文件；无效值警告并回退默认）。
-- **逐运行旁文件尾部**——完整有界尾部（默认每流最多 **64 KiB**，即旧内联契约）在每个终止尝试时写一次到检查点旁 `.oxo-flow/rule-logs/<instance>.{stdout,stderr}.tail`，由 `rule_runs` 记录引用（`*_tail_sidecar` 路径 + 精确字节长度）。实例名文件系统百分号编码（`:` → `%3A`），因此 `trim:fastq` 与 `trim_fastq` 绝不会共享文件。输出可放入摘录的安静规则完全不写旁文件。旁文件写入先暂存但**不 fsync**，尽力而为：写失败仅无旁文件，内联摘录仍可用——诊断绝不使规则失败。旁文件字节受 2 × 规则数 × `OXO_FLOW_OUTPUT_TAIL_BYTES` 限制，随运行工作目录消亡。
+- **检查点内联摘录**——每流最多 **2 KiB**（前 1 KiB + 后 1 KiB，以相同 `…` 连接），存于 `rule_runs[*].stdout_tail`/`stderr_tail`。`status`、Web 监控和 AI 诊断读取它：足以分类失败，而不会让噪声工具膨胀后续每次检查点重写（旧式每规则 64 KiB 尾部使 100 规则噪声检查点膨胀 54 倍）。用 `OXO_FLOW_TAIL_EXCERPT_BYTES` 调整（字节；`0` 完全不记录内联摘录——仅伴随文件；无效值警告并回退默认）。
+- **逐运行伴随文件尾部**——完整有界尾部（默认每流最多 **64 KiB**，即旧内联契约）在每个终止尝试时写一次到检查点旁 `.oxo-flow/rule-logs/<instance>.{stdout,stderr}.tail`，由 `rule_runs` 记录引用（`*_tail_sidecar` 路径 + 精确字节长度）。实例名文件系统百分号编码（`:` → `%3A`），因此 `trim:fastq` 与 `trim_fastq` 绝不会共享文件。输出可放入摘录的安静规则完全不写伴随文件。伴随文件写入先暂存但**不 fsync**，尽力而为：写失败仅无伴随文件，内联摘录仍可用——诊断绝不使规则失败。伴随文件字节受 2 × 规则数 × `OXO_FLOW_OUTPUT_TAIL_BYTES` 限制，随运行工作目录消亡。
 
-`OXO_FLOW_OUTPUT_TAIL_BYTES` 仍是完整尾部（旁文件）上限（字节；无效或零警告并回退默认），例如错误繁多工具用 `OXO_FLOW_OUTPUT_TAIL_BYTES=10485760`（10 MiB）。设置超过 1 MiB 下限时 RAM 捕获窗口同步扩大——每运行作业约需 2 × (1 MiB + tail) RAM。尾部按字节限制，多字节 UTF-8 截断落在最近字符边界（向下取整）。
+`OXO_FLOW_OUTPUT_TAIL_BYTES` 仍是完整尾部（伴随文件）上限（字节；无效或零警告并回退默认），例如错误繁多工具用 `OXO_FLOW_OUTPUT_TAIL_BYTES=10485760`（10 MiB）。设置超过 1 MiB 下限时 RAM 捕获窗口同步扩大——每运行作业约需 2 × (1 MiB + tail) RAM。尾部按字节限制，多字节 UTF-8 截断落在最近字符边界（向下取整）。
 
-读取器通过先查文件状态门禁解析完整尾部：旁文件缺失、非普通（FIFO/socket/设备）、截断或超大均报告为**未知**——内联摘录仍渲染并附明确“unavailable”说明——绝不作为空成功。OPT-02 前检查点完整尾部内联且无旁文件引用，按原样可读。
+读取器通过先查文件状态门禁解析完整尾部：伴随文件缺失、非普通（FIFO/socket/设备）、截断或超大均报告为**未知**——内联摘录仍渲染并附明确“unavailable”说明——绝不作为空成功。OPT-02 前检查点完整尾部内联且无伴随文件引用，按原样可读。
 
 #### 声明 `log` 文件与捕获尾部 {#declared-log-files-vs-captured-tails}
 
@@ -826,7 +826,7 @@ Kubernetes 集群运行另在提交时记录**每个计划规则本应运行的�
 
 - **配置键变化**恰好使引用它的规则**及其 DAG 下游**失效；无关完成规则保留检查点记录。引用方式决定判定：
   - 插值到 `shell`、`script`、输入/输出路径、`envvars` 或 `params` 的键（`{config.<key>}`）始终失效——新值直接烘焙命令或路径。
-  - 仅在 **`when` 条件**引用的键，只有新配置下真值实际翻转才失效。门禁保持 true（或 false）的开关——如 `(config.refine_bins || config.run_checkm)` 切换哪项为真——复用完成规则，而非重跑输入命令相同的长链。任一方向翻转门禁仍失效：引擎不重新评估 `when` 即预标记完成规则，因此只有计划期检测能退出现已跳过的生产者或把新激活生产者级联给消费者。
+  - 仅在 **`when` 条件**引用的键，只有新配置下真值实际翻转才失效。门禁保持 true（或 false）的开关——如 `(config.refine_bins || config.run_checkm)` 切换哪项为真——复用完成规则，而非重跑输入命令相同的长链。任一方向翻转门禁仍失效：引擎不重新评估 `when` 即预标记完成规则，因此只有计划期检测能退出现已跳过的生产者或把新激活生产者级联给使用方。
 - **规则定义编辑**（shell、脚本、输入、输出、环境等）由逐规则指纹捕获并同样失效。文件型环境规范（pixi 清单、conda/mamba YAML、venv requirements）按**内容**而非仅路径指纹——pixi 还覆盖同级 `pixi.lock`，因为重新固定会改变环境物化包。原地编辑这些文件使引用规则失效。规则 `script =` 文件也按内容指纹：声明路径**和**文件 SHA-256 都是规则身份。原地编辑脚本会重新执行使用它的规则（`fingerprint.script_content` 文档声明的探针在两次运行间编辑脚本并要求规则重跑）；相同编辑使 `lock --check` / `run --locked` 报 `LOCK-008`。声明可为解释器引导（`script = "python scripts/gen.py"`、`bash scripts/x.sh`、`/usr/bin/env python scripts/x.py`），含路径限定或版本后缀解释器名（`/usr/bin/python3`、`python3.11`）：指纹和锁跟随脚本参数而非解释器 token；独立值 flag（包括 Julia、Ruby 选项）被消耗，普通 `R` 的 `--file=FILE`/`-f FILE` 指脚本（不是 `Rscript`，其 `--file FILE` 形式让 `FILE` 作为位置脚本），内联代码和模块形式无脚本文件，共享解释器基名的路径限定首 token（`scripts/R`、`scripts/env`）是裸脚本路径，除非路径看似解释器位置（含 `bin`/`shims` 组件或 `/opt` 路径）。shell 展开 token（`$PWD/…`、`~/…`、`$VAR`、反引号）或无可识别脚本形式（`python -m module`）交给 shell——无内容标签和锁固定（绝不永久 `unresolved` 锁）；shell 引号或转义字面路径按一个词解析并像静态路径一样内容检查（`$`、反引号和 `{...}` 占位符即使在引号内仍动态）。通配符/`{config.*}` 在运行指纹前展开（`expand_wildcards` → 变更检测），因此每个展开逐实例脚本路径**会**内容检查；仅 `validate`/`lint` 所见作者声明和工作流锁无法静态解析通配符。内容标签引入前的检查点缺这些摘要，升级后首次运行会重跑文件型环境规则和可读脚本规则一次（与下文配置跟踪基线相同的安全但昂贵引导）。
 - `samples_list` / `samples_<group>` 为引擎注入，绝不触发失效，因此跨运行切换 `--samples` 保持低成本。覆盖从注入键烘焙输入列表的规则（对 `config.samples_list` 做 `expand_inputs`、gather 规则模式）：其规则指纹和输入清单随选择变化，oxo-flow 将该变化视为不失效。此类规则因选择变化跳过时，`run` 打印指明规则的警告——**其输出仍反映上次运行完整样本集**，`--rerun` 是在新选择下重新生成的文档化方式。排除范围窄且已验证：规则其他定义字段必须字节相同，当前输入文件集必须可由注入值以未变内容精确复现——任何真实编辑仍失效。旧二进制检查点缺排除输入的指纹，升级后首次子集运行可能重跑一次（安全默认）。
 
@@ -884,7 +884,7 @@ Config change:
 
 运行还为每个符号链接输入打印一次首次提示——`ℹ input <path> is a symlink → <target>`——跨所有完成规则收集、去重排序，无论是否失效。经符号链接同大小/mtime 重写使清单仍匹配（不重跑），但仍注明路径，因为写符号链接输入会**穿透**到目标——这正是真实流水线不可逆数据丢失背后的危险。提示每次运行一次，不以文件变化为条件。
 
-- **缺失外部源输入在任何工作前快速失败**：DAG 无生产者且具体文件缺失的必需输入在调度前以 `workflow is missing required source input(s) — no rule produces them` 中止，注明每条受影响规则和模式（非零退出）。此前全部完成检查点加已删除原始数据文件可能凭陈旧检查点信用退出 0（“re-running 0 producer rules”）；该静默成功漏洞已关闭。门禁不适用于生成中间文件（有生产者，由下文清单级联管理）、上游生产的目录输入（任一上游生产者写目录下即满足，与 DAG 目录边推断相同；除非上游也声明共享路径，否则消费者自身回写输出不满足，因此新工作目录无需手工建目录）、`[[references]]` 输出（同次运行稍后构建）、可由工作流 `sample_pattern` 目录发现的输入、when 关闭规则、零扇出 scatter 规则或 `optional` 规则。`dry-run` 只读应用相同门禁，以相同措辞拒绝相同计划（非零、`runnable: false`、`blocked` 中 `MISSING_SOURCE`、无运行建议；issue #1646）。`To execute:` 镜像当前调用——包括 `--profile <name>`、`-d <workdir>`、选择标志和非敏感配置覆盖（`--arg` 在尾部位置参数前以保持 `--arg` 优先；敏感覆盖省略）——集群路由配置建议 `oxo-flow run --profile <name>`，不含本地 `-j`（issue #1659）。延迟 `output_pattern` 消费者模板由集群路由 `dry-run --profile` 和 `cluster submit` 按模板名检查；`run --profile` 提交前重新检查每个运行时发现实例。
+- **缺失外部源输入在任何工作前快速失败**：DAG 无生产者且具体文件缺失的必需输入在调度前以 `workflow is missing required source input(s) — no rule produces them` 中止，注明每条受影响规则和模式（非零退出）。此前全部完成检查点加已删除原始数据文件可能凭陈旧检查点信用退出 0（“re-running 0 producer rules”）；该静默成功漏洞已关闭。门禁不适用于生成中间文件（有生产者，由下文清单级联管理）、上游生产的目录输入（任一上游生产者写目录下即满足，与 DAG 目录边推断相同；除非上游也声明共享路径，否则使用方自身回写输出不满足，因此新工作目录无需手工建目录）、`[[references]]` 输出（同次运行稍后构建）、可由工作流 `sample_pattern` 目录发现的输入、when 关闭规则、零扇出 scatter 规则或 `optional` 规则。`dry-run` 只读应用相同门禁，以相同措辞拒绝相同计划（非零、`runnable: false`、`blocked` 中 `MISSING_SOURCE`、无运行建议；issue #1646）。`To execute:` 镜像当前调用——包括 `--profile <name>`、`-d <workdir>`、选择标志和非敏感配置覆盖（`--arg` 在尾部位置参数前以保持 `--arg` 优先；敏感覆盖省略）——集群路由配置建议 `oxo-flow run --profile <name>`，不含本地 `-j`（issue #1659）。延迟 `output_pattern` 使用方模板由集群路由 `dry-run --profile` 和 `cluster submit` 按模板名检查；`run --profile` 提交前重新检查每个运行时发现实例。
 
 ```console
 # a new file appears in data/ after the last run
@@ -903,10 +903,10 @@ oxo-flow run pipeline.oxoflow
 **限制**（正确性优先，有意文档化）：
 
 - 检测为**混合策略**：≤64 MiB 文件内容哈希（`sha256`），保留 mtime 也能检测同大小重写，单纯 `touch` 不失效。较大文件（多 GB 中间文件）保持大小+mtime，类似 make 和 Snakemake 默认：每次运行哈希全部输入需 O(总输入字节)，生信规模不可行。刻意保留 mtime 且同大小的大文件重写无法检测；用 `--rerun` 强制。旧检查点（哈希前条目）继续大小+mtime，而非一次性全部失效。
-- **一次运行内产物最多内容读取一次**（issue #1520）：以文件 stat 身份（设备 + inode + 大小 + 纳秒 mtime）为键的逐运行备忘，将生产者清单哈希传给每消费者输入快照、运行后复查和 `--provenance`——无需重读。这是**比早期更弱的运行中保证**：输入自运行前快照以来大小**和**纳秒 mtime 均不变时，规则运行后输入重快照（警告 `an input changed while this rule was running` 的检查）不再重哈希，因此 ≤64 MiB 文件保留两者的重写在该运行内**不检测**——早期每规则后重读全部输入可捕获。这有意不是扩展既有 >64 MiB 大小+mtime 策略（该策略针对跨运行）；仅收窄运行中警告。大小或 mtime 变化仍产生新备忘身份、重新哈希并立即检测。跨运行检测不变：下次运行计算新哈希并重执行规则，陈旧复用绝不会被静默信任。备忘仅存活一次运行——哈希绝不跨运行携带。
+- **一次运行内产物最多内容读取一次**（issue #1520）：以文件 stat 身份（设备 + inode + 大小 + 纳秒 mtime）为键的逐运行备忘，将生产者清单哈希传给每使用方输入快照、运行后复查和 `--provenance`——无需重读。这是**比早期更弱的运行中保证**：输入自运行前快照以来大小**和**纳秒 mtime 均不变时，规则运行后输入重快照（警告 `an input changed while this rule was running` 的检查）不再重哈希，因此 ≤64 MiB 文件保留两者的重写在该运行内**不检测**——早期每规则后重读全部输入可捕获。这有意不是扩展既有 >64 MiB 大小+mtime 策略（该策略针对跨运行）；仅收窄运行中警告。大小或 mtime 变化仍产生新备忘身份、重新哈希并立即检测。跨运行检测不变：下次运行计算新哈希并重执行规则，陈旧复用绝不会被静默信任。备忘仅存活一次运行——哈希绝不跨运行携带。
 - 每输入模式只跟踪一级 glob；花括号展开模式（`*.{txt,log}`）不被清单扫描器展开，因此不跟踪其匹配集（shell 运行时仍展开）。
 - 符号链接目录记录为单条目，绝不遍历（避免循环），因此内部变化在符号链接自身元数据层跟踪。符号链接*文件*记录链接特征和词法目标（见首次提示）；比较跟随链接解析内容——重定向到同内容文件保持规则有效，经链接写入像其他内容变化一样失效。
-- 成功运行末清理输入的规则（`transform.cleanup = true` 分块消费者）不做清单跟踪：其输入是由上游级联失效管理的引擎中间文件。
+- 成功运行末清理输入的规则（`transform.cleanup = true` 分块使用方）不做清单跟踪：其输入是由上游级联失效管理的引擎中间文件。
 - **永久缺失输入的可选规则**（`optional = true` 或 `optional = "any"`）：声明输入因生产者从未实例化而无法解析时（`input_groups` 模式无匹配，或 endedness 过滤分支从未运行），快照跳过该条目并为存在输入记录清单——规则跨运行保持跳过/完成，而非每次调用都级联完整重跑。失效检测同样宽容：DAG 无生产者缺失输入对可选规则按设计缺失，而必需规则缺失输入仍失效（删除原始数据文件必须重跑）。输入快照失败在 stderr 和运行日志报告（`⚠ could not snapshot inputs of rule …`），而非静默丢弃。
 - 输入跟踪引入前的检查点将当前文件集采纳为一次性基线（升级后首次运行复用全部）；基线前变化无法检测。
 
@@ -926,7 +926,7 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 
 每条成功规则还在检查点记录**输出清单**：每个展开声明输出路径及大小，不超过 `OXO_FLOW_MANIFEST_HASH_MAX_BYTES`（默认 64 MiB）的普通文件另含 `sha256`。本地执行器和集群结算钩子都写入，且**不**要求 `--provenance`——此前默认仅在显式选择时记录输出摘要，且绝不记录 >64 MiB 文件，因此普通 run → 中断 → resume 可能复用截断产物。
 
-该清单哈希也是产物每次运行唯一一次内容读取：生产者清单填充逐运行备忘（大小 + 纳秒 mtime 身份为键），使消费者输入快照、运行后复查和同次 `--provenance` 复用摘要而非重读（issue #1520；保证及唯一文档化例外见[输入变更与清单失效](#input-changes-and-manifest-invalidation)）。哈希绝不跨运行边界，`--provenance` 哈希不再持有检查点写锁——规则完成记录预计算摘要，而非暂停等待单规则输出哈希。
+该清单哈希也是产物每次运行唯一一次内容读取：生产者清单填充逐运行备忘（大小 + 纳秒 mtime 身份为键），使使用方输入快照、运行后复查和同次 `--provenance` 复用摘要而非重读（issue #1520；保证及唯一文档化例外见[输入变更与清单失效](#input-changes-and-manifest-invalidation)）。哈希绝不跨运行边界，`--provenance` 哈希不再持有检查点写锁——规则完成记录预计算摘要，而非暂停等待单规则输出哈希。
 
 `oxo-flow run` 本身保持历史大小+mtime 新鲜度门禁。`run --verify-outputs` 让普通运行（如重试包装）采用相同严格检查，[`resume`](resume.md#output-verification-strict-by-default) 默认应用：完成规则只有清单验证通过（每声明输出存在、大小匹配、内容哈希匹配）才复用。失败时带指明规则、路径和原因的警告，重执行规则**及其已完成下游**——自身输出完好但由受损产物构建的依赖绝不能保持跳过。`dry-run --verify-outputs` 只读预览，在 `output_verification` 下报告相同失败证据和限定预览执行集的完成重跑闭包（见 [`dry-run`](dry-run.md#strict-output-verification-preview)）。恢复前需知后果：
 
@@ -982,7 +982,7 @@ reclaim_free_disk = "100G"   # optional reclaim trigger; defaults to min_free_di
 
 响应阶梯：
 
-每次完全成功运行，删除 `temporary = true` 输出的结束清扫还发一条结构化 `{"event":"end_of_run_sweep","duration_ms":…,"discovery_ms":…,"candidates":…,"tombstones":…}` 日志（issue #1520 OPT-10）——`duration_ms` 为含消费者索引构建的整个阶段，`discovery_ms` 为逐候选发现占比（索引构建 pass 仅计入 `duration_ms`），`candidates`/`tombstones` 为工作计数。监控可直接读取清扫成本，无需从运行耗时推断。
+每次完全成功运行，删除 `temporary = true` 输出的结束清扫还发一条结构化 `{"event":"end_of_run_sweep","duration_ms":…,"discovery_ms":…,"candidates":…,"tombstones":…}` 日志（issue #1520 OPT-10）——`duration_ms` 为含使用方索引构建的整个阶段，`discovery_ms` 为逐候选发现占比（索引构建 pass 仅计入 `duration_ms`），`candidates`/`tombstones` 为工作计数。监控可直接读取清扫成本，无需从运行耗时推断。
 
 - **回收**（`min ≤ free < reclaim`）：完成规则临时输出在运行中墓碑化并解除链接——与 `temporary = true` 清理相同检查点感知回收，但发生在*运行仍在进行时*。仅当所有依赖完成**且**其自身输出仍存在（输出缺失的依赖会重跑并需要输入）。叙述行为 `⊘ reclaimed temporary outputs of '<rule>' …`。同一阈值门控 `temporary = true` 输出成功路径删除（见[临时规则](#temporary-rules-temporary-true)）——运行结束磁盘充裕时保留而非剪除。
 - **保持**（`free < min`）： withholding 新规则派发；在途规则继续。无在途且无可回收内容时运行停驻，每 60 秒重测。每个停驻轮次还发出结构化 `{"event":"dispatch_held","reason":"disk_pressure","free_mb":…,"threshold_mb":…,"in_flight":…}` 日志（有在途时保持启用也发，每次测量 tick 一次心跳）——面向 `--json` 的监控可区分“等待磁盘”与运行卡死。
@@ -999,7 +999,7 @@ reclaim_free_disk = "100G"   # optional reclaim trigger; defaults to min_free_di
 
 已知边界：
 
-- 扇出生产者（带逐实例值的 `output_pattern` 规则）的*运行中*回收仅在完整实例归因时触发：`checkpoint.output_pattern_domains` 记录实例组合展开为具体路径，每个组合必须可解析且每个消费者（结构检测——模式生产者不注册 DAG 边）完成后才删除。任一组合无法归因时整条规则跳过并每规则警告一次——不写部分墓碑。运行后清扫仍覆盖它们（见下文）。
+- 扇出生产者（带逐实例值的 `output_pattern` 规则）的*运行中*回收仅在完整实例归因时触发：`checkpoint.output_pattern_domains` 记录实例组合展开为具体路径，每个组合必须可解析且每个使用方（结构检测——模式生产者不注册 DAG 边）完成后才删除。任一组合无法归因时整条规则跳过并每规则警告一次——不写部分墓碑。运行后清扫仍覆盖它们（见下文）。
 - 可用空间在工作目录文件系统测量，为卷级（statvfs）：阈值适用于整个卷，不是配额。
 - 仅当规则不清理 scratch 重型工具时才让其避开被测卷；规则声明输出始终被阶梯计入。
 
@@ -1064,7 +1064,7 @@ protected_data_trees = ["raw/", "reference/"]
 - 尚不存在的树仅在出现后采纳一次——填充树是正常数据到达，不是漂移。
 - `dry-run` 只读报告相同部分（绝不持久化基线，也绝不因漂移失败——仅 `run` 门禁）。
 
-这是检测面，不是访问控制：带外写入会在一次调用内发现，而非阻止。与 `--provenance` 校验和结合可在任何规则消费前捕获损坏厂商数据。针对厂商自身 `md5.txt` 旁文件的一次性整树审计（事后审计、恢复后验证），用 [`oxo-flow verify-data`](verify-data.md)。Web 服务实例同一漂移状态可按运行只读 HTTP 预览：`GET /api/runs/{id}/protected-drift`（见 [Web API 参考](../reference/web-api.md#protected-tree-drift-preview)）——绝不记录基线，因此在 `POST /api/runs` 以 `allow_protected_drift` 覆盖门禁前可安全轮询。
+这是检测面，不是访问控制：带外写入会在一次调用内发现，而非阻止。与 `--provenance` 校验和结合可在任何规则使用前捕获损坏厂商数据。针对厂商自身 `md5.txt` 伴随文件的一次性整树审计（事后审计、恢复后验证），用 [`oxo-flow verify-data`](verify-data.md)。Web 服务实例同一漂移状态可按运行只读 HTTP 预览：`GET /api/runs/{id}/protected-drift`（见 [Web API 参考](../reference/web-api.md#protected-tree-drift-preview)）——绝不记录基线，因此在 `POST /api/runs` 以 `allow_protected_drift` 覆盖门禁前可安全轮询。
 
 ### 强制执行 {#forcing-execution}
 
@@ -1140,7 +1140,7 @@ oxo-flow run --locked my_pipeline.oxoflow
 | `1` | 运行失败——`required` 规则失败，或必需非可选规则因可选上游输入缺失跳过而被直接或传递阻塞。`required = false` 规则失败仍保持退出码 0（其依赖阻塞）；被跳过可选上游阻塞的 `required = false` 依赖也保持尽力而为（退出 0）。普通 `--keep-going` 失败汇总仍非零退出 |
 | `130` / `143` / `129` | 中断——SIGINT / SIGTERM / SIGHUP 停止运行。在途规则记录为中断，`--json` 状态 `"failed"`；本地和 `run --profile` 集群均如此，即使所有中断规则都是 `required = false`（中断绝不报告成功） |
 
-验证与运行失败均退出 `1`；区别在 stderr 诊断（解析错误注明工作流文件，运行失败列出失败规则）。需区分的机器消费者使用 [`--json`](#json-output) 读取 `status`。其他命令特定失败退出码见各页——[`report`](report.md#exit-codes) 和 [`test`](test.md#exit-codes)。
+验证与运行失败均退出 `1`；区别在 stderr 诊断（解析错误注明工作流文件，运行失败列出失败规则）。需区分的机器使用方使用 [`--json`](#json-output) 读取 `status`。其他命令特定失败退出码见各页——[`report`](report.md#exit-codes) 和 [`test`](test.md#exit-codes)。
 
 ---
 
@@ -1170,6 +1170,8 @@ oxo-flow run --locked my_pipeline.oxoflow
 - 每环境首次使用前自动设置（conda、pixi、docker、singularity、venv）
 - 环境已预构建时用 `--skip-env-setup` 避免冗余设置
 - 用 `--cache-dir` 跨运行持久化环境设置状态以加快启动（用 `oxo-flow env gc` 回收陈旧条目——旧运行后老化清扫已退役）
+
+
 
 
 

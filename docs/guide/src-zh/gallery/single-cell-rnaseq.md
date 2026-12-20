@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -52,7 +54,7 @@ graph TD
 - **调控网络** —— 从细胞间的共表达关系推断基因调控关系
 
 !!! note "辅助文件"
-    此工作流引用了若干随图库提供的辅助文件：`gallery/scripts/seurat_analysis.R`（质控、标准化、聚类、UMAP）、`gallery/templates/sc_report.Rmd`（报告模板），以及 `envs/` 下的 Conda 环境文件。请在 [examples/gallery/](https://github.com/Traitome/oxo-flow/tree/main/examples/gallery) 中与 `.oxoflow` 定义一起查看它们。
+    此工作流引用了若干随画廊提供的辅助文件：`gallery/scripts/seurat_analysis.R`（质控、标准化、聚类、UMAP）、`gallery/templates/sc_report.Rmd`（报告模板），以及 `envs/` 下的 Conda 环境文件。请在 [examples/gallery/](https://github.com/Traitome/oxo-flow/tree/main/examples/gallery) 中与 `.oxoflow` 定义一起查看它们。
 
 ### 计算挑战 {#computational-challenges}
 

@@ -4,6 +4,9 @@
 
 
 
+
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -19,7 +22,7 @@ oxo-flow verify-data <TREE> --from <MD5_FILE> [OPTIONS]
 
 ## 说明 {#description}
 
-交付物通常附带 `md5.txt` 伴随文件——事件树若附带它，即使其他信息全失，也能保留损坏文件的原始哈希。`verify-data` 遍历 `<TREE>`，将伴随文件列出的每个文件与记录的 md5 比较，然后扫描树中伴随文件未列出的文件（多余项）。
+交付物通常附带 `md5.txt` 伴随文件——事发后的目录树若附带它，即使其他信息都不可用，也能保留损坏文件的原始哈希。`verify-data` 遍历 `<TREE>`，将伴随文件列出的每个文件与记录的 md5 比较，然后扫描树中伴随文件未列出的文件（多余项）。
 
 - 伴随文件路径相对于 `<TREE>` 解析。接受两种标准 `md5sum` 文本形式：`d41d8cd9…42  path`（两空格）和 `d41d8cd9…42 *path`（空格 + 星号，二进制模式）。伴随文件路径的前导 `./` 会被去除，使从树内写入的伴随文件与带尾随斜杠传入的树一致。
 - 伴随文件中的空行和 `#` 注释会被跳过。
@@ -35,7 +38,7 @@ oxo-flow verify-data <TREE> --from <MD5_FILE> [OPTIONS]
 |--------|-------------|
 | `<TREE>` | 要验证的目录（位置参数） |
 | `--from <MD5_FILE>` | 验证所依据的 md5 伴随文件，采用 `md5sum` 文本格式 |
-| `--json` | 在 stdout 输出机器可读 JSON 文档；人工报告仍在 stderr |
+| `--json` | 在 stdout 输出机器可读 JSON 文档；供人阅读的报告仍在 stderr |
 | `-v, --verbose` | 启用详细（debug 级）日志 |
 | `--quiet` | 抑制信息性输出——省略版本横幅；验证报告、错误和警告不受影响（已验证：使用 `--quiet` 时输出逐字节一致） |
 | `--no-color` | 禁用彩色输出（也尊重 `NO_COLOR`） |
@@ -59,7 +62,7 @@ oxo-flow verify-data raw/ --from raw/md5.txt && oxo-flow run pipeline.oxoflow
 
 ## 输出 {#output}
 
-人工报告在 stderr；退出码承载判定：
+供人阅读的报告在 stderr；退出码承载判定：
 
 ```text
 Verify Data /data/raw against /data/raw/md5.txt

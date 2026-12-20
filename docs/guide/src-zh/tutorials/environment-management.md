@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -41,7 +43,7 @@ environment = { conda = "envs/alignment.yaml" }
 shell = "bwa mem ref.fa reads.fastq.gz | samtools sort -o aligned.bam"
 ```
 
-未指定环境时，规则在系统默认 shell 环境中运行。
+如果未指定环境，规则会在系统默认 shell 环境中运行。
 
 ---
 
@@ -69,10 +71,10 @@ dependencies:
 !!! note "为什么使用 Bioconda？"
     `bioconda` 通道是社区维护的生物信息学软件仓库。它为 `bwa`、`samtools` 和 `GATK` 等工具提供数千个预编译二进制文件，而这些工具从源码安装可能很困难。
 
-oxo-flow 在运行规则 shell 命令前激活 conda 环境，完成后停用。
+oxo-flow 在运行规则的 shell 命令前激活 conda 环境，命令完成后停用。
 
 !!! tip "激活如何工作"
-    命令通过 `conda run --no-capture-output -n <env-name>` 运行，其中 `<env-name>` 是 YAML 中的 `name:` 加上简短内容哈希后缀（针对文件规范）—— 相同 YAML 内容会复用同一环境，即使跨工作流也是如此。面向任务的配置（拉取策略、镜像重试）见[使用环境](../how-to/use-environments.md)。
+命令通过 `conda run --no-capture-output -n <env-name>` 运行。其中，`<env-name>` 是 YAML 中的 `name:` 加上一个基于文件规范的简短内容哈希后缀。相同 YAML 内容会复用同一环境，即使跨工作流也是如此。面向任务的配置（拉取策略、镜像重试）见[使用环境](../how-to/use-environments.md)。
 
 ---
 
@@ -84,7 +86,7 @@ Mamba（或 micromamba）使用与 conda 相同的 YAML 格式，但求解更快
 environment = { mamba = "envs/tools.yaml" }
 ```
 
-Mamba 是 conda 的直接替代品 —— YAML 文件完全相同。如果只安装了 conda，`mamba` 关键字会自动回退到 conda。
+Mamba 是 conda 的直接替代品 —— YAML 文件完全相同。如果系统中只安装了 conda，`mamba` 关键字会自动回退到 conda。
 
 ---
 
@@ -118,7 +120,7 @@ samtools = "1.24"
 environment = { docker = "biocontainers/bwa:0.7.19--h577a1d6_1" }
 ```
 
-oxo-flow 在容器内运行规则的 shell 命令，自动挂载工作目录（读写，工作目录之外引用的输入以只读方式挂载）：
+oxo-flow 在容器内运行规则的 shell 命令，并自动挂载工作目录（该目录为读写挂载；从工作目录之外引用的输入以只读方式挂载）：
 
 ```bash
 docker run --rm --user $(id -u):$(id -g) -v /abs/workdir:/abs/workdir -w /abs/workdir \
@@ -138,7 +140,7 @@ docker run --rm --user $(id -u):$(id -g) -v /abs/workdir:/abs/workdir -w /abs/wo
 environment = { singularity = "docker://biocontainers/bwa:0.7.19--h577a1d6_1" }
 ```
 
-Singularity 可以直接从 Docker 注册表拉取镜像。工作目录自动绑定（`apptainer exec --bind /abs/workdir:/abs/workdir <image> <command>`；两者都安装时，oxo-flow 优先使用 `apptainer` 而非 `singularity`）。
+Singularity 可以直接从 Docker 注册表拉取镜像。工作目录会自动绑定（`apptainer exec --bind /abs/workdir:/abs/workdir <image> <command>`）。如果 `apptainer` 和 `singularity` 都已安装，oxo-flow 优先使用前者。
 
 ---
 
@@ -150,7 +152,7 @@ Singularity 可以直接从 Docker 注册表拉取镜像。工作目录自动绑
 environment = { modules = ["gcc/11.2.0", "openmpi/4.1.1", "samtools/1.24"] }
 ```
 
-加载所有列出的模块后，规则 shell 命令在新 shell 中运行（`module load <modules> && <command>`），因此已加载环境不会在规则结束后保留。这是使用集群管理员维护的软件栈的标准方式。
+加载所有列出的模块后，规则 shell 命令会在新 shell 中运行（`module load <modules> && <command>`），因此已加载的环境不会在规则结束后保留。这是使用集群管理员维护的软件栈的标准方式。
 
 ---
 
@@ -174,7 +176,7 @@ oxo-flow 在 `venv` 目录创建（或复用）虚拟环境，并在执行规则
 
 ## 混合环境 {#mixing-environments}
 
-单条工作流可以为不同规则使用不同环境：
+同一条工作流可以为不同规则使用不同环境：
 
 ```toml
 [[rules]]
@@ -193,7 +195,7 @@ environment = { venv = "venv/", venv_requirements = "envs/requirements.txt" }
 # ...
 ```
 
-每条规则独立激活自己的环境。这使你无需冲突即可为每个步骤选择最佳工具。
+每条规则都会独立激活自己的环境，因此可以在不产生冲突的情况下为每个步骤选择最合适的工具。
 
 ---
 
@@ -240,7 +242,7 @@ Available environment backends:
   ✓ venv
 ```
 
-输出取决于系统 —— 只列出当前机器已安装的后端（不可用的完全省略）。两行横幅只在交互式终端打印。所有输出（横幅和后端列表）都进入 **stderr** —— 使用 `2>` 或 `2>&1` 捕获，因为 stdout 保持为空。
+输出取决于系统 —— 命令只列出当前机器上已安装的后端，完全省略不可用的后端。两行横幅只在交互式终端打印。所有输出（横幅和后端列表）都进入 **stderr**；请使用 `2>` 或 `2>&1` 捕获，因为 stdout 保持为空。
 
 检查特定工作流中的所有环境是否有效：
 

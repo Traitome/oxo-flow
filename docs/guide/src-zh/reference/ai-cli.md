@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -187,7 +188,7 @@ oxo-flow ai explain workflow.oxoflow --level expert          # parameter-level, 
 oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 ```
 
-`ai explain` 补充 `dry-run`：**dry-run 展示机制**（将执行什么），**explain 展示原理**（每步为何存在）。解释中的每个事实均由工作流定义和内嵌知识库（工具表、bioSkills、流水线图、科学预检）确定性计算。模型文字仅供参考，可能遗漏或误述；确定性骨架和发现具有权威性。确定性发现始终单独打印（stderr，或 `--json` 的 `review` 数组），消费者不得把模型文字当作证据界面。
+`ai explain` 补充 `dry-run`：**dry-run 展示机制**（将执行什么），**explain 展示原理**（每步为何存在）。解释中的每个事实均由工作流定义和内嵌知识库（工具表、bioSkills、流水线图、科学预检）确定性计算。模型文字仅供参考，可能遗漏或误述；确定性骨架和发现具有权威性。确定性发现始终单独打印（stderr，或 `--json` 的 `review` 数组），使用方不得把模型文字当作证据界面。
 
 `--json` 输出确定性骨架（规则元数据、I/O、资源、匹配知识、发现），模型文字置于专用字段——适合文档生成器。`--level` 默认 `beginner`，因为无法从工作流推断受众；专家主动选择。
 
@@ -197,7 +198,7 @@ oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 
 - `OXO_FLOW_AI_PROVIDER=disabled` 覆盖任何已保存提供方，并在加载保存配置后固定——`~/.oxo-flow/ai_config.json` 不能重新启用 AI。骨架在 stderr 附带 `AI_DISABLED_BY_ENV` 结构化说明；AI 调用以 `AI_NOT_CONFIGURED` 失败，不联系提供方。
 - 其他未解析提供方在说明中打印结构化降级原因（`AI_CREDENTIAL_MISSING`、`AI_PROVIDER_INVALID`、`AI_NOT_CONFIGURED`），骨架始终说明为何缺少模型文字。
-- 提供方调用失败以相同方式降级，说明中汇总错误；仍完整输出骨架及知识库依据（bioSkills、工具表、流水线图），`--json` 消费者仍获得 JSON 契约（文字字段为空）。
+- 提供方调用失败以相同方式降级，说明中汇总错误；仍完整输出骨架及知识库依据（bioSkills、工具表、流水线图），`--json` 使用方仍获得 JSON 契约（文字字段为空）。
 
 ```json
 {

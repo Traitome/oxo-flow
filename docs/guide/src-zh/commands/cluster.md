@@ -2,7 +2,7 @@
 
 管理集群作业提交与监控。
 
-> **日常路径：** 配置带有 `[cluster]` 块时，`run --profile <NAME>` 会提交给调度器并跟踪作业至完成——见[集群提交](#cluster-submission-run-profile)。以下命令保留为手动逃生口：提交前检查脚本，或在运行中断后取消/收集作业。
+> **日常路径：** 配置带有 `[cluster]` 块时，`run --profile <NAME>` 会提交给调度器并跟踪作业直至完成——见[集群提交](#cluster-submission-run-profile)。以下命令保留为手动应急出口：用于在提交前检查脚本，或在运行中断后取消/收集作业。
 
 ---
 
@@ -63,7 +63,7 @@ export OXO_FLOW_CLUSTER_BACKEND=pbs   # or sge / lsf / kubernetes / aws-batch / 
 | `--output` | `-o` | `cluster_scripts` | 生成脚本目录 |
 | `--target` | `-t` | — | 目标规则 |
 | `--module` | — | — | 运行一个 include 模块及其声明输入的生产者（可重复；与 `--target` 取并集）。模块名为 include 的 `name` 字段或文件 stem |
-| `--with-dependencies` | — | — | 在 SLURM/PBS/SGE/LSF 上另生成串联作业 ID 的 `submit.sh`；云后端生成的包装器不连接作业依赖，立即按计划顺序提交所有作业且无依赖链接。包装器只生成，绝不运行 |
+| `--with-dependencies` | — | — | 在 SLURM/PBS/SGE/LSF 上另生成串联作业 ID 的 `submit.sh`；云后端生成的包装器不连接作业依赖，而是立即按计划顺序提交所有作业且无依赖链接。包装器只生成，绝不运行 |
 | `--dry-run` | — | — | 相同脚本生成但不生成 `submit.sh`（即使传 `--with-dependencies`）；依赖计划首先说明如何生成 `submit.sh` 或使用 `run --profile` |
 
 `cluster submit` 两种模式都不提交任何内容：默认写逐规则脚本，并在 `--with-dependencies` 时写由你运行的 `submit.sh`；`--dry-run` 只写逐规则脚本且省略包装器。需要实际提交并跟踪作业，请使用带 `[cluster]` 配置的 `run --profile <NAME>`。
@@ -134,7 +134,7 @@ oxo-flow cluster submit pipeline.oxoflow -b slurm -q compute --with-dependencies
 bash cluster_scripts/submit.sh
 ```
 
-包装器通过 `oxo_submit` 辅助函数提交，先捕获裸调度器作业 ID——SLURM 使用 `sbatch --parsable`，SGE/LSF 解析句子——再将其串联到下一作业的依赖标志。依赖按实例连接，因此样本 2 的 `stats` 等待样本 2 的 `align`，而非所有样本。
+包装器通过 `oxo_submit` 辅助函数提交，先捕获裸调度器作业 ID——SLURM 使用 `sbatch --parsable`，SGE/LSF 解析语句——再将其串联到下一作业的依赖标志。依赖按实例连接，因此样本 2 的 `stats` 等待样本 2 的 `align`，而不是等待所有样本。
 
 ### 提交指定目标规则 {#submit-specific-target-rules}
 
@@ -150,7 +150,7 @@ oxo-flow cluster submit pipeline.oxoflow -b slurm -q compute -t align -t call_va
 oxo-flow cluster submit pipeline.oxoflow -b slurm -q compute --dry-run
 ```
 
-`--dry-run` 仍将每个脚本/清单写入输出目录——打印 `(dry-run) generating … job scripts … nothing is submitted`，最后给出待审查提交行，例如 HPC 调度器的 `sbatch --parsable cluster_scripts/*.sh`（SLURM/PBS/SGE/LSF 为 `.sh`，Kubernetes、AWS Batch、GCP Batch、Tencent Batch 为 `.json` 作业清单）。计划有依赖边时，`--dry-run` 仍省略 `submit.sh`（即使传 `--with-dependencies`），首先说明生成方法——不带 `--dry-run` 并带 `--with-dependencies` 重跑，再执行 `bash cluster_scripts/submit.sh`（已传标志则实际运行时保留）——扁平命令仅作为 `Manual submit (ignores dependencies):` 提供。云后端改为推荐 `run --profile` 进行依赖有序执行，并说明生成的 `submit.sh` 不连接依赖。扁平计划原样打印普通提交行。实际提交和 `--dry-run` 都在计划期拒绝仅集群指令（`checkpoint = true`、`localrule = true`、`scratch = true`），使用共享门禁消息，且发生在创建输出目录（或 `logs/`）或写任何脚本之前（issue #1659）；见[集群提交](#cluster-submission-run-profile)。静态 `when`-false 规则从渲染集合剪除（与 `run --profile` 和 `dry-run --profile` 跳过一致）；生产者位于提交集的延迟 `output_pattern` 消费者模板按模板名保守检查。
+`--dry-run` 仍将每个脚本/清单写入输出目录——打印 `(dry-run) generating … job scripts … nothing is submitted`，最后给出待审查提交行，例如 HPC 调度器的 `sbatch --parsable cluster_scripts/*.sh`（SLURM/PBS/SGE/LSF 为 `.sh`，Kubernetes、AWS Batch、GCP Batch、Tencent Batch 为 `.json` 作业清单）。计划有依赖边时，`--dry-run` 仍省略 `submit.sh`（即使传 `--with-dependencies`），首先说明生成方法——不带 `--dry-run` 并带 `--with-dependencies` 重跑，再执行 `bash cluster_scripts/submit.sh`（已传标志则实际运行时保留）——扁平命令仅作为 `Manual submit (ignores dependencies):` 提供。云后端改为推荐 `run --profile` 进行依赖有序执行，并说明生成的 `submit.sh` 不连接依赖。扁平计划原样打印普通提交行。实际提交和 `--dry-run` 都在计划期拒绝仅集群指令（`checkpoint = true`、`localrule = true`、`scratch = true`），使用共享门禁消息，且发生在创建输出目录（或 `logs/`）或写任何脚本之前（issue #1659）；见[集群提交](#cluster-submission-run-profile)。静态 `when`-false 规则从渲染集合剪除（与 `run --profile` 和 `dry-run --profile` 跳过一致）；生产者位于提交集的延迟 `output_pattern` 使用方模板按模板名保守检查。
 
 ### 检查作业状态 {#check-job-status}
 
@@ -166,9 +166,9 @@ Cluster: run .oxo-flow/runs/latest
   merge_1218          1401_1   pending  -          -
 ```
 
-`--json` 输出相同文档（`run_dir`、`counts`、`instances[]`）。人类表格最多 50 行；管道 TSV 和 `--json` 始终携带所有实例。传 ID 或实例名可精确回答——存在运行目录时通过它解析。属于其他运行的 ID 在此模式下不回答；原始调度器视图用 `--all`。
+`--json` 输出相同文档（`run_dir`、`counts`、`instances[]`）。供人阅读的表格最多 50 行；管道 TSV 和 `--json` 始终携带所有实例。传 ID 或实例名可精确回答——存在运行目录时通过它解析。属于其他运行的 ID 在此模式下不回答；原始调度器视图用 `--all`。
 
-`--all`，或无运行目录的 checkout，保留原始调度器视图。无 ID 时列出**你的**排队作业——这是普通 `cluster submit` 后最自然的第一个问题。AWS Batch 对每个非终止状态调用一次 `list-jobs`（API 不带 `--job-status` 只返回 RUNNING 作业），队列由 `--queue` 或引擎提交默认值指定；GCP Batch 传 `--queue <LOCATION>`，因为裸作业 ID 无 `--location` 无法解析。Tencent Batch 无按用户/队列列表：无 ID 时命令说明这一点而非打印空表；`cluster status --queue <ZONE> <JOB_ID>...` 通过 `DescribeJobs` 按 ID 回答。引擎自有数组元素句柄不是厂商作业 ID：此按 ID 视图不回答 GCP `{job}:{task}` 句柄（驱动器通过 `gcloud batch tasks list` 结算任务），Tencent `{job}:{instance}` 句柄解析到基础作业判定。
+`--all`，或没有运行目录的 checkout，保留原始调度器视图。无 ID 时列出**你的**排队作业——这是普通 `cluster submit` 后最自然的第一个问题。AWS Batch 对每个非终止状态调用一次 `list-jobs`（API 不带 `--job-status` 时只返回 RUNNING 作业）；队列由 `--queue` 或引擎提交默认值指定。GCP Batch 传 `--queue <LOCATION>`，因为裸作业 ID 缺少 `--location` 时无法解析。Tencent Batch 没有按用户/队列列表：无 ID 时命令会说明这一点，而不是打印空表；`cluster status --queue <ZONE> <JOB_ID>...` 通过 `DescribeJobs` 按 ID 回答。引擎自有数组元素句柄不是厂商作业 ID：此按 ID 视图不回答 GCP `{job}:{task}` 句柄（驱动器通过 `gcloud batch tasks list` 结算任务）；Tencent `{job}:{instance}` 句柄解析到基础作业判定。
 
 ```bash
 $ oxo-flow cluster status --all
@@ -327,7 +327,7 @@ mkdir -p logs
 conda run --no-capture-output -n bwa_env bash -c 'export PATH="$CONDA_PREFIX/bin:$PATH"; bwa mem -t 16 ref.fa reads.fq > aligned.sam'
 ```
 
-内存在 `-R 'rusage[mem=…]'` 和 `-M` 中都输出为显式 KB 数值（`32G` → `33554432`）：LSF 文档规定的 mem_spec 单位为 KB/MB/GB，默认 KB，而 oxo-flow 内部存储的裸 `32G` 不是有效 mem_spec。`rusage` 实际决定作业能否落到有空间的主机；多线程规则还在同一 `-R` 字符串内带 `span[hosts=1]`。
+内存在 `-R 'rusage[mem=…]'` 和 `-M` 中都输出为显式 KB 数值（`32G` → `33554432`）。LSF 文档规定 mem_spec 的单位为 KB/MB/GB，默认 KB；oxo-flow 内部存储的裸 `32G` 不是有效的 mem_spec。`rusage` 实际决定作业能否落到有空间的主机；多线程规则还会在同一 `-R` 字符串内带上 `span[hosts=1]`。
 
 环境包装自动应用——conda、docker、singularity/apptainer 规则（以及 pixi、venv、模块环境）各获解析器包装器，无环境规则直接运行命令。逐后端包装形式、bash shim 和只读挂载规则统一见[环境包装](../how-to/run-on-cluster.md#environment-wrapping)。
 
@@ -395,7 +395,7 @@ done
 JOB_IDS[trim_reads]=$(oxo_submit --dependency=aftercorr:${JOB_IDS[fastqc]} cluster_scripts/trim_reads.sh)
 ```
 
-`aftercorr` 按索引配对数组元素，因此下游元素 1 在上游元素 1 完成后立即开始，而非等待整个数组——直线 scatter 链可获得流水线收益。收益大小取决于负载（随上游耗时离散度、下游任务时长和下游槽位竞争增长）。单个 SLURM 集群上 20 元素链的单字段试验显示 makespan 缩短，但未提交原始基准产物，因此该观察未经验证，不得解读为普遍加速声明。其他形态保留就绪批次 `afterok` 依赖：扇入（多依赖）、索引范围不匹配、标量↔数组混用或上游非数组。`%throttle` 后缀不妨碍匹配——它限制并发，不改变索引集。
+`aftercorr` 按索引配对数组元素，因此下游元素 1 在上游元素 1 完成后立即开始，而不是等待整个数组——直线 scatter 链可以获得流水线收益。收益大小取决于负载（随上游耗时离散度、下游任务时长和下游槽位竞争增长）。在单个 SLURM 集群上，20 元素链的单字段试验显示 makespan 缩短，但未提交原始基准产物，因此该观察未经验证，不得解读为普遍加速声明。其他形态保留就绪批次 `afterok` 依赖：扇入（多依赖）、索引范围不匹配、标量↔数组混用或上游非数组。`%throttle` 后缀不妨碍匹配——它限制并发，不改变索引集。
 
 ---
 
@@ -421,9 +421,9 @@ environment_prefer = ["pixi", "conda"]
 reference = "/data/ref/hg38.fa"
 ```
 
-`environment_prefer` 是操作者后端偏好列表（issue #1605；后端名与规则 `prefer` 相同，逗号分隔的 `OXO_FLOW_ENV_PREFER` 优先于它）：非空列表替换每条规则的作者 `prefer`，并将资格限制为按该顺序声明的后端（列出时 `system` 仍合格）。排除规则所有声明后端的列表失败关闭，而非静默回退。
+`environment_prefer` 是操作者后端偏好列表（issue #1605；后端名与规则 `prefer` 相同，逗号分隔的 `OXO_FLOW_ENV_PREFER` 优先于它）。非空列表会替换每条规则的作者 `prefer`，并将资格限制为按该顺序声明的后端（列出时 `system` 仍合格）。排除规则所有声明后端的列表失败关闭，而不是静默回退。
 
-配置省略的键回退到驱动器默认值：`max_submitted` 50、`max_array_size` 1001、`poll_interval` 5s——完整参数列表以 [`DriverConfig` 表](../reference/execution-backends.md#backenddriver)为准。`extra_args` 条目作为调度器指令原样输出且不验证——拼写错误按原样到达调度器。
+配置省略的键回退到驱动器默认值：`max_submitted` 50、`max_array_size` 1001、`poll_interval` 5s。完整参数列表以 [`DriverConfig` 表](../reference/execution-backends.md#backenddriver)为准。`extra_args` 条目作为调度器指令原样输出且不验证——拼写错误会按原样到达调度器。
 
 ```bash
 oxo-flow run pipeline.oxoflow --profile slurm
@@ -434,15 +434,15 @@ oxo-flow run pipeline.oxoflow --profile slurm --max-submitted 100
 
 配置从**工作流自身** `profiles/` 目录查找——没有用户级或系统级配置位置，因此实验室共享的站点配置需复制到每个工作流（或保存在工作流仓库），而非每台机器安装一次。
 
-两个条件必须同时满足：`[cluster]` 块生效**且**指定配置名称。仅含 `[config]` 的配置保持本地路径；工作流自带 `[cluster]` 块在传 `--profile` 前仍本地运行，因此添加它不会改变既有运行。
+两个条件必须同时满足：`[cluster]` 块生效，**并且**指定配置名称。仅含 `[config]` 的配置保持本地路径；工作流自带 `[cluster]` 块时，若未传 `--profile`，仍会在本地运行，因此添加该块不会改变既有运行。
 
 通配符展开后规则变为作业，因此 100 样本 scatter 是 100 个作业，依赖按实例串联。运行最多同时提交 `max_submitted` 个作业，跟踪至完成，并像本地运行一样写检查点——`status`、`resume` 和重跑失效行为一致；未变化的第二次 `run --profile slurm` 不提交任何内容。每作业结算时终止判定折入检查点；接受的作业 ID（及数组基础 ID）在提交时记录、结算时移除，因此 `cluster_jobs` 恰好保存崩溃驱动器从未看到完成的提交。驱动器崩溃后仍记录为 `running`/`pending` 的规则由 `resume` 核对——绝不会仅因输出文件存在就信任（被终止作业可能留下部分文件）。
 
-`when` 门禁遵循本地执行器顺序：计划期 false 规则从提交集剪除（并主导配置漂移失效），运行时数据依赖门禁在规则声明依赖结算后于派发时重新评估（issue #1576、#1627）。派发时 false 记录为 `Skipped` 且不提交调度器作业，其依赖仍运行。评估器故障（条件任务 panic）记录为 `Failed`、退出码 `-1`、无 `when` 判定，依赖保持阻塞；评估中断记录为 `Cancelled`——两者绝不当作 false 条件跳过。必需门禁失败或取消遵循正常必需失败快速中止契约（`--keep-going` 退出该行为）：派发停止，在途作业取消，运行通过与已结算必需失败相同的必需失败中止/报告路径结束（仍有规则未运行时，终止错误指明失败规则）。取消规则计为失败而非跳过。重新检查读取提交主机上的运行工作目录，因此门禁 consult 的生产文件必须在那里可见（即计算节点写入的共享文件系统）。
+`when` 门禁遵循本地执行器顺序：计划期判定为 false 的规则会从提交集剪除（并主导配置漂移失效）；运行时数据依赖门禁在规则声明的依赖结算后于派发时重新评估（issue #1576、#1627）。派发时 false 记录为 `Skipped` 且不提交调度器作业，其依赖仍运行。评估器故障（条件任务 panic）记录为 `Failed`、退出码 `-1`、无 `when` 判定，依赖保持阻塞；评估中断记录为 `Cancelled`——两者绝不当作 false 条件跳过。必需门禁失败或取消遵循正常必需失败快速中止契约（`--keep-going` 会退出该行为）：派发停止，在途作业取消，运行通过与已结算必需失败相同的必需失败中止/报告路径结束（仍有规则未运行时，终止错误指明失败规则）。取消规则计为失败而非跳过。重新检查读取提交主机上的运行工作目录，因此门禁 consult 的生产文件必须在那里可见（即计算节点写入的共享文件系统）。
 
 运行临时目录（`[engine] tmp_dir` / `OXO_FLOW_TMPDIR`）也进入集群：每个提交作业脚本在规则命令前将 `TMPDIR`/`TMP`/`TEMP` 导出到解析目录。每个脚本置于与本地路径相同的环境允许列表后，因此作业绝不继承提交主机环境；导出烘焙在各作业渲染命令中——位于工作目录 `cd` 守卫之后、环境包装器之外，使包装子进程（`conda run`、`pixi run`、venv 激活）和遵循 `TMPDIR` 的工具都落在临时卷。目录必须存在于节点可见共享文件系统；在提交主机运行启动时创建（与本地相同的快速失败 mkdir），且 `OXO_FLOW_TMPDIR` 覆盖在那里保持逐字绝对路径。独立 `cluster submit` 也遵循相同两个来源并导出到生成脚本——两条提交路径不会漂移。
 
-与 `localrule = true` 和 `checkpoint = true` 一样，`scratch = true` 仅限本地执行器：可运行规则声明它的工作流在集群路径**计划期被拒绝**（列出每个违规者），而不是让作业在共享工作目录静默运行——工具写固定文件名会在并发实例间冲突。**相同**共享计划门禁（issue #1659）在所有集群路由界面以相同可操作消息拒绝三条指令：`run --profile`、`cluster submit`（实际提交和 `--dry-run` 均如此——在写输出目录或任何脚本/包装器前拒绝）、以及路由到集群的 `dry-run --profile`（标记不可运行/非零，JSON `blocked` 中为 `kind: "cluster_plan_gate"`，无 `To execute:` 提示）。违规者按序列出，包括展开/默认的 `sample_pattern` 实例和重入重放实例；延迟 `output_pattern` 消费者模板由 `cluster submit` 和集群路由 `dry-run --profile` 保守检查（按模板名报告，因为实例仅在生产者运行后实例化），而 `run --profile` 在提交前重新检查每个运行时发现实例。集群路由 dry-run 还从失效后检查点只读重放持久化 `checkpoint.output_pattern_domains`（已应用配置/输入失效——与 `run --profile` 相同快照），因此重放消费者实例出现在计划中，即使生产者是已完成跳过，非跳过实例也受相同门禁；失效生产者的陈旧域不重放。静态 `when`-false 规则在所有界面均视为不可运行（`cluster submit` 在门禁判断前从渲染集剪除它们及不可达依赖，与 `run --profile`/`dry-run --profile` 一致）。云后端（`kubernetes`、`aws-batch`、`gcp-batch`、`tencent-batch`）应用相同门禁。本地计划和非集群配置继续遵循这些指令。见[临时目录阶梯](../reference/workflow-format.md#scratch-tier-ladder)。
+与 `localrule = true` 和 `checkpoint = true` 一样，`scratch = true` 仅限本地执行器：可运行规则声明它的工作流会在集群路径**计划期被拒绝**（列出每个违规者），而不是让作业在共享工作目录静默运行——工具写固定文件名时会在并发实例间冲突。**相同**的共享计划门禁（issue #1659）在所有集群路由界面以相同可操作消息拒绝这三条指令：`run --profile`、`cluster submit`（实际提交和 `--dry-run` 均如此——在写输出目录或任何脚本/包装器前拒绝），以及路由到集群的 `dry-run --profile`（标记不可运行/非零，JSON `blocked` 中为 `kind: "cluster_plan_gate"`，无 `To execute:` 提示）。违规者按序列出，包括展开/默认的 `sample_pattern` 实例和重入重放实例。延迟 `output_pattern` 使用方模板由 `cluster submit` 和集群路由的 `dry-run --profile` 保守检查（按模板名报告，因为实例仅在生产者运行后实例化）；`run --profile` 则在提交前重新检查每个运行时发现的实例。集群路由 dry-run 还从失效后检查点只读重放持久化 `checkpoint.output_pattern_domains`（已应用配置/输入失效——与 `run --profile` 相同快照），因此重放使用方实例出现在计划中；即使生产者是已完成跳过，非跳过实例也受相同门禁。失效生产者的陈旧域不重放。静态 `when`-false 规则在所有界面均视为不可运行（`cluster submit` 在门禁判断前从渲染集剪除它们及不可达依赖，与 `run --profile`/`dry-run --profile` 一致）。云后端（`kubernetes`、`aws-batch`、`gcp-batch`、`tencent-batch`）应用相同门禁。本地计划和非集群配置继续遵循这些指令。见[临时目录阶梯](../reference/workflow-format.md#scratch-tier-ladder)。
 
 **生命周期钩子：`run --profile` 支持，`cluster submit` 部分支持。** 在 `run --profile <name>` 中，规则级 `pre_exec` 渲染进作业脚本（计算节点、规则正文前快速失败），规则级 `on_success` / `on_failure` 在作业结算时于提交主机运行（`Success` → `on_success`；`Failed`/`TimedOut` → `on_failure`；`Cancelled`/`Skipped` → 均不运行），工作流级 `on_complete` / `on_error` 在终止结果时触发一次（中断选择 `on_error`）。独立 `cluster submit` 只渲染脚本：接受 `pre_exec`（嵌入生成脚本），但在计划期**拒绝**结算钩子（`on_success` / `on_failure`）和工作流终止钩子（`on_complete` / `on_error`），指明违规规则和字段，而非在调度器上静默丢弃。见[生命周期钩子](../reference/workflow-format.md#lifecycle-hooks)。
 
@@ -483,7 +483,7 @@ mount_root = "/oxoflow"   # optional, default /oxoflow — the in-pod mount
 
 ### Singularity SIF 映射（`[cluster.singularity_sifs]`） {#singularity-sif-mapping-clustersingularity_sifs}
 
-在文件型 HPC 调度器（SLURM、PBS、SGE、LSF）上，singularity pull URI（`docker://`、`https://` 等）在渲染任何作业脚本前于提交主机解析：引擎考虑镜像源（`OXO_REGISTRY_MIRRORS`，与本地拉取相同重写）拉取到 `<env-cache>/<derived>.sif`（默认 `<workdir>/.oxo-flow/env-cache`，`run --cache-dir`），接受已预暂存在那里的 SIF，并将 `singularity exec '<resolved-sif>'` 渲染进脚本，使计算节点无需 registry 访问。环境缓存目录和映射 SIF 路径必须位于计算节点共享文件系统（作业在那里执行渲染路径）。拉取 SIF 带 `.source.json` 旁文件，记录声明 URI、大小和 SHA-256：缓存命中对每个唯一 SIF/spec 每次提交验证一次，无旁文件的预暂存 SIF 接受，摘要/来源不匹配失败关闭。一次提交中不同声明 URI 解析到同一 SIF 路径——包括映射路径与缓存派生路径并存——失败关闭：映射目标由操作者显式指定且不作来源记录验证，改变映射不会使已完成规则失效。移除陈旧缓存项或使用不同路径/映射。标签可变性重要时优先使用摘要固定 URI（`docker://repo/image@sha256:...`）。气隙站点可将工作流声明的 pull URI 映射到计算节点共享文件系统上的绝对预暂存 SIF：
+在文件型 HPC 调度器（SLURM、PBS、SGE、LSF）上，singularity pull URI（`docker://`、`https://` 等）在渲染任何作业脚本前于提交主机解析：引擎考虑镜像源（`OXO_REGISTRY_MIRRORS`，与本地拉取相同重写）拉取到 `<env-cache>/<derived>.sif`（默认 `<workdir>/.oxo-flow/env-cache`，`run --cache-dir`），接受已预暂存在那里的 SIF，并将 `singularity exec '<resolved-sif>'` 渲染进脚本，使计算节点无需 registry 访问。环境缓存目录和映射 SIF 路径必须位于计算节点共享文件系统（作业在那里执行渲染路径）。拉取的 SIF 带 `.source.json` 伴随文件，记录声明 URI、大小和 SHA-256：缓存命中会对每个唯一 SIF/spec 在每次提交时验证一次；无伴随文件的预暂存 SIF 会被接受；摘要/来源不匹配则失败关闭。在一次提交中，不同声明 URI 解析到同一 SIF 路径——包括映射路径与缓存派生路径并存——也会失败关闭：映射目标由操作者显式指定且不作来源记录验证，改变映射不会使已完成规则失效。请移除陈旧缓存项，或使用不同路径/映射。当标签可变性重要时，优先使用摘要固定 URI（`docker://repo/image@sha256:...`）。气隙站点可将工作流声明的 pull URI 映射到计算节点共享文件系统上的绝对预暂存 SIF：
 
 ```toml
 # profiles/slurm.toml
@@ -508,7 +508,7 @@ max_array_size = 1001   # optional — the scheduler's MaxArraySize; larger
 ```
 
 - 一次提交替代 N 次 `sbatch`/`qsub` 调用——一个队列条目在内部展开（SLURM `--array=1-N`、PBS `-J`、SGE `-t`、LSF `-J "name[1-N]"`）。
-- 数组元素逐项跟踪：逐实例作业目录保持可 grep（`jobs/<instance>/job.sh` + `job.id` + `status.json`），运行目录 `index.json` 将每个数组索引映射回实例，因此数组不会泄露到人类界面布局。
+- 数组元素逐项跟踪：逐实例作业目录保持可 grep（`jobs/<instance>/job.sh` + `job.id` + `status.json`）；运行目录 `index.json` 将每个数组索引映射回实例，因此数组不会暴露到面向人类的界面布局。
 - 任一指令不同的实例离开该组并作为单作业提交——异质性优雅降级。
 - 数组属于传输层：JobRecord 集合、检查点和恢复语义与逐作业提交相同。
 - 后端暴露时每元素按自身调度器记录结算——SLURM 元素 ID、Kubernetes Indexed Job 完成索引、AWS Batch 子作业 ID、GCP Batch 任务索引——因此一个元素失败绝不会把成功兄弟标记失败。SLURM 分组排队行（`131095_[1-2]`）按索引范围与请求元素 ID 匹配，pending 元素绝不会被误判为离开队列。PBS/LSF/SGE 和 Tencent Batch 通过此适配器仅报告数组基础 ID；这些元素记录在 `skip_reason` 中注明聚合来源，不带基础级退出码；无计费记录的 Successful 作业记录未知（`null`）退出码而非 `0`。逐后端成熟度标签见[集群运行](../how-to/run-on-cluster.md#supported-schedulers)。
@@ -586,6 +586,9 @@ max_array_size = 1001   # optional — the scheduler's MaxArraySize; larger
 - `status`、`cancel` 和 `logs` 主动执行原生集群命令（`squeue`、`scancel` 等）。`status` 捕获调度器输出并解析为每作业一个规范状态（pending / running / completed / failed / cancelled / unknown）；显式请求的 ID 离开队列后回退到调度器计费存储（`sacct`、`qstat -x`、`qacct`、`bacct`），因此已完成作业报告真实最终状态而非“不在队列”。无 ID 列表仅显示活跃（排队或运行）作业——这是调度器自身报告内容
 - 提交前确保所需环境（conda 环境、docker 镜像等）在集群节点可用
 - SLURM/PBS/SGE/LSF 上规则互相依赖的工作流使用 `--with-dependencies`——它写串联作业 ID 的 `submit.sh`；不用它（或 `--dry-run`）时汇总警告扁平命令忽略依赖顺序。云后端生成的 `submit.sh` 不连接依赖（立即按计划顺序提交所有作业）；依赖有序执行用 `run --profile`
+
+
+
 
 
 

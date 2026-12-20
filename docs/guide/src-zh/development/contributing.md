@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -225,7 +227,7 @@ cargo test --workspace --verbose
 
 文档构建是硬门禁（issue #1520 OPT-16）：`mkdocs.yml` 设置 `strict: true`，因此相对链接损坏、锚点失效和错误导航条目会使所有地方构建中止——本地、PR CI `docs-strict` 任务（`mkdocs build --strict`，使用与 `deploy-pages` mike 任务相同的固定 `docs/guide/requirements.txt` 工具链）以及主分支部署本身。Markdown 结构由 `make docs-lint` 单独门禁（对指南树和根 `README.md`/`ROADMAP.md`/`AGENTS.md` 执行 MD032 + MD056）：合并的 `||` 表格行会在所有渲染器中静默丢失多余单元格，曾导致整行 ROADMAP 成熟度停止渲染。
 
-中文文档是完整、独立构建的版本，而非英文构建中的语言插件。PR `docs-strict` 任务构建两种配置；`make ci` 运行翻译单元测试以及离线源/目标哈希和受保护内容门禁。英文仍是规范来源。修改英文页面的文档 PR 必须同时包含从 `python3 -I scripts/translate_docs.py translate --workers 2` 重新生成的中文页面和 `docs/guide/i18n/state.json`，并与同一修改一起审查。发布版本变基是确定性的，不调用模型。部署作业使用 mike `--deploy-prefix zh`，保留英文 URL，并在 `/zh/<version>/` 下发布相同版本。
+中文文档是完整、独立构建的版本，而非英文构建中的语言插件。初版由 coding agent 直接编写；后续更新可使用 `docs/guide/i18n/config.json` 中配置的 OpenAI 兼容提供方，且最多使用两个 worker。PR `docs-strict` 任务构建两种配置；`make ci` 运行翻译单元测试以及离线源/目标哈希和受保护内容门禁。英文仍是规范来源。修改英文页面的文档 PR 必须同时包含从 `python3 -I scripts/translate_docs.py translate --workers 2` 重新生成的中文页面和 `docs/guide/i18n/state.json`，并与同一修改一起审查。发布版本变基是确定性的，不调用模型。部署作业使用 mike `--deploy-prefix zh`，保留英文 URL，并在 `/zh/<version>/` 下发布相同版本。
 
 页头版本/星标组件在**构建时**从 `extra.source` 渲染（见 `overrides/partials/source.html` 和 CI `deploy-pages` 作业中的 `Inject docs
 source facts` 步骤），而不是每位访客在浏览器中访问 `api.github.com`。CI 作业导出 `OXO_FLOW_DOCS_SOURCE_VERSION`（mike 正在部署的版本：`dev` 或发布标签）和 `OXO_FLOW_DOCS_SOURCE_STARS`（来自已认证 `gh api` 调用）；`mkdocs.yml` 通过 `!ENV` 读取。本地两者默认为空，组件仅显示图标 + 仓库名。

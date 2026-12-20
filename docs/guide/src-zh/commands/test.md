@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -46,13 +48,13 @@ oxo-flow test [OPTIONS] <WORKFLOW>
 | `--timeout` | — | `0` | 每任务超时秒数（0 = 禁用）——适用于 `--run` 步骤 |
 | `--retry` | — | `0` | 失败任务重试次数——适用于 `--run` 步骤 |
 | `--keep-going` | `-k` | — | 任务失败后继续执行——适用于 `--run` 步骤 |
-| `--deep` | — | — | 运行深度健康检查（脚本文件、env YAML、后端二进制、参考数据） |
+| `--deep` | — | — | 执行深度健康检查（脚本文件、env YAML、后端二进制文件、参考数据） |
 
 ---
 
 ## 深度检查（`--deep`） {#deep-checks-deep}
 
-`--deep` 检测**流水线腐化**——工作流引用但已不存在的文件和工具。没有它，半年旧工作流会在运行数小时后失败；有它，几秒内即可发现问题：
+`--deep` 检测**流水线腐化**——工作流引用但已不存在的文件和工具。没有它，半年前的工作流可能在运行数小时后才失败；有了它，几秒内即可发现问题：
 
 ```
 $ oxo-flow test pipeline.oxoflow --deep
@@ -75,7 +77,7 @@ Deep check summary: 1 error, 3 warnings
 |---|---|---|---|
 | `D001` | error | 脚本文件存在（`script =` 首个 token、`Rscript scripts/x.R` 等普通解释器调用、显式路径命令） | 缺失脚本会在运行时确定性失败 |
 | `D002` | warning | 环境定义存在（conda/mamba YAML、venv 目录、`venv_requirements`、`pixi.toml`） | 环境文件可能在仓库外提供 |
-| `D003` | warning | system 后端二进制在 `PATH` 中 | PATH 因机器而异（HPC 模块系统、容器） |
+| `D003` | warning | system 后端二进制文件位于 `PATH` 中 | PATH 因机器而异（HPC 模块系统、容器） |
 | `D004` | warning | 参考数据存在（命令使用的路径型 `[config]` 值、`reference_dir` 派生工具索引、`[[references]]` 输出） | 数据可能稍后到达——见增量到达 |
 | `D005` | warning | 生物学头部契约匹配 `[rules.types]` 注解（仅对已存在且声明 `[types.*]` 规范或类型表达式的文件——例如 FASTQ read groups、BAM 排序顺序、VCF 参考构建） | 头部内省基于证据；不匹配是数据级契约违规，而非工作流错误 |
 | `D006` | warning | `[[reference_db]]` 条目声明的 `checksum` 与磁盘参考文件匹配（仅当条目声明 `checksum` 且本地 `source` 路径存在） | 声明校验和不再匹配文件是静默的可复现性/来源证明失败 |

@@ -5,6 +5,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -85,7 +87,7 @@ oxo-flow validate pipeline.oxoflow
 }
 ```
 
-`environments`（issue #1605）为每个有有效环境的规则列出静态选中的后端及完整候选优先级顺序——遵循作者 `prefer`、`[cluster] environment_prefer` 和 `OXO_FLOW_ENV_PREFER`，不探测主机能力。人类可读输出以 `environments: backend=N` 摘要及多候选规则的 `<rule>: <selected> (candidates: …)` 行打印相同信息。相比之下，下述静态环境规格预检（issues #848、#1649）使用与 `run`/`env check` 相同的主机感知候选选择，因此不报告未用回退的规格；此摘要本身保持静态。
+`environments`（issue #1605）为每个有有效环境的规则列出静态选中的后端及完整候选优先级顺序——遵循作者 `prefer`、`[cluster] environment_prefer` 和 `OXO_FLOW_ENV_PREFER`，不探测主机能力。供人阅读的输出以 `environments: backend=N` 摘要及多候选规则的 `<rule>: <selected> (candidates: …)` 行打印相同信息。相比之下，下述静态环境规格预检（issues #848、#1649）使用与 `run`/`env check` 相同的主机感知候选选择，因此不报告未用回退的规格；此摘要本身保持静态。
 
 ### TOML 语法无效 {#invalid-toml-syntax}
 
@@ -112,7 +114,7 @@ oxo-flow validate pipeline.oxoflow
     - {sample}.txt (no sample groups/pairs/sample_pattern declared)
 ```
 
-`--json` 在 `missing_inputs` 中包含同一条目。该字段是自由文本诊断列表，并非稳定机器接口：条目混合普通路径（文件确实不存在）与尾部带 `(...)` 原因的路径，因此消费者不得精确匹配字符串或按空白拆分——应匹配路径前缀。
+`--json` 在 `missing_inputs` 中包含同一条目。该字段是自由文本诊断列表，并非稳定机器接口：条目混合普通路径（文件确实不存在）与尾部带 `(...)` 原因的路径，因此使用方不得精确匹配字符串或按空白拆分——应匹配路径前缀。
 
 输入缺失的可选规则（`optional = true` / `optional = "any"`）**不是**必需缺失输入——执行器会跳过——并在附加 `optional_skipped` 数组中单独分类（同一有效配置和工作目录下，`dry-run --json` 报告相同分类，issue #1646）：
 
@@ -136,7 +138,7 @@ oxo-flow validate pipeline.oxoflow
 
 退出仍为 0，因为 `validate` 界面的缺失输入为警告——与上述字面路径契约相同。同一有效配置/工作目录下，`dry-run --json` 在自身 `missing_inputs` 字段报告相同必需列表（及相同 `optional_skipped` 分类），因此 CI 门禁可在 `run`——以及现在 dry-run——硬失败（缺少必需源输入时非零退出，措辞与 `run` 相同）前捕获不可生产输入。
 
-“由其他规则生产”通过**完全展开工作流**判断，使用与 `dry-run`/`run` 相同的计划期机制——样本组、样本对、`scatter` `values`/`values_from`、`[[values]]`、`sample_pattern`/`pairs_pattern` 和 `expand_inputs` 注入——再对照实例实际声明的具体输出。声明 `output = ["analysis/{sample}.stats.txt"]` 的生产者，**仅当 `sampleA` 是声明域实例时**才满足 `analysis/sampleA.stats.txt`；域外名称（`analysis/sampleZ.stats.txt`）或无法展开的域会报告缺失。目录输入（`qc/`、无扩展名路径或声明的 `{ path = ..., pattern = ... }` 输入），只要上游生产输出位于该目录下即满足（有 `pattern` 时匹配）——与 DAG 推断依赖边使用相同目录匹配，因此新工作目录不会误报已生产目录。消费者在输入目录下自身写回输出不参与目录满足，除非上游也声明该路径（共享输出仍满足）。相同展开会物化 `expand_inputs` 条目，因此 `genomes = ["hg19", "hg38"]` 上缺失的具体引用 `refs/{r}.fa` 会被 `validate` 报告、`lint` 标记（W020）、dry-run 列出。此保守判决有意为之：无法证明可生产的路径绝不静默，因此声明域可展开时，`validate`、`lint`、dry-run 报告相同缺失集。
+“由其他规则生产”通过**完全展开工作流**判断，使用与 `dry-run`/`run` 相同的计划期机制——样本组、样本对、`scatter` `values`/`values_from`、`[[values]]`、`sample_pattern`/`pairs_pattern` 和 `expand_inputs` 注入——再对照实例实际声明的具体输出。声明 `output = ["analysis/{sample}.stats.txt"]` 的生产者，**仅当 `sampleA` 是声明域实例时**才满足 `analysis/sampleA.stats.txt`；域外名称（`analysis/sampleZ.stats.txt`）或无法展开的域会报告缺失。目录输入（`qc/`、无扩展名路径或声明的 `{ path = ..., pattern = ... }` 输入），只要上游生产输出位于该目录下即满足（有 `pattern` 时匹配）——与 DAG 推断依赖边使用相同目录匹配，因此新工作目录不会误报已生产目录。使用方在输入目录下自身写回输出不参与目录满足，除非上游也声明该路径（共享输出仍满足）。相同展开会物化 `expand_inputs` 条目，因此 `genomes = ["hg19", "hg38"]` 上缺失的具体引用 `refs/{r}.fa` 会被 `validate` 报告、`lint` 标记（W020）、dry-run 列出。此保守判决有意为之：无法证明可生产的路径绝不静默，因此声明域可展开时，`validate`、`lint`、dry-run 报告相同缺失集。
 
 域完全无法展开时——例如 `sample_pattern` 无匹配文件——各预览按设计分歧：`dry-run` 和 `run` 以展开错误退出；`validate` 保持警告契约并报告保守缺失集（未解析域模板带 `data/{sample}_R1.txt`，原因标注为 `declared sample domain binds no value`）；lint 标记具体不可生产输入（W020）并发出展开警告，不硬失败。这使数据挂载前 `validate` 和 `lint` 仍可用。
 
@@ -159,7 +161,7 @@ oxo-flow validate pipeline.oxoflow
 
 ### 元数据契约发现（`META-*`） {#metadata-contract-findings-meta-}
 
-工作流声明 `[workflow.metadata_schema]`（或 `metadata_file` 表违反重复 ID 等内置规则）时，`validate` 评估契约并报告稳定、行级 `META-*` 发现——完整码表和字段语义见[元数据契约参考](../reference/workflow-format.md#metadata-contract-workflowmetadata_schema)。无声明 Schema 时表为自由形式：内置重复 ID 和样本对冲突发现为**警告**，升级前工作流仍验证通过；Schema 驱动检查不运行。发现位于 `--json` 输出的专用 `metadata` 数组（**不**重复进 `errors` / `warnings`）；人类界面每发现恰好一行：
+工作流声明 `[workflow.metadata_schema]`（或 `metadata_file` 表违反重复 ID 等内置规则）时，`validate` 评估契约并报告稳定、行级 `META-*` 发现——完整码表和字段语义见[元数据契约参考](../reference/workflow-format.md#metadata-contract-workflowmetadata_schema)。无声明 schema 时表为自由形式：内置重复 ID 和样本对冲突发现为**警告**，升级前工作流仍验证通过；schema 驱动检查不运行。发现位于 `--json` 输出的专用 `metadata` 数组（**不**重复进 `errors` / `warnings`）；供人阅读的输出每个发现恰好一行：
 
 ```
   error [META-002]: required column 'batch' has no value for id 'S2'
@@ -167,11 +169,11 @@ oxo-flow validate pipeline.oxoflow
 ✗ cohort.oxoflow — 1 validation error
 ```
 
-每发现带 `code`、`severity`（`error` / `warning`）、`row`（数据行从 1 开始，表级发现和内联 `[metadata]` 行为 `null`）、`column`、`id`、`message`、`suggestion`；数组按 `(code, row, column, id)` 排序，跨运行字节稳定。错误发现设 `"valid": false` 并退出 `1`；警告报告后保持退出 `0`。声明是严格度开关：无 `[workflow.metadata_schema]` 时每个非覆盖发现为警告；有则为错误。`coverage` 另决定域缺口（`META-009` … `META-011`）关闭、警告（默认）或错误。文档还带 `metadata_digest`——契约加有效行的规范摘要（`run` 记录到检查点溯源；工作流无 `metadata_file`、无 Schema 且无内联行时为 `null`）。`--as-include` 跳过契约（片段不拥有父队列表）。
+每个发现带 `code`、`severity`（`error` / `warning`）、`row`（数据行从 1 开始，表级发现和内联 `[metadata]` 行为 `null`）、`column`、`id`、`message`、`suggestion`；数组按 `(code, row, column, id)` 排序，跨运行字节稳定。错误发现设 `"valid": false` 并退出 `1`；警告报告后保持退出 `0`。声明是严格度开关：无 `[workflow.metadata_schema]` 时每个非覆盖发现为警告；有则为错误。`coverage` 另决定域缺口（`META-009` … `META-011`）关闭、警告（默认）或错误。文档还带 `metadata_digest`——契约加有效行的规范摘要（`run` 记录到检查点来源证明；工作流无 `metadata_file`、无 schema 且无内联行时为 `null`）。`--as-include` 跳过契约（片段不拥有父队列表）。
 
 ### 聚合竞争（validate 中呈现 SCI-AGG-RACE） {#aggregation-race-sci-agg-race-surfaced-in-validate}
 
-规则跨样本、样本对、`[[values]]` 或 `output_pattern` 维度扇出，而声明输出**未以该维度为键**时，每个展开实例写同一具体路径——实例竞争或重复执行 N−1 次。该形状可静态检测（无需展开），`validate` 现在用与 [`dry-run`](dry-run.md#scientific-preflight) 相同检测器和代码报告，使首门禁不再放行会在运行时崩溃或损坏结果的工作流：
+规则跨样本、样本对、`[[values]]` 或 `output_pattern` 维度扇出，而声明输出**未以该维度为键**时，每个展开实例写同一具体路径——实例竞争或重复执行 N−1 次。该形状可静态检测（无需展开），`validate` 现在用与 [`dry-run`](dry-run.md#scientific-preflight) 相同的检测器和代码报告，使首个门禁不再放行会在运行时崩溃或损坏结果的工作流：
 
 ```
 ✓ agg.oxoflow — 1 rule, 0 dependencies
@@ -209,6 +211,6 @@ oxo-flow validate pipeline.oxoflow
 - 有歧义或无效环境后端规格呈现为错误 [E026](../reference/glossary.md#diagnostic-codes)：规则有效环境（或 `env_groups`/`[defaults].environment`/`[[references]]` 环境）声明多个可运行后端却无非空 `prefer = [...]` 顺序，`prefer` 条目未知或重复，`prefer` 列表未命名任何声明后端（且非 `system`），`modules` 与其他后端组合，或操作员偏好（`OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer`）排除了规则声明的所有后端。`run`/`dry-run` 以计划期门禁应用相同检查，因此 `validate` 与执行不会矛盾。声明 `gpus` 而**静态**选中后端（作者 `prefer` 或操作员偏好，无主机探测）非 docker 时为错误 `E002`；主机能力回退至非 docker 后端被 `run`/`dry-run`/`cluster submit` 的主机感知计划门禁及锁生成/`run --locked` 拒绝，使 `validate` 的 GPU 选择检查保持主机无关（pixi manifest 预检另用共享主机感知候选选择）
 - 工作流目录下已存在的具体（非通配符）声明输出路径，若为绝对目标或含 `..` 目标的符号链接，在 stderr 和 `validate --json` 的 `warnings[]` 中呈现警告 [W046](../reference/glossary.md#diagnostic-codes)（退出 0）。本地 CLI/Slurm 验证仅在目标存在时跟随链接（悬空目标作为缺失声明输出失败）；传输归档提取（bundle 提取、`oxo-flow pull`、Web 远程集群拉取）拒绝绝对/`..` 链接目标并使整个提取失败，Web 文件 API 绝不跟随符号链接。警告指明输出、目标、策略和修复（写普通文件 / 复制或 reflink，或仅关心传输时使用无 `..` 的相对树内符号链接）。检查有意限于词法上位于工作流目录内的路径（无绝对输出、无 `..`、无中间符号链接遍历）；绝对和 `..` 声明输出路径绝不为 W046 检查。这些路径归格式诊断：`..` 输出路径使 `validate` 以错误 E009 失败，绝对输出路径产生 `lint` 呈现的格式警告 W017——`validate` 不在 warnings 中呈现 W017。通配符和 `output_pattern` 模板（如 `results/{sample}.bam`）、`scratch = true` 规则（相对输出锚定运行期临时目录）和新运行创建的符号链接不由 `validate` 检查——规则完成输出验证和传输边界报告它们。`--as-include` 像 E010/W020 一样跳过基于文件系统的检查；见[符号链接输出策略](../how-to/run-on-cluster.md#symlink-outputs-policy)
 - 相对路径相对于工作流文件目录解析——与运行基础规则相同——因此从其他目录调用时警告仍准确。包括静态环境规格预检：`pixi = "envs/x.toml"` 或 `conda = "envs/qc.yaml"` 在 `<workflow dir>/…` 检查，绝不针对调用 CWD
-- 此处不验证环境和工具——静态规格文件检查仅确认竞争候选的声明文件存在且 conda/mamba 依赖列表非空，不确认后端二进制已安装或环境可解。环境验证请使用 [`oxo-flow test --deep`](test.md#deep-checks-deep)（检查环境定义文件 [D002](../reference/glossary.md#diagnostic-codes) 和 PATH 二进制 [D003](../reference/glossary.md#diagnostic-codes)）或 `oxo-flow env check`
-- `run` 前先 `validate`，尽早捕获错误而不消耗算力
+- 此处不验证环境和工具——静态规格文件检查仅确认竞争候选的声明文件存在且 conda/mamba 依赖列表非空，不确认后端二进制文件已安装或环境可解。环境验证请使用 [`oxo-flow test --deep`](test.md#deep-checks-deep)（检查环境定义文件 [D002](../reference/glossary.md#diagnostic-codes) 和 PATH 中的二进制文件 [D003](../reference/glossary.md#diagnostic-codes)）或 `oxo-flow env check`
+- `run` 前先 `validate`，尽早捕获错误而不消耗计算资源
 - [`lint`](lint.md) 是严格超集：运行全部 `validate` 检查加风格 `lint` 和秘密扫描

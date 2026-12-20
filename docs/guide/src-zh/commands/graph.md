@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -108,9 +110,9 @@ pip install nf-metro
 nf-metro render pipeline.mmd -o pipeline.svg
 ```
 
-`--granularity` 将地铁图缩放为三个层级（关于用户画像的理据参见 [Graph 子命令设计](../reference/graph-subcommand.md)）：
+`--granularity` 将地铁图缩放为三个层级（面向不同使用者角色的取舍依据参见 [Graph 子命令设计](../reference/graph-subcommand.md)）：
 
-- `rule`（默认）——每条规则是一个站点；这是运行和调试时的机械事实。
+- `rule`（默认）——每条规则是一个站点；这对应运行和调试时的机械事实。
 - `process`——由同一工具驱动的链式相连规则折叠为以工具命名的站点（`samtools sort` → `samtools index` → 一个“SAMtools”停靠站）。
 - `module`——每个模块分区一个站点；紧凑的发表/概览层级，可将密集端口压缩到已发表地图的尺度。
 
@@ -285,7 +287,7 @@ graph LR
 **模块命名空间**分组到 `subgraph` 分区中（`module::` 前缀，每个模块一个分区——例如
 `fastq_qc::trimgalore` 和 `fastq_qc::fastqc` 共享一个“Read QC”分区），
 对于没有 `module::` 前缀的规则则回退到阶段。分区的排序
-使上游分区先于其消费者——在分区图上运行 Kahn 算法，平局按首次出现顺序——
+使上游分区先于其使用方——在分区图上运行 Kahn 算法，平局按首次出现顺序——
 因此线路可以无环地流经这些分区（仅靠文件顺序在移植的工作流中可能违反数据流）；
 跨分区边按 nf-metro 的要求放置在分区之外。
 站点标签会去掉 `module::` 前缀。

@@ -4,12 +4,14 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
     [阅读英文原文](https://traitome.github.io/oxo-flow/latest/tutorials/quickstart/)
 
-不到五分钟从零运行一条流水线。本教程假定你已[安装 oxo-flow](./installation.md)。
+从零开始，不到五分钟即可运行一条流水线。本教程假定你已[安装 oxo-flow](./installation.md)。
 
 ---
 
@@ -82,7 +84,7 @@ oxo-flow validate my-pipeline.oxoflow
 ✓ my-pipeline.oxoflow — 2 rules, 1 dependency
 ```
 
-!!! warning "警告才是信号 —— 不是退出码"
+!!! warning "以警告为准，而不是退出码"
 
     即使存在警告，`validate` 也会退出 `0`。输入文件缺失、`sample_pattern` 未匹配任何文件，或 `{sample}` 通配符没有声明样本来源（没有 `sample_pattern`、`[[sample_groups]]` 或 `[[pairs]]`）—— 这些都是 `✓` 行下方的警告，而非错误：
 
@@ -93,7 +95,7 @@ oxo-flow validate my-pipeline.oxoflow
         - raw/sample1_R1.fastq.gz
     ```
 
-    `✓ ... — N rules, M dependencies` 行只说明工作流*解析成功*。请阅读警告，并让 `run` 作为门禁：规则输入缺失或通配符无法绑定时，它会非零退出。
+    `✓ ... — N rules, M dependencies` 行只说明工作流*解析成功*。请认真阅读警告，并以 `run` 作为门禁：规则输入缺失或通配符无法绑定时，它会非零退出。
 
 ---
 

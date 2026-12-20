@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -78,7 +80,7 @@ Summary: 13 rules, total 86 threads declared, max 16 threads/rule
 To execute:  oxo-flow run examples/gallery/14_paired_experiment_control.oxoflow -j 2
 ```
 
-由于两个样本名称都是硬编码的，计划与模板一致 —— 13 条规则，没有展开，也没有样本就绪块。`mutect2` 命令是教学重点：两个分支的重校准 BAM 都作为 `-I` 输入出现，而 `-normal CTRL_01` 使用 SM 标签指定对照，该标签由 `bwa_mem2_control` 通过读组字符串写入 BAM 头。`haplotype_caller` 仅在对照分支运行（`variants/CTRL_01.g.vcf.gz`）—— 这是刻画正常样本胚系背景的常用策略。
+由于两个样本名称都是硬编码的，计划与模板一致 —— 13 条规则，没有展开，也没有样本就绪块。`mutect2` 命令是教学重点：两个分支的重校准 BAM 都作为 `-I` 输入出现，而 `-normal CTRL_01` 使用 SM 标签指定对照，该标签由 `bwa_mem2_control` 通过读组字符串写入 BAM 头。`haplotype_caller` 仅在对照分支运行（`variants/CTRL_01.g.vcf.gz`）—— 这是刻画正常样本生殖系背景的常用策略。
 
 ### DAG 结构 {#dag-structure}
 
@@ -90,7 +92,7 @@ Depth: 8, Width: 2, Critical path: 8 steps
 Critical path: fastp_control → bwa_mem2_control → markdup_control → bqsr_control → mutect2 → filter_mutect_calls → annotate_variants → clinical_report
 ```
 
-`graph` 展示的是模板 DAG（展开前 —— 参见[图库索引](index.md#quick-start)中的说明）。前四层的每条依赖都留在各自分支内（`bwa_mem2_control [depends: fastp_control]`）—— 两个分支只在 `mutect2` 汇合。
+`graph` 展示的是模板 DAG（展开前 —— 参见[画廊索引](index.md#quick-start)中的说明）。前四层的每条依赖都留在各自分支内（`bwa_mem2_control [depends: fastp_control]`）—— 两个分支只在 `mutect2` 汇合。
 
 ## 预期输出 {#expected-outputs}
 

@@ -4,6 +4,8 @@
 
 
 
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -41,7 +43,7 @@ source "$HOME/.cargo/env"
 cargo install oxo-flow-cli
 ```
 
-这会构建最新发布版本，并将 `oxo-flow` 二进制放到 `~/.cargo/bin/`。
+该命令会构建最新发布版本，并将 `oxo-flow` 二进制放到 `~/.cargo/bin/`。
 
 **验证 PATH**：确保 `~/.cargo/bin/` 在 `$PATH` 中。可这样检查：
 ```bash
@@ -71,7 +73,7 @@ cargo build --release --workspace
 ```
 
 !!! note "必须使用 `--workspace`"
-    仓库根目录也是一个库包（集成测试）。单独运行 `cargo build --release` 只编译该包，**不会**生成 `target/release/oxo-flow` —— 传入 `--workspace` 才能构建所有 crate。
+    仓库根目录本身也是一个库包（供集成测试使用）。单独运行 `cargo build --release` 只编译该包，**不会**生成 `target/release/oxo-flow` —— 必须传入 `--workspace` 才能构建所有 crate。
 
 二进制位于 `target/release/oxo-flow`。复制到 `$PATH` 中的目录：
 
@@ -92,7 +94,7 @@ cargo build --workspace
 
 ## 方案 3 —— 下载预构建二进制 {#option-3-download-pre-built-binary}
 
-预构建二进制位于 [GitHub Releases](https://github.com/Traitome/oxo-flow/releases) 页面。
+预构建二进制可从 [GitHub Releases](https://github.com/Traitome/oxo-flow/releases) 页面下载。
 
 === "Linux (x86_64)"
 
@@ -112,7 +114,7 @@ cargo build --workspace
     mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
     ```
 
-使用随每个发布版提供的 `SHA256SUMS.txt` **验证下载**：
+使用随每个发布版提供的 `SHA256SUMS.txt` **验证下载内容**：
 
 ```bash
 curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.37.0/SHA256SUMS.txt

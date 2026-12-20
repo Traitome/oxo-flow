@@ -42,24 +42,24 @@ nav:
   - 变异检测流水线: tutorials/variant-calling.md
   - 环境管理: tutorials/environment-management.md
 - 工作流示例库:
-  - 工作流图库: gallery/index.md
+  - 工作流画廊: gallery/index.md
   - 01 — Hello World: gallery/hello-world.md
   - 02 — 文件流水线: gallery/file-pipeline.md
   - 03 — 并行样本: gallery/parallel-samples.md
   - 04 — 分散-汇集: gallery/scatter-gather.md
   - 05 — 环境管理: gallery/environment-mgmt.md
   - 06 — RNA-seq 定量: gallery/rnaseq.md
-  - 07 — WGS 胚系变异检测: gallery/wgs-germline.md
+  - 07 — WGS 生殖系变异检测: gallery/wgs-germline.md
   - 08 — 多组学整合: gallery/multiomics.md
   - 09 — 单细胞 RNA-seq: gallery/single-cell-rnaseq.md
   - 10 — Transform 运算符: gallery/transform-operator.md
   - 11 — 条件执行: gallery/conditional-workflow.md
   - 12 — 使用样本组进行队列分析: gallery/cohort-analysis.md
-  - 13 — 胚系变异检测（简单链）: gallery/simple-variant-calling.md
+  - 13 — 生殖系变异检测（简单链）: gallery/simple-variant-calling.md
   - 14 — 配对实验-对照（单对）: gallery/paired-experiment-control.md
   - 15 — 配对实验-对照（多对）: gallery/paired-experiment-control-pairs.md
   - 16 — 使用 QIIME2 进行 16S 扩增子分析: gallery/16s-qiime2.md
-  - 17 — 类型化胚系变异检测: gallery/typed-variant-calling.md
+  - 17 — 带类型生殖系变异检测: gallery/typed-variant-calling.md
 - 操作指南:
   - 创建工作流: how-to/create-workflow.md
   - 在 Web 画布上构建工作流: how-to/web-editor.md
@@ -110,7 +110,7 @@ nav:
   - oxo-flow resume: commands/resume.md
   - '`oxo-flow run`': commands/run.md
   - '`oxo-flow ai`': commands/ai.md
-  - oxo-flow Schema: commands/schema.md
+  - oxo-flow schema: commands/schema.md
   - '`oxo-flow serve`': commands/serve.md
   - '`oxo-flow status`': commands/status.md
   - wait: commands/wait.md

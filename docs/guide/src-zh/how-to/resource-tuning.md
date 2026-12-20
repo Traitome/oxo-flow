@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -60,7 +61,7 @@ memory = "32G"  # 2× expected input size
 | **STAR** | 人类基因组使用 64G |
 | **GATK HaplotypeCaller** | WGS 使用 32G，panel 使用 8G |
 | **GATK BaseRecalibrator** | 16G |
-| **samtools sort** | 每线程线程数 × 2G |
+| **samtools sort** | 线程数 × 2G（每线程 2G） |
 | **freebayes** | 16G |
 
 ```toml
