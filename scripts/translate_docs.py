@@ -634,14 +634,21 @@ def add_anchors_and_notice(
             if line and not line[0].isspace():
                 break
             cursor = line_end + 1
-        target = target[:start] + notice + target[cursor:]
+        # `notice` starts with a newline; drop the existing newline run before
+        # the notice so re-rendering an already-normalized page is idempotent.
+        prefix = target[:start].rstrip("\n")
+        replacement = (prefix + "\n" + notice) if prefix else notice
+        target = replacement + target[cursor:]
         target = replace_original_urls(target, source_name)
         return normalize_anchors_and_notice(target)
     lines = target.splitlines(keepends=True)
     if lines and re.match(r"^# ", lines[0]):
-        target = lines[0] + notice + "".join(lines[1:])
+        # `notice` already ends with a blank line; keep the body canonical so
+        # replacing the notice later produces identical spacing.
+        rest = "".join(lines[1:]).lstrip("\n")
+        target = lines[0] + notice + rest
     else:
-        target = notice + target
+        target = notice + target.lstrip("\n")
     target = replace_original_urls(target, source_name)
     return normalize_anchors_and_notice(target)
 
@@ -1096,21 +1103,10 @@ def rebase_version(current: str, new: str, skips: list[str] | None = None) -> in
             raise TranslationError(f"translation drift before version rebase: {relative}")
         direct = previous.get("provider") == "coding_agent"
         if original != source:
-            new_target = add_anchors_and_notice(
-                original_text, target_text, relative, direct=direct
-            )
-            updates.append(
-                (
-                    source,
-                    target,
-                    relative,
-                    previous,
-                    original_text,
-                    new_target,
-                    original_text,
-                    new_target,
-                )
-            )
+            # Included documents (e.g. the changelog snippet) have no version
+            # substitution of their own; the drift check above already verified
+            # both hashes. Leave the target and its review_status untouched.
+            validate(original_text, target_text, source, translated=False)
             continue
         new_source = version_rebase(original_text, current, new)
         new_target = version_rebase(target_text, current, new)

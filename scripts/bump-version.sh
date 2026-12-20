@@ -58,6 +58,10 @@ canonical_version() {
 
 major_minor() { printf '%s' "${1%.*}"; }
 
+# Source-relative docs page excluded from version rewriting and from the
+# translation rebase (captured third-party transcript; see text_files below).
+GALLERY_SKIP_REL="gallery/16s-qiime2.md"
+
 # --print: emit the canonical version (the ONE sed reader, #556) so
 # Makefile/CI never re-type their own.
 if [ "$MODE" = "print" ]; then
@@ -225,7 +229,7 @@ PY
 # artifact-mismatch error — the v0.32.0 bump rewrote that captured message
 # into a claim about a version scikit-learn never shipped.
 text_files() {
-  local skip="$ROOT/docs/guide/src/gallery/16s-qiime2.md"
+  local skip="$ROOT/docs/guide/src/$GALLERY_SKIP_REL"
   if [ -f "$ROOT/README.md" ]; then printf '%s\n' "$ROOT/README.md"; fi
   if [ -f "$ROOT/Dockerfile.release" ]; then printf '%s\n' "$ROOT/Dockerfile.release"; fi
   find "$ROOT/docs/guide/src" -name '*.md' 2>/dev/null | LC_ALL=C sort | while IFS= read -r f; do
@@ -404,7 +408,7 @@ run_set() {
     if [ "$ROOT" = "$(cd "$SELF_DIR/.." && pwd)" ]; then
       python3 -I "$SELF_DIR/translate_docs.py" rebase-version \
         --old-version "$cur" --new-version "$v" \
-        --skip "${skip#$ROOT/}" || exit 1
+        --skip "$GALLERY_SKIP_REL" || exit 1
     else
       echo "::error::translation state rebase requires the canonical repository root" >&2
       exit 1
