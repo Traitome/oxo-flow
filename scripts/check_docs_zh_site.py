@@ -40,26 +40,22 @@ def check_site(
 
     def original_relative(relative: str) -> str:
         page = relative.removesuffix("index.html")
-        candidates = [page, page + "index"]
-        if page.endswith("/"):
-            candidates.insert(0, page[:-1])
-        source_page = next(
-            (
-                candidate
-                for candidate in candidates
-                if (source_root / (candidate + ".md")).is_file()
-            ),
-            None,
-        )
-        if source_page is None:
+        if not page:
+            candidates = ["index.md"]
+        else:
+            directory = page.rstrip("/")
+            candidates = [directory + "/index.md", directory + ".md"]
+        if not any((source_root / candidate).is_file() for candidate in candidates):
             raise ValueError(f"no English source for rendered page {relative}")
-        return source_page + "/"
+        return page
 
     for relative in sorted(english_pages & chinese_pages):
         text = (chinese / relative).read_text(encoding="utf-8")
         english_text = (english / relative).read_text(encoding="utf-8")
         if '<html lang="zh"' not in text:
             errors.append(f"missing Chinese language marker: {relative}")
+        if relative != "404.html" and chinese_prefix not in english_text:
+            errors.append(f"missing Chinese language switcher on English page: {relative}")
         if relative != "404.html" and "中文翻译说明" not in text:
             errors.append(f"missing translation notice: {relative}")
         if relative != "404.html" and original_prefix not in text:
