@@ -575,6 +575,16 @@ class OpenAIClient:
         raise TranslationError(last_error)
 
 
+def original_page_path(source_name: str) -> str:
+    """Return the MkDocs site path for a source-relative Markdown page."""
+    path = source_name.removesuffix(".md")
+    if path == "index":
+        return ""
+    if path.endswith("/index"):
+        return path[: -len("index")]
+    return path + "/"
+
+
 def add_anchors_and_notice(
     source: str, target: str, source_name: str, direct: bool = True
 ) -> str:
@@ -621,7 +631,7 @@ def add_anchors_and_notice(
         '\n!!! info "中文翻译说明"\n'
         + description
         + "如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。\n\n"
-        f'    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/{source_name.removesuffix(".md")}/)\n\n'
+        f'    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/{original_page_path(source_name)})\n\n'
     )
     if '!!! info "中文翻译说明"' in target:
         start = target.index('!!! info "中文翻译说明"')
@@ -654,8 +664,9 @@ def add_anchors_and_notice(
 
 
 def replace_original_urls(target: str, source_name: str) -> str:
-    token = f"{TOKEN}ORIGINAL_URL/{source_name.removesuffix('.md')}/"
-    url = f"https://traitome.github.io/oxo-flow/latest/{source_name.removesuffix('.md')}/"
+    page_path = original_page_path(source_name)
+    token = f"{TOKEN}ORIGINAL_URL/{page_path}"
+    url = f"https://traitome.github.io/oxo-flow/latest/{page_path}"
     target = target.replace(token, url)
     return re.sub(
         r"(\[阅读英文原文\]\()https://traitome\.github\.io/oxo-flow/[^)]*(\))",
@@ -788,7 +799,7 @@ def validate(source: str, target: str, source_path: Path, translated: bool = Tru
         if source_path.is_absolute()
         else source_path.as_posix()
     )
-    original_url = f"{TOKEN}ORIGINAL_URL/{relative_source.removesuffix('.md')}/"
+    original_url = f"{TOKEN}ORIGINAL_URL/{original_page_path(relative_source)}"
     lines = target.splitlines(keepends=True)
     in_notice = False
     retained = []

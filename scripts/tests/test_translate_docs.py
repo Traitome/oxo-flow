@@ -115,6 +115,22 @@ class ValidationTests(unittest.TestCase):
             translated,
         )
 
+    def test_original_page_url_drops_index_segment(self):
+        source = "# Home\n\nBody.\n"
+        home = MODULE.add_anchors_and_notice(source, "# 首页\n\n正文。\n", "index.md")
+        self.assertIn(
+            "[阅读英文原文](https://traitome.github.io/oxo-flow/latest/)", home
+        )
+        self.assertNotIn("/latest/index/", home)
+        gallery = MODULE.add_anchors_and_notice(
+            source, "# 画廊\n\n正文。\n", "gallery/index.md"
+        )
+        self.assertIn(
+            "[阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/)",
+            gallery,
+        )
+        self.assertNotIn("/latest/gallery/index/", gallery)
+
     def test_heading_anchors_cover_duplicates_braces_and_fences(self):
         source = (
             "# Architecture & Design\n\n## Usage\n\n## Usage\n\n"

@@ -3522,10 +3522,25 @@ $ oxo-flow run pipeline.oxoflow -t vcf/cohort.filtered.vcf.gz -j 16</div>
       // 2. Bilingual Toggle (EN / 中文)
       const langBtn = document.getElementById("langToggle");
       const langLabel = document.getElementById("langLabel");
-      langBtn.addEventListener("click", function () {
-        const next = htmlEl.getAttribute("data-lang") === "en" ? "zh" : "en";
+      function localizeDocLink(href, lang) {
+        if (typeof href !== "string") return href;
+        if (lang === "zh" && href.indexOf("latest/") === 0) return "zh/" + href;
+        if (lang === "en" && href.indexOf("zh/latest/") === 0) return href.slice(3);
+        return href;
+      }
+      function applyDocsLang(lang) {
+        document.querySelectorAll('a[href^="latest/"], a[href^="zh/latest/"]').forEach(function (a) {
+          a.setAttribute("href", localizeDocLink(a.getAttribute("href"), lang));
+        });
+      }
+      function setLang(next) {
         htmlEl.setAttribute("data-lang", next);
         langLabel.textContent = next === "en" ? "中文" : "EN";
+        applyDocsLang(next);
+      }
+      langBtn.addEventListener("click", function () {
+        const next = htmlEl.getAttribute("data-lang") === "en" ? "zh" : "en";
+        setLang(next);
         try { localStorage.setItem("oxoflow-lang", next); } catch (e) {}
       });
 
@@ -3538,8 +3553,7 @@ $ oxo-flow run pipeline.oxoflow -t vcf/cohort.filtered.vcf.gz -j 16</div>
         }
         const savedLang = localStorage.getItem("oxoflow-lang");
         if (savedLang === "en" || savedLang === "zh") {
-          htmlEl.setAttribute("data-lang", savedLang);
-          langLabel.textContent = savedLang === "en" ? "中文" : "EN";
+          setLang(savedLang);
         }
       } catch (e) {}
 
@@ -3701,8 +3715,10 @@ $ oxo-flow run pipeline.oxoflow -t vcf/cohort.filtered.vcf.gz -j 16</div>
         const matches = indexedLinks.filter(function (item) {
           return !q || item.title.toLowerCase().indexOf(q) !== -1 || item.keywords.toLowerCase().indexOf(q) !== -1 || item.href.toLowerCase().indexOf(q) !== -1;
         }).slice(0, 18);
+        const lang = document.documentElement.getAttribute("data-lang");
         cmdResults.innerHTML = matches.map(function (m) {
-          return '<a class="cmd-item" href="' + m.href + '"><span>' + m.title + '</span><span class="cmd-item-type">' + m.type + "</span></a>";
+          const href = localizeDocLink(m.href, lang);
+          return '<a class="cmd-item" href="' + href + '"><span>' + m.title + '</span><span class="cmd-item-type">' + m.type + "</span></a>";
         }).join("") || '<div style="padding:1rem;color:#8b949e;text-align:center;">No matching resources found.</div>';
       }
 

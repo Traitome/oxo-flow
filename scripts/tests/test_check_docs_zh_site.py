@@ -21,23 +21,48 @@ class SiteTests(unittest.TestCase):
             english = root / "en"
             chinese = root / "zh"
             source = root / "docs/guide/src"
-            source.mkdir(parents=True)
+            (source / "gallery").mkdir(parents=True)
             (source / "index.md").write_text("# Home\n", encoding="utf-8")
             (source / "run.md").write_text("# Run\n", encoding="utf-8")
+            (source / "gallery/index.md").write_text("# Gallery\n", encoding="utf-8")
             for site in (english, chinese):
                 (site / "search").mkdir(parents=True)
                 (site / "search" / "search_index.json").write_text("{}", encoding="utf-8")
                 (site / "404.html").write_text('<html lang="zh">', encoding="utf-8")
+                (site / "gallery").mkdir(parents=True)
             (english / "index.html").write_text(
-                '<html lang="en"><a class="md-nav__link" href="#usage">Usage</a>',
+                '<html lang="en"><a class="md-nav__link" href="#usage">Usage</a> '
+                'https://traitome.github.io/oxo-flow/zh/latest/',
                 encoding="utf-8",
             )
+            (english / "run").mkdir(parents=True)
+            (english / "run/index.html").write_text(
+                '<html lang="en">https://traitome.github.io/oxo-flow/zh/latest/run/',
+                encoding="utf-8",
+            )
+            (english / "gallery/index.html").write_text(
+                '<html lang="en">https://traitome.github.io/oxo-flow/zh/latest/gallery/',
+                encoding="utf-8",
+            )
+            (chinese / "run").mkdir(parents=True)
             (chinese / "index.html").write_text(
                 '<html lang="zh"><h2 id="usage">用法</h2>'
                 '中文翻译说明 '
-                '<a href="https://traitome.github.io/oxo-flow/latest/index/">阅读英文原文</a> '
-                'https://traitome.github.io/oxo-flow/latest/index/ '
-                'https://traitome.github.io/oxo-flow/zh/latest/index/',
+                '<a href="https://traitome.github.io/oxo-flow/latest/">阅读英文原文</a> '
+                'https://traitome.github.io/oxo-flow/latest/ '
+                'https://traitome.github.io/oxo-flow/zh/latest/',
+                encoding="utf-8",
+            )
+            (chinese / "run/index.html").write_text(
+                '<html lang="zh">中文翻译说明 '
+                '<a href="https://traitome.github.io/oxo-flow/latest/run/">阅读英文原文</a> '
+                'https://traitome.github.io/oxo-flow/zh/latest/run/',
+                encoding="utf-8",
+            )
+            (chinese / "gallery/index.html").write_text(
+                '<html lang="zh">中文翻译说明 '
+                '<a href="https://traitome.github.io/oxo-flow/latest/gallery/">阅读英文原文</a> '
+                'https://traitome.github.io/oxo-flow/zh/latest/gallery/',
                 encoding="utf-8",
             )
             self.assertEqual(
@@ -45,7 +70,8 @@ class SiteTests(unittest.TestCase):
             )
             (chinese / "index.html").write_text(
                 (chinese / "index.html").read_text(encoding="utf-8").replace(
-                    "/latest/index/", "/latest/run/"
+                    'href="https://traitome.github.io/oxo-flow/latest/">阅读',
+                    'href="https://traitome.github.io/oxo-flow/latest/run/">阅读',
                 ),
                 encoding="utf-8",
             )
@@ -54,15 +80,38 @@ class SiteTests(unittest.TestCase):
                 MODULE.check_site(english, chinese, "latest", source),
             )
             (chinese / "index.html").write_text(
-                (chinese / "index.html").read_text(encoding="utf-8")
-                .replace("/latest/run/", "/latest/index/")
-                .replace(
-                    'id="usage"', 'id="wrong"'
+                (chinese / "index.html").read_text(encoding="utf-8").replace(
+                    'href="https://traitome.github.io/oxo-flow/latest/run/">阅读',
+                    'href="https://traitome.github.io/oxo-flow/latest/">阅读',
+                ),
+                encoding="utf-8",
+            )
+            (chinese / "gallery/index.html").write_text(
+                (chinese / "gallery/index.html").read_text(encoding="utf-8").replace(
+                    'href="https://traitome.github.io/oxo-flow/latest/gallery/">阅读',
+                    'href="https://traitome.github.io/oxo-flow/latest/gallery/index/">阅读',
                 ),
                 encoding="utf-8",
             )
             self.assertIn(
-                "missing English anchor #usage: index.html",
+                "wrong versioned original-document link: gallery/index.html",
+                MODULE.check_site(english, chinese, "latest", source),
+            )
+            (chinese / "gallery/index.html").write_text(
+                (chinese / "gallery/index.html").read_text(encoding="utf-8").replace(
+                    'href="https://traitome.github.io/oxo-flow/latest/gallery/index/">阅读',
+                    'href="https://traitome.github.io/oxo-flow/latest/gallery/">阅读',
+                ),
+                encoding="utf-8",
+            )
+            (english / "index.html").write_text(
+                (english / "index.html").read_text(encoding="utf-8").replace(
+                    "https://traitome.github.io/oxo-flow/zh/latest/", ""
+                ),
+                encoding="utf-8",
+            )
+            self.assertIn(
+                "missing Chinese language switcher on English page: index.html",
                 MODULE.check_site(english, chinese, "latest", source),
             )
 

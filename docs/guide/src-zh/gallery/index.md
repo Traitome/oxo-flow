@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/index/)
+    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/)
 
 工作流画廊是一组精心策划、经过验证的完整示例工作流，从基础概念逐步深入到参考规模的生物信息学流水线。画廊中的每个工作流都通过 `oxo-flow validate`，并展示真实的 CLI 输出。
 
