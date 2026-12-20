@@ -43,7 +43,7 @@ are up to date is predicted as skipped, exactly as `run` would skip it.
 | `--samples <LIST>` | — | Same semantics as [`run`](run.md#options): `@path` **replaces** the workflow's samples from a samplesheet, `+@path` **appends** (same-name groups merge, new groups added), applied in the given order; names **filter** (or **declare** when the workflow ships no samples), `first:N` (pilot) and `ready` (samples whose entry inputs are complete) **filter**. Filters apply after every sheet operation and combine as a **union**. Repeatable, comma-separated |
 | `--workdir <DIR>` | `-d` | Resolve relative paths against this directory (default: the workflow file's directory) |
 | `--profile <NAME>` | — | Execution profile loaded from `profiles/<NAME>.toml` — the SAME merge semantics as `run` |
-| `--resolve-placement` | — | With a cluster-routed `--profile` whose effective `[cluster]` carries `[cluster.placement]`, perform one read-only scheduler probe (bounded by `probe_timeout`) and print the would-be partition/node choice for each planned rule (JSON `placement.resolved[]`). Never submits or mutates scheduler state; default dry-run performs no probe at all |
+| `--resolve-placement` | — | With a cluster-routed `--profile` whose effective `[cluster]` carries `[cluster.placement]`, perform one read-only scheduler probe (bounded by `probe_timeout`), group planned rules into would-be array chunks (same template/signature/dependencies, chunked at `max_array_size`/`max_submitted`), account chunk reservations, and print the would-be partition/node choice for each planned rule (JSON `placement.resolved[]`). Never submits or mutates scheduler state; default dry-run performs no probe at all |
 | `--arg <KEY=VALUE>` | — | Set a workflow config value (overrides `[config]` defaults). Repeatable |
 | `KEY=VALUE`… | — | Direct config overrides as trailing positionals (`KEY=VALUE`, `--KEY=VALUE`, `--KEY VALUE`) — the same forms `run` accepts; command flags must come before them |
 | `--rerun` | — | Preview `run --rerun`: every rule in the execution set is forced (`when`-false rules still skip) |
@@ -745,7 +745,9 @@ suggests `oxo-flow run <workflow> --profile <name>` without the local-only
 `[cluster.placement]` also prints the effective policy and eligible pool
 (human `Placement:` block; JSON `placement.policy` / `eligible_pool`) without
 probing the scheduler. Passing `--resolve-placement` runs one explicit
-read-only probe and adds the per-rule would-be choices under
+read-only probe, groups planned rules into the same would-be array chunks as
+the driver (accounting each chunk's element reservation), and adds the
+per-rule would-be choices under
 `Placement: resolved (read-only probe, nothing submitted)` / JSON
 `placement.resolved[]`; the flag requires a cluster-routed profile with
 `[cluster.placement]` and never submits a job.

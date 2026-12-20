@@ -42,6 +42,11 @@ pub const DEFAULT_PROBE_TIMEOUT_SECS: u64 = 5;
 pub const MAX_PROBE_TIMEOUT_SECS: u64 = 300;
 /// Bounded probe attempts: the initial probe plus one retry.
 pub const PROBE_ATTEMPTS: u32 = 2;
+/// How long a terminal probe failure (both attempts failed) is cached for
+/// subsequent placements in the same run. Prevents a wide ready wave from
+/// repeating the full timeout chain for every rule; after the backoff the
+/// probe is retried.
+pub const PROBE_FAILURE_BACKOFF_SECS: u64 = 30;
 /// Default fallback when probing or selection cannot produce a candidate.
 pub const DEFAULT_FALLBACK: &str = "profile-partition";
 
@@ -309,6 +314,18 @@ pub fn validate_placement(
                 "[cluster.placement] partitions must not contain an empty entry".to_string(),
             );
         }
+        if partition.chars().any(char::is_control) {
+            return Err(format!(
+                "[cluster.placement] partition {partition:?} contains control or ANSI \
+                 escape characters — use a plain partition/queue name"
+            ));
+        }
+        if partition.starts_with('-') {
+            return Err(format!(
+                "[cluster.placement] partition '{partition}' starts with '-' — an entry \
+                 that looks like a scheduler option is rejected to prevent option injection"
+            ));
+        }
         if partition.chars().any(char::is_whitespace) {
             return Err(format!(
                 "[cluster.placement] partition '{partition}' contains whitespace — \
@@ -437,7 +454,7 @@ pub fn validate_placement(
 
 /// One observable placement decision (schema-additive in `status.json`,
 /// `events.jsonl`, `cluster status --json`, checkpoint cluster records).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PlacementDecision {
     /// Chosen partition (or comma-joined pool when `source` is
     /// `fallback:scheduler`; `"scheduler"` when no partition is configured).
@@ -454,15 +471,53 @@ pub struct PlacementDecision {
     /// Why the policy fell back, when it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_reason: Option<String>,
+    /// Engine-internal explicit node pin (`None` means the scheduler chooses
+    /// the node). Kept separate from the serialized [`Self::node`] display
+    /// string so a real node named `"scheduler"` still pins correctly while
+    /// JSON continues to carry `node: "scheduler"` for unpinned decisions.
+    #[serde(skip)]
+    pub pinned_node: Option<String>,
     /// Engine-internal reservation id (never serialized).
     #[serde(skip)]
     pub reservation: Option<u64>,
 }
 
+impl<'de> Deserialize<'de> for PlacementDecision {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            partition: String,
+            node: String,
+            source: String,
+            #[serde(default)]
+            strategy: Option<String>,
+            #[serde(default)]
+            fallback_reason: Option<String>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        // A serialized `source = "placement"` decision always pinned the
+        // recorded node (including a real node literally named
+        // `"scheduler"`); only fallback sources are unpinned.
+        let pinned_node = (wire.source == SOURCE_PLACEMENT).then(|| wire.node.clone());
+        Ok(Self {
+            partition: wire.partition,
+            node: wire.node,
+            source: wire.source,
+            strategy: wire.strategy,
+            fallback_reason: wire.fallback_reason,
+            pinned_node,
+            reservation: None,
+        })
+    }
+}
+
 impl PlacementDecision {
     /// The node pin, or `None` when the scheduler chooses the node.
     pub fn node_pin(&self) -> Option<&str> {
-        (self.node != SCHEDULER_NODE).then_some(self.node.as_str())
+        self.pinned_node.as_deref()
     }
 
     /// True when a configured policy fell back instead of choosing a node.
@@ -502,6 +557,11 @@ pub struct NodeInfo {
     pub name: String,
     /// Explicit partition/queue membership.
     pub partitions: BTreeSet<String>,
+    /// Pool partitions whose host membership could not be resolved from the
+    /// probe (e.g. an LSF queue referencing an unknown host group). Such a
+    /// partition never matches a node, but its presence keeps snapshot
+    /// coverage from rejecting the other usable queues as a partial view.
+    pub unresolved_partitions: BTreeSet<String>,
     /// True when the scheduler does not expose queue membership per node and
     /// the backend treats unassociated nodes as eligible for every pool
     /// partition (PBS nodes with no `queue` attribute).
@@ -516,10 +576,16 @@ pub struct NodeInfo {
     pub mem_total_mb: u64,
     /// Allocated memory in MB, when exposed by the scheduler.
     pub mem_allocated_mb: Option<u64>,
-    /// Total GPUs, when exposed by the scheduler.
+    /// Total GPUs, when exposed by the scheduler. For availability-only
+    /// probes (e.g. SGE `qhost -q -F` without totals) this carries the
+    /// reported available GPU count while `gpus_allocated` stays `None`;
+    /// least-allocated treats the fraction as unknown rather than zero.
     pub gpus_total: Option<u32>,
     /// Allocated GPUs, when exposed by the scheduler.
     pub gpus_allocated: Option<u32>,
+    /// Directly reported free GPU count when the scheduler exposes
+    /// availability without a total (SGE without `-st`).
+    pub gpus_free_observed: Option<u32>,
 }
 
 impl NodeInfo {
@@ -535,11 +601,23 @@ impl NodeInfo {
             .map(|alloc| self.mem_total_mb.saturating_sub(alloc))
     }
 
-    /// Free GPUs, or `None` when total or allocation is unknown.
+    /// Free GPUs, or `None` when availability is unknown. A directly
+    /// reported available count wins over a derived total-minus-allocated.
     pub fn free_gpus(&self) -> Option<u32> {
+        if let Some(free) = self.gpus_free_observed {
+            return Some(free);
+        }
         match (self.gpus_total, self.gpus_allocated) {
             (Some(total), Some(alloc)) => Some(total.saturating_sub(alloc)),
             _ => None,
+        }
+    }
+
+    /// Whether this node is known to have at least one GPU.
+    pub fn has_gpus(&self) -> bool {
+        match self.gpus_total {
+            Some(total) => total > 0,
+            None => self.gpus_free_observed.is_some_and(|free| free > 0),
         }
     }
 
@@ -649,8 +727,20 @@ pub struct Reservation {
     pub memory_mb_per_element: u64,
     /// Per-element GPU request.
     pub gpus_per_element: u32,
-    /// Number of array elements (1 for a plain job).
+    /// Remaining array elements sharing this reservation (1 for a plain job).
     pub elements: u32,
+    /// Effective CPU allocation baseline at reservation time: the node's
+    /// observed allocated CPUs plus prior unreflected reservations. A fresh
+    /// snapshot allocation above this baseline has already absorbed part of
+    /// this run's reservation and is not double-counted.
+    pub baseline_cpus_allocated: Option<u32>,
+    /// Effective memory-allocation baseline at reservation time.
+    pub baseline_mem_allocated_mb: Option<u64>,
+    /// Effective GPU-allocation baseline at reservation time.
+    pub baseline_gpus_allocated: Option<u32>,
+    /// Effective observed-free GPU baseline for availability-only probes
+    /// (SGE without total, where allocated GPU count is unknown).
+    pub baseline_gpus_free_observed: Option<u32>,
 }
 
 impl Reservation {
@@ -668,6 +758,41 @@ impl Reservation {
     /// Total reserved GPUs.
     pub fn total_gpus(&self) -> u64 {
         u64::from(self.gpus_per_element).saturating_mul(u64::from(self.elements))
+    }
+
+    /// Reservation capacity not yet reflected in `observed` allocation.
+    fn unreflected_cpus(&self, observed: Option<u32>) -> u64 {
+        let total = self.total_cpus();
+        match (observed, self.baseline_cpus_allocated) {
+            (Some(obs), Some(base)) => total.saturating_sub(u64::from(obs.saturating_sub(base))),
+            _ => total,
+        }
+    }
+
+    fn unreflected_memory_mb(&self, observed: Option<u64>) -> u64 {
+        let total = self.total_memory_mb();
+        match (observed, self.baseline_mem_allocated_mb) {
+            (Some(obs), Some(base)) => total.saturating_sub(obs.saturating_sub(base)),
+            _ => total,
+        }
+    }
+
+    fn unreflected_gpus(&self, node: &NodeInfo) -> u64 {
+        let total = self.total_gpus();
+        if total == 0 {
+            return 0;
+        }
+        if let (Some(observed), Some(baseline)) =
+            (node.gpus_allocated, self.baseline_gpus_allocated)
+        {
+            return total.saturating_sub(u64::from(observed.saturating_sub(baseline)));
+        }
+        if let (Some(free), Some(baseline)) =
+            (node.gpus_free_observed, self.baseline_gpus_free_observed)
+        {
+            return total.saturating_sub(u64::from(baseline.saturating_sub(free)));
+        }
+        total
     }
 }
 
@@ -690,7 +815,10 @@ pub struct PlacementState {
 }
 
 impl PlacementState {
-    /// Reserve capacity for a placed submission, returning its id.
+    /// Reserve capacity for a placed submission, returning its id. This
+    /// low-level form records no allocation baselines, so the whole
+    /// reservation is always subtracted; [`Self::reserve_for_node`] is the
+    /// selection path that reconciles against fresh probe allocations.
     pub fn reserve(
         &mut self,
         node: &str,
@@ -698,6 +826,67 @@ impl PlacementState {
         rule: &str,
         request: &PlacementRequest,
         elements: usize,
+    ) -> u64 {
+        self.insert_reservation(
+            node, partition, rule, request, elements, None, None, None, None,
+        )
+    }
+
+    /// Reserve capacity for a placed submission against the node snapshot
+    /// that selected it. The baselines capture the effective allocation
+    /// (observed + still-unreflected prior reservations) so a later fresh
+    /// snapshot that already reports this run's allocations is not
+    /// double-counted.
+    pub fn reserve_for_node(
+        &mut self,
+        node: &NodeInfo,
+        partition: &str,
+        rule: &str,
+        request: &PlacementRequest,
+        elements: usize,
+    ) -> u64 {
+        let existing = self.reserved_on_node(node);
+        let baseline_cpus = node.cpus_allocated.map(|observed| {
+            observed.saturating_add(u32::try_from(existing.cpus).unwrap_or(u32::MAX))
+        });
+        let baseline_mem = node
+            .mem_allocated_mb
+            .map(|observed| observed.saturating_add(existing.memory_mb));
+        let baseline_gpus = node.gpus_allocated.map(|observed| {
+            observed.saturating_add(u32::try_from(existing.gpus).unwrap_or(u32::MAX))
+        });
+        let baseline_gpus_free = if node.gpus_allocated.is_none() {
+            node.gpus_free_observed.map(|observed| {
+                observed.saturating_sub(u32::try_from(existing.gpus).unwrap_or(u32::MAX))
+            })
+        } else {
+            None
+        };
+        self.insert_reservation(
+            &node.name,
+            partition,
+            rule,
+            request,
+            elements,
+            baseline_cpus,
+            baseline_mem,
+            baseline_gpus,
+            baseline_gpus_free,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_reservation(
+        &mut self,
+        node: &str,
+        partition: &str,
+        rule: &str,
+        request: &PlacementRequest,
+        elements: usize,
+        baseline_cpus_allocated: Option<u32>,
+        baseline_mem_allocated_mb: Option<u64>,
+        baseline_gpus_allocated: Option<u32>,
+        baseline_gpus_free_observed: Option<u32>,
     ) -> u64 {
         self.next_id = self.next_id.saturating_add(1);
         let id = self.next_id;
@@ -711,19 +900,52 @@ impl PlacementState {
                 memory_mb_per_element: request.memory_mb.unwrap_or(0),
                 gpus_per_element: request.gpus,
                 elements: u32::try_from(elements.max(1)).unwrap_or(u32::MAX),
+                baseline_cpus_allocated,
+                baseline_mem_allocated_mb,
+                baseline_gpus_allocated,
+                baseline_gpus_free_observed,
             },
         );
         id
     }
 
-    /// Release a reservation. Idempotent (array elements share one decision
-    /// and may each report terminal). Returns true when a reservation was
-    /// present.
+    /// Release one array element (or a plain job) from a reservation. The
+    /// reservation is removed only when its last element is released, so a
+    /// 4-element array chunk keeps its remaining capacity until the final
+    /// element settles. Idempotent: a missing id returns false.
     pub fn release(&mut self, id: u64) -> bool {
+        self.release_element(id)
+    }
+
+    /// [`Self::release`] alias retained for callers that name the element
+    /// semantics explicitly.
+    pub fn release_element(&mut self, id: u64) -> bool {
+        let remove = match self.reservations.get_mut(&id) {
+            Some(reservation) => {
+                if reservation.elements > 1 {
+                    reservation.elements -= 1;
+                    false
+                } else {
+                    true
+                }
+            }
+            None => return false,
+        };
+        if remove {
+            self.reservations.remove(&id);
+        }
+        true
+    }
+
+    /// Release a reservation entirely (e.g. a submission that failed before
+    /// any element reached the scheduler). Idempotent. Returns true when a
+    /// reservation was present.
+    pub fn release_all(&mut self, id: u64) -> bool {
         self.reservations.remove(&id).is_some()
     }
 
-    /// Reserved capacity on `node`.
+    /// Raw reserved capacity on `node`, ignoring fresh-snapshot
+    /// reconciliation. Selection uses [`Self::reserved_on_node`].
     pub fn reserved_on(&self, node: &str) -> ReservedTotals {
         let mut totals = ReservedTotals::default();
         for reservation in self.reservations.values() {
@@ -733,6 +955,28 @@ impl PlacementState {
                     .memory_mb
                     .saturating_add(reservation.total_memory_mb());
                 totals.gpus = totals.gpus.saturating_add(reservation.total_gpus());
+            }
+        }
+        totals
+    }
+
+    /// Capacity on `node` still unreflected in `node`'s observed allocation.
+    /// A fresh probe that already reports this run's allocations reduces the
+    /// deduction accordingly; a snapshot that still shows them unallocated
+    /// keeps the full reservation, preserving in-flight spread.
+    pub fn reserved_on_node(&self, node: &NodeInfo) -> ReservedTotals {
+        let mut totals = ReservedTotals::default();
+        for reservation in self.reservations.values() {
+            if reservation.node == node.name {
+                totals.cpus = totals
+                    .cpus
+                    .saturating_add(reservation.unreflected_cpus(node.cpus_allocated));
+                totals.memory_mb = totals
+                    .memory_mb
+                    .saturating_add(reservation.unreflected_memory_mb(node.mem_allocated_mb));
+                totals.gpus = totals
+                    .gpus
+                    .saturating_add(reservation.unreflected_gpus(node));
             }
         }
         totals
@@ -784,6 +1028,9 @@ pub fn validate_snapshot_coverage(
             !snapshot
                 .values()
                 .any(|node| node.in_partition(partition.as_str()))
+                && !snapshot
+                    .values()
+                    .any(|node| node.unresolved_partitions.contains(partition.as_str()))
         })
         .map(String::as_str)
         .collect();
@@ -809,7 +1056,7 @@ fn node_fits(
     policy: &ValidatedPlacement,
     state: &PlacementState,
 ) -> bool {
-    let reserved = state.reserved_on(&node.name);
+    let reserved = state.reserved_on_node(node);
     if policy.match_dims.cpus {
         let Some(free) = node.free_cpus() else {
             return false;
@@ -832,10 +1079,7 @@ fn node_fits(
     if request.gpus > 0 {
         // A GPU rule only matches a node known to have GPUs, even when the
         // `gpu` dimension is not in `match`.
-        let Some(total) = node.gpus_total else {
-            return false;
-        };
-        if total == 0 {
+        if !node.has_gpus() {
             return false;
         }
         if policy.match_dims.gpu {
@@ -876,7 +1120,7 @@ fn candidate_metrics<'a>(
     node: &'a NodeInfo,
     state: &PlacementState,
 ) -> Candidate<'a> {
-    let reserved = state.reserved_on(&node.name);
+    let reserved = state.reserved_on_node(node);
     let free_mem = node
         .free_memory_mb()
         .map(|v| v.saturating_sub(reserved.memory_mb))
@@ -1157,13 +1401,26 @@ pub fn decide_placement(
 
     match select_node(snapshot, policy, &request, &effective_pool, state) {
         SelectionOutcome::Selected { partition, node } => {
-            let reservation = state.reserve(&node, &partition, rule_name, &request, elements);
+            let Some(node_info) = snapshot.get(&node) else {
+                return fallback_decision(
+                    policy,
+                    rule_name,
+                    rule_partition,
+                    profile_partition,
+                    &effective_pool,
+                    strategy,
+                    format!("internal error: selected node '{node}' missing from snapshot"),
+                );
+            };
+            let reservation =
+                state.reserve_for_node(node_info, &partition, rule_name, &request, elements);
             Ok(PlacementDecision {
                 partition,
-                node,
+                node: node.clone(),
                 source: SOURCE_PLACEMENT.to_string(),
                 strategy,
                 fallback_reason: None,
+                pinned_node: Some(node),
                 reservation: Some(reservation),
             })
         }
@@ -1205,6 +1462,7 @@ fn fallback_decision(
                 source: SOURCE_FALLBACK_PROFILE_PARTITION.to_string(),
                 strategy,
                 fallback_reason: Some(reason),
+                pinned_node: None,
                 reservation: None,
             })
         }
@@ -1214,9 +1472,20 @@ fn fallback_decision(
             source: SOURCE_FALLBACK_SCHEDULER.to_string(),
             strategy,
             fallback_reason: Some(reason),
+            pinned_node: None,
             reservation: None,
         }),
     }
+}
+
+/// PBS-family scheduler flavor detected from the node probe, used to choose
+/// the node-pin request syntax on submit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PbsFlavor {
+    /// PBS Pro / OpenPBS: `-l host=<node>`.
+    PbsPro,
+    /// TORQUE: `-l nodes=<node>`.
+    Torque,
 }
 
 /// Scheduler-native CLI override arguments for a placement decision,
@@ -1224,7 +1493,8 @@ fn fallback_decision(
 ///
 /// - `source = "placement"`: chosen partition + node pin, per scheduler:
 ///   - Slurm: `--partition=<p> [--nodelist=<n>]`
-///   - PBS: `-q <p> [-l host=<n>]`
+///   - PBS: `-q <p> [-l host=<n>]` (PBS Pro/OpenPBS; TORQUE uses
+///     `-l nodes=<n>` via [`placement_override_args_with_flavor`])
 ///   - SGE: `-q <p> [-l h=<n>]`
 ///   - LSF: `-q <p> [-m <n>]`
 /// - `source = "fallback:scheduler"`: the pool as the scheduler's native
@@ -1235,11 +1505,24 @@ fn fallback_decision(
 /// - any other source (existing precedence / scheduler default): no
 ///   arguments — the rendered script already carries the partition.
 ///
-/// Global `extra_args` stay in the script appended last, preserving their
-/// historical last-wins override behavior.
+/// Placement's CLI override flags are passed on the submission command line,
+/// which the schedulers apply after directives inside the script (including
+/// `extra_args`), so the chosen partition/node pin wins over script-level
+/// directives.
 pub fn placement_override_args(
     backend: ClusterBackend,
     decision: &PlacementDecision,
+) -> Vec<String> {
+    placement_override_args_with_flavor(backend, decision, None)
+}
+
+/// [`placement_override_args`] with an explicit PBS flavor. `flavor` is
+/// ignored by non-PBS backends; `None` defaults to PBS Pro (`-l host=<n>`)
+/// for compatibility with sites that do not expose a detectable flavor.
+pub fn placement_override_args_with_flavor(
+    backend: ClusterBackend,
+    decision: &PlacementDecision,
+    flavor: Option<PbsFlavor>,
 ) -> Vec<String> {
     let node_pin = decision.node_pin();
     match decision.source.as_str() {
@@ -1255,7 +1538,10 @@ pub fn placement_override_args(
                 let mut args = vec!["-q".to_string(), decision.partition.clone()];
                 if let Some(node) = node_pin {
                     args.push("-l".to_string());
-                    args.push(format!("host={node}"));
+                    args.push(match flavor.unwrap_or(PbsFlavor::PbsPro) {
+                        PbsFlavor::PbsPro => format!("host={node}"),
+                        PbsFlavor::Torque => format!("nodes={node}"),
+                    });
                 }
                 args
             }
@@ -1291,6 +1577,9 @@ pub fn placement_override_args(
 pub mod probes {
     use super::*;
 
+    /// One parsed `pbsnodes` node block: node name plus raw attributes.
+    type PbsBlock = (String, BTreeMap<String, String>);
+
     /// Why a probe attempt failed.
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct ProbeFailure {
@@ -1318,13 +1607,24 @@ pub mod probes {
     /// Parse `scontrol show node -o` output (`slurm`).
     ///
     /// Required fields per node: `NodeName`, `CPUTot`, `CPUAlloc`,
-    /// `RealMemory`, `State`, `Partitions`. Usable states: base state
-    /// `IDLE`, `MIXED`, or `ALLOCATED` with no `DRAIN`/`DRAINING`/`DOWN`/
-    /// `FAIL`/`NOT_RESPONDING` flag (e.g. `IDLE+DRAIN` is excluded).
-    /// Free memory is `RealMemory - max(AllocMem, AllocTRES mem)` (MB),
-    /// matching Slurm's scheduler allocation accounting. GPUs come from
-    /// `CfgTRES gres/gpu` (fallback `Gres gpu:<model>:<n>`); allocated GPUs
-    /// from `AllocTRES gres/gpu` (absent key = 0 when GPUs are known).
+    /// `RealMemory`, `State`, `Partitions`. Usable states use a conservative
+    /// allowlist: base state `IDLE`, `MIXED`, or `ALLOCATED` with **no**
+    /// additional state flag; any flag (`DRAIN`, `DOWN`, `RESERVED`,
+    /// `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`,
+    /// `PERFCTRS`, `REBOOT_ISSUED`, `INVALID_REG`, …) excludes the node
+    /// (e.g. `IDLE+RESERVED`, `IDLE+MAINTENANCE+RESERVED`).
+    ///
+    /// Memory accounting: `AllocMem` / `AllocTRES mem` are used when they
+    /// report a positive allocation. When both are absent or zero (typical
+    /// of Slurm `CR_CPU` clusters that do not track per-job memory), the
+    /// node's reported `FreeMem` is used instead; if `FreeMem` is also
+    /// absent, an idle node (`CPUAlloc=0`) is treated as fully free while an
+    /// allocated node's memory stays unknown (fail closed).
+    ///
+    /// GPUs come from `CfgTRES gres/gpu` (or typed `gres/gpu:<model>` keys,
+    /// fallback `Gres gpu:<model>:<n>` with any `(...)` suffix stripped);
+    /// allocated GPUs from `AllocTRES gres/gpu` / typed keys (absent key = 0
+    /// when GPUs are known).
     pub fn parse_slurm_nodes(text: &str) -> Result<BTreeMap<String, NodeInfo>, String> {
         let mut nodes = BTreeMap::new();
         for (line_no, raw_line) in text.lines().enumerate() {
@@ -1379,11 +1679,9 @@ pub mod probes {
             let alloc_tres = attrs.get("AllocTRES").map(|v| parse_tres(Some(v)));
             let gpus_total = slurm_gpu_total(&attrs, &cfg_tres);
             let gpus_allocated = gpus_total.and_then(|_| {
-                alloc_tres.as_ref().map(|tres| {
-                    tres.get("gres/gpu")
-                        .and_then(|v| v.parse::<u32>().ok())
-                        .unwrap_or(0)
-                })
+                alloc_tres
+                    .as_ref()
+                    .map(|tres| slurm_tres_gpu_count(tres).unwrap_or(0))
             });
             let alloc_mem_field = attrs
                 .get("AllocMem")
@@ -1392,15 +1690,33 @@ pub mod probes {
                 .as_ref()
                 .and_then(|tres| tres.get("mem"))
                 .and_then(|v| parse_memory_mb_lenient(v));
-            let mem_allocated_mb = match (alloc_mem_field, alloc_mem_tres) {
+            let explicit_mem = match (alloc_mem_field, alloc_mem_tres) {
                 (Some(a), Some(t)) => Some(a.max(t)),
                 (Some(a), None) => Some(a),
                 (None, Some(t)) => Some(t),
                 (None, None) => None,
+            }
+            .filter(|allocated| *allocated > 0);
+            let mem_allocated_mb = if let Some(allocated) = explicit_mem {
+                Some(allocated)
+            } else if let Some(free) = attrs
+                .get("FreeMem")
+                .and_then(|value| parse_memory_mb_lenient(value))
+            {
+                // CR_CPU / unaccounted memory: Slurm's AllocMem is 0 and
+                // AllocTRES carries no mem even when the node is allocated.
+                // Trust the node's own FreeMem instead of claiming all
+                // RealMemory is free.
+                Some(mem_total_mb.saturating_sub(free.min(mem_total_mb)))
+            } else if cpus_allocated == 0 {
+                Some(0)
+            } else {
+                None
             };
             let info = NodeInfo {
                 name: name.clone(),
                 partitions,
+                unresolved_partitions: BTreeSet::new(),
                 unrestricted_partitions: false,
                 usable,
                 cpus_total,
@@ -1409,6 +1725,7 @@ pub mod probes {
                 mem_allocated_mb,
                 gpus_total,
                 gpus_allocated,
+                gpus_free_observed: None,
             };
             if nodes.insert(name.clone(), info).is_some() {
                 return Err(format!(
@@ -1434,19 +1751,18 @@ pub mod probes {
             .map_err(|_| format!("malformed scontrol node '{node}': unparseable {key}='{raw}'"))
     }
 
-    /// Exact SLURM usable-state rule.
+    /// Conservative SLURM usable-state allowlist: base state `IDLE`, `MIXED`,
+    /// or `ALLOCATED` with no additional state flags. Any flag (including
+    /// `RESERVED`, `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`,
+    /// `PLANNED`, `PERFCTRS`, `REBOOT_ISSUED`, `INVALID_REG`, as well as the
+    /// classic drain/down/fail flags) excludes the node.
     fn slurm_state_usable(raw: &str) -> bool {
         let mut parts = raw.split('+').map(|p| p.trim().to_ascii_uppercase());
         let base = parts.next().unwrap_or_default();
         if !matches!(base.as_str(), "IDLE" | "MIXED" | "ALLOCATED") {
             return false;
         }
-        !parts.any(|flag| {
-            matches!(
-                flag.as_str(),
-                "DRAIN" | "DRAINING" | "DOWN" | "FAIL" | "FAILING" | "NOT_RESPONDING"
-            )
-        })
+        parts.next().is_none()
     }
 
     fn parse_tres(raw: Option<&String>) -> BTreeMap<String, String> {
@@ -1461,12 +1777,29 @@ pub mod probes {
         map
     }
 
+    /// GPU count from TRES: exact `gres/gpu` or typed `gres/gpu:<model>`
+    /// keys (summed when the unmetered key is absent).
+    fn slurm_tres_gpu_count(tres: &BTreeMap<String, String>) -> Option<u32> {
+        if let Some(raw) = tres.get("gres/gpu") {
+            return raw.parse::<u32>().ok();
+        }
+        let mut total: Option<u32> = None;
+        for (key, raw) in tres {
+            if !key.starts_with("gres/gpu:") {
+                continue;
+            }
+            let count = raw.parse::<u32>().ok()?;
+            total = Some(total.unwrap_or(0).saturating_add(count));
+        }
+        total
+    }
+
     fn slurm_gpu_total(
         attrs: &BTreeMap<String, String>,
         cfg_tres: &BTreeMap<String, String>,
     ) -> Option<u32> {
-        if let Some(raw) = cfg_tres.get("gres/gpu") {
-            return raw.parse::<u32>().ok();
+        if let Some(count) = slurm_tres_gpu_count(cfg_tres) {
+            return Some(count);
         }
         let gres = attrs.get("Gres")?;
         if gres.eq_ignore_ascii_case("(null)") || gres.trim().is_empty() {
@@ -1474,10 +1807,13 @@ pub mod probes {
         }
         let mut total: Option<u32> = None;
         for entry in gres.split(',') {
+            // Strip Slurm's parenthesized suffix such as `(S:0-1)` or
+            // `(IDX:0-3)` before taking the trailing count.
             let entry = entry.trim();
             if entry.is_empty() {
                 continue;
             }
+            let entry = entry.split('(').next().unwrap_or(entry).trim();
             let mut segments = entry.split(':');
             let kind = segments.next().unwrap_or_default();
             if !kind.eq_ignore_ascii_case("gpu") && !kind.eq_ignore_ascii_case("gres/gpu") {
@@ -1493,18 +1829,66 @@ pub mod probes {
         total
     }
 
-    /// Parse `pbsnodes -a` output (`pbs`) in PBS Pro/Torque text form, or
-    /// JSON when the output is a recognized PBS JSON document.
+    /// Detect the PBS-family flavor from raw `pbsnodes -a` output. TORQUE
+    /// exposes `np` / `ntype` / `gpus` and a compound `status = rectime=…`
+    /// line; PBS Pro/OpenPBS exposes `resources_available.*` fields.
+    /// Non-text (JSON) output is treated as PBS Pro.
+    pub fn detect_pbsnodes_flavor(text: &str) -> super::PbsFlavor {
+        let trimmed = text.trim();
+        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            return super::PbsFlavor::PbsPro;
+        }
+        for raw in text.lines() {
+            let line = raw.trim();
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let key = key.trim().to_ascii_lowercase();
+            if key == "ntype" {
+                if value.trim().eq_ignore_ascii_case("cluster") {
+                    return super::PbsFlavor::Torque;
+                }
+                continue;
+            }
+            if matches!(key.as_str(), "np" | "gpus" | "gres") {
+                return super::PbsFlavor::Torque;
+            }
+            if key == "status" {
+                let value = value.to_ascii_lowercase();
+                if ["rectime=", "ncpus=", "totmem=", "availmem=", "physmem="]
+                    .iter()
+                    .any(|marker| value.contains(marker))
+                {
+                    return super::PbsFlavor::Torque;
+                }
+            }
+        }
+        super::PbsFlavor::PbsPro
+    }
+
+    /// Parse `pbsnodes -a` output (`pbs`) in PBS Pro/OpenPBS or TORQUE text
+    /// form, or JSON when the output is a recognized PBS JSON document.
     ///
-    /// Required per node: `state`, CPU total (`resources_available.ncpus`
-    /// or `pcpus`), memory total (`resources_available.mem`). CPU/memory/
-    /// GPU allocated figures are read from `resources_assigned.*`; when
-    /// absent they stay unknown and a dimension in `match` fails closed.
+    /// PBS Pro/OpenPBS: CPU/memory totals come from
+    /// `resources_available.ncpus` (or `pcpus`) and
+    /// `resources_available.mem`; assigned values come from
+    /// `resources_assigned.*`.
+    ///
+    /// TORQUE: CPU total comes from `np` (fallback status `ncpus`), memory
+    /// total from the `status` line's `totmem` (fallback `physmem`), free
+    /// memory from `availmem` (kb → MB), CPU allocation from the top-level
+    /// `jobs = <slot>[/<jobid>], …` slot list (ranges count every slot), and
+    /// GPU total from top-level `gpus` / `gres` (fallback status `gpus` /
+    /// `gres`). Any allocation the probe does not expose stays unknown and a
+    /// matching dimension fails closed — no fabricated free capacity.
+    ///
     /// Queue membership comes from the node `queue` attribute; an
     /// unassociated node (no `queue` attribute) is eligible for every pool
-    /// partition per PBS semantics. Usable states: only `free`, `busy`,
-    /// `job-exclusive`, `job-shared`, `time-shared` (any other token —
-    /// down, offline, stale, unknown, provisioning, … — excludes the node).
+    /// partition per PBS semantics. Usable states (comma/space token lists):
+    /// `free`, `busy`, `mixed`, `job-exclusive`, `job-shared`,
+    /// `job-sharing`, `time-shared`. Any other token — `down`, `offline`,
+    /// `stale`, `unknown`, `state-unknown`, `provisioning`, … — excludes the
+    /// node.
     pub fn parse_pbsnodes_nodes(
         text: &str,
         pool: &[String],
@@ -1516,56 +1900,91 @@ pub mod probes {
         if trimmed.starts_with('{') || trimmed.starts_with('[') {
             return parse_pbsnodes_json(trimmed, pool);
         }
+        let blocks = parse_pbs_blocks(text)?;
         let mut nodes = BTreeMap::new();
-        let mut current_name: Option<String> = None;
-        let mut current_attrs: BTreeMap<String, String> = BTreeMap::new();
-        let flush = |name: &str,
-                     attrs: &BTreeMap<String, String>,
-                     nodes: &mut BTreeMap<String, NodeInfo>|
-         -> Result<(), String> {
-            let info = pbs_node_from_attrs(name, attrs, pool)?;
-            if nodes.insert(name.to_string(), info).is_some() {
+        for (name, attrs) in blocks {
+            let info = pbs_node_from_attrs(&name, &attrs, pool)?;
+            if nodes.insert(name.clone(), info).is_some() {
                 return Err(format!("pbsnodes returned duplicate node '{name}'"));
             }
-            Ok(())
-        };
-        for (line_no, raw_line) in text.lines().enumerate() {
-            let line = raw_line.trim_end();
-            let trimmed = line.trim();
+        }
+        if nodes.is_empty() {
+            return Err("pbsnodes returned no node blocks".to_string());
+        }
+        Ok(nodes)
+    }
+
+    fn parse_pbs_blocks(text: &str) -> Result<Vec<PbsBlock>, String> {
+        let mut blocks: Vec<PbsBlock> = Vec::new();
+        let mut current_name: Option<String> = None;
+        let mut attrs: BTreeMap<String, String> = BTreeMap::new();
+        let mut last_key: Option<String> = None;
+        for (line_no, raw) in text.lines().enumerate() {
+            let trimmed = raw.trim();
             if trimmed.is_empty() {
                 continue;
             }
-            if let Some((key, value)) = trimmed.split_once('=') {
-                if current_name.is_none() {
-                    return Err(format!(
-                        "malformed pbsnodes output at line {}: attribute outside a node block",
-                        line_no + 1
-                    ));
+            let is_indented = raw.starts_with(char::is_whitespace);
+            if !trimmed.contains('=') {
+                // An indented line without '=' after a multi-line attribute
+                // (`jobs =` continuation) belongs to the previous value.
+                if is_indented
+                    && current_name.is_some()
+                    && let Some(key) = last_key.as_deref()
+                    && let Some(previous) = attrs.get_mut(key)
+                {
+                    previous.push(' ');
+                    previous.push_str(trimmed);
+                    continue;
                 }
-                current_attrs.insert(key.trim().to_string(), value.trim().to_string());
-            } else {
-                // A new node header (node name only). A non-indented line
-                // without '=' is a node name in both PBS Pro and Torque.
                 if trimmed.split_whitespace().count() != 1 {
                     return Err(format!(
                         "malformed pbsnodes output at line {}: expected a node name or key = value",
                         line_no + 1
                     ));
                 }
-                if let Some(prev) = current_name.take() {
-                    flush(&prev, &current_attrs, &mut nodes)?;
-                    current_attrs.clear();
+                if let Some(previous) = current_name.take() {
+                    blocks.push((previous, std::mem::take(&mut attrs)));
                 }
                 current_name = Some(trimmed.to_string());
+                last_key = None;
+                continue;
             }
+            if current_name.is_none() {
+                return Err(format!(
+                    "malformed pbsnodes output at line {}: attribute outside a node block",
+                    line_no + 1
+                ));
+            }
+            let (raw_key, raw_value) = trimmed.split_once('=').unwrap_or(("", ""));
+            let key = raw_key.trim();
+            if key.is_empty() {
+                return Err(format!(
+                    "malformed pbsnodes output at line {}: empty attribute name",
+                    line_no + 1
+                ));
+            }
+            let spaced = raw_key.chars().last().is_some_and(char::is_whitespace)
+                || raw_value.chars().next().is_some_and(char::is_whitespace);
+            // TORQUE wraps long `status` / `jobs` values onto continuation
+            // lines that contain `name=value` without spaced assignment.
+            let continuation =
+                !spaced && matches!(last_key.as_deref(), Some("status") | Some("jobs"));
+            if continuation {
+                if let Some(previous) = attrs.get_mut(last_key.as_deref().unwrap_or_default()) {
+                    previous.push(' ');
+                    previous.push_str(trimmed);
+                }
+                continue;
+            }
+            let key_string = key.to_string();
+            attrs.insert(key_string.clone(), raw_value.trim().to_string());
+            last_key = Some(key_string);
         }
-        if let Some(prev) = current_name {
-            flush(&prev, &current_attrs, &mut nodes)?;
+        if let Some(previous) = current_name {
+            blocks.push((previous, attrs));
         }
-        if nodes.is_empty() {
-            return Err("pbsnodes returned no node blocks".to_string());
-        }
-        Ok(nodes)
+        Ok(blocks)
     }
 
     fn pbs_lookup<'a>(attrs: &'a BTreeMap<String, String>, keys: &[&str]) -> Option<&'a str> {
@@ -1580,6 +1999,126 @@ pub mod probes {
         None
     }
 
+    fn pbs_is_torque_attrs(attrs: &BTreeMap<String, String>) -> bool {
+        if attrs
+            .get("ntype")
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("cluster"))
+        {
+            return true;
+        }
+        if ["np", "gpus", "gres"]
+            .iter()
+            .any(|key| attrs.contains_key(*key))
+        {
+            return true;
+        }
+        if attrs.keys().any(|key| key.starts_with("status.")) {
+            return true;
+        }
+        attrs.get("status").is_some_and(|value| {
+            let lower = value.to_ascii_lowercase();
+            ["rectime=", "ncpus=", "totmem=", "availmem=", "physmem="]
+                .iter()
+                .any(|marker| lower.contains(marker))
+        })
+    }
+
+    fn pbs_torque_status(attrs: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+        let mut status = BTreeMap::new();
+        if let Some(raw) = attrs.get("status") {
+            for item in raw.split(',') {
+                let item = item.trim();
+                if let Some((key, value)) = item.split_once('=') {
+                    let key = key.trim().to_ascii_lowercase();
+                    if !key.is_empty() {
+                        status.insert(key, value.trim().to_string());
+                    }
+                }
+            }
+        }
+        for (key, value) in attrs {
+            if let Some(name) = key.strip_prefix("status.") {
+                status.insert(name.to_ascii_lowercase(), value.clone());
+            }
+        }
+        status
+    }
+
+    /// TORQUE `status` memory fields are kilobytes; values without a unit
+    /// suffix are still kb per TORQUE's `pbsnodes` format.
+    fn parse_torque_memory_mb(raw: &str) -> Option<u64> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        if raw.chars().last().is_some_and(|c| c.is_ascii_alphabetic()) {
+            parse_memory_mb_lenient(raw)
+        } else {
+            parse_memory_mb_lenient(&format!("{raw}kb"))
+        }
+    }
+
+    /// TORQUE top-level `jobs = <slot>[/<jobid>], …` (slot ranges count each
+    /// slot). Returns `None` for malformed content so CPU allocation stays
+    /// unknown.
+    fn parse_torque_jobs_slots(raw: &str) -> Option<u32> {
+        let text = raw.trim();
+        if text.is_empty() {
+            return Some(0);
+        }
+        let mut total: u64 = 0;
+        let mut saw = false;
+        for token in text.split(|c: char| c == ',' || c.is_whitespace()) {
+            let token = token.trim();
+            if token.is_empty() {
+                continue;
+            }
+            let (slots, job) = token.split_once('/')?;
+            if job.trim().is_empty() {
+                return None;
+            }
+            let count = if let Some((start, end)) = slots.split_once('-') {
+                let start: u64 = start.trim().parse().ok()?;
+                let end: u64 = end.trim().parse().ok()?;
+                if end < start {
+                    return None;
+                }
+                end - start + 1
+            } else {
+                let _: u64 = slots.trim().parse().ok()?;
+                1
+            };
+            total = total.saturating_add(count);
+            saw = true;
+        }
+        if saw && total <= u64::from(u32::MAX) {
+            Some(total as u32)
+        } else {
+            None
+        }
+    }
+
+    fn parse_torque_gres_gpus(raw: &str) -> Option<u32> {
+        let mut total: Option<u32> = None;
+        for entry in raw.split(',') {
+            let entry = entry.trim();
+            if entry.is_empty() {
+                continue;
+            }
+            let entry = entry.split('(').next().unwrap_or(entry).trim();
+            let kind = entry.split(':').next().unwrap_or_default();
+            if !kind.eq_ignore_ascii_case("gpu") && !kind.eq_ignore_ascii_case("gres/gpu") {
+                continue;
+            }
+            let count = entry
+                .rsplit(':')
+                .next()
+                .and_then(|value| value.parse::<u32>().ok())?;
+            total = Some(total.unwrap_or(0).saturating_add(count));
+        }
+        total
+    }
+
     fn pbs_node_from_attrs(
         name: &str,
         attrs: &BTreeMap<String, String>,
@@ -1588,46 +2127,169 @@ pub mod probes {
         let state = pbs_lookup(attrs, &["state"])
             .ok_or_else(|| format!("malformed pbsnodes node '{name}': missing state"))?;
         let usable = pbs_state_usable(state);
-        let cpus_total_raw = pbs_lookup(attrs, &["resources_available.ncpus", "pcpus"])
-            .ok_or_else(|| {
+        let torque = pbs_is_torque_attrs(attrs);
+        let status = if torque {
+            pbs_torque_status(attrs)
+        } else {
+            BTreeMap::new()
+        };
+
+        let cpus_total_raw = if torque {
+            pbs_lookup(attrs, &["np"])
+                .or_else(|| status.get("ncpus").map(String::as_str))
+                .or_else(|| pbs_lookup(attrs, &["pcpus", "resources_available.ncpus"]))
+        } else {
+            pbs_lookup(attrs, &["resources_available.ncpus", "pcpus"])
+        }
+        .ok_or_else(|| {
+            if torque {
+                format!("malformed pbsnodes node '{name}': missing np / status ncpus")
+            } else {
                 format!("malformed pbsnodes node '{name}': missing resources_available.ncpus")
-            })?;
+            }
+        })?;
         let cpus_total = cpus_total_raw.parse::<u32>().map_err(|_| {
             format!("malformed pbsnodes node '{name}': unparseable CPU count '{cpus_total_raw}'")
         })?;
-        let mem_total_raw = pbs_lookup(attrs, &["resources_available.mem"]).ok_or_else(|| {
-            format!("malformed pbsnodes node '{name}': missing resources_available.mem")
-        })?;
-        let mem_total_mb = parse_memory_mb_lenient(mem_total_raw).ok_or_else(|| {
-            format!("malformed pbsnodes node '{name}': unparseable memory '{mem_total_raw}'")
-        })?;
-        let cpus_allocated = pbs_lookup(attrs, &["resources_assigned.ncpus"])
+
+        let mem_total_mb = if torque {
+            status
+                .get("totmem")
+                .or_else(|| status.get("physmem"))
+                .and_then(|value| parse_torque_memory_mb(value))
+                .or_else(|| {
+                    pbs_lookup(attrs, &["mem", "resources_available.mem"])
+                        .and_then(parse_memory_mb_lenient)
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "malformed pbsnodes node '{name}': missing/unparseable TORQUE status memory totals"
+                    )
+                })?
+        } else {
+            let mem_total_raw =
+                pbs_lookup(attrs, &["resources_available.mem"]).ok_or_else(|| {
+                    format!("malformed pbsnodes node '{name}': missing resources_available.mem")
+                })?;
+            parse_memory_mb_lenient(mem_total_raw).ok_or_else(|| {
+                format!("malformed pbsnodes node '{name}': unparseable memory '{mem_total_raw}'")
+            })?
+        };
+
+        let cpus_allocated = if torque {
+            if let Some(jobs) = pbs_lookup(attrs, &["jobs"]) {
+                parse_torque_jobs_slots(jobs)
+            } else if let Some(raw) = pbs_lookup(attrs, &["resources_assigned.ncpus"]) {
+                Some(raw.parse::<u32>().map_err(|_| {
+                    format!(
+                        "malformed pbsnodes node '{name}': unparseable resources_assigned.ncpus"
+                    )
+                })?)
+            } else if pbs_state_usable_free_only(state) {
+                Some(0)
+            } else {
+                None
+            }
+        } else {
+            pbs_lookup(attrs, &["resources_assigned.ncpus"])
+                .map(|v| v.parse::<u32>())
+                .transpose()
+                .map_err(|_| {
+                    format!(
+                        "malformed pbsnodes node '{name}': unparseable resources_assigned.ncpus"
+                    )
+                })?
+        };
+
+        let mem_allocated_mb = if torque {
+            if let Some(avail) = status
+                .get("availmem")
+                .and_then(|value| parse_torque_memory_mb(value))
+            {
+                Some(mem_total_mb.saturating_sub(avail.min(mem_total_mb)))
+            } else if let Some(raw) = pbs_lookup(attrs, &["resources_assigned.mem"]) {
+                Some(parse_memory_mb_lenient(raw).ok_or_else(|| {
+                    format!("malformed pbsnodes node '{name}': unparseable resources_assigned.mem")
+                })?)
+            } else {
+                None
+            }
+        } else {
+            pbs_lookup(attrs, &["resources_assigned.mem"])
+                .map(|v| {
+                    parse_memory_mb_lenient(v).ok_or_else(|| {
+                        format!(
+                            "malformed pbsnodes node '{name}': unparseable resources_assigned.mem"
+                        )
+                    })
+                })
+                .transpose()?
+        };
+
+        let gpus_total = if torque {
+            pbs_lookup(attrs, &["gpus"])
+                .or_else(|| status.get("gpus").map(String::as_str))
+                .and_then(|value| value.parse::<u32>().ok())
+                .or_else(|| {
+                    pbs_lookup(attrs, &["gres"])
+                        .or_else(|| status.get("gres").map(String::as_str))
+                        .and_then(parse_torque_gres_gpus)
+                })
+                .or_else(|| {
+                    pbs_lookup(
+                        attrs,
+                        &["resources_available.ngpus", "resources_available.gpus"],
+                    )
+                    .and_then(|value| value.parse::<u32>().ok())
+                })
+        } else {
+            pbs_lookup(
+                attrs,
+                &["resources_available.ngpus", "resources_available.gpus"],
+            )
             .map(|v| v.parse::<u32>())
             .transpose()
-            .map_err(|_| {
-                format!("malformed pbsnodes node '{name}': unparseable resources_assigned.ncpus")
-            })?;
-        let mem_allocated_mb = pbs_lookup(attrs, &["resources_assigned.mem"])
-            .map(|v| {
-                parse_memory_mb_lenient(v).ok_or_else(|| {
-                    format!("malformed pbsnodes node '{name}': unparseable resources_assigned.mem")
-                })
+            .map_err(|_| format!("malformed pbsnodes node '{name}': unparseable GPU total"))?
+        };
+        let gpus_free_observed = if torque {
+            pbs_lookup(attrs, &["availgpus", "gpus_free"])
+                .or_else(|| status.get("availgpus").map(String::as_str))
+                .or_else(|| status.get("gpus_free").map(String::as_str))
+                .and_then(|value| value.parse::<u32>().ok())
+        } else {
+            None
+        };
+        let gpus_allocated = if torque {
+            pbs_lookup(
+                attrs,
+                &[
+                    "resources_assigned.ngpus",
+                    "resources_assigned.gpus",
+                    "gpus_used",
+                    "gpus_allocated",
+                    "ngpus_used",
+                ],
+            )
+            .or_else(|| status.get("gpus_used").map(String::as_str))
+            .or_else(|| status.get("gpus_allocated").map(String::as_str))
+            .map(|v| v.parse::<u32>())
+            .transpose()
+            .map_err(|_| format!("malformed pbsnodes node '{name}': unparseable GPU allocation"))?
+            .or_else(|| {
+                gpus_total
+                    .zip(gpus_free_observed)
+                    .map(|(total, free)| total.saturating_sub(free))
             })
-            .transpose()?;
-        let gpus_total = pbs_lookup(
-            attrs,
-            &["resources_available.ngpus", "resources_available.gpus"],
-        )
-        .map(|v| v.parse::<u32>())
-        .transpose()
-        .map_err(|_| format!("malformed pbsnodes node '{name}': unparseable GPU total"))?;
-        let gpus_allocated = pbs_lookup(
-            attrs,
-            &["resources_assigned.ngpus", "resources_assigned.gpus"],
-        )
-        .map(|v| v.parse::<u32>())
-        .transpose()
-        .map_err(|_| format!("malformed pbsnodes node '{name}': unparseable GPU allocation"))?;
+        } else {
+            pbs_lookup(
+                attrs,
+                &["resources_assigned.ngpus", "resources_assigned.gpus"],
+            )
+            .map(|v| v.parse::<u32>())
+            .transpose()
+            .map_err(|_| format!("malformed pbsnodes node '{name}': unparseable GPU allocation"))?
+        };
+
         let queue = pbs_lookup(attrs, &["queue"]).unwrap_or("").trim();
         let (partitions, unrestricted_partitions) = if queue.is_empty() {
             let _ = pool; // unassociated nodes are eligible for every pool partition
@@ -1646,6 +2308,7 @@ pub mod probes {
         Ok(NodeInfo {
             name: name.to_string(),
             partitions,
+            unresolved_partitions: BTreeSet::new(),
             unrestricted_partitions,
             usable,
             cpus_total,
@@ -1654,6 +2317,7 @@ pub mod probes {
             mem_allocated_mb,
             gpus_total,
             gpus_allocated,
+            gpus_free_observed,
         })
     }
 
@@ -1667,9 +2331,24 @@ pub mod probes {
             && tokens.iter().all(|t| {
                 matches!(
                     t.as_str(),
-                    "free" | "busy" | "job-exclusive" | "job-shared" | "time-shared"
+                    "free"
+                        | "busy"
+                        | "mixed"
+                        | "job-exclusive"
+                        | "job-shared"
+                        | "job-sharing"
+                        | "time-shared"
                 )
             })
+    }
+
+    fn pbs_state_usable_free_only(raw: &str) -> bool {
+        let tokens: Vec<String> = raw
+            .split([',', ' '])
+            .map(|t| t.trim().to_ascii_lowercase())
+            .filter(|t| !t.is_empty())
+            .collect();
+        !tokens.is_empty() && tokens.iter().all(|token| token == "free")
     }
 
     fn parse_pbsnodes_json(
@@ -1778,17 +2457,29 @@ pub mod probes {
         }
     }
 
-    /// Parse `qhost -q -F` output (`sge`).
+    /// Parse `qhost -q -F [-st]` output (`sge`).
     ///
     /// Host rows provide `NCPU`, `MEMTOT`, and `MEMUSE` (memory free =
     /// MEMTOT - MEMUSE). Queue lines (`<qname> <type> <reserved>/<used>/
-    /// <available>`) supply partition membership and used slots (CPU
+    /// <available> [state]`) supply partition membership and used slots (CPU
     /// allocated = sum of used slots, capped at NCPU; unknown when the host
-    /// has no queue lines). Full-format resource lines may expose
-    /// `hc:gpu=<available>[/<total>]`; only a numeric host `gpu` resource
-    /// is recognized — scheduler-config-specific GPU complexes (e.g. `cuda`)
-    /// stay unknown and therefore do not satisfy a GPU request. A host row
-    /// with `-` in its CPU/memory fields is unreachable and not usable.
+    /// has no queue lines). A queue is eligible only when its state field is
+    /// empty/`-`; any state flag (`u` unknown, `a`/`A` alarm, `C` calendar
+    /// suspended, `s`/`S` suspended/subordinate, `d`/`D` disabled, `E` error,
+    /// `c` ambiguous, `o` orphaned, `P` preempted, or a combination) excludes
+    /// that queue from membership while the host's remaining queues stay
+    /// usable. A host row with `-` in its CPU/memory fields is unreachable
+    /// and not usable.
+    ///
+    /// Full-format resource lines expose a host `gpu` value as
+    /// `<available>` (plain `qhost -F`) or `<available>[/<total>]`
+    /// (`qhost -F -st`), with decimal values such as `2.000000`. Values are
+    /// parsed as floats and accepted only when integral (within 1e-6):
+    /// fractional GPU values (e.g. `0.5`) are treated as unknown and fail
+    /// GPU matching closed rather than being rounded. With a reported total,
+    /// total/allocated are derived; availability-only output records the
+    /// reported free count (`gpus_free_observed`) and leaves total/allocated
+    /// unknown so `least-allocated` does not treat the node as 0% allocated.
     pub fn parse_qhost_nodes(text: &str) -> Result<BTreeMap<String, NodeInfo>, String> {
         struct Builder {
             name: String,
@@ -1801,6 +2492,7 @@ pub mod probes {
             saw_queue_line: bool,
             gpus_total: Option<u32>,
             gpus_allocated: Option<u32>,
+            gpus_free_observed: Option<u32>,
         }
         impl Builder {
             fn finish(self) -> NodeInfo {
@@ -1815,6 +2507,7 @@ pub mod probes {
                 NodeInfo {
                     name: self.name,
                     partitions: self.queues,
+                    unresolved_partitions: BTreeSet::new(),
                     unrestricted_partitions: false,
                     usable: self.useful,
                     cpus_total: self.cpus_total,
@@ -1823,6 +2516,7 @@ pub mod probes {
                     mem_allocated_mb: self.mem_allocated_mb,
                     gpus_total: self.gpus_total,
                     gpus_allocated: self.gpus_allocated,
+                    gpus_free_observed: self.gpus_free_observed,
                 }
             }
         }
@@ -1898,7 +2592,14 @@ pub mod probes {
                         ));
                     }
                     let (_, used, _) = parse_slot_triple(tokens[slots_idx]).unwrap_or((0, 0, 0));
-                    builder.queues.insert(qname.to_string());
+                    // Queue state flags (qhost(1)): empty/`-` means normal;
+                    // every listed flag (u/a/A/C/s/S/d/D/E/c/o/P) denotes a
+                    // state in which new work must not be routed here.
+                    let state: String = tokens[slots_idx + 1..].join("");
+                    let queue_usable = state.is_empty() || state == "-" || state == ".";
+                    if queue_usable {
+                        builder.queues.insert(qname.to_string());
+                    }
                     builder.used_slots = builder.used_slots.saturating_add(u64::from(used));
                     builder.saw_queue_line = true;
                     continue;
@@ -1910,12 +2611,29 @@ pub mod probes {
                         continue;
                     };
                     let name = left.rsplit(':').next().unwrap_or(left);
+                    // qhost prefixes host-dominated resources with `h`
+                    // (`hc:gpu=…`); skip cluster-global (`g…`) lines so they
+                    // do not replace a host-specific value.
+                    if left.contains(':') && left.starts_with('g') {
+                        continue;
+                    }
                     if name.eq_ignore_ascii_case("gpu")
                         && let Some((avail, total)) = parse_qhost_gpu_value(value)
                     {
-                        let total = total.unwrap_or(avail).max(avail);
-                        builder.gpus_total = Some(total);
-                        builder.gpus_allocated = Some(total.saturating_sub(avail));
+                        match total {
+                            Some(total) => {
+                                let total = total.max(avail);
+                                let free = avail.min(total);
+                                builder.gpus_total = Some(total);
+                                builder.gpus_allocated = Some(total.saturating_sub(free));
+                                builder.gpus_free_observed = Some(free);
+                            }
+                            None => {
+                                builder.gpus_total = None;
+                                builder.gpus_allocated = None;
+                                builder.gpus_free_observed = Some(avail);
+                            }
+                        }
                     }
                 }
                 continue;
@@ -1923,8 +2641,9 @@ pub mod probes {
             // Host row.
             if let Some(prev) = current.take() {
                 let info = prev.finish();
+                let duplicate_name = info.name.clone();
                 if nodes.insert(info.name.clone(), info).is_some() {
-                    return Err(format!("qhost returned duplicate host '{}'", line_no + 1));
+                    return Err(format!("qhost returned duplicate host '{duplicate_name}'"));
                 }
             }
             let tokens: Vec<&str> = line.split_whitespace().collect();
@@ -1959,6 +2678,7 @@ pub mod probes {
                     saw_queue_line: false,
                     gpus_total: None,
                     gpus_allocated: None,
+                    gpus_free_observed: None,
                 });
                 continue;
             }
@@ -1991,12 +2711,14 @@ pub mod probes {
                 saw_queue_line: false,
                 gpus_total: None,
                 gpus_allocated: None,
+                gpus_free_observed: None,
             });
         }
         if let Some(prev) = current {
             let info = prev.finish();
+            let duplicate_name = info.name.clone();
             if nodes.insert(info.name.clone(), info).is_some() {
-                return Err("qhost returned duplicate hosts".to_string());
+                return Err(format!("qhost returned duplicate host '{duplicate_name}'"));
             }
         }
         if nodes.is_empty() {
@@ -2016,25 +2738,36 @@ pub mod probes {
         Some((reserved, used, available))
     }
 
+    /// Parse a qhost decimal count. SGE prints consumable resources with six
+    /// decimal places (`2.000000`); only integral counts are accepted so a
+    /// fractional GPU value is never silently rounded.
+    fn parse_qhost_integral(raw: &str) -> Option<u32> {
+        let value: f64 = raw.trim().parse().ok()?;
+        if !value.is_finite() || value < 0.0 {
+            return None;
+        }
+        let rounded = value.round();
+        if (value - rounded).abs() > 1e-6 || rounded > f64::from(u32::MAX) {
+            return None;
+        }
+        Some(rounded as u32)
+    }
+
     /// Parse a `qhost -F` GPU value: `avail`, `avail/total`, or
     /// `avail+reserved/total` (preempted capacity added to available).
+    /// Every component must be integral.
     fn parse_qhost_gpu_value(value: &str) -> Option<(u32, Option<u32>)> {
         let trimmed = value.trim();
         let (avail_part, total_part) = match trimmed.split_once('/') {
             Some((a, t)) => (a, Some(t)),
             None => (trimmed, None),
         };
-        let avail: u32 = avail_part
-            .split('+')
-            .map(|piece| piece.trim().parse::<u32>().ok())
-            .collect::<Option<Vec<u32>>>()?
-            .into_iter()
-            .sum();
+        let mut avail: u32 = 0;
+        for piece in avail_part.split('+') {
+            avail = avail.checked_add(parse_qhost_integral(piece)?)?;
+        }
         let total = match total_part {
-            Some(t) => {
-                let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
-                Some(digits.parse::<u32>().ok()?)
-            }
+            Some(t) => Some(parse_qhost_integral(t)?),
             None => None,
         };
         Some((avail, total))
@@ -2073,7 +2806,13 @@ pub mod probes {
     ///   numeric `ngpus=`/`gpus=`/`gpu=` in the `lshosts` RESOURCES column
     ///   gives a total with unknown allocation (GPU match fails closed).
     /// - `bqueues -l` supplies each queue's `HOSTS` list; `HOSTS: all`
-    ///   expands to every host. Membership is explicit, never guessed.
+    ///   expands to every host; `HOSTS: none` yields an empty queue.
+    ///   Membership is explicit, never guessed: a host group (`group+N`) or
+    ///   host name that cannot be resolved against the `bhosts` host set
+    ///   marks that queue's membership unresolved (never routed) without
+    ///   failing the whole probe, so other queues remain usable. The queue's
+    ///   partition is recorded in every node's `unresolved_partitions` so
+    ///   snapshot coverage does not treat it as a truncated probe.
     ///
     /// The three primary outputs must agree on the host set; a mismatch is
     /// a partial probe failure.
@@ -2102,11 +2841,18 @@ pub mod probes {
             .iter()
             .map(|h| (h.clone(), BTreeSet::new()))
             .collect();
+        let mut unresolved_partitions: BTreeSet<String> = BTreeSet::new();
         for (partition, queue_output) in input.queues {
-            let allowed = parse_bqueues_hosts(queue_output, &host_set, partition)?;
-            for host in allowed {
-                if let Some(set) = memberships.get_mut(&host) {
-                    set.insert(partition.clone());
+            match parse_bqueues_hosts(queue_output, &host_set, partition)? {
+                BqueuesHosts::Resolved(allowed) => {
+                    for host in allowed {
+                        if let Some(set) = memberships.get_mut(&host) {
+                            set.insert(partition.clone());
+                        }
+                    }
+                }
+                BqueuesHosts::Unresolved => {
+                    unresolved_partitions.insert(partition.clone());
                 }
             }
         }
@@ -2139,6 +2885,7 @@ pub mod probes {
                 NodeInfo {
                     name: name.clone(),
                     partitions: memberships.get(name).cloned().unwrap_or_default(),
+                    unresolved_partitions: unresolved_partitions.clone(),
                     unrestricted_partitions: false,
                     usable: bh.usable,
                     cpus_total,
@@ -2147,6 +2894,7 @@ pub mod probes {
                     mem_allocated_mb,
                     gpus_total,
                     gpus_allocated,
+                    gpus_free_observed: None,
                 },
             );
         }
@@ -2432,26 +3180,66 @@ pub mod probes {
         (!out.is_empty()).then_some(out)
     }
 
+    enum BqueuesHosts {
+        Resolved(Vec<String>),
+        /// Membership could not be resolved (host group / unknown host),
+        /// `HOSTS: none`, or the exclusions left no hosts. The queue is
+        /// never routed to; other queues remain usable.
+        Unresolved,
+    }
+
+    /// Parse a bqueues section header line. LSF prints `KEY: value`, and
+    /// real installations also emit spaces before the colon (`RERUNNABLE :
+    /// yes`) or `KEY = value`. Keys considered headers are uppercase words
+    /// (spaces/underscores/digits allowed).
+    fn lsf_section_header(trimmed: &str) -> Option<(&str, &str)> {
+        let (left, right) = trimmed
+            .split_once(':')
+            .or_else(|| trimmed.split_once('='))?;
+        let key = left.trim();
+        if key.is_empty()
+            || !key.chars().all(|c| {
+                c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_' || c == ' ' || c == '-'
+            })
+        {
+            return None;
+        }
+        Some((key, right.trim()))
+    }
+
+    /// Resolve one bqueues host reference against the known host set.
+    /// LSF host groups appear as `group+N` (e.g. `monkey_ib+10`); their
+    /// membership is not exposed by `bhosts`/`lshosts`/`lsload`, so unless
+    /// the bare name itself is a known host they resolve to `None`.
+    fn resolve_lsf_host_ref(token: &str, known_hosts: &BTreeSet<String>) -> Option<String> {
+        if known_hosts.contains(token) {
+            return Some(token.to_string());
+        }
+        if let Some((base, _rank)) = token.split_once('+')
+            && known_hosts.contains(base)
+        {
+            return Some(base.to_string());
+        }
+        None
+    }
+
     /// Parse `bqueues -l <queue>` into the set of allowed host names.
     fn parse_bqueues_hosts(
         text: &str,
         known_hosts: &BTreeSet<String>,
         partition: &str,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<BqueuesHosts, String> {
         let mut collected: Option<String> = None;
         let mut collecting = false;
         for raw in text.lines() {
             let trimmed = raw.trim();
             if collecting {
-                // Continuation lines are indented in bqueues -l output;
-                // stop at the next `KEY:`/`KEY =` header.
                 if trimmed.is_empty() {
-                    continue;
+                    break;
                 }
-                if let Some((key, _)) = trimmed.split_once(':')
-                    && !key.contains(char::is_whitespace)
-                    && key.chars().all(|c| c.is_ascii_uppercase() || c == '_')
-                {
+                // Stop at the next section key, including `KEY : value`
+                // with spaces before the colon.
+                if lsf_section_header(trimmed).is_some() {
                     break;
                 }
                 if let Some(rest) = collected.as_mut() {
@@ -2460,19 +3248,20 @@ pub mod probes {
                 }
                 continue;
             }
-            let lower = trimmed.to_ascii_lowercase();
-            if lower.starts_with("hosts:") || lower.starts_with("hosts =") {
-                let (_, rest) = trimmed
-                    .split_once(':')
-                    .or_else(|| trimmed.split_once('='))
-                    .unwrap_or(("", ""));
-                collected = Some(rest.trim().to_string());
+            if let Some((key, rest)) = lsf_section_header(trimmed)
+                && key.eq_ignore_ascii_case("HOSTS")
+            {
+                collected = Some(rest.to_string());
                 collecting = true;
             }
         }
         let hosts_text = collected.ok_or_else(|| {
             format!("bqueues -l {partition} output has no HOSTS line — refusing to guess queue membership")
         })?;
+        let hosts_text = hosts_text.trim();
+        if hosts_text.is_empty() || hosts_text.eq_ignore_ascii_case("none") {
+            return Ok(BqueuesHosts::Unresolved);
+        }
         let tokens: Vec<&str> = hosts_text
             .split([' ', '\t', ','])
             .map(str::trim)
@@ -2481,35 +3270,39 @@ pub mod probes {
         let mut all = false;
         let mut include: Vec<String> = Vec::new();
         let mut exclude: BTreeSet<String> = BTreeSet::new();
+        let mut unresolved = false;
         for token in tokens {
-            if token.eq_ignore_ascii_case("all") {
+            if token.eq_ignore_ascii_case("none") {
+                unresolved = true;
+            } else if token.eq_ignore_ascii_case("all") {
                 all = true;
             } else if let Some(rest) = token.strip_prefix('!').or_else(|| token.strip_prefix('~')) {
-                exclude.insert(rest.to_string());
+                match resolve_lsf_host_ref(rest, known_hosts) {
+                    Some(host) => {
+                        exclude.insert(host);
+                    }
+                    None => unresolved = true,
+                }
             } else {
-                include.push(token.to_string());
+                match resolve_lsf_host_ref(token, known_hosts) {
+                    Some(host) => include.push(host),
+                    None => unresolved = true,
+                }
             }
+        }
+        if unresolved {
+            return Ok(BqueuesHosts::Unresolved);
         }
         let mut allowed: Vec<String> = if all {
             known_hosts.iter().cloned().collect()
         } else {
-            for host in &include {
-                if !known_hosts.contains(host) {
-                    return Err(format!(
-                        "bqueues -l {partition} names unknown host '{host}' — refusing a \
-                         partial snapshot"
-                    ));
-                }
-            }
             include
         };
         allowed.retain(|h| !exclude.contains(h));
         if allowed.is_empty() {
-            return Err(format!(
-                "bqueues -l {partition} lists no hosts usable for placement"
-            ));
+            return Ok(BqueuesHosts::Unresolved);
         }
-        Ok(allowed)
+        Ok(BqueuesHosts::Resolved(allowed))
     }
 
     /// Helper for tests and adapters: join a key=value line where values may

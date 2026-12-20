@@ -48,6 +48,7 @@ fn node(
     NodeInfo {
         name: name.to_string(),
         partitions: partitions.iter().map(|p| (*p).to_string()).collect(),
+        unresolved_partitions: BTreeSet::new(),
         unrestricted_partitions: false,
         usable: true,
         cpus_total,
@@ -56,6 +57,7 @@ fn node(
         mem_allocated_mb: Some(mem_allocated_mb),
         gpus_total: gpus.map(|(total, _)| total),
         gpus_allocated: gpus.map(|(_, alloc)| alloc),
+        gpus_free_observed: None,
     }
 }
 
@@ -83,7 +85,7 @@ fn validation_rejects_every_invalid_shape_with_an_actionable_message() {
     let empty = validate_placement(&placement_config(&[]), ClusterBackend::Slurm).unwrap_err();
     assert!(empty.contains("non-empty `partitions`"), "{empty}");
 
-    for bad_entry in ["", "a b", "cpu,gpu"] {
+    for bad_entry in ["", "a b", "cpu,gpu", "-cpu", "cpu\x1b[31m", "cpu\nname"] {
         let err = validate_placement(
             &placement_config(&["cpu", bad_entry]),
             ClusterBackend::Slurm,
@@ -94,6 +96,27 @@ fn validation_rejects_every_invalid_shape_with_an_actionable_message() {
             "{bad_entry:?}: {err}"
         );
     }
+    let option_err =
+        validate_placement(&placement_config(&["-cpu"]), ClusterBackend::Slurm).unwrap_err();
+    assert!(
+        option_err.contains("starts with '-'") && option_err.contains("option injection"),
+        "{option_err}"
+    );
+    let control_err =
+        validate_placement(&placement_config(&["cpu\x1b[31m"]), ClusterBackend::Slurm).unwrap_err();
+    assert!(control_err.contains("control or ANSI"), "{control_err}");
+    assert_eq!(
+        format_duration_label(std::time::Duration::from_millis(500)),
+        "500ms"
+    );
+    assert_eq!(
+        format_duration_label(std::time::Duration::from_millis(1500)),
+        "1.500s"
+    );
+    assert_eq!(
+        format_duration_label(std::time::Duration::from_secs(5)),
+        "5s"
+    );
     let dup =
         validate_placement(&placement_config(&["cpu", "cpu"]), ClusterBackend::Slurm).unwrap_err();
     assert!(dup.contains("duplicate partition 'cpu'"), "{dup}");
@@ -145,7 +168,11 @@ fn validation_rejects_every_invalid_shape_with_an_actionable_message() {
 
     let mut raw = placement_config(&["cpu"]);
     raw.fallback = Some("scheduler".into());
-    assert!(validate_placement(&raw, ClusterBackend::Pbs).is_err());
+    let pbs_err = validate_placement(&raw, ClusterBackend::Pbs).unwrap_err();
+    assert!(
+        pbs_err.contains("not supported on PBS") && pbs_err.contains("single queue"),
+        "{pbs_err}"
+    );
     assert!(validate_placement(&raw, ClusterBackend::Slurm).is_ok());
 }
 
@@ -218,7 +245,12 @@ fn parse_slurm_real_shaped_output() {
     assert!(cu01.usable);
     assert_eq!(cu01.partitions, ["CU".to_string()].into_iter().collect());
     assert_eq!(cu01.free_cpus(), Some(32));
-    assert_eq!(cu01.free_memory_mb(), Some(515000));
+    assert_eq!(
+        cu01.free_memory_mb(),
+        Some(46032),
+        "CR_CPU output (AllocMem=0, no AllocTRES mem) uses FreeMem"
+    );
+    assert_eq!(cu01.mem_allocated_mb, Some(515000 - 46032));
     assert_eq!(cu01.gpus_total, None);
 
     let cu07 = &nodes["cu07"];
@@ -230,6 +262,11 @@ fn parse_slurm_real_shaped_output() {
     assert_eq!(gpu01.gpus_allocated, Some(0));
     assert_eq!(gpu01.free_gpus(), Some(4));
     assert_eq!(gpu01.free_cpus(), Some(128));
+    assert_eq!(
+        gpu01.free_memory_mb(),
+        Some(67084),
+        "idle CR_CPU node also reports its FreeMem"
+    );
 
     let cu03 = &nodes["cu03"];
     assert_eq!(
@@ -264,6 +301,17 @@ fn parse_slurm_malformed_and_unusable_states() {
         "MIXED+DRAINING",
         "ALLOCATED+FAIL",
         "UNKNOWN",
+        "IDLE+RESERVED",
+        "IDLE+MAINTENANCE+RESERVED",
+        "IDLE+MAINT",
+        "MIXED+MAINTENANCE",
+        "ALLOCATED+RESERVED",
+        "IDLE+POWERED_DOWN",
+        "IDLE+POWER_DOWN",
+        "IDLE+PLANNED",
+        "IDLE+PERFCTRS",
+        "IDLE+REBOOT_ISSUED",
+        "IDLE+INVALID_REG",
     ] {
         let text =
             format!("NodeName=n CPUAlloc=0 CPUTot=2 RealMemory=10 State={state} Partitions=a\n");
@@ -276,6 +324,45 @@ fn parse_slurm_malformed_and_unusable_states() {
         let nodes = probes::parse_slurm_nodes(&text).unwrap();
         assert!(nodes["n"].usable, "{state} must be usable");
     }
+}
+
+#[test]
+fn parse_slurm_cr_cpu_memory_and_gpu_gres_variants() {
+    // Real-shaped CR_CPU output: AllocMem=0, no mem in AllocTRES, CPUAlloc>0,
+    // FreeMem well below RealMemory. Free memory must be FreeMem, not
+    // RealMemory - 0.
+    let cr_cpu = "\
+NodeName=fr01 CPUTot=64 CPUAlloc=32 RealMemory=515000 AllocMem=0 FreeMem=33364 State=MIXED Partitions=fr Gres=gpu:quadro:4(S:0-1) CfgTRES=cpu=64,mem=515000M AllocTRES=cpu=32,node=1,billing=32
+NodeName=fr02 CPUTot=64 CPUAlloc=0 RealMemory=515000 AllocMem=0 FreeMem=511000 State=IDLE Partitions=fr Gres=(null) CfgTRES=cpu=64,mem=515000M
+NodeName=fr03 CPUTot=64 CPUAlloc=8 RealMemory=515000 AllocMem=0 State=MIXED Partitions=fr Gres=(null) CfgTRES=cpu=64,mem=515000M
+NodeName=fr04 CPUTot=16 CPUAlloc=0 RealMemory=32000 AllocMem=0 State=IDLE Partitions=fr Gres=(null) CfgTRES=cpu=16,mem=32000M
+";
+    let nodes = probes::parse_slurm_nodes(cr_cpu).unwrap();
+    let fr01 = &nodes["fr01"];
+    assert_eq!(fr01.free_memory_mb(), Some(33364));
+    assert_eq!(fr01.gpus_total, Some(4), "Gres suffix (S:0-1) stripped");
+    assert_eq!(fr01.gpus_allocated, Some(0));
+    assert_eq!(nodes["fr02"].free_memory_mb(), Some(511000));
+    assert_eq!(
+        nodes["fr03"].free_memory_mb(),
+        None,
+        "allocated CR_CPU node without FreeMem stays unknown rather than claiming all free"
+    );
+    assert_eq!(
+        nodes["fr04"].free_memory_mb(),
+        Some(32000),
+        "idle node without FreeMem/AllocTRES uses zero allocation"
+    );
+
+    // Typed gres/gpu:<model> TRES keys are summed.
+    let typed = "\
+NodeName=g1 CPUTot=16 CPUAlloc=8 RealMemory=64000 AllocMem=4000 State=MIXED Partitions=gpu Gres=(null) CfgTRES=cpu=16,mem=64000M,gres/gpu:tesla=2,gres/gpu:a100=4 AllocTRES=cpu=8,mem=4000M,gres/gpu:tesla=1,gres/gpu:a100=2
+";
+    let parsed = probes::parse_slurm_nodes(typed).unwrap();
+    assert_eq!(parsed["g1"].gpus_total, Some(6));
+    assert_eq!(parsed["g1"].gpus_allocated, Some(3));
+    assert_eq!(parsed["g1"].free_gpus(), Some(3));
+    assert_eq!(parsed["g1"].free_memory_mb(), Some(60000));
 }
 
 const PBS_SAMPLE: &str = "\
@@ -358,6 +445,121 @@ fn parse_pbsnodes_text_and_json() {
 }
 
 #[test]
+fn parse_pbsnodes_torque_real_shape_and_flavor() {
+    // Real-shaped TORQUE/torque pbsnodes output (reviewer's csu-bioinfo
+    // slurm-torque sample): np/ntype/gpus plus a compound status line with
+    // memory in kb and a top-level jobs slot list.
+    let torque = "\
+tq01
+    state = mixed
+    np = 128
+    ntype = cluster
+    status = rectime=1700000000,varattr=,jobs=2,state=free,size=104857600kb,availmem=52428800kb,totmem=104857600kb,ncpus=128,physmem=104857600kb,loadave=0.00,netload=0,
+    jobs = 0-2/18.headnode, 5/19.headnode
+    gpus = 4
+    Mom = tq01
+tq02
+    state = free
+    np = 64
+    ntype = cluster
+    status = rectime=1700000000,ncpus=64,totmem=52428800kb,availmem=52428800kb
+    gres = gpu:tesla:2
+    Mom = tq02
+tq03
+    state = busy
+    np = 8
+    ntype = cluster
+    status = rectime=1700000000,ncpus=8,totmem=10485760kb,availmem=5242880kb
+    jobs = 0/77.sdb
+    Mom = tq03
+";
+    assert_eq!(probes::detect_pbsnodes_flavor(torque), PbsFlavor::Torque);
+    let pool = vec!["cpu".to_string()];
+    let nodes = probes::parse_pbsnodes_nodes(torque, &pool).unwrap();
+    assert_eq!(nodes.len(), 3);
+
+    let n1 = &nodes["tq01"];
+    assert!(n1.usable, "TORQUE mixed is usable");
+    assert!(n1.unrestricted_partitions, "no queue → any pool partition");
+    assert_eq!(n1.cpus_total, 128);
+    assert_eq!(n1.cpus_allocated, Some(4), "slot range 0-2 plus slot 5");
+    assert_eq!(n1.free_cpus(), Some(124));
+    assert_eq!(n1.mem_total_mb, 102_400);
+    assert_eq!(n1.mem_allocated_mb, Some(51_200));
+    assert_eq!(n1.free_memory_mb(), Some(51_200));
+    assert_eq!(n1.gpus_total, Some(4));
+    assert_eq!(
+        n1.gpus_allocated, None,
+        "TORQUE gpus= gives total but no allocation field"
+    );
+    assert_eq!(n1.free_gpus(), None, "unknown GPU free fails closed");
+
+    let n2 = &nodes["tq02"];
+    assert!(n2.usable);
+    assert_eq!(n2.cpus_total, 64);
+    assert_eq!(n2.cpus_allocated, Some(0), "no jobs + free state");
+    assert_eq!(n2.gpus_total, Some(2), "gres gpu:<model>:<count>");
+    assert_eq!(n2.mem_total_mb, 51_200);
+    assert_eq!(n2.free_memory_mb(), Some(51_200));
+
+    let n3 = &nodes["tq03"];
+    assert!(n3.usable);
+    assert_eq!(n3.cpus_allocated, Some(1));
+    assert_eq!(n3.free_memory_mb(), Some(5_120));
+
+    // Usable state set accepts TORQUE mixed/job-shared/job-sharing; rejects
+    // administratively unavailable or unknown states.
+    for state in [
+        "free",
+        "busy",
+        "mixed",
+        "job-exclusive",
+        "job-shared",
+        "job-sharing",
+        "time-shared",
+        "free,busy",
+    ] {
+        let sample = format!(
+            "n\n    state = {state}\n    np = 4\n    status = rectime=1,ncpus=4,totmem=1048576kb,availmem=1048576kb\n"
+        );
+        let parsed = probes::parse_pbsnodes_nodes(&sample, &pool).unwrap();
+        assert!(parsed["n"].usable, "{state} must be usable");
+    }
+    for state in [
+        "down",
+        "offline",
+        "stale",
+        "unknown",
+        "state-unknown",
+        "provisioning",
+        "free,offline",
+        "mixed,down",
+    ] {
+        let sample = format!(
+            "n\n    state = {state}\n    np = 4\n    status = rectime=1,ncpus=4,totmem=1048576kb,availmem=1048576kb\n"
+        );
+        let parsed = probes::parse_pbsnodes_nodes(&sample, &pool).unwrap();
+        assert!(!parsed["n"].usable, "{state} must be unusable");
+    }
+
+    // Torque node without jobs and not free: allocation stays unknown.
+    let unknown_jobs = "n\n    state = mixed\n    np = 8\n    status = rectime=1,ncpus=8,totmem=1048576kb,availmem=524288kb\n";
+    let parsed = probes::parse_pbsnodes_nodes(unknown_jobs, &pool).unwrap();
+    assert_eq!(parsed["n"].cpus_allocated, None);
+    assert_eq!(parsed["n"].mem_allocated_mb, Some(512));
+
+    // PBS Pro detection remains distinct.
+    assert_eq!(
+        probes::detect_pbsnodes_flavor(PBS_SAMPLE),
+        PbsFlavor::PbsPro
+    );
+    assert_eq!(
+        probes::detect_pbsnodes_flavor(r#"{"nodes": {}}"#),
+        PbsFlavor::PbsPro
+    );
+}
+
+#[test]
 fn parse_pbsnodes_malformed_output_fails_closed() {
     let pool = vec!["cpu".to_string()];
     assert!(probes::parse_pbsnodes_nodes("", &pool).is_err());
@@ -421,6 +623,153 @@ fn parse_qhost_queues_gpus_and_unreachable_hosts() {
 
     let dead = &nodes["dead03"];
     assert!(!dead.usable);
+}
+
+#[test]
+fn parse_qhost_real_decimals_queue_states_and_availability_only_gpus() {
+    let sample = "\
+HOSTNAME                ARCH         NCPU  NSOCK LOAD_AVG MEMTOT MEMUSE SWAPTO SWAPUS
+------------------------------------------------------------------------------------------
+nodeA                   lx-amd64       72      2    0.50  515.0G  100.0G      -      -
+   standard.q           BP          0/5/67
+   gpu.q                B           0/0/4
+   hc:gpu=2.000000
+    hc:slots=72.000000
+   hc:mem_free=415.0G
+nodeB                   lx-amd64       16      1    0.00   62.8G    1.0G      -      -
+   disabled.q           BP          0/1/15      d
+   suspended.q          BP          0/0/16      s
+   alarm.q              BP          0/0/16      a
+   unknown.q            BP          0/0/16      u
+   error.q              BP          0/0/16      E
+   normal.q             BP          0/2/14      -
+   all.q                BIP         0/0/16      S
+";
+    let sample_nodes = probes::parse_qhost_nodes(sample).unwrap();
+    let a = &sample_nodes["nodeA"];
+    assert!(a.usable);
+    assert_eq!(a.cpus_total, 72);
+    assert_eq!(a.cpus_allocated, Some(5));
+    assert_eq!(a.free_cpus(), Some(67));
+    assert_eq!(a.partitions.len(), 2);
+    assert!(a.partitions.contains("standard.q") && a.partitions.contains("gpu.q"));
+    // Decimal GPU value without `-st`: availability only. No fabricated
+    // total/allocation (least-allocated sees unknown), but GPU requests work.
+    assert_eq!(a.gpus_total, None);
+    assert_eq!(a.gpus_allocated, None);
+    assert_eq!(a.gpus_free_observed, Some(2));
+    assert_eq!(a.free_gpus(), Some(2));
+    assert!(a.has_gpus());
+
+    let b = &sample_nodes["nodeB"];
+    assert_eq!(
+        b.partitions,
+        ["normal.q".to_string()].into_iter().collect(),
+        "disabled/suspended/alarm/unknown/error/subordinate queues excluded"
+    );
+    assert_eq!(
+        b.cpus_allocated,
+        Some(3),
+        "used slots still count even when their queue is disabled"
+    );
+
+    // `-st` total/available decimals: total 4, allocated 2, free 2.
+    let with_totals = "\
+HOSTNAME ARCH NCPU MEMTOT MEMUSE
+--------------------------------
+nodeC lx-amd64 32 100G 1G
+   gpu.q B 0/2/30
+   hc:gpu=2.000000/4.000000
+   hc:slots=30.000000/32.000000
+";
+    let nodes = probes::parse_qhost_nodes(with_totals).unwrap();
+    let c = &nodes["nodeC"];
+    assert_eq!(c.gpus_total, Some(4));
+    assert_eq!(c.gpus_allocated, Some(2));
+    assert_eq!(c.free_gpus(), Some(2));
+
+    // Fractional GPU counts are rejected (unknown), never rounded: 0.5 is
+    // not 1 GPU and 2.5 is not 3.
+    for value in ["0.500000", "2.500000/4.000000", "2.000000/4.500000"] {
+        let frac = format!(
+            "HOSTNAME ARCH NCPU MEMTOT MEMUSE\n----------------------------\nnodeF lx-amd64 8 10G 1G\n   gpu.q B 0/0/7\n   hc:gpu={value}\n"
+        );
+        let parsed = probes::parse_qhost_nodes(&frac).unwrap();
+        let f = &parsed["nodeF"];
+        assert_eq!(f.gpus_total, None, "{value}");
+        assert_eq!(f.gpus_allocated, None, "{value}");
+        assert_eq!(f.gpus_free_observed, None, "{value}");
+        assert!(!f.has_gpus(), "{value}");
+    }
+
+    // GPU placement works on real decimal availability-only output, and a
+    // fresh probe showing the GPU consumed reduces (not double-counts) the
+    // prior reservation.
+    let policy = validated_with_fallback(&["gpu.q"], "first-fit", "fail");
+    let gpu_rule = rule_with("train", 1, Some("1G"), Some(1), None);
+    let mut state = PlacementState::default();
+    let decision = decide_placement(
+        &policy,
+        "train",
+        &gpu_rule,
+        None,
+        None,
+        1,
+        Ok(&sample_nodes),
+        &mut state,
+    )
+    .unwrap();
+    assert_eq!(decision.node, "nodeA");
+    let mut one_free = sample_nodes.clone();
+    one_free.get_mut("nodeA").unwrap().gpus_free_observed = Some(1);
+    assert_eq!(
+        state.reserved_on_node(&one_free["nodeA"]).gpus,
+        0,
+        "fresh qhost availability=1 already reflects the first GPU job"
+    );
+    let second_rule = rule_with("train2", 1, Some("1G"), Some(1), None);
+    let second = decide_placement(
+        &policy,
+        "train2",
+        &second_rule,
+        None,
+        None,
+        1,
+        Ok(&one_free),
+        &mut state,
+    )
+    .expect("second GPU must fit the one remaining reported GPU");
+    assert_eq!(second.node, "nodeA");
+    // With the second job only reserved (still availability=1), a third GPU
+    // request must fail closed rather than overcommit.
+    let third_rule = rule_with("train3", 1, Some("1G"), Some(1), None);
+    let err = decide_placement(
+        &policy,
+        "train3",
+        &third_rule,
+        None,
+        None,
+        1,
+        Ok(&one_free),
+        &mut state,
+    )
+    .unwrap_err();
+    assert!(err.contains("no usable eligible node"), "{err}");
+}
+
+#[test]
+fn parse_qhost_duplicate_host_reports_host_name() {
+    let dup = "\
+HOSTNAME ARCH NCPU MEMTOT MEMUSE
+--------------------------------
+nodeA lx-amd64 4 10G 1G
+nodeA lx-amd64 4 10G 1G
+";
+    let err = probes::parse_qhost_nodes(dup).unwrap_err();
+    assert!(
+        err.contains("duplicate host 'nodeA'"),
+        "must name the host, not a line number: {err}"
+    );
 }
 
 #[test]
@@ -551,20 +900,87 @@ fn parse_lsf_fails_closed_on_inconsistent_or_malformed_output() {
         probes::parse_lsf_nodes(&lsf_input(BHOSTS, LSHOSTS, LSLOAD, None, &missing_hosts)).is_err()
     );
 
-    // HOSTS naming an unknown host → incomplete snapshot.
+    // HOSTS naming an unknown host/group is conservatively unresolved for
+    // that queue only — it never fails the whole probe and never routes.
     let mut unknown_host = BTreeMap::new();
     unknown_host.insert(
         "gpu".to_string(),
         "QUEUE: gpu\n  HOSTS: ghost99\n".to_string(),
     );
+    let parsed = probes::parse_lsf_nodes(&lsf_input(BHOSTS, LSHOSTS, LSLOAD, None, &unknown_host))
+        .expect("unknown host group must not fail the whole probe");
+    for node in parsed.values() {
+        assert!(
+            node.partitions.is_empty(),
+            "unresolved queue must not be routed"
+        );
+        assert!(node.unresolved_partitions.contains("gpu"));
+    }
     assert!(
-        probes::parse_lsf_nodes(&lsf_input(BHOSTS, LSHOSTS, LSLOAD, None, &unknown_host)).is_err()
+        validate_snapshot_coverage(&parsed, &["gpu".to_string()]).is_ok(),
+        "an unresolved queue keeps snapshot coverage from rejecting other usable queues"
     );
 
     assert!(probes::parse_lsf_nodes(&lsf_input("", LSHOSTS, LSLOAD, None, &queues)).is_err());
     assert!(
         probes::parse_lsf_nodes(&lsf_input("garbage\n", LSHOSTS, LSLOAD, None, &queues)).is_err()
     );
+}
+
+#[test]
+fn parse_lsf_bqueues_host_groups_none_and_spaced_section_terminators() {
+    // Real bqueues forms: host groups with `+N`, `HOSTS: none`, and a next
+    // section key with spaces before the colon (`RERUNNABLE : yes`).
+    let mut queues = BTreeMap::new();
+    queues.insert(
+        "cpu".to_string(),
+        "QUEUE: cpu\n  HOSTS: hostA\n  RERUNNABLE : yes\n  NOTE: hostB\n".to_string(),
+    );
+    queues.insert(
+        "gpu".to_string(),
+        "QUEUE: gpu\n  HOSTS: monkey_ib+10 interconnect_ib+8\n  RERUNNABLE : yes\n".to_string(),
+    );
+    queues.insert(
+        "empty".to_string(),
+        "QUEUE: empty\n  HOSTS: none\n  RERUNNABLE : yes\n".to_string(),
+    );
+    let nodes = probes::parse_lsf_nodes(&lsf_input(BHOSTS, LSHOSTS, LSLOAD, None, &queues))
+        .expect("host groups, none, and spaced keys must parse");
+    assert_eq!(
+        nodes["hostA"].partitions,
+        ["cpu".to_string()].into_iter().collect(),
+        "RERUNNABLE : yes terminates HOSTS; NOTE content is not part of the list"
+    );
+    assert!(nodes["hostB"].partitions.is_empty());
+    for node in nodes.values() {
+        assert!(node.unresolved_partitions.contains("gpu"));
+        assert!(node.unresolved_partitions.contains("empty"));
+        assert!(!node.partitions.contains("gpu"));
+        assert!(!node.partitions.contains("empty"));
+    }
+    // The known `cpu` queue remains usable alongside the unresolved queues.
+    assert!(nodes["hostA"].in_partition("cpu"));
+    assert!(
+        validate_snapshot_coverage(
+            &nodes,
+            &["cpu".to_string(), "gpu".to_string(), "empty".to_string()]
+        )
+        .is_ok()
+    );
+    // Placement never routes to unresolved queues even though coverage passed.
+    let rule = rule_with("r", 1, Some("1G"), None, None);
+    let err = decide_placement(
+        &validated_with_fallback(&["gpu"], "first-fit", "fail"),
+        "r",
+        &rule,
+        None,
+        None,
+        1,
+        Ok(&nodes),
+        &mut PlacementState::default(),
+    )
+    .unwrap_err();
+    assert!(err.contains("no usable eligible node"), "{err}");
 }
 
 // ── selection engine ────────────────────────────────────────────────────
@@ -902,6 +1318,107 @@ fn array_chunks_check_per_element_but_reserve_every_element() {
 }
 
 #[test]
+fn reservations_reconcile_with_fresh_snapshot_allocations() {
+    // Reviewer repro: 8-CPU node, fallback=fail. r1 (5 CPU) is reserved;
+    // the next fresh probe already reports CPUAlloc=5 / free=3; r2 (3 CPU)
+    // must fit on the same node without double-counting r1.
+    let policy = validated_with_fallback(&["p"], "first-fit", "fail");
+    let first_rule = rule_with("r1", 5, Some("1G"), None, None);
+    let mut state = PlacementState::default();
+    let before = snapshot(vec![node("nodeA", &["p"], 8, 0, 100_000, 0, None)]);
+    let r1 = decide_placement(
+        &policy,
+        "r1",
+        &first_rule,
+        None,
+        None,
+        1,
+        Ok(&before),
+        &mut state,
+    )
+    .unwrap();
+    assert_eq!(r1.node, "nodeA");
+    assert_eq!(
+        state.reserved_on_node(&before["nodeA"]).cpus,
+        5,
+        "snapshot still shows the allocation unreflected, so full reservation counts"
+    );
+
+    let fresh = snapshot(vec![node("nodeA", &["p"], 8, 5, 100_000, 0, None)]);
+    assert_eq!(
+        state.reserved_on_node(&fresh["nodeA"]).cpus,
+        0,
+        "fresh CPUAlloc=5 already reflects r1's reservation"
+    );
+    let second_rule = rule_with("r2", 3, Some("1G"), None, None);
+    let r2 = decide_placement(
+        &policy,
+        "r2",
+        &second_rule,
+        None,
+        None,
+        1,
+        Ok(&fresh),
+        &mut state,
+    )
+    .expect("r2 must fit the remaining 3 free CPUs");
+    assert_eq!(r2.node, "nodeA");
+    assert_eq!(
+        state.reserved_on_node(&fresh["nodeA"]).cpus,
+        3,
+        "only r2's not-yet-reflected 3 CPUs remain reserved"
+    );
+    let third_rule = rule_with("r3", 1, Some("1G"), None, None);
+    let err = decide_placement(
+        &policy,
+        "r3",
+        &third_rule,
+        None,
+        None,
+        1,
+        Ok(&fresh),
+        &mut state,
+    )
+    .unwrap_err();
+    assert!(err.contains("no usable eligible node"), "{err}");
+}
+
+#[test]
+fn array_chunk_reservation_is_refcounted_per_settling_element() {
+    let request = PlacementRequest {
+        cpus: 2,
+        memory_mb: Some(1024),
+        gpus: 1,
+    };
+    let mut state = PlacementState::default();
+    let id = state.reserve("nodeA", "p", "arr", &request, 4);
+    assert_eq!(state.reserved_on("nodeA").cpus, 8);
+    assert_eq!(state.reserved_on("nodeA").memory_mb, 4096);
+    assert_eq!(state.reserved_on("nodeA").gpus, 4);
+    for expected_cpus in [6u64, 4, 2] {
+        assert!(state.release(id));
+        assert_eq!(state.reserved_on("nodeA").cpus, expected_cpus);
+        assert_eq!(
+            state.len(),
+            1,
+            "chunk reservation survives remaining elements"
+        );
+    }
+    assert!(state.release(id));
+    assert!(
+        state.is_empty(),
+        "reservation released after the last element"
+    );
+    assert!(!state.release(id), "release is idempotent");
+
+    // A submission failure releases the whole remaining chunk at once.
+    let id = state.reserve("nodeA", "p", "failed-arr", &request, 3);
+    assert!(state.release_all(id));
+    assert!(state.is_empty());
+    assert!(!state.release_all(id));
+}
+
+#[test]
 fn respect_rule_partition_narrows_or_is_superseded() {
     let snap = snapshot(vec![
         node("cpu01", &["cpu"], 8, 0, 2000, 0, None),
@@ -1061,6 +1578,48 @@ fn failed_or_partial_probe_uses_configured_fallback_after_validation() {
             .contains("timed out")
     );
 
+    // fallback=scheduler with rule-partition narrowing hands only the
+    // narrowed effective pool to the scheduler.
+    let narrowed_rule = rule_with("r", 1, Some("1G"), None, Some("gpu"));
+    let narrowed = decide_placement(
+        &scheduler,
+        "r",
+        &narrowed_rule,
+        Some("gpu"),
+        Some("cpu"),
+        1,
+        Err("probe failed".to_string()),
+        &mut PlacementState::default(),
+    )
+    .unwrap();
+    assert_eq!(narrowed.source, SOURCE_FALLBACK_SCHEDULER);
+    assert_eq!(narrowed.partition, "gpu");
+    assert_eq!(narrowed.node, SCHEDULER_NODE);
+
+    // respect_rule_partition=true still validates the FULL configured pool
+    // cover: a partial snapshot missing another pool partition falls back
+    // rather than silently selecting from the truncated view.
+    let narrowed_partial = decide_placement(
+        &validated_with_fallback(&["cpu", "gpu"], "first-fit", "profile-partition"),
+        "r",
+        &narrowed_rule,
+        Some("cpu"),
+        Some("cpu"),
+        1,
+        Ok(&partial),
+        &mut PlacementState::default(),
+    )
+    .unwrap();
+    assert_eq!(narrowed_partial.source, SOURCE_FALLBACK_PROFILE_PARTITION);
+    assert!(
+        narrowed_partial
+            .fallback_reason
+            .as_deref()
+            .unwrap()
+            .contains("incomplete"),
+        "{narrowed_partial:?}"
+    );
+
     // Probe failure + fail closes without any decision.
     let fail = validated_with_fallback(&["cpu", "gpu"], "first-fit", "fail");
     let err = decide_placement(
@@ -1129,6 +1688,8 @@ fn decision(partition: &str, node: &str, source: &str) -> PlacementDecision {
         source: source.to_string(),
         strategy: Some("first-fit".to_string()),
         fallback_reason: None,
+        pinned_node: (source == SOURCE_PLACEMENT && node != SCHEDULER_NODE)
+            .then(|| node.to_string()),
         reservation: None,
     }
 }
@@ -1143,6 +1704,10 @@ fn override_flags_match_each_scheduler_cli() {
     assert_eq!(
         placement_override_args(ClusterBackend::Pbs, &pinned),
         vec!["-q", "gpu", "-l", "host=gpu01"]
+    );
+    assert_eq!(
+        placement_override_args_with_flavor(ClusterBackend::Pbs, &pinned, Some(PbsFlavor::Torque)),
+        vec!["-q", "gpu", "-l", "nodes=gpu01"]
     );
     assert_eq!(
         placement_override_args(ClusterBackend::Sge, &pinned),
@@ -1204,4 +1769,64 @@ fn decision_labels_and_error_context_name_partition_and_node() {
         unpinned.error_context(),
         "chosen placement: partition 'gpu' (node chosen by scheduler)"
     );
+}
+
+#[test]
+fn real_node_named_scheduler_is_still_pinned() {
+    let snap = snapshot(vec![node("scheduler", &["gpu"], 8, 0, 100_000, 0, None)]);
+    let policy = validated(&["gpu"], "first-fit", ClusterBackend::Slurm);
+    let rule = rule_with("r", 1, Some("1G"), None, None);
+    let decision = decide_placement(
+        &policy,
+        "r",
+        &rule,
+        None,
+        None,
+        1,
+        Ok(&snap),
+        &mut PlacementState::default(),
+    )
+    .unwrap();
+    assert_eq!(decision.node, "scheduler");
+    assert_eq!(decision.node_pin(), Some("scheduler"));
+    assert_eq!(
+        placement_override_args(ClusterBackend::Slurm, &decision),
+        vec!["--partition=gpu", "--nodelist=scheduler"]
+    );
+    assert_eq!(
+        placement_override_args_with_flavor(
+            ClusterBackend::Pbs,
+            &decision,
+            Some(PbsFlavor::Torque)
+        ),
+        vec!["-q", "gpu", "-l", "nodes=scheduler"]
+    );
+    let json = serde_json::to_value(&decision).unwrap();
+    assert_eq!(json["node"], "scheduler");
+    let restored: PlacementDecision = serde_json::from_value(json).unwrap();
+    assert_eq!(
+        restored.node_pin(),
+        Some("scheduler"),
+        "a deserialized placement decision for a real node named scheduler remains pinned"
+    );
+    let normal: PlacementDecision =
+        serde_json::from_value(serde_json::to_value(pinned_decision_for_test()).unwrap()).unwrap();
+    assert_eq!(normal.node_pin(), Some("gpu01"));
+}
+
+fn pinned_decision_for_test() -> PlacementDecision {
+    decision("gpu", "gpu01", SOURCE_PLACEMENT)
+}
+
+#[test]
+fn unpinned_fallback_keeps_scheduler_node_representation() {
+    let unpinned = decision("compute", SCHEDULER_NODE, SOURCE_FALLBACK_PROFILE_PARTITION);
+    assert_eq!(unpinned.node_pin(), None);
+    assert_eq!(unpinned.label(), "compute");
+    let json = serde_json::to_value(&unpinned).unwrap();
+    assert_eq!(json["node"], "scheduler");
+    assert_eq!(json["source"], "fallback:profile-partition");
+    let restored: PlacementDecision = serde_json::from_value(json).unwrap();
+    assert_eq!(restored.node_pin(), None);
+    assert_eq!(restored.label(), "compute");
 }

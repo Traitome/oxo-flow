@@ -112,6 +112,21 @@ fn node_line(name: &str, partition: &str, cpus: u32, mem_mb: u64, free_mb: u64) 
     )
 }
 
+fn node_line_with_alloc(
+    name: &str,
+    partition: &str,
+    cpus: u32,
+    allocated: u32,
+    mem_mb: u64,
+    free_mb: u64,
+) -> String {
+    format!(
+        "NodeName={name} Arch=x86_64 CPUAlloc={allocated} CPUEfctv={cpus} CPUTot={cpus} \
+         Gres=(null) RealMemory={mem_mb} AllocMem=0 FreeMem={free_mb} State=IDLE \
+         Partitions={partition} CfgTRES=cpu={cpus},mem={mem_mb}M AllocTRES=cpu={allocated}\n"
+    )
+}
+
 // ── end-to-end placement on the mock SLURM scheduler ────────────────────
 
 #[test]
@@ -833,6 +848,169 @@ memory = "12G"
 }
 
 #[test]
+fn feature_off_waiting_has_no_reason_query_and_unchanged_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    sched_dir(root);
+    write_profile(
+        root,
+        "slurm",
+        r#"
+[cluster]
+backend = "slurm"
+partition = "cpu"
+max_submitted = 1
+poll_interval = "100ms"
+"#,
+    );
+    write_workflow(
+        root,
+        r#"
+[workflow]
+name = "placement-off-waiting"
+
+[[rules]]
+name = "step"
+output = ["step.txt"]
+shell = "echo ok > step.txt"
+[rules.resources]
+threads = 1
+memory = "4G"
+"#,
+    );
+    let bin = root.join("wait-off-bin");
+    write_exec(
+        &bin,
+        "sbatch",
+        "mkdir -p \"$MOCK_SCHEDULER_DIR/jobs/1\"\necho PENDING > \"$MOCK_SCHEDULER_DIR/jobs/1/state\"\necho 0:0 > \"$MOCK_SCHEDULER_DIR/jobs/1/exit_code\"\necho 1",
+    );
+    write_exec(
+        &bin,
+        "squeue",
+        "dir=\"$MOCK_SCHEDULER_DIR\"\nfmt=\"%i|%t\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -o) fmt=\"$2\"; shift 2;; *) shift;; esac; done\nif [ \"${fmt#*%r}\" != \"$fmt\" ]; then echo \"$*\" >> \"$dir/reason-calls.log\"; echo \"1|Resources\"; exit 0; fi\ncount_file=\"$dir/squeue.count\"\nn=$(cat \"$count_file\" 2>/dev/null || echo 0)\nn=$((n + 1))\necho \"$n\" > \"$count_file\"\nif [ \"$n\" -le 12 ]; then state=PENDING; else state=COMPLETED; echo COMPLETED > \"$dir/jobs/1/state\"; fi\nline=\"$fmt\"\nline=${line//%i/1}\nline=${line//%T/$state}\nline=${line//%t/$state}\necho \"$line\"",
+    );
+    let path = format!(
+        "{}:{}:{}",
+        bin.display(),
+        fixtures_dir().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut cmd = Command::new(workspace_bin("oxo-flow"));
+    cmd.args(["run", "wf.oxoflow", "--profile", "slurm"])
+        .current_dir(root)
+        .env("NO_COLOR", "1")
+        .env("PATH", path)
+        .env("MOCK_SCHEDULER_DIR", sched_dir(root));
+    let out = cmd.output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "feature-off waiting run failed:\n{stderr}"
+    );
+    assert!(
+        !sched_dir(root).join("scontrol-calls.log").exists(),
+        "feature-off must not probe"
+    );
+    assert!(
+        !sched_dir(root).join("reason-calls.log").exists(),
+        "feature-off WAITING must not query pending reasons"
+    );
+    let events = events(root);
+    let waiting = events
+        .iter()
+        .find(|e| e["t"] == "WAITING" && e["rule"] == "step")
+        .unwrap_or_else(|| panic!("no WAITING event: {events:?}"));
+    let reason = waiting["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("pending for ") && reason.ends_with('s') && !reason.contains('('),
+        "feature-off WAITING text must stay `pending for Ns`: {waiting}"
+    );
+    let seconds = &reason["pending for ".len()..reason.len() - 1];
+    assert!(
+        !seconds.is_empty() && seconds.chars().all(|c| c.is_ascii_digit()),
+        "unexpected feature-off WAITING text: {reason}"
+    );
+    assert!(waiting.get("placement").is_none(), "{waiting}");
+}
+
+#[test]
+fn fresh_snapshot_reflecting_reservation_does_not_double_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    sched_dir(root);
+    write_profile(
+        root,
+        "slurm",
+        r#"
+[cluster]
+backend = "slurm"
+partition = "p"
+max_submitted = 2
+poll_interval = "50ms"
+
+[cluster.placement]
+partitions = ["p"]
+strategy = "first-fit"
+fallback = "fail"
+"#,
+    );
+    write_workflow(
+        root,
+        r#"
+[workflow]
+name = "placement-fresh"
+
+[[rules]]
+name = "a5"
+output = ["a5.txt"]
+shell = "echo a > a5.txt"
+[rules.resources]
+threads = 5
+memory = "1G"
+
+[[rules]]
+name = "b3"
+output = ["b3.txt"]
+shell = "echo b > b3.txt"
+[rules.resources]
+threads = 3
+memory = "1G"
+"#,
+    );
+    // Call 1 (a5 placement) sees CPUAlloc=0; call 2 (b3 placement, after
+    // a5's submission) sees CPUAlloc=5 on the same 8-CPU node. b3 (3 CPU)
+    // must fit the remaining 3 CPUs without double-counting a5's reservation.
+    std::fs::write(
+        sched_dir(root).join("scontrol.call-1"),
+        node_line_with_alloc("n1", "p", 8, 0, 100_000, 100_000),
+    )
+    .unwrap();
+    std::fs::write(
+        sched_dir(root).join("scontrol.call-2"),
+        node_line_with_alloc("n1", "p", 8, 5, 100_000, 90_000),
+    )
+    .unwrap();
+
+    let out = run(root, &["--profile", "slurm"], &[]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "fresh-snapshot placement failed:\n{stderr}"
+    );
+    for instance in ["a5", "b3"] {
+        let status = placement_status(root, instance);
+        assert_eq!(status["placement"]["node"], "n1", "{instance}: {status}");
+        assert_eq!(status["placement"]["source"], "placement", "{instance}");
+    }
+    let probes = std::fs::read_to_string(sched_dir(root).join("scontrol-calls.log")).unwrap();
+    assert_eq!(
+        probes.lines().count(),
+        2,
+        "one probe per placement: {probes}"
+    );
+}
+
+#[test]
 fn feature_off_runs_no_probe_and_keeps_submission_argv_unchanged() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -1004,7 +1182,7 @@ partitions = ["cpu"]
 
 #[test]
 fn invalid_placement_values_rejected_on_run_dry_run_and_submit() {
-    let cases: [(&str, &str, &str); 10] = [
+    let cases: [(&str, &str, &str); 11] = [
         (
             "random strategy",
             "strategy = \"random\"",
@@ -1029,6 +1207,11 @@ fn invalid_placement_values_rejected_on_run_dry_run_and_submit() {
             "comma partition",
             "partitions = [\"cpu,gpu\"]",
             "contains a comma",
+        ),
+        (
+            "option-like partition",
+            "partitions = [\"-cpu\"]",
+            "starts with '-'",
         ),
         (
             "empty match",
@@ -1137,6 +1320,72 @@ partition = "cpu"
         assert!(stderr.contains(expected), "{label}: {stderr}");
         assert!(!root.join("out").exists(), "{label}: no output directory");
     }
+}
+
+#[test]
+fn pbs_scheduler_fallback_rejected_across_cli_surfaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    sched_dir(root);
+    write_profile(
+        root,
+        "pbs",
+        "[cluster]\nbackend = \"pbs\"\npartition = \"cpu\"\n",
+    );
+    write_workflow(
+        root,
+        r#"
+[workflow]
+name = "pbs-scheduler-fallback"
+
+[[rules]]
+name = "step"
+output = ["step.txt"]
+shell = "echo ok > step.txt"
+
+[cluster]
+backend = "pbs"
+partition = "cpu"
+
+[cluster.placement]
+partitions = ["cpu", "gpu"]
+fallback = "scheduler"
+"#,
+    );
+    let dry = dry_run(root, &["--profile", "pbs", "--json"]);
+    assert!(
+        !dry.status.success(),
+        "dry-run must reject PBS scheduler fallback"
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+    let blocker = doc["blocked"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["code"] == "CLUSTER_PLACEMENT")
+        .unwrap_or_else(|| panic!("no CLUSTER_PLACEMENT blocker: {doc}"));
+    assert!(
+        blocker["message"]
+            .as_str()
+            .unwrap()
+            .contains("not supported on PBS"),
+        "{blocker}"
+    );
+
+    let run_out = run(root, &["--profile", "pbs"], &[]);
+    let stderr = String::from_utf8_lossy(&run_out.stderr);
+    assert!(!run_out.status.success());
+    assert!(stderr.contains("not supported on PBS"), "{stderr}");
+
+    let submit = oxo_flow(
+        root,
+        &["cluster", "submit", "wf.oxoflow", "-b", "pbs", "-o", "out"],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&submit.stderr);
+    assert!(!submit.status.success());
+    assert!(stderr.contains("not supported on PBS"), "{stderr}");
+    assert!(!root.join("out").exists());
 }
 
 #[test]
@@ -1483,11 +1732,39 @@ memory = "12G"
     assert!(human.status.success(), "{stderr}");
     assert!(stderr.contains("Placement:"), "{stderr}");
     assert!(stderr.contains("strategy = most-free"), "{stderr}");
+    assert!(
+        stderr.contains("probe_timeout = 5s"),
+        "human output must format probe_timeout without double suffix: {stderr}"
+    );
+    assert!(!stderr.contains("5ss"), "{stderr}");
     assert!(stderr.contains("eligible pool: cpu, gpu"), "{stderr}");
     assert!(
         !sched_dir(root).join("scontrol-calls.log").exists(),
         "human default dry-run must not probe either"
     );
+
+    // Millisecond probe_timeout formats as `500ms` (not `500mss`).
+    write_profile(
+        root,
+        "slurm_ms",
+        r#"
+[cluster]
+backend = "slurm"
+partition = "cpu"
+
+[cluster.placement]
+partitions = ["cpu", "gpu"]
+probe_timeout = "500ms"
+"#,
+    );
+    let ms = dry_run(root, &["--profile", "slurm_ms"]);
+    let ms_stderr = String::from_utf8_lossy(&ms.stderr);
+    assert!(ms.status.success(), "{ms_stderr}");
+    assert!(
+        ms_stderr.contains("probe_timeout = 500ms"),
+        "millisecond timeout formatting: {ms_stderr}"
+    );
+    assert!(!ms_stderr.contains("mss"), "{ms_stderr}");
 }
 
 #[test]
@@ -1559,6 +1836,91 @@ gpu = 1
         stderr.contains("rule 'small' -> partition 'gpu', node 'gpu01' (source: placement)"),
         "{stderr}"
     );
+}
+
+#[test]
+fn resolve_placement_accounts_for_array_chunk_size_and_reservations() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    sched_dir(root);
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    for s in ["S1", "S2", "S3", "S4"] {
+        std::fs::write(root.join(format!("data/{s}.txt")), format!("{s}\n")).unwrap();
+    }
+    write_profile(
+        root,
+        "slurm",
+        r#"
+[cluster]
+backend = "slurm"
+partition = "work"
+max_submitted = 4
+max_array_size = 2
+
+[cluster.placement]
+partitions = ["work"]
+strategy = "first-fit"
+fallback = "fail"
+"#,
+    );
+    write_workflow(
+        root,
+        r#"
+[workflow]
+name = "resolve-array"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S1", "S2", "S3", "S4"]
+
+[[rules]]
+name = "step"
+input = ["data/{sample}.txt"]
+output = ["out/{sample}.txt"]
+shell = "mkdir -p out && cp data/{sample}.txt out/{sample}.txt"
+[rules.resources]
+threads = 4
+memory = "1G"
+"#,
+    );
+    // 6-CPU nodes: per-element 4 CPU fits, but a 2-element chunk reserves 8
+    // and must exhaust n1 for the next chunk. Ignoring chunk size (elements=1)
+    // would place S1/S2 on n1 and fail S3/S4 with fallback=fail.
+    write_scontrol_out(
+        root,
+        &format!(
+            "{}{}",
+            node_line("n1", "work", 6, 100_000, 100_000),
+            node_line("n2", "work", 6, 100_000, 100_000),
+        ),
+    );
+    let resolved = dry_run(
+        root,
+        &["--profile", "slurm", "--resolve-placement", "--json"],
+    );
+    assert!(
+        resolved.status.success(),
+        "--resolve-placement failed:\n{}",
+        String::from_utf8_lossy(&resolved.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&resolved.stdout).unwrap();
+    let entries = doc["placement"]["resolved"].as_array().unwrap();
+    assert_eq!(entries.len(), 4, "{doc}");
+    let nodes: Vec<&str> = entries
+        .iter()
+        .map(|entry| {
+            assert_eq!(entry["source"], "placement", "{entry}");
+            entry["node"].as_str().unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(nodes[0], nodes[1], "chunk 1 shares one node: {nodes:?}");
+    assert_eq!(nodes[2], nodes[3], "chunk 2 shares one node: {nodes:?}");
+    assert_ne!(
+        nodes[0], nodes[2],
+        "chunk 1's 2-element reservation must move chunk 2 off n1: {nodes:?}"
+    );
+    let probes = std::fs::read_to_string(sched_dir(root).join("scontrol-calls.log")).unwrap();
+    assert_eq!(probes.lines().count(), 1, "resolve probes once: {probes}");
 }
 
 #[test]

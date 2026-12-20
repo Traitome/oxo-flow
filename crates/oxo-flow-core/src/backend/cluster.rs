@@ -17,6 +17,31 @@ use chrono::Utc;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+/// Bounded grace after killing a probe process group while waiting for the
+/// child to be reaped.
+const PROBE_KILL_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+/// Bounded grace for probe output pipes to close after the child exits.
+const PROBE_PIPE_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
+struct BoundedCommandOutput {
+    success: bool,
+    code: Option<i32>,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+async fn read_child_pipe<R>(pipe: Option<R>) -> Vec<u8>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    if let Some(mut pipe) = pipe {
+        let _ = pipe.read_to_end(&mut bytes).await;
+    }
+    bytes
+}
+
 /// Append the chosen partition/node context to a scheduler submission
 /// error (issue #1663).
 fn attach_placement_context(error: OxoFlowError, context: &str) -> OxoFlowError {
@@ -1231,6 +1256,23 @@ fn finish_script(script: &str, backend: &ClusterBackend, workdir: &Path) -> Stri
     format!("{}{tail}", deduped.join("\n"))
 }
 
+/// Input for [`ClusterExecutor::resolve_placements`] (dry-run
+/// `--resolve-placement`): one planned rule plus the metadata the driver's
+/// array grouping uses (template, dependencies, workdir).
+#[derive(Debug, Clone)]
+pub struct PlacementResolutionInput {
+    /// Rule instance name.
+    pub name: String,
+    /// Expanded rule definition.
+    pub rule: crate::rule::Rule,
+    /// Template this instance expanded from (array-grouping key).
+    pub template: String,
+    /// Instance dependencies (array-grouping key).
+    pub dependencies: Vec<String>,
+    /// Run working directory (array-grouping key).
+    pub workdir: PathBuf,
+}
+
 /// Cluster executor: renders scripts with the existing directive generator
 /// and maps submit/poll/cancel/logs onto each scheduler's CLI.
 pub struct ClusterExecutor {
@@ -1258,6 +1300,13 @@ pub struct ClusterExecutor {
     /// This run's in-flight placement reservations (per-submission node
     /// capacity accounting).
     placement_state: std::sync::Mutex<crate::placement::PlacementState>,
+    /// PBS/OpenPBS vs TORQUE flavor detected from the last successful
+    /// `pbsnodes` probe, selecting `-l host=<n>` vs `-l nodes=<n>`.
+    pbs_flavor: std::sync::Mutex<Option<crate::placement::PbsFlavor>>,
+    /// Bounded backoff cache for a failed probe (issue #1663 review): a wide
+    /// ready wave must not repeat the full timeout chain per rule.
+    probe_failure_cache:
+        std::sync::Mutex<Option<(std::time::Instant, crate::placement::probes::ProbeFailure)>>,
 }
 
 impl ClusterExecutor {
@@ -1271,6 +1320,8 @@ impl ClusterExecutor {
             secret_refs: std::collections::BTreeMap::new(),
             placement: None,
             placement_state: std::sync::Mutex::new(crate::placement::PlacementState::default()),
+            pbs_flavor: std::sync::Mutex::new(None),
+            probe_failure_cache: std::sync::Mutex::new(None),
         }
     }
 
@@ -1337,6 +1388,104 @@ impl ClusterExecutor {
         }
     }
 
+    /// Run one read-only command under a bounded timeout, placing it in its
+    /// own process group so a timeout kills the command and every descendant
+    /// it spawned (never leaking grandchildren). Output pipes are bounded by
+    /// [`PROBE_PIPE_GRACE`], so a descendant that survives in the group and
+    /// keeps a pipe open cannot hang the probe.
+    async fn run_bounded_command(
+        &self,
+        program: &str,
+        args: &[&str],
+        timeout: std::time::Duration,
+    ) -> std::result::Result<BoundedCommandOutput, String> {
+        let resolved = self.scheduler_program(program);
+        let mut cmd = tokio::process::Command::new(&resolved);
+        cmd.args(args)
+            .envs(self.env.iter().cloned())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        {
+            cmd.process_group(0);
+        }
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to run '{}': {e}", resolved.display()))?;
+        let pid = child.id();
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+        let mut stdout_task = tokio::spawn(read_child_pipe(stdout_pipe));
+        let mut stderr_task = tokio::spawn(read_child_pipe(stderr_pipe));
+        let deadline = std::time::Instant::now() + timeout;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        Self::kill_probe_process_group(pid, &mut child).await;
+                        stdout_task.abort();
+                        stderr_task.abort();
+                        return Err(format!(
+                            "'{program}' timed out after {}",
+                            crate::placement::format_duration_label(timeout)
+                        ));
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+                Err(error) => {
+                    Self::kill_probe_process_group(pid, &mut child).await;
+                    stdout_task.abort();
+                    stderr_task.abort();
+                    return Err(format!("failed to wait for '{program}': {error}"));
+                }
+            }
+        };
+        let collected = tokio::time::timeout(PROBE_PIPE_GRACE, async {
+            let stdout: Vec<u8> = (&mut stdout_task).await.unwrap_or_default();
+            let stderr: Vec<u8> = (&mut stderr_task).await.unwrap_or_default();
+            (stdout, stderr)
+        })
+        .await;
+        let (stdout, stderr) = match collected {
+            Ok(pair) => pair,
+            Err(_) => {
+                Self::kill_descendant_group(pid);
+                stdout_task.abort();
+                stderr_task.abort();
+                return Err(format!(
+                    "'{program}' did not close its output pipes after exiting"
+                ));
+            }
+        };
+        Ok(BoundedCommandOutput {
+            success: status.success(),
+            code: status.code(),
+            stdout,
+            stderr,
+        })
+    }
+
+    async fn kill_probe_process_group(pid: Option<u32>, child: &mut tokio::process::Child) {
+        Self::kill_descendant_group(pid);
+        let _ = child.start_kill();
+        let _ = tokio::time::timeout(PROBE_KILL_GRACE, child.wait()).await;
+    }
+
+    fn kill_descendant_group(pid: Option<u32>) {
+        #[cfg(unix)]
+        if let Some(pid) = pid {
+            let _ = nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(pid as i32),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+        }
+        #[cfg(not(unix))]
+        let _ = pid;
+    }
+
     /// Run one read-only probe command with a bounded timeout. Stdout is
     /// returned as text; timeout / spawn failure / non-zero exit are probe
     /// failures (never partial data).
@@ -1346,29 +1495,11 @@ impl ClusterExecutor {
         args: &[&str],
         timeout: std::time::Duration,
     ) -> std::result::Result<String, String> {
-        let resolved = self.scheduler_program(program);
-        let mut cmd = tokio::process::Command::new(&resolved);
-        cmd.args(args)
-            .envs(self.env.iter().cloned())
-            .kill_on_drop(true)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        let output = match tokio::time::timeout(timeout, cmd.output()).await {
-            Err(_) => {
-                return Err(format!(
-                    "'{program}' timed out after {}s",
-                    timeout.as_secs().max(1)
-                ));
-            }
-            Ok(Err(e)) => {
-                return Err(format!("failed to run '{}': {e}", resolved.display()));
-            }
-            Ok(Ok(out)) => out,
-        };
-        if !output.status.success() {
+        let output = self.run_bounded_command(program, args, timeout).await?;
+        if !output.success {
             return Err(format!(
                 "'{program}' exited {}: {}",
-                output.status.code().unwrap_or(-1),
+                output.code.unwrap_or(-1),
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
@@ -1392,10 +1523,30 @@ impl ClusterExecutor {
             }
             ProbeKind::Pbsnodes => {
                 let text = self.run_probe_cmd("pbsnodes", &["-a"], timeout).await?;
-                probes::parse_pbsnodes_nodes(&text, &policy.partitions)
+                let nodes = probes::parse_pbsnodes_nodes(&text, &policy.partitions)?;
+                let flavor = probes::detect_pbsnodes_flavor(&text);
+                let mut guard = self
+                    .pbs_flavor
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                *guard = Some(flavor);
+                Ok(nodes)
             }
             ProbeKind::Qhost => {
-                let text = self.run_probe_cmd("qhost", &["-q", "-F"], timeout).await?;
+                // Prefer `-st` (Altair/Univa Grid Engine) so `-F` reports
+                // `available/total`; older SGE releases reject `-st`, in
+                // which case fall back to plain `-q -F` and model the
+                // reported availability honestly (no fabricated allocation).
+                let text = match self
+                    .run_probe_cmd("qhost", &["-q", "-F", "-st"], timeout)
+                    .await
+                {
+                    Ok(text) => text,
+                    Err(error) if Self::unsupported_qhost_st(&error) => {
+                        self.run_probe_cmd("qhost", &["-q", "-F"], timeout).await?
+                    }
+                    Err(error) => return Err(error),
+                };
                 probes::parse_qhost_nodes(&text)
             }
             ProbeKind::Bhosts => {
@@ -1424,7 +1575,31 @@ impl ClusterExecutor {
         }
     }
 
+    /// True when a failed `qhost -q -F -st` invocation looks like an older
+    /// SGE binary that does not recognize `-st` (as opposed to a transient
+    /// scheduler failure, which must not trigger a second call).
+    fn unsupported_qhost_st(error: &str) -> bool {
+        let lower = error.to_ascii_lowercase();
+        [
+            "illegal option",
+            "invalid option",
+            "unknown option",
+            "unrecognized option",
+            "unsupported option",
+            "bad option",
+            "unknown argument",
+            "not supported",
+            "usage:",
+        ]
+        .iter()
+        .any(|marker| lower.contains(marker))
+    }
+
     /// Probe with bounded retries ([`crate::placement::PROBE_ATTEMPTS`]).
+    /// A terminal failure is cached for
+    /// [`crate::placement::PROBE_FAILURE_BACKOFF_SECS`] seconds so a wave of
+    /// ready rules does not replay the full timeout chain per submission.
+    /// Successful probes are never cached; feature-off never reaches here.
     async fn probe_inventory(
         &self,
         policy: &crate::placement::ValidatedPlacement,
@@ -1432,12 +1607,31 @@ impl ClusterExecutor {
         BTreeMap<String, crate::placement::NodeInfo>,
         crate::placement::probes::ProbeFailure,
     > {
+        let backoff = std::time::Duration::from_secs(crate::placement::PROBE_FAILURE_BACKOFF_SECS);
+        {
+            let guard = self
+                .probe_failure_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((failed_at, failure)) = guard.as_ref()
+                && failed_at.elapsed() < backoff
+            {
+                return Err(failure.clone());
+            }
+        }
         let mut last = String::new();
         for _attempt in 1..=crate::placement::PROBE_ATTEMPTS {
             match self.probe_inventory_once(policy).await {
                 Ok(nodes) => {
                     match crate::placement::validate_snapshot_coverage(&nodes, &policy.partitions) {
-                        Ok(()) => return Ok(nodes),
+                        Ok(()) => {
+                            let mut guard = self
+                                .probe_failure_cache
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            *guard = None;
+                            return Ok(nodes);
+                        }
                         // A configured pool partition with no reported nodes
                         // is a transient partial snapshot until proven
                         // otherwise: retry, then fall back — never select
@@ -1448,10 +1642,18 @@ impl ClusterExecutor {
                 Err(message) => last = message,
             }
         }
-        Err(crate::placement::probes::ProbeFailure {
+        let failure = crate::placement::probes::ProbeFailure {
             attempts: crate::placement::PROBE_ATTEMPTS,
             message: last,
-        })
+        };
+        {
+            let mut guard = self
+                .probe_failure_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard = Some((std::time::Instant::now(), failure.clone()));
+        }
+        Err(failure)
     }
 
     /// Decide placement from a probe result using shared `state`.
@@ -1489,11 +1691,17 @@ impl ClusterExecutor {
 
     /// Probe the scheduler once and resolve would-be placements for `rules`
     /// without submitting or mutating scheduler state (dry-run
-    /// `--resolve-placement`, issue #1663). Reservations are simulated in a
-    /// throwaway state so the preview spreads choices like the real run.
+    /// `--resolve-placement`, issue #1663). Rules that the driver would
+    /// batch into one scheduler array (same template, array-grouping
+    /// signature, and dependency set) share one decision and reserve
+    /// `chunk.len()` elements, chunked at `max_array_size` and
+    /// `max_submitted`; reservations live in a throwaway state so later
+    /// chunks/rules see the in-flight capacity like the real run.
     pub async fn resolve_placements(
         &self,
-        rules: &[(String, crate::rule::Rule)],
+        rules: &[PlacementResolutionInput],
+        max_array_size: usize,
+        max_submitted: usize,
     ) -> Result<Vec<(String, crate::placement::PlacementDecision)>> {
         let policy = self
             .placement
@@ -1505,12 +1713,58 @@ impl ClusterExecutor {
             })?;
         let snapshot = self.probe_inventory(policy).await;
         let mut state = crate::placement::PlacementState::default();
+        let chunk_limit = max_array_size.max(1).min(max_submitted.max(1));
+        let mut used = vec![false; rules.len()];
+        let mut decisions: BTreeMap<String, crate::placement::PlacementDecision> = BTreeMap::new();
+        for start in 0..rules.len() {
+            if used[start] {
+                continue;
+            }
+            used[start] = true;
+            let signature = crate::backend::driver::array_group_signature(
+                &rules[start].rule,
+                &rules[start].template,
+                &rules[start].dependencies,
+                &rules[start].workdir,
+            );
+            let mut batch = vec![start];
+            for idx in start + 1..rules.len() {
+                if used[idx] {
+                    continue;
+                }
+                let other = crate::backend::driver::array_group_signature(
+                    &rules[idx].rule,
+                    &rules[idx].template,
+                    &rules[idx].dependencies,
+                    &rules[idx].workdir,
+                );
+                if other == signature {
+                    used[idx] = true;
+                    batch.push(idx);
+                }
+            }
+            for chunk in batch.chunks(chunk_limit) {
+                let first = &rules[chunk[0]];
+                let decision = self
+                    .decide_with_snapshot(
+                        policy,
+                        &first.name,
+                        &first.rule,
+                        chunk.len(),
+                        &snapshot,
+                        &mut state,
+                    )
+                    .map_err(|message| OxoFlowError::Config { message })?;
+                for idx in chunk {
+                    decisions.insert(rules[*idx].name.clone(), decision.clone());
+                }
+            }
+        }
         let mut out = Vec::with_capacity(rules.len());
-        for (name, rule) in rules {
-            let decision = self
-                .decide_with_snapshot(policy, name, rule, 1, &snapshot, &mut state)
-                .map_err(|message| OxoFlowError::Config { message })?;
-            out.push((name.clone(), decision));
+        for input in rules {
+            if let Some(decision) = decisions.remove(&input.name) {
+                out.push((input.name.clone(), decision));
+            }
         }
         Ok(out)
     }
@@ -1747,6 +2001,21 @@ impl super::ExecutorBackend for ClusterExecutor {
         state.release(id);
     }
 
+    async fn release_placement_all(&self, decision: &crate::placement::PlacementDecision) {
+        let Some(id) = decision.reservation else {
+            return;
+        };
+        let mut state = self
+            .placement_state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.release_all(id);
+    }
+
+    async fn release_placement_element(&self, decision: &crate::placement::PlacementDecision) {
+        self.release_placement(decision).await;
+    }
+
     async fn submit_with_placement(
         &self,
         script_path: &Path,
@@ -1762,7 +2031,15 @@ impl super::ExecutorBackend for ClusterExecutor {
             ensure_log_dirs(&script, &self.workdir);
         }
         let path_str = script_path.to_string_lossy().to_string();
-        let overrides = crate::placement::placement_override_args(self.backend, decision);
+        let flavor = {
+            let guard = self
+                .pbs_flavor
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *guard
+        };
+        let overrides =
+            crate::placement::placement_override_args_with_flavor(self.backend, decision, flavor);
         let (program, args): (&str, Vec<String>) = match self.backend {
             ClusterBackend::Slurm => {
                 let mut args = vec!["--parsable".to_string()];
@@ -1795,11 +2072,21 @@ impl super::ExecutorBackend for ClusterExecutor {
         if job_ids.is_empty() {
             return HashMap::new();
         }
+        // Bounded like the probe: a hung squeue/qstat must never stall the
+        // WAITING heartbeat. Only placement-enabled runs call this at all.
+        let timeout = self.placement.as_ref().map_or_else(
+            || std::time::Duration::from_secs(crate::placement::DEFAULT_PROBE_TIMEOUT_SECS),
+            |policy| policy.probe_timeout,
+        );
         match self.backend {
             ClusterBackend::Slurm => {
                 let list = job_ids.join(",");
                 let out = match self
-                    .run_cmd("squeue", &["-j", &list, "--noheader", "-o", "%i|%r"])
+                    .run_probe_cmd(
+                        "squeue",
+                        &["-j", &list, "--noheader", "-o", "%i|%r"],
+                        timeout,
+                    )
                     .await
                 {
                     Ok(out) => out,
@@ -1809,11 +2096,7 @@ impl super::ExecutorBackend for ClusterExecutor {
                     }
                 };
                 let mut reasons = HashMap::new();
-                for line in String::from_utf8_lossy(&out.stdout)
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                {
+                for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
                     let Some((id, reason)) = line.split_once('|') else {
                         continue;
                     };
@@ -1837,17 +2120,16 @@ impl super::ExecutorBackend for ClusterExecutor {
                 // to squeue's pending reason.
                 let mut args = vec!["-f"];
                 args.extend(job_ids.iter().map(String::as_str));
-                let out = match self.run_cmd("qstat", &args).await {
+                let out = match self.run_probe_cmd("qstat", &args, timeout).await {
                     Ok(out) => out,
                     Err(err) => {
                         tracing::warn!("qstat pending-reason query failed: {err}");
                         return HashMap::new();
                     }
                 };
-                let text = String::from_utf8_lossy(&out.stdout);
                 let mut reasons = HashMap::new();
                 let mut current: Option<String> = None;
-                for line in text.lines() {
+                for line in out.lines() {
                     let trimmed = line.trim();
                     if let Some(rest) = trimmed.strip_prefix("Job Id:") {
                         current = Some(rest.trim().to_string());
@@ -6579,6 +6861,7 @@ mod placement_probe_tests {
             source: crate::placement::SOURCE_PLACEMENT.to_string(),
             strategy: Some("first-fit".to_string()),
             fallback_reason: None,
+            pinned_node: Some("gpu01".to_string()),
             reservation: None,
         }
     }
@@ -6648,6 +6931,97 @@ mod placement_probe_tests {
         );
         let calls = std::fs::read_to_string(&log).unwrap();
         assert_eq!(calls.lines().count(), 2, "bounded to two attempts: {calls}");
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn placement_probe_timeout_reports_fractional_duration_and_kills_process_group() {
+        let bin = tempfile::tempdir().unwrap();
+        let pid_file = bin.path().join("grandchild.pid");
+        write_scheduler_shim(
+            bin.path(),
+            "scontrol",
+            &format!(
+                "sleep 30 &\necho $! > {pid}\nwait\n",
+                pid = pid_file.display()
+            ),
+        );
+        let mut raw = placement_raw(&["compute"], "first-fit");
+        raw.probe_timeout = Some("500ms".to_string());
+        raw.fallback = Some("fail".to_string());
+        let exec = ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf())
+            .with_placement(Some(raw))
+            .unwrap();
+        let started = std::time::Instant::now();
+        let err = exec
+            .choose_placement(&placement_rule("r", 1, None), 1)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("timed out after 500ms") && !err.contains("after 1s"),
+            "fractional timeout must be reported accurately: {err}"
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "bounded kill must finish promptly: {:?}",
+            started.elapsed()
+        );
+        let pid_text = std::fs::read_to_string(&pid_file).unwrap_or_default();
+        let pid = pid_text.trim().to_string();
+        assert!(!pid.is_empty(), "shim should have recorded grandchild pid");
+        let alive = |pid: &str| {
+            std::process::Command::new("kill")
+                .args(["-0", pid])
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline && alive(&pid) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(
+            !alive(&pid),
+            "process-group kill must terminate grandchildren (pid {pid})"
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn placement_probe_failure_is_cached_for_the_run() {
+        let bin = tempfile::tempdir().unwrap();
+        let log = bin.path().join("calls");
+        write_scheduler_shim(
+            bin.path(),
+            "scontrol",
+            &format!("echo \"$*\" >> {log}\nexit 1", log = log.display()),
+        );
+        let exec = ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf())
+            .with_placement(Some(placement_raw(&["compute"], "first-fit")))
+            .unwrap();
+        let rule = placement_rule("r", 1, Some("1G"));
+        for i in 0..3 {
+            let decision = exec
+                .choose_placement(&rule, 1)
+                .await
+                .unwrap()
+                .expect("fallback decision");
+            assert_eq!(
+                decision.source,
+                crate::placement::SOURCE_FALLBACK_PROFILE_PARTITION,
+                "call {i}"
+            );
+        }
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(
+            calls.lines().count(),
+            2,
+            "a failed probe retries twice once, then serves cached failure: {calls}"
+        );
     }
 
     #[tokio::test]
@@ -6862,6 +7236,99 @@ q1 lx-amd64 16 1 0.0 64.0G 1.0G - 0.0
 
     #[tokio::test]
     #[cfg(unix)]
+    async fn pbs_torque_probe_uses_nodes_pin_flag_on_submit() {
+        let script_dir = tempfile::tempdir().unwrap();
+        let script = script_dir.path().join("job.sh");
+        std::fs::write(&script, "#!/bin/bash\ntrue\n").unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        write_scheduler_shim(
+            bin.path(),
+            "pbsnodes",
+            "cat <<'EOF'\n\
+tq01\n    state = mixed\n    np = 8\n    ntype = cluster\n    status = rectime=1,ncpus=8,totmem=1048576kb,availmem=1048576kb\n    jobs = 0/1.job\n    gpus = 4\nEOF",
+        );
+        let log = bin.path().join("qsub-args");
+        write_scheduler_shim(
+            bin.path(),
+            "qsub",
+            &format!(
+                "printf '%s\\n' \"$@\" > {log}\necho 456",
+                log = log.display()
+            ),
+        );
+        let exec = ClusterExecutor::new(ClusterBackend::Pbs, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf())
+            .with_placement(Some(placement_raw(&["gpu"], "first-fit")))
+            .unwrap();
+        let decision = exec
+            .choose_placement(&placement_rule("p", 1, Some("1G")), 1)
+            .await
+            .unwrap()
+            .expect("decision");
+        assert_eq!(decision.node, "tq01");
+        let id = exec
+            .submit_with_placement(&script, Some(&decision))
+            .await
+            .unwrap();
+        assert_eq!(id, "456");
+        let args: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "-q".to_string(),
+                "gpu".to_string(),
+                "-l".to_string(),
+                "nodes=tq01".to_string(),
+                script.to_string_lossy().into_owned(),
+            ],
+            "TORQUE node pin must use -l nodes=<host>"
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn array_chunk_reservation_releases_incrementally_via_executor() {
+        let bin = tempfile::tempdir().unwrap();
+        write_scheduler_shim(
+            bin.path(),
+            "scontrol",
+            "echo 'NodeName=n1 CPUAlloc=0 CPUTot=8 RealMemory=100000 AllocMem=0 FreeMem=90000 State=IDLE Partitions=p CfgTRES=cpu=8,mem=100000M AllocTRES='",
+        );
+        let exec = ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf())
+            .with_placement(Some(placement_raw(&["p"], "first-fit")))
+            .unwrap();
+        let rule = placement_rule("arr", 2, Some("1G"));
+        let decision = exec
+            .choose_placement(&rule, 4)
+            .await
+            .unwrap()
+            .expect("decision");
+        assert!(decision.reservation.is_some());
+        {
+            let state = exec.placement_state.lock().unwrap();
+            assert_eq!(state.reserved_on("n1").cpus, 8, "4 elements × 2 CPUs");
+        }
+        for expected in [6u64, 4, 2] {
+            exec.release_placement(&decision).await;
+            let state = exec.placement_state.lock().unwrap();
+            assert_eq!(
+                state.reserved_on("n1").cpus,
+                expected,
+                "each settled element releases only its own share"
+            );
+        }
+        exec.release_placement(&decision).await;
+        let state = exec.placement_state.lock().unwrap();
+        assert!(state.is_empty(), "last element frees the chunk reservation");
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
     async fn submit_with_placement_scheduler_fallback_uses_native_multi_queue_syntax() {
         let script_dir = tempfile::tempdir().unwrap();
         let script = script_dir.path().join("job.sh");
@@ -6872,6 +7339,7 @@ q1 lx-amd64 16 1 0.0 64.0G 1.0G - 0.0
             source: crate::placement::SOURCE_FALLBACK_SCHEDULER.to_string(),
             strategy: Some("first-fit".to_string()),
             fallback_reason: Some("probe failed".to_string()),
+            pinned_node: None,
             reservation: None,
         };
         let cases: [(&ClusterBackend, &str, &str, Vec<&str>); 3] = [
@@ -6949,6 +7417,66 @@ q1 lx-amd64 16 1 0.0 64.0G 1.0G - 0.0
         assert!(
             err.contains("chosen placement: partition 'gpu', node 'gpu01'"),
             "{err}"
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn sge_qhost_falls_back_without_st_and_uses_decimal_gpu() {
+        let bin = tempfile::tempdir().unwrap();
+        let log = bin.path().join("args");
+        write_scheduler_shim(
+            bin.path(),
+            "qhost",
+            &format!(
+                "echo \"$*\" >> {log}\n\
+                 case \" $* \" in *\" -st \"*) echo 'qhost: illegal option -- s' >&2; exit 2;; esac\n\
+                 printf 'HOSTNAME ARCH NCPU MEMTOT MEMUSE\\nnodeA lx-amd64 16 64G 1G\\n   gpu.q B 0/0/16\\n   hc:gpu=2.000000\\n'",
+                log = log.display()
+            ),
+        );
+        let mut raw = placement_raw(&["gpu.q"], "first-fit");
+        raw.match_dims = Some(vec!["cpus".to_string(), "gpu".to_string()]);
+        let exec = ClusterExecutor::new(ClusterBackend::Sge, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf())
+            .with_placement(Some(raw))
+            .unwrap();
+        let mut rule = placement_rule("gpu", 1, None);
+        rule.resources.gpu = Some(1);
+        let decision = exec
+            .choose_placement(&rule, 1)
+            .await
+            .unwrap()
+            .expect("decision");
+        assert_eq!(decision.partition, "gpu.q");
+        assert_eq!(decision.node, "nodeA");
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = calls.lines().collect();
+        assert_eq!(lines.len(), 2, "first -st attempt then fallback: {calls}");
+        assert!(
+            lines[0].contains("-st") && !lines[1].contains("-st"),
+            "{calls}"
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn pending_reasons_query_is_bounded_by_probe_timeout() {
+        let bin = tempfile::tempdir().unwrap();
+        write_scheduler_shim(bin.path(), "squeue", "sleep 30");
+        let mut raw = placement_raw(&["compute"], "first-fit");
+        raw.probe_timeout = Some("500ms".to_string());
+        let exec = ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf())
+            .with_placement(Some(raw))
+            .unwrap();
+        let started = std::time::Instant::now();
+        let reasons = exec.pending_reasons(&["1".to_string()]).await;
+        assert!(reasons.is_empty(), "{reasons:?}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "pending-reason query must be bounded: {:?}",
+            started.elapsed()
         );
     }
 

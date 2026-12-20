@@ -453,7 +453,7 @@ impl RunState<'_, '_> {
                             Ok(id) => id,
                             Err(error) => {
                                 if let Some(placement) = &placement {
-                                    driver.backend.release_placement(placement).await;
+                                    driver.backend.release_placement_all(placement).await;
                                 }
                                 let error = placement_context_error(error, placement.as_ref());
                                 return driver.fail_with_cancel(&*inflight, error).await;
@@ -654,7 +654,7 @@ impl RunState<'_, '_> {
                             Ok(id) => id,
                             Err(error) => {
                                 if let Some(placement) = &placement {
-                                    driver.backend.release_placement(placement).await;
+                                    driver.backend.release_placement_all(placement).await;
                                 }
                                 let error = placement_context_error(error, placement.as_ref());
                                 return driver.fail_with_cancel(&*inflight, error).await;

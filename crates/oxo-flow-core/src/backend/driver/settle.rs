@@ -9,7 +9,7 @@
 //! already knows what finished.
 
 use super::{
-    InFlight, PENDING_HEARTBEAT_ROUNDS, RequiredFailure, RunState, UNKNOWN_SETTLE_ROUNDS, emit,
+    InFlight, PENDING_HEARTBEAT_ROUNDS, RequiredFailure, RunState, UNKNOWN_SETTLE_ROUNDS,
     emit_with_placement, record_t, return_record_failure, sanitize, terminal_resources,
     withheld_array_resources, write_status_full, write_status_with_placement,
 };
@@ -162,10 +162,12 @@ impl RunState<'_, '_> {
                 .collect();
             waiting.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(b.0)));
             // Scheduler pending reason (issue #1663; `squeue %r` on SLURM,
-            // best-effort elsewhere). Unsupported/missing is tolerated —
-            // the WAITING event then carries only the elapsed wait.
+            // best-effort elsewhere). Placement-enabled runs only: feature-off
+            // runs must issue no extra scheduler query and keep the historical
+            // `pending for Ns` wording byte-identical. Unsupported/missing is
+            // tolerated — the WAITING event then carries only the elapsed wait.
             let waiting_ids: Vec<String> = waiting.iter().map(|(id, _, _)| (*id).clone()).collect();
-            let pending_reasons = if waiting_ids.is_empty() {
+            let pending_reasons = if waiting_ids.is_empty() || !driver.backend.has_placement() {
                 std::collections::HashMap::new()
             } else {
                 driver.backend.pending_reasons(&waiting_ids).await
@@ -234,7 +236,7 @@ impl RunState<'_, '_> {
                         blind_rounds = unknown_rounds.get(id).copied().unwrap_or(0),
                         "job left the queue but no terminal state is available from the scheduler or accounting store — settling as FAILED with exit code unknown; verify via the rule's output files"
                     );
-                    emit(
+                    emit_with_placement(
                         &mut *events,
                         "FAILED",
                         &f.rule,
@@ -242,6 +244,7 @@ impl RunState<'_, '_> {
                         Some(
                             "terminal state unavailable (no accounting store?) — verify via output files",
                         ),
+                        f.placement.as_ref(),
                     );
                     statuses.insert(id.clone(), BackendJobStatus::Failed);
                 }
@@ -323,8 +326,10 @@ impl RunState<'_, '_> {
                 }
             }
             for (job_id, f, status) in settled {
-                // Issue #1663: the job is terminal — release its placement
-                // reservation (idempotent; array elements share one id).
+                // Issue #1663: the job is terminal — release this array
+                // element from its placement reservation (array chunk
+                // reservations are refcounted and freed after the last
+                // element settles).
                 if let Some(placement) = &f.placement {
                     driver.backend.release_placement(placement).await;
                 }
@@ -425,12 +430,13 @@ impl RunState<'_, '_> {
                                             "checkpoint settle hook failed"
                                         );
                                     }
-                                    emit(
+                                    emit_with_placement(
                                         &mut *events,
                                         "FAILED",
                                         &f.rule,
                                         Some(&job_id),
                                         Some(&e.to_string()),
+                                        f.placement.as_ref(),
                                     );
                                     continue;
                                 }
@@ -521,12 +527,13 @@ impl RunState<'_, '_> {
                                             "checkpoint settle hook failed"
                                         );
                                     }
-                                    emit(
+                                    emit_with_placement(
                                         &mut *events,
                                         "FAILED",
                                         &f.rule,
                                         Some(&job_id),
                                         record.skip_reason.as_deref(),
+                                        f.placement.as_ref(),
                                     );
                                     records.push(record);
                                     continue;

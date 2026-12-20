@@ -306,31 +306,48 @@ struct InFlight {
     placement: Option<crate::placement::PlacementDecision>,
 }
 
+/// Scheduler-visible array-grouping signature shared by the driver (which
+/// batches ready rule instances into one scheduler array) and the dry-run
+/// placement resolver (which previews the same chunked decisions). Two
+/// instances are array-eligible only when every directive a scheduler could
+/// split on agrees, their template and dependency set match, and they run in
+/// the same workdir; the environment is included so conda vs docker
+/// instances never share an array.
+pub fn array_group_signature(
+    rule: &crate::rule::Rule,
+    template: &str,
+    dependencies: &[String],
+    workdir: &std::path::Path,
+) -> String {
+    let mut deps = dependencies.to_vec();
+    deps.sort();
+    format!(
+        "{template}|{}|{}|{}|{}|{}|{:?}|{}|{}",
+        rule.effective_threads(),
+        rule.effective_memory().unwrap_or_default(),
+        rule.resources.time_limit.as_deref().unwrap_or_default(),
+        rule.resources.partition.as_deref().unwrap_or_default(),
+        rule.resources
+            .gpu_spec
+            .as_ref()
+            .map(|g| format!("{:?}", g))
+            .unwrap_or_else(|| rule
+                .resources
+                .gpu
+                .map(|n| n.to_string())
+                .unwrap_or_default()),
+        rule.environment,
+        deps.join(","),
+        workdir.display(),
+    )
+}
+
 /// Scheduler-visible directive signature: two instances are array-eligible
 /// only when every directive a scheduler could split on agrees (issue #74
 /// phase 3). The environment is included — conda vs docker instances must
 /// never share an array.
 fn array_key(sr: &ScheduledRule) -> String {
-    format!(
-        "{}|{}|{}|{}|{}|{:?}|{}",
-        sr.rule.effective_threads(),
-        sr.rule.effective_memory().unwrap_or_default(),
-        sr.rule.resources.time_limit.as_deref().unwrap_or_default(),
-        sr.rule.resources.partition.as_deref().unwrap_or_default(),
-        sr.rule
-            .resources
-            .gpu_spec
-            .as_ref()
-            .map(|g| format!("{:?}", g))
-            .unwrap_or_else(|| sr
-                .rule
-                .resources
-                .gpu
-                .map(|n| n.to_string())
-                .unwrap_or_default()),
-        sr.rule.environment,
-        sr.workdir.display(),
-    )
+    array_group_signature(&sr.rule, &sr.template, &sr.dependencies, &sr.workdir)
 }
 
 /// Do two instances depend on the same set of rules?

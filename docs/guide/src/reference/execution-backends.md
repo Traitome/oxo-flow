@@ -121,44 +121,74 @@ this table records each adapter's commands, fields, and override syntax.
 
 | Backend | Probe command(s) | Fields parsed | Submit overrides (before script path) |
 |---|---|---|---|
-| SLURM | `scontrol show node -o` | `NodeName`, `Partitions`, `State`, `CPUAlloc`/`CPUTot`, `RealMemory`, `AllocMem`/`AllocTRES mem` (MB), `CfgTRES gres/gpu` or `Gres gpu:…`, `AllocTRES gres/gpu` | `--partition=<p> [--nodelist=<n>]`; scheduler fallback `--partition=p1,p2` |
-| PBS/Torque | `pbsnodes -a` (text, or recognized JSON) | node blocks: `state`, `queue`, `resources_available.ncpus` (fallback `pcpus`), `resources_available.mem`, `resources_assigned.ncpus`/`.mem`, optional `*_available.ngpus`/`gpus` + assigned | `-q <p> [-l host=<n>]` (scheduler fallback rejected at plan time) |
-| SGE | `qhost -q -F` | header-indexed `NCPU`, `MEMTOT`, `MEMUSE`; queue lines `<qname> <type> <reserved>/<used>/<avail>` (membership + used slots); resource lines `<src>:<name>=<value>` (`gpu` numeric only) | `-q <p> [-l h=<n>]`; scheduler fallback `-q p1,p2` |
-| LSF | `bhosts -X`, `lshosts`, `lsload`, `bqueues -l <partition>`, optional `bhosts -gpu` | status/`MAX`/`NJOBS` from `bhosts`; `ncpus`/`maxmem`/`RESOURCES ngpus=` from `lshosts`; available `mem` from `lsload`; `HOSTS` from `bqueues`; GPU rows from `bhosts -gpu` | `-q <p> [-m <n>]`; scheduler fallback `-q "p1 p2"` |
+| SLURM | `scontrol show node -o` | `NodeName`, `Partitions`, `State` (allowlist `IDLE`/`MIXED`/`ALLOCATED` with no flags), `CPUAlloc`/`CPUTot`, `RealMemory`, `AllocMem`/`AllocTRES mem` or `FreeMem` on CR_CPU clusters, `CfgTRES gres/gpu` (or typed `gres/gpu:<model>`) or `Gres gpu:…` with `(...)` suffix stripped | `--partition=<p> [--nodelist=<n>]`; scheduler fallback `--partition=p1,p2` |
+| PBS/Torque | `pbsnodes -a` (text, or recognized JSON) | PBS Pro: `state`, `queue`, `resources_available.ncpus`/`mem`, `resources_assigned.*`, optional `ngpus`/`gpus`; TORQUE: `state`, `np`, compound `status` (`ncpus`, `totmem`/`physmem`/`availmem` in kb), `jobs` slot list, `gpus`/`gres` | `-q <p> [-l host=<n>]` for PBS Pro/OpenPBS; `-q <p> [-l nodes=<n>]` for TORQUE; scheduler fallback rejected at plan time |
+| SGE | `qhost -q -F -st` (fallback `qhost -q -F` on older SGE rejecting `-st`) | header-indexed `NCPU`, `MEMTOT`, `MEMUSE`; queue lines `<qname> <type> <reserved>/<used>/<avail> [state]` (usable states empty/`-` only); resource lines `<src>:<name>=<value>` with decimal `gpu` counts (`2.000000[/4.000000]`) | `-q <p> [-l h=<n>]`; scheduler fallback `-q p1,p2` |
+| LSF | `bhosts -X`, `lshosts`, `lsload`, `bqueues -l <partition>`, optional `bhosts -gpu` | status/`MAX`/`NJOBS` from `bhosts`; `ncpus`/`maxmem`/`RESOURCES ngpus=` from `lshosts`; available `mem` from `lsload`; `HOSTS` from `bqueues` (`all`, `none`, host groups, spaced-colon section keys); GPU rows from `bhosts -gpu` | `-q <p> [-m <n>]`; scheduler fallback `-q "p1 p2"` |
 
 Details worth knowing:
 
 - **Fail-closed parsing.** Any malformed/partial probe output fails the
-  attempt; `probe_timeout` bounds each command; failures and snapshots
-  missing a configured pool partition retry once (`PROBE_ATTEMPTS = 2`),
-  then take the configured fallback (or fail closed for `fallback = "fail"`).
-  A node whose value for a `match` dimension is unknown does not match.
-- **SLURM memory.** Free memory is `RealMemory − max(AllocMem, AllocTRES
-  mem)`; `AllocTRES` carries the real allocation on sites where `AllocMem`
-  reads 0. Usable states are `IDLE`/`MIXED`/`ALLOCATED` without
-  `DRAIN`/`DRAINING`/`DOWN`/`FAIL`/`NOT_RESPONDING` flags (real output uses
-  `IDLE+DRAIN`, `DOWN+NOT_RESPONDING`).
-- **PBS.** A `queue =` node attribute restricts the node to that queue;
-  nodes without the attribute are unassociated and eligible for every pool
-  partition (PBS semantics). Missing `resources_assigned.*` fields stay
-  unknown, so the corresponding `match` dimension fails closed.
-- **SGE.** `qhost` has no per-host administrative state column; hosts
-  reporting `-` in CPU/memory are unreachable and excluded. CPU allocation
-  is the sum of queue-line used slots capped at `NCPU`; a host with no queue
-  lines has unknown CPU allocation and no partition membership. Only a
-  numeric host `gpu` resource is recognized — site-specific GPU complex
-  names (e.g. `cuda`) stay unknown and do not satisfy GPU requests.
+  attempt; `probe_timeout` bounds each command and kills the probe's process
+  group on timeout; failures and snapshots missing a configured pool
+  partition retry once (`PROBE_ATTEMPTS = 2`), then take the configured
+  fallback (or fail closed for `fallback = "fail"`). A terminal failure is
+  cached for 30s within the run so a wide ready wave does not replay the
+  timeout chain. A node whose value for a `match` dimension is unknown does
+  not match.
+- **SLURM memory and states.** Free memory is `RealMemory − max(AllocMem,
+  AllocTRES mem)` when that allocation is positive; on `CR_CPU` clusters
+  (`AllocMem=0`, no `mem` in `AllocTRES`) the node's `FreeMem` is used
+  instead. If `FreeMem` is also absent, an idle node is treated as fully
+  free and an allocated node's memory is unknown (fail closed). Usable
+  states are base `IDLE`/`MIXED`/`ALLOCATED` with **no** additional state
+  flag; any flag (`DRAIN`, `DOWN`, `RESERVED`, `MAINT`/`MAINTENANCE`,
+  `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`, `PERFCTRS`, `REBOOT_ISSUED`,
+  `INVALID_REG`, …) excludes the node.
+- **PBS/TORQUE.** A `queue =` node attribute restricts the node to that
+  queue; nodes without the attribute are unassociated and eligible for
+  every pool partition (PBS semantics). PBS Pro/OpenPBS fields are parsed
+  as before; TORQUE `np` gives CPU total (fallback status `ncpus`), status
+  `totmem`/`physmem` give total memory and `availmem` gives free memory
+  (kb → MB), the top-level `jobs = <slot>[/<jobid>], …` list (ranges count
+  every slot) gives allocated CPUs, and `gpus = N` / `gres` gives GPU total.
+  Allocation the output does not expose stays unknown and its `match`
+  dimension fails closed. Usable states include `mixed`, `job-shared`, and
+  `job-sharing` alongside `free`, `busy`, `job-exclusive`, `time-shared`;
+  down/offline/stale/unknown/provisioning tokens exclude the node. The
+  detected flavor selects `-l nodes=<host>` (TORQUE) vs `-l host=<host>`
+  (PBS Pro/OpenPBS) on submit.
+- **SGE.** Hosts reporting `-` in CPU/memory are unreachable and excluded.
+  CPU allocation is the sum of queue-line used slots capped at `NCPU`; a
+  host with no queue lines has unknown CPU allocation and no partition
+  membership. A queue line whose state field is empty/`-` is eligible; any
+  state flag (`u`, `a`/`A`, `C`, `s`/`S`, `d`/`D`, `E`, `c`, `o`, `P`, or a
+  combination) excludes that queue while its used slots still count.
+  `qhost -q -F -st` supplies `available/total`; when an older SGE rejects
+  `-st` the fallback `qhost -q -F` reports availability only, modeled as
+  observed free capacity with unknown total/allocation (no fabricated 0%
+  allocation for `least-allocated`). Decimal values (`2.000000`) are
+  parsed as floats; fractional GPU counts (e.g. `0.5`) are rejected as
+  unknown rather than rounded. Site-specific GPU complex names (e.g.
+  `cuda`) stay unknown.
 - **LSF.** `bhosts` does not report allocated slots; `NJOBS` (capped at
   `MAX`) is treated as occupied slots, conservatively excluding a node that
   may still have free slots. Free memory is `maxmem − lsload mem`; a host
   missing from any of the three primary outputs is a partial-snapshot
   failure. GPU capacity is best-effort (`bhosts -gpu` row count; otherwise a
   numeric `ngpus=` in `lshosts` gives a total with unknown allocation, which
-  fails a GPU match closed).
-- **Pending reasons.** `WAITING` events append the scheduler pending reason
-  where available: SLURM `squeue -j <ids> --noheader -o "%i|%r"` (`Resources`,
-  `Priority`, `Dependency`, `JobArrayTaskLimit`, …), PBS `qstat -f` `comment`
-  field; SGE/LSF currently fall back to the elapsed wait only.
+  fails a GPU match closed). `bqueues -l` `HOSTS` host groups (`name+N`),
+  unknown host names, and `HOSTS: none` mark that queue unresolved/empty —
+  never routed to, but other queues remain usable and snapshot coverage
+  does not fail; `KEY : value` headers (spaces before the colon) terminate
+  the `HOSTS` section.
+- **Pending reasons.** Only placement-enabled runs query them (feature-off
+  runs issue no extra scheduler call and keep `pending for Ns`): `WAITING`
+  events append the scheduler pending reason where available — SLURM
+  `squeue -j <ids> --noheader -o "%i|%r"` (`Resources`, `Priority`,
+  `Dependency`, `JobArrayTaskLimit`, …), PBS `qstat -f` `comment`; SGE/LSF
+  fall back to the elapsed wait only. The query is bounded by
+  `probe_timeout` and uses the same process-group kill path.
 - **Submission errors** append the chosen placement context
   (`chosen placement: partition '<p>', node '<n>'` or `(node chosen by
   scheduler)`), preserving the scheduler's own error text.

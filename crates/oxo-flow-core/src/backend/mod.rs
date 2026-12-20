@@ -517,9 +517,22 @@ pub trait ExecutorBackend: Send + Sync {
         Ok(None)
     }
 
-    /// Release a placement reservation once the submission reaches a
-    /// terminal state (or fails before submission). Idempotent.
+    /// Release one array element (or a plain job) from a placement
+    /// reservation when it reaches a terminal state. Array chunks share one
+    /// reservation id; the backend refcounts remaining elements and frees the
+    /// reservation only after the last one settles. Idempotent.
     async fn release_placement(&self, _decision: &crate::placement::PlacementDecision) {}
+    /// Release a placement reservation entirely after a submission failed
+    /// before any element reached the scheduler. Default delegates to the
+    /// per-element release (sufficient for backends without shared
+    /// array-chunk reservations).
+    async fn release_placement_all(&self, decision: &crate::placement::PlacementDecision) {
+        self.release_placement(decision).await;
+    }
+    /// Backwards-compatible alias for [`Self::release_placement`].
+    async fn release_placement_element(&self, decision: &crate::placement::PlacementDecision) {
+        self.release_placement(decision).await;
+    }
     /// [`Self::submit`] with an optional placement decision so the backend
     /// can add scheduler-native override flags (partition + node pin)
     /// without rewriting the rendered script. The default delegates to

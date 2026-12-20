@@ -850,15 +850,44 @@ async fn dry_run_command_inner(
         };
         let executor = oxo_flow_core::backend::cluster::ClusterExecutor::new(backend, job_config)
             .with_placement(cluster.placement.clone())?;
-        let rules_for_resolve: Vec<(String, oxo_flow_core::rule::Rule)> = planned_names
-            .iter()
-            .filter_map(|name| {
-                config
-                    .get_rule(name)
-                    .map(|rule| ((*name).to_string(), rule.clone()))
-            })
-            .collect();
-        resolved_placement = Some(executor.resolve_placements(&rules_for_resolve).await?);
+        let rules_for_resolve: Vec<oxo_flow_core::backend::cluster::PlacementResolutionInput> =
+            planned_names
+                .iter()
+                .filter_map(|name| {
+                    let rule = config.get_rule(name)?.clone();
+                    let template = config.template_of(name).unwrap_or(name).to_string();
+                    let dependencies = dag.dependencies(name).unwrap_or_default();
+                    Some(oxo_flow_core::backend::cluster::PlacementResolutionInput {
+                        name: (*name).to_string(),
+                        rule,
+                        template,
+                        dependencies,
+                        workdir: executor_workdir.clone(),
+                    })
+                })
+                .collect();
+        let driver_defaults = oxo_flow_core::backend::driver::DriverConfig::default();
+        let max_array_size = cluster
+            .max_array_size
+            .unwrap_or(driver_defaults.max_array_size);
+        let mut max_submitted = cluster
+            .max_submitted
+            .unwrap_or(driver_defaults.max_submitted);
+        // Mirror run_cluster's `[resource_budget] max_jobs` clamp so the
+        // previewed array chunk size matches the run's in-flight cap.
+        if let Some(max_jobs) = config
+            .resource_budget
+            .as_ref()
+            .and_then(|budget| budget.max_jobs)
+            && max_submitted > max_jobs
+        {
+            max_submitted = max_jobs;
+        }
+        resolved_placement = Some(
+            executor
+                .resolve_placements(&rules_for_resolve, max_array_size, max_submitted)
+                .await?,
+        );
     }
 
     // ── Protected-tree drift (issue #935 P1) — read-only ──────────────────
@@ -1511,7 +1540,7 @@ async fn dry_run_command_inner(
     if let Some(policy) = &validated_placement {
         eprintln!();
         eprintln!(
-            "{} partitions = [{}], strategy = {}, match = [{}], probe = {}, probe_timeout = {}s, \
+            "{} partitions = [{}], strategy = {}, match = [{}], probe = {}, probe_timeout = {}, \
              respect_rule_partition = {}, fallback = {}",
             "Placement:".bold(),
             policy.partitions.join(", "),

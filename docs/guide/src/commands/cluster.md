@@ -579,21 +579,28 @@ fallback   = "profile-partition"       # profile-partition | fail | scheduler
 ```
 
 Before each submission the engine probes the scheduler's normalized node
-inventory (read-only, bounded by `probe_timeout`, retried once on failure
-or an incomplete snapshot), filters nodes by state and by the request
-dimensions in `match` (subtracting this run's in-flight reservations), and
-selects one `(partition, node)` with `first-fit`, `most-free`, or
-`least-allocated`. It submits with scheduler-native override flags
-(SLURM `--partition=<p> [--nodelist=<n>]`; PBS `-q <p> [-l host=<n>]`; SGE
-`-q <p> [-l h=<n>]`; LSF `-q <p> [-m <n>]`), leaving `extra_args` appended
-last in the script. Without `[cluster.placement]` no probe runs and rendered
-scripts and submission argv are byte-identical to previous releases.
+inventory (read-only, bounded by `probe_timeout`, process-group killed on
+timeout, retried once on failure or an incomplete snapshot), filters nodes
+by state and by the request dimensions in `match` (subtracting only this
+run's still-unreflected in-flight reservations, so fresh-snapshot
+allocations are not double-counted), and selects one `(partition, node)`
+with `first-fit`, `most-free`, or `least-allocated`. It submits with
+scheduler-native override flags (SLURM `--partition=<p> [--nodelist=<n>]`;
+PBS Pro/OpenPBS `-q <p> [-l host=<n>]`; TORQUE `-q <p> [-l nodes=<n>]`;
+SGE `-q <p> [-l h=<n>]`; LSF `-q <p> [-m <n>]`). Placement's CLI overrides
+win over script directives, including `extra_args`; without
+`[cluster.placement]` no probe runs and rendered scripts and submission argv
+are byte-identical to previous releases. A terminal probe failure is cached
+for 30s within the run so a wide ready wave does not repeat the timeout
+chain.
 
 The full contract — validation, state rules per scheduler, strategies and
 tie-breaks, array behavior (one decision per chunk, resources checked per
-element), fallback modes, observability (`status.json`, `events.jsonl`,
-`cluster status`, checkpoint `rule_runs.<rule>.placement`), and scheduler
-limitations — is in the [workflow format reference](../reference/workflow-format.md).
+element, reservation refcounted across settling elements), CR_CPU memory,
+TORQUE/SGE/LSF parsing, fallback modes, observability (`status.json`,
+`events.jsonl`, `cluster status`, checkpoint `rule_runs.<rule>.placement`),
+and scheduler limitations — is in the
+[workflow format reference](../reference/workflow-format.md).
 Placement is supported on `slurm`, `pbs`, `sge`, and `lsf` only; a
 `CLUSTER_PLACEMENT` plan-time error/blocker rejects it on cloud backends,
 and invalid values fail closed on `run --profile`, `cluster submit` (real
@@ -602,7 +609,8 @@ submit` cannot apply per-submission placement, so it validates the table and
 then refuses to render scripts with it — use `run --profile`. Preview the
 policy and eligible pool with cluster-routed `dry-run --profile` (no probe);
 `dry-run --profile <NAME> --resolve-placement` performs one read-only probe
-and prints the would-be choices with a `placement.resolved` array in JSON.
+and prints the would-be choices (array chunks account their element count)
+with a `placement.resolved` array in JSON.
 
 Keys the profile omits fall back to the driver defaults: `max_submitted`
 50, `max_array_size` 1001, `poll_interval` 5s (`poll_interval` accepts
@@ -611,7 +619,9 @@ whole-second durations such as `30s`/`2m` and millisecond durations such as
 [`DriverConfig` table](../reference/execution-backends.md#backenddriver)
 carries the complete knob list. `extra_args` entries are
 emitted as scheduler directives verbatim and are not validated — a typo
-reaches the scheduler as written.
+reaches the scheduler as written. Placement's command-line override flags
+take precedence over any partition/node directive those entries put in the
+script.
 
 ```bash
 oxo-flow run pipeline.oxoflow --profile slurm

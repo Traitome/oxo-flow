@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "docs/schema/oxoflow-v1.schema.json",
-  "schemaSha256": "e30bdf4e03d784a5b689e09de3052c0700381c223c03c98afd120beec60fc477",
+  "schemaSha256": "2e9f96a1c4cdf8818a5fb63db7b6b23494990b8660a9c47d07342c917fc52c26",
   "contexts": {
     "root": {
       "keys": [

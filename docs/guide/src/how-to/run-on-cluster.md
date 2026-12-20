@@ -1069,41 +1069,56 @@ fallback   = "profile-partition"       # or "fail" / "scheduler"
 ```
 
 Before each submission the engine runs the backend's read-only node probe
-(SLURM `scontrol show node -o`; PBS `pbsnodes -a`; SGE `qhost -q -F`; LSF
-`bhosts`/`lshosts`/`lsload`/`bqueues`), rejects unusable node states
-(DRAIN/DOWN/... on SLURM; down/offline/... on PBS; closed/non-`ok` on LSF),
+(SLURM `scontrol show node -o`; PBS/TORQUE `pbsnodes -a`; SGE `qhost -q -F
+-st` with `-q -F` fallback; LSF `bhosts`/`lshosts`/`lsload`/`bqueues`),
+rejects unusable node states (SLURM only base IDLE/MIXED/ALLOCATED with no
+state flags; PBS/TORQUE down/offline/stale/unknown/...; SGE disabled/
+suspended/alarm/unknown/error queue states; LSF closed/non-`ok`),
 filters nodes by the request dimensions in `match` minus this run's
-in-flight reservations, and picks one `(partition, node)` by rule
-(`first-fit` pool/node order; `most-free` free memory/CPU/GPU;
-`least-allocated` lowest allocated fractions). Arrays take one decision per
-chunk and check resources per element. Submission uses scheduler CLI
-overrides (`--partition/--nodelist`, `-q`, `-l host=`, `-l h=`, `-m`) and
-keeps `extra_args` appended last in the script.
+still-unreflected in-flight reservations, and picks one `(partition, node)`
+by rule (`first-fit` pool/node order; `most-free` free memory/CPU/GPU;
+`least-allocated` lowest allocated fractions). A fresh probe that already
+reflects a reservation's allocation reduces its deduction so capacity is
+never double-counted. Arrays take one decision per chunk, check resources
+per element, and refcount the chunk reservation across settling elements
+(freed only after the last element settles). Submission uses scheduler CLI
+overrides (`--partition/--nodelist`, `-q`, `-l host=` for PBS Pro / `-l
+nodes=` for TORQUE, `-l h=`, `-m`); these command-line overrides win over
+script directives (including `extra_args`, which remain in the script in
+their historical placement).
 
-A probe timeout, non-zero exit, malformed output, or incomplete snapshot
+A probe timeout (process group killed and fractional durations reported
+accurately), non-zero exit, malformed output, or incomplete snapshot
 (a configured pool partition with no reported nodes) retries once and then
 takes `fallback`: `profile-partition` (default; existing rule/profile
 precedence, no node pin, warning event `PLACEMENT_FALLBACK`), `fail` (fail
 closed, nothing submitted), or `scheduler` (hand the pool to the scheduler as
-its native multi-partition/queue request; rejected on PBS). `fallback =
-"fail"` also applies when a successful probe yields no fitting node.
+its native multi-partition/queue request; rejected on PBS). A terminal probe
+failure is cached for 30s per run so a large ready wave does not repeat the
+timeout chain. `fallback = "fail"` also applies when a successful probe
+yields no fitting node.
 
 Every decision is observable: `status.json` and `events.jsonl` carry
 `placement: {partition, node, source, strategy?, fallback_reason?}` (`node`
-is `"scheduler"` when no node pin applies), `cluster status` prints a
-placement column and includes `placement` in `--json`, and the checkpoint
-records `rule_runs.<rule>.placement`. `WAITING` events include the scheduler
-pending reason where available (`squeue %r` on SLURM, `qstat -f` comment on
-PBS). Submission errors name the chosen partition and node.
+is `"scheduler"` when no node pin applies; a real node named `scheduler` is
+still pinned), `cluster status` prints a placement column and includes
+`placement` in `--json`, and the checkpoint records
+`rule_runs.<rule>.placement`. Placement-enabled `WAITING` events include the
+scheduler pending reason where available (`squeue %r` on SLURM, `qstat -f`
+comment on PBS); with placement off, no reason query runs and the text stays
+`pending for Ns`. Submission errors name the chosen partition and node.
 
 Preview the policy and eligible pool with `dry-run --profile <NAME>` (no
-probe); add `--resolve-placement` for one read-only probe that prints the
-would-be choices without submitting. `[cluster.placement]` is supported on
-SLURM, PBS, SGE, and LSF only — cloud/non-HPC backends reject it at plan
-time (`CLUSTER_PLACEMENT`), and static `cluster submit` refuses it because
-it cannot resolve a placement per manual submission. The complete reference
-(validation errors, per-scheduler state/field rules, tie-breaks, fallback
-semantics, and backend limitations) is in
+probe); add `--resolve-placement` for one read-only probe that groups the
+planned rules into would-be array chunks (same template, signature, and
+dependencies, chunked at `max_array_size`/`max_submitted`), accounts chunk
+reservations, and prints the would-be choices without submitting.
+`[cluster.placement]` is supported on SLURM, PBS, SGE, and LSF only —
+cloud/non-HPC backends reject it at plan time (`CLUSTER_PLACEMENT`), and
+static `cluster submit` refuses it because it cannot resolve a placement per
+manual submission. The complete reference (validation errors, per-scheduler
+state/field rules, tie-breaks, CR_CPU memory, TORQUE/SGE/LSF parsing,
+fallback semantics, and backend limitations) is in
 [workflow format reference](../reference/workflow-format.md).
 
 ### Cluster flag surface
