@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -255,7 +256,7 @@ Content-Type: application/json
 
 请求**必须**携带 JSON 请求体，且 `toml_content` 设为调用方当前 TOML 状态。仅当撤销栈顶转换的结果状态与该内容完全一致时，才应用此转换。
 
-失败代码（均安全失败——不产生编辑，也不消耗历史）：
+失败代码（均失败关闭——不产生编辑，也不消耗历史）：
 
 | 状态 | 代码 | 含义 |
 |---|---|---|
@@ -287,7 +288,7 @@ Content-Type: application/json
 - **作用域**——栈以操作身份*和*流水线 ID 为键。身份是认证中间件为请求解析出的 `users.id`（会话或 API 密钥）；个人模式没有认证中间件，因此所有请求均回退至 `default` 伪用户。两个身份编辑同一流水线 ID 时拥有独立栈：彼此不能查看或撤销对方的编辑。
 - **深度上限**——`MAX_EDIT_HISTORY_DEPTH` = 每栈 **50** 次转换。超过上限继续压栈会丢弃最旧转换，因此最多可回溯 50 次编辑。
 - **流水线上限**——`MAX_EDIT_HISTORY_PIPELINES` = 全进程 **256** 个栈。为新（身份、流水线）对记录编辑时，淘汰最近最少使用的栈。
-- **生命周期**——历史仅存在于内存，不持久化。服务器重启（或 LRU 淘汰）会清空栈，后续 `undo`/`redo` **安全失败**，返回 `409 EDIT_HISTORY_UNAVAILABLE` 及修复建议。绝不会静默空操作，也绝不会在服务器已无历史可依的文档上应用编辑。
+- **生命周期**——历史仅存在于内存，不持久化。服务器重启（或 LRU 淘汰）会清空栈，后续 `undo`/`redo` **失败关闭**，返回 `409 EDIT_HISTORY_UNAVAILABLE` 及修复建议。绝不会静默空操作，也绝不会在服务器已无历史可依的文档上应用编辑。
 
 ---
 
@@ -320,7 +321,7 @@ Content-Type: application/json
 - **基于文件的边通过 `update_rule` 重新连线，而非 `connect`/`disconnect`。** `connect`/`disconnect` 命令仅管理 `depends_on` 条目。基于文件的依赖（由输入/输出匹配推断）由规则的 `input` 和 `output` 字段控制：`update_rule` 像修补其他字段一样修补它们，因此编辑规则的 `input`（或 `output`）列表就是编辑 API 添加或移除隐式边的方式。没有专门的边命令——改变规则读取内容的编辑会同时改变推断边。
 - **所有编辑均经过验证。** 编辑 API 在每条命令后运行完整工作流验证流程。验证发现（如 `depends_on` 条目命名未知规则）在 `validation_errors` 中返回，`success: false`，编辑原子回滚——`toml_content` 原样回传调用方未修改的输入，撤销/重做历史不变。破坏解析的编辑（TOML 语法无效、未知字段、规则名称重复）改为以 HTTP `400` 拒绝。环检测**确实**属于编辑验证路径：`validate_format` 每次编辑都用解析后的配置值构建 DAG，因此通过 `depends_on` 编辑引入的环会立即表现为 `success: false`，并在 `validation_errors` 中显示 `DAG error:`（[E006](./glossary.md#diagnostic-codes)）消息（编辑原子回滚）。参见 [DAG 引擎](./dag-engine.md)。
 - **TOML 往返转换保留格式。** 编辑就地修改已解析的 TOML 文档（`toml_edit`），因此作者的注释和格式在每次编辑后均保留；文档绝不会通过规范化的 `format::format_workflow` 重新序列化。
-- **撤销/重做位于内存、按身份限定且有界。** 栈以（操作身份、流水线 ID）为键，每栈最多 50 次转换，全进程最多 256 个栈（LRU），仅在服务器进程存活期间有效。重启后不持久化；重启后的撤销/重做安全失败，返回 `409 EDIT_HISTORY_UNAVAILABLE`（参见[历史作用域、上限与生命周期](#history-scope-caps-and-lifetime)）。
+- **撤销/重做位于内存、按身份限定且有界。** 栈以（操作身份、流水线 ID）为键，每栈最多 50 次转换，全进程最多 256 个栈（LRU），仅在服务器进程存活期间有效。重启后不持久化；重启后的撤销/重做失败关闭，返回 `409 EDIT_HISTORY_UNAVAILABLE`（参见[历史作用域、上限与生命周期](#history-scope-caps-and-lifetime)）。
 
 ---
 

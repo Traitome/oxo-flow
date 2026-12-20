@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -35,9 +36,9 @@ oxo-flow 在七层实施纵深防御：命令执行、文件系统访问、凭�
 
 递归删除目标在渲染后判断：绝对 `out_dir` 的 `rm -rf {config.out_dir}/...` 在解析路径位于运行工作目录内时**允许**（流水线合理清理自身输出），而根目录、家目录（`~`）、`--no-preserve-root` 形式及工作目录外目标仍为硬错误。静态 lint（[E011](./glossary.md#diagnostic-codes)）仍会标记原始 `rm -rf /` 风格模板。
 
-带引号的操作数会被解析，而非一概拒绝：每个操作数可单独包裹平衡引号（`rm -rf $prefix "$prefix.fa"`——shell 循环中的标准防御写法），检查工作目录内路径前会去除引号。命令替换（`$(...)`、反引号）、不平衡引号，以及跨多个操作数的引号对（`rm -rf "a b" c`）仍因无法解析而安全失败。
+带引号的操作数会被解析，而非一概拒绝：每个操作数可单独包裹平衡引号（`rm -rf $prefix "$prefix.fa"`——shell 循环中的标准防御写法），检查工作目录内路径前会去除引号。命令替换（`$(...)`、反引号）、不平衡引号，以及跨多个操作数的引号对（`rm -rf "a b" c`）仍因无法解析而失败关闭。
 
-两种不平衡 trap 形式会修复而非拒绝。单引号惯用法 `trap 'rm -rf "$D"' EXIT` 中，闭合撇号随捕获操作数带入（`"..." ' — five quote characters, odd parity`）。对称双引号形式 `trap "rm -rf $SCRATCH" EXIT` 或 `trap "rm -rf ${SCRATCH}" EXIT` 中，闭合双引号进入最后捕获的操作数标记。恰有一个标记带游离尾引号且另一类引号奇偶性完整时，去除尾引号并正常判断操作数：工作目录内目标通过（如工作目录内的 `trap 'rm -rf "$WORKDIR/interim"' EXIT`），目录外目标以通常错误失败。`$D`、`$SCRATCH` 等裸变量按解析器既有约定仍视为可信相对操作数，因此 `trap "rm -rf '$D'" EXIT` 也修复为相对操作数。其他不平衡形式（同类双尾引号、两类引号均为奇数、引号位于标记中部或任何不可修复形式）仍安全失败，错误建议会指出游离引号以便修复。
+两种不平衡 trap 形式会修复而非拒绝。单引号惯用法 `trap 'rm -rf "$D"' EXIT` 中，闭合撇号随捕获操作数带入（`"..." ' — five quote characters, odd parity`）。对称双引号形式 `trap "rm -rf $SCRATCH" EXIT` 或 `trap "rm -rf ${SCRATCH}" EXIT` 中，闭合双引号进入最后捕获的操作数标记。恰有一个标记带游离尾引号且另一类引号奇偶性完整时，去除尾引号并正常判断操作数：工作目录内目标通过（如工作目录内的 `trap 'rm -rf "$WORKDIR/interim"' EXIT`），目录外目标以通常错误失败。`$D`、`$SCRATCH` 等裸变量按解析器既有约定仍视为可信相对操作数，因此 `trap "rm -rf '$D'" EXIT` 也修复为相对操作数。其他不平衡形式（同类双尾引号、两类引号均为奇数、引号位于标记中部或任何不可修复形式）仍失败关闭，错误建议会指出游离引号以便修复。
 
 ### 警告模式（不阻断） {#warning-patterns-non-blocking}
 
@@ -159,7 +160,7 @@ Web 服务器审计轨迹具有防篡改可见性，而非仅设计为追加。�
 - **单独不能检测**：拥有整个数据库写权限者重写所有事件和 head 使其自洽——包括删除整条链并将 head 重置为 genesis。哈希链不是签名；无秘密、无外部锚点。持有先前导出的文档（异地归档、附于变更记录）才能暴露此类重写——攻击者无法修改您已持有的副本。
 - **不宣称外部公证、法律合规或机密性。** 链记录服务器所写；不能证明事件真实，任何能读数据库的人均可读取。
 - **历史行**：首个链事件之前的 `audit_logs` 行不受覆盖（升级不回填），删除用户会级联删除其审计行而链事件仍在——验证器报告 `MISSING_LOG_ROW` 使缩减可见。
-- **结构损坏安全失败，而非发现**：`audit_chain_head` 行缺失或被删使快照无法表示，因此两端点返回 `500 DB_ERROR`（每次受审计写入也失败），而非 200 `ok:false`；无 head 的导出对离线验证器为格式错误输入（退出 4）。
+- **结构损坏失败关闭，而非发现**：`audit_chain_head` 行缺失或被删使快照无法表示，因此两端点返回 `500 DB_ERROR`（每次受审计写入也失败），而非 200 `ok:false`；无 head 的导出对离线验证器为格式错误输入（退出 4）。
 - **可用性**：导出仅管理员可用且大小无界（随审计轨迹增长）；超大导出应视为行政操作，而非逐请求健康检查。
 
 链的备份/恢复指南见[部署模式](../how-to/deploy-modes.md#mode-2-team)。
@@ -168,7 +169,7 @@ Web 服务器审计轨迹具有防篡改可见性，而非仅设计为追加。�
 
 ## 第 7 层——租户执行隔离 {#layer-7-tenant-execution-isolation}
 
-工作流规则 shell 由租户编写，除非安装 OS 边界，否则以服务器账户权限运行。因此 Web 生成路径对本地 `oxo-flow` CLI 及其派生的每个规则 shell 叠加可选、安全失败的控制（issue #1129 及 #1401 残余）：
+工作流规则 shell 由租户编写，除非安装 OS 边界，否则以服务器账户权限运行。因此 Web 生成路径对本地 `oxo-flow` CLI 及其派生的每个规则 shell 叠加可选、失败关闭的控制（issue #1129 及 #1401 残余）：
 
 - **环境白名单（始终开启）**——子环境按引擎规则 shell 策略重建；`DATABASE_URL`、`OXO_FLOW_MASTER_KEY`、AI 提供商密钥、MCP token 和登录密码绝不进入租户编写命令。
 - **资源上限（Linux，可选）**——`RLIMIT_DATA` 来自工作流声明内存，`RLIMIT_CPU` / `RLIMIT_NPROC` 来自操作员开关。
@@ -176,7 +177,7 @@ Web 服务器审计轨迹具有防篡改可见性，而非仅设计为追加。�
 - **用户 + PID 命名空间（Linux，可选，本地运行）**——`OXO_FLOW_WEB_ISOLATION=userns` 使 CLI 在私有用户命名空间内以 root 运行（外部为服务器 uid），并在私有 `/proc` 的私有 PID 命名空间中作为 PID 1，因此运行无法看到或向主机/兄弟租户进程发信号；取消拆除整个命名空间（组 SIGTERM 直达命名空间 init；unshare 父进程自身终止时 `--kill-child=SIGTERM` 兜底；init 忽略 SIGTERM 时监督器 SIGKILL 升级为保证路径）。
 - **cgroup v2 + 逐运行 uid（Linux，可选，本地运行，原型）**——`OXO_FLOW_WEB_ISOLATION=cgroupv2-uid`（issue #1520 OPT-20，安全审查待定）是命名空间未覆盖维度的另一种组合：服务器（必须以 root 运行）从保留池（`OXO_FLOW_RUN_UID_POOL`）为每运行租用专用数字 uid，将运行限制在自身 cgroup v2（`memory.max` 来自声明内存、`pids.max`、可选 `cpu.max`），并以 `0700` 模式把工作目录交给运行 uid，加工作目录内部 `HOME`/`TMPDIR`。不同真实 uid 意味着租户 A 无法读取租户 B 工作目录或向其进程发信号（内核 uid 检查），每租户有独立逐 uid `RLIMIT_NPROC` 预算，租户内存尖峰在自身 cgroup 内计费并 OOM，其他租户继续运行。通过 util-linux `setpriv` 生成，root `pre_exec` 钩子在首次 exec 前把子进程写入 `cgroup.procs`（子进程不能自迁移——实测 EACCES：内核检查源 cgroup 文件权限）；`OXO_FLOW_CGROUP_SWAP_MAX=0` 提供硬 OOM 语义（否则 swap 会软化 `memory.max`）。拆除时清空 cgroup（`cgroup.kill`）、恢复工作目录并归还 uid。权限契约：可信 root 服务器；边界保护租户彼此，不防服务器。uid 池按服务器进程隔离，服务器崩溃会泄漏运行 cgroup 目录（手动清理；启动清扫暂缓）。
 
-所有模式均**安全失败**：请求模式无法安装时（内核错误、LSM 拒绝、开关值错误、不支持组合）拒绝生成，而非无隔离运行。模式互斥：Landlock 规则集若允许 `unshare` 的动态 `/proc/<pid>` 映射写入就会重新暴露主机 `/proc`（实测；见 Web API 参考），也无法允许 cgroup 模式的 `cgroup.procs` 写入。残余亦列于该处：单 uid 映射、逐真实 uid `RLIMIT_NPROC`（仅 cgroup+uid 模式分区）、UDP/ICMP、仅命名空间下无文件系统限制、主机前提（非特权 userns；Ubuntu 24.04 需 AppArmor `userns,` 配置；cgroup 模式需 root + `setpriv` + 委派根），以及远程/集群运行在边界之外。
+所有模式均**失败关闭**：请求模式无法安装时（内核错误、LSM 拒绝、开关值错误、不支持组合）拒绝生成，而非无隔离运行。模式互斥：Landlock 规则集若允许 `unshare` 的动态 `/proc/<pid>` 映射写入就会重新暴露主机 `/proc`（实测；见 Web API 参考），也无法允许 cgroup 模式的 `cgroup.procs` 写入。残余亦列于该处：单 uid 映射、逐真实 uid `RLIMIT_NPROC`（仅 cgroup+uid 模式分区）、UDP/ICMP、仅命名空间下无文件系统限制、主机前提（非特权 userns；Ubuntu 24.04 需 AppArmor `userns,` 配置；cgroup 模式需 root + `setpriv` + 委派根），以及远程/集群运行在边界之外。
 
 WES 专属残余：任务日志复用 OPT-02 sidecar 读取器，它信任租户可写检查点内记录的绝对工作目录。读取被限制在 `.oxo-flow/rule-logs`（无 `..`、无符号链接父级或终端、精确记录长度），因此重写自身 `checkpoint.json` 的租户只能在此形状内重定向读取。
 
