@@ -6,6 +6,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -295,7 +296,7 @@ apptainer exec --bind /abs/path/to/workdir:/abs/path/to/workdir docker://biocont
 有三个细节值得了解：
 
 - **容器路径为绝对路径。** `docker -v` 和 `singularity --bind` 拒绝相对源路径，且调度器可能从任意目录启动任务，因此 oxo-flow 渲染解析后的工作目录。规则命令交给容器内垫片——`if command -v bash >/dev/null 2>&1; then exec bash -c "$1"; else exec sh -c "$1"; fi`——因为镜像的入口 shell 先运行，而多行或使用 `pipefail` 的脚本需要 bash，并非每个镜像都自带 bash。
-- **工作目录之外的路径以只读方式绑定（Docker 后端）。** 位于共享文件系统其他位置的 `[config]` 参考基因组或索引会自动追加到 Docker 挂载列表（`-v /data/ref:/data/ref:ro`），使规则能从容器内读取。Singularity/Apptainer 后端不添加这些挂载——如果站点需要，请将输入放在工作目录内或自行包装命令。（没有 `[cluster.container]` 子表：`[cluster]` profile 配置块接受以下十个键——`account`、`backend`、`extra_args`、`max_array_size`、`max_submitted`、`partition`、`poll_interval`、`singularity_sifs`、`volume`、`walltime`。）
+- **工作目录之外的路径以只读方式绑定（Docker 后端）。** 位于共享文件系统其他位置的 `[config]` 参考基因组或索引会自动追加到 Docker 挂载列表（`-v /data/ref:/data/ref:ro`），使规则能从容器内读取。Singularity/Apptainer 后端不添加这些挂载——如果站点需要，请将输入放在工作目录内或自行包装命令。（没有 `[cluster.container]` 子表：`[cluster]` profile 配置块接受以下十二个键——`account`、`backend`、`environment_prefer`、`extra_args`、`max_array_size`、`max_submitted`、`partition`、`placement`、`poll_interval`、`singularity_sifs`、`volume`、`walltime`。）
 - **同时安装 `apptainer` 和 `singularity` 时优先使用 `apptainer`**，因此重命名二进制的集群无需配置即可继续工作。
 
 ### 环境示例 {#environment-examples}
@@ -558,6 +559,30 @@ pbs, sge, lsf, kubernetes (k8s), aws-batch, gcp-batch, or tencent-batch
 `run --profile` 通过后端驱动提交和跟踪任务，其内置默认值（`max_submitted` 50、`max_array_size` 1001、`poll_interval` 5s）在 [`DriverConfig` 表](../reference/execution-backends.md#backenddriver)中统一规定；profile 的 `[cluster]` 块覆盖这三个参数。完整带注释 TOML 示例（每个键、省略时回退的驱动默认值，以及规则自身 `time_limit` 何时优先）在[集群提交](../commands/run.md#cluster-submission)中仅保留一份——该副本是权威来源。
 
 `extra_args` 条目作为调度器指令**原样且不验证**发出——拼写错误会按原样到达调度器（`cluster submit --extra-arg` 同样如此）。集群 CLI 操作按 flag > `$OXO_FLOW_CLUSTER_BACKEND` > `slurm` 解析 `--backend`（见[监控任务](#monitoring-jobs)）；profile 块的 `backend` 键仍为必填，并以相同严格方式验证。
+
+### 放置策略（`[cluster.placement]`） {#placement-policy-clusterplacement}
+
+在多分区集群上，可以让 `run --profile` 按每次提交选择分区和节点，而不是把所有作业固定到一个静态分区。该块为 opt-in：没有它时不运行探测，渲染脚本和提交 argv 与之前版本逐字节相同。
+
+```toml
+[cluster.placement]
+partitions = ["cpu", "gpu"]            # ordered pool; required
+strategy   = "most-free"               # or "first-fit" (default) / "least-allocated"
+match      = ["memory", "cpus", "gpu"] # default all three
+probe      = "auto"                    # scontrol | pbsnodes | qhost | bhosts
+probe_timeout = "5s"                   # per attempt; retried once then fallback
+respect_rule_partition = true          # a rule's resources.partition narrows the pool
+fallback   = "profile-partition"       # or "fail" / "scheduler"
+```
+
+每次提交前，引擎运行后端的只读节点探测（SLURM `scontrol show node -o`；PBS `pbsnodes -a`；SGE `qhost -q -F`；LSF `bhosts`/`lshosts`/`lsload`/`bqueues`），拒绝不可用节点状态（SLURM 上的 DRAIN/DOWN/...；PBS 上的 down/offline/...；LSF 上的 closed/非 `ok`），按 `match` 中的请求维度减去本次运行的在途预留来过滤节点，并按规则选择一个 `(partition, node)`（`first-fit`：池/节点顺序；`most-free`：最大空闲内存/CPU/GPU；`least-allocated`：最低已分配比例）。数组每个块取一个决策，并逐元素检查资源。提交使用调度器 CLI 覆盖（`--partition/--nodelist`、`-q`、`-l host=`、`-l h=`、`-m`），并将 `extra_args` 追加在脚本最后。
+
+探测超时、非零退出、输出格式错误或不完整快照（已配置的池分区没有任何报告节点）会重试一次，然后采用 `fallback`：`profile-partition`（默认；既有规则/profile 优先级，无节点固定，警告事件 `PLACEMENT_FALLBACK`）、`fail`（失败关闭，不提交任何内容）或 `scheduler`（将池交给调度器作为其原生多分区/队列请求；PBS 上拒绝）。`fallback =
+"fail"` 同样在成功探测但没有匹配节点时适用。
+
+每个决策都可观测：`status.json` 和 `events.jsonl` 携带 `placement: {partition, node, source, strategy?, fallback_reason?}`（无节点固定时 `node` 为 `"scheduler"`），`cluster status` 打印放置列并在 `--json` 中包含 `placement`，检查点记录 `rule_runs.<rule>.placement`。`WAITING` 事件在可用时包含调度器待处理原因（SLURM 上 `squeue %r`，PBS 上 `qstat -f` 注释）。提交错误会指明所选分区和节点。
+
+使用 `dry-run --profile <NAME>` 预览策略和合格池（不探测）；添加 `--resolve-placement` 执行一次只读探测，打印预期选择而不提交。`[cluster.placement]` 仅支持 SLURM、PBS、SGE 和 LSF——云/非 HPC 后端在计划期拒绝它（`CLUSTER_PLACEMENT`），静态 `cluster submit` 也拒绝它，因为无法为手动提交解析放置。完整参考（验证错误、各调度器状态/字段规则、决胜规则、回退语义和后端限制）见[工作流格式参考](../reference/workflow-format.md)。
 
 ### 集群参数表面 {#cluster-flag-surface}
 

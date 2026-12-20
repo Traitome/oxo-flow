@@ -423,7 +423,32 @@ reference = "/data/ref/hg38.fa"
 
 `environment_prefer` 是操作者后端偏好列表（issue #1605；后端名与规则 `prefer` 相同，逗号分隔的 `OXO_FLOW_ENV_PREFER` 优先于它）。非空列表会替换每条规则的作者 `prefer`，并将资格限制为按该顺序声明的后端（列出时 `system` 仍合格）。排除规则所有声明后端的列表失败关闭，而不是静默回退。
 
-配置省略的键回退到驱动器默认值：`max_submitted` 50、`max_array_size` 1001、`poll_interval` 5s。完整参数列表以 [`DriverConfig` 表](../reference/execution-backends.md#backenddriver)为准。`extra_args` 条目作为调度器指令原样输出且不验证——拼写错误会按原样到达调度器。
+### 放置策略（`[cluster.placement]`） {#placement-policy-clusterplacement}
+
+`run --profile` 可以按每次提交从操作者声明的池中选择一个分区和节点（issue #1663），而不是把每个作业固定到一个静态分区：
+
+```toml
+# profiles/slurm.toml
+[cluster]
+backend   = "slurm"
+partition = "cpu"          # used when placement is off or falls back
+account   = "lab"
+
+[cluster.placement]
+partitions = ["cpu", "gpu"]            # ordered pool; required
+strategy   = "most-free"               # first-fit | most-free | least-allocated
+match      = ["memory", "cpus", "gpu"] # request dims that must fit a node
+probe      = "auto"                    # or scontrol | pbsnodes | qhost | bhosts
+probe_timeout = "5s"                   # per attempt; retries once then falls back
+respect_rule_partition = true          # rule resources.partition narrows the pool
+fallback   = "profile-partition"       # profile-partition | fail | scheduler
+```
+
+每次提交前，引擎探测调度器的归一化节点清单（只读、受 `probe_timeout` 约束；失败或不完整快照时重试一次），按状态以及 `match` 中的请求维度过滤节点（扣除本次运行的在途预留），并用 `first-fit`、`most-free` 或 `least-allocated` 选择一个 `(partition, node)`。它通过调度器原生的覆盖标志提交（SLURM `--partition=<p> [--nodelist=<n>]`；PBS `-q <p> [-l host=<n>]`；SGE `-q <p> [-l h=<n>]`；LSF `-q <p> [-m <n>]`），并把 `extra_args` 保留在脚本末尾。没有 `[cluster.placement]` 时不运行探测，渲染脚本和提交 argv 与之前版本逐字节一致。
+
+完整契约——验证、各调度器的状态规则、策略与决胜规则、数组行为（每个块一个决策、逐元素检查资源）、回退模式、可观测性（`status.json`、`events.jsonl`、`cluster status`、检查点 `rule_runs.<rule>.placement`）以及调度器限制——见[工作流格式参考](../reference/workflow-format.md)。放置仅支持 `slurm`、`pbs`、`sge` 与 `lsf`；`CLUSTER_PLACEMENT` 计划期错误/阻断器会在云后端上拒绝它，无效值会在 `run --profile`、`cluster submit`（真实与 `--dry-run`）以及集群路由的 `dry-run --profile` 上失败关闭。静态 `cluster submit` 无法应用逐提交放置，因此它会验证该表，然后拒绝渲染带该表的脚本——请改用 `run --profile`。使用集群路由的 `dry-run --profile` 预览策略和合格池（不探测）；`dry-run --profile <NAME> --resolve-placement` 执行一次只读探测，并以 JSON 中的 `placement.resolved` 数组打印预期选择。
+
+配置省略的键回退到驱动器默认值：`max_submitted` 50、`max_array_size` 1001、`poll_interval` 5s（`poll_interval` 接受整秒时长如 `30s`/`2m`，以及毫秒时长如 `200ms`）——完整参数列表以 [`DriverConfig` 表](../reference/execution-backends.md#backenddriver)为准。`extra_args` 条目作为调度器指令原样输出且不验证——拼写错误会按原样到达调度器。
 
 ```bash
 oxo-flow run pipeline.oxoflow --profile slurm
@@ -586,6 +611,7 @@ max_array_size = 1001   # optional — the scheduler's MaxArraySize; larger
 - `status`、`cancel` 和 `logs` 主动执行原生集群命令（`squeue`、`scancel` 等）。`status` 捕获调度器输出并解析为每作业一个规范状态（pending / running / completed / failed / cancelled / unknown）；显式请求的 ID 离开队列后回退到调度器计费存储（`sacct`、`qstat -x`、`qacct`、`bacct`），因此已完成作业报告真实最终状态而非“不在队列”。无 ID 列表仅显示活跃（排队或运行）作业——这是调度器自身报告内容
 - 提交前确保所需环境（conda 环境、docker 镜像等）在集群节点可用
 - SLURM/PBS/SGE/LSF 上规则互相依赖的工作流使用 `--with-dependencies`——它写串联作业 ID 的 `submit.sh`；不用它（或 `--dry-run`）时汇总警告扁平命令忽略依赖顺序。云后端生成的 `submit.sh` 不连接依赖（立即按计划顺序提交所有作业）；依赖有序执行用 `run --profile`
+
 
 
 

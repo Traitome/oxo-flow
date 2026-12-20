@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -84,9 +85,32 @@ pub trait ExecutorBackend: Send + Sync {
 
 `[cluster]` profile 块覆盖 `max_submitted`、`max_array_size` 和 `poll_interval`（见[集群提交](../commands/run.md#cluster-submission)）；`no_arrays`、`poll_timeout` 和默认值本身为驱动内部设置。
 
+## 放置适配器（issue #1663） {#placement-adapters-issue-1663}
+
+`[cluster.placement]` 是一个调度器无关的引擎（[`oxo_flow_core::placement`]），作用于归一化节点清单（`name`、分区成员关系、可用状态、总/已分配 CPU 与内存、总/已分配 GPU），每个文件型 HPC 调度器各有一个探测和一个提交覆盖适配器。配置与选择语义记录在[工作流格式参考](./workflow-format.md)中；此表记录各适配器的命令、解析字段和覆盖语法。
+
+| 后端 | 探测命令 | 解析字段 | 提交覆盖（脚本路径之前） |
+|---|---|---|---|
+| SLURM | `scontrol show node -o` | `NodeName`、`Partitions`、`State`、`CPUAlloc`/`CPUTot`、`RealMemory`、`AllocMem`/`AllocTRES mem`（MB）、`CfgTRES gres/gpu` 或 `Gres gpu:…`、`AllocTRES gres/gpu` | `--partition=<p> [--nodelist=<n>]`；调度器回退 `--partition=p1,p2` |
+| PBS/Torque | `pbsnodes -a`（文本或可识别 JSON） | 节点块：`state`、`queue`、`resources_available.ncpus`（回退 `pcpus`）、`resources_available.mem`、`resources_assigned.ncpus`/`.mem`，可选 `*_available.ngpus`/`gpus` 及已分配值 | `-q <p> [-l host=<n>]`（计划期拒绝调度器回退） |
+| SGE | `qhost -q -F` | 按表头索引的 `NCPU`、`MEMTOT`、`MEMUSE`；队列行 `<qname> <type> <reserved>/<used>/<avail>`（成员关系 + 已用槽位）；资源行 `<src>:<name>=<value>`（仅数字 `gpu`） | `-q <p> [-l h=<n>]`；调度器回退 `-q p1,p2` |
+| LSF | `bhosts -X`、`lshosts`、`lsload`、`bqueues -l <partition>`，可选 `bhosts -gpu` | 来自 `bhosts` 的状态/`MAX`/`NJOBS`；来自 `lshosts` 的 `ncpus`/`maxmem`/`RESOURCES ngpus=`；来自 `lsload` 的可用 `mem`；来自 `bqueues` 的 `HOSTS`；来自 `bhosts -gpu` 的 GPU 行 | `-q <p> [-m <n>]`；调度器回退 `-q "p1 p2"` |
+
+值得了解的细节：
+
+- **失败关闭解析。** 任何格式错误/不完整的探测输出都会使本次尝试失败；`probe_timeout` 约束每条命令；失败以及缺少已配置池分区的快照会重试一次（`PROBE_ATTEMPTS = 2`），然后采用配置的回退（或对 `fallback = "fail"` 失败关闭）。某个 `match` 维度值未知的节点不匹配。
+- **SLURM 内存。** 空闲内存为 `RealMemory − max(AllocMem, AllocTRES mem)`；在 `AllocMem` 读数为 0 的站点上，`AllocTRES` 携带真实分配。可用状态为不带 `DRAIN`/`DRAINING`/`DOWN`/`FAIL`/`NOT_RESPONDING` 标志的 `IDLE`/`MIXED`/`ALLOCATED`（真实输出使用 `IDLE+DRAIN`、`DOWN+NOT_RESPONDING`）。
+- **PBS。** 节点属性 `queue =` 将该节点限制到该队列；没有该属性的节点未关联，可参与每个池分区（PBS 语义）。缺失的 `resources_assigned.*` 字段保持未知，因此对应 `match` 维度失败关闭。
+- **SGE。** `qhost` 没有逐主机管理状态列；在 CPU/内存中报告 `-` 的主机不可达并被排除。CPU 分配是队列行已用槽位之和，上限为 `NCPU`；没有队列行的主机 CPU 分配未知且无分区成员关系。仅识别数字主机 `gpu` 资源——站点特定 GPU complex 名（如 `cuda`）保持未知，不满足 GPU 请求。
+- **LSF。** `bhosts` 不报告已分配槽位；`NJOBS`（上限为 `MAX`）被视为已占用槽位，保守地排除可能仍有空闲槽位的节点。空闲内存为 `maxmem − lsload mem`；在三个主要输出中任一缺失的主机都是部分快照失败。GPU 容量为尽力而为（`bhosts -gpu` 行数；否则 `lshosts` 中数字 `ngpus=` 给出总量但分配未知，使 GPU 匹配失败关闭）。
+- **待处理原因。** 在可用时，`WAITING` 事件追加调度器待处理原因：SLURM `squeue -j <ids> --noheader -o "%i|%r"`（`Resources`、`Priority`、`Dependency`、`JobArrayTaskLimit` 等）、PBS `qstat -f` 的 `comment` 字段；SGE/LSF 目前仅回退到已等待时间。
+- **提交错误** 追加所选放置上下文（`chosen placement: partition '<p>', node '<n>'` 或 `(node chosen by scheduler)`），保留调度器自身错误文本。
+
 ## 无集群测试 {#testing-without-a-cluster}
 
-工作区在 `tests/fixtures/mock-scheduler/` 提供**模拟 SLURM 调度器**——shell 垫片（`sbatch`、`squeue`、`scancel`、`sacct`）在后台真实执行提交脚本，并在 `$MOCK_SCHEDULER_DIR` 记录作业状态。集成测试用 `.with_scheduler_dir(...)` 和 `.with_env("MOCK_SCHEDULER_DIR", ...)` 构造 `ClusterExecutor`，在 CI 中无需集群即可经驱动运行完整工作流。垫片复现两项真实调度器行为：`sbatch` 立即返回（作业输出管道完全脱离），失败作业仍记录终态。
+工作区在 `tests/fixtures/mock-scheduler/` 提供**模拟 SLURM 调度器**——shell 垫片（`sbatch`、`squeue`、`scancel`、`sacct` 和 `scontrol`）在后台真实执行提交脚本，并在 `$MOCK_SCHEDULER_DIR` 记录作业状态。集成测试用 `.with_scheduler_dir(...)` 和 `.with_env("MOCK_SCHEDULER_DIR", ...)` 构造 `ClusterExecutor`，在 CI 中无需集群即可经驱动运行完整工作流。垫片复现两项真实调度器行为：`sbatch` 立即返回（作业输出管道完全脱离），失败作业仍记录终态。
+
+对于放置测试，`scontrol show node -o` 读取 `$MOCK_SCHEDULER_DIR/scontrol.out`（或针对重试/部分快照序列的逐次调用 `scontrol.call-1`、`scontrol.call-2`、…），回退到内置双分区夹具 `nodes.scontrol`（内存饱和的 CPU 分区、一个被排空的 CPU 节点、一个带 4 个 GPU 的空闲 GPU 节点、一个 DOWN 的 GPU 节点）。每次探测调用记录到 `scontrol-calls.log`（关闭该特性的测试断言此文件从不出现）；`scontrol.fail` / `scontrol.delay` 模拟失败/超时。模拟 `sbatch` 记录完整提交 argv 行以及 `--partition`/`--nodelist` 值，可通过 `$dir/fail-submit` 拒绝提交，并支持 `MOCK_SCHEDULER_PENDING_MS` / `MOCK_SCHEDULER_PENDING_REASON` 以便测试 `WAITING` 待处理原因；模拟 `squeue` 格式化 `%r`、`%P` 和 `%N`。
 
 P1 验收测试（`tests/cluster_backend.rs`）断言核心声明：
 
