@@ -5,6 +5,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -70,7 +71,7 @@ oxo-flow 是一个 Rust 原生的生物信息学工作流引擎：提供 DAG 执
 
 - 本地：`oxo-flow run -j <N> --provenance`（始终 `--provenance`）。
 - 分离运行 + 脚本化监督：先 `oxo-flow run … --detach`，然后 `oxo-flow wait --workdir <dir> --timeout <secs>`（退出码 0 成功、1 失败/未完成、3 超时、4 无运行），而不是轮询文件循环。
-- 集群：`oxo-flow run --profile <NAME>`，配合 `[cluster]` 块；手动应急出口 `oxo-flow cluster submit|status|cancel|logs`。
+- 集群：`oxo-flow run --profile <NAME>`，配合 `[cluster]` 块；手动应急出口 `oxo-flow cluster submit|status|cancel|logs`。可选的 HPC 放置：`[cluster.placement]`（SLURM/PBS-TORQUE/SGE/LSF）从有序池中按每次提交选择分区/节点；没有它时不运行探测，`dry-run --profile <NAME> --resolve-placement` 以只读方式预览选择。
 - Web：`POST /api/runs` 或 Web UI。
 - 完成条件：记录运行 ID + 检查点路径。
 

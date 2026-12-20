@@ -5,7 +5,9 @@
 //! it under the cost budget, diagnoses a stall, enforces the poll deadline,
 //! or cancels every in-flight job on an interrupt.
 
-use super::{RunState, append_error_context, emit, sanitize, write_status_full};
+use super::{
+    RunState, append_error_context, emit, emit_with_placement, sanitize, write_status_full,
+};
 use crate::error::{OxoFlowError, Result};
 use crate::executor::{JobRecord, JobStatus};
 use chrono::Utc;
@@ -208,6 +210,7 @@ impl RunState<'_, '_> {
                     "FAILED",
                     Some((f.submitted_at, Utc::now())),
                     None,
+                    f.placement.as_ref(),
                 ) {
                     tracing::warn!(
                         rule = %f.rule,
@@ -215,13 +218,17 @@ impl RunState<'_, '_> {
                         "failed to record poll-timeout status for in-flight job"
                     );
                 }
-                emit(
+                emit_with_placement(
                     &mut *events,
                     "FAILED",
                     &f.rule,
                     Some(status_id),
                     Some(&reason),
+                    f.placement.as_ref(),
                 );
+                if let Some(placement) = &f.placement {
+                    driver.backend.release_placement(placement).await;
+                }
                 let record = JobRecord {
                     selected_backend: f.selected_backend.clone(),
                     resources: None,
@@ -296,14 +303,19 @@ impl RunState<'_, '_> {
                     "FAILED",
                     Some((f.submitted_at, Utc::now())),
                     None,
+                    f.placement.as_ref(),
                 ));
-                emit(
+                emit_with_placement(
                     &mut *events,
                     "FAILED",
                     &f.rule,
                     Some(status_id),
                     Some(&reason),
+                    f.placement.as_ref(),
                 );
+                if let Some(placement) = &f.placement {
+                    driver.backend.release_placement(placement).await;
+                }
                 interrupted.push(JobRecord {
                     selected_backend: f.selected_backend.clone(),
                     resources: None,

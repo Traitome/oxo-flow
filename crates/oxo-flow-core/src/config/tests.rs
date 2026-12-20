@@ -7279,6 +7279,73 @@ fn cluster_profile_merge_fill_mode_adds_absent_singularity_sifs_entries() {
 }
 
 #[test]
+fn cluster_profile_merge_carries_placement_in_fill_and_override_modes() {
+    // Issue #1663: `[cluster.placement]` is carried by the profile merge.
+    let base = r#"
+        [workflow]
+        name = "test"
+        version = "1.0.0"
+
+        [cluster]
+        backend = "slurm"
+
+        [cluster.placement]
+        partitions = ["cpu", "gpu"]
+    "#;
+    let profile: toml::Value = toml::from_str(
+        r#"
+        [cluster.placement]
+        partitions = ["gpu"]
+        strategy = "most-free"
+        "#,
+    )
+    .unwrap();
+
+    // Fill mode keeps the workflow's placement block.
+    let mut fill = WorkflowConfig::parse(base).unwrap();
+    fill.merge_profile(&profile).unwrap();
+    let cluster = fill.cluster.as_ref().expect("cluster present");
+    let placement = cluster.placement.as_ref().expect("placement present");
+    assert_eq!(placement.partitions, vec!["cpu", "gpu"]);
+    assert_eq!(placement.strategy, None);
+
+    // Override mode replaces the whole placement block.
+    let mut over = WorkflowConfig::parse(base).unwrap();
+    over.workflow.profile_mode = Some(crate::config::ProfileMode::Override);
+    over.merge_profile(&profile).unwrap();
+    let cluster = over.cluster.as_ref().expect("cluster present");
+    let placement = cluster.placement.as_ref().expect("placement present");
+    assert_eq!(placement.partitions, vec!["gpu"]);
+    assert_eq!(placement.strategy.as_deref(), Some("most-free"));
+}
+
+#[test]
+fn profile_unknown_placement_key_is_rejected() {
+    let mut config = WorkflowConfig::parse(
+        r#"
+        [workflow]
+        name = "test"
+        [cluster]
+        backend = "slurm"
+        "#,
+    )
+    .unwrap();
+    let profile: toml::Value = toml::from_str(
+        r#"
+        [cluster.placement]
+        partitions = ["cpu"]
+        partition_order = "wrong"
+        "#,
+    )
+    .unwrap();
+    let err = config.merge_profile(&profile).unwrap_err().to_string();
+    assert!(
+        err.contains("partition_order"),
+        "unknown placement key must be rejected: {err}"
+    );
+}
+
+#[test]
 fn transform_chunks_inherit_required_from_the_parent_rule() {
     // H5 (#142): engine-generated map/combine chunk rules were built
     // with Rule::default() — bools false — so a required=true transform

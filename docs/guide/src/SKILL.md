@@ -96,6 +96,10 @@ ends with a **Done when** condition — do not proceed without it.
   1 failed/incomplete, 3 timeout, 4 no run) instead of a poll-for-files loop.
 - Cluster: `oxo-flow run --profile <NAME>` with a `[cluster]` block;
   manual escape hatch `oxo-flow cluster submit|status|cancel|logs`.
+  Optional HPC placement: `[cluster.placement]` (SLURM/PBS-TORQUE/SGE/LSF)
+  chooses partition/node per submission from an ordered pool; without it
+  no probe runs, and `dry-run --profile <NAME> --resolve-placement`
+  previews choices read-only.
 - Web: `POST /api/runs` or the web UI.
 - Done when: run id + checkpoint path recorded.
 

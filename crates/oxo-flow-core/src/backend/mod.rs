@@ -497,6 +497,61 @@ pub trait ExecutorBackend: Send + Sync {
     /// Submit one rendered script; returns the scheduler-assigned job id.
     async fn submit(&self, script_path: &Path) -> Result<String>;
 
+    /// Whether this backend has an opt-in placement policy configured
+    /// (`[cluster.placement]`, issue #1663). Feature-off backends run no
+    /// probe and render/submit exactly as before.
+    fn has_placement(&self) -> bool {
+        false
+    }
+
+    /// Choose (and reserve, when a node is pinned) the placement for one
+    /// submission: one decision per plain job or per array chunk, with
+    /// `elements` instances sharing it. Backends without placement policy
+    /// return `None`. The returned decision carries any serialized fields
+    /// the driver records on `status.json` and `events.jsonl`.
+    async fn choose_placement(
+        &self,
+        _rule: &Rule,
+        _elements: usize,
+    ) -> Result<Option<crate::placement::PlacementDecision>> {
+        Ok(None)
+    }
+
+    /// Release one array element (or a plain job) from a placement
+    /// reservation when it reaches a terminal state. Array chunks share one
+    /// reservation id; the backend refcounts remaining elements and frees the
+    /// reservation only after the last one settles. Idempotent.
+    async fn release_placement(&self, _decision: &crate::placement::PlacementDecision) {}
+    /// Release a placement reservation entirely after a submission failed
+    /// before any element reached the scheduler. Default delegates to the
+    /// per-element release (sufficient for backends without shared
+    /// array-chunk reservations).
+    async fn release_placement_all(&self, decision: &crate::placement::PlacementDecision) {
+        self.release_placement(decision).await;
+    }
+    /// Backwards-compatible alias for [`Self::release_placement`].
+    async fn release_placement_element(&self, decision: &crate::placement::PlacementDecision) {
+        self.release_placement(decision).await;
+    }
+    /// [`Self::submit`] with an optional placement decision so the backend
+    /// can add scheduler-native override flags (partition + node pin)
+    /// without rewriting the rendered script. The default delegates to
+    /// [`Self::submit`] unchanged (feature-off parity).
+    async fn submit_with_placement(
+        &self,
+        script_path: &Path,
+        _placement: Option<&crate::placement::PlacementDecision>,
+    ) -> Result<String> {
+        self.submit(script_path).await
+    }
+
+    /// Scheduler pending reason for waiting jobs, where supported
+    /// (`squeue %r` on SLURM; tolerant of unsupported/missing). Missing ids
+    /// or reasons are simply absent.
+    async fn pending_reasons(&self, _job_ids: &[String]) -> HashMap<String, String> {
+        HashMap::new()
+    }
+
     /// Poll statuses for the given job ids; missing ids are simply absent.
     async fn poll(&self, job_ids: &[String]) -> Result<HashMap<String, BackendJobStatus>>;
 

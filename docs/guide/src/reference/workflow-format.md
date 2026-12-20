@@ -4375,6 +4375,254 @@ Semantics:
   instances are also registered for their settle-time `on_success` /
   `on_failure` hooks.
 
+## `[cluster]` — Cluster Execution Profile
+
+The optional `[cluster]` table declares scheduler deployment settings (also
+written in `profiles/<NAME>.toml` and merged with `run --profile` /
+`dry-run --profile`). Its keys are `account`, `backend`, `extra_args`,
+`environment_prefer`, `max_array_size`, `max_submitted`, `partition`,
+`placement`, `poll_interval`, `singularity_sifs`, `volume`, and `walltime`.
+The workflow-level profile reference, driver-default fallbacks, and
+precedence rules live in [Cluster submission](../commands/cluster.md#cluster-submission-run-profile);
+this section is the authoritative reference for the opt-in placement table.
+
+### `[cluster.placement]` — Opt-in HPC placement (issue #1663)
+
+Without `[cluster.placement]`, behavior is byte-identical to previous
+releases: no probe runs, rendered scripts and submission argv are unchanged,
+and `run --profile` submits to the rule/profile partition under the
+scheduler's own node choice.
+
+With a placement table, each submission probes the scheduler's normalized
+node inventory and chooses one `(partition, node)` from an operator-declared
+pool before submitting. It is supported only on the file-based HPC
+schedulers (`slurm`, `pbs`, `sge`, `lsf`); declaring it on `kubernetes` or a
+cloud batch backend is rejected at plan time (dry-run reports a
+`CLUSTER_PLACEMENT` blocker; `run --profile` and `cluster submit` fail
+before submitting any scheduler job — `run --profile` validates during
+cluster setup after `[[references]]` auto-builds on the submit host, and
+`cluster submit` validates before rendering scripts). Static `cluster submit` renders scripts without a
+run loop, so it validates the table and then fails closed rather than
+emitting scripts that ignore the policy — use `run --profile` for dynamic
+placement.
+
+```toml
+[cluster]
+backend   = "slurm"
+partition = "cpu"          # used when placement is off or falls back
+account   = "lab"
+
+[cluster.placement]
+partitions = ["cpu", "gpu"]        # required; ordered pool
+strategy   = "most-free"           # default "first-fit"
+match      = ["memory", "cpus", "gpu"]  # default: all three
+probe      = "auto"                # or scontrol | pbsnodes | qhost | bhosts
+probe_timeout = "5s"               # default 5s; positive, ≤ 300s
+respect_rule_partition = true      # default true
+fallback   = "profile-partition"   # default; or "fail" | "scheduler"
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `partitions` | Array of strings | required | Ordered partition/queue pool. Must be non-empty and unique; entries cannot be empty, contain whitespace, commas, control/ANSI escape characters, or start with `-` (scheduler option injection). Order is pool priority for `first-fit` and the final pool-order tie-break for load-aware strategies. |
+| `strategy` | String | `"first-fit"` | `first-fit` walks pool order then deterministic node-name order. `most-free` ranks eligible nodes by free memory (MB) descending, then free CPUs, free GPUs, pool order, and node name. `least-allocated` ranks by allocated memory fraction ascending, then CPU fraction, GPU fraction, pool order, and node name (exact rational comparison; unknown fractions sort worst). |
+| `match` | Array of strings | `["memory", "cpus", "gpu"]` | Request dimensions that must fit the candidate node. Non-empty subset of `memory`, `cpus`, `gpu`; duplicates/unknown values rejected. A checked dimension whose value is unknown for a node fails closed (that node does not match). A GPU-requesting rule only matches nodes known to have GPUs, even when `gpu` is not in `match`. |
+| `probe` | String | `"auto"` | `"auto"` resolves to the backend's native probe: `scontrol` (SLURM), `pbsnodes` (PBS), `qhost` (SGE), `bhosts` (LSF). An explicit value must equal that native name; a mismatch is rejected with the expected name. |
+| `probe_timeout` | String | `"5s"` | Per-attempt probe timeout as a duration (`5s`, `500ms`, `2m`); must be positive and at most 300s. Timeout (including fractional durations, reported accurately), non-zero exit, malformed output, and an incomplete snapshot each retry once (two attempts total) before the configured fallback. A terminal failure (after both attempts) is cached for 30s within the run so a wide ready wave does not repeat the timeout chain; after the backoff the probe is retried. Successful probes are not cached. |
+| `respect_rule_partition` | Boolean | `true` | When `true`, a rule's explicit `resources.partition` narrows the candidate pool to that one partition (the partition must be in `partitions`, otherwise there is no candidate → fallback/fail). When `false`, placement supersedes the rule partition. |
+| `fallback` | String | `"profile-partition"` | What happens after probe failure or when no node fits. See [Fallback modes](#fallback-modes) below. |
+
+Unknown keys under `[cluster.placement]` are rejected by the schema/key
+whitelist (`E017` in workflow files, a serde error naming the field in
+profiles). Invalid values (empty/duplicate/bad-character partitions, unknown
+strategy, empty/duplicate/unknown `match`, mismatched `probe`, bad
+`probe_timeout`, unknown `fallback`, or placement on a non-HPC backend) are
+plan-time errors shared by `run --profile`, `cluster submit` (real and
+`--dry-run`), and cluster-routed `dry-run --profile` (reported in `blocked`
+as `{"code": "CLUSTER_PLACEMENT", "kind": "cluster_plan_gate",
+"directive": "[cluster.placement]", "rules": [], "message": "…"}`).
+
+**Request and fit rules.** The per-element request is the rule's
+`effective_threads()` CPUs, its declared memory parsed by the shared
+memory grammar (decimal/byte-suffix scheduler forms included), and
+`max(resources.gpu, resources.gpu_spec.count)` GPUs. For each dimension in
+`match`: CPUs must have `free ≥ requested`; declared memory must have
+`free memory ≥ requested`; a GPU request must have `free GPUs ≥ requested`.
+`free = total − allocated`, with this run's still-unreflected in-flight
+reservations subtracted from free capacity. A fresh probe that fully covers
+a reservation above its baseline credits it as reflected; a smaller increase
+leaves the reservation fully counted, preserving in-flight spread (see
+In-flight accounting below). A dimension excluded by `match` is ignored; a
+GPU rule still requires a node with GPUs. When a rule declares memory that
+cannot be parsed, placement fails closed for that rule.
+
+**Usable node states** (non-usable nodes are skipped before matching):
+
+| Scheduler | Usable | Excluded |
+|---|---|---|
+| SLURM | base state `IDLE`, `MIXED`, or `ALLOCATED`, optionally with only the benign dynamic/cloud flags `DYNAMIC`, `DYNAMIC_NORM`, `CLOUD` (e.g. `IDLE+DYNAMIC`, `MIXED+CLOUD`) | any other base state and every other `+flag` — `DRAIN`, `DRAINING`, `DOWN`, `FAIL`, `FAILING`, `NOT_RESPONDING`, `RESERVED`, `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`, `PERFCTRS`, `REBOOT*`, `INVALID*`, … (e.g. `IDLE+DRAIN`, `IDLE+RESERVED`, `IDLE+MAINTENANCE+RESERVED`, `DOWN+NOT_RESPONDING`) |
+| PBS/Torque | tokens (comma/space separated) drawn only from `free`, `busy`, `mixed`, `job-exclusive`, `job-shared`, `job-sharing`, `time-shared` | `down`, `offline`, `stale`, `unknown`, `state-unknown`, `provisioning`, and any other token or combination containing one |
+| SGE | host rows with numeric `NCPU`/`MEMTOT`/`MEMUSE`; queue lines with an empty or `-` state field. Queue state flags from qhost(1) — `u` unknown, `a`/`A` alarm, `C` calendar suspended, `s`/`S` suspended/subordinate, `d`/`D` disabled, `E` error, `c` ambiguous, `o` orphaned, `P` preempted, or combinations — exclude that queue from membership (its used slots still count for host CPU allocation); other queues on the host stay usable | host rows showing `-` (unreachable); queues carrying any state flag |
+| LSF | `bhosts` status `ok` | `closed`, `unavail`, `unreachable`, and every other status |
+
+**Snapshot completeness.** A probe is the whole scheduler view: every
+configured pool partition must have at least one reported node (usable or
+not). Malformed output, a non-zero exit, a timeout, or a snapshot with a
+pool partition missing is a probe failure — never a partial selection. A
+SLURM node reported with missing, empty, or `(null)` `Partitions` belongs to
+no pool and is skipped rather than failing the probe; it does not count
+toward any pool partition. An
+LSF queue whose `HOSTS` membership is unresolved (host group or unknown host)
+is recorded in `unresolved_partitions` on every node: it is never routed to,
+but it does not make the other usable queues look like a truncated probe.
+If a probe succeeds but every node in a partition is unusable, that
+partition is skipped; if no partition yields a fitting node, the fallback
+applies.
+
+**In-flight accounting and arrays.** The driver tracks this run's own
+submitted-not-yet-terminal placements (node, partition, per-element request
+× remaining array elements) and subtracts the still-unreflected portion
+from node capacity during selection, so a dispatch wave spreads across
+nodes while fresh-snapshot allocations are not double-counted (per-node,
+per-dimension allocation baselines are captured at reservation time). A
+reservation is credited as reflected only when the fresh snapshot's
+observed allocation covers the whole reservation above its baseline
+(`observed >= baseline + reservation`); a smaller increase leaves the
+entire reservation counted. This is conservative: it can over-subtract when
+only part of a reservation is reflected (or when an external partial
+allocation stays below the reservation size). Residual approximation:
+without per-job scheduler queries, an external allocation *at least* as
+large as a pending reservation cannot be distinguished from that
+reservation's own reflected allocation and may credit it — a residual
+under-subtraction. The driver also releases a reservation when its job
+settles. A plain-job reservation is released when the job reaches a terminal
+state (or fails before submission). A scheduler array chunk takes ONE
+placement decision (all elements share the chosen partition/node);
+resources are checked per element, the reservation covers every element,
+and its remaining-element refcount releases only one element's share as each
+element settles — the reservation is freed only after the last element
+settles (or the chunk fails to submit). Array elements are not spread across
+nodes.
+
+### Fallback modes
+
+- `profile-partition` (default) — the existing precedence: rule
+  `resources.partition`, else profile `partition`, with no node pin. The
+  rendered script's own partition directive is used (no CLI override).
+  Emits a `PLACEMENT_FALLBACK` warning event and records
+  `source = "fallback:profile-partition"`.
+- `fail` — fail closed with an actionable error naming the rule and reason;
+  no job is submitted.
+- `scheduler` — let the scheduler choose among the rule's effective pool
+  (the configured pool, narrowed to `resources.partition` when
+  `respect_rule_partition = true` and that partition is in the pool) using
+  its native multi-partition/queue request, with no node pin: SLURM
+  `--partition=p1,p2`, SGE `-q p1,p2`, LSF `-q "p1 p2"`. PBS accepts only
+  one queue destination per submission, so `fallback = "scheduler"` is
+  rejected for PBS at plan time. This relies on scheduler support for
+  multi-partition requests; sites with partition-scoped account associations
+  may reject them (the Slurm 23.11 failure mode described in issue #1663),
+  in which case choose `profile-partition` or `fail`.
+
+**Precedence and submit overrides.** On a successful policy choice the
+engine selects the partition/node and submits with scheduler-native CLI
+overrides applied before the script path: SLURM `--partition=<p>
+[--nodelist=<n>]`; PBS Pro/OpenPBS `-q <p> -l` with the complete script
+resource list (`nodes=1:ppn=…`/mem/gpu/walltime/other `-l` tokens) plus
+`host=<n>`; TORQUE `-q <p> -l` with the complete script resource list where
+`nodes=<n>:ppn=<threads>` replaces the script `nodes=` token and the
+script's other resources are preserved (the flavor is detected from the
+probe snapshot); SGE `-q <p> [-l h=<n>]`; LSF `-q <p> [-m <n>]`. Because
+`qsub -l` on the command line replaces the script's entire `#PBS -l` list,
+the PBS/TORQUE override repeats the full resource list from the rendered
+script (threads/ppn, memory, gpu, walltime, and any script-level
+`extra_args` resources), so the node pin never drops those requests.
+Placement's CLI override flags are passed on the submission command line,
+which the schedulers apply after directives inside the script (including
+`extra_args`), so the chosen partition/node pin wins over script-level
+directives even when `extra_args` pins a partition or nodelist.
+`extra_args` remain in the rendered script appended last (their historical
+behavior when no CLI override applies). Rule/profile partition directives
+remain in the script as authored; when placement is off (or in the
+`profile-partition` fallback) no override flags are passed and scripts are
+byte-identical to previous releases.
+
+**Observability.** Each placed submission records `{partition, node,
+source, strategy?, fallback_reason?}` (with `node = "scheduler"` when no
+node pin applies) on `status.json`, on `events.jsonl` (`SUBMITTED`,
+`WAITING`, terminal events, and `PLACEMENT_FALLBACK`), in
+`cluster status` (JSON `placement` field and human table), and on the
+checkpoint `rule_runs.<rule>.placement` record. Submission errors append
+`chosen placement: partition '<p>', node '<n>'` (or `(node chosen by
+scheduler)`). Only runs with a configured placement policy record decisions
+and query pending reasons: placement-enabled `WAITING` events include the
+scheduler pending reason where available (`squeue %r` on SLURM
+`Resources`, `Priority`, `Dependency`, …; `qstat -f` `comment` on PBS) and
+degrade to the elapsed wait where unsupported; with placement off, no
+pending-reason scheduler query is issued and `WAITING` keeps the historical
+`pending for Ns` text byte-for-byte.
+
+**Dry-run.** Cluster-routed `dry-run --profile` prints the effective policy
+and eligible pool (human and JSON `placement.policy` / `eligible_pool`)
+without probing by default. `oxo-flow dry-run <workflow> --profile <NAME>
+--resolve-placement` performs one explicit read-only probe (bounded by
+`probe_timeout`) and prints an **approximate preview** of the
+partition/node choice per planned rule (JSON `placement.resolved[]`). It
+statically batches rules by array-grouping signature (template, directive
+signature, dependency set) capped by `min(max_array_size, max_submitted)`
+and accounts each static chunk's element reservation in throwaway state.
+It does not simulate the driver's per-round quota, runtime `when` gates,
+settle timing, or cross-rule in-flight competition, so an actual run may
+split chunks differently or place later rules on different nodes. It never
+submits or mutates scheduler state.
+
+**Backend limitations (documented, fail-closed).** SLURM free memory is
+`RealMemory − max(AllocMem, AllocTRES mem)` when memory accounting reports
+a positive allocation; on `CR_CPU` clusters where `AllocMem=0` and
+`AllocTRES` has no `mem`, the node's `FreeMem` is used instead (an
+allocated node with neither stays unknown rather than claiming all memory
+free). SLURM `Gres` GPU entries strip `(...)` suffixes such as
+`gpu:quadro:4(S:0-1)`, and typed `gres/gpu:<model>` TRES keys are summed.
+PBS/TORQUE parsing accepts both PBS Pro (`resources_available.*` /
+`resources_assigned.*`) and TORQUE (`np`, `gpus`/`gres`, compound `status`
+with `totmem`/`availmem` in kb, and `jobs` lists); any allocation a probe
+does not expose stays unknown and its `match` dimension fails closed.
+TORQUE `jobs` accepts `slot/jobid` (with ranges such as `0-2/job`),
+`jobid/slot` (such as `110298.hpc-head01/0, 110298.hpc-head01/1`), and
+standalone `jobid` (such as `113.torque-devtest-01`): slot-aware entries
+count unique `(jobid, slot)` pairs after range expansion. Standalone job IDs
+do not expose a CPU count (they may occupy a whole socket), so allocation
+stays unknown and CPU matching fails closed — a `job-exclusive` node with
+unknown allocation is never eligible for CPU rules — unless a documented
+NUMA field `available_cores`/`available_threads` supplies free capacity
+(then `allocated = np − available`, clamped to `np`). Malformed job tokens
+also stay unknown rather than fabricating capacity. Busy nodes remain usable
+while known capacity fits.
+SGE requests `qhost -q -F -st` (Altair/Univa) for total/available resource
+values and falls back to plain `qhost -q -F` on older SGE that rejects
+`-st`; availability-only GPU values are recorded as observed free capacity
+with unknown total/allocation (so `least-allocated` treats the GPU fraction
+as unknown, not 0%), never fabricating allocation. GPU values are parsed as
+floats and accepted only when integral (within 1e-6): `2.000000` works,
+while fractional values such as `0.5` stay unknown and fail GPU matching
+closed rather than being rounded. Other site-specific GPU complex names
+(e.g. `cuda`) similarly stay unknown. LSF reads GPU capacity best-effort
+from `bhosts -gpu` (otherwise `lshosts` RESOURCES `ngpus=` gives a total
+with unknown allocation), and treats `NJOBS` (capped at `MAX`) as occupied
+slots — it may exclude a node that still has free slots, never select an
+overcommitted one. PBS and LSF queue membership is explicit: PBS/TORQUE
+nodes without a `queue` attribute are eligible for every pool partition
+(unassociated nodes accept any queue), while LSF reads `bqueues -l
+<partition>` `HOSTS` lists and refuses to guess when `HOSTS` is absent.
+LSF `HOSTS: all`, `allremote`, and `alllocal` expand to every host in the
+probed cluster inventory (the adapter has no local/remote topology map);
+`HOSTS: none`, host groups such as `monkey_ib+10`, or unknown host names
+mark that queue unresolved/empty (never routed) while other queues remain
+usable; `KEY : value` sections with spaces before the colon terminate
+`HOSTS`. Probe timeouts kill the probe's whole process group with a bounded
+reaping/output grace, and pending-reason queries use the same bounded
+process-group runner.
+
 ## `[webhook]` — Workflow-Level Notifications
 
 Post `workflow_started` / `workflow_completed` / `workflow_failed` events

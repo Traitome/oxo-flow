@@ -802,6 +802,55 @@ pub struct ClusterProfile {
     /// or reorder backends for a host without editing workflow repos.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub environment_prefer: Vec<String>,
+    /// Opt-in HPC placement policy (issue #1663): choose an eligible
+    /// `(partition, node)` from an operator-declared pool before each
+    /// submission. Supported on the file-based HPC schedulers only
+    /// (`slurm`, `pbs`, `sge`, `lsf`); see [`crate::placement`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<ClusterPlacement>,
+}
+
+/// Opt-in HPC placement policy (`[cluster.placement]`, issue #1663).
+///
+/// The engine probes the scheduler's normalized node inventory before each
+/// submission and picks one `(partition, node)` from `partitions` according
+/// to `strategy`, `match`, and the run's own in-flight reservations. Raw
+/// values are validated by [`crate::placement::validate_placement`]; the
+/// effective defaults are `strategy = "first-fit"`,
+/// `match = ["memory", "cpus", "gpu"]`, `probe = "auto"`,
+/// `probe_timeout = "5s"`, `respect_rule_partition = true`, and
+/// `fallback = "profile-partition"`.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ClusterPlacement {
+    /// Ordered partition/queue pool; order is pool priority for
+    /// `first-fit` and the final pool-order tie-break for load-aware
+    /// strategies. Required, non-empty, unique; entries may not be empty,
+    /// contain whitespace, commas, control/ANSI escape characters, or start
+    /// with `-` (scheduler option injection).
+    #[serde(default)]
+    pub partitions: Vec<String>,
+    /// `first-fit` (default), `most-free`, or `least-allocated`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<String>,
+    /// Subset of `["memory", "cpus", "gpu"]` (default: all three).
+    #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
+    pub match_dims: Option<Vec<String>>,
+    /// `"auto"` (default) or the backend's native probe name
+    /// (`scontrol`, `pbsnodes`, `qhost`, `bhosts`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<String>,
+    /// Per-probe timeout as a duration string (`5s` default; positive,
+    /// at most 300s).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_timeout: Option<String>,
+    /// Whether an explicit rule `resources.partition` narrows the pool
+    /// (default `true`) or placement supersedes it (`false`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub respect_rule_partition: Option<bool>,
+    /// `"profile-partition"` (default), `"fail"`, or `"scheduler"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
 }
 
 /// A shared volume a Kubernetes pod mounts so multi-node clusters can see
@@ -1148,6 +1197,33 @@ mod cluster_profile_tests {
         let empty = toml::to_string(&ClusterProfile::default()).expect("default serializes");
         assert!(!empty.contains("singularity_sifs"), "{empty}");
     }
+
+    #[test]
+    fn cluster_placement_round_trips_through_toml() {
+        let toml = r#"
+            backend = "slurm"
+            [placement]
+            partitions = ["cpu", "gpu"]
+            strategy = "most-free"
+            match = ["memory", "gpus"]
+            probe = "scontrol"
+            probe_timeout = "10s"
+            respect_rule_partition = false
+            fallback = "fail"
+        "#;
+        let profile: super::ClusterProfile = toml::from_str(toml).expect("profile parses");
+        let placement = profile.placement.clone().expect("placement present");
+        assert_eq!(placement.partitions, vec!["cpu", "gpu"]);
+        assert_eq!(placement.strategy.as_deref(), Some("most-free"));
+        assert_eq!(
+            placement.match_dims.as_ref().unwrap(),
+            &vec!["memory".to_string(), "gpus".to_string()]
+        );
+        assert_eq!(placement.respect_rule_partition, Some(false));
+        let serialized = toml::to_string(&profile).expect("profile serializes");
+        let back: super::ClusterProfile = toml::from_str(&serialized).expect("round trip");
+        assert_eq!(back.placement, profile.placement);
+    }
 }
 
 impl ClusterProfile {
@@ -1157,6 +1233,22 @@ impl ClusterProfile {
         self.poll_interval
             .as_deref()
             .and_then(crate::rule::parse_duration_secs)
+    }
+
+    /// Poll interval as a Duration, additionally accepting millisecond
+    /// durations (`"200ms"`) for fast polling/tests; whole-second values
+    /// use the shared [`crate::rule::parse_duration_secs`] grammar.
+    pub fn poll_interval_duration(&self) -> Option<std::time::Duration> {
+        let raw = self.poll_interval.as_deref()?.trim();
+        if let Some(ms) = raw
+            .strip_suffix("ms")
+            .or_else(|| raw.strip_suffix("MS"))
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            return (ms > 0).then(|| std::time::Duration::from_millis(ms));
+        }
+        self.poll_interval_secs()
+            .map(std::time::Duration::from_secs)
     }
 
     /// Fold `other` into `self` for a profile merge. `override_mode`
@@ -1180,6 +1272,11 @@ impl ClusterProfile {
             poll_interval,
             volume
         );
+        // `[cluster.placement]` is a whole block: fill keeps the workflow's
+        // policy when it declares one; override replaces it wholesale.
+        if other.placement.is_some() && (override_mode || self.placement.is_none()) {
+            self.placement = other.placement.clone();
+        }
         // Arrays replace wholesale in override mode, matching how
         // `deep_merge_value` treats arrays elsewhere in the profile merge.
         if !other.extra_args.is_empty() && (override_mode || self.extra_args.is_empty()) {

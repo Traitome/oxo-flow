@@ -1,9 +1,10 @@
 #!/bin/bash
-# Mock squeue — answers `squeue -j <ids> --noheader -o "%i|%T"` and
-# `squeue -u <user> --noheader -o "%i|%T"` (the no-ids `cluster status`
-# listing). With MOCK_SQUEUE_HIDE_TERMINAL=1, terminal jobs are omitted —
-# real squeue only lists live jobs, and the driver must settle vanished ids
-# from sacct (issue: short jobs never settled).
+# Mock squeue — answers `squeue -j <ids> --noheader -o "%i|%T"` (status
+# polling), `squeue -j <ids> --noheader -o "%i|%r"` (pending reason, issue
+# #1663), and `squeue -u <user> --noheader -o "%i|%T"` (the no-ids `cluster
+# status` listing). With MOCK_SQUEUE_HIDE_TERMINAL=1, terminal jobs are
+# omitted — real squeue only lists live jobs, and the driver must settle
+# vanished ids from sacct (issue: short jobs never settled).
 set -eu
 dir="${MOCK_SCHEDULER_DIR:?MOCK_SCHEDULER_DIR not set}"
 ids=""
@@ -14,7 +15,7 @@ while [ $# -gt 0 ]; do
     -j) ids="$2"; shift 2;;
     -u) user="$2"; shift 2;;
     -o) fmt="$2"; shift 2;;
-    --noheader) shift;;
+    --noheader|-h) shift;;
     *) shift;;
   esac
 done
@@ -32,9 +33,18 @@ for id in $(echo "$ids" | tr ',' ' '); do
      && { [ "$state" = "COMPLETED" ] || [ "$state" = "FAILED" ]; }; then
     continue
   fi
+  reason="None"
+  if [ "$state" = "PENDING" ]; then
+    reason=$(cat "$dir/jobs/$id/reason" 2>/dev/null || echo "Resources")
+  fi
+  part=$(cat "$dir/jobs/$id/partition" 2>/dev/null || echo "")
+  node=$(cat "$dir/jobs/$id/node" 2>/dev/null || echo "")
   line="$fmt"
   line=${line//%i/$id}
   line=${line//%T/$state}
   line=${line//%t/$state}
+  line=${line//%r/$reason}
+  line=${line//%P/$part}
+  line=${line//%N/$node}
   echo "$line"
 done

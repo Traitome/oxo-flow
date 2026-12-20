@@ -330,6 +330,26 @@ pub(super) fn submit_command(
     );
     crate::commands::cluster_plan_gates::reject_all(plan_gate_rules)?;
 
+    // Issue #1663: `[cluster.placement]` selects a partition/node per
+    // submission at submit time, which static `cluster submit` scripts
+    // cannot express; validate first (so invalid keys/values and non-HPC
+    // backends report their actionable error) and then fail closed rather
+    // than silently emitting scripts that ignore the policy.
+    if let Some(placement) = config
+        .cluster
+        .as_ref()
+        .and_then(|cluster| cluster.placement.as_ref())
+    {
+        oxo_flow_core::placement::validate_placement(placement, cluster_backend)
+            .map_err(|message| anyhow::anyhow!("{message}"))?;
+        return Err(anyhow::anyhow!(
+            "[cluster.placement] is resolved per submission at submit time and cannot be \
+             baked into the static scripts rendered by `cluster submit` — use \
+             `oxo-flow run --profile <NAME>` for dynamic placement, or remove \
+             [cluster.placement]"
+        ));
+    }
+
     let cluster_config = oxo_flow_core::cluster::ClusterJobConfig {
         backend: cluster_backend,
         queue: queue.clone(),

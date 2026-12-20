@@ -3635,13 +3635,18 @@ fn on_submit_hook_records_every_accepted_job() {
     let seen: Arc<std::sync::Mutex<Vec<SubmitObservation>>> =
         Arc::new(std::sync::Mutex::new(vec![]));
     let hook_seen = seen.clone();
-    let on_submit = move |rule: String, job: String, array_base: Option<String>| {
-        let seen = hook_seen.clone();
-        Box::pin(async move {
-            seen.lock().unwrap().push((rule, job, array_base));
-            Ok(())
-        }) as std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
-    };
+    let on_submit =
+        move |rule: String,
+              job: String,
+              array_base: Option<String>,
+              _placement: Option<crate::placement::PlacementDecision>| {
+            let seen = hook_seen.clone();
+            Box::pin(async move {
+                seen.lock().unwrap().push((rule, job, array_base));
+                Ok(())
+            })
+                as std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
+        };
     let executor = Arc::new(
         ClusterExecutor::new(ClusterBackend::Slurm, cluster_config())
             .with_scheduler_dir(fixtures_dir())
@@ -4693,14 +4698,19 @@ fn restarted_run_tree_sweeps_seeded_secret_and_checkpoint() {
     let stale_probe = stale_dir.join(crate::backend::SENSITIVE_ENV_FILE_NAME);
     let seen_at_submit: Arc<std::sync::Mutex<Option<bool>>> = Arc::new(std::sync::Mutex::new(None));
     let probe_slot = seen_at_submit.clone();
-    let on_submit = move |_rule: String, _job: String, _base: Option<String>| {
-        let path = stale_probe.clone();
-        let slot = probe_slot.clone();
-        Box::pin(async move {
-            *slot.lock().unwrap() = Some(path.exists());
-            Ok(())
-        }) as std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
-    };
+    let on_submit =
+        move |_rule: String,
+              _job: String,
+              _base: Option<String>,
+              _placement: Option<crate::placement::PlacementDecision>| {
+            let path = stale_probe.clone();
+            let slot = probe_slot.clone();
+            Box::pin(async move {
+                *slot.lock().unwrap() = Some(path.exists());
+                Ok(())
+            })
+                as std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
+        };
 
     let records = tokio::runtime::Runtime::new()
         .unwrap()

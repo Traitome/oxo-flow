@@ -483,9 +483,10 @@ Three details worth knowing:
   container. The Singularity/Apptainer backend does not add these mounts —
   if your site needs them, keep inputs inside the workdir or wrap the
   command yourself. (There is no `[cluster.container]` sub-table: the
-  `[cluster]` profile block accepts these ten keys — `account`, `backend`,
-  `extra_args`, `max_array_size`, `max_submitted`, `partition`,
-  `poll_interval`, `singularity_sifs`, `volume`, `walltime`.)
+  `[cluster]` profile block accepts these twelve keys — `account`, `backend`,
+  `environment_prefer`, `extra_args`, `max_array_size`, `max_submitted`,
+  `partition`, `placement`, `poll_interval`, `singularity_sifs`, `volume`,
+  `walltime`.)
 - **`apptainer` wins when both it and `singularity` are installed**, so
   clusters that renamed the binary keep working without configuration.
 
@@ -1048,6 +1049,88 @@ unvalidated** — a typo reaches the scheduler as written (the same applies to
 flag > `$OXO_FLOW_CLUSTER_BACKEND` > `slurm` (see
 [Monitoring Jobs](#monitoring-jobs)); the profile block's `backend` key
 remains required and is validated the same strict way.
+
+### Placement policy (`[cluster.placement]`)
+
+On multi-partition clusters you can let `run --profile` choose a partition
+and node per submission instead of pinning every job to one static
+partition. The block is opt-in: without it, no probe runs and rendered
+scripts and submission argv are byte-identical to previous releases.
+
+```toml
+[cluster.placement]
+partitions = ["cpu", "gpu"]            # ordered pool; required
+strategy   = "most-free"               # or "first-fit" (default) / "least-allocated"
+match      = ["memory", "cpus", "gpu"] # default all three
+probe      = "auto"                    # scontrol | pbsnodes | qhost | bhosts
+probe_timeout = "5s"                   # per attempt; retried once then fallback
+respect_rule_partition = true          # a rule's resources.partition narrows the pool
+fallback   = "profile-partition"       # or "fail" / "scheduler"
+```
+
+Before each submission the engine runs the backend's read-only node probe
+(SLURM `scontrol show node -o`; PBS/TORQUE `pbsnodes -a`; SGE `qhost -q -F
+-st` with `-q -F` fallback; LSF `bhosts`/`lshosts`/`lsload`/`bqueues`),
+rejects unusable node states (SLURM only base IDLE/MIXED/ALLOCATED, with
+optional safe flags DYNAMIC/DYNAMIC_NORM/CLOUD; PBS/TORQUE
+down/offline/stale/unknown/...; SGE disabled/suspended/alarm/unknown/error
+queue states; LSF closed/non-`ok`), filters nodes by the request dimensions
+in `match` minus this run's still-unreflected in-flight reservations, and
+picks one `(partition, node)` by rule (`first-fit` pool/node order;
+`most-free` free memory/CPU/GPU; `least-allocated` lowest allocated
+fractions). A fresh probe credits a reservation as reflected only when its
+observed allocation covers the whole reservation above baseline; a smaller
+delta stays fully counted (conservative: can over-subtract on partial
+reflections or partial external allocations). An external allocation at
+least as large as a pending reservation is indistinguishable from reflected
+run allocation and may credit it (residual under-subtraction). Arrays take
+one decision per chunk, check resources per element, and refcount the chunk
+reservation across settling elements (freed only after the last element
+settles). Submission uses scheduler CLI overrides
+(`--partition/--nodelist`, `-q`, and for PBS/TORQUE `-l` with the complete
+resource list: PBS Pro keeps the script resources plus `host=<n>`, TORQUE
+replaces `nodes=` with `nodes=<n>:ppn=<threads>`; SGE `-l h=`, LSF `-m`);
+these command-line overrides win over script directives (including
+`extra_args`, which remain in the script in their historical placement).
+
+A probe timeout (process group killed and fractional durations reported
+accurately), non-zero exit, malformed output, or incomplete snapshot
+(a configured pool partition with no reported nodes) retries once and then
+takes `fallback`: `profile-partition` (default; existing rule/profile
+precedence, no node pin, warning event `PLACEMENT_FALLBACK`), `fail` (fail
+closed, nothing submitted), or `scheduler` (hand the pool to the scheduler as
+its native multi-partition/queue request; rejected on PBS). SLURM nodes
+reported with missing, empty, or `(null)` `Partitions` are outside every pool
+and are skipped without failing the probe. A terminal probe failure is cached
+for 30s per run so a large ready wave does not repeat the timeout chain.
+`fallback = "fail"` also applies when a successful probe yields no fitting
+node.
+
+Every decision is observable: `status.json` and `events.jsonl` carry
+`placement: {partition, node, source, strategy?, fallback_reason?}` (`node`
+is `"scheduler"` when no node pin applies; a real node named `scheduler` is
+still pinned), `cluster status` prints a placement column and includes
+`placement` in `--json`, and the checkpoint records
+`rule_runs.<rule>.placement`. Placement-enabled `WAITING` events include the
+scheduler pending reason where available (`squeue %r` on SLURM, `qstat -f`
+comment on PBS); with placement off, no reason query runs and the text stays
+`pending for Ns`. Submission errors name the chosen partition and node.
+
+Preview the policy and eligible pool with `dry-run --profile <NAME>` (no
+probe); add `--resolve-placement` for one read-only probe that prints an
+approximate preview of the choices. It statically batches planned rules by
+array signature (template, directives, dependencies), capped by
+`min(max_array_size, max_submitted)`, and accounts static chunk reservations;
+it does not simulate per-round quota, runtime `when` gates, settle timing,
+or cross-rule in-flight competition, so an actual run may split chunks
+differently.
+`[cluster.placement]` is supported on SLURM, PBS, SGE, and LSF only —
+cloud/non-HPC backends reject it at plan time (`CLUSTER_PLACEMENT`), and
+static `cluster submit` refuses it because it cannot resolve a placement per
+manual submission. The complete reference (validation errors, per-scheduler
+state/field rules, tie-breaks, CR_CPU memory, TORQUE/SGE/LSF parsing,
+fallback semantics, and backend limitations) is in
+[workflow format reference](../reference/workflow-format.md).
 
 ### Cluster flag surface
 

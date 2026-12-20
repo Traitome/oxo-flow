@@ -43,6 +43,10 @@ pub(super) struct RunInstance {
     pub(super) cpu_seconds: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) max_rss_mb: Option<u64>,
+    /// Placement decision recorded at submission (issue #1663), when
+    /// `[cluster.placement]` was configured for the run.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) placement: Option<oxo_flow_core::placement::PlacementDecision>,
 }
 
 impl RunInstance {
@@ -88,6 +92,15 @@ impl RunInstance {
                 .and_then(|v| v.get("cpu_seconds"))
                 .and_then(serde_json::Value::as_f64),
             max_rss_mb: number("max_rss_mb"),
+            placement: status
+                .as_ref()
+                .and_then(|v| v.get("placement"))
+                .and_then(|value| {
+                    serde_json::from_value::<oxo_flow_core::placement::PlacementDecision>(
+                        value.clone(),
+                    )
+                    .ok()
+                }),
         }
     }
 

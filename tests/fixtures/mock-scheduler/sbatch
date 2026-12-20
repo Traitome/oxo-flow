@@ -2,18 +2,40 @@
 # Mock SLURM sbatch — executes the submitted script in the background and
 # records state under $MOCK_SCHEDULER_DIR/jobs/<id>.
 # CI harness for scheduler integration tests without a cluster (issue #74
-# comment 3 / issue #78). Supports the driver's `sbatch --parsable <script>`.
+# comment 3 / issue #78). Supports the driver's `sbatch --parsable <script>`
+# and placement overrides (issue #1663): `--partition=<p>` / `--nodelist=<n>`.
+#
+# Test knobs:
+#   MOCK_SCHEDULER_PENDING_MS      keep the job PENDING for N ms before
+#                                  it starts (WAITING-event tests)
+#   MOCK_SCHEDULER_PENDING_REASON  reason written to jobs/<id>/reason
+#                                  (default Resources; squeue %r reads it)
+#   $dir/fail-submit               fail every submission with a scheduler-
+#                                  looking error (submission-error tests)
 set -eu
 dir="${MOCK_SCHEDULER_DIR:?MOCK_SCHEDULER_DIR not set}"
 mkdir -p "$dir/jobs"
+orig_args=("$@")
 parsable=0
 script=""
+partition=""
+nodelist=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --parsable) parsable=1; shift;;
+    --partition=*) partition="${1#--partition=}"; shift;;
+    --partition) partition="${2:-}"; shift 2;;
+    --nodelist=*) nodelist="${1#--nodelist=}"; shift;;
+    --nodelist) nodelist="${2:-}"; shift 2;;
     *) script="$1"; shift;;
   esac
 done
+printf '%s\n' "${orig_args[*]}" >> "$dir/sbatch-calls.log"
+if [ -f "$dir/fail-submit" ]; then
+  echo "sbatch: error: batch job submission failed: allocation failure" >&2
+  exit 1
+fi
+[ -n "$script" ] || { echo "sbatch: error: no script" >&2; exit 1; }
 # sbatch reads the script relative to the submitter's cwd; resolve it before
 # honoring --chdir inside the job.
 case "$script" in
@@ -25,6 +47,19 @@ id=$((id + 1))
 mkdir -p "$dir/jobs/$id"
 echo "PENDING" > "$dir/jobs/$id/state"
 cp "$script" "$dir/jobs/$id/job.sh"
+write_meta() {
+  local meta_dir="$1"
+  printf '%s\n' "${orig_args[@]}" > "$meta_dir/submit-args"
+  printf '%s' "$partition" > "$meta_dir/partition"
+  printf '%s' "$nodelist" > "$meta_dir/node"
+  printf '%s' "${MOCK_SCHEDULER_PENDING_REASON:-Resources}" > "$meta_dir/reason"
+}
+write_meta "$dir/jobs/$id"
+maybe_pause() {
+  if [ -n "${MOCK_SCHEDULER_PENDING_MS:-}" ] && [ "${MOCK_SCHEDULER_PENDING_MS}" != "0" ]; then
+    sleep "$(awk -v ms="$MOCK_SCHEDULER_PENDING_MS" 'BEGIN { printf "%.3f", ms / 1000 }')"
+  fi
+}
 # Real SLURM enters the directory pinned by `#SBATCH --chdir='...'` before
 # running the script body (issue #1631). Mirror that here so a relative `cd`
 # guard inside the job body cannot succeed only because the mock happened to
@@ -53,8 +88,10 @@ if [ -n "$array" ]; then
     mkdir -p "$dir/jobs/${id}_${i}"
     echo "PENDING" > "$dir/jobs/${id}_${i}/state"
     cp "$script" "$dir/jobs/${id}_${i}/job.sh"
+    write_meta "$dir/jobs/${id}_${i}"
     (
       set +e
+      maybe_pause
       echo "RUNNING" > "$dir/jobs/${id}_${i}/state"
       echo $$ > "$dir/jobs/${id}_${i}/pid"
       export SLURM_ARRAY_TASK_ID="$i" SGE_TASK_ID="$i" PBS_ARRAY_INDEX="$i" LSB_JOBINDEX="$i"
@@ -89,6 +126,7 @@ fi
   # reach the state write below — otherwise FAILED is never recorded and
   # drivers poll RUNNING forever.
   set +e
+  maybe_pause
   echo "RUNNING" > "$dir/jobs/$id/state"
   echo $$ > "$dir/jobs/$id/pid"
   run_job_script "$script" "$dir/jobs/$id/stdout.log" "$dir/jobs/$id/stderr.log"

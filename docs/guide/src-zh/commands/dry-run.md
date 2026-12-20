@@ -34,6 +34,7 @@ oxo-flow dry-run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 | `--samples <LIST>` | — | 与 [`run`](run.md#options) 语义相同：`@path` **替换**工作流样本，`+@path` **追加**（同名组合并、新组添加），按给定顺序应用；名称**过滤**（工作流无样本时则**声明**），`first:N`（试点）和 `ready`（入口输入完整的样本）**过滤**。过滤在每次表操作后应用并取**并集**。可重复、逗号分隔 |
 | `--workdir <DIR>` | `-d` | 相对路径基于此目录解析（默认：工作流文件目录） |
 | `--profile <NAME>` | — | 从 `profiles/<NAME>.toml` 加载执行配置——与 `run` 的合并语义**相同** |
+| `--resolve-placement` | — | 当集群路由的 `--profile` 的有效 `[cluster]` 带 `[cluster.placement]` 时，执行一次只读调度器探测（受 `probe_timeout` 限制），并为每条计划规则打印预期的分区/节点选择近似预览（JSON `placement.resolved[]`）。规则按数组签名静态分批，上限为 `min(max_array_size, max_submitted)`；不模拟每轮配额、运行时 `when`、结算时机和跨规则在途竞争（实际运行可能以不同方式拆分块）。绝不提交或修改调度器状态；默认 dry-run 完全不探测 |
 | `--arg <KEY=VALUE>` | — | 设置工作流配置值（覆盖 `[config]` 默认值）。可重复 |
 | `KEY=VALUE`… | — | 尾部位置参数直接配置覆盖（`KEY=VALUE`、`--KEY=VALUE`、`--KEY VALUE`）——与 `run` 形式相同；命令标志必须位于它们之前 |
 | `--rerun` | — | 预览 `run --rerun`：执行集中每条规则被强制（`when`-false 规则仍跳过） |
@@ -119,6 +120,7 @@ Sample readiness: 87/100 complete, 13 waiting
 - **命令准备与通配符验证**——有效命令无法构建（`COMMAND_PREP`），或通配符/实例绑定违反执行器字符集、替换下限或渲染命令实例检查（`WILDCARD_INJECTION`）的规则，会以与 `run` 在生成子进程前相同的错误被拒绝。被拒绝的规则 `interpreter` 和 `[workflow.interpreter_map]` 值在渲染任何计划前导致工作流加载失败；`COMMAND_PREP` 是进入命令准备阶段的构建失败的计划期兜底。
 - **缺失必需源输入**——DAG 中无生产者且磁盘缺失的必需输入，使用 `run` 原文 `workflow is missing N required source input(s) — no rule produces …` 及逐规则行报告。
 - **集群路由 `--profile` 上的仅集群指令**（issue #1659）——`--profile` 路由到集群（`[cluster]` 生效）时，将执行的规则（`scratch = true`、`localrule = true`、`checkpoint = true`）会被拒绝，消息与 `run --profile` 和 `cluster submit`（包括 `cluster submit --dry-run`）相同且可操作，按序列出每个违规者——包括展开/默认的 `sample_pattern` 实例、重入重放实例，以及生产者将执行的延迟 `output_pattern` 使用方模板（按模板名报告，因为其实例仅在生产者运行后已知）。持久化 `checkpoint.output_pattern_domains` 从失效后检查点只读重放（已应用配置/输入失效——与 `run --profile` 重放快照相同），因此重放使用方实例出现在计划中；即使生产者是已完成跳过，非跳过重放使用方也按 `run --profile` 相同方式门禁。生产者现已失效的陈旧域不重放。执行集外的 `when`-false 及其他跳过规则不算违规者。本地计划和非集群配置继续遵循这些指令。
+- **集群放置策略验证**（issue #1663）——当集群路由的 `--profile` 带 `[cluster.placement]` 时，该表使用与 `run --profile` 和 `cluster submit` 相同的规则验证：未知/无效值（空或重复分区、分区中含空白或逗号、未知 strategy/fallback/match 维度、空 match、不匹配的 probe、非正或超过 300s 的 probe_timeout）以及非 HPC/云后端上的 placement 均以 `code: "CLUSTER_PLACEMENT"`、`kind: "cluster_plan_gate"`、`directive: "[cluster.placement]"`、`rules: []` 和共享可操作 `message` 阻断计划。工作流中的未知 placement 键会更早被键白名单拒绝（`E017`）。
 
 被阻断时，计划仍会渲染，以便看到有问题的规则和命令；但 `dry-run` 会在打印其人类可读或 `--json` 计划文档**之后**以非零状态退出，且不打印 `To execute: oxo-flow run …` 建议（改为显示显式 `plan is not runnable` 行）。输入缺失的可选规则不是阻断项；这类规则归类为 `SkippedOptional` / `skip-optional-inputs`（JSON 中为 `optional_skipped`），其余计划仍可运行。
 
@@ -155,7 +157,7 @@ Sample readiness: 87/100 complete, 13 waiting
 "optional_skipped": [{"rule": "optional_step", "missing": ["data/absent.txt"]}]
 ```
 
-只有 `blocked` 为空、现有 `metadata` 契约无错误发现且 `env_manifest_issues` 为空时，`runnable` 才为 `true`（这些既有门禁也在文档输出后以非零退出）。`blocked` 条目：shell 安全阻断为 `code: "E011"` / `kind: "shell_safety"`；规则命令无法准备为 `code: "COMMAND_PREP"` / `kind: "command_preparation"`（run 在生成子进程前使规则失败）；通配符值/实例绑定被拒绝为 `code: "WILDCARD_INJECTION"` / `kind: "wildcard_validation"`；必需源缺失为 `code: "MISSING_SOURCE"` / `kind: "missing_source"`；集群计划门禁（`kind: "cluster_plan_gate"`）代码为 `code: "CLUSTER_CHECKPOINT_REENTRY"` / `"CLUSTER_LOCALRULE"` / `"CLUSTER_SCRATCH"`，带 `directive`、`rules`（已排序违规者；恰好一条规则声明时也有 `rule`）和共享可操作 `message`；可执行计划的 `blocked` 为空。`optional_skipped` 与 `validate --json` 共享；两者判断相同有效配置和工作目录时结果相同（`validate` 始终相对于工作流文件目录解析；`dry-run --workdir`、`--profile`、`--samples` 和配置覆盖可改变其基础/有效配置）。
+只有 `blocked` 为空、现有 `metadata` 契约无错误发现且 `env_manifest_issues` 为空时，`runnable` 才为 `true`（这些既有门禁也在文档输出后以非零退出）。`blocked` 条目：shell 安全阻断为 `code: "E011"` / `kind: "shell_safety"`；规则命令无法准备为 `code: "COMMAND_PREP"` / `kind: "command_preparation"`（run 在生成子进程前使规则失败）；通配符值/实例绑定被拒绝为 `code: "WILDCARD_INJECTION"` / `kind: "wildcard_validation"`；必需源缺失为 `code: "MISSING_SOURCE"` / `kind: "missing_source"`；集群计划门禁（`kind: "cluster_plan_gate"`）为规则指令 `code: "CLUSTER_CHECKPOINT_REENTRY"` / `"CLUSTER_LOCALRULE"` / `"CLUSTER_SCRATCH"`（带 `directive`、`rules` 排序违规者；恰好一条规则声明时也有 `rule`）或集群级 `[cluster.placement]` 验证 `"CLUSTER_PLACEMENT"`（`directive: "[cluster.placement]"`、`rules: []`），并带共享可操作 `message`；可执行计划的 `blocked` 为空。`optional_skipped` 与 `validate --json` 共享；两者判断相同有效配置和工作目录时结果相同（`validate` 始终相对于工作流文件目录解析；`dry-run --workdir`、`--profile`、`--samples` 和配置覆盖可改变其基础/有效配置）。
 
 ## 严格输出验证预览 {#strict-output-verification-preview}
 
@@ -271,7 +273,7 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 }
 ```
 
-顶层字段：`"profile"`（提供时为 `--profile` 名称）和 `"reference_builds"`（运行将构建的参考名——输出缺失、来源较新，或定义/来源/配置指纹变化，使用与 `run` 相同新鲜度辅助函数评估；`--skip-ref-build` 清空列表；集群（`--profile`）运行共享此计划，并在提交作业前于提交主机物化构建——issue #1580）。`"orphaned_completions"` 仅在先前发现的样本从 `sample_pattern` 域消失时出现（见 [孤立的 `sample_pattern` 完成记录](#orphaned-sample_pattern-completions)）。`"output_symlink_warnings"` 为增量字段，仅当预览基础下已存在的具体声明输出为绝对/`..` 符号链接时出现（[W046](../reference/glossary.md#diagnostic-codes)，与 `validate` 相同的已有输出检查；新运行在运行时创建的符号链接在预览时无法判定）——`{"code", "rule", "message", "suggestion"}` 对象数组，stderr 上有对应 `Output symlink warnings:` 块。Dry-run 检查计划展开后的具体实例（展开成功时）：跳过未解析通配符/`output_pattern` 模板和 `scratch = true` 规则，绝不检查绝对/`..` 声明输出路径。对此类路径，dry-run 既不发出 E009 也不发出 W017（它们属于格式诊断：`lint` 对绝对输出报告 W017、对 `..` 输出报告 E009；`validate` 对 `..` 报告 E009，但不呈现 W017）。悬空符号链接以悬空目标措辞警告（本地验证按缺失失败，而非通过）。见[符号链接输出策略](../how-to/run-on-cluster.md#symlink-outputs-policy)。
+顶层字段：`"profile"`（提供时为 `--profile` 名称）、`"placement"`（issue #1663；除非计划是集群路由且带有效的 `[cluster.placement]`，否则为 `null`：对象包含 `policy`——有效 `partitions`、`strategy`、`match`、`probe`、`probe_timeout`、`respect_rule_partition`、`fallback`——和 `eligible_pool`，仅当传入 `--resolve-placement` 时另有 `resolved`（`[{rule, partition, node, source, strategy?, fallback_reason?}]`））和 `"reference_builds"`（运行将构建的参考名——输出缺失、来源较新，或定义/来源/配置指纹变化，使用与 `run` 相同新鲜度辅助函数评估；`--skip-ref-build` 清空列表；集群（`--profile`）运行共享此计划，并在提交作业前于提交主机物化构建——issue #1580）。`"orphaned_completions"` 仅在先前发现的样本从 `sample_pattern` 域消失时出现（见 [孤立的 `sample_pattern` 完成记录](#orphaned-sample_pattern-completions)）。`"output_symlink_warnings"` 为增量字段，仅当预览基础下已存在的具体声明输出为绝对/`..` 符号链接时出现（[W046](../reference/glossary.md#diagnostic-codes)，与 `validate` 相同的已有输出检查；新运行在运行时创建的符号链接在预览时无法判定）——`{"code", "rule", "message", "suggestion"}` 对象数组，stderr 上有对应 `Output symlink warnings:` 块。Dry-run 检查计划展开后的具体实例（展开成功时）：跳过未解析通配符/`output_pattern` 模板和 `scratch = true` 规则，绝不检查绝对/`..` 声明输出路径。对此类路径，dry-run 既不发出 E009 也不发出 W017（它们属于格式诊断：`lint` 对绝对输出报告 W017、对 `..` 输出报告 E009；`validate` 对 `..` 报告 E009，但不呈现 W017）。悬空符号链接以悬空目标措辞警告（本地验证按缺失失败，而非通过）。见[符号链接输出策略](../how-to/run-on-cluster.md#symlink-outputs-policy)。
 
 待执行规则声明的环境规范文件完全按 `run` 启动时方式预检：每条非跳过规则的本地 `conda`/`mamba` YAML 和 `pixi = "…"` 清单规范基于工作流目录解析，并检查存在性/依赖，但仅当候选在本主机参与选择竞争时（issue #1649）——即作者/操作者偏好顺序下首个主机可用候选，或全部不可用时每个合格候选。未使用回退的缺失或无效规范不报告。问题出现在顶层 `"env_manifest_issues"`（`{"rule", "spec", "backend", "message"}` 对象数组，`spec` 已解析），人类 stderr 增加对应块；与循环或解析错误一样，非空列表使命令在 JSON 文档打印**后**以非零退出，因此机器使用方从 stdout 读 JSON，从 stderr 或退出码读失败原因：
 
@@ -322,7 +324,7 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 }
 ```
 
-工作流解析/反序列化失败使用 `code` = `PARSE`（与 `validate --json` 和 `lint --json` 相同），其他计划前失败使用 `ERROR`，包括未知尾部 `--flag`（覆盖解析器错误包装进信封）。`--json` 放在尾部覆盖 token 之后仍会被识别为全局标志以输出信封；错放标志本身会带指引报告。计划文档打印**后**检测到的失败（E011 shell 安全阻断、缺失必需源输入、集群路由 `--profile` 上的仅集群指令、元数据契约错误，或声明的 pixi 清单不存在）保持单文档契约：计划仅打印一次，带 `runnable: false`（前三项带 `blocked` 发现），命令非零退出——不输出第二份文档。`To execute:` 运行命令仅为可执行计划打印，并从当前调用推导（issue #1659）：携带实际 `--profile <name>`、显式 `-d <workdir>`、选择标志（`-t`、`--module`、`--samples`）、已应用运行上下文（`--rerun`、`--resume-failed`、`--verify-outputs`、`--skip-ref-build`、`--cache-dir`）和非敏感配置覆盖。`--arg KEY=VALUE` 条目作为标志输出在尾部位置覆盖（`KEY=VALUE` / `--KEY=VALUE` / `--KEY VALUE`）之前，保持位置参数后 `--arg` 的优先级（重复键保留 `--arg` 值）。敏感覆盖（`[config] key = { sensitive = true }`）从建议省略，避免其值回显到终端。集群路由配置建议 `oxo-flow run <workflow> --profile <name>`，不含仅本地的 `-j`；本地计划保留 `-j <n>`。
+工作流解析/反序列化失败使用 `code` = `PARSE`（与 `validate --json` 和 `lint --json` 相同），其他计划前失败使用 `ERROR`，包括未知尾部 `--flag`（覆盖解析器错误包装进信封）。`--json` 放在尾部覆盖 token 之后仍会被识别为全局标志以输出信封；错放标志本身会带指引报告。计划文档打印**后**检测到的失败（E011 shell 安全阻断、缺失必需源输入、集群路由 `--profile` 上的仅集群指令、元数据契约错误，或声明的 pixi 清单不存在）保持单文档契约：计划仅打印一次，带 `runnable: false`（前三项带 `blocked` 发现），命令非零退出——不输出第二份文档。`To execute:` 运行命令仅为可执行计划打印，并从当前调用推导（issue #1659）：携带实际 `--profile <name>`、显式 `-d <workdir>`、选择标志（`-t`、`--module`、`--samples`）、已应用运行上下文（`--rerun`、`--resume-failed`、`--verify-outputs`、`--skip-ref-build`、`--cache-dir`）和非敏感配置覆盖。`--arg KEY=VALUE` 条目作为标志输出在尾部位置覆盖（`KEY=VALUE` / `--KEY=VALUE` / `--KEY VALUE`）之前，保持位置参数后 `--arg` 的优先级（重复键保留 `--arg` 值）。敏感覆盖（`[config] key = { sensitive = true }`）从建议省略，避免其值回显到终端。集群路由配置建议 `oxo-flow run <workflow> --profile <name>`，不含仅本地的 `-j`；本地计划保留 `-j <n>`。集群路由且带 `[cluster.placement]` 的配置还会打印有效策略和合格池（人类可读 `Placement:` 块；JSON `placement.policy` / `eligible_pool`），而不探测调度器。传入 `--resolve-placement` 会执行一次显式只读探测，并在 `Placement: resolved (read-only probe, nothing submitted)` / JSON `placement.resolved[]` 下添加每条规则预期选择的**近似预览**。该预览按数组签名（模板、指令、依赖集）静态分批，上限为 `min(max_array_size, max_submitted)`，并在一次性状态中核算每个静态块的元素预留；它不模拟每轮配额、运行时 `when` 门禁、结算时机或跨规则在途竞争，因此实际运行可能以不同方式拆分块。该标志要求集群路由配置带 `[cluster.placement]`，且绝不提交作业。
 
 计划前失败包括两个共享计划期门禁，因此 dry-run 与 `run` 以相同措辞拒绝相同工作流：未定义的 `{config.<key>}`（[E005](../reference/glossary.md#diagnostic-codes)，绝不放宽），以及规则未声明任何来源的引擎保留占位符——无 `log =` 的 `{log}`/`{log[0]}`、无内存的 `{memory}`、transform combine shell 外的 `{chunks}`、N > 0 的 `{log[N]}`，或无 `[[values]]` 表或规则扇出绑定可提供的 `{values.<name>}` 引用——`envvars` 值、字符串参数值和 `benchmark` 路径绝不接受命名空间展开，因此即使表或绑定提供名称，该 token 在这些位置仍被拒绝（E024）。E024 遵循迁移逃生口：设置 `[engine] strict_placeholders = false`（或 `OXO_FLOW_STRICT_PLACEHOLDERS=0`）时 dry-run 打印警告并照旧规划——但输出路径中的裸 `{log}`/`{memory}`/`{chunks}`/`{threads}`/`{effective_threads}`/`{effective_memory_mb}`/`{input}`/`{output}` 被无条件输出路径门禁拒绝，因此计划门禁仍失败关闭。
 
@@ -417,6 +419,9 @@ To execute:  oxo-flow run 02_file_pipeline.oxoflow -j 1
 - 逐规则显示线程和资源设置
 - 在投入计算资源前用 dry-run 验证工作流
 - 指定 `--target` 时，仅显示指定规则（或指定输出产物的唯一生产者）及其全部传递依赖——排除下游规则
+
+
+
 
 
 

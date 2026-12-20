@@ -109,18 +109,141 @@ A `[cluster]` profile block overrides `max_submitted`, `max_array_size`, and
 [Cluster submission](../commands/run.md#cluster-submission)); `no_arrays`,
 `poll_timeout`, and the defaults themselves are driver-internal.
 
+## Placement adapters (issue #1663)
+
+`[cluster.placement]` is one scheduler-agnostic engine
+([`oxo_flow_core::placement`]) over a normalized node inventory
+(`name`, partition membership, usable state, total/allocated CPUs and
+memory, total/allocated GPUs), with one probe and one submit-override
+adapter per file-based HPC scheduler. Configuration and selection semantics
+are documented in the [workflow format reference](./workflow-format.md);
+this table records each adapter's commands, fields, and override syntax.
+
+| Backend | Probe command(s) | Fields parsed | Submit overrides (before script path) |
+|---|---|---|---|
+| SLURM | `scontrol show node -o` | `NodeName`, `Partitions` (nodes with missing, empty, or `(null)` `Partitions` are skipped as outside the pool), `State` (base `IDLE`/`MIXED`/`ALLOCATED` plus optional safe flags `DYNAMIC`, `DYNAMIC_NORM`, `CLOUD`), `CPUAlloc`/`CPUTot`, `RealMemory`, `AllocMem`/`AllocTRES mem` or `FreeMem` on CR_CPU clusters, `CfgTRES gres/gpu` (or typed `gres/gpu:<model>`) or `Gres gpu:…` with `(...)` suffix stripped | `--partition=<p> [--nodelist=<n>]`; scheduler fallback `--partition=p1,p2` |
+| PBS/Torque | `pbsnodes -a` (text, or recognized JSON) | PBS Pro: `state`, `queue`, `resources_available.ncpus`/`mem`, `resources_assigned.*`, optional `ngpus`/`gpus`; TORQUE: `state`, `np`, compound `status` (`ncpus`, `totmem`/`physmem`/`availmem` in kb), `jobs` lists (`slot/jobid`, `jobid/slot`, standalone jobid), NUMA `available_cores`/`available_threads`, `gpus`/`gres` | `-q <p> -l` with the complete resource list: PBS Pro keeps script resources and adds `host=<n>`; TORQUE replaces `nodes=` with `nodes=<n>:ppn=<threads>` and keeps all other script resources; scheduler fallback rejected at plan time |
+| SGE | `qhost -q -F -st` (fallback `qhost -q -F` on older SGE rejecting `-st`) | header-indexed `NCPU`, `MEMTOT`, `MEMUSE`; queue lines `<qname> <type> <reserved>/<used>/<avail> [state]` (usable states empty/`-` only); resource lines `<src>:<name>=<value>` with decimal `gpu` counts (`2.000000[/4.000000]`) | `-q <p> [-l h=<n>]`; scheduler fallback `-q p1,p2` |
+| LSF | `bhosts -X`, `lshosts`, `lsload`, `bqueues -l <partition>`, optional `bhosts -gpu` | status/`MAX`/`NJOBS` from `bhosts`; `ncpus`/`maxmem`/`RESOURCES ngpus=` from `lshosts`; available `mem` from `lsload`; `HOSTS` from `bqueues` (`all`, `alllocal`, `allremote`, `none`, host groups, spaced-colon section keys); GPU rows from `bhosts -gpu` | `-q <p> [-m <n>]`; scheduler fallback `-q "p1 p2"` |
+
+Details worth knowing:
+
+- **Fail-closed parsing.** Any malformed/partial probe output fails the
+  attempt; `probe_timeout` bounds each command and kills the probe's process
+  group on timeout; failures and snapshots missing a configured pool
+  partition retry once (`PROBE_ATTEMPTS = 2`), then take the configured
+  fallback (or fail closed for `fallback = "fail"`). A terminal failure is
+  cached for 30s within the run so a wide ready wave does not replay the
+  timeout chain. A node whose value for a `match` dimension is unknown does
+  not match.
+- **SLURM memory and states.** Free memory is `RealMemory − max(AllocMem,
+  AllocTRES mem)` when that allocation is positive; on `CR_CPU` clusters
+  (`AllocMem=0`, no `mem` in `AllocTRES`) the node's `FreeMem` is used
+  instead. If `FreeMem` is also absent, an idle node is treated as fully
+  free and an allocated node's memory is unknown (fail closed). Usable
+  states are base `IDLE`/`MIXED`/`ALLOCATED` with only the benign flags
+  `DYNAMIC`, `DYNAMIC_NORM`, `CLOUD` (so `IDLE+DYNAMIC`, `IDLE+CLOUD`, etc.
+  are usable); every other flag (`DRAIN`, `DOWN`, `RESERVED`,
+  `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`,
+  `PERFCTRS`, `REBOOT_ISSUED`, `INVALID_REG`, …) excludes the node.
+- **PBS/TORQUE.** A `queue =` node attribute restricts the node to that
+  queue; nodes without the attribute are unassociated and eligible for
+  every pool partition (PBS semantics). PBS Pro/OpenPBS fields are parsed
+  as before; TORQUE `np` gives CPU total (fallback status `ncpus`), status
+  `totmem`/`physmem` give total memory and `availmem` gives free memory
+  (kb → MB), the top-level `jobs` list gives allocated CPUs, and `gpus = N`
+  / `gres` gives GPU total. TORQUE `jobs` accepts `slot/jobid` (with ranges
+  such as `0-2/job`), `jobid/slot` (e.g. `110298.hpc-head01/0,
+  110298.hpc-head01/1`), and standalone `jobid` (e.g.
+  `113.torque-devtest-01`): slot-aware entries count unique `(jobid, slot)`
+  pairs after range expansion. Standalone job IDs do not expose a CPU count
+  (they may occupy a whole socket), so allocation stays unknown and CPU
+  matching fails closed — a `job-exclusive` node with unknown allocation is
+  never eligible for CPU rules — unless a documented NUMA field
+  `available_cores`/`available_threads` supplies free capacity (then
+  `allocated = np − available`, clamped to `np`). Malformed job tokens stay
+  unknown rather than fabricating capacity. Busy nodes remain usable while
+  known capacity fits. Allocation the output does not expose stays unknown
+  and its `match` dimension fails closed. Usable states include `mixed`,
+  `job-shared`, and `job-sharing` alongside `free`, `busy`, `job-exclusive`,
+  `time-shared`; down/offline/stale/unknown/provisioning tokens exclude the
+  node. On submit, `qsub -l` on the command
+  line replaces the script's entire `#PBS -l` list, so the adapter repeats
+  the script's complete resource list: TORQUE emits
+  `nodes=<host>:ppn=<threads>` replacing the script `nodes=` token, while
+  PBS Pro/OpenPBS preserves the script resources and adds `host=<host>`.
+  mem/gpu/walltime (and script-level `extra_args` resources) therefore
+  survive the placement override.
+- **SGE.** Hosts reporting `-` in CPU/memory are unreachable and excluded.
+  CPU allocation is the sum of queue-line used slots capped at `NCPU`; a
+  host with no queue lines has unknown CPU allocation and no partition
+  membership. A queue line whose state field is empty/`-` is eligible; any
+  state flag (`u`, `a`/`A`, `C`, `s`/`S`, `d`/`D`, `E`, `c`, `o`, `P`, or a
+  combination) excludes that queue while its used slots still count.
+  `qhost -q -F -st` supplies `available/total`; when an older SGE rejects
+  `-st` the fallback `qhost -q -F` reports availability only, modeled as
+  observed free capacity with unknown total/allocation (no fabricated 0%
+  allocation for `least-allocated`). Decimal values (`2.000000`) are
+  parsed as floats; fractional GPU counts (e.g. `0.5`) are rejected as
+  unknown rather than rounded. Site-specific GPU complex names (e.g.
+  `cuda`) stay unknown.
+- **LSF.** `bhosts` does not report allocated slots; `NJOBS` (capped at
+  `MAX`) is treated as occupied slots, conservatively excluding a node that
+  may still have free slots. Free memory is `maxmem − lsload mem`; a host
+  missing from any of the three primary outputs is a partial-snapshot
+  failure. GPU capacity is best-effort (`bhosts -gpu` row count; otherwise a
+  numeric `ngpus=` in `lshosts` gives a total with unknown allocation, which
+  fails a GPU match closed). `bqueues -l` `HOSTS` keywords `all`,
+  `allremote`, and `alllocal` expand to every host in the probed cluster
+  inventory (the adapter has no local/remote topology distinction); host
+  groups (`name+N`), unknown host names, and `HOSTS: none` mark that queue
+  unresolved/empty — never routed to, but other queues remain usable and
+  snapshot coverage does not fail; `KEY : value` headers (spaces before the
+  colon) terminate the `HOSTS` section.
+- **In-flight reservations.** Fresh probe allocation credits a pending
+  reservation only when it covers the reservation fully above its baseline
+  (`observed >= baseline + reservation`); a smaller delta (a partial
+  reflection or partial external allocation) leaves the reservation fully
+  counted and can over-subtract. Residual approximation: an external
+  allocation at least as large as a pending reservation is indistinguishable
+  from the reservation's own reflected allocation without per-job scheduler
+  queries and may credit it (residual under-subtraction).
+- **Pending reasons.** Only placement-enabled runs query them (feature-off
+  runs issue no extra scheduler call and keep `pending for Ns`): `WAITING`
+  events append the scheduler pending reason where available — SLURM
+  `squeue -j <ids> --noheader -o "%i|%r"` (`Resources`, `Priority`,
+  `Dependency`, `JobArrayTaskLimit`, …), PBS `qstat -f` `comment`; SGE/LSF
+  fall back to the elapsed wait only. The query is bounded by
+  `probe_timeout` and uses the same process-group kill path.
+- **Submission errors** append the chosen placement context
+  (`chosen placement: partition '<p>', node '<n>'` or `(node chosen by
+  scheduler)`), preserving the scheduler's own error text.
+
 ## Testing without a cluster
 
 The workspace ships a **mock SLURM scheduler** at
-`tests/fixtures/mock-scheduler/` — shell shims (`sbatch`, `squeue`, `scancel`,
-`sacct`) that execute submitted scripts for real in the background and record
-job state under `$MOCK_SCHEDULER_DIR`. Integration tests construct a
-`ClusterExecutor` with `.with_scheduler_dir(...)` and
-`.with_env("MOCK_SCHEDULER_DIR", ...)` to run whole workflows through the
-driver in CI without any cluster. The shims reproduce two real-scheduler
-behaviours worth knowing about: `sbatch` returns immediately (the job's
-output pipe is fully detached) and failing jobs still record a terminal
-state.
+`tests/fixtures/mock-scheduler/` — shell shims (`sbatch`, `squeue`,
+`scancel`, `sacct`, and `scontrol`) that execute submitted scripts for real
+in the background and record job state under `$MOCK_SCHEDULER_DIR`.
+Integration tests construct a `ClusterExecutor` with
+`.with_scheduler_dir(...)` and `.with_env("MOCK_SCHEDULER_DIR", ...)` to run
+whole workflows through the driver in CI without any cluster. The shims
+reproduce two real-scheduler behaviours worth knowing about: `sbatch`
+returns immediately (the job's output pipe is fully detached) and failing
+jobs still record a terminal state.
+
+For placement tests, `scontrol show node -o` serves
+`$MOCK_SCHEDULER_DIR/scontrol.out` (or per-call `scontrol.call-1`,
+`scontrol.call-2`, … for retry/partial-snapshot sequences) and falls back to
+the bundled two-partition fixture `nodes.scontrol` (CPU partition saturated
+in memory, one drained CPU node, one idle GPU node with 4 GPUs, one DOWN GPU
+node). Every probe invocation is logged to `scontrol-calls.log` (feature-off
+tests assert it never exists); `scontrol.fail` / `scontrol.delay` simulate
+failure/timeout. Mock `sbatch` records the full submission argv line and the
+`--partition`/`--nodelist` values, can reject submissions via
+`$dir/fail-submit`, and supports `MOCK_SCHEDULER_PENDING_MS` /
+`MOCK_SCHEDULER_PENDING_REASON` so `WAITING` pending reasons can be tested;
+mock `squeue` formats `%r`, `%P`, and `%N`.
 
 The P1 acceptance tests (`tests/cluster_backend.rs`) assert the core claim:
 

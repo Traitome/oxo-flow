@@ -31,6 +31,7 @@ fn checkpoint_with_jobs(jobs: &[(&str, &str, Option<&str>)]) -> CheckpointState 
                 array_base: base.map(str::to_string),
                 backend: "slurm".to_string(),
                 submitted_at: submitted_at(),
+                placement: None,
             },
         );
     }

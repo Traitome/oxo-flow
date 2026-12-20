@@ -139,6 +139,7 @@ pub type SubmitHook = Box<
             String,
             String,
             Option<String>,
+            Option<crate::placement::PlacementDecision>,
         ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>
         + Send,
 >;
@@ -300,6 +301,45 @@ struct InFlight {
     /// (issue #1120 / RB-12). Removed as soon as the driver observes the job
     /// terminal — or by the run-end sweep if the driver itself exits first.
     env_file: Option<PathBuf>,
+    /// Placement decision this submission was made with (issue #1663).
+    /// `None` when `[cluster.placement]` is not configured.
+    placement: Option<crate::placement::PlacementDecision>,
+}
+
+/// Scheduler-visible array-grouping signature shared by the driver (which
+/// batches ready rule instances into one scheduler array) and the dry-run
+/// placement resolver (which previews the same chunked decisions). Two
+/// instances are array-eligible only when every directive a scheduler could
+/// split on agrees, their template and dependency set match, and they run in
+/// the same workdir; the environment is included so conda vs docker
+/// instances never share an array.
+pub fn array_group_signature(
+    rule: &crate::rule::Rule,
+    template: &str,
+    dependencies: &[String],
+    workdir: &std::path::Path,
+) -> String {
+    let mut deps = dependencies.to_vec();
+    deps.sort();
+    format!(
+        "{template}|{}|{}|{}|{}|{}|{:?}|{}|{}",
+        rule.effective_threads(),
+        rule.effective_memory().unwrap_or_default(),
+        rule.resources.time_limit.as_deref().unwrap_or_default(),
+        rule.resources.partition.as_deref().unwrap_or_default(),
+        rule.resources
+            .gpu_spec
+            .as_ref()
+            .map(|g| format!("{:?}", g))
+            .unwrap_or_else(|| rule
+                .resources
+                .gpu
+                .map(|n| n.to_string())
+                .unwrap_or_default()),
+        rule.environment,
+        deps.join(","),
+        workdir.display(),
+    )
 }
 
 /// Scheduler-visible directive signature: two instances are array-eligible
@@ -307,26 +347,7 @@ struct InFlight {
 /// phase 3). The environment is included — conda vs docker instances must
 /// never share an array.
 fn array_key(sr: &ScheduledRule) -> String {
-    format!(
-        "{}|{}|{}|{}|{}|{:?}|{}",
-        sr.rule.effective_threads(),
-        sr.rule.effective_memory().unwrap_or_default(),
-        sr.rule.resources.time_limit.as_deref().unwrap_or_default(),
-        sr.rule.resources.partition.as_deref().unwrap_or_default(),
-        sr.rule
-            .resources
-            .gpu_spec
-            .as_ref()
-            .map(|g| format!("{:?}", g))
-            .unwrap_or_else(|| sr
-                .rule
-                .resources
-                .gpu
-                .map(|n| n.to_string())
-                .unwrap_or_default()),
-        sr.rule.environment,
-        sr.workdir.display(),
-    )
+    array_group_signature(&sr.rule, &sr.template, &sr.dependencies, &sr.workdir)
 }
 
 /// Do two instances depend on the same set of rules?
@@ -676,6 +697,20 @@ fn record_t(status: &JobStatus) -> &'static str {
 /// died — and the timestamp has to be written at emit time because nothing
 /// downstream can reconstruct it afterwards.
 fn emit(events: &mut std::fs::File, t: &str, rule: &str, job: Option<&str>, reason: Option<&str>) {
+    emit_with_placement(events, t, rule, job, reason, None);
+}
+
+/// [`emit`] with an optional placement decision (issue #1663): the event
+/// line gains a `placement` object (`partition`, `node`, `source`,
+/// optional `strategy`/`fallback_reason`). Schema-additive.
+fn emit_with_placement(
+    events: &mut std::fs::File,
+    t: &str,
+    rule: &str,
+    job: Option<&str>,
+    reason: Option<&str>,
+    placement: Option<&crate::placement::PlacementDecision>,
+) {
     let ts = Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     // serde_json, not Rust's {finding} Debug (#536): Debug escapes control
     // bytes as \u{1} (invalid JSON) — commands embed arbitrary user shell
@@ -690,6 +725,9 @@ fn emit(events: &mut std::fs::File, t: &str, rule: &str, job: Option<&str>, reas
     }
     if let Some(r) = reason {
         obj["reason"] = serde_json::Value::String(r.to_string());
+    }
+    if let Some(p) = placement {
+        obj["placement"] = serde_json::to_value(p).unwrap_or(serde_json::Value::Null);
     }
     if let Err(e) = writeln!(events, "{obj}") {
         // The events stream is the cluster run's audit trail — silently
@@ -707,8 +745,19 @@ fn emit(events: &mut std::fs::File, t: &str, rule: &str, job: Option<&str>, reas
     }
 }
 
+#[allow(dead_code)]
 fn write_status(job_dir: &Path, job_id: &str, command: &str, state: &str) -> Result<()> {
-    write_status_full(job_dir, job_id, command, state, None, None)
+    write_status_full(job_dir, job_id, command, state, None, None, None)
+}
+
+fn write_status_with_placement(
+    job_dir: &Path,
+    job_id: &str,
+    command: &str,
+    state: &str,
+    placement: Option<&crate::placement::PlacementDecision>,
+) -> Result<()> {
+    write_status_full(job_dir, job_id, command, state, None, None, placement)
 }
 
 /// Remove every private secret env file below `run_dir/jobs` (issue #1120 /
@@ -754,6 +803,7 @@ fn write_status_full(
     state: &str,
     times: Option<(DateTime<Utc>, DateTime<Utc>)>,
     acct: Option<TerminalRecord>,
+    placement: Option<&crate::placement::PlacementDecision>,
 ) -> Result<()> {
     std::fs::create_dir_all(job_dir).map_err(|e| OxoFlowError::Config {
         message: format!("cannot create {}: {e}", job_dir.display()),
@@ -767,6 +817,12 @@ fn write_status_full(
         format!(r#""job_id":{}"#, json_string(job_id)),
         format!(r#""command":{}"#, json_string(command)),
     ];
+    if let Some(placement) = placement {
+        fields.push(format!(
+            r#""placement":{}"#,
+            serde_json::to_string(placement).unwrap_or_else(|_| "{}".to_string())
+        ));
+    }
     if let Some((submitted, observed)) = times {
         let fmt = |t: DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         fields.push(format!(r#""submitted_at":"{}""#, fmt(submitted)));

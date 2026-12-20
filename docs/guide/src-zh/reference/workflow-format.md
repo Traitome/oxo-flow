@@ -7,6 +7,11 @@
 
 
 
+
+
+
+
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -2824,6 +2829,73 @@ shell = "cat {input} > {output}"
   使用方仍未实例化（后续生产者实例仍可能贡献）。生产者**失败**时使用方保持未实例化，失败摘要将其归因 — 结构化失败条目显示 `not instantiated — output_pattern producer 'X' failed`，在本地和集群运行中均列于“Failed rules:”之下 — 绝非静默零匹配。生产者自身的 `output_pattern` 发现扫描失败属于规则失败：必需规则使发现实例失败（携带扫描错误的合成失败记录），且在无 `--keep-going` 时取消运行中的兄弟规则；有 `--keep-going` 时兄弟规则和独立规则继续执行。
 - 检查点持久化发现的域（`output_pattern_domains`），因此 `resume` 重新实例化使用方，**无需重新运行生产者**；重新实例化幂等（相同名称、相同计划）。
 - 集群路径对等（`oxo-flow run --profile`）：相同运行时发现通过后端驱动程序运行。生产者实例在调度器完成时，驱动程序扫描其模式，并将发现的使用方实例合并到实时计划，随后在同一集群运行中提交。零匹配警告、必需规则失败取消/`--keep-going` 语义及失败/跳过归因均与本地路径一致。由于发现的使用方实例在运行时实例化，计划时集群拒绝门控（预算、检查点重入、`localrule`、`scratch`、未绑定占位符、Kubernetes 镜像溯源）会在每个新合并实例提交前重新应用；违反会使运行在实例派发前失败。发现实例还会注册其结算时 `on_success` / `on_failure` hooks.
+
+## `[cluster]` — 集群执行配置 {#cluster-cluster-execution-profile}
+
+可选的 `[cluster]` 表声明调度器部署设置（也写入 `profiles/<NAME>.toml`，并与 `run --profile` / `dry-run --profile` 合并）。其键为 `account`、`backend`、`extra_args`、`environment_prefer`、`max_array_size`、`max_submitted`、`partition`、`placement`、`poll_interval`、`singularity_sifs`、`volume` 和 `walltime`。工作流级 profile 参考、驱动默认值回退和优先级规则位于[集群提交](../commands/cluster.md#cluster-submission-run-profile)；本节是可选的放置表的权威参考。
+
+### `[cluster.placement]` — Opt-in HPC 放置（issue #1663） {#clusterplacement-opt-in-hpc-placement-issue-1663}
+
+没有 `[cluster.placement]` 时，行为与之前版本逐字节相同：不运行探测，渲染脚本和提交 argv 不变，`run --profile` 按调度器自身的节点选择向规则/profile 分区提交。
+
+有放置表时，每次提交前会探测调度器的归一化节点清单，并从操作者声明的池中选择一个 `(partition, node)` 再提交。它仅在文件型 HPC 调度器（`slurm`、`pbs`、`sge`、`lsf`）上支持；在 `kubernetes` 或云批处理后端上声明它会在计划期被拒绝（dry-run 报告 `CLUSTER_PLACEMENT` 阻断器；`run --profile` 和 `cluster submit` 在提交任何调度器作业前失败——`run --profile` 在提交主机完成 `[[references]]` 自动构建后的集群设置阶段验证，`cluster submit` 在渲染脚本前验证）。静态 `cluster submit` 渲染脚本时没有运行循环，因此它验证该表后失败关闭，而不是发出忽略策略的脚本——动态放置请使用 `run --profile`。
+
+```toml
+[cluster]
+backend   = "slurm"
+partition = "cpu"          # used when placement is off or falls back
+account   = "lab"
+
+[cluster.placement]
+partitions = ["cpu", "gpu"]        # required; ordered pool
+strategy   = "most-free"           # default "first-fit"
+match      = ["memory", "cpus", "gpu"]  # default: all three
+probe      = "auto"                # or scontrol | pbsnodes | qhost | bhosts
+probe_timeout = "5s"               # default 5s; positive, ≤ 300s
+respect_rule_partition = true      # default true
+fallback   = "profile-partition"   # default; or "fail" | "scheduler"
+```
+
+| 键 | 类型 | 默认值 | 含义 |
+|---|---|---|---|
+| `partitions` | 字符串数组 | 必填 | 有序分区/队列池。必须非空且唯一；条目不能为空，不能包含空白、逗号、控制/ANSI 转义字符，也不能以 `-` 开头（调度器选项注入）。顺序是 `first-fit` 的池优先级，也是负载感知策略的最终池顺序决胜。 |
+| `strategy` | 字符串 | `"first-fit"` | `first-fit` 按池顺序再按确定性的节点名顺序遍历。`most-free` 按空闲内存（MB）降序，然后空闲 CPU、空闲 GPU、池顺序和节点名，为合格节点排序。`least-allocated` 按已分配内存比例升序，然后 CPU 比例、GPU 比例、池顺序和节点名排序（精确有理数比较；未知比例排最差）。 |
+| `match` | 字符串数组 | `["memory", "cpus", "gpu"]` | 必须适配候选节点的请求维度。`memory`、`cpus`、`gpu` 的非空子集；拒绝重复/未知值。某节点被检查的维度值未知时失败关闭（该节点不匹配）。请求 GPU 的规则只匹配已知有 GPU 的节点，即使 `gpu` 不在 `match` 中。 |
+| `probe` | 字符串 | `"auto"` | `"auto"` 解析为后端的原生探测：`scontrol`（SLURM）、`pbsnodes`（PBS）、`qhost`（SGE）、`bhosts`（LSF）。显式值必须等于该原生名称；不匹配会连同预期名称一起被拒绝。 |
+| `probe_timeout` | 字符串 | `"5s"` | 每次尝试的探测超时，时长格式（`5s`、`500ms`、`2m`）；必须为正且至多 300s。超时（包括准确报告的小数时长）、非零退出、输出格式错误和不完整快照各自重试一次（共两次尝试），然后采用配置的回退。终止性失败（两次尝试后）在本次运行内缓存 30s，使大规模就绪波次不会重复超时链；退避结束后会重试探测。成功探测不缓存。 |
+| `respect_rule_partition` | 布尔 | `true` | 为 `true` 时，规则显式的 `resources.partition` 将候选池收窄到该单一分区（该分区必须在 `partitions` 中，否则无候选 → 回退/失败）。为 `false` 时，放置覆盖规则分区。 |
+| `fallback` | 字符串 | `"profile-partition"` | 探测失败或无节点匹配时的行为。见下文[回退模式](#fallback-modes)。 |
+
+`[cluster.placement]` 下的未知键会被 schema/键白名单拒绝（工作流文件中为 `E017`，profile 中为指明字段的 serde 错误）。无效值（空/重复/非法字符分区、未知 strategy、空/重复/未知 `match`、不匹配的 `probe`、错误的 `probe_timeout`、未知 `fallback`，或在非 HPC 后端上使用放置）是共享的计划期错误，适用于 `run --profile`、`cluster submit`（真实和 `--dry-run`）以及集群路由的 `dry-run --profile`（在 `blocked` 中报告为 `{"code": "CLUSTER_PLACEMENT", "kind": "cluster_plan_gate", "directive": "[cluster.placement]", "rules": [], "message": "…"}`）。
+
+**请求与匹配规则。** 每元素请求为规则的 `effective_threads()` CPU、其声明内存（由共享内存语法解析，包括小数/字节后缀调度器形式）以及 `max(resources.gpu, resources.gpu_spec.count)` GPU。对于 `match` 中的每个维度：CPU 必须满足 `free ≥ requested`；声明内存必须满足 `free memory ≥ requested`；GPU 请求必须满足 `free GPUs ≥ requested`。`free = total − allocated`，其中本次运行尚未被调度器反映的在途预留会从空闲容量中扣除。高出基线并完全覆盖某预留的较新探测会将其记为已反映；较小的增量使预留保持完整计数，以维持行进中的分散（见下文在途核算）。被 `match` 排除的维度忽略；GPU 规则仍要求节点有 GPU。规则声明的内存无法解析时，该规则的放置失败关闭。
+
+**可用节点状态**（不可用节点在匹配前跳过）：
+
+| 调度器 | 可用 | 排除 |
+|---|---|---|
+| SLURM | 基本状态 `IDLE`、`MIXED` 或 `ALLOCATED`，可选仅带良性动态/云标志 `DYNAMIC`、`DYNAMIC_NORM`、`CLOUD`（如 `IDLE+DYNAMIC`、`MIXED+CLOUD`） | 任何其他基本状态及所有其他 `+flag`——`DRAIN`、`DRAINING`、`DOWN`、`FAIL`、`FAILING`、`NOT_RESPONDING`、`RESERVED`、`MAINT`/`MAINTENANCE`、`POWERED_DOWN`/`POWER_DOWN`、`PLANNED`、`PERFCTRS`、`REBOOT*`、`INVALID*` 等（如 `IDLE+DRAIN`、`IDLE+RESERVED`、`IDLE+MAINTENANCE+RESERVED`、`DOWN+NOT_RESPONDING`） |
+| PBS/Torque | 仅由 `free`、`busy`、`mixed`、`job-exclusive`、`job-shared`、`job-sharing`、`time-shared` 组成的状态 token（逗号/空格分隔） | `down`、`offline`、`stale`、`unknown`、`state-unknown`、`provisioning` 及任何其他 token 或包含其中之一组合 |
+| SGE | 具有数字 `NCPU`/`MEMTOT`/`MEMUSE` 的主机行；状态字段为空或 `-` 的队列行。qhost(1) 队列状态标志——`u` 未知、`a`/`A` 告警、`C` 日历挂起、`s`/`S` 挂起/从属、`d`/`D` 禁用、`E` 错误、`c` 歧义、`o` 孤立、`P` 被抢占，或其组合——将该队列排除出成员关系（其已用槽位仍计入主机 CPU 分配）；主机上其他队列保持可用 | 显示 `-` 的主机行（不可达）；携带任何状态标志的队列 |
+| LSF | `bhosts` 状态 `ok` | `closed`、`unavail`、`unreachable` 及所有其他状态 |
+
+**快照完整性。** 一次探测是调度器的完整视图：每个已配置池分区必须至少报告一个节点（无论是否可用）。输出格式错误、非零退出、超时或缺少某个池分区的快照都是探测失败——绝不产生部分选择。报告缺失、空或 `(null)` 的 `Partitions` 的 SLURM 节点不属于任何池，会被跳过而不是使探测失败；它不计入任何池分区。`HOSTS` 成员关系未解析（主机组或未知主机）的 LSF 队列会在每个节点的 `unresolved_partitions` 中记录：它绝不会被路由，但也不会让其他可用队列看起来像被截断的探测。如果探测成功但某分区所有节点不可用，则跳过该分区；如果没有任何分区产生匹配节点，则应用回退。
+
+**在途核算与数组。** 驱动器跟踪本次运行自身已提交但尚未终止的放置（节点、分区、每元素请求 × 剩余数组元素数量），在选择时从节点容量中扣除尚未被反映的部分，因此一波派发会分散到多个节点，同时新快照中的分配不会被重复计数（每个节点、每个维度的分配基线在预留时捕获）。仅当新快照的观测分配高出基线并覆盖整个预留时（`observed >= baseline + reservation`），才将该预留记为已反映；较小的增量使整个预留保持计数。这是保守的：当预留只有部分被反映（或外部部分分配低于预留大小时）可能过度扣除。残余近似：在没有逐作业调度器查询时，至少与待处理预留一样大的外部分配无法与该预留自身的已反映分配区分，并可能将其计入——残余少扣。驱动器也会在作业结算时释放预留。普通作业预留会在作业达到终止状态（或在提交前失败）时释放。一个调度器数组块只取一个放置决策（所有元素共享所选分区/节点）；资源按元素检查，预留覆盖每个元素，其剩余元素引用计数在每个元素结算时仅释放该元素份额——预留仅在最后一个元素结算（或块提交失败）后释放。数组元素不会分散到不同节点。
+
+### 回退模式 {#fallback-modes}
+
+- `profile-partition`（默认）——既有优先级：规则 `resources.partition`，否则 profile `partition`，无节点固定。使用渲染脚本自身的分区指令（无 CLI 覆盖）。发出 `PLACEMENT_FALLBACK` 警告事件并记录 `source = "fallback:profile-partition"`。
+- `fail`——失败关闭，给出指明规则和原因的可操作错误；不提交任何作业。
+- `scheduler`——让调度器在规则的有效池（已配置池；当 `respect_rule_partition = true` 且该分区在池中时收窄到 `resources.partition`）中使用其原生多分区/队列请求选择，无节点固定：SLURM `--partition=p1,p2`、SGE `-q p1,p2`、LSF `-q "p1 p2"`。PBS 每次提交只接受一个队列目标，因此 `fallback = "scheduler"` 在计划期对 PBS 拒绝。这依赖调度器对多分区请求的支持；具有分区范围账户关联的站点可能拒绝它们（issue #1663 中描述的 Slurm 23.11 失败模式），此时请选择 `profile-partition` 或 `fail`。
+
+**优先级与提交覆盖。** 策略成功选择后，引擎选择分区/节点，并使用应用在脚本路径之前的调度器原生 CLI 覆盖提交：SLURM `--partition=<p> [--nodelist=<n>]`；PBS Pro/OpenPBS `-q <p> -l` 加完整脚本资源列表（`nodes=1:ppn=…`/mem/gpu/walltime/其他 `-l` 标记）及 `host=<n>`；TORQUE `-q <p> -l` 加完整脚本资源列表，其中 `nodes=<n>:ppn=<threads>` 替换脚本 `nodes=` 标记并保留脚本的其他资源（变体从探测快照检测）；SGE `-q <p> [-l h=<n>]`；LSF `-q <p> [-m <n>]`。因为命令行 `qsub -l` 会替换脚本的整个 `#PBS -l` 列表，PBS/TORQUE 覆盖会重复渲染脚本的完整资源列表（threads/ppn、内存、gpu、walltime 以及任何脚本级 `extra_args` 资源），因此节点固定绝不会丢弃这些请求。放置的 CLI 覆盖标志在提交命令行上传入，调度器会在脚本内指令（包括 `extra_args`）之后应用它们，因此所选分区/节点固定优先于脚本级指令，即使 `extra_args` 固定了分区或节点列表。`extra_args` 仍保留在渲染脚本中追加在最后（无 CLI 覆盖时的历史行为）。规则/profile 分区指令按作者原样留在脚本中；放置关闭时（或在 `profile-partition` 回退中）不传递覆盖标志，脚本与之前版本逐字节相同。
+
+**可观测性。** 每次放置提交在 `status.json`、`events.jsonl`（`SUBMITTED`、`WAITING`、终止事件和 `PLACEMENT_FALLBACK`）、`cluster status`（JSON `placement` 字段和人类可读表）以及检查点 `rule_runs.<rule>.placement` 记录中记录 `{partition, node, source, strategy?, fallback_reason?}`（无节点固定时 `node = "scheduler"`）。提交错误追加 `chosen placement: partition '<p>', node '<n>'`（或 `(node chosen by scheduler)`）。仅配置了放置策略的运行会记录决策并查询待处理原因：启用放置的 `WAITING` 事件在可用时包含调度器待处理原因（SLURM 上 `squeue %r` 的 `Resources`、`Priority`、`Dependency` 等；PBS 上 `qstat -f` 的 `comment`），不支持的场景降级为已等待时间；放置关闭时不发出待处理原因调度器查询，`WAITING` 逐字节保持历史文本 `pending for Ns`。
+
+**Dry-run。** 集群路由的 `dry-run --profile` 默认不探测，打印有效策略和合格池（人类可读及 JSON `placement.policy` / `eligible_pool`）。`oxo-flow dry-run <workflow> --profile <NAME> --resolve-placement` 执行一次显式只读探测（受 `probe_timeout` 限制），为每条计划规则打印预期的分区/节点选择**近似预览**（JSON `placement.resolved[]`）。它按数组分组签名（模板、指令签名、依赖集）静态分批规则，上限为 `min(max_array_size, max_submitted)`，并在一次性状态中核算每个静态块的元素预留。它不模拟驱动器的每轮配额、运行时 `when` 门禁、结算时机或跨规则在途竞争，因此实际运行可能以不同方式拆分块，或将后续规则放置到不同节点。它绝不提交或修改调度器状态。
+
+**后端限制（已记录，失败关闭）。** 当内存记账报告正分配时，SLURM 空闲内存为 `RealMemory − max(AllocMem, AllocTRES mem)`；在 `AllocMem=0` 且 `AllocTRES` 无 `mem` 的 `CR_CPU` 集群上，改用节点的 `FreeMem`（两者皆无的已分配节点保持未知，而不是声称全部内存空闲）。SLURM `Gres` GPU 条目会剥离 `(...)` 后缀（如 `gpu:quadro:4(S:0-1)`），带类型的 `gres/gpu:<model>` TRES 键会求和。PBS/TORQUE 解析同时接受 PBS Pro（`resources_available.*` / `resources_assigned.*`）和 TORQUE（`np`、`gpus`/`gres`、含 kb 单位 `totmem`/`availmem` 的复合 `status` 以及 `jobs` 列表）；探测未暴露的任何分配保持未知，其 `match` 维度失败关闭。TORQUE `jobs` 接受 `slot/jobid`（支持 `0-2/job` 等范围）、`jobid/slot`（如 `110298.hpc-head01/0, 110298.hpc-head01/1`）和独立 `jobid`（如 `113.torque-devtest-01`）：带槽位条目计为范围展开后唯一 `(jobid, slot)` 对的数量。独立 job ID 不暴露 CPU 数量（它们可能占用整个插槽），因此分配保持未知，CPU 匹配失败关闭——分配未知的 `job-exclusive` 节点绝不符合 CPU 规则——除非有文档记录的 NUMA 字段 `available_cores`/`available_threads` 提供空闲容量（此时 `allocated = np − available`，上限截断为 `np`）。格式错误的 job token 也保持未知，而不是编造容量。只要已知容量足够，忙碌节点保持可用。SGE 请求 `qhost -q -F -st`（Altair/Univa）获取总量/可用资源值，在拒绝 `-st` 的旧版 SGE 上回退到普通 `qhost -q -F`；仅可用量 GPU 值记录为已观测空闲容量，总量/分配未知（因此 `least-allocated` 将 GPU 比例视为未知而非 0%），绝不编造分配。GPU 值按浮点解析且仅在为整数时接受（误差在 1e-6 内）：`2.000000` 可用，而 `0.5` 之类小数值保持未知并使 GPU 匹配失败关闭，而不是四舍五入。其他站点特定 GPU complex 名（如 `cuda`）同样保持未知。LSF 从 `bhosts -gpu` 尽力而为读取 GPU 容量（否则 `lshosts` RESOURCES `ngpus=` 给出总量但分配未知），并将 `NJOBS`（上限为 `MAX`）视为已占用槽位——它可能排除仍有空闲槽位的节点，但绝不选择超额分配的节点。PBS 与 LSF 队列成员关系是显式的：没有 `queue` 属性的 PBS/TORQUE 节点可参与每个池分区（未关联节点接受任何队列），而 LSF 读取 `bqueues -l <partition>` 的 `HOSTS` 列表，`HOSTS` 缺失时拒绝猜测。LSF 的 `HOSTS: all`、`allremote` 和 `alllocal` 展开为探测到的集群清单中的所有主机（适配器没有本地/远程拓扑映射）；`HOSTS: none`、`monkey_ib+10` 之类主机组或未知主机名将该队列标记为未解析/空（绝不路由），而其他队列保持可用；冒号前有空格的 `KEY : value` 节终止 `HOSTS`。探测超时使用有界回收/输出宽限杀死探测的整个进程组，待处理原因查询使用相同的有限进程组运行器。
 
 ## `[webhook]` — 工作流级通知 {#webhook-workflow-level-notifications}
 

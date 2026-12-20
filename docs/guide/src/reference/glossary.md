@@ -441,6 +441,54 @@ A group of cluster nodes with specific characteristics. Jobs are submitted to a 
 
 ---
 
+### Placement policy
+
+The opt-in `[cluster.placement]` table (issue #1663) that lets
+`run --profile` choose a partition and node per submission from an ordered
+pool on SLURM, PBS/TORQUE, SGE, or LSF. The engine probes the scheduler's
+normalized node inventory, filters by the rule request dimensions in
+`match` minus this run's still-unreflected in-flight reservations, and
+selects a `(partition, node)` by `first-fit`, `most-free`, or
+`least-allocated`.
+Array chunks take one decision (elements share it, and the reservation is
+refcounted across settling elements). Supported on the file-based HPC
+schedulers only; cloud backends and static `cluster submit` reject it. See
+[Workflow format](./workflow-format.md#cluster-cluster-execution-profile).
+
+---
+
+### Placement decision and source
+
+The observable record of a placement choice:
+`{partition, node, source, strategy?, fallback_reason?}`, written to
+`status.json`, `events.jsonl` (including `PLACEMENT_FALLBACK`), `cluster
+status`, and checkpoint `rule_runs.<rule>.placement`. Such records exist
+only for runs with a configured `[cluster.placement]` policy; when placement
+is off no placement object is emitted and no `rule-partition` /
+`profile-partition` / `scheduler` source is recorded. `node` is
+`"scheduler"` when no node pin applies (a real node named `scheduler` is
+still pinned internally). `source` is `placement` for a policy-chosen
+partition/node, or `fallback:profile-partition` / `fallback:scheduler` when
+a probe failure/no-fit fallback applied. `CLUSTER_PLACEMENT` is
+the plan-time gate code (dry-run `blocked` entry, kind
+`cluster_plan_gate`, directive `[cluster.placement]`) for invalid placement
+values and non-HPC backends.
+
+---
+
+### Placement fallback
+
+What `[cluster.placement]` does when probing fails or no node fits:
+`profile-partition` (default; existing precedence — rule partition else
+profile partition, no node pin), `fail` (fail closed, nothing submitted), or
+`scheduler` (scheduler-native multi-partition/queue list over the rule's
+effective pool: SLURM/SGE comma list, LSF quoted space list; rejected on
+PBS). A partial/malformed snapshot
+retries once before the fallback applies and never produces a partial
+selection.
+
+---
+
 ### Wall-time
 
 The maximum time a job can run before being terminated by the scheduler.
