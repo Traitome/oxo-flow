@@ -3538,6 +3538,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#placement-adapters-issue-1663" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置适配器（issue #1663）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#testing-without-a-cluster" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4356,6 +4367,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#placement-adapters-issue-1663" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置适配器（issue #1663）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#testing-without-a-cluster" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4529,8 +4551,58 @@
 </tbody>
 </table>
 <p><code>[cluster]</code> profile 块覆盖 <code>max_submitted</code>、<code>max_array_size</code> 和 <code>poll_interval</code>（见<a href="../../commands/run/#cluster-submission">集群提交</a>）；<code>no_arrays</code>、<code>poll_timeout</code> 和默认值本身为驱动内部设置。</p>
+<h2 id="placement-adapters-issue-1663">放置适配器（issue #1663）<a class="headerlink" href="#placement-adapters-issue-1663" title="Permanent link">#</a></h2>
+<p><code>[cluster.placement]</code> 是一个调度器无关的引擎（[<code>oxo_flow_core::placement</code>]），作用于归一化节点清单（<code>name</code>、分区成员关系、可用状态、总/已分配 CPU 与内存、总/已分配 GPU），每个文件型 HPC 调度器各有一个探测和一个提交覆盖适配器。配置与选择语义记录在<a href="../workflow-format/">工作流格式参考</a>中；此表记录各适配器的命令、解析字段和覆盖语法。</p>
+<table>
+<thead>
+<tr>
+<th>后端</th>
+<th>探测命令</th>
+<th>解析字段</th>
+<th>提交覆盖（脚本路径之前）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SLURM</td>
+<td><code>scontrol show node -o</code></td>
+<td><code>NodeName</code>、<code>Partitions</code>（缺失、空或 <code>(null)</code> 的 <code>Partitions</code> 节点作为池外节点跳过）、<code>State</code>（基本 <code>IDLE</code>/<code>MIXED</code>/<code>ALLOCATED</code> 加可选安全标志 <code>DYNAMIC</code>、<code>DYNAMIC_NORM</code>、<code>CLOUD</code>）、<code>CPUAlloc</code>/<code>CPUTot</code>、<code>RealMemory</code>、<code>AllocMem</code>/<code>AllocTRES mem</code> 或 CR_CPU 集群上的 <code>FreeMem</code>、<code>CfgTRES gres/gpu</code>（或带类型的 <code>gres/gpu:&lt;model&gt;</code>）或剥离 <code>(...)</code> 后缀的 <code>Gres gpu:…</code></td>
+<td><code>--partition=&lt;p&gt; [--nodelist=&lt;n&gt;]</code>；调度器回退 <code>--partition=p1,p2</code></td>
+</tr>
+<tr>
+<td>PBS/Torque</td>
+<td><code>pbsnodes -a</code>（文本或可识别 JSON）</td>
+<td>PBS Pro：<code>state</code>、<code>queue</code>、<code>resources_available.ncpus</code>/<code>mem</code>、<code>resources_assigned.*</code>，可选 <code>ngpus</code>/<code>gpus</code>；TORQUE：<code>state</code>、<code>np</code>、复合 <code>status</code>（<code>ncpus</code>、<code>totmem</code>/<code>physmem</code>/<code>availmem</code>，单位 kb）、<code>jobs</code> 列表（<code>slot/jobid</code>、<code>jobid/slot</code>、独立 jobid）、NUMA <code>available_cores</code>/<code>available_threads</code>、<code>gpus</code>/<code>gres</code></td>
+<td><code>-q &lt;p&gt; -l</code> 加完整资源列表：PBS Pro 保留脚本资源并加 <code>host=&lt;n&gt;</code>；TORQUE 用 <code>nodes=&lt;n&gt;:ppn=&lt;threads&gt;</code> 替换 <code>nodes=</code> 并保留所有其他脚本资源；计划期拒绝调度器回退</td>
+</tr>
+<tr>
+<td>SGE</td>
+<td><code>qhost -q -F -st</code>（旧版 SGE 拒绝 <code>-st</code> 时回退 <code>qhost -q -F</code>）</td>
+<td>按表头索引的 <code>NCPU</code>、<code>MEMTOT</code>、<code>MEMUSE</code>；队列行 <code>&lt;qname&gt; &lt;type&gt; &lt;reserved&gt;/&lt;used&gt;/&lt;avail&gt; [state]</code>（可用状态仅空/<code>-</code>）；资源行 <code>&lt;src&gt;:&lt;name&gt;=&lt;value&gt;</code>，含小数 <code>gpu</code> 计数（<code>2.000000[/4.000000]</code>）</td>
+<td><code>-q &lt;p&gt; [-l h=&lt;n&gt;]</code>；调度器回退 <code>-q p1,p2</code></td>
+</tr>
+<tr>
+<td>LSF</td>
+<td><code>bhosts -X</code>、<code>lshosts</code>、<code>lsload</code>、<code>bqueues -l &lt;partition&gt;</code>，可选 <code>bhosts -gpu</code></td>
+<td>来自 <code>bhosts</code> 的状态/<code>MAX</code>/<code>NJOBS</code>；来自 <code>lshosts</code> 的 <code>ncpus</code>/<code>maxmem</code>/<code>RESOURCES ngpus=</code>；来自 <code>lsload</code> 的可用 <code>mem</code>；来自 <code>bqueues</code> 的 <code>HOSTS</code>（<code>all</code>、<code>alllocal</code>、<code>allremote</code>、<code>none</code>、主机组、冒号带空格的节键）；来自 <code>bhosts -gpu</code> 的 GPU 行</td>
+<td><code>-q &lt;p&gt; [-m &lt;n&gt;]</code>；调度器回退 <code>-q "p1 p2"</code></td>
+</tr>
+</tbody>
+</table>
+<p>值得了解的细节：</p>
+<ul>
+<li><strong>失败关闭解析。</strong> 任何格式错误/不完整的探测输出都会使本次尝试失败；<code>probe_timeout</code> 约束每条命令并在超时后杀死探测的进程组；失败以及缺少已配置池分区的快照会重试一次（<code>PROBE_ATTEMPTS = 2</code>），然后采用配置的回退（或对 <code>fallback = "fail"</code> 失败关闭）。终止性失败在本次运行内缓存 30s，使大规模就绪波次不会重放超时链。某个 <code>match</code> 维度值未知的节点不匹配。</li>
+<li><strong>SLURM 内存与状态。</strong> 当该分配为正时，空闲内存为 <code>RealMemory − max(AllocMem, AllocTRES mem)</code>；在 <code>CR_CPU</code> 集群（<code>AllocMem=0</code>，<code>AllocTRES</code> 中无 <code>mem</code>）上改用节点的 <code>FreeMem</code>。如果 <code>FreeMem</code> 也缺失，空闲节点视为完全空闲，已分配节点的内存为未知（失败关闭）。可用状态为基本 <code>IDLE</code>/<code>MIXED</code>/<code>ALLOCATED</code>，且只允许良性标志 <code>DYNAMIC</code>、<code>DYNAMIC_NORM</code>、<code>CLOUD</code>（因此 <code>IDLE+DYNAMIC</code>、<code>IDLE+CLOUD</code> 等可用）；其他任何标志（<code>DRAIN</code>、<code>DOWN</code>、<code>RESERVED</code>、<code>MAINT</code>/<code>MAINTENANCE</code>、<code>POWERED_DOWN</code>/<code>POWER_DOWN</code>、<code>PLANNED</code>、<code>PERFCTRS</code>、<code>REBOOT_ISSUED</code>、<code>INVALID_REG</code> 等）都排除该节点。</li>
+<li><strong>PBS/TORQUE。</strong> 节点属性 <code>queue =</code> 将该节点限制到该队列；没有该属性的节点未关联，可参与每个池分区（PBS 语义）。PBS Pro/OpenPBS 字段按原样解析；TORQUE <code>np</code> 给出 CPU 总量（回退状态 <code>ncpus</code>），status 的 <code>totmem</code>/<code>physmem</code> 给出总内存，<code>availmem</code> 给出空闲内存（kb → MB），顶层 <code>jobs</code> 列表给出已分配 CPU，<code>gpus = N</code> / <code>gres</code> 给出 GPU 总量。TORQUE <code>jobs</code> 接受 <code>slot/jobid</code>（支持 <code>0-2/job</code> 等范围）、<code>jobid/slot</code>（如 <code>110298.hpc-head01/0, 110298.hpc-head01/1</code>）和独立 <code>jobid</code>（如 <code>113.torque-devtest-01</code>）：带槽位条目计为范围展开后唯一 <code>(jobid, slot)</code> 对的数量。独立 job ID 不暴露 CPU 数量（它们可能占用整个插槽），因此分配保持未知，CPU 匹配失败关闭——分配未知的 <code>job-exclusive</code> 节点绝不符合 CPU 规则——除非有文档记录的 NUMA 字段 <code>available_cores</code>/<code>available_threads</code> 提供空闲容量（此时 <code>allocated = np − available</code>，上限截断为 <code>np</code>）。格式错误的 job token 保持未知，而不是编造容量。只要已知容量足够，忙碌节点保持可用。输出未暴露的分配保持未知，其 <code>match</code> 维度失败关闭。可用状态包括 <code>mixed</code>、<code>job-shared</code> 和 <code>job-sharing</code>，以及 <code>free</code>、<code>busy</code>、<code>job-exclusive</code>、<code>time-shared</code>；down/offline/stale/unknown/provisioning token 排除该节点。提交时，命令行 <code>qsub -l</code> 会替换脚本的整个 <code>#PBS -l</code> 列表，因此适配器重复脚本的完整资源列表：TORQUE 发出 <code>nodes=&lt;host&gt;:ppn=&lt;threads&gt;</code> 替换脚本 <code>nodes=</code> 标记，PBS Pro/OpenPBS 保留脚本资源并添加 <code>host=&lt;host&gt;</code>。因此 mem/gpu/walltime（以及脚本级 <code>extra_args</code> 资源）在放置覆盖后仍保留。</li>
+<li><strong>SGE。</strong> 在 CPU/内存中报告 <code>-</code> 的主机不可达并被排除。CPU 分配是队列行已用槽位之和，上限为 <code>NCPU</code>；没有队列行的主机 CPU 分配未知且无分区成员关系。状态字段为空/<code>-</code> 的队列行合格；任何状态标志（<code>u</code>、<code>a</code>/<code>A</code>、<code>C</code>、<code>s</code>/<code>S</code>、<code>d</code>/<code>D</code>、<code>E</code>、<code>c</code>、<code>o</code>、<code>P</code> 或其组合）都会排除该队列，但其已用槽位仍计数。<code>qhost -q -F -st</code> 提供 <code>available/total</code>；旧版 SGE 拒绝 <code>-st</code> 时，回退 <code>qhost -q -F</code> 仅报告可用量，建模为已观测空闲容量，总量/分配未知（不为 <code>least-allocated</code> 编造 0% 分配）。十进制值（<code>2.000000</code>）按浮点解析；小数 GPU 计数（如 <code>0.5</code>）作为未知拒绝而非四舍五入。站点特定 GPU complex 名（如 <code>cuda</code>）保持未知。</li>
+<li><strong>LSF。</strong> <code>bhosts</code> 不报告已分配槽位；<code>NJOBS</code>（上限为 <code>MAX</code>）被视为已占用槽位，保守地排除可能仍有空闲槽位的节点。空闲内存为 <code>maxmem − lsload mem</code>；在三个主要输出中任一缺失的主机都是部分快照失败。GPU 容量为尽力而为（<code>bhosts -gpu</code> 行数；否则 <code>lshosts</code> 中数字 <code>ngpus=</code> 给出总量但分配未知，使 GPU 匹配失败关闭）。<code>bqueues -l</code> 的 <code>HOSTS</code> 关键字 <code>all</code>、<code>allremote</code> 和 <code>alllocal</code> 展开为探测到的集群清单中的所有主机（适配器没有本地/远程拓扑区分）；主机组（<code>name+N</code>）、未知主机名和 <code>HOSTS: none</code> 将该队列标记为未解析/空——绝不会被路由，但其他队列仍可用且快照覆盖不会失败；<code>KEY : value</code> 头（冒号前有空格）终止 <code>HOSTS</code> 节。</li>
+<li><strong>在途预留。</strong> 新探测分配仅在高出基线并完全覆盖某个待处理预留时（<code>observed &gt;= baseline + reservation</code>）才计入该预留；较小的增量（部分反映或部分外部分配）使预留保持完整计数并可能过度扣除。残余近似：在没有逐作业调度器查询时，至少与待处理预留一样大的外部分配无法与该预留自身的已反映分配区分，并可能将其计入（残余少扣）。</li>
+<li><strong>待处理原因。</strong> 仅启用放置的运行会查询它们（关闭特性的运行不发出额外调度器调用，并保持 <code>pending for Ns</code>）：在可用时，<code>WAITING</code> 事件追加调度器待处理原因——SLURM <code>squeue -j &lt;ids&gt; --noheader -o "%i|%r"</code>（<code>Resources</code>、<code>Priority</code>、<code>Dependency</code>、<code>JobArrayTaskLimit</code> 等）、PBS <code>qstat -f</code> 的 <code>comment</code>；SGE/LSF 仅回退到已等待时间。查询受 <code>probe_timeout</code> 约束，并使用相同的进程组杀死路径。</li>
+<li><strong>提交错误</strong> 追加所选放置上下文（<code>chosen placement: partition '&lt;p&gt;', node '&lt;n&gt;'</code> 或 <code>(node chosen by scheduler)</code>），保留调度器自身错误文本。</li>
+</ul>
 <h2 id="testing-without-a-cluster">无集群测试<a class="headerlink" href="#testing-without-a-cluster" title="Permanent link">#</a></h2>
-<p>工作区在 <code>tests/fixtures/mock-scheduler/</code> 提供<strong>模拟 SLURM 调度器</strong>——shell 垫片（<code>sbatch</code>、<code>squeue</code>、<code>scancel</code>、<code>sacct</code>）在后台真实执行提交脚本，并在 <code>$MOCK_SCHEDULER_DIR</code> 记录作业状态。集成测试用 <code>.with_scheduler_dir(...)</code> 和 <code>.with_env("MOCK_SCHEDULER_DIR", ...)</code> 构造 <code>ClusterExecutor</code>，在 CI 中无需集群即可经驱动运行完整工作流。垫片复现两项真实调度器行为：<code>sbatch</code> 立即返回（作业输出管道完全脱离），失败作业仍记录终态。</p>
+<p>工作区在 <code>tests/fixtures/mock-scheduler/</code> 提供<strong>模拟 SLURM 调度器</strong>——shell 垫片（<code>sbatch</code>、<code>squeue</code>、<code>scancel</code>、<code>sacct</code> 和 <code>scontrol</code>）在后台真实执行提交脚本，并在 <code>$MOCK_SCHEDULER_DIR</code> 记录作业状态。集成测试用 <code>.with_scheduler_dir(...)</code> 和 <code>.with_env("MOCK_SCHEDULER_DIR", ...)</code> 构造 <code>ClusterExecutor</code>，在 CI 中无需集群即可经驱动运行完整工作流。垫片复现两项真实调度器行为：<code>sbatch</code> 立即返回（作业输出管道完全脱离），失败作业仍记录终态。</p>
+<p>对于放置测试，<code>scontrol show node -o</code> 读取 <code>$MOCK_SCHEDULER_DIR/scontrol.out</code>（或针对重试/部分快照序列的逐次调用 <code>scontrol.call-1</code>、<code>scontrol.call-2</code>、…），回退到内置双分区夹具 <code>nodes.scontrol</code>（内存饱和的 CPU 分区、一个被排空的 CPU 节点、一个带 4 个 GPU 的空闲 GPU 节点、一个 DOWN 的 GPU 节点）。每次探测调用记录到 <code>scontrol-calls.log</code>（关闭该特性的测试断言此文件从不出现）；<code>scontrol.fail</code> / <code>scontrol.delay</code> 模拟失败/超时。模拟 <code>sbatch</code> 记录完整提交 argv 行以及 <code>--partition</code>/<code>--nodelist</code> 值，可通过 <code>$dir/fail-submit</code> 拒绝提交，并支持 <code>MOCK_SCHEDULER_PENDING_MS</code> / <code>MOCK_SCHEDULER_PENDING_REASON</code> 以便测试 <code>WAITING</code> 待处理原因；模拟 <code>squeue</code> 格式化 <code>%r</code>、<code>%P</code> 和 <code>%N</code>。</p>
 <p>P1 验收测试（<code>tests/cluster_backend.rs</code>）断言核心声明：</p>
 <ul>
 <li>同一工作流的本地执行和后端执行产生相同检查点语义（完成集合、基准、输入清单）及相同输出，</li>

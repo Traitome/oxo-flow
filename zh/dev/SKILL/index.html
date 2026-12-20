@@ -4606,7 +4606,7 @@ description: &gt;-
 <ul>
 <li>本地：<code>oxo-flow run -j &lt;N&gt; --provenance</code>（始终 <code>--provenance</code>）。</li>
 <li>分离运行 + 脚本化监督：先 <code>oxo-flow run … --detach</code>，然后 <code>oxo-flow wait --workdir &lt;dir&gt; --timeout &lt;secs&gt;</code>（退出码 0 成功、1 失败/未完成、3 超时、4 无运行），而不是轮询文件循环。</li>
-<li>集群：<code>oxo-flow run --profile &lt;NAME&gt;</code>，配合 <code>[cluster]</code> 块；手动应急出口 <code>oxo-flow cluster submit|status|cancel|logs</code>。</li>
+<li>集群：<code>oxo-flow run --profile &lt;NAME&gt;</code>，配合 <code>[cluster]</code> 块；手动应急出口 <code>oxo-flow cluster submit|status|cancel|logs</code>。可选的 HPC 放置：<code>[cluster.placement]</code>（SLURM/PBS-TORQUE/SGE/LSF）从有序池中按每次提交选择分区/节点；没有它时不运行探测，<code>dry-run --profile &lt;NAME&gt; --resolve-placement</code> 以只读方式预览选择。</li>
 <li>Web：<code>POST /api/runs</code> 或 Web UI。</li>
 <li>完成条件：记录运行 ID + 检查点路径。</li>
 </ul>

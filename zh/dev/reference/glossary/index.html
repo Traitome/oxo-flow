@@ -4456,6 +4456,39 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#placement-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置策略
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-decision-and-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置决策与来源
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-fallback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置回退
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#wall-time" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5568,6 +5601,39 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#placement-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置策略
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-decision-and-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置决策与来源
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-fallback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置回退
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#wall-time" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6025,6 +6091,15 @@
 <h3 id="partitionqueue">分区/队列<a class="headerlink" href="#partitionqueue" title="Permanent link">#</a></h3>
 <p>具有特定特性的集群节点组。作业提交到分区/队列。</p>
 <p><strong>示例</strong>：<code>-q compute</code> 提交到 "compute" 分区。</p>
+<hr />
+<h3 id="placement-policy">放置策略<a class="headerlink" href="#placement-policy" title="Permanent link">#</a></h3>
+<p>可选的 <code>[cluster.placement]</code> 表（issue #1663），让 <code>run --profile</code> 在 SLURM、PBS/TORQUE、SGE 或 LSF 上按每次提交从有序池中选择分区和节点。引擎探测调度器的归一化节点清单，按 <code>match</code> 中的规则请求维度减去本次运行尚未被调度器反映的在途预留进行过滤，并用 <code>first-fit</code>、<code>most-free</code> 或 <code>least-allocated</code> 选择 <code>(partition, node)</code>。数组块取一个决策（元素共享该决策，且预留跨正在结算的元素引用计数）。仅在文件型 HPC 调度器上支持；云后端和静态 <code>cluster submit</code> 拒绝它。见<a href="../workflow-format/#cluster-cluster-execution-profile">工作流格式</a>。</p>
+<hr />
+<h3 id="placement-decision-and-source">放置决策与来源<a class="headerlink" href="#placement-decision-and-source" title="Permanent link">#</a></h3>
+<p>放置选择的可观测记录：<code>{partition, node, source, strategy?, fallback_reason?}</code>，写入 <code>status.json</code>、<code>events.jsonl</code>（包括 <code>PLACEMENT_FALLBACK</code>）、<code>cluster status</code> 和检查点 <code>rule_runs.&lt;rule&gt;.placement</code>。这些记录仅存在于配置了 <code>[cluster.placement]</code> 策略的运行中；放置关闭时不发出放置对象，也不记录 <code>rule-partition</code> / <code>profile-partition</code> / <code>scheduler</code> 来源。无节点固定时 <code>node</code> 为 <code>"scheduler"</code>（名为 <code>scheduler</code> 的真实节点仍会在内部固定）。<code>source</code> 对于策略选择的分区/节点为 <code>placement</code>；探测失败/无匹配回退时为 <code>fallback:profile-partition</code> 或 <code>fallback:scheduler</code>。<code>CLUSTER_PLACEMENT</code> 是计划期门禁码（dry-run <code>blocked</code> 条目，kind <code>cluster_plan_gate</code>，directive <code>[cluster.placement]</code>），用于无效放置值和非 HPC 后端。</p>
+<hr />
+<h3 id="placement-fallback">放置回退<a class="headerlink" href="#placement-fallback" title="Permanent link">#</a></h3>
+<p>探测失败或无节点匹配时 <code>[cluster.placement]</code> 的行为：<code>profile-partition</code>（默认；既有优先级——规则分区，否则 profile 分区，无节点固定）、<code>fail</code>（失败关闭，不提交任何内容）或 <code>scheduler</code>（在规则有效池上使用调度器原生多分区/队列列表：SLURM/SGE 逗号列表，LSF 带引号空格列表；PBS 上拒绝）。部分/格式错误快照在回退生效前重试一次，绝不产生部分选择。</p>
 <hr />
 <h3 id="wall-time">Wall-time<a class="headerlink" href="#wall-time" title="Permanent link">#</a></h3>
 <p>作业被调度器终止前可运行的最长时间。</p>

@@ -1757,6 +1757,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#placement-policy-clusterplacement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置策略（[cluster.placement]）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cluster-flag-surface" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4864,6 +4875,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#placement-policy-clusterplacement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置策略（[cluster.placement]）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cluster-flag-surface" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5383,7 +5405,7 @@
 <p>有三个细节值得了解：</p>
 <ul>
 <li><strong>容器路径为绝对路径。</strong> <code>docker -v</code> 和 <code>singularity --bind</code> 拒绝相对源路径，且调度器可能从任意目录启动任务，因此 oxo-flow 渲染解析后的工作目录。规则命令交给容器内垫片——<code>if command -v bash &gt;/dev/null 2&gt;&amp;1; then exec bash -c "$1"; else exec sh -c "$1"; fi</code>——因为镜像的入口 shell 先运行，而多行或使用 <code>pipefail</code> 的脚本需要 bash，并非每个镜像都自带 bash。</li>
-<li><strong>工作目录之外的路径以只读方式绑定（Docker 后端）。</strong> 位于共享文件系统其他位置的 <code>[config]</code> 参考基因组或索引会自动追加到 Docker 挂载列表（<code>-v /data/ref:/data/ref:ro</code>），使规则能从容器内读取。Singularity/Apptainer 后端不添加这些挂载——如果站点需要，请将输入放在工作目录内或自行包装命令。（没有 <code>[cluster.container]</code> 子表：<code>[cluster]</code> profile 配置块接受以下十个键——<code>account</code>、<code>backend</code>、<code>extra_args</code>、<code>max_array_size</code>、<code>max_submitted</code>、<code>partition</code>、<code>poll_interval</code>、<code>singularity_sifs</code>、<code>volume</code>、<code>walltime</code>。）</li>
+<li><strong>工作目录之外的路径以只读方式绑定（Docker 后端）。</strong> 位于共享文件系统其他位置的 <code>[config]</code> 参考基因组或索引会自动追加到 Docker 挂载列表（<code>-v /data/ref:/data/ref:ro</code>），使规则能从容器内读取。Singularity/Apptainer 后端不添加这些挂载——如果站点需要，请将输入放在工作目录内或自行包装命令。（没有 <code>[cluster.container]</code> 子表：<code>[cluster]</code> profile 配置块接受以下十二个键——<code>account</code>、<code>backend</code>、<code>environment_prefer</code>、<code>extra_args</code>、<code>max_array_size</code>、<code>max_submitted</code>、<code>partition</code>、<code>placement</code>、<code>poll_interval</code>、<code>singularity_sifs</code>、<code>volume</code>、<code>walltime</code>。）</li>
 <li><strong>同时安装 <code>apptainer</code> 和 <code>singularity</code> 时优先使用 <code>apptainer</code></strong>，因此重命名二进制的集群无需配置即可继续工作。</li>
 </ul>
 <h3 id="environment-examples">环境示例<a class="headerlink" href="#environment-examples" title="Permanent link">#</a></h3>
@@ -5650,6 +5672,21 @@ pbs, sge, lsf, kubernetes (k8s), aws-batch, gcp-batch, or tencent-batch
 <h2 id="driver-defaults-and-the-cluster-profile-block">驱动默认值与 <code>[cluster]</code> Profile 配置块<a class="headerlink" href="#driver-defaults-and-the-cluster-profile-block" title="Permanent link">#</a></h2>
 <p><code>run --profile</code> 通过后端驱动提交和跟踪任务，其内置默认值（<code>max_submitted</code> 50、<code>max_array_size</code> 1001、<code>poll_interval</code> 5s）在 <a href="../../reference/execution-backends/#backenddriver"><code>DriverConfig</code> 表</a>中统一规定；profile 的 <code>[cluster]</code> 块覆盖这三个参数。完整带注释 TOML 示例（每个键、省略时回退的驱动默认值，以及规则自身 <code>time_limit</code> 何时优先）在<a href="../../commands/run/#cluster-submission">集群提交</a>中仅保留一份——该副本是权威来源。</p>
 <p><code>extra_args</code> 条目作为调度器指令<strong>原样且不验证</strong>发出——拼写错误会按原样到达调度器（<code>cluster submit --extra-arg</code> 同样如此）。集群 CLI 操作按 flag &gt; <code>$OXO_FLOW_CLUSTER_BACKEND</code> &gt; <code>slurm</code> 解析 <code>--backend</code>（见<a href="#monitoring-jobs">监控任务</a>）；profile 块的 <code>backend</code> 键仍为必填，并以相同严格方式验证。</p>
+<h3 id="placement-policy-clusterplacement">放置策略（<code>[cluster.placement]</code>）<a class="headerlink" href="#placement-policy-clusterplacement" title="Permanent link">#</a></h3>
+<p>在多分区集群上，可以让 <code>run --profile</code> 按每次提交选择分区和节点，而不是把所有作业固定到一个静态分区。该块为 opt-in：没有它时不运行探测，渲染脚本和提交 argv 与之前版本逐字节相同。</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="k">[cluster.placement]</span>
+</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">partitions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"cpu"</span><span class="p">,</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">]</span><span class="w">            </span><span class="c1"># ordered pool; required</span>
+</span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a><span class="n">strategy</span><span class="w">   </span><span class="o">=</span><span class="w"> </span><span class="s2">"most-free"</span><span class="w">               </span><span class="c1"># or "first-fit" (default) / "least-allocated"</span>
+</span><span id="__span-19-4"><a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="n">match</span><span class="w">      </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"memory"</span><span class="p">,</span><span class="w"> </span><span class="s2">"cpus"</span><span class="p">,</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">]</span><span class="w"> </span><span class="c1"># default all three</span>
+</span><span id="__span-19-5"><a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="n">probe</span><span class="w">      </span><span class="o">=</span><span class="w"> </span><span class="s2">"auto"</span><span class="w">                    </span><span class="c1"># scontrol | pbsnodes | qhost | bhosts</span>
+</span><span id="__span-19-6"><a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="n">probe_timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"5s"</span><span class="w">                   </span><span class="c1"># per attempt; retried once then fallback</span>
+</span><span id="__span-19-7"><a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a><span class="n">respect_rule_partition</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">          </span><span class="c1"># a rule's resources.partition narrows the pool</span>
+</span><span id="__span-19-8"><a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="n">fallback</span><span class="w">   </span><span class="o">=</span><span class="w"> </span><span class="s2">"profile-partition"</span><span class="w">       </span><span class="c1"># or "fail" / "scheduler"</span>
+</span></code></pre></div>
+<p>每次提交前，引擎运行后端的只读节点探测（SLURM <code>scontrol show node -o</code>；PBS/TORQUE <code>pbsnodes -a</code>；SGE <code>qhost -q -F -st</code>，回退到 <code>-q -F</code>；LSF <code>bhosts</code>/<code>lshosts</code>/<code>lsload</code>/<code>bqueues</code>），拒绝不可用节点状态（SLURM 仅允许基本 IDLE/MIXED/ALLOCATED，可选安全标志 DYNAMIC/DYNAMIC_NORM/CLOUD；PBS/TORQUE 的 down/offline/stale/unknown/...；SGE 的 disabled/suspended/alarm/unknown/error 队列状态；LSF 的 closed/非 <code>ok</code>），按 <code>match</code> 中的请求维度减去本次运行尚未被调度器反映的在途预留来过滤节点，并按规则选择一个 <code>(partition, node)</code>（<code>first-fit</code>：池/节点顺序；<code>most-free</code>：最大空闲内存/CPU/GPU；<code>least-allocated</code>：最低已分配比例）。较新探测仅在其观测分配高出基线并覆盖整个预留时才将该预留记为已反映；较小的增量保持完整计数（保守：在部分反映或部分外部分配时可能过度扣除）。至少与待处理预留一样大的外部分配无法与本次运行的已反映分配区分，并可能将其计入（残余少扣）。数组每个块取一个决策，逐元素检查资源，并让块预留跨正在结算的元素引用计数（仅在最后一个元素结算后释放）。提交使用调度器 CLI 覆盖（<code>--partition/--nodelist</code>、<code>-q</code>，以及 PBS/TORQUE 的完整资源列表 <code>-l</code>：PBS Pro 保留脚本资源并加 <code>host=&lt;n&gt;</code>，TORQUE 用 <code>nodes=&lt;n&gt;:ppn=&lt;threads&gt;</code> 替换 <code>nodes=</code>；SGE <code>-l h=</code>，LSF <code>-m</code>）；这些命令行覆盖优先于脚本指令（包括 <code>extra_args</code>，它们仍按历史位置保留在脚本中）。</p>
+<p>探测超时（杀死进程组并准确报告小数时长）、非零退出、输出格式错误或不完整快照（已配置的池分区没有任何报告节点）会重试一次，然后采用 <code>fallback</code>：<code>profile-partition</code>（默认；既有规则/profile 优先级，无节点固定，警告事件 <code>PLACEMENT_FALLBACK</code>）、<code>fail</code>（失败关闭，不提交任何内容）或 <code>scheduler</code>（将池交给调度器作为其原生多分区/队列请求；PBS 上拒绝）。报告缺失、空或 <code>(null)</code> 的 <code>Partitions</code> 的 SLURM 节点位于每个池之外，会被跳过而不会使探测失败。终止性探测失败在每次运行内缓存 30s，使大规模就绪波次不会重复超时链。<code>fallback = "fail"</code> 同样在成功探测但没有匹配节点时适用。</p>
+<p>每个决策都可观测：<code>status.json</code> 和 <code>events.jsonl</code> 携带 <code>placement: {partition, node, source, strategy?, fallback_reason?}</code>（无节点固定时 <code>node</code> 为 <code>"scheduler"</code>；名为 <code>scheduler</code> 的真实节点仍会被固定），<code>cluster status</code> 打印放置列并在 <code>--json</code> 中包含 <code>placement</code>，检查点记录 <code>rule_runs.&lt;rule&gt;.placement</code>。启用放置的 <code>WAITING</code> 事件在可用时包含调度器待处理原因（SLURM 上 <code>squeue %r</code>，PBS 上 <code>qstat -f</code> 注释）；放置关闭时不运行原因查询，文本保持 <code>pending for Ns</code>。提交错误会指明所选分区和节点。</p>
+<p>使用 <code>dry-run --profile &lt;NAME&gt;</code> 预览策略和合格池（不探测）；添加 <code>--resolve-placement</code> 执行一次只读探测，打印选择的近似预览。它按数组签名（模板、指令、依赖）静态分批计划规则，上限为 <code>min(max_array_size, max_submitted)</code>，并核算静态块预留；它不模拟每轮配额、运行时 <code>when</code> 门禁、结算时机或跨规则在途竞争，因此实际运行可能以不同方式拆分块。<code>[cluster.placement]</code> 仅支持 SLURM、PBS、SGE 和 LSF——云/非 HPC 后端在计划期拒绝它（<code>CLUSTER_PLACEMENT</code>），静态 <code>cluster submit</code> 也拒绝它，因为无法为手动提交解析放置。完整参考（验证错误、各调度器状态/字段规则、决胜规则、CR_CPU 内存、TORQUE/SGE/LSF 解析、回退语义和后端限制）见<a href="../../reference/workflow-format/">工作流格式参考</a>。</p>
 <h3 id="cluster-flag-surface">集群参数表面<a class="headerlink" href="#cluster-flag-surface" title="Permanent link">#</a></h3>
 <p><code>run --profile</code> 不会使用每个 <code>run</code> 参数。以下参数会被解析，但对集群路径无效——标记行打印警告并继续运行（<code>-j</code> 被静默丢弃）：</p>
 <table>
@@ -5726,28 +5763,28 @@ true</code> 重入仍仅限本地，并在计划时被拒绝。）</p>
 <h3 id="per-sample-dispatch-order">每样本分发顺序<a class="headerlink" href="#per-sample-dispatch-order" title="Permanent link">#</a></h3>
 <p>默认情况下，同优先级按实例名称决胜。展开实例名称为 <code>&lt;rule&gt;_&lt;group&gt;_&lt;sample&gt;</code>，因此该决胜规则将同一规则的所有实例归组：每样本流水线先提交所有 <code>align</code> 实例，再提交所有 <code>qc</code> 实例，最后提交所有 <code>merge</code> 实例。第一个 <code>merge</code> 必须等到最慢样本的生产者完成，且在运行结束前没有任何单样本结果。</p>
 <p>设置 <code>[engine] dispatch_order = "sample"</code>，优先按样本绑定排序同优先级项，再按规则声明顺序：</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="k">[engine]</span>
-</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">dispatch_order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sample"</span>
-</span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
-</span><span id="__span-19-4"><a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="k">[[sample_groups]]</span>
-</span><span id="__span-19-5"><a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"cohort"</span>
-</span><span id="__span-19-6"><a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="n">samples</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"S1"</span><span class="p">,</span><span class="w"> </span><span class="s2">"S2"</span><span class="p">]</span>
-</span><span id="__span-19-7"><a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a>
-</span><span id="__span-19-8"><a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="k">[[rules]]</span>
-</span><span id="__span-19-9"><a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align"</span>
-</span><span id="__span-19-10"><a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">]</span>
-</span><span id="__span-19-11"><a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align {sample} &gt; out/{sample}/align.bam"</span>
-</span><span id="__span-19-12"><a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a>
-</span><span id="__span-19-13"><a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a><span class="k">[[rules]]</span>
-</span><span id="__span-19-14"><a id="__codelineno-19-14" name="__codelineno-19-14" href="#__codelineno-19-14"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc"</span>
-</span><span id="__span-19-15"><a id="__codelineno-19-15" name="__codelineno-19-15" href="#__codelineno-19-15"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
-</span><span id="__span-19-16"><a id="__codelineno-19-16" name="__codelineno-19-16" href="#__codelineno-19-16"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc {sample} &gt; out/{sample}/qc.txt"</span>
-</span><span id="__span-19-17"><a id="__codelineno-19-17" name="__codelineno-19-17" href="#__codelineno-19-17"></a>
-</span><span id="__span-19-18"><a id="__codelineno-19-18" name="__codelineno-19-18" href="#__codelineno-19-18"></a><span class="k">[[rules]]</span>
-</span><span id="__span-19-19"><a id="__codelineno-19-19" name="__codelineno-19-19" href="#__codelineno-19-19"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge"</span>
-</span><span id="__span-19-20"><a id="__codelineno-19-20" name="__codelineno-19-20" href="#__codelineno-19-20"></a><span class="n">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">,</span><span class="w"> </span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
-</span><span id="__span-19-21"><a id="__codelineno-19-21" name="__codelineno-19-21" href="#__codelineno-19-21"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/merge.txt"</span><span class="p">]</span>
-</span><span id="__span-19-22"><a id="__codelineno-19-22" name="__codelineno-19-22" href="#__codelineno-19-22"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge out/{sample}/align.bam out/{sample}/qc.txt &gt; out/{sample}/merge.txt"</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="k">[engine]</span>
+</span><span id="__span-20-2"><a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="n">dispatch_order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sample"</span>
+</span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>
+</span><span id="__span-20-4"><a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="k">[[sample_groups]]</span>
+</span><span id="__span-20-5"><a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"cohort"</span>
+</span><span id="__span-20-6"><a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a><span class="n">samples</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"S1"</span><span class="p">,</span><span class="w"> </span><span class="s2">"S2"</span><span class="p">]</span>
+</span><span id="__span-20-7"><a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a>
+</span><span id="__span-20-8"><a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a><span class="k">[[rules]]</span>
+</span><span id="__span-20-9"><a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align"</span>
+</span><span id="__span-20-10"><a id="__codelineno-20-10" name="__codelineno-20-10" href="#__codelineno-20-10"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">]</span>
+</span><span id="__span-20-11"><a id="__codelineno-20-11" name="__codelineno-20-11" href="#__codelineno-20-11"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align {sample} &gt; out/{sample}/align.bam"</span>
+</span><span id="__span-20-12"><a id="__codelineno-20-12" name="__codelineno-20-12" href="#__codelineno-20-12"></a>
+</span><span id="__span-20-13"><a id="__codelineno-20-13" name="__codelineno-20-13" href="#__codelineno-20-13"></a><span class="k">[[rules]]</span>
+</span><span id="__span-20-14"><a id="__codelineno-20-14" name="__codelineno-20-14" href="#__codelineno-20-14"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc"</span>
+</span><span id="__span-20-15"><a id="__codelineno-20-15" name="__codelineno-20-15" href="#__codelineno-20-15"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
+</span><span id="__span-20-16"><a id="__codelineno-20-16" name="__codelineno-20-16" href="#__codelineno-20-16"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc {sample} &gt; out/{sample}/qc.txt"</span>
+</span><span id="__span-20-17"><a id="__codelineno-20-17" name="__codelineno-20-17" href="#__codelineno-20-17"></a>
+</span><span id="__span-20-18"><a id="__codelineno-20-18" name="__codelineno-20-18" href="#__codelineno-20-18"></a><span class="k">[[rules]]</span>
+</span><span id="__span-20-19"><a id="__codelineno-20-19" name="__codelineno-20-19" href="#__codelineno-20-19"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge"</span>
+</span><span id="__span-20-20"><a id="__codelineno-20-20" name="__codelineno-20-20" href="#__codelineno-20-20"></a><span class="n">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">,</span><span class="w"> </span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
+</span><span id="__span-20-21"><a id="__codelineno-20-21" name="__codelineno-20-21" href="#__codelineno-20-21"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/merge.txt"</span><span class="p">]</span>
+</span><span id="__span-20-22"><a id="__codelineno-20-22" name="__codelineno-20-22" href="#__codelineno-20-22"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge out/{sample}/align.bam out/{sample}/qc.txt &gt; out/{sample}/merge.txt"</span>
 </span></code></pre></div>
 <p>两个生产者独立读取相同样本，<code>merge</code> 将它们连接。默认 <code>"rule"</code> 模式下就绪列表为 <code>align_S1, align_S2, qc_S1, qc_S2, …</code>；<code>"sample"</code> 模式下为 <code>align_S1, qc_S1, align_S2, qc_S2, …</code>。优先级老化仍是主键：等待一轮的样本 2 生产者获得 +1，可能先于样本 1 新就绪的 <code>merge_S1</code> 运行。因此样本模式在同优先级决胜中保持每样本阶段相邻，并减少按阶段批处理，但每样本排空是尽力而为，并非保证。总工作量和 <code>max_submitted</code> 上限不变。</p>
 <p>该设置只是对<em>当前就绪</em>规则的决胜规则：绝不会重排依赖，也不会把样本 2 的独立生产者延迟到样本 1 的未完成阶段之后。<code>priority</code> 仍是主键——声明（<code>+ aging</code>）优先级更高的规则仍可插队，这对真正紧急的一次性规则有用。每规则紧急程度使用 <code>priority</code>，每样本流水线流动使用 <code>dispatch_order = "sample"</code>。</p>
