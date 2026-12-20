@@ -1,0 +1,6667 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="oxo-flow 中文文档 — Rust 原生生物信息学流水线引擎">
+      
+      
+      
+        <link rel="canonical" href="https://traitome.github.io/oxo-flow/zh/0.38.0/reference/glossary/">
+      
+      
+        <link rel="prev" href="../plugin-system/">
+      
+      
+        <link rel="next" href="../security/">
+      
+      
+        
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+        
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+        
+      
+      
+      <link rel="icon" href="../../assets/logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>术语表 - oxo-flow</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#glossary" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href="../.." title="oxo-flow" class="md-header__button md-logo" aria-label="oxo-flow" data-md-component="logo">
+      
+  <img src="../../assets/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            oxo-flow
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              术语表
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="跟随系统"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="跟随系统" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="切换到深色模式"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到深色模式" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="跟随系统偏好"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="跟随系统偏好" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+      
+<div class="md-header__option">
+  <div class="md-select">
+    
+    <button class="md-header__button md-icon" aria-label="切换语言">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        
+        
+          
+          
+            
+          
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/0.38.0/reference/glossary" hreflang="en" lang="en">
+              English
+            </a>
+          </li>
+        
+          
+          
+            
+          
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/0.38.0/reference/glossary" hreflang="zh" lang="zh">
+              简体中文
+            </a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+</div>
+
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Traitome/oxo-flow" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Traitome/oxo-flow
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="oxo-flow" class="md-nav__button md-logo" aria-label="oxo-flow" data-md-component="logo">
+      
+  <img src="../../assets/logo.svg" alt="logo">
+
+    </a>
+    oxo-flow
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Traitome/oxo-flow" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Traitome/oxo-flow
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    简介
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    愿景：可验证、AI 原生的科学工作流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SKILL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow 科学分析
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://oxo-flow-community.github.io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    教程
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    教程
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安装
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    快速开始
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/first-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    你的第一个工作流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/custom-scripts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    编写自定义脚本
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    变异检测流水线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/environment-management/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    环境管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../gallery/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    工作流示例库
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    工作流示例库
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/hello-world/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    01 — Hello World
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/file-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    02 — 文件流水线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/parallel-samples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    03 — 并行样本
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/scatter-gather/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    04 — 分散-汇集
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/environment-mgmt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    05 — 环境管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/rnaseq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    06 — RNA-seq 定量
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/wgs-germline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    07 — WGS 生殖系变异检测
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/multiomics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    08 — 多组学整合
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/single-cell-rnaseq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    09 — 单细胞 RNA-seq
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/transform-operator/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    10 — Transform 运算符
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/conditional-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    11 — 条件执行
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/cohort-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    12 — 使用样本组进行队列分析
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/simple-variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    13 — 生殖系变异检测（简单链）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/paired-experiment-control/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    14 — 配对实验-对照（单对）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/paired-experiment-control-pairs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    15 — 配对实验-对照（多对）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/16s-qiime2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    16 — 使用 QIIME2 进行 16S 扩增子分析
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/typed-variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    17 — 带类型生殖系变异检测
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作指南
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    操作指南
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/create-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    创建工作流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/web-editor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    在 Web 画布上构建工作流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-environments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    使用环境
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-on-cluster/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    在集群上运行
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/resource-tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    资源调优指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/generate-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    生成报告
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/experiment-control-pairing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实验-对照配对变异检测
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/cohort-sample-groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    使用样本组进行队列研究
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/concurrent-runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    并发运行
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/conditional-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    使用 `when` 进行条件规则执行
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/migrate-from-nextflow-snakemake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    从 Nextflow 或 Snakemake 迁移
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/china-mirrors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    中国镜像配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/editor-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    为 `.oxoflow` 文件配置编辑器
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    故障排查指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/agent-safety/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent 安全与工作区纪律
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/desktop-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    桌面应用打包
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    命令参考
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    命令参考
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/agent-docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow agent-docs`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/audit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow 审计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/batch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow batch`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/clean/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow clean`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/cluster/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow cluster`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/completions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow completions`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow config`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow debug`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/diagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow 诊断
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/diff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow diff`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/dry-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow dry-run`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/env/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow env`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow runs`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow export`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/export-cwl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow export-cwl
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/export-dsl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow export-dsl
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow format`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow graph`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow import
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/init/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow init`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/info/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow info`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow 知识库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/license/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow license`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/lint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow lint`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/lock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow lock`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/provenance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow provenance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/publish/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow publish
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/pull/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow pull
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/report/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow report`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/resume/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow resume
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow run`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/ai/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow ai`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/serve/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow serve`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow status`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/wait/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    wait
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/template/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow template
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/test/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow test
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/touch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow touch`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/validate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow validate`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/verify-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    verify-data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构与设计
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    架构与设计
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    系统架构
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    工作流格式
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vscode-extension/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VS Code 扩展
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../versioning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    工作流版本化
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../wildcards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    通配符
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dag-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DAG 引擎
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph-subcommand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `graph` 子命令：使用者角色、粒度阶梯与导出设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dag-edit-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DAG 编辑 API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../environment-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    环境系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../china-mirrors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    中国网络镜像源
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../execution-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    执行后端
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reporting-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    报告系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../webhook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Webhook 通知
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ga4gh-wes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GA4GH WES 1.1.0 服务器界面
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-system-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web 系统架构
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-translation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 翻译层
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 驱动的 CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    评估 AI 功能
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../custom-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自定义技能
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diagnostics-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    诊断引擎
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cloud-storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    云存储
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugin-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插件系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    术语表
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    术语表
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#core-concepts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        核心概念
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="核心概念">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dag-directed-acyclic-graph" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DAG（有向无环图）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        规则
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#workflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        工作流
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wildcard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        通配符
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        执行
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="执行">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#topological-sort" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        拓扑排序
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#parallel-groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        并行组
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#checkpoint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        检查点
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fingerprint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        指纹
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tombstone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        墓碑
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#orphaned-completion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        孤立完成记录
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#optional-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        可选规则
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#blocked-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        阻塞规则
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#environments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        环境
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="环境">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#environment-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        环境后端
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#environment-spec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        环境规格
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#environment-yaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        环境 YAML
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#workflow-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        工作流格式
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="工作流格式">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#toml-toms-obvious-minimal-language" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TOML（Tom's Obvious Minimal Language）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#oxoflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        .oxoflow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#defaults" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [defaults]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pairs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [[pairs]]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sample_groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [[sample_groups]]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#transform" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        transform
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#placeholders" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        占位符
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="占位符">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#input" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {input}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#inputn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {input[N]}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#inputname" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {input.name}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {output}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#outputn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {output[N]}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#outputname" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {output.name}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#threads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {threads}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {memory}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#effective_threads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {effective_threads}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#effective_memory_mb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {effective_memory_mb}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gpu-capacity-max-gpus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPU 容量（--max-gpus）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {log}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#config" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {config.*}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metacolumn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {meta.&lt;column&gt;}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wildcard_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {wildcard.*}
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        输出
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="输出">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        报告
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#provenance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        溯源
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#workflow-lock" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        工作流锁
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lock-digest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        锁摘要
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#benchmark" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        基准
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#clusterhpc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        集群/HPC
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="集群/HPC">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        后端
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#partitionqueue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        分区/队列
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置策略
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-decision-and-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置决策与来源
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-fallback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置回退
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wall-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wall-time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cancelled-job" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        取消作业
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#executor-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        执行器后端
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#static-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        静态计划
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#checkpoint-re-entry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        检查点重入
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remote-manifest-entry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        远程 manifest 条目
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#diagnostic-codes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        诊断码
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="诊断码">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#validation-errors-validate-dry-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        验证错误（validate / dry-run）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metadata-contract-findings-meta-" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        元数据契约发现（META-*）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lint-warnings-lint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lint 警告（lint）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deep-check-findings-d001d006" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        深检查发现（D001–D006）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scientific-preflight-advisories-sci-" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        科学预检建议（SCI-*）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#benchmark-terms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        基准术语
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        另见
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../license/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    许可证模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    部署
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    部署
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../environment-variables/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    环境变量
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/deploy-modes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    部署模式
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/collaboration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    在团队间共享和版本化流水线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    开发
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    贡献指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    更新日志
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#core-concepts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        核心概念
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="核心概念">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#dag-directed-acyclic-graph" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        DAG（有向无环图）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        规则
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#workflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        工作流
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wildcard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        通配符
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#execution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        执行
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="执行">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#topological-sort" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        拓扑排序
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#parallel-groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        并行组
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#checkpoint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        检查点
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fingerprint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        指纹
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#tombstone" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        墓碑
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#orphaned-completion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        孤立完成记录
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#optional-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        可选规则
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#blocked-rule" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        阻塞规则
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#environments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        环境
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="环境">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#environment-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        环境后端
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#environment-spec" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        环境规格
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#environment-yaml" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        环境 YAML
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#workflow-format" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        工作流格式
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="工作流格式">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#toml-toms-obvious-minimal-language" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TOML（Tom's Obvious Minimal Language）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#oxoflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        .oxoflow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#defaults" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [defaults]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pairs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [[pairs]]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sample_groups" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [[sample_groups]]
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#transform" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        transform
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#placeholders" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        占位符
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="占位符">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#input" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {input}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#inputn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {input[N]}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#inputname" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {input.name}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {output}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#outputn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {output[N]}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#outputname" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {output.name}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#threads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {threads}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {memory}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#effective_threads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {effective_threads}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#effective_memory_mb" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {effective_memory_mb}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#gpu-capacity-max-gpus" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        GPU 容量（--max-gpus）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#log" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {log}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#config" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {config.*}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metacolumn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {meta.&lt;column&gt;}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wildcard_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        {wildcard.*}
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        输出
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="输出">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        报告
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#provenance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        溯源
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#workflow-lock" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        工作流锁
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lock-digest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        锁摘要
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#benchmark" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        基准
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#clusterhpc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        集群/HPC
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="集群/HPC">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        后端
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#partitionqueue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        分区/队列
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置策略
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-decision-and-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置决策与来源
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-fallback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        放置回退
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wall-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Wall-time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cancelled-job" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        取消作业
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#executor-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        执行器后端
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#static-plan" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        静态计划
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#checkpoint-re-entry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        检查点重入
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remote-manifest-entry" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        远程 manifest 条目
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#diagnostic-codes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        诊断码
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="诊断码">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#validation-errors-validate-dry-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        验证错误（validate / dry-run）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#metadata-contract-findings-meta-" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        元数据契约发现（META-*）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lint-warnings-lint" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lint 警告（lint）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deep-check-findings-d001d006" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        深检查发现（D001–D006）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scientific-preflight-advisories-sci-" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        科学预检建议（SCI-*）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#benchmark-terms" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        基准术语
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        另见
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+<h1 id="glossary">术语表<a class="headerlink" href="#glossary" title="Permanent link">#</a></h1>
+<div class="admonition info">
+<p class="admonition-title">中文翻译说明</p>
+<p>本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。</p>
+<p><a href="https://traitome.github.io/oxo-flow/0.38.0/reference/glossary/">阅读英文原文</a></p>
+</div>
+<p>oxo-flow 文档使用的关键术语和概念。</p>
+<hr />
+<h2 id="core-concepts">核心概念<a class="headerlink" href="#core-concepts" title="Permanent link">#</a></h2>
+<h3 id="dag-directed-acyclic-graph">DAG（有向无环图）<a class="headerlink" href="#dag-directed-acyclic-graph" title="Permanent link">#</a></h3>
+<p>工作流的数学表示：每个节点是规则（任务），边表示依赖。“无环”指没有循环依赖——规则不能通过其他规则链依赖自身。oxo-flow 根据输入/输出文件关系自动构建 DAG。</p>
+<p><strong>示例</strong>：规则 A 生成 <code>aligned.bam</code>，规则 B 需要它作为输入，则 DAG 中有 A → B 边。</p>
+<hr />
+<h3 id="rule">规则<a class="headerlink" href="#rule" title="Permanent link">#</a></h3>
+<p>工作流中的单个处理步骤。每规则定义：</p>
+<ul>
+<li><strong>输入</strong>：运行步骤所需文件。</li>
+<li><strong>输出</strong>：步骤生成文件。</li>
+<li><strong>Shell/Script</strong>：执行的命令。</li>
+<li><strong>环境</strong>：使用的软件环境。</li>
+</ul>
+<p><strong>示例</strong>：<code>bwa_align</code> 规则输入 FASTQ，输出 BAM。</p>
+<hr />
+<h3 id="workflow">工作流<a class="headerlink" href="#workflow" title="Permanent link">#</a></h3>
+<p><code>.oxoflow</code> TOML 文件中的完整流水线定义，包含：</p>
+<ul>
+<li>元数据（名称、版本、作者）。</li>
+<li>配置变量。</li>
+<li>默认设置。</li>
+<li>一个或多个规则。</li>
+</ul>
+<hr />
+<h3 id="wildcard">通配符<a class="headerlink" href="#wildcard" title="Permanent link">#</a></h3>
+<p>如 <code>{sample}</code> 的占位符模式，根据输入文件或显式配置展开为具体值。通配符让一个规则模板处理多个样本。</p>
+<p><strong>示例</strong>：<code>input = ["raw/{sample}.fastq.gz"]</code> 展开为 <code>raw/S001.fastq.gz</code>、<code>raw/S002.fastq.gz</code> 等。</p>
+<hr />
+<h2 id="execution">执行<a class="headerlink" href="#execution" title="Permanent link">#</a></h2>
+<h3 id="topological-sort">拓扑排序<a class="headerlink" href="#topological-sort" title="Permanent link">#</a></h3>
+<p>DAG 节点顺序：每个节点出现在依赖它的节点之前。决定执行顺序——依赖必须先于需要它的规则运行。</p>
+<p><strong>示例</strong>：A → B → C 的执行顺序为 A、B、C。</p>
+<hr />
+<h3 id="parallel-groups">并行组<a class="headerlink" href="#parallel-groups" title="Permanent link">#</a></h3>
+<p>彼此无依赖、可同时运行的规则集合。<code>-j</code> 控制并行组中同时运行的规则数。</p>
+<p><strong>示例</strong>：<code>fastqc</code> 和 <code>fastp_trim</code> 互不依赖时可并行。</p>
+<hr />
+<h3 id="checkpoint">检查点<a class="headerlink" href="#checkpoint" title="Permanent link">#</a></h3>
+<p>记录哪些规则已完成的持久记录，使失败后无需重跑成功规则即可恢复。</p>
+<p>除规则状态外，还保存配置快照、规则指纹、输入文件清单——引擎每次运行比较它们，使配置、定义或输入文件集变化的规则失效。也记录<strong>墓碑</strong>：<code>temporary = true</code> 规则成功运行后（依赖完成后，配置 <code>[engine]</code> 磁盘阈值时仅在空闲空间低于 <code>reclaim_free_disk</code> 时）输出被删除，后续运行跳过，除非依赖再次需要输出。溯源还记录工作流 git 仓库 HEAD SHA（<code>workflow_git_sha</code>）和每个固定 git <code>[[include]]</code> 的 checkout 解析 HEAD SHA（<code>include_resolutions</code>）——证明运行与恢复间模块内容未漂移。</p>
+<p><strong>文件位置</strong>：<code>.oxo-flow/checkpoint.json</code></p>
+<hr />
+<h3 id="fingerprint">指纹<a class="headerlink" href="#fingerprint" title="Permanent link">#</a></h3>
+<p>检查点中记录的规则配置快照、定义和输入清单哈希。每次运行比较当前状态，决定跳过已完成规则还是重新执行。</p>
+<hr />
+<h3 id="tombstone">墓碑<a class="headerlink" href="#tombstone" title="Permanent link">#</a></h3>
+<p><code>temporary = true</code> 规则成功运行后输出被删除的检查点记录（依赖完成后，配置 <code>[engine]</code> 磁盘阈值时仅在空闲空间低于 <code>reclaim_free_disk</code> 时）。后续运行跳过，除非依赖再次需要输出。</p>
+<hr />
+<h3 id="orphaned-completion">孤立完成记录<a class="headerlink" href="#orphaned-completion" title="Permanent link">#</a></h3>
+<p>检查点仍记录为完成、但当前计划不再包含的规则实例，因为产生它的样本文件已从工作流 <a href="../workflow-format/"><code>sample_pattern</code></a> 发现域消失。检查点持久化发现域（<code>sample_pattern_domains</code>，按声明模式取并集，因此记录跨重跑保留）；<code>run</code>、<code>dry-run</code>、<code>status</code> 与当前磁盘扫描比较，并在附加 <code>orphaned_completions</code> JSON 键逐项报告（<code>rule</code>、<code>sample</code>、<code>pattern</code>、<code>outputs</code>）。报告绝不删除——陈旧输出仍在磁盘。恢复样本文件清除报告；内容变化时现有输入清单失效会重跑规则。见<a href="../../commands/status/#orphaned-completions">孤立完成记录</a>。</p>
+<hr />
+<h3 id="optional-rule">可选规则<a class="headerlink" href="#optional-rule" title="Permanent link">#</a></h3>
+<p>声明输入缺失可不失败运行的规则。<code>optional = true</code> 在<strong>任一</strong>声明输入缺失时跳过；<code>optional = "any"</code>（替代输入模式）在<strong>至少一个</strong>声明输入存在时运行，仅全部不存在时跳过。跳过的可选规则无输出，因此需要输出的非可选依赖被阻塞，而非缺文件执行。没有必需规则依赖时，跳过视为成功；若因可选上游缺输入跳过，直接或间接（含经 <code>required = false</code> 的阻塞中间节点）阻塞必需（<code>required = true</code>）非可选依赖，则运行失败（退出 1，<code>--json</code> <code>status: "failed"</code>，每个阻塞必需规则持久化为失败），而非报告 <code>completed</code>。<code>required = false</code> 依赖保持尽力而为，退出 0，但其下游必需规则仍失败。此跳过可选判决<strong>仅本地执行器</strong>：<code>run --profile</code> 不评估 <code>optional_inputs_missing</code>。见<a href="../workflow-format/#optional-and-required-rules">可选与必需规则</a>。</p>
+<hr />
+<h3 id="blocked-rule">阻塞规则<a class="headerlink" href="#blocked-rule" title="Permanent link">#</a></h3>
+<p>因上游依赖失败或因缺失可选输入跳过而未执行的规则。检查点不标记完成；失败/跳过规则的依赖传递阻塞。阻塞规则列于运行失败摘要 <code>Blocked rules (did not run)</code>，并在 <code>--json</code> 的 <code>results.blocked</code> 计数。退出码取决于哪个规则必需及阻塞原因：<code>required = false</code> 规则失败保持退出 0（依赖仍阻塞）；因可选上游跳过而阻塞的必需非可选规则失败（退出 1）；被该跳过阻塞的 <code>required = false</code> 依赖也尽力而为（退出 0）。此判决仅本地执行器——<code>run --profile</code> 不评估 <code>optional_inputs_missing</code>（issue #1624）。</p>
+<hr />
+<h2 id="environments">环境<a class="headerlink" href="#environments" title="Permanent link">#</a></h2>
+<h3 id="environment-backend">环境后端<a class="headerlink" href="#environment-backend" title="Permanent link">#</a></h3>
+<p>管理软件依赖的系统：</p>
+<table>
+<thead>
+<tr>
+<th>后端</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>conda</strong></td>
+<td>复杂依赖的生信工具</td>
+</tr>
+<tr>
+<td><strong>mamba</strong></td>
+<td>conda 的快速 C++ 重实现，并行依赖求解</td>
+</tr>
+<tr>
+<td><strong>pixi</strong></td>
+<td>快速现代 conda 替代</td>
+</tr>
+<tr>
+<td><strong>docker</strong></td>
+<td>完整容器隔离</td>
+</tr>
+<tr>
+<td><strong>singularity</strong></td>
+<td>HPC 友好容器</td>
+</tr>
+<tr>
+<td><strong>venv</strong></td>
+<td>纯 Python 工具</td>
+</tr>
+<tr>
+<td><strong>system</strong></td>
+<td>默认系统 shell——无隔离（未声明后端时）</td>
+</tr>
+<tr>
+<td><strong>modules</strong></td>
+<td>HPC 环境模块（Lmod/Environment Modules）</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h3 id="environment-spec">环境规格<a class="headerlink" href="#environment-spec" title="Permanent link">#</a></h3>
+<p>规则中指定使用哪个环境的声明。</p>
+<p><strong>示例</strong>：<code>environment = { conda = "envs/bwa.yaml" }</code></p>
+<hr />
+<h3 id="environment-yaml">环境 YAML<a class="headerlink" href="#environment-yaml" title="Permanent link">#</a></h3>
+<p>列出包和版本的 conda 环境定义文件。</p>
+<p><strong>示例</strong>：
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bwa_env</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nt">channels</span><span class="p">:</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bioconda</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-forge</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="nt">dependencies</span><span class="p">:</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bwa-mem2=2.2.1</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">samtools=1.20</span>
+</span></code></pre></div></p>
+<hr />
+<h2 id="workflow-format">工作流格式<a class="headerlink" href="#workflow-format" title="Permanent link">#</a></h2>
+<h3 id="toml-toms-obvious-minimal-language">TOML（Tom's Obvious Minimal Language）<a class="headerlink" href="#toml-toms-obvious-minimal-language" title="Permanent link">#</a></h3>
+<p><code>.oxoflow</code> 使用的配置文件格式。关键特性：</p>
+<ul>
+<li><strong>表</strong>：<code>[name]</code> 定义段。</li>
+<li><strong>表数组</strong>：<code>[[name]]</code> 定义多个条目（用于规则）。</li>
+<li><strong>键值</strong>：<code>key = "value"</code>。</li>
+</ul>
+<p>完整语法见 <a href="https://toml.io/">TOML 规范</a>。</p>
+<hr />
+<h3 id="oxoflow">.oxoflow<a class="headerlink" href="#oxoflow" title="Permanent link">#</a></h3>
+<p>oxo-flow 工作流定义文件扩展名。TOML 格式，定义完整流水线。</p>
+<hr />
+<h3 id="defaults"><code>[defaults]</code><a class="headerlink" href="#defaults" title="Permanent link">#</a></h3>
+<p>为所有规则设置默认值（线程、内存、环境），除非覆盖。</p>
+<hr />
+<h3 id="pairs"><code>[[pairs]]</code><a class="headerlink" href="#pairs" title="Permanent link">#</a></h3>
+<p>定义实验-对照样本配对，用于肿瘤-正常变异检测等比较分析。</p>
+<p><strong>字段</strong>：</p>
+<ul>
+<li><code>pair_id</code>：配对唯一标识。</li>
+<li><code>experiment</code>：样本名（如肿瘤）。</li>
+<li><code>control</code>：匹配对照（如正常）。</li>
+</ul>
+<hr />
+<h3 id="sample_groups"><code>[[sample_groups]]</code><a class="headerlink" href="#sample_groups" title="Permanent link">#</a></h3>
+<p>将样本组织为命名组用于队列研究。</p>
+<p><strong>字段</strong>：</p>
+<ul>
+<li><code>name</code>：组名（如 "treatment"、"control"）。</li>
+<li><code>samples</code>：样本标识数组。</li>
+</ul>
+<hr />
+<h3 id="transform">transform<a class="headerlink" href="#transform" title="Permanent link">#</a></h3>
+<p>在单规则声明中统一 scatter（split）→ map（process）→ gather（combine）模式的算子。</p>
+<p><strong>示例</strong>：按染色体拆分、逐染色体调用变异、再合并 VCF。</p>
+<hr />
+<h2 id="placeholders">占位符<a class="headerlink" href="#placeholders" title="Permanent link">#</a></h2>
+<h3 id="input"><code>{input}</code><a class="headerlink" href="#input" title="Permanent link">#</a></h3>
+<p>展开为全部输入文件，以空格分隔。</p>
+<p><strong>示例</strong>：<code>{input}</code> → <code>sample_R1.fastq.gz sample_R2.fastq.gz</code></p>
+<hr />
+<h3 id="inputn"><code>{input[N]}</code><a class="headerlink" href="#inputn" title="Permanent link">#</a></h3>
+<p>第 N 个输入文件（从 0 开始）。</p>
+<p><strong>示例</strong>：<code>{input[0]}</code> → <code>sample_R1.fastq.gz</code></p>
+<hr />
+<h3 id="inputname"><code>{input.name}</code><a class="headerlink" href="#inputname" title="Permanent link">#</a></h3>
+<p>命名输入文件——<code>input</code> 给为内联映射（<code>input = { reads = "..." }</code>）。</p>
+<p><strong>示例</strong>：<code>{input.reads}</code> → 规则 <code>input</code> 映射中 <code>reads</code> 条目值。</p>
+<hr />
+<h3 id="output"><code>{output}</code><a class="headerlink" href="#output" title="Permanent link">#</a></h3>
+<p>展开为全部输出文件，以空格分隔。</p>
+<hr />
+<h3 id="outputn"><code>{output[N]}</code><a class="headerlink" href="#outputn" title="Permanent link">#</a></h3>
+<p>第 N 个输出文件（从 0 开始）。</p>
+<p><strong>示例</strong>：<code>{output[0]}</code> → <code>aligned/S001.bam</code></p>
+<hr />
+<h3 id="outputname"><code>{output.name}</code><a class="headerlink" href="#outputname" title="Permanent link">#</a></h3>
+<p>命名输出文件——<code>output</code> 给为内联映射（<code>output = { bam = "..." }</code>）。</p>
+<p><strong>示例</strong>：<code>{output.bam}</code> → 规则 <code>output</code> 映射中 <code>bam</code> 条目值。</p>
+<hr />
+<h3 id="threads"><code>{threads}</code><a class="headerlink" href="#threads" title="Permanent link">#</a></h3>
+<p>当前规则线程数。</p>
+<hr />
+<h3 id="memory"><code>{memory}</code><a class="headerlink" href="#memory" title="Permanent link">#</a></h3>
+<p>当前规则内存分配。</p>
+<hr />
+<h3 id="effective_threads"><code>{effective_threads}</code><a class="headerlink" href="#effective_threads" title="Permanent link">#</a></h3>
+<p>声明线程钳制到机器 CPU 数后的工具侧并发。声明值为 HPC 规模标签时用于 <code>--threads</code> 等标志；未设置渲染为 <code>1</code>。</p>
+<hr />
+<h3 id="effective_memory_mb"><code>{effective_memory_mb}</code><a class="headerlink" href="#effective_memory_mb" title="Permanent link">#</a></h3>
+<p>声明内存钳制到机器总内存后的整数 MB，工具侧堆预算（如 JVM <code>-Xmx</code>）。未设置渲染为机器全部内存。</p>
+<hr />
+<h3 id="gpu-capacity-max-gpus">GPU 容量（<code>--max-gpus</code>）<a class="headerlink" href="#gpu-capacity-max-gpus" title="Permanent link">#</a></h3>
+<p>GPU 密集规则的<strong>容量级</strong>本地并发上限，由 <code>--max-gpus N</code> 或 <code>OXO_FLOW_MAX_GPUS=N</code> 启用（标志优先）。规则需求为 <code>max(resources.gpu, resources.gpu_spec.count)</code>，预留 <code>min(demand, N)</code>；超容量规则预留整个池并单独运行，每个终止路径（成功、失败、取消）归还预留。未设置或 <code>0</code> 保持 GPU 为元数据（默认，带 <code>W044</code> 建议）；显式 <code>--max-gpus 0</code> 覆盖环境；环境值畸形在本地路径为硬错误。上限仅本地（<code>run --profile</code> 忽略标志/环境并警告，不解析环境），逐运行（独立进程不协调），管理<strong>容量 + 尽力设备固定</strong>——每次预留导出最低空闲逻辑索引为 <code>CUDA_VISIBLE_DEVICES</code>/<code>HIP_VISIBLE_DEVICES</code>（显式 <code>envvars</code> 优先）；主机进程后端和 Singularity/Apptainer 可见固定，Docker 不向容器转发。不枚举主机 GPU，不隔离设备显存/计算，也不对忽略变量的工具隐藏设备。</p>
+<p><code>environment.gpus</code> 是单独的 docker <code>--gpus</code> 透传，不是调度需求。</p>
+<hr />
+<h3 id="log"><code>{log}</code><a class="headerlink" href="#log" title="Permanent link">#</a></h3>
+<p>规则 <code>log</code> 字段路径；展开每实例通配符和 <code>{config.x}</code>，自动创建父目录。</p>
+<hr />
+<h3 id="config"><code>{config.*}</code><a class="headerlink" href="#config" title="Permanent link">#</a></h3>
+<p><code>[config]</code> 段配置变量（普通值、声明默认值或 CLI 覆盖）。</p>
+<p><strong>示例</strong>：<code>{config.reference}</code> → <code>/data/ref/hg38.fa</code></p>
+<hr />
+<h3 id="metacolumn"><code>{meta.&lt;column&gt;}</code><a class="headerlink" href="#metacolumn" title="Permanent link">#</a></h3>
+<p><code>[[sample_groups]]</code> shell 命令中的样本组元数据列——组元数据与 <code>{wildcard.&lt;column&gt;}</code> 同值。见<a href="../workflow-format/#grouping-by-metadata-column">规范占位符表</a>。</p>
+<hr />
+<h3 id="wildcard_1"><code>{wildcard.*}</code><a class="headerlink" href="#wildcard_1" title="Permanent link">#</a></h3>
+<p>通配符键的每实例绑定——样本组 <code>metadata</code> 条目和展开键，语法同 <code>when</code>。未绑定键渲染为字面花括号 token。</p>
+<p><strong>示例</strong>：<code>{wildcard.umi1_pattern}</code> → 样本组的 <code>umi1_pattern</code> 元数据条目。</p>
+<hr />
+<h2 id="output_1">输出<a class="headerlink" href="#output_1" title="Permanent link">#</a></h2>
+<h3 id="report">报告<a class="headerlink" href="#report" title="Permanent link">#</a></h3>
+<p>汇总工作流执行、QC 指标和结果的结构化输出文档（HTML、JSON、PDF）。记录可审计证据（溯源、校验和、环境锁身份、执行状态）；<strong>不</strong>生成变异分类、生物标志物解释或临床结论。</p>
+<hr />
+<h3 id="provenance">溯源<a class="headerlink" href="#provenance" title="Permanent link">#</a></h3>
+<p>每个输出如何产生的记录：哪些输入、哪个工具、哪个版本、哪些参数。可复现性必需。</p>
+<hr />
+<h3 id="workflow-lock">工作流锁<a class="headerlink" href="#workflow-lock" title="Permanent link">#</a></h3>
+<p><code>oxo-flow lock</code> 写入的规范 <code>oxo-flow.lock</code> 文档（格式 <code>oxo-flow.lock/v1</code>），固定工作流内容/解析哈希、元数据契约摘要、<code>[config]</code> 快照、include 图和每规则环境身份及声明软件。<code>oxo-flow lock --check</code> 用于 CI；<code>run --locked</code> 或 <code>[engine] locked = true</code> 在漂移时于任何规则执行前 fail-closed。锁是声明输入证据，不是逐位可复现——绝不拉镜像或求解包。见 <a href="../../commands/lock/"><code>lock</code></a>。</p>
+<hr />
+<h3 id="lock-digest">锁摘要<a class="headerlink" href="#lock-digest" title="Permanent link">#</a></h3>
+<p>对排除自身 <code>lock_digest</code> 字段的工作流锁文档计算 <code>sha256:&lt;hex&gt;</code>。检测手工编辑和损坏（不匹配为 <code>LOCK-007</code>）；锁强制运行将其记录到检查点、折入 <code>workflow_resolved_hash</code>，并由 <code>provenance verify</code> / <code>provenance attest</code> 报告。它<strong>不是</strong>签名或外部公证：证明内部一致性，不证明作者身份。</p>
+<hr />
+<h3 id="benchmark">基准<a class="headerlink" href="#benchmark" title="Permanent link">#</a></h3>
+<p>每规则耗时和资源用量数据（wall time、内存、CPU）。</p>
+<hr />
+<h2 id="clusterhpc">集群/HPC<a class="headerlink" href="#clusterhpc" title="Permanent link">#</a></h2>
+<h3 id="backend">后端<a class="headerlink" href="#backend" title="Permanent link">#</a></h3>
+<p>集群调度器系统：</p>
+<table>
+<thead>
+<tr>
+<th>后端</th>
+<th>调度器</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>slurm</code></td>
+<td>SLURM（SLURM Workload Manager）</td>
+</tr>
+<tr>
+<td><code>pbs</code></td>
+<td>PBS/Torque</td>
+</tr>
+<tr>
+<td><code>sge</code></td>
+<td>Sun Grid Engine / Oracle Grid Engine</td>
+</tr>
+<tr>
+<td><code>lsf</code></td>
+<td>IBM Spectrum LSF</td>
+</tr>
+<tr>
+<td><code>kubernetes</code> / <code>k8s</code></td>
+<td>Kubernetes</td>
+</tr>
+<tr>
+<td><code>aws-batch</code></td>
+<td>AWS Batch</td>
+</tr>
+<tr>
+<td><code>gcp-batch</code></td>
+<td>Google Cloud Batch</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h3 id="partitionqueue">分区/队列<a class="headerlink" href="#partitionqueue" title="Permanent link">#</a></h3>
+<p>具有特定特性的集群节点组。作业提交到分区/队列。</p>
+<p><strong>示例</strong>：<code>-q compute</code> 提交到 "compute" 分区。</p>
+<hr />
+<h3 id="placement-policy">放置策略<a class="headerlink" href="#placement-policy" title="Permanent link">#</a></h3>
+<p>可选的 <code>[cluster.placement]</code> 表（issue #1663），让 <code>run --profile</code> 在 SLURM、PBS/TORQUE、SGE 或 LSF 上按每次提交从有序池中选择分区和节点。引擎探测调度器的归一化节点清单，按 <code>match</code> 中的规则请求维度减去本次运行尚未被调度器反映的在途预留进行过滤，并用 <code>first-fit</code>、<code>most-free</code> 或 <code>least-allocated</code> 选择 <code>(partition, node)</code>。数组块取一个决策（元素共享该决策，且预留跨正在结算的元素引用计数）。仅在文件型 HPC 调度器上支持；云后端和静态 <code>cluster submit</code> 拒绝它。见<a href="../workflow-format/#cluster-cluster-execution-profile">工作流格式</a>。</p>
+<hr />
+<h3 id="placement-decision-and-source">放置决策与来源<a class="headerlink" href="#placement-decision-and-source" title="Permanent link">#</a></h3>
+<p>放置选择的可观测记录：<code>{partition, node, source, strategy?, fallback_reason?}</code>，写入 <code>status.json</code>、<code>events.jsonl</code>（包括 <code>PLACEMENT_FALLBACK</code>）、<code>cluster status</code> 和检查点 <code>rule_runs.&lt;rule&gt;.placement</code>。这些记录仅存在于配置了 <code>[cluster.placement]</code> 策略的运行中；放置关闭时不发出放置对象，也不记录 <code>rule-partition</code> / <code>profile-partition</code> / <code>scheduler</code> 来源。无节点固定时 <code>node</code> 为 <code>"scheduler"</code>（名为 <code>scheduler</code> 的真实节点仍会在内部固定）。<code>source</code> 对于策略选择的分区/节点为 <code>placement</code>；探测失败/无匹配回退时为 <code>fallback:profile-partition</code> 或 <code>fallback:scheduler</code>。<code>CLUSTER_PLACEMENT</code> 是计划期门禁码（dry-run <code>blocked</code> 条目，kind <code>cluster_plan_gate</code>，directive <code>[cluster.placement]</code>），用于无效放置值和非 HPC 后端。</p>
+<hr />
+<h3 id="placement-fallback">放置回退<a class="headerlink" href="#placement-fallback" title="Permanent link">#</a></h3>
+<p>探测失败或无节点匹配时 <code>[cluster.placement]</code> 的行为：<code>profile-partition</code>（默认；既有优先级——规则分区，否则 profile 分区，无节点固定）、<code>fail</code>（失败关闭，不提交任何内容）或 <code>scheduler</code>（在规则有效池上使用调度器原生多分区/队列列表：SLURM/SGE 逗号列表，LSF 带引号空格列表；PBS 上拒绝）。部分/格式错误快照在回退生效前重试一次，绝不产生部分选择。</p>
+<hr />
+<h3 id="wall-time">Wall-time<a class="headerlink" href="#wall-time" title="Permanent link">#</a></h3>
+<p>作业被调度器终止前可运行的最长时间。</p>
+<p><strong>示例</strong>：<code>time_limit = "24h"</code> → 24 小时 wall-time 限制。</p>
+<hr />
+<h3 id="cancelled-job">取消作业<a class="headerlink" href="#cancelled-job" title="Permanent link">#</a></h3>
+<p>因必需规则 fail-fast（无 <code>-k</code>）失败，由驱动停止（<code>scancel</code>/<code>qdel</code>/<code>bkill</code>）的作业。运行中兄弟作业以此取消时，在 <code>jobs/&lt;rule&gt;/status.json</code> 记录终止 <code>CANCELLED</code> 和匹配 <code>CANCELLED</code> 事件——绝不是提交时 <code>PENDING</code>。这种 fail-fast 连带取消是<strong>未完成，不是失败</strong>：本地和集群路径均排除于 <code>failed_rules</code>、JSON 失败计数和 <code>Failed rules:</code> 列表（issues #498/#1655）。被中断运行的信号停止的作业记录不同：<code>status.json</code> 为 <code>FAILED</code>、<code>FAILED</code> 事件、<code>JobStatus::Failed</code> 且 <code>skip_reason</code> 为 <code>"interrupted by &lt;signal&gt;"</code>——中断绝不报告成功或调度取消。必需规则失败且仍有未运行规则时，运行终止错误指出该失败规则（仅记账报告时有调度退出码）；若所有规则已终止，则按已落定记录计数结束并报告通用 <code>workflow execution failed</code>。"driver stall" 诊断仅用于真实计划/依赖不匹配（无记录失败解释搁置规则）。</p>
+<hr />
+<h3 id="executor-backend">执行器后端<a class="headerlink" href="#executor-backend" title="Permanent link">#</a></h3>
+<p>可插拔执行适配器（<a href="../execution-backends/"><code>ExecutorBackend</code></a>），将引擎静态计划映射到调度器 API——提交、轮询、取消、日志。首个实现面向 SLURM/PBS/SGE/LSF；计划本身与执行器无关，因此 dry-run 预览对所有后端有效。</p>
+<h3 id="static-plan">静态计划<a class="headerlink" href="#static-plan" title="Permanent link">#</a></h3>
+<p>执行前完全确定的计划：拓扑序、并行组、每规则资源声明和失效集。执行器消费计划，不重新推导。</p>
+<h3 id="checkpoint-re-entry">检查点重入<a class="headerlink" href="#checkpoint-re-entry" title="Permanent link">#</a></h3>
+<p>有界动态 DAG 机制（<a href="../workflow-format/#checkpoint-re-entry">工作流格式</a>）：<code>checkpoint = true</code> 规则运行时写 manifest 声明新样本；引擎合并、重新展开规则模板，并在同一运行执行新实例。每轮仍是静态计划；检查点记录轮次，恢复时确定性重放（及撤销）。</p>
+<h3 id="remote-manifest-entry">远程 manifest 条目<a class="headerlink" href="#remote-manifest-entry" title="Permanent link">#</a></h3>
+<p>规则输入清单记录的 <code>s3://</code> / <code>gs://</code> / <code>az://</code> 输入内容身份：<code>(scheme, key, size, etag)</code>——S3 ETag（原始 hex，可能为复合 multipart 哈希）、GCS <code>md5Hash</code> 或 Azure <code>Content-MD5</code>（GCS 和 Azure 均 base64）。同大小远程重写与本地内容变化一样使规则失效（<a href="../cloud-storage/#content-addressed-invalidation">云存储</a>）。</p>
+<hr />
+<h2 id="diagnostic-codes">诊断码<a class="headerlink" href="#diagnostic-codes" title="Permanent link">#</a></h2>
+<p>oxo-flow 每个静态检查都带稳定码，便于工具和你编程分支：</p>
+<ul>
+<li><strong><code>Exx</code></strong>——<strong>错误</strong>：工作流被拒绝（<code>validate</code> 失败）或标记不可运行。如 <code>E017</code>——规则未知键，引擎以此表示“该 TOML 使用了 schema 没有的方言”。</li>
+<li><strong><code>Wxx</code></strong>——<strong>警告</strong>：工作流可运行，但检查发现可能错误值得修复（见 <code>oxo-flow lint</code>）。</li>
+</ul>
+<p>码为三字符：字母 + 补零数字。权威机器可读来源是各命令 <code>--json</code>（<code>validate --json</code>、<code>dry-run --json</code>、<code>lint --json</code>）；下表列出当前引擎发出的所有码。</p>
+<h3 id="validation-errors-validate-dry-run">验证错误（<code>validate</code> / <code>dry-run</code>）<a class="headerlink" href="#validation-errors-validate-dry-run" title="Permanent link">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>码</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>E001</code></td>
+<td>工作流名为空</td>
+</tr>
+<tr>
+<td><code>E002</code></td>
+<td>规则定义未通过引擎验证——如声明 <code>gpus</code> 无 <code>docker</code> 镜像，或 <code>output_pattern</code> 与 <code>output</code>/<code>transform</code> 组合（互斥）</td>
+</tr>
+<tr>
+<td><code>E003</code></td>
+<td>通配符出现在输出但不在输入——引擎无法为实例建键</td>
+</tr>
+<tr>
+<td><code>E004</code></td>
+<td>无效 <code>memory</code> / <code>resources.memory</code> 规格。解析在诊断层前拒绝不可解析值，因此此码是程序化配置的纵深防御</td>
+</tr>
+<tr>
+<td><code>E005</code></td>
+<td><code>{config.key}</code> 引用 <code>[config]</code> 不存在的键</td>
+</tr>
+<tr>
+<td><code>E006</code></td>
+<td>DAG 构建错误（如环）</td>
+</tr>
+<tr>
+<td><code>E007</code></td>
+<td><code>depends_on</code> 指向不存在规则</td>
+</tr>
+<tr>
+<td><code>E008</code></td>
+<td><code>extends</code> 指向不存在规则</td>
+</tr>
+<tr>
+<td><code>E009</code></td>
+<td>输入路径含 <code>..</code>，可能逃出工作目录</td>
+</tr>
+<tr>
+<td><code>E010</code></td>
+<td>规则引用未定义 <code>env_group</code>。同码也标记不存在的<strong>绝对</strong>输入文件（缺失<em>相对</em>输入为 <code>W020</code>——见 lint 表）</td>
+</tr>
+<tr>
+<td><code>E011</code></td>
+<td>规则命令匹配危险 shell 模式（破坏性命令类）。递归删除（<code>rm -rf</code>/<code>rm -r</code>）仅在目标解析到运行工作目录<strong>外</strong>时阻止——流水线可删除自己的输出（见安全模型）</td>
+</tr>
+<tr>
+<td><code>E013</code></td>
+<td><code>checkpoint = true</code> 规则缺 <code>checkpoint_manifest</code>。以警告严重度发出——该字段晚于 <code>checkpoint = true</code>，旧工作流继续验证（在 <code>--json</code> warnings，不在 errors）</td>
+</tr>
+<tr>
+<td><code>E014</code></td>
+<td>检查点规则由 <code>{sample}</code>/<code>{group}</code>/<code>{pair_id}</code> 参数化（不允许）</td>
+</tr>
+<tr>
+<td><code>E015</code></td>
+<td>重入声明的 <code>pair_id</code> 内容冲突</td>
+</tr>
+<tr>
+<td><code>E016</code></td>
+<td>环境字段含 shell 不安全字符——规格无法渲染为安全 argv；同码也标记重入 <code>pair_id</code> 与现有实例名冲突（见检查点重入）</td>
+</tr>
+<tr>
+<td><code>E017</code></td>
+<td>规则未知键——通常是外来工作流方言（如 <code>foreach</code>、<code>inputs = {...}</code>）。硬解析错误；消息指出键并指向工作流格式参考。环境表内已知 <code>container</code> 误用给上下文提示：镜像应声明为 <code>environment = { docker = "image:tag" }</code> 或 <code>environment = { singularity = "docker://image:tag" }</code></td>
+</tr>
+<tr>
+<td><code>E018</code></td>
+<td><code>when</code> 使用未识别裸标识符（如 <code>params_mode == 1</code>）——求值器会视为真，规则静默运行。配置键应写 <code>config.key</code>，或用引号字面、<code>{...}</code> 占位符或内建函数</td>
+</tr>
+<tr>
+<td><code>E019</code></td>
+<td>竞争选择候选的规则环境规格文件（本地 <code>conda</code>/<code>mamba</code> YAML 或 <code>pixi</code> manifest）不存在，或支持的 conda YAML 无依赖（issue #1649：首个主机可用候选，或均不可用时的每个合格候选；排除/未用回退不报告）。<code>validate</code> 和 plan/dry-run 预检与静态输入存在性检查相同；<code>run</code> 在执行任何内容前失败</td>
+</tr>
+<tr>
+<td><code>E020</code></td>
+<td><code>[wildcard_constraints]</code> 条目无效正则（如不可能范围 <code>[z-a]+</code>）。TOML 配置解析时拒绝，因此此码为程序化配置纵深防御——运行与计划期扇出和运行时投影相同的共享编译助手，使 validate 错误与 run 错误逐字节一致</td>
+</tr>
+<tr>
+<td><code>E021</code></td>
+<td>规则输入/输出使用 Snakemake 风格内联通配符约束（如 <code>{sample:[A-Z]+}</code>）。引擎语法仅 <code>{name}</code>——带 <code>:</code> 花括号组绝不解析为通配符，保持字面，工具在看似有效路径失败。约束应放 <code>[wildcard_constraints]</code></td>
+</tr>
+<tr>
+<td><code>E022</code></td>
+<td>规则无可运行命令：<code>shell</code> 缺失/空/纯空白且无非空 <code>script</code>。<code>E002</code> 认为 <code>shell = ""</code> 字段存在，引擎运行时跳过（"no shell or script defined"）——此码使其成为硬验证错误。<code>transform</code> 规则豁免（命令在 <code>transform.map</code>/<code>transform.combine</code>）。经典触发是导入 Nextflow process 未捕获 <code>script:</code> 块</td>
+</tr>
+<tr>
+<td><code>E023</code></td>
+<td>扇出域静态退化，工作流会规划零实例或字面占位符却报告成功。包括：<code>[[rules.scatter]]</code> 空值域（<code>values = []</code>、无 <code>values_from</code> 或解析为空）或空 <code>variable</code>；<code>transform</code> 规则 <code>split.by</code> 空/缺失、完全无 split 源、<code>split.values_from</code> 空列表、<code>split.n</code> 为零/负/非整数/超过 100,000 实例上限。不可解析 <code>config.&lt;key&gt;</code> 留给展开（CLI <code>--arg</code> 或父 include 可提供）；<code>sample_pattern</code>/<code>split.glob</code> 零匹配是数据依赖计划期错误，不是 E023。相同输入在展开时也使 <code>run</code>/<code>dry-run</code> 硬失败</td>
+</tr>
+<tr>
+<td><code>E024</code></td>
+<td>规则引用在当前界面永远无法替换的引擎保留占位符。包括：无 <code>log =</code> 的 <code>{log}</code>/<code>{log[0]}</code>；N &gt; 0 的 <code>{log[N]}</code>（即使声明 <code>log =</code> 也只替换 <code>{log}</code>/<code>{log[0]}</code>）；无内存的 <code>{memory}</code>；transform combine shell 外的 <code>{chunks}</code>；无来源的 <code>{values.&lt;name&gt;}</code>——无声明 <code>[[values]]</code> 表、配对/组元数据列或 <code>sample</code>/<code>group</code>、<code>input_groups</code> 键，或真实使用方上发现的 <code>output_pattern</code> 通配符。scatter 变量仅绑定裸 <code>{variable}</code>（scatter 仅通配符），故 <code>{values.&lt;scatter_variable&gt;}</code> 为 E024；<code>envvars</code>、字符串参数和 <code>benchmark</code> 路径也不接受 values 命名空间展开，因此即使有声明表或绑定组合名，其中的 <code>{values.&lt;name&gt;}</code> 仍为 E024。无声明表的裸 <code>{name}</code> 可能是合法 shell 花括号程序（如 <code>awk '{print $1}'</code>），保持字面；<code>validate --as-include</code> 仅跳过父依赖 values 命名空间子类（片段可引用宿主绑定）；非展开界面变体在片段中仍失败，因为宿主无法绑定。扫描镜像执行期门禁界面——shell、脚本路径、生命周期钩子、<code>log</code>/<code>benchmark</code>、transform map/combine shell——加 <code>envvars</code>、经 <code>{params.&lt;key&gt;}</code> 插值的字符串参数、经 <code>{input}</code>/<code>{input[i]}</code>/<code>{input.&lt;key&gt;}</code> 插值的输入模式，以及输出路径（保留 token 绝不渲染，声明无法修复）。<code>when</code> 绝不标记；输入模式仅在渲染命令插值时标记。与保留 token 同名的扇出通配符在展开时绑定并抑制 E024，但仅当规则扇出的<strong>每个</strong>组合都绑定：仅部分 <code>[[sample_groups]]</code>/<code>[[pairs]]</code> 条目声明的元数据列不豁免缺失实例（豁免跟随实际物化组合，含逐规则 <code>when</code> 过滤）。<code>validate</code>/<code>lint</code> 报 E024 错误；<code>run</code>/<code>dry-run</code> 在构建 DAG 前以计划期门禁应用同一检测器（其合并配置含 profile 默认，validate 如 E005 无法看到）。<code>strict_placeholders</code> 逃生口仍在执行时优先：<code>[engine] strict_placeholders = false</code>（或 <code>OXO_FLOW_STRICT_PLACEHOLDERS=0</code>）将计划期门禁降为警告，执行器门禁仅警告——但输出路径中的裸保留 token（<code>{log}</code>、<code>{memory}</code>、<code>{chunks}</code>、<code>{threads}</code>、<code>{effective_threads}</code>、<code>{effective_memory_mb}</code>、<code>{input}</code>、<code>{output}</code>）被无条件输出路径门禁拒绝，因此计划期门禁仍失败关闭</td>
+</tr>
+<tr>
+<td><code>E025</code></td>
+<td>规则声明的 <code>script</code> 文件不存在（相对工作流目录，先展开 <code>{config.*}</code>）。候选为执行器运行文件——裸首 token 或解释器引导声明脚本参数（<code>python scripts/x.py</code>、<code>bash scripts/x.sh</code>、<code>/usr/bin/env python scripts/x.py</code>，含 <code>/usr/bin/python3</code>、<code>python3.11</code>）；独立值标志（含 Julia/Ruby 选项）连值消费；普通 <code>R</code> 的 <code>--file=FILE</code>/<code>-f FILE</code> 指脚本（<code>Rscript</code> 不支持；<code>Rscript --file FILE</code> 将 FILE 视为位置脚本）；内联/模块形式（<code>bash -c</code>/<code>-lc</code>、<code>python -c</code>/<code>-Bc</code>/<code>-m</code>、<code>perl -e</code>/<code>-ne</code>）无脚本文件；首 token 带路径且共享解释器基名（<code>scripts/R</code>、<code>scripts/env</code>）视为裸脚本，除非路径像解释器位置（<code>bin</code>/<code>shims</code> 或 <code>/opt</code>）。运行时同脚本参数锚定工作流目录，解释器前缀和参数不变。shell 展开 token（<code>$PWD/…</code>、<code>~/…</code>、<code>$VAR</code>、反引号、未加引号通配符）、无可识别脚本形式（<code>python -m module</code>）和 <code>scratch = true</code> 规则相对脚本（锚定运行工作目录）跳过，不硬失败；shell 引号/转义字面路径（含空格括号）作为单词解析并按静态路径检查（<code>$</code>、反引号、<code>{...}</code> 即使引号内仍动态）；提及通配符的 <code>when</code> 不静态跳过（逐实例判决），同 lint W045。缺失静态脚本确定性阻止规则，因此 validate 硬错误（与缺失 pixi manifest 的 E019 同严重度）；lint 镜像为 <code>W045</code>，<code>--as-include</code> 像 E019/W020 跳过。<code>test --deep</code> 将脚本存在性留给 D001（也扫描 shell 解释器调用并相对工作流目录解析 <code>script =</code>），因此组合验证跳过 E025</td>
+</tr>
+<tr>
+<td><code>E026</code></td>
+<td>环境后端规格歧义或无效（issue #1605）。规则有效环境（或 <code>env_groups</code>/<code>[defaults]</code>/<code>[[references]]</code> 环境）声明多个可运行后端而无非空 <code>prefer = [...]</code>；<code>prefer</code> 含未知/重复后端；<code>prefer</code> 未命名任何声明后端且非 <code>system</code>；<code>modules</code> 与其他后端组合；或操作员偏好（<code>OXO_FLOW_ENV_PREFER</code>/<code>[cluster] environment_prefer</code>）排除规则/引用所有后端。修复为单后端或显式顺序如 <code>prefer = ["pixi", "conda"]</code>（首个主机可用候选胜出，回退 opt-in）。<code>run</code>/<code>dry-run</code>/<code>cluster submit</code> 和锁生成/<code>run --locked</code> 在构建 DAG/脚本前以计划期门禁应用；<code>env list &lt;workflow&gt;</code> 应用同一静态/操作员 E026 门禁，文本和 <code>--json</code> 均 fail-closed；解析器所有入口对配置错误以同一诊断 fail-closed</td>
+</tr>
+</tbody>
+</table>
+<h3 id="metadata-contract-findings-meta-">元数据契约发现（<code>META-*</code>）<a class="headerlink" href="#metadata-contract-findings-meta-" title="Permanent link">#</a></h3>
+<p>工作流有每样本元数据表或声明 <code>[workflow.metadata_schema]</code> 时，由 <code>validate</code>、<code>dry-run</code> 发出并由 <code>run</code> 强制执行。稳定、行级、按 <code>(code, row, column, id)</code> 排序，暴露于 <code>--json</code> 的 <code>metadata</code> 数组。错误使验证失败，警告不会。只有声明 schema 时 <code>META-001</code>–<code>META-008</code> 和 <code>META-012</code> 才是错误；无 schema 时表自由形式，均为警告（依赖 schema 的 <code>META-001</code>、<code>META-002</code>、<code>META-004</code>–<code>META-007</code>、<code>META-012</code> 完全不能触发）。字段语义见<a href="../workflow-format/#metadata-contract-workflowmetadata_schema">元数据契约参考</a>。</p>
+<table>
+<thead>
+<tr>
+<th>码</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>META-001</code></td>
+<td>元数据表头/行缺必需列</td>
+</tr>
+<tr>
+<td><code>META-002</code></td>
+<td>行中必需列无值（<code>row</code> 为从 1 开始的数据行）</td>
+</tr>
+<tr>
+<td><code>META-003</code></td>
+<td>元数据 id 重复——报告后出现行并指出首次行</td>
+</tr>
+<tr>
+<td><code>META-004</code></td>
+<td>声明 <code>unique</code> 的列值重复</td>
+</tr>
+<tr>
+<td><code>META-005</code></td>
+<td>值不在声明 <code>enum</code> 内</td>
+</tr>
+<tr>
+<td><code>META-006</code></td>
+<td>值不匹配声明 <code>regex</code>（或正则声明本身无效）</td>
+</tr>
+<tr>
+<td><code>META-007</code></td>
+<td>值不是有效声明 <code>type</code>（<code>integer</code>/<code>float</code>/<code>boolean</code>）</td>
+</tr>
+<tr>
+<td><code>META-008</code></td>
+<td>配对冲突：<code>experiment == control</code> 或 <code>pair_id</code> 重复</td>
+</tr>
+<tr>
+<td><code>META-009</code></td>
+<td>配对实验/对照样本无元数据行——严重度随 <code>coverage</code>（<code>off</code>/<code>warn</code>/<code>error</code>）</td>
+</tr>
+<tr>
+<td><code>META-010</code></td>
+<td><code>[[sample_groups]]</code> 成员无元数据行——严重度随 <code>coverage</code></td>
+</tr>
+<tr>
+<td><code>META-011</code></td>
+<td>元数据行 id 不在任何样本组和配对域内（pair id/实验/对照计为域 id）——严重度随 <code>coverage</code></td>
+</tr>
+<tr>
+<td><code>META-012</code></td>
+<td>列未声明且 <code>allow_extra_columns = false</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="lint-warnings-lint">Lint 警告（<code>lint</code>）<a class="headerlink" href="#lint-warnings-lint" title="Permanent link">#</a></h3>
+<table>
+<thead>
+<tr>
+<th>码</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>W001</code>/<code>W002</code></td>
+<td>工作流缺 <code>description</code>/<code>author</code></td>
+</tr>
+<tr>
+<td><code>W003</code></td>
+<td>规则缺描述</td>
+</tr>
+<tr>
+<td><code>W004</code></td>
+<td><em>(info)</em> 规则有 shell 命令但无 <code>log</code> 文件——stdout/stderr 仍捕获进作业记录</td>
+</tr>
+<tr>
+<td><code>W005</code></td>
+<td>规则使用 &gt;8 线程但无 <code>memory</code></td>
+</tr>
+<tr>
+<td><code>W006</code></td>
+<td><em>(info)</em> 规则名含连字符——建议 snake_case（下划线）</td>
+</tr>
+<tr>
+<td><code>W007</code></td>
+<td><em>(info)</em> 叶规则（无依赖者）可标记 <code>target = true</code></td>
+</tr>
+<tr>
+<td><code>W008</code></td>
+<td><em>(info)</em> 规则未声明环境——在裸系统 shell 运行</td>
+</tr>
+<tr>
+<td><code>W009</code></td>
+<td>规则使用 &gt;32 线程但无 <code>memory</code>——高线程作业通常需大量内存</td>
+</tr>
+<tr>
+<td><code>W010</code></td>
+<td>规则有 <code>checkpoint = true</code> 但无输出文件</td>
+</tr>
+<tr>
+<td><code>W012</code></td>
+<td>规则有 <code>retries</code> 但无 <code>retry_delay</code>（立即重试）</td>
+</tr>
+<tr>
+<td><code>W013</code></td>
+<td><em>(info)</em> 规则有 <code>on_failure</code> 钩子但无 <code>retries</code>——钩子在首次失败运行</td>
+</tr>
+<tr>
+<td><code>W014</code></td>
+<td><code>depends_on</code> 引用未知规则</td>
+</tr>
+<tr>
+<td><code>W015</code></td>
+<td>规则 <code>extends</code> 未知基规则——<code>validate</code> 以 <code>E008</code> 报告同一条件</td>
+</tr>
+<tr>
+<td><code>W016</code></td>
+<td>Conda/pixi 规格不是 lockfile——构建可能不可复现</td>
+</tr>
+<tr>
+<td><code>W017</code></td>
+<td>输入路径为绝对路径</td>
+</tr>
+<tr>
+<td><code>W018</code></td>
+<td>输入路径引用家目录</td>
+</tr>
+<tr>
+<td><code>W019</code></td>
+<td>规则执行命令但未声明输出</td>
+</tr>
+<tr>
+<td><code>W020</code>/<code>W021</code>/<code>W022</code></td>
+<td>缺失相对输入文件（<code>W020</code>），或 <code>pre_exec</code>/<code>on_success</code>/<code>on_failure</code> 钩子含危险模式。目录输入（尾 <code>/</code>、无扩展名或声明 <code>{ path, pattern }</code>）在任一上游声明其下输出时不视为缺失；使用方自身写回输出不计，除非上游也声明共享路径。<code>W021</code> 也标记引用其他规则输出却无排序边（<code>depends_on</code>）的 <code>script</code></td>
+</tr>
+<tr>
+<td><code>W023</code></td>
+<td>Shell 命令使用标记惯用法（<code>$()</code>、反引号、<code>rm -rf</code>、<code>chmod 777</code>、<code>eval</code>、curl-pipe-shell）——每命令聚合一条；生信脚本常见，确认是否有意</td>
+</tr>
+<tr>
+<td><code>W024</code></td>
+<td>通配符无声明来源——运行时保持字面。Shell <code>${VAR}</code> 参数展开不是通配符（shell 界面用执行期门禁的 shell 感知扫描，路径界面保留普通扫描）。<code>validate</code> 也呈现（警告，退出 0），因此 validate → dry-run → run 首门禁不静默</td>
+</tr>
+<tr>
+<td><code>W025</code></td>
+<td>规则体旧 <code>threads =</code>/<code>memory =</code> 键（应用 <code>resources.</code>）</td>
+</tr>
+<tr>
+<td><code>W027</code></td>
+<td><code>when</code> 引用无可绑定通配符——求值 false</td>
+</tr>
+<tr>
+<td><code>W028</code></td>
+<td>Docker 镜像未完全限定（相对 docker.io 解析）</td>
+</tr>
+<tr>
+<td><code>W029</code></td>
+<td><code>len(config.x)</code> 与非数值比较</td>
+</tr>
+<tr>
+<td><code>W030</code></td>
+<td><code>when</code> 中 <code>regex_extract</code> 畸形</td>
+</tr>
+<tr>
+<td><code>W031</code></td>
+<td>生产者有 when 门禁，使用方却无条件展开输出</td>
+</tr>
+<tr>
+<td><code>W032</code></td>
+<td>配置键看似秘密但未声明 <code>sensitive</code></td>
+</tr>
+<tr>
+<td><code>W033</code></td>
+<td>两规则写同一输出路径（同模板不同通配符名也算）——后者静默覆盖前者</td>
+</tr>
+<tr>
+<td><code>W034</code></td>
+<td><code>{input[N]}</code>/<code>{output[N]}</code> 索引越界，或命名 <code>{input.key}</code>/<code>{output.key}</code> 未声明——渲染字面花括号，工具在看似有效路径失败</td>
+</tr>
+<tr>
+<td><code>W035</code></td>
+<td>命令读取 shell glob（如 <code>cat stats/*.count.txt</code>）而规则无输入——glob 由 shell 运行时展开，不创建 DAG 依赖，规则可能在文件存在前运行</td>
+</tr>
+<tr>
+<td><code>W036</code></td>
+<td>规则声明 <code>input_function</code>，但引擎不做动态输入解析——字段解析并往返却绝不调用，输入列表保持声明原样（函数名不会在运行时填充）</td>
+</tr>
+<tr>
+<td><code>W037</code></td>
+<td><code>resource_hint</code> 设置 <code>runtime</code> 或 <code>io_bound</code>——两者解析但无使用方；当前调度器仅用 <code>input_size</code> 和 <code>memory_scale</code></td>
+</tr>
+<tr>
+<td><code>W038</code></td>
+<td>规则设置 <code>format_hint</code>——解析但无使用方；当前引擎不做格式专属 I/O。<code>pipe</code> <strong>不</strong>标记（#997 起选择 <code>staging_mode = "stream_fifo"</code>）</td>
+</tr>
+<tr>
+<td><code>W039</code></td>
+<td>点分 <code>{namespace.key}</code> 使用未识别命名空间（如 <code>{metadata.batch}</code> 而非 <code>{meta.batch}</code>）——token 绝不替换，工具收到字面花括号</td>
+</tr>
+<tr>
+<td><code>W040</code></td>
+<td>规则无可运行命令——<code>shell</code> 缺失/空/纯空白且无非空 <code>script</code>；引擎运行时跳过。<code>E022</code> 的 lint 镜像；<code>transform</code> 规则豁免</td>
+</tr>
+<tr>
+<td><code>W041</code></td>
+<td>规则无绑定来源却引用样本域（<code>{sample}</code>、<code>{group}</code>、<code>{meta.&lt;column&gt;}</code>、<code>{wildcard.sample}</code>、<code>{wildcard.group}</code>）——规则运行一次且 token 未绑定（执行期门禁拒绝）。在 <code>input</code>/<code>output</code> 绑定域（唯一键控 <code>{meta.*}</code> 输出引用或单行常量表也可绑定）、声明来源（<code>sample_pattern</code>/<code>pairs_pattern</code> 声明无数 Data 也计数），或 <code>singleton = true</code> 抑制有意单实例 <code>{meta.*}</code> 读取的 lint 诊断（运行期门禁仍要求可解析值）。即使 singleton，<code>{sample}</code>/<code>{group}</code> 仍标记</td>
+</tr>
+<tr>
+<td><code>W042</code></td>
+<td><em>（<code>validate</code> 发出，<code>lint</code> 不发）</em> <code>[[sample_groups]]</code> 的 <code>samples</code> 列表为空。从 E023 降级（issue #1153 审阅）：队列可运行时 <code>--samples @sheet.tsv</code> 提供，因此 validate 警告，无域绑定时 <code>run</code>/<code>dry-run</code> 仍 fail-closed。修复为列出样本、移除组或运行时提供队列</td>
+</tr>
+<tr>
+<td><code>W043</code></td>
+<td><em>（<code>lint</code> 发出）</em> 规则选择的 <code>[env_groups.&lt;g&gt;]</code> 为空——<code>resolve_environment</code> 返回空组（按 issue #1210 仍优先于规则内联 <code>environment</code> 和 <code>[defaults] environment</code>），规则静默在 <code>system</code> 运行，组名却看似隔离环境。修复为填入后端（conda/mamba/pixi/docker/singularity/venv/modules）或移除 <code>env_group</code></td>
+</tr>
+<tr>
+<td><code>W044</code></td>
+<td><em>(info；<code>lint</code> 发出)</em> 规则声明 <code>resources.gpu</code> 或 <code>resources.gpu_spec.count &gt; 0</code>。GPU 默认不是本地调度约束——本地执行器视为元数据，不门禁派发，不串行化 GPU 规则（规则开始也警告）。仅建议，因此 <code>lint --strict</code> 不会使集群目标工作流失败。本地强制 opt-in：<code>--max-gpus N</code>/<code>OXO_FLOW_MAX_GPUS=N</code> 启用容量池（需求 <code>max(gpu, gpu_spec.count)</code>，预留 <code>min(demand, N)</code>；显式 <code>--max-gpus 0</code> 覆盖环境），或声明 <code>[resource_groups.&lt;pool&gt;]</code> 并经 <code>resources.groups</code> 消费。集群映射因后端而异：SLURM/PBS/SGE 优先 <code>gpu_spec</code>（回退 <code>resources.gpu</code>）；LSF 仅读 <code>resources.gpu</code>（仅 <code>gpu_spec</code> 规则警告且无指令）；Kubernetes/AWS Batch 优先 <code>resources.gpu</code>（回退 <code>gpu_spec.count</code>）；GCP Batch 和 Tencent Batch 不映射 GPU</td>
+</tr>
+<tr>
+<td><code>W045</code></td>
+<td><em>（<code>lint</code> 发出）</em> 规则声明的 <code>script</code> 文件不存在——执行时确定性失败。<code>E025</code> 的 lint 镜像（同一共享解析器、<code>{config.*}</code> 展开、动态/<code>scratch</code> 跳过）；<code>validate</code> 以硬错误报告</td>
+</tr>
+<tr>
+<td><code>W046</code></td>
+<td><em>（由 <code>validate</code> 和 Web <code>POST /api/pipelines/validate</code> 在 <code>warnings[]</code>、提供工作流目录的 <code>lint</code>、<code>dry-run</code> 在 stderr <code>Output symlink warnings:</code> + JSON <code>output_symlink_warnings[]</code>，以及本地规则完成/复用和集群计划复用/落定/采用的运行时警告发出）</em> 工作流/工作目录基下已存在的具体声明输出路径是目标绝对或含 <code>..</code> 的符号链接（且路径词法包含——绝对/<code>..</code> 输出绝不检查 W046，留给格式诊断：lint 对绝对输出报 W017、对 <code>..</code> 输出报 E009；validate 对 <code>..</code> 报 E009 但不呈现 W017；dry-run 两者均不发；不遍历中间符号链接）。本地 CLI/Slurm 验证仅在目标存在时跟随——悬空目标作为缺失声明输出失败——但传输结果树（bundle 提取、<code>oxo-flow pull</code>、Web 远程集群拉取）拒绝绝对/<code>..</code> 目标并使整个提取失败，Web 文件服务/目录 zip 下载绝不跟随符号链接。无 <code>..</code> 的相对树内目标原样通过归档提取，但 Web API 仍不服务或下载。预检界面跳过通配符/<code>output_pattern</code> 模板（如 <code>results/{sample}.bam</code>）和 <code>scratch = true</code> 规则；新运行创建的符号链接执行前不可知，因此提取/服务边界报告违规成员、目标、策略和修复（Web files API 为 <code>415 NOT_REGULAR_FILE</code>）。修复为将声明输出写为普通文件（复制或 reflink 目标），或仅关心归档传输时使用无 <code>..</code> 组件的相对树内符号链接。见<a href="../../how-to/run-on-cluster/#symlink-outputs-policy">符号链接输出策略</a></td>
+</tr>
+<tr>
+<td><code>W047</code></td>
+<td><em>（通配符/运行时 <code>output_pattern</code> 展开警告；<code>dry-run</code>/<code>run</code> 以结构化 <code>plan_warnings</code> 呈现，不是 <code>lint</code>/<code>validate</code> 诊断。任何展开通配符的命令——<code>validate</code>、<code>lint</code>、<code>touch</code>、<code>dry-run --samples</code> 等——也可能打印一次核心 tracing 行，重复展开去重，每次展开最多 100 条不同警告）</em> 每实例 <code>when</code> 条件（<code>wildcard.&lt;key&gt;</code> 或 <code>{meta.&lt;column&gt;}</code>）因引用尚不能决定的运行时文件原子而被丢弃——典型为 <code>file_exists('results/reference/.long_contig.flag')</code>，其 flag 由生产者规则运行中写入；或对陈旧 pending 输出的运行时读取（<code>wc_lines</code>/<code>reads_count</code>/<code>file_size</code>/<code>regex_extract</code>），含通配符生产者输出。警告指出规则、<code>wildcard.*</code> 和 <code>meta.*</code> 上下文（去重时保持区分）、作者条件、展开具体路径和声明匹配输出的规则（<code>produced_by</code>）。Pending 输出和 <code>produced_by</code> 匹配域值展开后的<strong>具体实例</strong>输出（样本组、配对、<code>[[values]]</code>、scatter），绝非原始模板：仅 <code>S1</code> 的 <code>out/{sample}.txt</code> 产生 <code>out/S1.txt</code>，因此 <code>out/summary.txt</code> 既非 pending 也不归因生产者。<code>!file_exists(...)</code> 下缺失目标已由不存在满足，绝不提供预创建；相反 <code>!</code> 下陈旧 pending 输出读取（如 <code>!(wc_lines('counts.txt') &gt; 100)</code>）以 pending-output 措辞报告，说明生产者运行中再生，不提供预创建/<code>touch</code> 修复。普通缺失目标变通：规划前预创建正向文件、安排输入使其存在，或用计划期值（<code>config.*</code>、<code>wildcard.*</code>、<code>{meta.*}</code>）替换运行时文件项。运行中实例化时丢弃的运行时 <code>output_pattern</code> 使用方以运行时阶段措辞（<code>during runtime output_pattern instantiation</code>）发同一警告，<code>run --json</code> 携带。运行中产生的 flag 不能重新准入已丢弃实例；无警告时互补孪生规则可能运行时跳过并无输出。规则级 pending 检测也使用具体实例输出。非通配符规则级 <code>when</code> 不从计划过滤，绝不发 W047。存在于 stderr 和附加 <code>plan_warnings</code> JSON 键（<code>dry-run --json</code>、<code>run --json</code>）</td>
+</tr>
+</tbody>
+</table>
+<p>Schema 检查码（<code>S001</code>–<code>S007</code>）来自原始文件 schema pass，经 <code>oxo-flow lint</code> 可达（<code>validate</code> 只报解析级错误）：<code>S001</code> TOML 语法无效，<code>S002</code> 缺 <code>[workflow]</code>，<code>S003</code> 缺工作流名，<code>S004</code> <code>[[rules]]</code> 畸形，<code>S005</code> 规则条目不是表，<code>S006</code> 未知顶层段（对照解析器 E017 白名单——文档段绝不标记；解析配置无法保留未知键，因此 S006 是用户实际能触发的 schema 码）。<code>S007</code> 在 <code>[workflow].format_version</code> 存在但无法识别时警告；<code>S008</code> 是秘密扫描警告：原始文件中 token 形状模式（<a href="../security/">安全</a>）；与整个 S 系列一样，仅经 lint pass 到达用户。</p>
+<p>当前完整列表和建议最好从命令读取：<code>oxo-flow lint --json</code> 打印每个码及消息和建议（见 <a href="../../commands/lint/">lint</a>）。AI 草稿门禁失败时错误反馈给模型纠正（<a href="../../commands/ai/">AI CLI</a>）；纯机械类先运行确定性修复，再花模型轮次。</p>
+<h3 id="deep-check-findings-d001d006">深检查发现（<code>D001</code>–<code>D006</code>）<a class="headerlink" href="#deep-check-findings-d001d006" title="Permanent link">#</a></h3>
+<p>由 <code>oxo-flow test --deep</code> 发出（不是 <code>validate</code>/<code>lint</code>）。检查和理由见<a href="../../commands/test/#check-categories">test 命令参考</a>；仅 <code>D001</code> 为错误，其余警告。</p>
+<table>
+<thead>
+<tr>
+<th>码</th>
+<th>严重度</th>
+<th>检查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D001</code></a></td>
+<td>error</td>
+<td>脚本文件存在（<code>script =</code> 首 token、<code>Rscript scripts/x.R</code> 等普通解释器调用、显式路径命令）</td>
+</tr>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D002</code></a></td>
+<td>warning</td>
+<td>环境定义存在（conda/mamba YAML、venv 目录、<code>venv_requirements</code>、<code>pixi.toml</code>）</td>
+</tr>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D003</code></a></td>
+<td>warning</td>
+<td>system 后端二进制在 <code>PATH</code></td>
+</tr>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D004</code></a></td>
+<td>warning</td>
+<td>参考数据存在（命令使用的路径型 <code>[config]</code> 值、<code>reference_dir</code> 派生工具索引、<code>[[references]]</code> 输出）</td>
+</tr>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D005</code></a></td>
+<td>warning</td>
+<td>生物信息头契约匹配 <code>[rules.types]</code> 注解</td>
+</tr>
+<tr>
+<td><a href="../../commands/test/#check-categories"><code>D006</code></a></td>
+<td>warning</td>
+<td><code>[[reference_db]]</code> 声明 <code>checksum</code> 与磁盘参考文件匹配</td>
+</tr>
+</tbody>
+</table>
+<h3 id="scientific-preflight-advisories-sci-">科学预检建议（<code>SCI-*</code>）<a class="headerlink" href="#scientific-preflight-advisories-sci-" title="Permanent link">#</a></h3>
+<p><code>SCI-*</code> 目录由 <code>oxo-flow diagnostics list scientific</code> 枚举。建议子集（<code>ADVISORY_SCI_CODES</code>）绝不阻断，绝不送入 AI 纠正循环：运行并发/硬件建议及下述数据检查，读取有界本地证据，缺失/畸形时报告“unknown”（无发现）。</p>
+<ul>
+<li><strong><code>SCI-REF-NAMING</code></strong>——同规则使用的参考 FASTA <code>.fai</code> 与 BAM <code>@SQ</code>/VCF <code>##contig</code> 名称在规范染色体拼写上不一致（<code>chr1</code> 对 <code>1</code>、<code>chrM</code> 对 <code>MT</code>），逐规范染色体比较（共享拼写对齐该 contig；alt/decoy 名称忽略）。</li>
+<li><strong><code>SCI-BAM-M5</code></strong>——BAM 头 <code>@SQ M5</code> 校验和与声明参考 FASTA contig MD5 不一致（去除可打印 ASCII <code>0x21</code>–<code>0x7E</code> 外字节后取大写碱基——SAM/htslib <code>samtools dict</code> 约定），不区分大小写比较。仅比较 M5 格式良好且参考 <code>.fa</code> + <code>.fai</code> 可读的 contig；索引偏移通过廉价归属启发式（非零且前一字节换行——拒绝行中陈旧偏移，但不证明记录起点）；每 contig 扫描上限 256 MiB 字节（碱基加换行）和 800 万行，每次分析 512 MiB、每对 64 contig、每缓冲行 1 MiB——超出均 unknown。</li>
+<li><strong><code>SCI-COUNTS-INT</code></strong>——单细胞 <code>.mtx</code>/<code>.mtx.gz</code> 矩阵声明 real 值，有界样本（1 MiB 内前 512 值）含非整数条目（可能对数归一化矩阵送入计数工具）。<code>.h5ad</code>/HDF5 暂缓（无纯 Rust reader）。</li>
+<li><strong><code>SCI-DB-LOAD</code></strong>——STAR 基因组索引或 Kraken2 数据库目录磁盘大小超过规则声明内存；工具可能加载或内存映射，因此为建议。</li>
+</ul>
+<p>队列规模和重复<strong>不自动化</strong>（<code>SCI-REPLICATES</code> 按 issue #1471 范围决策仅文档）：每组单样本常是有意探索/试点设计，重复充分性取决于检测和问题——由作者检查。<code>SCI-DESEQ2-MIN-REPLICATES</code> 仅覆盖少于三次重复时离散度估计不可靠的狭窄差异表达配置。</p>
+<h3 id="benchmark-terms">基准术语<a class="headerlink" href="#benchmark-terms" title="Permanent link">#</a></h3>
+<ul>
+<li><strong>pass@1 / pass@k</strong>——单次生成（或 k 次尝试至少一次）通过 judge 的概率。用于 <a href="../ai-eval/">AI 评估</a> 和 <code>eval/frontier/</code>。</li>
+<li><strong>fidelity</strong>——确定性检查意图指定的工具确实出现在生成流水线中。仅门禁看不到“错误但有效”的流水线。</li>
+<li><strong>method guard</strong>——frontier 基准可选每意图 <code>forbids</code> 检查（intent v2）：已知对检测错误的声明工具/方法（如 bisulfite 比对用 <code>bwa</code>）使单元失败。它是审计识别错误方法的狭窄文本存在守卫，不是科学 judge。</li>
+<li><strong>judge layers</strong>——frontier 基准累积报告成功：(a) 仅门禁，(b) 门禁 + fidelity，(c) 门禁 + fidelity + method guard。intent v2 以 (c) 为主要结果，任何层都不证明科学或执行正确。</li>
+<li><strong>seed</strong>——相同设置下同一意图的一次重复；多个 seed 测量采样方差，而非引用一次幸运/不幸运行。</li>
+</ul>
+<h2 id="see-also">另见<a class="headerlink" href="#see-also" title="Permanent link">#</a></h2>
+<ul>
+<li><a href="../workflow-format/">工作流格式参考</a>——完整 TOML 规范</li>
+<li><a href="../dag-engine/">DAG 引擎</a>——依赖解析</li>
+<li><a href="../wildcards/">通配符参考</a>——模式展开细节</li>
+</ul>
+<hr />
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  回到页面顶部
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="页脚" >
+        
+          
+          <a href="../plugin-system/" class="md-footer__link md-footer__link--prev" aria-label="上一页: 插件系统">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                上一页
+              </span>
+              <div class="md-ellipsis">
+                插件系统
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../security/" class="md-footer__link md-footer__link--next" aria-label="下一页: 安全模型">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                下一页
+              </span>
+              <div class="md-ellipsis">
+                安全模型
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Built at <a href="https://github.com/WangLabCSU">WangLabCSU</a> · Site visits: <span id="busuanzi_value_site_pv"></span>
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/Traitome/oxo-flow" target="_blank" rel="noopener" title="oxo-flow on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/WangLabCSU" target="_blank" rel="noopener" title="WangLabCSU on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M256 0a64 64 0 1 1 0 128 64 64 0 1 1 0-128m96 312c0 25-12.7 47-32 59.9V464c0 26.5-21.5 48-48 48h-32c-26.5 0-48-21.5-48-48v-92.1C172.7 359 160 337 160 312v-40c0-53 43-96 96-96s96 43 96 96zM96 32a56 56 0 1 1 0 112 56 56 0 1 1 0-112m16 240v32c0 32.5 12.1 62.1 32 84.7V464c0 1.2 0 2.5.1 3.7-8.5 7.6-19.7 12.3-32.1 12.3H80c-26.5 0-48-21.5-48-48v-56.6c-19.1-11-32-31.7-32-55.4v-32c0-53 43-96 96-96 12.7 0 24.8 2.5 35.9 6.9-12.6 21.4-19.9 46.4-19.9 73.1m256 192v-75.3c19.9-22.5 32-52.2 32-84.7v-32c0-26.7-7.3-51.6-19.9-73.1 11.1-4.5 23.2-6.9 35.9-6.9 53 0 96 43 96 96v32c0 23.7-12.9 44.4-32 55.4V432c0 26.5-21.5 48-48 48h-32c-12.3 0-23.6-4.6-32.1-12.3 0-1.2.1-2.5.1-3.7m48-432a56 56 0 1 1 0 112 56 56 0 1 1 0-112"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.code.annotate", "content.action.edit", "content.tabs.link", "content.tooltips", "navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.indexes", "navigation.top", "navigation.footer", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+        <script src="../../javascripts/busuanzi-stats.js"></script>
+      
+    
+  </body>
+</html>
