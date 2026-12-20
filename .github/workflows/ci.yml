@@ -199,6 +199,8 @@ jobs:
           [ -f README.md ] && git add README.md
           # Whole tree: nested docs pages live more than one level down.
           [ -d docs/guide/src ] && git add docs/guide/src
+          [ -d docs/guide/src-zh ] && git add docs/guide/src-zh
+          [ -f docs/guide/i18n/state.json ] && git add docs/guide/i18n/state.json
           # Excluded-desktop crate: manifest pins + its own lockfile.
           [ -f crates/oxo-flow-desktop/Cargo.toml ] && \
             git add crates/oxo-flow-desktop/Cargo.toml crates/oxo-flow-desktop/Cargo.lock
@@ -445,6 +447,9 @@ jobs:
       # docs/md032-md056.jsonc (#1520 OPT-16 added MD056 and the root docs).
       - name: Lint docs lists (MD032 + MD056)
         run: make docs-lint
+
+      - name: Check Chinese translation coverage and drift
+        run: make docs-i18n-check
 
       # Mirrors `make bench-docs-check`: the generated BENCHMARKS.md inventory
       # must match the Cargo `[[bench]] harness = false` targets and each
@@ -2386,13 +2391,19 @@ jobs:
 
   # ─── Docs gate: strict MkDocs build on every PR ────────────────────────────
   docs-strict:
-    name: Docs strict build (mkdocs)
+    name: Docs strict build (English + Chinese)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    needs: [sync-version]
+    if: >-
+      always() &&
+      (needs.sync-version.result == 'success' || needs.sync-version.result == 'skipped')
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.sync-version.outputs.updated_sha || github.sha }}
 
       - uses: actions/setup-python@v7
         with:
@@ -2413,9 +2424,20 @@ jobs:
       # visible even if that config key is ever removed. The 2026-12 docs
       # cleanup verified this build passes by hand; this job (plus the
       # docs-lint MD056 root-docs scope) makes recurrence unmergeable.
-      - name: Build docs strictly
+      - name: Check Chinese translation coverage and drift
+        run: make docs-i18n-check
+
+      - name: Build English docs strictly
         run: mkdocs build --strict
         working-directory: docs/guide
+      - name: Build Chinese docs strictly
+        env:
+          OXO_FLOW_DOCS_SOURCE_VERSION: latest
+          OXO_FLOW_DOCS_SOURCE_STARS: ""
+        run: mkdocs build --strict --config-file mkdocs.zh.yml
+        working-directory: docs/guide
+      - name: Validate rendered Chinese documentation
+        run: python3 -I scripts/check_docs_zh_site.py --version latest
 
   # ─── Deploy GitHub Pages (landing page + MkDocs documentation) ─────────────
   deploy-pages:
@@ -2427,11 +2449,12 @@ jobs:
     # dispatch release (GITHUB_REF=refs/heads/main, RELEASE_TAG=vX.Y.Z)
     # deploys the versioned docs instead of silently falling into the dev
     # branch (v0.19.0 shipped its 0.19.0 docs via a manual local mike run).
-    needs: [sync-version, test]
+    needs: [sync-version, test, docs-strict]
     if: >-
       always() &&
       (needs.sync-version.result == 'success' || needs.sync-version.result == 'skipped') &&
       needs.test.result == 'success' &&
+      needs.docs-strict.result == 'success' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     permissions:
       contents: write
@@ -2502,9 +2525,12 @@ jobs:
             VERSION="${RELEASE_TAG#v}"
             echo "Deploying release version ${VERSION} (+ latest alias)"
             mike deploy --push --update-aliases "${VERSION}" latest
+            mike deploy --config-file mkdocs.zh.yml --push --update-aliases \
+              --deploy-prefix zh "${VERSION}" latest
           else
             echo "Deploying dev version"
             mike deploy --push dev
+            mike deploy --config-file mkdocs.zh.yml --push --deploy-prefix zh dev
           fi
 
       - name: Preserve landing page + static assets at the Pages root

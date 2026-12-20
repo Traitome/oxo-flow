@@ -25,6 +25,7 @@ target
 # MkDocs build output
 docs/guide/book/
 docs/guide/site/
+docs/guide/site-zh/
 
 # Coverage
 lcov.info

@@ -637,6 +637,7 @@ async fn dry_run_command_inner(
             &pre_strict_checkpoint,
             rerun,
             ReplayPlanOrdering::ParallelDisplay,
+            &HashSet::new(),
         )?;
         plan_replayed |= replayed > 0;
     }

@@ -1,0 +1,65 @@
+version: 1
+terms:
+  workflow: 工作流
+  rule: 规则
+  pipeline: 流水线
+  checkpoint: 检查点
+  provenance: 来源证明
+  reproducibility: 可复现性
+  backend: 后端
+  environment: 环境
+  schedule: 调度
+  scheduler: 调度器
+  dispatch: 派发
+  checkpoint reconciliation: 检查点核对
+  wildcard: 通配符
+  scatter-gather: 分散-汇总
+  advisory: 仅供参考
+  fail closed: 失败关闭
+  fail-closed: 失败关闭
+  maturity: 成熟度
+  prototype: 原型
+  evidence: 证据
+  clinical genomics: 临床基因组学
+  bioinformatics: 生物信息学
+  germline: 生殖系
+  somatic: 体细胞
+  cohort: 队列
+  assay: 检测
+  reference genome: 参考基因组
+  read group: 读组
+  checkpoint provenance: 检查点来源证明
+  do_not_translate:
+    - oxo-flow
+    - Traitome
+    - Nextflow
+    - Snakemake
+    - nf-core
+    - BioTypes
+    - DAG
+    - API
+    - CLI
+    - AI
+    - CPU
+    - GPU
+    - JSON
+    - TOML
+    - YAML
+    - BAM
+    - SAM
+    - CRAM
+    - VCF
+    - BCF
+    - FASTQ
+    - RNA
+    - DNA
+    - QC
+    - Docker
+    - Singularity
+    - Conda
+    - Mamba
+    - Pixi
+    - Slurm
+    - Kubernetes
+    - GA4GH
+    - WES

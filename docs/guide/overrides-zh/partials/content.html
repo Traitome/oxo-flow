@@ -1,0 +1,2 @@
+{% set original_prefix = "https://traitome.github.io/oxo-flow/" ~ (config.extra.source.version or "latest") ~ "/" %}
+{{ page.content | replace("href=\"https://traitome.github.io/oxo-flow/latest/", "href=\"" ~ original_prefix) }}

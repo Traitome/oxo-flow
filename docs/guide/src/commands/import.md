@@ -39,7 +39,7 @@ load-time-resolved data (such as `pairs_file` or `sample_pattern` discoveries)
 is never materialized. `--from citation-cff` is accepted as an alias for
 `--from cff`. `[[references]]` is not populated from CFF. A missing or
 non-1.2.0 `cff-version` is rejected with a clear error. See
-[citation metadata](../reference/workflow-format.md#citation--citation-metadata).
+[citation metadata](../reference/workflow-format.md#citation-citation-metadata).
 
 Imported CFF values are normalized so the emitted workflow can always be
 re-exported: author fields and optional strings (`doi`, `url`,

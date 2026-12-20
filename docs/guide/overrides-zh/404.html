@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1 id="page-not-found">页面未找到</h1>
+<p>抱歉，请求的页面不存在。它可能已移动、重命名，或当前版本尚未提供译文。</p>
+<ul>
+  <li><a href="{{ 'index.html' | url }}">返回中文文档首页</a></li>
+  <li><a href="https://traitome.github.io/oxo-flow/latest/">阅读英文最新文档</a></li>
+  <li><a href="https://github.com/Traitome/oxo-flow">在 GitHub 搜索此页面</a></li>
+</ul>
+{% endblock %}

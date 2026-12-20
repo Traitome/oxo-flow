@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "source_language": "en",
+  "target_language": "zh-CN",
+  "target_directory": "src-zh",
+  "provider": "openai_compatible",
+  "model": "qwen3.8-flash-next",
+  "base_url_env": "OPENAI_BASE_URL",
+  "api_key_env": "OPENAI_API_KEY",
+  "max_workers": 2,
+  "review_status": "machine_translated_unreviewed"
+}

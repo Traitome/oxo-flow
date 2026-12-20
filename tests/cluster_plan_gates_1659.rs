@@ -639,6 +639,7 @@ poll_interval = "200ms"
     // rediscovers the existing chunk at runtime and rejects the instance.
     let mut cmd = Command::new(workspace_bin("oxo-flow"));
     cmd.args(["run", "wf.oxoflow", "--profile", "slurm", "--arg", "mode=b"])
+        .env("RUST_LOG", "info")
         .env("MOCK_SCHEDULER_DIR", root.join("sched"));
     let out = output_for(root, &mut cmd);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -743,6 +744,7 @@ poll_interval = "200ms"
 
     let mut cmd = Command::new(workspace_bin("oxo-flow"));
     cmd.args(["run", "wf.oxoflow", "--profile", "slurm"])
+        .env("RUST_LOG", "info")
         .env("MOCK_SCHEDULER_DIR", root.join("sched"));
     let out = output_for(root, &mut cmd);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();

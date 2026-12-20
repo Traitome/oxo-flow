@@ -1,0 +1,72 @@
+# 中文文档翻译流水线
+
+英文 Markdown 是唯一事实来源。中文页面存放在独立的 `docs/guide/src-zh/`，
+由 `mkdocs.zh.yml` 构建，并通过 mike 的 `--deploy-prefix zh` 发布到
+`/zh/<version>/`；英文站点结构保持不变。首批页面由 coding agent 直接撰写；
+后续更新使用 OpenAI 兼容协议，默认模型为 `qwen3.8-flash-next`，通过
+`OPENAI_BASE_URL` 和 `OPENAI_API_KEY` 配置，并发上限为 2。
+
+## 使用
+
+```bash
+make docs-i18n-check
+python3 -I scripts/translate_docs.py check
+python3 -I scripts/translate_docs.py translate --workers 2
+python3 -I scripts/translate_docs.py nav
+cd docs/guide && mkdocs build --strict
+mkdocs build --strict --config-file mkdocs.zh.yml
+python3 -I ../../scripts/check_docs_zh_site.py --version latest
+```
+
+`translate` 只请求源文、提示词、术语表或配置发生变化的页面；成功页面原子
+替换，失败页面保留旧译文。`check` 是无网络的 CI 门禁，验证覆盖完整性、
+源文哈希、译文哈希、保护片段多重集、完整代码块、代码围栏、诊断码序列和
+片段引用。状态记录在 `state.json`，不含凭据或完整模型响应。
+
+修改英文页、`prompt.md`、`glossary.yml` 或 `config.json` 后，翻译器会重新
+翻译受影响页面。人工修改译文必须同步更新状态中的 `target_sha256`，否则
+门禁会明确失败；这避免未经登记的译文覆盖。
+
+发布版本更新时，`scripts/bump-version.sh` 只对
+明确的版本引用做确定性重写，然后调用 `rebase-version` 重基线，不会调用
+模型，也不会把版本重写标记成新翻译。重基线要求重写前的源文和译文哈希都
+与状态一致，并重新验证保护内容；任何非版本漂移都会使发布失败。
+
+导航由 `generate_nav.py` 从英文 `nav` 和中文 H1 生成，避免手工复制导航
+结构；仅有 snippet 的页面使用显式导航标签。所有自动译文均标记为未经人工
+审校，并提供与当前构建版本一致的英文原文入口。自动校验证明结构、代码和
+新鲜度，不证明专业语义完全等价；安全性、限制和成熟度声明仍需人工审校。
+
+## 编码代理直接撰写
+
+维护者或编码代理也可以直接撰写中文页面。完成后逐个登记，命令会重新验证
+保护片段、代码块、Markdown 结构和标题锚点，并记录
+`provider: coding_agent`、`model: codex-direct`，不会把它标记成 API 翻译：
+
+```bash
+python3 -I scripts/translate_docs.py record-direct commands/run.md reference/glossary.md
+```
+
+`record-direct` 要求列出源文相对路径；未列出的页面不会改变状态。直接撰写
+同样需要提交源文、译文和状态清单，不能绕过新鲜度门禁。
+
+直接撰写页面的说明明确记录 `coding agent`；以后 API 生成的页面仍标记为
+机器翻译。两者都保留英文原文入口，且使用相同的代码、结构和新鲜度门禁。
+
+## 自动更新边界
+
+翻译需要模型凭据，因此不会在普通文档 PR 中静默联网调用。维护者可手动运行
+`docs-translate.yml`；`main` 上的英文文档、提示词、术语表或翻译器变更也会自动
+触发它。维护者也可在本地运行 `translate`，把源文、译文和状态作为同一个 PR
+提交。工作流在翻译后同时执行 `docs-i18n-check` 和 `docs-lint`。工作流只写入
+专用分支，不直接修改受保护分支；API 密钥从 GitHub Secret
+`OXO_DOCS_TRANSLATION_API_KEY` 读取，模型地址从仓库变量
+`OXO_DOCS_TRANSLATION_BASE_URL` 读取，绝不提交凭据。
+
+为本仓库配置自动翻译时：
+
+- `OXO_DOCS_TRANSLATION_API_KEY`：本地 OpenAI 兼容服务的密钥。
+- `OXO_DOCS_TRANSLATION_BASE_URL`：`http://biotree.top:38123/labapi/v1`。
+- 默认模型已在 `config.json` 中固定为 `qwen3.8-flash-next`；可用
+  `OXO_DOCS_TRANSLATION_MODEL` 覆盖。
+- 工作流始终使用 `--workers 2`，脚本也会拒绝大于 2 的并发。

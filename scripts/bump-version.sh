@@ -16,7 +16,7 @@
 #   Dockerfile              ARG VERSION default (local-dev only; CI passes it)
 #   frontend/package.json + package-lock.json         ships in the desktop app
 #   editors/vscode/package.json + package-lock.json   VSIX must match the tag
-#   README.md, Dockerfile.release, docs/guide/src/**   current-version refs
+#   README.md, Dockerfile.release, docs/guide/src{,-zh}/** current-version refs
 #
 # Only references to the CURRENT version are rewritten — never "any
 # version-looking string", which is how the previous inline workflow could
@@ -310,7 +310,7 @@ LIST
   while IFS= read -r f; do
     [ -f "$f" ] || continue
     printf '%s ' "${f#"$ROOT"/}"; cksum < "$f"
-  done < <(find "$ROOT/docs/guide/src" -name '*.md' 2>/dev/null | LC_ALL=C sort)
+  done < <(find "$ROOT/docs/guide/src" "$ROOT/docs/guide/src-zh" -name '*.md' 2>/dev/null | LC_ALL=C sort)
 }
 
 # ── check ──────────────────────────────────────────────────────────────────
@@ -400,6 +400,17 @@ run_set() {
     exit 1
   fi
 
+  if [ -f "$ROOT/docs/guide/i18n/state.json" ]; then
+    if [ "$ROOT" = "$(cd "$SELF_DIR/.." && pwd)" ]; then
+      python3 -I "$SELF_DIR/translate_docs.py" rebase-version \
+        --old-version "$cur" --new-version "$v" \
+        --skip "${skip#$ROOT/}" || exit 1
+    else
+      echo "::error::translation state rebase requires the canonical repository root" >&2
+      exit 1
+    fi
+  fi
+
   if [ "$(snapshot)" = "$before" ]; then
     echo "changed=false"
   else
@@ -442,6 +453,8 @@ EOF
     > "$fixture/crates/oxo-flow-desktop/Cargo.toml"
   printf 'oxo-flow 1.2.3 and v1.2.3\nghcr.io/traitome/oxo-flow:1.2\n' > "$fixture/README.md"
   printf '# doc\n\noxo-flow v1.2.3 — v1.2.3\n' > "$fixture/docs/guide/src/a.md"
+  mkdir -p "$fixture/docs/guide/src-zh"
+  printf '# 文档\n\noxo-flow v1.2.3 — v1.2.3\n' > "$fixture/docs/guide/src-zh/a.md"
 
   # BUMP_NO_CARGO keeps the fixture hermetic: the fixture manifests are not
   # real cargo packages, and the lockfile path is covered by the repo itself.
@@ -482,6 +495,7 @@ EOF
   grep -q 'v4.5.6' "$fixture/README.md" || { echo "FAIL: README not bumped"; fails=$((fails+1)); }
   grep -q 'oxo-flow:4.5' "$fixture/README.md" || { echo "FAIL: README container tag not bumped"; fails=$((fails+1)); }
   grep -q 'v4.5.6' "$fixture/docs/guide/src/a.md" || { echo "FAIL: docs not bumped"; fails=$((fails+1)); }
+  grep -q 'v1.2.3' "$fixture/docs/guide/src-zh/a.md" || { echo "FAIL: Chinese docs were rewritten by the old bump path"; fails=$((fails+1)); }
   # An unchanged tree reports changed=false; a real bump reported true.
   grep -q 'changed=false' <(bump --set 4.5.6 --root "$fixture") \
     || { echo "FAIL: idempotent --set did not report changed=false"; fails=$((fails+1)); }

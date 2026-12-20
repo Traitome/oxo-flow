@@ -2892,7 +2892,7 @@ sample_groups_file = "metadata/groups.tsv"  # or .csv, .json
 
 ```text
 name	samples	reads_layout	long_reads
-short	CTRL_001,CTRL_002	pe	
+short	CTRL_001,CTRL_002	pe
 long	LR_001	ont	reads/flowcell1.fq.gz;reads/flowcell2.fq.gz
 ```
 

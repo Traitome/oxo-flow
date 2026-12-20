@@ -1,10 +1,10 @@
-.PHONY: ci fmt clippy unwrap-tripwire build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative bench-execution bench-execution-check bench-poll bench-poll-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
+.PHONY: ci fmt clippy unwrap-tripwire build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative bench-execution bench-execution-check bench-poll bench-poll-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint docs-i18n-check frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
 
 ## Run all local CI quality-gate checks. Same gates as the "Test" job in
 ## ci.yml, but the invocations are not identical: `test` runs single-threaded
 ## (--test-threads=1, deterministic locally; CI runs the default parallelism)
 ## and `frontend-lint` uses `npm install` where CI uses `npm ci`.
-ci: fmt clippy unwrap-tripwire build test schema-drift skill-drift version-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint frontend-lint eval-tests eval-lint provenance-check reports-regen bench-docs-check extension-test
+ci: fmt clippy unwrap-tripwire build test schema-drift skill-drift version-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint docs-i18n-check frontend-lint eval-tests eval-lint provenance-check reports-regen bench-docs-check extension-test
 
 fmt:
 	cargo fmt -- --check
@@ -140,7 +140,15 @@ docs:
 ## 300+-file historical audit archive and linting it wholesale is a separate,
 ## larger cleanup.
 docs-lint:
-	npx --yes markdownlint-cli2@0.24.0 --config docs/md032-md056.jsonc "docs/guide/src/**/*.md" "README.md" "ROADMAP.md" "AGENTS.md"
+	npx --yes markdownlint-cli2@0.24.0 --config docs/md032-md056.jsonc "docs/guide/src/**/*.md" "docs/guide/src-zh/**/*.md" "README.md" "ROADMAP.md" "AGENTS.md"
+
+## Chinese translation unit tests and the offline coverage/hash/protected-token
+## freshness gate. Provider credentials are never needed by either command.
+docs-i18n-check:
+	python3 -I -m unittest discover -s scripts/tests -p 'test_translate_docs.py'
+	python3 -I -m unittest discover -s scripts/tests -p 'test_check_docs_zh_site.py'
+	python3 -I scripts/translate_docs.py check
+	python3 -I scripts/translate_docs.py nav --check
 
 ## Lint and type-check the frontend SPA: eslint plus the same `tsc -b`
 ## typecheck the CI "Frontend (lint + build assets)" job runs inside

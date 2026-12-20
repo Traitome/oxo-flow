@@ -178,6 +178,7 @@ pub(crate) async fn replay_and_verify_completions(
             &ck,
             rerun,
             ReplayPlanOrdering::ExecutionOrder,
+            force_rules,
         )?;
     }
 
