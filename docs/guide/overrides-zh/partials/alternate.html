@@ -6,24 +6,23 @@
       {% include ".icons/" ~ icon ~ ".svg" %}
     </button>
     <div class="md-select__inner">
-    <ul class="md-select__list">
-      {% set version = config.extra.source.version or "latest" %}
-      {% for item in config.extra.alternate %}
-        {% set link = "https://traitome.github.io/oxo-flow/" %}
-        {% if item.lang == "en" %}
-          {% set link = link ~ version ~ "/" ~ (page.url | trim("/")) %}
-        {% else %}
-          {% set link = link ~ "zh/" ~ version ~ "/" ~ (page.url | trim("/")) %}
-        {% endif %}
-        <li class="md-select__item">
-          <a class="md-select__link" href="{{ link }}" hreflang="{{ item.lang }}" lang="{{ item.lang }}">
-            {{ item.name }}
-          </a>
-        </li>
-      {% endfor %}
-    </ul>
-  </div>
-</div>
+      <ul class="md-select__list">
+        {% set version = config.extra.source.version or "latest" %}
+        {% for item in config.extra.alternate %}
+          {% set link = "https://traitome.github.io/oxo-flow/" %}
+          {% if item.lang == "en" %}
+            {% set link = link ~ version ~ "/" ~ (page.url | trim("/")) %}
+          {% else %}
+            {% set link = link ~ "zh/" ~ version ~ "/" ~ (page.url | trim("/")) %}
+          {% endif %}
+          <li class="md-select__item">
+            <a class="md-select__link" href="{{ link }}" hreflang="{{ item.lang }}" lang="{{ item.lang }}">
+              {{ item.name }}
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
   </div>
 </div>
 {% endif %}

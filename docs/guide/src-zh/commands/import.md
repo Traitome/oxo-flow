@@ -6,6 +6,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -29,7 +30,7 @@ oxo-flow import [OPTIONS] <SOURCE>
 
 ### CITATION.cff {#citationcff}
 
-`oxo-flow import CITATION.cff` 从 Citation File Format 文件（CFF 1.2.0）导入 `[citation]` 表。未提供 `--into` 时，它会生成一个最小工作流（`[workflow]` 名称/版本加上 `[citation]`）；提供 `--into workflow.oxoflow` 时，它会在源 TOML 中**原地**更新顶层 `[citation]` 表：注释、格式、`[[include]]` 指令以及所有其他表均保持不变。现有的 `[citation]` 表会被替换（绝不会重复）；如果工作流没有该表，则新增一个。由于源文件是直接编辑而非重新加载，include 模块绝不会被内联，加载时解析的数据（例如 `pairs_file` 或 `sample_pattern` 发现项）也绝不会被具体化。`--from citation-cff` 可作为 `--from cff` 的别名接受。`[[references]]` 不会从 CFF 填充。缺失或非 1.2.0 的 `cff-version` 会被拒绝，并给出明确错误。参见[引用元数据](../reference/workflow-format.md#citation--citation-metadata)。
+`oxo-flow import CITATION.cff` 从 Citation File Format 文件（CFF 1.2.0）导入 `[citation]` 表。未提供 `--into` 时，它会生成一个最小工作流（`[workflow]` 名称/版本加上 `[citation]`）；提供 `--into workflow.oxoflow` 时，它会在源 TOML 中**原地**更新顶层 `[citation]` 表：注释、格式、`[[include]]` 指令以及所有其他表均保持不变。现有的 `[citation]` 表会被替换（绝不会重复）；如果工作流没有该表，则新增一个。由于源文件是直接编辑而非重新加载，include 模块绝不会被内联，加载时解析的数据（例如 `pairs_file` 或 `sample_pattern` 发现项）也绝不会被具体化。`--from citation-cff` 可作为 `--from cff` 的别名接受。`[[references]]` 不会从 CFF 填充。缺失或非 1.2.0 的 `cff-version` 会被拒绝，并给出明确错误。参见[引用元数据](../reference/workflow-format.md#citation-citation-metadata)。
 
 导入的 CFF 值会被规范化，以便生成的工作流始终可以重新导出：作者字段和可选字符串（`doi`、`url`、`repository-code`、`version`、`date-released`、`license`、`abstract`、`type`）会被去除首尾空白，空白的可选值会变为未设置，空白的 `keywords` 条目会被丢弃。空白的普通作者，或所有字段均为空白的结构化作者，会被拒绝并给出明确错误。
 
