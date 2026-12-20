@@ -201,6 +201,75 @@ where
     Err(anyhow::anyhow!("{}", messages.join("\n\n")))
 }
 
+/// Stable machine code for `[cluster.placement]` plan-time blockers.
+pub(crate) const CLUSTER_PLACEMENT_CODE: &str = "CLUSTER_PLACEMENT";
+
+/// A cluster-level `[cluster.placement]` blocker (issue #1663): invalid
+/// placement values, a missing/unknown backend, or a non-HPC backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClusterPlacementGateFinding {
+    pub message: String,
+}
+
+impl ClusterPlacementGateFinding {
+    /// Stable machine code (`CLUSTER_PLACEMENT`).
+    pub(crate) fn code(&self) -> &'static str {
+        CLUSTER_PLACEMENT_CODE
+    }
+
+    /// Shared kind with the per-rule cluster plan gates (#1659).
+    pub(crate) fn kind(&self) -> &'static str {
+        "cluster_plan_gate"
+    }
+
+    /// Structured entry for dry-run's `blocked` array (issue #1646).
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "code": self.code(),
+            "kind": self.kind(),
+            "directive": "[cluster.placement]",
+            "rules": [],
+            "message": self.message,
+        })
+    }
+}
+
+/// Validate a cluster-routed profile's `[cluster.placement]` for the
+/// cluster-level plan gate (issue #1663). Returns no finding when placement
+/// is absent or valid.
+pub(crate) fn placement_findings(
+    cluster: Option<&oxo_flow_core::config::ClusterProfile>,
+) -> Vec<ClusterPlacementGateFinding> {
+    let Some(cluster) = cluster else {
+        return Vec::new();
+    };
+    let Some(placement) = cluster.placement.as_ref() else {
+        return Vec::new();
+    };
+    let Some(backend_name) = cluster.backend.as_deref() else {
+        return vec![ClusterPlacementGateFinding {
+            message: "[cluster.placement] requires [cluster] backend — set backend = \
+                      \"slurm\" (or pbs/sge/lsf) for this cluster-routed profile"
+                .to_string(),
+        }];
+    };
+    let backend = match backend_name.parse::<oxo_flow_core::cluster::ClusterBackend>() {
+        Ok(backend) => backend,
+        Err(_) => {
+            return vec![ClusterPlacementGateFinding {
+                message: format!(
+                    "unknown cluster backend '{backend_name}' — expected {}",
+                    oxo_flow_core::cluster::SUPPORTED_BACKENDS_HINT
+                ),
+            }];
+        }
+    };
+    match oxo_flow_core::placement::validate_placement(placement, backend) {
+        Ok(_) => Vec::new(),
+        Err(message) => vec![ClusterPlacementGateFinding { message }],
+    }
+}
+
 /// Deferred `output_pattern` consumer TEMPLATES transitively reachable from
 /// a planned producer template (issue #1659 review): these consumers are not
 /// in `config.rules` or the preview plan until runtime discovery instantiates

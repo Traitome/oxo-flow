@@ -483,9 +483,10 @@ Three details worth knowing:
   container. The Singularity/Apptainer backend does not add these mounts —
   if your site needs them, keep inputs inside the workdir or wrap the
   command yourself. (There is no `[cluster.container]` sub-table: the
-  `[cluster]` profile block accepts these ten keys — `account`, `backend`,
-  `extra_args`, `max_array_size`, `max_submitted`, `partition`,
-  `poll_interval`, `singularity_sifs`, `volume`, `walltime`.)
+  `[cluster]` profile block accepts these twelve keys — `account`, `backend`,
+  `environment_prefer`, `extra_args`, `max_array_size`, `max_submitted`,
+  `partition`, `placement`, `poll_interval`, `singularity_sifs`, `volume`,
+  `walltime`.)
 - **`apptainer` wins when both it and `singularity` are installed**, so
   clusters that renamed the binary keep working without configuration.
 
@@ -1048,6 +1049,62 @@ unvalidated** — a typo reaches the scheduler as written (the same applies to
 flag > `$OXO_FLOW_CLUSTER_BACKEND` > `slurm` (see
 [Monitoring Jobs](#monitoring-jobs)); the profile block's `backend` key
 remains required and is validated the same strict way.
+
+### Placement policy (`[cluster.placement]`)
+
+On multi-partition clusters you can let `run --profile` choose a partition
+and node per submission instead of pinning every job to one static
+partition. The block is opt-in: without it, no probe runs and rendered
+scripts and submission argv are byte-identical to previous releases.
+
+```toml
+[cluster.placement]
+partitions = ["cpu", "gpu"]            # ordered pool; required
+strategy   = "most-free"               # or "first-fit" (default) / "least-allocated"
+match      = ["memory", "cpus", "gpu"] # default all three
+probe      = "auto"                    # scontrol | pbsnodes | qhost | bhosts
+probe_timeout = "5s"                   # per attempt; retried once then fallback
+respect_rule_partition = true          # a rule's resources.partition narrows the pool
+fallback   = "profile-partition"       # or "fail" / "scheduler"
+```
+
+Before each submission the engine runs the backend's read-only node probe
+(SLURM `scontrol show node -o`; PBS `pbsnodes -a`; SGE `qhost -q -F`; LSF
+`bhosts`/`lshosts`/`lsload`/`bqueues`), rejects unusable node states
+(DRAIN/DOWN/... on SLURM; down/offline/... on PBS; closed/non-`ok` on LSF),
+filters nodes by the request dimensions in `match` minus this run's
+in-flight reservations, and picks one `(partition, node)` by rule
+(`first-fit` pool/node order; `most-free` free memory/CPU/GPU;
+`least-allocated` lowest allocated fractions). Arrays take one decision per
+chunk and check resources per element. Submission uses scheduler CLI
+overrides (`--partition/--nodelist`, `-q`, `-l host=`, `-l h=`, `-m`) and
+keeps `extra_args` appended last in the script.
+
+A probe timeout, non-zero exit, malformed output, or incomplete snapshot
+(a configured pool partition with no reported nodes) retries once and then
+takes `fallback`: `profile-partition` (default; existing rule/profile
+precedence, no node pin, warning event `PLACEMENT_FALLBACK`), `fail` (fail
+closed, nothing submitted), or `scheduler` (hand the pool to the scheduler as
+its native multi-partition/queue request; rejected on PBS). `fallback =
+"fail"` also applies when a successful probe yields no fitting node.
+
+Every decision is observable: `status.json` and `events.jsonl` carry
+`placement: {partition, node, source, strategy?, fallback_reason?}` (`node`
+is `"scheduler"` when no node pin applies), `cluster status` prints a
+placement column and includes `placement` in `--json`, and the checkpoint
+records `rule_runs.<rule>.placement`. `WAITING` events include the scheduler
+pending reason where available (`squeue %r` on SLURM, `qstat -f` comment on
+PBS). Submission errors name the chosen partition and node.
+
+Preview the policy and eligible pool with `dry-run --profile <NAME>` (no
+probe); add `--resolve-placement` for one read-only probe that prints the
+would-be choices without submitting. `[cluster.placement]` is supported on
+SLURM, PBS, SGE, and LSF only — cloud/non-HPC backends reject it at plan
+time (`CLUSTER_PLACEMENT`), and static `cluster submit` refuses it because
+it cannot resolve a placement per manual submission. The complete reference
+(validation errors, per-scheduler state/field rules, tie-breaks, fallback
+semantics, and backend limitations) is in
+[workflow format reference](../reference/workflow-format.md).
 
 ### Cluster flag surface
 

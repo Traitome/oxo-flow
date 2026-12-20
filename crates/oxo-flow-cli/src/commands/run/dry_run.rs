@@ -30,6 +30,7 @@ pub async fn dry_run_command(
     resume_failed: bool,
     skip_env_spec_existence: bool,
     verify_outputs: bool,
+    resolve_placement: bool,
 ) -> Result<()> {
     // `--json` is one-document-in / one-document-out: a failure BEFORE the
     // success document is printed still gets a structured envelope (the same
@@ -57,6 +58,7 @@ pub async fn dry_run_command(
         resume_failed,
         skip_env_spec_existence,
         verify_outputs,
+        resolve_placement,
         &mut json_written,
     )
     .await;
@@ -98,6 +100,7 @@ async fn dry_run_command_inner(
     resume_failed: bool,
     skip_env_spec_existence: bool,
     verify_outputs: bool,
+    resolve_placement: bool,
     json_written: &mut bool,
 ) -> Result<()> {
     print_banner();
@@ -220,6 +223,30 @@ async fn dry_run_command_inner(
     let cluster_routed =
         cluster_path::routed_cluster_profile(profile.as_deref(), config.cluster.as_ref()).is_some();
     let optional_skip_gate = !cluster_routed;
+
+    // Issue #1663: `--resolve-placement` is an explicit read-only probe for
+    // a cluster-routed profile carrying `[cluster.placement]`; default
+    // dry-run never probes or mutates scheduler state.
+    if resolve_placement {
+        if !cluster_routed {
+            anyhow::bail!(
+                "--resolve-placement requires a cluster-routed `--profile` whose `[cluster]` \
+                 block routes to a scheduler — pass --profile <NAME> with a profile defining \
+                 [cluster]"
+            );
+        }
+        let has_placement = config
+            .cluster
+            .as_ref()
+            .is_some_and(|cluster| cluster.placement.is_some());
+        if !has_placement {
+            anyhow::bail!(
+                "--resolve-placement requires [cluster.placement] in the workflow or merged \
+                 profile — declare a placement pool first, e.g. [cluster.placement] \
+                 partitions = [\"cpu\", \"gpu\"]"
+            );
+        }
+    }
 
     // ── [resource_budget] local caps (issue #1080 R2) ────────────────────
     // Preview the same ceilings `run` applies: the workflow budget caps
@@ -750,13 +777,17 @@ async fn dry_run_command_inner(
     // preview plan until runtime discovery; inspect their templates
     // conservatively when their producer is planned (issue #1659 review).
     // Local plans keep honoring scratch/localrule/checkpoint.
-    let cluster_plan_blockers = if cluster_routed {
-        let planned_names: Vec<&str> = preview
+    let planned_names: Vec<&str> = if cluster_routed {
+        preview
             .plan
             .iter()
             .filter(|entry| !entry.status.is_skip())
             .map(|entry| entry.name.as_str())
-            .collect();
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let cluster_plan_blockers = if cluster_routed {
         let mut planned: Vec<(&str, &oxo_flow_core::rule::Rule)> = planned_names
             .iter()
             .filter_map(|name| config.get_rule(name).map(|rule| (*name, rule)))
@@ -771,6 +802,64 @@ async fn dry_run_command_inner(
     } else {
         Vec::new()
     };
+
+    // ── Cluster placement policy (issue #1663) ────────────────────────────
+    // Plan-time validation joins the cluster plan gates: invalid placement
+    // values or a non-HPC backend render the plan non-runnable with code
+    // `CLUSTER_PLACEMENT`. A valid policy prints its effective settings and
+    // eligible pool; only the explicit `--resolve-placement` flag probes the
+    // scheduler (read-only, bounded by probe_timeout) — default dry-run
+    // performs no probe and mutates no scheduler state.
+    let placement_blockers = if cluster_routed {
+        crate::commands::cluster_plan_gates::placement_findings(config.cluster.as_ref())
+    } else {
+        Vec::new()
+    };
+    let validated_placement = if cluster_routed && placement_blockers.is_empty() {
+        config.cluster.as_ref().and_then(|cluster| {
+            let raw = cluster.placement.as_ref()?;
+            let backend = cluster
+                .backend
+                .as_deref()?
+                .parse::<oxo_flow_core::cluster::ClusterBackend>()
+                .ok()?;
+            oxo_flow_core::placement::validate_placement(raw, backend).ok()
+        })
+    } else {
+        None
+    };
+    let mut resolved_placement: Option<Vec<(String, oxo_flow_core::placement::PlacementDecision)>> =
+        None;
+    if resolve_placement
+        && placement_blockers.is_empty()
+        && validated_placement.is_some()
+        && let Some(cluster) = config.cluster.as_ref()
+        && let Some(backend) = cluster
+            .backend
+            .as_deref()
+            .and_then(|name| name.parse::<oxo_flow_core::cluster::ClusterBackend>().ok())
+    {
+        let job_config = oxo_flow_core::cluster::ClusterJobConfig {
+            backend,
+            queue: cluster.partition.clone(),
+            account: cluster.account.clone(),
+            walltime: cluster.walltime.clone(),
+            extra_args: cluster.extra_args.clone(),
+            name_scope: None,
+            volume: cluster.volume.clone(),
+        };
+        let executor = oxo_flow_core::backend::cluster::ClusterExecutor::new(backend, job_config)
+            .with_placement(cluster.placement.clone())?;
+        let rules_for_resolve: Vec<(String, oxo_flow_core::rule::Rule)> = planned_names
+            .iter()
+            .filter_map(|name| {
+                config
+                    .get_rule(name)
+                    .map(|rule| ((*name).to_string(), rule.clone()))
+            })
+            .collect();
+        resolved_placement = Some(executor.resolve_placements(&rules_for_resolve).await?);
+    }
 
     // ── Protected-tree drift (issue #935 P1) — read-only ──────────────────
     // Same detection `run` applies, on the in-memory checkpoint copy: the
@@ -1297,7 +1386,10 @@ async fn dry_run_command_inner(
     // once by the bail error below (same wording as `run`, no duplicate text).
     // Cluster-only plan gates (issue #1659) join the same non-runnable block
     // with their shared actionable messages.
-    if !shell_safety_findings.is_empty() || !cluster_plan_blockers.is_empty() {
+    if !shell_safety_findings.is_empty()
+        || !cluster_plan_blockers.is_empty()
+        || !placement_blockers.is_empty()
+    {
         eprintln!("\n  {} plan is not runnable:", "✗".red().bold());
         for finding in &shell_safety_findings {
             eprintln!(
@@ -1327,9 +1419,16 @@ async fn dry_run_command_inner(
                 ),
             }
         }
+        for blocker in &placement_blockers {
+            eprintln!(
+                "    [{}] [cluster.placement] validation failed — see the error below",
+                blocker.code()
+            );
+        }
     }
     let runnable = shell_safety_findings.is_empty()
         && cluster_plan_blockers.is_empty()
+        && placement_blockers.is_empty()
         && missing_sources.is_empty()
         && !metadata_report.has_errors()
         && env_manifest_issues.is_empty();
@@ -1406,6 +1505,38 @@ async fn dry_run_command_inner(
             oxo_flow_core::plural(config.sample_groups.len(), "sample group", "sample groups"),
             oxo_flow_core::plural(config.pairs.len(), "pair", "pairs")
         );
+    }
+    // Issue #1663: cluster-routed placement policy and eligible pool. The
+    // default dry-run prints the configured policy only — no probe runs.
+    if let Some(policy) = &validated_placement {
+        eprintln!();
+        eprintln!(
+            "{} partitions = [{}], strategy = {}, match = [{}], probe = {}, probe_timeout = {}s, \
+             respect_rule_partition = {}, fallback = {}",
+            "Placement:".bold(),
+            policy.partitions.join(", "),
+            policy.strategy.as_str(),
+            policy.match_dims.names().join(", "),
+            policy.probe.as_str(),
+            policy.probe_timeout_label(),
+            policy.respect_rule_partition,
+            policy.fallback.as_str(),
+        );
+        eprintln!("         eligible pool: {}", policy.partitions.join(", "));
+        if let Some(resolved) = &resolved_placement {
+            eprintln!("         resolved (read-only probe, nothing submitted):");
+            for (rule, decision) in resolved {
+                let fallback = decision
+                    .fallback_reason
+                    .as_ref()
+                    .map(|reason| format!(" — {reason}"))
+                    .unwrap_or_default();
+                eprintln!(
+                    "           rule '{rule}' -> partition '{}', node '{}' (source: {}{})",
+                    decision.partition, decision.node, decision.source, fallback
+                );
+            }
+        }
     }
 
     // Suggest -j per parallel group (issue #361): each wave is evaluated
@@ -1652,8 +1783,43 @@ async fn dry_run_command_inner(
                     .iter()
                     .map(crate::commands::cluster_plan_gates::ClusterPlanGateFinding::to_json),
             )
+            .chain(
+                placement_blockers
+                    .iter()
+                    .map(crate::commands::cluster_plan_gates::ClusterPlacementGateFinding::to_json),
+            )
             .collect();
         let optional_skipped_json = optional_skipped_json(&optional_skipped);
+        let placement_json = validated_placement.as_ref().map(|policy| {
+            let mut obj = serde_json::json!({
+                "policy": {
+                    "partitions": policy.partitions,
+                    "strategy": policy.strategy.as_str(),
+                    "match": policy.match_dims.names(),
+                    "probe": policy.probe.as_str(),
+                    "probe_timeout": policy.probe_timeout_label(),
+                    "respect_rule_partition": policy.respect_rule_partition,
+                    "fallback": policy.fallback.as_str(),
+                },
+                "eligible_pool": policy.partitions,
+            });
+            if let Some(resolved) = &resolved_placement {
+                obj["resolved"] = serde_json::json!(
+                    resolved
+                        .iter()
+                        .map(|(rule, decision)| serde_json::json!({
+                            "rule": rule,
+                            "partition": decision.partition,
+                            "node": decision.node,
+                            "source": decision.source,
+                            "strategy": decision.strategy,
+                            "fallback_reason": decision.fallback_reason,
+                        }))
+                        .collect::<Vec<_>>()
+                );
+            }
+            obj
+        });
 
         let mut output = serde_json::json!({
             "command": "dry-run",
@@ -1715,6 +1881,10 @@ async fn dry_run_command_inner(
                     .collect::<Vec<_>>(),
             },
             "profile": profile,
+            // Issue #1663: cluster placement policy + eligible pool (and
+            // would-be choices only with --resolve-placement). `null` when
+            // the plan is not cluster-routed or has no [cluster.placement].
+            "placement": placement_json,
             "reference_builds": reference_builds,
             // Issue #848 / #1649: static spec-file issues for the candidate
             // in contention (resolved against the workflow directory). Empty
@@ -1841,6 +2011,7 @@ async fn dry_run_command_inner(
     if !shell_safety_findings.is_empty()
         || !missing_sources.is_empty()
         || !cluster_plan_blockers.is_empty()
+        || !placement_blockers.is_empty()
     {
         let mut parts: Vec<String> = Vec::new();
         if !shell_safety_findings.is_empty() {
@@ -1864,6 +2035,13 @@ async fn dry_run_command_inner(
             let messages: Vec<String> = cluster_plan_blockers
                 .iter()
                 .map(crate::commands::cluster_plan_gates::ClusterPlanGateFinding::message)
+                .collect();
+            parts.push(messages.join("\n\n"));
+        }
+        if !placement_blockers.is_empty() {
+            let messages: Vec<String> = placement_blockers
+                .iter()
+                .map(|finding| finding.message.clone())
                 .collect();
             parts.push(messages.join("\n\n"));
         }

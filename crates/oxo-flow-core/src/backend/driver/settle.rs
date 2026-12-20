@@ -10,8 +10,8 @@
 
 use super::{
     InFlight, PENDING_HEARTBEAT_ROUNDS, RequiredFailure, RunState, UNKNOWN_SETTLE_ROUNDS, emit,
-    record_t, return_record_failure, sanitize, terminal_resources, withheld_array_resources,
-    write_status, write_status_full,
+    emit_with_placement, record_t, return_record_failure, sanitize, terminal_resources,
+    withheld_array_resources, write_status_full, write_status_with_placement,
 };
 use crate::backend::{BackendJobStatus, TerminalRecord};
 use crate::error::{OxoFlowError, Result};
@@ -161,24 +161,41 @@ impl RunState<'_, '_> {
                 .map(|(id, f)| (id, f, pending_rounds[id]))
                 .collect();
             waiting.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(b.0)));
+            // Scheduler pending reason (issue #1663; `squeue %r` on SLURM,
+            // best-effort elsewhere). Unsupported/missing is tolerated —
+            // the WAITING event then carries only the elapsed wait.
+            let waiting_ids: Vec<String> = waiting.iter().map(|(id, _, _)| (*id).clone()).collect();
+            let pending_reasons = if waiting_ids.is_empty() {
+                std::collections::HashMap::new()
+            } else {
+                driver.backend.pending_reasons(&waiting_ids).await
+            };
             for (id, f, rounds) in waiting {
                 let waited = (now - f.submitted_at).num_seconds();
+                let reason_text = match pending_reasons.get(id) {
+                    Some(reason) if !reason.trim().is_empty() => {
+                        format!("pending for {waited}s (reason: {})", reason.trim())
+                    }
+                    _ => format!("pending for {waited}s"),
+                };
                 tracing::info!(
                     rule = %f.rule,
                     job = %id,
                     pending_polls = rounds,
                     waited_secs = waited,
+                    pending_reason = %reason_text,
                     "job is still waiting in the queue"
                 );
                 // The event stream keeps the wait on record after the run
                 // ends — `queue_wait_secs` only exists once the job
                 // settles, and a job killed mid-queue never does.
-                emit(
+                emit_with_placement(
                     &mut *events,
                     "WAITING",
                     &f.rule,
                     Some(id),
-                    Some(&format!("pending for {waited}s")),
+                    Some(&reason_text),
+                    f.placement.as_ref(),
                 );
             }
             // Terminal-unknown settlement guard (issue #244): a job
@@ -306,6 +323,11 @@ impl RunState<'_, '_> {
                 }
             }
             for (job_id, f, status) in settled {
+                // Issue #1663: the job is terminal — release its placement
+                // reservation (idempotent; array elements share one id).
+                if let Some(placement) = &f.placement {
+                    driver.backend.release_placement(placement).await;
+                }
                 // Array elements on a base-only backend (PBS/LSF/SGE)
                 // carry an aggregate verdict, not an independently
                 // observed one: this adapter's poll invocations see only
@@ -380,11 +402,12 @@ impl RunState<'_, '_> {
                         {
                             match hook(&f.rule) {
                                 Err(e) => {
-                                    cancel_on_error!(write_status(
+                                    cancel_on_error!(write_status_with_placement(
                                         &opts.run_dir.join("jobs").join(sanitize(&f.rule)),
                                         &job_id,
                                         "",
                                         "FAILED",
+                                        f.placement.as_ref(),
                                     ));
                                     let record = return_record_failure(records, done, &f, &e);
                                     // Issue #1083 F2: this failure record
@@ -442,11 +465,12 @@ impl RunState<'_, '_> {
                                         error = %e,
                                         "output_pattern discovery failed"
                                     );
-                                    cancel_on_error!(write_status(
+                                    cancel_on_error!(write_status_with_placement(
                                         &opts.run_dir.join("jobs").join(sanitize(&f.rule)),
                                         &job_id,
                                         "",
                                         "FAILED",
+                                        f.placement.as_ref(),
                                     ));
                                     // Issue #1581 review: a discovery failure is
                                     // a rule failure. A required producer must
@@ -539,6 +563,7 @@ impl RunState<'_, '_> {
                             "COMPLETED",
                             Some((f.submitted_at, observed_at)),
                             acct.clone(),
+                            f.placement.as_ref(),
                         ));
                         JobRecord {
                             selected_backend: f.selected_backend.clone(),
@@ -583,6 +608,7 @@ impl RunState<'_, '_> {
                             "FAILED",
                             Some((f.submitted_at, observed_at)),
                             acct.clone(),
+                            f.placement.as_ref(),
                         ));
                         // Fail fast, mirroring the local executor's
                         // abort-on-first-failure default (run.rs): the
@@ -673,6 +699,7 @@ impl RunState<'_, '_> {
                             "CANCELLED",
                             Some((f.submitted_at, observed_at)),
                             acct.clone(),
+                            f.placement.as_ref(),
                         ));
                         JobRecord {
                             selected_backend: f.selected_backend.clone(),
@@ -710,12 +737,13 @@ impl RunState<'_, '_> {
                     _ => unreachable!("non-terminal states filtered above"),
                 };
                 let event_t = record_t(&record.status);
-                emit(
+                emit_with_placement(
                     &mut *events,
                     event_t,
                     &f.rule,
                     Some(&job_id),
                     record.skip_reason.as_deref(),
+                    f.placement.as_ref(),
                 );
                 done.insert(f.rule.clone(), record.status);
                 // Issue #1083: persist the terminal verdict before the

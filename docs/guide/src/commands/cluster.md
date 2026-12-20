@@ -555,8 +555,59 @@ authored `prefer` and restricts eligibility to declared backends in that
 order (`system` stays eligible when listed). A list that excludes every
 backend a rule declares fails closed instead of falling back silently.
 
+### Placement policy (`[cluster.placement]`)
+
+`run --profile` can choose a partition and node per submission from an
+operator-declared pool (issue #1663) instead of pinning every job to one
+static partition:
+
+```toml
+# profiles/slurm.toml
+[cluster]
+backend   = "slurm"
+partition = "cpu"          # used when placement is off or falls back
+account   = "lab"
+
+[cluster.placement]
+partitions = ["cpu", "gpu"]            # ordered pool; required
+strategy   = "most-free"               # first-fit | most-free | least-allocated
+match      = ["memory", "cpus", "gpu"] # request dims that must fit a node
+probe      = "auto"                    # or scontrol | pbsnodes | qhost | bhosts
+probe_timeout = "5s"                   # per attempt; retries once then falls back
+respect_rule_partition = true          # rule resources.partition narrows the pool
+fallback   = "profile-partition"       # profile-partition | fail | scheduler
+```
+
+Before each submission the engine probes the scheduler's normalized node
+inventory (read-only, bounded by `probe_timeout`, retried once on failure
+or an incomplete snapshot), filters nodes by state and by the request
+dimensions in `match` (subtracting this run's in-flight reservations), and
+selects one `(partition, node)` with `first-fit`, `most-free`, or
+`least-allocated`. It submits with scheduler-native override flags
+(SLURM `--partition=<p> [--nodelist=<n>]`; PBS `-q <p> [-l host=<n>]`; SGE
+`-q <p> [-l h=<n>]`; LSF `-q <p> [-m <n>]`), leaving `extra_args` appended
+last in the script. Without `[cluster.placement]` no probe runs and rendered
+scripts and submission argv are byte-identical to previous releases.
+
+The full contract — validation, state rules per scheduler, strategies and
+tie-breaks, array behavior (one decision per chunk, resources checked per
+element), fallback modes, observability (`status.json`, `events.jsonl`,
+`cluster status`, checkpoint `rule_runs.<rule>.placement`), and scheduler
+limitations — is in the [workflow format reference](../reference/workflow-format.md).
+Placement is supported on `slurm`, `pbs`, `sge`, and `lsf` only; a
+`CLUSTER_PLACEMENT` plan-time error/blocker rejects it on cloud backends,
+and invalid values fail closed on `run --profile`, `cluster submit` (real
+and `--dry-run`), and cluster-routed `dry-run --profile`. Static `cluster
+submit` cannot apply per-submission placement, so it validates the table and
+then refuses to render scripts with it — use `run --profile`. Preview the
+policy and eligible pool with cluster-routed `dry-run --profile` (no probe);
+`dry-run --profile <NAME> --resolve-placement` performs one read-only probe
+and prints the would-be choices with a `placement.resolved` array in JSON.
+
 Keys the profile omits fall back to the driver defaults: `max_submitted`
-50, `max_array_size` 1001, `poll_interval` 5s — the authoritative
+50, `max_array_size` 1001, `poll_interval` 5s (`poll_interval` accepts
+whole-second durations such as `30s`/`2m` and millisecond durations such as
+`200ms`) — the authoritative
 [`DriverConfig` table](../reference/execution-backends.md#backenddriver)
 carries the complete knob list. `extra_args` entries are
 emitted as scheduler directives verbatim and are not validated — a typo

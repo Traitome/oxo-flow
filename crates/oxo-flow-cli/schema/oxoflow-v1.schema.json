@@ -730,6 +730,56 @@
           },
           "description": "Operator backend preference list for this cluster profile (issue #1605): when non-empty, only backends named here are candidates (`system` must be listed explicitly), tried in this order instead of the workflow author's `prefer` list."
         },
+        "placement": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Opt-in HPC placement policy (issue #1663): the engine probes the scheduler's normalized node inventory before each submission and picks one (partition, node) from the pool. Supported on slurm, pbs, sge, lsf only; rejected at plan time on cloud/non-HPC backends and by static `cluster submit`.",
+          "required": ["partitions"],
+          "properties": {
+            "partitions": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string" },
+              "uniqueItems": true,
+              "description": "Ordered partition/queue pool. Order is pool priority for first-fit and the final pool-order tie-break for load-aware strategies. Entries must be unique, non-empty, and contain no whitespace or commas."
+            },
+            "strategy": {
+              "type": "string",
+              "enum": ["first-fit", "most-free", "least-allocated"],
+              "default": "first-fit",
+              "description": "Selection strategy: first-fit (pool order, then node name); most-free (most free memory, then free CPUs, free GPUs, pool order, node name); least-allocated (lowest allocated memory fraction, then CPU/GPU fraction, pool order, node name)."
+            },
+            "match": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": { "type": "string", "enum": ["memory", "cpus", "gpu"] },
+              "default": ["memory", "cpus", "gpu"],
+              "description": "Rule request dimensions that must fit the candidate node. A dimension whose node value is unknown fails closed (no match); GPU rules only match nodes with GPUs."
+            },
+            "probe": {
+              "type": "string",
+              "default": "auto",
+              "description": "auto (backend-native) or the backend's native probe name: scontrol (slurm), pbsnodes (pbs), qhost (sge), bhosts (lsf)."
+            },
+            "probe_timeout": {
+              "type": "string",
+              "default": "5s",
+              "description": "Per-probe-attempt timeout as a duration string (default 5s; positive; at most 300s; accepts `500ms`, `5s`, `2m`). Partial snapshots and failures retry once (two attempts) before the configured fallback."
+            },
+            "respect_rule_partition": {
+              "type": "boolean",
+              "default": true,
+              "description": "When true, an explicit rule resources.partition narrows the pool (it must be in the pool, else no candidate -> fallback/fail). When false, placement supersedes the rule partition."
+            },
+            "fallback": {
+              "type": "string",
+              "enum": ["profile-partition", "fail", "scheduler"],
+              "default": "profile-partition",
+              "description": "On probe failure or no fitting node: profile-partition (existing precedence: rule partition else profile partition, no node pin), fail (fail closed; nothing submitted), or scheduler (scheduler-native multi-partition/queue list: Slurm/SGE comma list, LSF quoted space list; rejected on PBS)."
+            }
+          }
+        },
         "partition": {
           "type": "string"
         },

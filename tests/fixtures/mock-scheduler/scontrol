@@ -1,0 +1,47 @@
+#!/bin/bash
+# Mock SLURM scontrol — answers the read-only placement probe
+# `scontrol show node -o` (issue #1663). Other scontrol queries (e.g. the
+# `scontrol show job` log fallback) fail like an unknown job so existing
+# `cluster logs` behaviour is unchanged.
+#
+# Output selection (first match wins):
+#   $MOCK_SCHEDULER_DIR/scontrol.call-<N>   per-call output (N = 1, 2, ...),
+#                                           for transient-partial-snapshot /
+#                                           retry tests
+#   $MOCK_SCHEDULER_DIR/scontrol.out        fixed node inventory
+#   <fixture dir>/nodes.scontrol            bundled two-partition scenario
+#
+# Test knobs:
+#   $MOCK_SCHEDULER_DIR/scontrol.fail       exit 1 (probe failure)
+#   $MOCK_SCHEDULER_DIR/scontrol.delay      sleep <seconds> before answering
+#                                           (probe-timeout tests)
+# Every node-probe invocation is logged to $dir/scontrol-calls.log so
+# feature-off tests can prove no probe ran.
+set -eu
+dir="${MOCK_SCHEDULER_DIR:?MOCK_SCHEDULER_DIR not set}"
+fixture_dir="$(cd "$(dirname "$0")" && pwd)"
+if [ "${1:-}" != "show" ] || [ "${2:-}" != "node" ]; then
+  echo "slurm_load_jobs error: Invalid job id specified" >&2
+  exit 1
+fi
+count_file="$dir/scontrol.count"
+mkdir -p "$dir"
+n=0
+if [ -f "$count_file" ]; then n=$(cat "$count_file"); fi
+n=$((n + 1))
+echo "$n" > "$count_file"
+echo "$*" >> "$dir/scontrol-calls.log"
+if [ -f "$dir/scontrol.fail" ]; then
+  echo "scontrol: error: Unable to contact slurm controller (connect failure)" >&2
+  exit 1
+fi
+if [ -f "$dir/scontrol.delay" ]; then
+  sleep "$(cat "$dir/scontrol.delay")"
+fi
+if [ -f "$dir/scontrol.call-$n" ]; then
+  cat "$dir/scontrol.call-$n"
+elif [ -f "$dir/scontrol.out" ]; then
+  cat "$dir/scontrol.out"
+else
+  cat "$fixture_dir/nodes.scontrol"
+fi

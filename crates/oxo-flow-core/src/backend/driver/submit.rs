@@ -9,8 +9,8 @@
 use super::settle::{RoundCancelContext, handle_required_rule_failure};
 use super::{
     BackendDriver, DriverOptions, InFlight, RequiredFailure, RunState, SettleHook,
-    WhenGateDecision, array_key, deps_ok, emit, record_t, same_dependencies, sanitize,
-    write_status,
+    WhenGateDecision, array_key, deps_ok, emit, emit_with_placement, record_t, same_dependencies,
+    sanitize, write_status_with_placement,
 };
 use crate::backend::{
     SENSITIVE_ENV_FILE_NAME, ScheduledPlan, ScheduledRule, source_sensitive_env_file,
@@ -18,6 +18,7 @@ use crate::backend::{
 };
 use crate::error::{OxoFlowError, Result};
 use crate::executor::{JobRecord, JobStatus};
+use crate::placement::PlacementDecision;
 use chrono::Utc;
 use std::collections::{HashMap, HashSet};
 
@@ -435,7 +436,29 @@ impl RunState<'_, '_> {
                                 }
                             }
                         ));
-                        let base_id = cancel_on_error!(driver.backend.submit(&script_path).await);
+                        // Issue #1663: one placement decision per array chunk
+                        // (all elements share it); the per-element request is
+                        // what must fit, the reservation covers every element.
+                        let placement = cancel_on_error!(
+                            driver
+                                .backend
+                                .choose_placement(&chunk[0].1.rule, chunk.len())
+                                .await
+                        );
+                        let base_id = match driver
+                            .backend
+                            .submit_with_placement(&script_path, placement.as_ref())
+                            .await
+                        {
+                            Ok(id) => id,
+                            Err(error) => {
+                                if let Some(placement) = &placement {
+                                    driver.backend.release_placement(placement).await;
+                                }
+                                let error = placement_context_error(error, placement.as_ref());
+                                return driver.fail_with_cancel(&*inflight, error).await;
+                            }
+                        };
                         let submitted_at = Utc::now();
                         // Register accepted elements before any bookkeeping
                         // write. If job.id, index.json, or status.json
@@ -451,8 +474,12 @@ impl RunState<'_, '_> {
                                     submitted_at,
                                     array_base: Some(base_id.clone()),
                                     env_file: env_file.clone(),
+                                    placement: placement.clone(),
                                 },
                             );
+                        }
+                        if let Some(placement) = &placement {
+                            emit_fallback_warning(&mut *events, &array_rule.name, placement);
                         }
                         cancel_on_error!(
                             write_private(job_dir.join("job.id").as_path(), base_id.as_bytes())
@@ -539,7 +566,7 @@ impl RunState<'_, '_> {
                                     }
                                 },)
                             );
-                            cancel_on_error!(write_status(
+                            cancel_on_error!(write_status_with_placement(
                                 &inst_dir,
                                 &element_id,
                                 &crate::executor::process::mask_sensitive(
@@ -547,11 +574,23 @@ impl RunState<'_, '_> {
                                     opts.sensitive_values,
                                 ),
                                 "PENDING",
+                                placement.as_ref(),
                             ));
-                            emit(&mut *events, "SUBMITTED", c_name, Some(&element_id), None);
+                            emit_with_placement(
+                                &mut *events,
+                                "SUBMITTED",
+                                c_name,
+                                Some(&element_id),
+                                None,
+                                placement.as_ref(),
+                            );
                             if let Some(ref mut hook) = opts.on_submit {
-                                let fut =
-                                    hook(c_name.clone(), element_id.clone(), Some(base_id.clone()));
+                                let fut = hook(
+                                    c_name.clone(),
+                                    element_id.clone(),
+                                    Some(base_id.clone()),
+                                    placement.clone(),
+                                );
                                 if let Err(e) = fut.await {
                                     tracing::warn!(rule = %c_name, error = %e, "checkpoint submit hook failed");
                                 }
@@ -605,7 +644,22 @@ impl RunState<'_, '_> {
                                 }
                             }
                         ));
-                        let job_id = cancel_on_error!(driver.backend.submit(&script_path).await);
+                        let placement =
+                            cancel_on_error!(driver.backend.choose_placement(&c_sr.rule, 1).await);
+                        let job_id = match driver
+                            .backend
+                            .submit_with_placement(&script_path, placement.as_ref())
+                            .await
+                        {
+                            Ok(id) => id,
+                            Err(error) => {
+                                if let Some(placement) = &placement {
+                                    driver.backend.release_placement(placement).await;
+                                }
+                                let error = placement_context_error(error, placement.as_ref());
+                                return driver.fail_with_cancel(&*inflight, error).await;
+                            }
+                        };
                         inflight.insert(
                             job_id.clone(),
                             InFlight {
@@ -614,6 +668,7 @@ impl RunState<'_, '_> {
                                 submitted_at: Utc::now(),
                                 array_base: None,
                                 env_file,
+                                placement: placement.clone(),
                             },
                         );
                         cancel_on_error!(
@@ -624,7 +679,7 @@ impl RunState<'_, '_> {
                                     }
                                 })
                         );
-                        cancel_on_error!(write_status(
+                        cancel_on_error!(write_status_with_placement(
                             &job_dir,
                             &job_id,
                             &crate::executor::process::mask_sensitive(
@@ -632,11 +687,22 @@ impl RunState<'_, '_> {
                                 opts.sensitive_values,
                             ),
                             "PENDING",
+                            placement.as_ref(),
                         ));
                         submitted_this_round += 1;
-                        emit(&mut *events, "SUBMITTED", c_name, Some(&job_id), None);
+                        if let Some(placement) = &placement {
+                            emit_fallback_warning(&mut *events, c_name, placement);
+                        }
+                        emit_with_placement(
+                            &mut *events,
+                            "SUBMITTED",
+                            c_name,
+                            Some(&job_id),
+                            None,
+                            placement.as_ref(),
+                        );
                         if let Some(ref mut hook) = opts.on_submit {
-                            let fut = hook(c_name.clone(), job_id.clone(), None);
+                            let fut = hook(c_name.clone(), job_id.clone(), None, placement.clone());
                             if let Err(e) = fut.await {
                                 tracing::warn!(rule = %c_name, error = %e, "checkpoint submit hook failed");
                             }
@@ -863,4 +929,51 @@ fn dispatch_interrupted(driver: &BackendDriver, deadline: Option<std::time::Inst
         .as_ref()
         .is_some_and(|rx| rx.borrow().is_some());
     cancelled || deadline.is_some_and(|d| std::time::Instant::now() > d)
+}
+
+/// Attach the chosen partition/node to a submission error (issue #1663):
+/// scheduler errors such as an account/partition association failure must
+/// name where the job was routed.
+fn placement_context_error(
+    error: OxoFlowError,
+    placement: Option<&PlacementDecision>,
+) -> OxoFlowError {
+    let Some(decision) = placement else {
+        return error;
+    };
+    let context = decision.error_context();
+    match error {
+        OxoFlowError::Config { message } if message.contains(&context) => {
+            OxoFlowError::Config { message }
+        }
+        OxoFlowError::Config { message } => OxoFlowError::Config {
+            message: format!("{message}; {context}"),
+        },
+        other => OxoFlowError::Config {
+            message: format!("{other}; {context}"),
+        },
+    }
+}
+
+/// Emit one `PLACEMENT_FALLBACK` event + warning log when a policy fell
+/// back (probe failure or no eligible node).
+fn emit_fallback_warning(events: &mut std::fs::File, rule: &str, placement: &PlacementDecision) {
+    let Some(reason) = &placement.fallback_reason else {
+        return;
+    };
+    tracing::warn!(
+        rule = %rule,
+        source = %placement.source,
+        partition = %placement.partition,
+        reason = %reason,
+        "placement fell back instead of choosing a node"
+    );
+    emit_with_placement(
+        events,
+        "PLACEMENT_FALLBACK",
+        rule,
+        None,
+        Some(reason),
+        Some(placement),
+    );
 }

@@ -295,6 +295,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
             rerun,
             resume_failed,
             verify_outputs,
+            resolve_placement,
         } => {
             // Same merge rule as `run`: trailing KEY=VALUE positionals first,
             // --arg entries after (later entries win on duplicate keys). Keep
@@ -319,6 +320,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                 resume_failed,
                 false,
                 verify_outputs,
+                resolve_placement,
             )
             .await?
         }

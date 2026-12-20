@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "docs/schema/oxoflow-v1.schema.json",
-  "schemaSha256": "b16112c3b454a14e11c4d835054b61dbdd87e71c5a9ec1662c0f3b15fa965b71",
+  "schemaSha256": "e30bdf4e03d784a5b689e09de3052c0700381c223c03c98afd120beec60fc477",
   "contexts": {
     "root": {
       "keys": [
@@ -412,6 +412,11 @@
           "key": "partition",
           "description": "",
           "type": "string"
+        },
+        {
+          "key": "placement",
+          "description": "Opt-in HPC placement policy (issue #1663): the engine probes the scheduler's normalized node inventory before each submission and picks one (partition, node) from the pool. Supported on slurm, pbs, sge, lsf only; rejected at plan time on cloud/non-HPC backends and by static `cluster submit`.",
+          "type": "object"
         },
         {
           "key": "poll_interval",

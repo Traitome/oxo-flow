@@ -43,6 +43,7 @@ are up to date is predicted as skipped, exactly as `run` would skip it.
 | `--samples <LIST>` | — | Same semantics as [`run`](run.md#options): `@path` **replaces** the workflow's samples from a samplesheet, `+@path` **appends** (same-name groups merge, new groups added), applied in the given order; names **filter** (or **declare** when the workflow ships no samples), `first:N` (pilot) and `ready` (samples whose entry inputs are complete) **filter**. Filters apply after every sheet operation and combine as a **union**. Repeatable, comma-separated |
 | `--workdir <DIR>` | `-d` | Resolve relative paths against this directory (default: the workflow file's directory) |
 | `--profile <NAME>` | — | Execution profile loaded from `profiles/<NAME>.toml` — the SAME merge semantics as `run` |
+| `--resolve-placement` | — | With a cluster-routed `--profile` whose effective `[cluster]` carries `[cluster.placement]`, perform one read-only scheduler probe (bounded by `probe_timeout`) and print the would-be partition/node choice for each planned rule (JSON `placement.resolved[]`). Never submits or mutates scheduler state; default dry-run performs no probe at all |
 | `--arg <KEY=VALUE>` | — | Set a workflow config value (overrides `[config]` defaults). Repeatable |
 | `KEY=VALUE`… | — | Direct config overrides as trailing positionals (`KEY=VALUE`, `--KEY=VALUE`, `--KEY VALUE`) — the same forms `run` accepts; command flags must come before them |
 | `--rerun` | — | Preview `run --rerun`: every rule in the execution set is forced (`when`-false rules still skip) |
@@ -277,6 +278,17 @@ exiting 0 and recommending execution (issue #1646):
   stale domain whose producer is now invalidated is not replayed. `when`-false
   and otherwise skipped rules outside the execution set are not offenders.
   Local plans and non-cluster profiles keep honoring these directives.
+- **Cluster placement policy validation** (issue #1663) — when a
+  cluster-routed `--profile` carries `[cluster.placement]`, the table is
+  validated with the same rules as `run --profile` and `cluster submit`:
+  unknown/invalid values (empty or duplicate partitions, whitespace or comma
+  in a partition, unknown strategy/fallback/match dimension, empty match,
+  mismatched probe, non-positive or over-300s probe_timeout) and placement on
+  a non-HPC/cloud backend block the plan with
+  `code: "CLUSTER_PLACEMENT"`, `kind: "cluster_plan_gate"`,
+  `directive: "[cluster.placement]"`, `rules: []`, and the shared actionable
+  `message`. Unknown placement keys in the workflow are rejected earlier by
+  the key whitelist (`E017`).
 
 When blocked, the plan still renders (so the broken rule and its command are
 visible), but `dry-run` exits non-zero **after** printing its (human or
@@ -330,9 +342,11 @@ values/instance bindings, `code: "MISSING_SOURCE"` /
 `kind: "missing_source"` for absent required sources, and the cluster plan
 gates (`kind: "cluster_plan_gate"`) with
 `code: "CLUSTER_CHECKPOINT_REENTRY"` / `"CLUSTER_LOCALRULE"` /
-`"CLUSTER_SCRATCH"`, `directive`, `rules` (sorted
-offenders; `rule` is also present when exactly one rule declares it), and
-the shared actionable `message`; `blocked` is empty on an executable plan.
+`"CLUSTER_SCRATCH"` (rule directives; `directive`, `rules` sorted
+offenders; `rule` is also present when exactly one rule declares it) or
+`"CLUSTER_PLACEMENT"` (cluster-level `[cluster.placement]` validation;
+`directive: "[cluster.placement]"`, `rules: []`), and the shared actionable
+`message`; `blocked` is empty on an executable plan.
 `optional_skipped` is
 shared with `validate --json` when both judge the same effective config and
 workdir (`validate` always resolves against the workflow file's directory;
@@ -547,7 +561,13 @@ prediction is machine-readable:
 }
 ```
 
-Top-level fields: `"profile"` (the `--profile` name, when given) and
+Top-level fields: `"profile"` (the `--profile` name, when given),
+`"placement"` (issue #1663; `null` unless the plan is cluster-routed with a
+valid `[cluster.placement]`: an object with `policy` — effective
+`partitions`, `strategy`, `match`, `probe`, `probe_timeout`,
+`respect_rule_partition`, `fallback` — and `eligible_pool`, plus `resolved`
+(`[{rule, partition, node, source, strategy?, fallback_reason?}]`) only when
+`--resolve-placement` was passed), and
 `"reference_builds"` (reference names the run would build — a missing output,
 a newer source, or a changed definition/source/config fingerprint, evaluated
 with the same freshness helper as `run`; `--skip-ref-build` empties the list;
@@ -721,7 +741,14 @@ duplicate key keeps the `--arg` value). Sensitive overrides
 (`[config] key = { sensitive = true }`) are omitted from the suggestion so
 their values never echo into terminal output. A cluster-routed profile
 suggests `oxo-flow run <workflow> --profile <name>` without the local-only
-`-j` counter; a local plan keeps `-j <n>`.
+`-j` counter; a local plan keeps `-j <n>`. A cluster-routed profile with
+`[cluster.placement]` also prints the effective policy and eligible pool
+(human `Placement:` block; JSON `placement.policy` / `eligible_pool`) without
+probing the scheduler. Passing `--resolve-placement` runs one explicit
+read-only probe and adds the per-rule would-be choices under
+`Placement: resolved (read-only probe, nothing submitted)` / JSON
+`placement.resolved[]`; the flag requires a cluster-routed profile with
+`[cluster.placement]` and never submits a job.
 
 Pre-plan failures include the two shared plan-time gates, so dry-run and
 `run` refuse the same workflows with the same words: an undefined

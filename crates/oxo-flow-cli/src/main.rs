@@ -482,6 +482,17 @@ pub enum Commands {
                     checkpoint or output files"
         )]
         verify_outputs: bool,
+        /// Read-only placement resolution for a cluster-routed profile with
+        /// `[cluster.placement]`: probes the scheduler and prints the
+        /// would-be partition/node choice per planned rule. Never submits or
+        /// mutates scheduler state; default dry-run does not probe at all.
+        #[arg(
+            long,
+            help = "With a cluster-routed --profile and [cluster.placement], probe the scheduler \
+                    read-only (bounded by probe_timeout) and print the would-be partition/node \
+                    choice for each planned rule without submitting. Default dry-run never probes"
+        )]
+        resolve_placement: bool,
     },
     /// Validate a .oxoflow workflow file.
     Validate {

@@ -120,6 +120,7 @@ fn record_job(ck: &mut CheckpointState, rule: &str, job_id: &str, array_base: Op
             array_base: array_base.map(str::to_string),
             backend: "slurm".to_string(),
             submitted_at: chrono::Utc::now(),
+            placement: None,
         },
     );
 }

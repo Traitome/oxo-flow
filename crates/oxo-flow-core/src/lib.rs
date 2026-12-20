@@ -61,6 +61,7 @@ pub mod git;
 pub mod hardware;
 mod module_probe;
 pub mod output_pattern;
+pub mod placement;
 pub mod plugin;
 pub mod protected;
 pub mod readiness;

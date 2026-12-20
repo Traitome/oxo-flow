@@ -164,6 +164,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                     false,
                     deep,
                     false,
+                    false,
                 )
                 .await
             );

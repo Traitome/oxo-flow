@@ -207,10 +207,22 @@ const CLUSTER_KEYS: &[&str] = &[
     "max_array_size",
     "max_submitted",
     "partition",
+    "placement",
     "poll_interval",
     "singularity_sifs",
     "volume",
     "walltime",
+];
+
+/// Keys of the `[cluster.placement]` table (issue #1663).
+const PLACEMENT_KEYS: &[&str] = &[
+    "fallback",
+    "match",
+    "partitions",
+    "probe",
+    "probe_timeout",
+    "respect_rule_partition",
+    "strategy",
 ];
 
 /// Keys of the `[cluster.volume]` table (shared-filesystem declaration for
@@ -561,6 +573,7 @@ fn nested_table(key: &str) -> Option<&'static [&'static str]> {
         "environment" => Some(ENVIRONMENT_KEYS),
         "gpu_spec" => Some(GPU_SPEC_KEYS),
         "metadata_schema" => Some(METADATA_SCHEMA_KEYS),
+        "placement" => Some(PLACEMENT_KEYS),
         "plugins" => Some(PLUGINS_KEYS),
         "report" => Some(REPORT_KEYS),
         "resource_budget" => Some(RESOURCE_BUDGET_KEYS),
@@ -1025,6 +1038,53 @@ mod tests {
             shell = "true"
         "#;
         assert!(errors(toml).is_empty(), "{:?}", errors(toml));
+    }
+
+    #[test]
+    fn accepts_cluster_placement_and_reports_a_typo() {
+        // Issue #1663: `[cluster.placement]` is a whitelisted nested table
+        // with actionable typo suggestions.
+        let toml = r#"
+            [workflow]
+            name = "wf"
+
+            [cluster]
+            backend = "slurm"
+            partition = "cpu"
+
+            [cluster.placement]
+            partitions = ["cpu", "gpu"]
+            strategy = "most-free"
+            match = ["memory", "cpus", "gpu"]
+            probe = "auto"
+            probe_timeout = "5s"
+            respect_rule_partition = true
+            fallback = "profile-partition"
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+        "#;
+        assert!(errors(toml).is_empty(), "{:?}", errors(toml));
+
+        let typo = r#"
+            [cluster]
+            backend = "slurm"
+
+            [cluster.placement]
+            partition = ["cpu"]
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+        "#;
+        let errs = errors(typo);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("unknown key 'partition' in [cluster].placement")
+                && errs[0].contains("did you mean 'partitions'?"),
+            "{errs:?}"
+        );
     }
 
     // ---- typo'd keys ---------------------------------------------------------
@@ -1588,6 +1648,7 @@ mod tests {
             (REPORT_KEYS, "/properties/report"),
             (CLUSTER_KEYS, "/properties/cluster"),
             (VOLUME_KEYS, "/properties/cluster/properties/volume"),
+            (PLACEMENT_KEYS, "/properties/cluster/properties/placement"),
             (CITATION_KEYS, "/properties/citation"),
             (INCLUDE_KEYS, "/properties/include/items"),
             (ENGINE_KEYS, "/properties/engine"),

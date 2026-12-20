@@ -743,6 +743,11 @@ pub struct RuleRunRecord {
     /// when the rule declares no environment backend or in legacy checkpoints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selected_backend: Option<String>,
+    /// Placement decision recorded at cluster submission time (issue
+    /// #1663): chosen partition/node and placement source. Absent for local
+    /// runs and when `[cluster.placement]` was not configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<crate::placement::PlacementDecision>,
 }
 
 /// AI-repair loop outcome (issue #1164): what the engine did after a rule
@@ -869,6 +874,11 @@ pub struct ClusterJobRecord {
     pub backend: String,
     /// When the scheduler accepted the job (UTC).
     pub submitted_at: DateTime<Utc>,
+    /// Placement decision recorded at submission time (issue #1663):
+    /// chosen partition/node and placement source. Absent when placement
+    /// was not configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<crate::placement::PlacementDecision>,
 }
 
 /// Identity of the cluster run that wrote a checkpoint (issue #1427).
@@ -2250,6 +2260,24 @@ impl CheckpointState {
             }
         }
         let tails_text = crate::executor::rule_logs::capture_tails(record, tails);
+        // Preserve the submission-time placement decision across the
+        // terminal record update (issue #1663): the cluster path folds the
+        // same terminal record twice (settle hook + post-run loop), so a
+        // same-attempt re-fold keeps the placement, while a later local or
+        // non-placed attempt must not inherit an old cluster placement.
+        let new_status = record.status.to_string();
+        let previous_placement = self.rule_runs.get(&record.rule).and_then(|run| {
+            let in_flight = run
+                .status
+                .as_deref()
+                .is_none_or(|status| matches!(status, "pending" | "running"));
+            let same_attempt = run.status.as_deref() == Some(new_status.as_str())
+                && run.started_at == record.started_at
+                && run.finished_at == record.finished_at;
+            (in_flight || same_attempt)
+                .then(|| run.placement.clone())
+                .flatten()
+        });
         self.rule_runs.insert(
             record.rule.clone(),
             RuleRunRecord {
@@ -2268,6 +2296,7 @@ impl CheckpointState {
                 skip_reason: record.skip_reason.clone(),
                 signal: record.signal,
                 selected_backend: record.selected_backend.clone(),
+                placement: previous_placement,
             },
         );
     }
@@ -2305,6 +2334,7 @@ impl CheckpointState {
             let started_at = existing.started_at;
             let finished_at = existing.finished_at;
             let selected_backend = existing.selected_backend.clone();
+            let placement = existing.placement.clone();
             self.rule_runs.insert(
                 rule.to_string(),
                 RuleRunRecord {
@@ -2323,6 +2353,7 @@ impl CheckpointState {
                     skip_reason: Some(skip_reason),
                     signal,
                     selected_backend,
+                    placement,
                 },
             );
         }
@@ -4413,6 +4444,7 @@ mod tests {
                 array_base: Some("44".to_string()),
                 backend: "slurm".to_string(),
                 submitted_at,
+                placement: None,
             },
         );
         ck.record_cluster_job(
@@ -4422,6 +4454,7 @@ mod tests {
                 array_base: None,
                 backend: "slurm".to_string(),
                 submitted_at,
+                placement: None,
             },
         );
         let with_jobs = ck.to_json().unwrap();

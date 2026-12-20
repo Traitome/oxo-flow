@@ -272,6 +272,10 @@ fn job_config(cluster: &ClusterProfile) -> Result<(ClusterBackend, ClusterJobCon
         }
     }
     validate_singularity_sifs(&cluster.singularity_sifs, backend)?;
+    if let Some(placement) = &cluster.placement {
+        oxo_flow_core::placement::validate_placement(placement, backend)
+            .map_err(|message| anyhow::anyhow!("{message}"))?;
+    }
     Ok((
         backend,
         ClusterJobConfig {
@@ -2037,8 +2041,7 @@ pub(crate) async fn run_on_cluster(
             .unwrap_or(driver_defaults.max_array_size),
         no_arrays: false,
         poll_interval: cluster
-            .poll_interval_secs()
-            .map(std::time::Duration::from_secs)
+            .poll_interval_duration()
             .unwrap_or(driver_defaults.poll_interval),
         // No wall-clock budget: cluster jobs legitimately sit in the queue
         // for hours. Cancellation is the user's signal call (below).
@@ -2079,6 +2082,7 @@ pub(crate) async fn run_on_cluster(
     // other backends resolve routed names through their own channel
     // (issue #1120 / ledger RB-12).
     let executor = ClusterExecutor::new(backend, cluster_config)
+        .with_placement(cluster.placement.clone())?
         .with_workdir(args.workdir.to_path_buf())
         // K8s Job names carry this scope so a re-run never collides with the
         // previous run's completed Jobs (issue #1158 live campaign).
@@ -2140,7 +2144,8 @@ pub(crate) async fn run_on_cluster(
     let submit_pending_images = op_pending_images.clone();
     let on_submit = move |rule: String,
                           job: String,
-                          array_base: Option<String>|
+                          array_base: Option<String>,
+                          placement: Option<oxo_flow_core::placement::PlacementDecision>|
           -> std::pin::Pin<
         Box<dyn std::future::Future<Output = oxo_flow_core::error::Result<()>> + Send>,
     > {
@@ -2193,6 +2198,7 @@ pub(crate) async fn run_on_cluster(
                     array_base,
                     backend: backend_name,
                     submitted_at: chrono::Utc::now(),
+                    placement: placement.clone(),
                 },
             );
             let selected_backend = {
@@ -2226,6 +2232,13 @@ pub(crate) async fn run_on_cluster(
                 // inline-only keeps it sidecar-free (nothing to reference).
                 &oxo_flow_core::executor::TailCapture::inline_only(),
             );
+            // Issue #1663: persist the placement decision on the rule-run
+            // record; later terminal record updates preserve it.
+            if let Some(placement) = placement
+                && let Some(run) = ck.rule_runs.get_mut(&rule)
+            {
+                run.placement = Some(placement);
+            }
             // M-7: this hook is awaited inline inside the driver's submit
             // loop — the blocking save would park the executor thread on
             // disk I/O per submission.

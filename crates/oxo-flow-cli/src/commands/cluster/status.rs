@@ -104,16 +104,21 @@ pub(super) async fn status_command(
                 .unwrap_or(8)
                 .max("instance".len());
             eprintln!(
-                "  {:<width$}  {:<8}  {:<10}  {:<10}  exit",
-                "instance", "job", "state", "elapsed"
+                "  {:<width$}  {:<8}  {:<10}  {:<10}  {:<12}  exit",
+                "instance", "job", "state", "elapsed", "placement"
             );
             for instance in instances.iter().take(STATUS_ROW_LIMIT) {
                 eprintln!(
-                    "  {:<width$}  {:<8}  {:<10}  {:<10}  {}",
+                    "  {:<width$}  {:<8}  {:<10}  {:<10}  {:<12}  {}",
                     instance.instance,
                     instance.job_id.as_deref().unwrap_or("-"),
                     instance.state,
                     instance.elapsed_label(),
+                    instance
+                        .placement
+                        .as_ref()
+                        .map(|p| p.label())
+                        .unwrap_or_else(|| "-".to_string()),
                     instance
                         .exit_code
                         .map(|code| code.to_string())
