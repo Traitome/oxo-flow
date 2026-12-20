@@ -4497,14 +4497,13 @@ endpoints — it does not bypass them.</p>
 </span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>     validation errors feed the orchestrator's correction loop (bounded)
 </span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>Output: { pipeline_id, toml_content, explanation, alternatives, confidence,
 </span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>          provider, model, fallback_used, attempts }
-</span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>
-</span><span id="__span-1-19"><a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a>**Draft id semantics**: the returned `pipeline_id` is an unsaved draft id —
-</span><span id="__span-1-20"><a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a>the generated TOML lives only in the server's in-memory request cache and is
-</span><span id="__span-1-21"><a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a>never persisted to the pipeline store. `GET /api/pipelines/{pipeline_id}`
-</span><span id="__span-1-22"><a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a>returns 404 for it. To keep a translated pipeline, save the returned
-</span><span id="__span-1-23"><a id="__codelineno-1-23" name="__codelineno-1-23" href="#__codelineno-1-23"></a>`toml_content` yourself (e.g. `POST /api/pipelines` or `oxo-flow run`), then
-</span><span id="__span-1-24"><a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a>pass the resulting saved id to `POST /api/ai/optimize`.
 </span></code></pre></div>
+<p><strong>Draft id semantics</strong>: the returned <code>pipeline_id</code> is an unsaved draft id —
+the generated TOML lives only in the server's in-memory request cache and is
+never persisted to the pipeline store. <code>GET /api/pipelines/{pipeline_id}</code>
+returns 404 for it. To keep a translated pipeline, save the returned
+<code>toml_content</code> yourself (e.g. <code>POST /api/pipelines</code> or <code>oxo-flow run</code>), then
+pass the resulting saved id to <code>POST /api/ai/optimize</code>.</p>
 <p>The attribution fields are additive: <code>provider</code>/<code>model</code> name the backend that
 actually produced the pipeline, <code>fallback_used</code> says whether an earlier
 provider failed, and <code>attempts[]</code> (<code>{provider, model, success, reason}</code>)

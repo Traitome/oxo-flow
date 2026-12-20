@@ -5043,7 +5043,10 @@ and confirm the matching scenario turns red before reverting.</p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">#</a></h2>
 <ul>
 <li>MkDocs source: <code>docs/guide/src/</code></li>
+<li>Simplified Chinese source: <code>docs/guide/src-zh/</code> (synchronized from the English source; do not hand-copy the tree)</li>
 <li>Build locally: <code>cd docs/guide &amp;&amp; mkdocs serve</code></li>
+<li>Build Chinese locally: <code>cd docs/guide &amp;&amp; mkdocs serve --config-file mkdocs.zh.yml</code></li>
+<li>Translation maintenance: <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/guide/i18n/README.md"><code>docs/guide/i18n/README.md</code></a>; <code>make docs-i18n-check</code> runs the unit tests and offline freshness gate</li>
 <li>API docs: <code>cargo doc --workspace --open</code></li>
 <li>When CLI behavior changes, update the corresponding command reference page</li>
 </ul>
@@ -5057,6 +5060,19 @@ itself. Markdown structure is gated separately by <code>make docs-lint</code>
 <code>AGENTS.md</code>): a merged <code>||</code> table row silently drops the extra cells in
 every renderer, which is how a whole ROADMAP maturity row once stopped
 rendering.</p>
+<p>Chinese documentation is a complete, separately built edition rather than a
+language plugin inside the English build. The initial edition was authored
+directly by coding agents; later updates can use the OpenAI-compatible
+provider configured in <code>docs/guide/i18n/config.json</code> with at most two workers.
+The PR <code>docs-strict</code> job builds
+both configurations; <code>make ci</code> runs the translation unit tests plus the
+offline source/target hash and protected-content gate. English remains the
+canonical source. A documentation PR that changes English pages must include
+the regenerated Chinese pages and <code>docs/guide/i18n/state.json</code> from
+<code>python3 -I scripts/translate_docs.py translate --workers 2</code>, reviewed with
+the same change. Release-version rebases are deterministic and do not invoke
+a model. The deploy job uses mike <code>--deploy-prefix zh</code>, preserving English
+URLs and publishing the same versions under <code>/zh/&lt;version&gt;/</code>.</p>
 <p>The header version/stars widget is rendered <strong>at build time</strong> from
 <code>extra.source</code> (see <code>overrides/partials/source.html</code> and the <code>Inject docs
 source facts</code> step in the <code>deploy-pages</code> CI job), not fetched from
