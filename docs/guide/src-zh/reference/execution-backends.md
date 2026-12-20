@@ -8,6 +8,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -94,7 +95,7 @@ pub trait ExecutorBackend: Send + Sync {
 
 | 后端 | 探测命令 | 解析字段 | 提交覆盖（脚本路径之前） |
 |---|---|---|---|
-| SLURM | `scontrol show node -o` | `NodeName`、`Partitions`、`State`（基本 `IDLE`/`MIXED`/`ALLOCATED` 加可选安全标志 `DYNAMIC`、`DYNAMIC_NORM`、`CLOUD`）、`CPUAlloc`/`CPUTot`、`RealMemory`、`AllocMem`/`AllocTRES mem` 或 CR_CPU 集群上的 `FreeMem`、`CfgTRES gres/gpu`（或带类型的 `gres/gpu:<model>`）或剥离 `(...)` 后缀的 `Gres gpu:…` | `--partition=<p> [--nodelist=<n>]`；调度器回退 `--partition=p1,p2` |
+| SLURM | `scontrol show node -o` | `NodeName`、`Partitions`（缺失、空或 `(null)` 的 `Partitions` 节点作为池外节点跳过）、`State`（基本 `IDLE`/`MIXED`/`ALLOCATED` 加可选安全标志 `DYNAMIC`、`DYNAMIC_NORM`、`CLOUD`）、`CPUAlloc`/`CPUTot`、`RealMemory`、`AllocMem`/`AllocTRES mem` 或 CR_CPU 集群上的 `FreeMem`、`CfgTRES gres/gpu`（或带类型的 `gres/gpu:<model>`）或剥离 `(...)` 后缀的 `Gres gpu:…` | `--partition=<p> [--nodelist=<n>]`；调度器回退 `--partition=p1,p2` |
 | PBS/Torque | `pbsnodes -a`（文本或可识别 JSON） | PBS Pro：`state`、`queue`、`resources_available.ncpus`/`mem`、`resources_assigned.*`，可选 `ngpus`/`gpus`；TORQUE：`state`、`np`、复合 `status`（`ncpus`、`totmem`/`physmem`/`availmem`，单位 kb）、`jobs` 列表（`slot/jobid`、`jobid/slot`、独立 jobid）、NUMA `available_cores`/`available_threads`、`gpus`/`gres` | `-q <p> -l` 加完整资源列表：PBS Pro 保留脚本资源并加 `host=<n>`；TORQUE 用 `nodes=<n>:ppn=<threads>` 替换 `nodes=` 并保留所有其他脚本资源；计划期拒绝调度器回退 |
 | SGE | `qhost -q -F -st`（旧版 SGE 拒绝 `-st` 时回退 `qhost -q -F`） | 按表头索引的 `NCPU`、`MEMTOT`、`MEMUSE`；队列行 `<qname> <type> <reserved>/<used>/<avail> [state]`（可用状态仅空/`-`）；资源行 `<src>:<name>=<value>`，含小数 `gpu` 计数（`2.000000[/4.000000]`） | `-q <p> [-l h=<n>]`；调度器回退 `-q p1,p2` |
 | LSF | `bhosts -X`、`lshosts`、`lsload`、`bqueues -l <partition>`，可选 `bhosts -gpu` | 来自 `bhosts` 的状态/`MAX`/`NJOBS`；来自 `lshosts` 的 `ncpus`/`maxmem`/`RESOURCES ngpus=`；来自 `lsload` 的可用 `mem`；来自 `bqueues` 的 `HOSTS`（`all`、`alllocal`、`allremote`、`none`、主机组、冒号带空格的节键）；来自 `bhosts -gpu` 的 GPU 行 | `-q <p> [-m <n>]`；调度器回退 `-q "p1 p2"` |
