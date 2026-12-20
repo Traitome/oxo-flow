@@ -8,6 +8,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -576,13 +577,13 @@ respect_rule_partition = true          # a rule's resources.partition narrows th
 fallback   = "profile-partition"       # or "fail" / "scheduler"
 ```
 
-每次提交前，引擎运行后端的只读节点探测（SLURM `scontrol show node -o`；PBS/TORQUE `pbsnodes -a`；SGE `qhost -q -F -st`，回退到 `-q -F`；LSF `bhosts`/`lshosts`/`lsload`/`bqueues`），拒绝不可用节点状态（SLURM 仅允许不带状态标志的基本 IDLE/MIXED/ALLOCATED；PBS/TORQUE 的 down/offline/stale/unknown/...；SGE 的 disabled/suspended/alarm/unknown/error 队列状态；LSF 的 closed/非 `ok`），按 `match` 中的请求维度减去本次运行尚未被调度器反映的在途预留来过滤节点，并按规则选择一个 `(partition, node)`（`first-fit`：池/节点顺序；`most-free`：最大空闲内存/CPU/GPU；`least-allocated`：最低已分配比例）。已反映某预留分配的较新探测会减少该预留的扣除量，因此容量绝不会被重复计算。数组每个块取一个决策，逐元素检查资源，并让块预留跨正在结算的元素引用计数（仅在最后一个元素结算后释放）。提交使用调度器 CLI 覆盖（`--partition/--nodelist`、`-q`、PBS Pro 的 `-l host=` / TORQUE 的 `-l nodes=`、`-l h=`、`-m`）；这些命令行覆盖优先于脚本指令（包括 `extra_args`，它们仍按历史位置保留在脚本中）。
+每次提交前，引擎运行后端的只读节点探测（SLURM `scontrol show node -o`；PBS/TORQUE `pbsnodes -a`；SGE `qhost -q -F -st`，回退到 `-q -F`；LSF `bhosts`/`lshosts`/`lsload`/`bqueues`），拒绝不可用节点状态（SLURM 仅允许基本 IDLE/MIXED/ALLOCATED，可选安全标志 DYNAMIC/DYNAMIC_NORM/CLOUD；PBS/TORQUE 的 down/offline/stale/unknown/...；SGE 的 disabled/suspended/alarm/unknown/error 队列状态；LSF 的 closed/非 `ok`），按 `match` 中的请求维度减去本次运行尚未被调度器反映的在途预留来过滤节点，并按规则选择一个 `(partition, node)`（`first-fit`：池/节点顺序；`most-free`：最大空闲内存/CPU/GPU；`least-allocated`：最低已分配比例）。较新探测仅在其观测分配高出基线并覆盖整个预留时才将该预留记为已反映；较小的增量保守地视为外部分配，预留保持完整计数（因此容量绝不会被重复计算，代价是当外部作业分配至少等于某个预留大小时会过度扣除）。数组每个块取一个决策，逐元素检查资源，并让块预留跨正在结算的元素引用计数（仅在最后一个元素结算后释放）。提交使用调度器 CLI 覆盖（`--partition/--nodelist`、`-q`，以及 PBS/TORQUE 的完整资源列表 `-l`：PBS Pro 保留脚本资源并加 `host=<n>`，TORQUE 用 `nodes=<n>:ppn=<threads>` 替换 `nodes=`；SGE `-l h=`，LSF `-m`）；这些命令行覆盖优先于脚本指令（包括 `extra_args`，它们仍按历史位置保留在脚本中）。
 
 探测超时（杀死进程组并准确报告小数时长）、非零退出、输出格式错误或不完整快照（已配置的池分区没有任何报告节点）会重试一次，然后采用 `fallback`：`profile-partition`（默认；既有规则/profile 优先级，无节点固定，警告事件 `PLACEMENT_FALLBACK`）、`fail`（失败关闭，不提交任何内容）或 `scheduler`（将池交给调度器作为其原生多分区/队列请求；PBS 上拒绝）。终止性探测失败在每次运行内缓存 30s，使大规模就绪波次不会重复超时链。`fallback = "fail"` 同样在成功探测但没有匹配节点时适用。
 
 每个决策都可观测：`status.json` 和 `events.jsonl` 携带 `placement: {partition, node, source, strategy?, fallback_reason?}`（无节点固定时 `node` 为 `"scheduler"`；名为 `scheduler` 的真实节点仍会被固定），`cluster status` 打印放置列并在 `--json` 中包含 `placement`，检查点记录 `rule_runs.<rule>.placement`。启用放置的 `WAITING` 事件在可用时包含调度器待处理原因（SLURM 上 `squeue %r`，PBS 上 `qstat -f` 注释）；放置关闭时不运行原因查询，文本保持 `pending for Ns`。提交错误会指明所选分区和节点。
 
-使用 `dry-run --profile <NAME>` 预览策略和合格池（不探测）；添加 `--resolve-placement` 执行一次只读探测，将计划规则归入预期数组块（相同模板、签名和依赖，按 `max_array_size`/`max_submitted` 分块），核算块预留，并打印预期选择而不提交。`[cluster.placement]` 仅支持 SLURM、PBS、SGE 和 LSF——云/非 HPC 后端在计划期拒绝它（`CLUSTER_PLACEMENT`），静态 `cluster submit` 也拒绝它，因为无法为手动提交解析放置。完整参考（验证错误、各调度器状态/字段规则、决胜规则、CR_CPU 内存、TORQUE/SGE/LSF 解析、回退语义和后端限制）见[工作流格式参考](../reference/workflow-format.md)。
+使用 `dry-run --profile <NAME>` 预览策略和合格池（不探测）；添加 `--resolve-placement` 执行一次只读探测，打印选择的近似预览。它按数组签名（模板、指令、依赖）静态分批计划规则，上限为 `min(max_array_size, max_submitted)`，并核算静态块预留；它不模拟每轮配额、运行时 `when` 门禁、结算时机或跨规则在途竞争，因此实际运行可能以不同方式拆分块。`[cluster.placement]` 仅支持 SLURM、PBS、SGE 和 LSF——云/非 HPC 后端在计划期拒绝它（`CLUSTER_PLACEMENT`），静态 `cluster submit` 也拒绝它，因为无法为手动提交解析放置。完整参考（验证错误、各调度器状态/字段规则、决胜规则、CR_CPU 内存、TORQUE/SGE/LSF 解析、回退语义和后端限制）见[工作流格式参考](../reference/workflow-format.md)。
 
 ### 集群参数表面 {#cluster-flag-surface}
 

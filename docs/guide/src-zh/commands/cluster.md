@@ -444,9 +444,9 @@ respect_rule_partition = true          # rule resources.partition narrows the po
 fallback   = "profile-partition"       # profile-partition | fail | scheduler
 ```
 
-每次提交前，引擎探测调度器的归一化节点清单（只读、受 `probe_timeout` 约束，超时后杀死进程组，失败或不完整快照时重试一次），按状态以及 `match` 中的请求维度过滤节点（仅扣除本次运行尚未被调度器反映的在途预留，避免新快照中的分配被重复计数），并用 `first-fit`、`most-free` 或 `least-allocated` 选择一个 `(partition, node)`。它通过调度器原生的覆盖标志提交（SLURM `--partition=<p> [--nodelist=<n>]`；PBS Pro/OpenPBS `-q <p> [-l host=<n>]`；TORQUE `-q <p> [-l nodes=<n>]`；SGE `-q <p> [-l h=<n>]`；LSF `-q <p> [-m <n>]`）。放置的 CLI 覆盖优先于脚本指令，包括 `extra_args`；没有 `[cluster.placement]` 时不运行探测，渲染脚本和提交 argv 与之前版本逐字节一致。终止性探测失败在本次运行内缓存 30s，使大规模就绪波次不会重复超时链。
+每次提交前，引擎探测调度器的归一化节点清单（只读、受 `probe_timeout` 约束，超时后杀死进程组，失败或不完整快照时重试一次），按状态以及 `match` 中的请求维度过滤节点（仅扣除本次运行尚未被调度器反映的在途预留；只有新快照分配完全覆盖预留时才视为已反映），并用 `first-fit`、`most-free` 或 `least-allocated` 选择一个 `(partition, node)`。它通过调度器原生的覆盖标志提交（SLURM `--partition=<p> [--nodelist=<n>]`；PBS Pro/OpenPBS `-q <p> -l` 加脚本资源及 `host=<n>`；TORQUE `-q <p> -l` 加 `nodes=<n>:ppn=<threads>` 及脚本资源；SGE `-q <p> [-l h=<n>]`；LSF `-q <p> [-m <n>]`）。完整的 PBS/TORQUE `-l` 列表保留 mem/gpu/walltime，因为命令行 `qsub -l` 会替换脚本的 `#PBS -l` 列表。放置的 CLI 覆盖优先于脚本指令，包括 `extra_args`；没有 `[cluster.placement]` 时不运行探测，渲染脚本和提交 argv 与之前版本逐字节一致。终止性探测失败在本次运行内缓存 30s，使大规模就绪波次不会重复超时链。
 
-完整契约——验证、各调度器的状态规则、策略与决胜规则、数组行为（每个块一个决策、逐元素检查资源，预留跨正在结算的元素引用计数）、CR_CPU 内存、TORQUE/SGE/LSF 解析、回退模式、可观测性（`status.json`、`events.jsonl`、`cluster status`、检查点 `rule_runs.<rule>.placement`）以及调度器限制——见[工作流格式参考](../reference/workflow-format.md)。放置仅支持 `slurm`、`pbs`、`sge` 与 `lsf`；`CLUSTER_PLACEMENT` 计划期错误/阻断器会在云后端上拒绝它，无效值会在 `run --profile`、`cluster submit`（真实与 `--dry-run`）以及集群路由的 `dry-run --profile` 上失败关闭。静态 `cluster submit` 无法应用逐提交放置，因此它会验证该表，然后拒绝渲染带该表的脚本——请改用 `run --profile`。使用集群路由的 `dry-run --profile` 预览策略和合格池（不探测）；`dry-run --profile <NAME> --resolve-placement` 执行一次只读探测，并打印预期选择（数组块按元素数量计入），以 JSON 中的 `placement.resolved` 数组给出。
+完整契约——验证、各调度器的状态规则、策略与决胜规则、数组行为（每个块一个决策、逐元素检查资源，预留跨正在结算的元素引用计数）、CR_CPU 内存、TORQUE/SGE/LSF 解析、回退模式、可观测性（`status.json`、`events.jsonl`、`cluster status`、检查点 `rule_runs.<rule>.placement`）以及调度器限制——见[工作流格式参考](../reference/workflow-format.md)。放置仅支持 `slurm`、`pbs`、`sge` 与 `lsf`；`CLUSTER_PLACEMENT` 计划期错误/阻断器会在云后端上拒绝它，无效值会在 `run --profile`、`cluster submit`（真实与 `--dry-run`）以及集群路由的 `dry-run --profile` 上失败关闭。静态 `cluster submit` 无法应用逐提交放置，因此它会验证该表，然后拒绝渲染带该表的脚本——请改用 `run --profile`。使用集群路由的 `dry-run --profile` 预览策略和合格池（不探测）；`dry-run --profile <NAME> --resolve-placement` 执行一次只读探测，并打印近似预览（按静态签名分批，上限为 `min(max_array_size, max_submitted)`；不模拟每轮配额/运行时 `when`/结算），以 JSON 中的 `placement.resolved` 数组给出。
 
 配置省略的键回退到驱动器默认值：`max_submitted` 50、`max_array_size` 1001、`poll_interval` 5s（`poll_interval` 接受整秒时长如 `30s`/`2m`，以及毫秒时长如 `200ms`）——完整参数列表以 [`DriverConfig` 表](../reference/execution-backends.md#backenddriver)为准。`extra_args` 条目作为调度器指令原样输出且不验证——拼写错误会按原样到达调度器。放置的命令行覆盖标志优先于这些条目写入脚本的任何分区/节点指令。
 
@@ -611,6 +611,7 @@ max_array_size = 1001   # optional — the scheduler's MaxArraySize; larger
 - `status`、`cancel` 和 `logs` 主动执行原生集群命令（`squeue`、`scancel` 等）。`status` 捕获调度器输出并解析为每作业一个规范状态（pending / running / completed / failed / cancelled / unknown）；显式请求的 ID 离开队列后回退到调度器计费存储（`sacct`、`qstat -x`、`qacct`、`bacct`），因此已完成作业报告真实最终状态而非“不在队列”。无 ID 列表仅显示活跃（排队或运行）作业——这是调度器自身报告内容
 - 提交前确保所需环境（conda 环境、docker 镜像等）在集群节点可用
 - SLURM/PBS/SGE/LSF 上规则互相依赖的工作流使用 `--with-dependencies`——它写串联作业 ID 的 `submit.sh`；不用它（或 `--dry-run`）时汇总警告扁平命令忽略依赖顺序。云后端生成的 `submit.sh` 不连接依赖（立即按计划顺序提交所有作业）；依赖有序执行用 `run --profile`
+
 
 
 
