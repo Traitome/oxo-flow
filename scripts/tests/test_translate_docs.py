@@ -394,6 +394,108 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(record["provider"], "coding_agent")
                 self.assertEqual(record["model"], "codex-direct")
 
+    def test_rebase_leaves_included_source_and_review_status_untouched(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "src"
+            target = root / "src-zh"
+            (source / "development").mkdir(parents=True)
+            (target / "development").mkdir(parents=True)
+            wrapper = source / "development/changelog.md"
+            original = root / "CHANGELOG.md"
+            translated = target / "development/changelog.md"
+            wrapper_text = '--8<-- "CHANGELOG.md"\n'
+            changelog_text = "# Changelog\n\n- Fixed `run` (#1).\n"
+            target_text = "# 更新日志 {#changelog}\n- 修复 `run` (#1)。\n"
+            wrapper.write_text(wrapper_text, encoding="utf-8")
+            original.write_text(changelog_text, encoding="utf-8")
+            translated.write_text(target_text, encoding="utf-8")
+            state = root / "state.json"
+            state.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "pages": {},
+                        "included_sources": {
+                            "development/changelog.md": {
+                                "source_sha256": MODULE.sha256(changelog_text),
+                                "target_sha256": MODULE.sha256(target_text),
+                                "fingerprint": MODULE.fingerprint(),
+                                "review_status": "agent_authored_unreviewed",
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.multiple(
+                MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state
+            ):
+                self.assertEqual(MODULE.rebase_version("1.2.3", "1.2.4"), 0)
+                self.assertEqual(MODULE.check(), 0)
+                self.assertEqual(translated.read_text(), target_text)
+                self.assertEqual(original.read_text(), changelog_text)
+                self.assertEqual(wrapper.read_text(), wrapper_text)
+                record = json.loads(state.read_text())["included_sources"][
+                    "development/changelog.md"
+                ]
+                self.assertEqual(record["review_status"], "agent_authored_unreviewed")
+                self.assertEqual(record["target_sha256"], MODULE.sha256(target_text))
+
+    def test_rebase_notice_rendering_is_idempotent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "src"
+            target = root / "src-zh"
+            source.mkdir()
+            target.mkdir()
+            source_text = "# oxo-flow v1.2.3\n\nBody.\n"
+            rendered = MODULE.add_anchors_and_notice(
+                source_text, "# oxo-flow v1.2.3\n\n正文。\n", "demo.md", direct=True
+            )
+            self.assertEqual(
+                MODULE.add_anchors_and_notice(
+                    source_text, rendered, "demo.md", direct=True
+                ),
+                rendered,
+            )
+            (source / "demo.md").write_text(
+                MODULE.version_rebase(source_text, "1.2.3", "1.2.4"),
+                encoding="utf-8",
+            )
+            (target / "demo.md").write_text(rendered, encoding="utf-8")
+            state = root / "state.json"
+            state.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "pages": {
+                            "demo.md": {
+                                "source_sha256": MODULE.sha256(source_text),
+                                "target_sha256": MODULE.sha256(rendered),
+                                "fingerprint": MODULE.fingerprint(),
+                                "provider": "coding_agent",
+                                "review_status": "agent_authored_unreviewed",
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.multiple(
+                MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state
+            ):
+                self.assertEqual(MODULE.rebase_version("1.2.3", "1.2.4"), 0)
+                self.assertEqual(MODULE.check(), 0)
+                once = (target / "demo.md").read_text(encoding="utf-8")
+                record_once = json.loads(state.read_text())["pages"]["demo.md"]
+                self.assertEqual(record_once["review_status"], "version_rebased_agent_authored")
+                self.assertEqual(MODULE.rebase_version("1.2.4", "1.2.4"), 0)
+                self.assertEqual((target / "demo.md").read_text(encoding="utf-8"), once)
+                record_twice = json.loads(state.read_text())["pages"]["demo.md"]
+                self.assertEqual(record_twice["review_status"], "version_rebased_agent_authored")
+                self.assertEqual(record_twice["target_sha256"], record_once["target_sha256"])
+
     def test_navigation_reads_real_mkdocs_python_tags(self):
         sys.path.insert(0, str(ROOT / "docs/guide/i18n"))
         from generate_nav import generate_nav
