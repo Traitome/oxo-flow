@@ -7250,6 +7250,7 @@ q1 lx-amd64 16 1 0.0 64.0G 1.0G - 0.0
         let job_config = ClusterJobConfig {
             backend: ClusterBackend::Pbs,
             queue: Some("gpu".into()),
+            extra_args: vec!["-l software=genomics".to_string()],
             ..cluster_config()
         };
         let script = crate::cluster::generate_submit_script(
@@ -7262,6 +7263,10 @@ q1 lx-amd64 16 1 0.0 64.0G 1.0G - 0.0
         assert!(
             script.contains("#PBS -l nodes=1:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00"),
             "{script}"
+        );
+        assert!(
+            script.contains("#PBS -l software=genomics"),
+            "extra PBS directive missing from generated script: {script}"
         );
         std::fs::write(&script_path, &script).unwrap();
         let bin = tempfile::tempdir().unwrap();
@@ -7306,10 +7311,11 @@ tq01\n    state = mixed\n    np = 16\n    ntype = cluster\n    status = rectime=
                 "-q".to_string(),
                 "gpu".to_string(),
                 "-l".to_string(),
-                "nodes=tq01:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00".to_string(),
+                "nodes=tq01:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00,software=genomics"
+                    .to_string(),
                 script_path.to_string_lossy().into_owned(),
             ],
-            "TORQUE node pin must preserve the complete node/resource spec"
+            "TORQUE node pin must preserve generated and extra -l resources"
         );
     }
 
@@ -7322,6 +7328,7 @@ tq01\n    state = mixed\n    np = 16\n    ntype = cluster\n    status = rectime=
         let job_config = ClusterJobConfig {
             backend: ClusterBackend::Pbs,
             queue: Some("gpu".into()),
+            extra_args: vec!["-l software=genomics".to_string()],
             ..cluster_config()
         };
         let script = crate::cluster::generate_submit_script(
@@ -7331,6 +7338,11 @@ tq01\n    state = mixed\n    np = 16\n    ntype = cluster\n    status = rectime=
             &job_config,
         )
         .unwrap();
+        assert!(
+            script.contains("#PBS -l nodes=1:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00")
+                && script.contains("#PBS -l software=genomics"),
+            "generated and extra PBS -l directives missing: {script}"
+        );
         std::fs::write(&script_path, &script).unwrap();
         let bin = tempfile::tempdir().unwrap();
         write_scheduler_shim(
@@ -7374,10 +7386,11 @@ p1\n    state = free\n    queue = gpu\n    ntype = PBS\n    resources_available.
                 "-q".to_string(),
                 "gpu".to_string(),
                 "-l".to_string(),
-                "nodes=1:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00,host=p1".to_string(),
+                "nodes=1:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00,software=genomics,host=p1"
+                    .to_string(),
                 script_path.to_string_lossy().into_owned(),
             ],
-            "PBS Pro node pin must keep the full script resource list and host pin"
+            "PBS Pro node pin must keep generated and extra -l resources and host pin"
         );
         assert!(
             script.contains("nodes=1:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00"),

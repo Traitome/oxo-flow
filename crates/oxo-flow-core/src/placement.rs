@@ -15,9 +15,11 @@
 //! - **In-flight accounting** ([`PlacementState`]) subtracts this run's own
 //!   submitted-not-yet-terminal placements (per-element request times array
 //!   element count) from node capacity so waves spread across nodes.
-//! - **Submit overrides** ([`placement_override_args`]) render the chosen
-//!   partition and node pin as scheduler-native CLI flags; the rendered job
-//!   script itself is never rewritten.
+//! - **Submit overrides** ([`placement_override_args`],
+//!   [`placement_override_args_for_script`]) render the chosen partition and
+//!   node pin as scheduler-native CLI flags; the rendered job script itself is
+//!   never rewritten. The script-aware helper repeats the complete PBS/TORQUE
+//!   `#PBS -l` resource list because a command-line `qsub -l` replaces it.
 //!
 //! Feature-off is exact: without `[cluster.placement]` no probe is run, no
 //! decision is made, and every rendered script and submission argv stays
@@ -1804,11 +1806,12 @@ pub mod probes {
     ///
     /// Required fields per node: `NodeName`, `CPUTot`, `CPUAlloc`,
     /// `RealMemory`, `State`, `Partitions`. Usable states use a conservative
-    /// allowlist: base state `IDLE`, `MIXED`, or `ALLOCATED` with **no**
-    /// additional state flag; any flag (`DRAIN`, `DOWN`, `RESERVED`,
-    /// `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`,
-    /// `PERFCTRS`, `REBOOT_ISSUED`, `INVALID_REG`, …) excludes the node
-    /// (e.g. `IDLE+RESERVED`, `IDLE+MAINTENANCE+RESERVED`).
+    /// allowlist: base state `IDLE`, `MIXED`, or `ALLOCATED`, optionally with
+    /// only the benign dynamic/cloud flags `DYNAMIC`, `DYNAMIC_NORM`, `CLOUD`
+    /// (e.g. `IDLE+DYNAMIC`, `MIXED+CLOUD`). Every other flag (`DRAIN`,
+    /// `DOWN`, `RESERVED`, `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`,
+    /// `PLANNED`, `PERFCTRS`, `REBOOT_ISSUED`, `INVALID_REG`, …) excludes the
+    /// node (e.g. `IDLE+RESERVED`, `IDLE+MAINTENANCE+RESERVED`).
     ///
     /// Memory accounting: `AllocMem` / `AllocTRES mem` are used when they
     /// report a positive allocation. When both are absent or zero (typical
@@ -2074,13 +2077,16 @@ pub mod probes {
     ///
     /// TORQUE: CPU total comes from `np` (fallback status `ncpus`), memory
     /// total from the `status` line's `totmem` (fallback `physmem`), free
-    /// memory from `availmem` (kb → MB), CPU allocation from the top-level
-    /// `jobs` list (supporting `slot/jobid` with ranges, `jobid/slot`, and
-    /// standalone jobids; unique slots/entries counted as documented on
-    /// `parse_torque_jobs_slots`), and GPU total from top-level `gpus` /
-    /// `gres` (fallback status `gpus` / `gres`). Any allocation the probe
-    /// does not expose stays unknown and a matching dimension fails closed —
-    /// no fabricated free capacity.
+    /// memory from `availmem` (kb → MB), and CPU allocation from the
+    /// top-level `jobs` list: slot-aware entries (`slot/jobid` with ranges,
+    /// `jobid/slot`) count unique `(jobid, slot)` pairs; standalone job IDs
+    /// expose no slot count and stay unknown (CPU match fails closed unless a
+    /// reliable NUMA field `available_cores`/`available_threads` supplies
+    /// available capacity, giving `allocated = np - available`, clamped).
+    /// Malformed jobs content is unknown, never fabricated. GPU total comes
+    /// from top-level `gpus` / `gres` (fallback status `gpus` / `gres`). Any
+    /// allocation the probe does not expose stays unknown and a matching
+    /// dimension fails closed — no fabricated free capacity.
     ///
     /// Queue membership comes from the node `queue` attribute; an
     /// unassociated node (no `queue` attribute) is eligible for every pool
@@ -2304,6 +2310,42 @@ pub mod probes {
         }
     }
 
+    /// TORQUE job/array-style identifier shape (`123.server`,
+    /// `123[1].server`, or a numeric-only id used in slot forms).
+    fn is_torque_jobid(raw: &str) -> bool {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return false;
+        }
+        if let Some((id, server)) = raw.split_once('.') {
+            if server.is_empty() || server.contains('/') {
+                return false;
+            }
+            let id_ok = id.chars().next().is_some_and(|c| c.is_ascii_digit())
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '[' | ']' | '-' | '_'));
+            let server_ok = server
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            id_ok && server_ok
+        } else {
+            raw.chars().all(|c| c.is_ascii_digit())
+        }
+    }
+
+    enum TorqueJobsAllocation {
+        /// Every entry carried slot information; count of unique
+        /// `(jobid, slot)` pairs.
+        Slots(u32),
+        /// A standalone `jobid` (no slot index) is present: CPU count is not
+        /// derivable from the jobs list alone and needs a reliable NUMA
+        /// capacity field (`available_cores`/`available_threads`).
+        Standalone,
+        /// Unparseable/malformed jobs content.
+        Malformed,
+    }
+
     /// TORQUE top-level `jobs` value. Supports all three real forms:
     ///
     /// - `slot/jobid` (including ranges, e.g. `0-2/18.headnode`)
@@ -2311,31 +2353,35 @@ pub mod probes {
     /// - standalone `jobid` (e.g. `113.torque-devtest-01`, whole-resource /
     ///   NUMA allocation with no slot index)
     ///
-    /// Allocated CPU count is the number of unique `(jobid, slot)` pairs
-    /// across range-expanded entries, plus one per unique standalone jobid
-    /// (a standalone job still occupies resources but exposes no slot count).
-    /// Returns `None` for malformed content so CPU allocation stays unknown.
-    fn parse_torque_jobs_slots(raw: &str) -> Option<u32> {
+    /// Slot entries count unique `(jobid, slot)` pairs after range expansion.
+    /// Standalone job IDs do NOT expose a CPU count (a standalone job can
+    /// occupy a whole socket), so they return [`TorqueJobsAllocation::Standalone`]
+    /// and allocate CPUs only through a reliable NUMA capacity field; never
+    /// fabricate one CPU per standalone entry. Malformed content returns
+    /// [`TorqueJobsAllocation::Malformed`] (unknown allocation, fail closed).
+    fn parse_torque_jobs_allocation(raw: &str) -> TorqueJobsAllocation {
         let text = raw.trim();
         if text.is_empty() {
-            return Some(0);
+            return TorqueJobsAllocation::Slots(0);
         }
         let mut slots_by_job: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
-        let mut standalone_jobs: BTreeSet<String> = BTreeSet::new();
         let mut saw = false;
+        let mut standalone = false;
         for token in text.split(|c: char| c == ',' || c.is_whitespace()) {
             let token = token.trim();
             if token.is_empty() {
                 continue;
             }
             let Some((left, right)) = token.split_once('/') else {
-                // Standalone jobid (no slot index).
-                standalone_jobs.insert(token.to_string());
+                if !is_torque_jobid(token) {
+                    return TorqueJobsAllocation::Malformed;
+                }
+                standalone = true;
                 saw = true;
                 continue;
             };
             if right.contains('/') || left.is_empty() || right.is_empty() {
-                return None;
+                return TorqueJobsAllocation::Malformed;
             }
             let left_slot = is_torque_slot_spec(left);
             let right_slot = is_torque_slot_spec(right);
@@ -2352,28 +2398,31 @@ pub mod probes {
                         (left, right)
                     }
                 }
-                (false, false) => return None,
+                (false, false) => return TorqueJobsAllocation::Malformed,
             };
+            if !is_torque_jobid(job) {
+                return TorqueJobsAllocation::Malformed;
+            }
             let set = slots_by_job.entry(job.to_string()).or_default();
-            add_torque_slots(set, slots)?;
+            if add_torque_slots(set, slots).is_none() {
+                return TorqueJobsAllocation::Malformed;
+            }
             saw = true;
         }
         if !saw {
-            return None;
+            return TorqueJobsAllocation::Malformed;
+        }
+        if standalone {
+            return TorqueJobsAllocation::Standalone;
         }
         let mut total: u64 = 0;
         for slots in slots_by_job.values() {
             total = total.saturating_add(slots.len() as u64);
         }
-        for job in &standalone_jobs {
-            if !slots_by_job.contains_key(job) {
-                total = total.saturating_add(1);
-            }
-        }
         if total <= u64::from(u32::MAX) {
-            Some(total as u32)
+            TorqueJobsAllocation::Slots(total as u32)
         } else {
-            None
+            TorqueJobsAllocation::Malformed
         }
     }
 
@@ -2456,18 +2505,44 @@ pub mod probes {
         };
 
         let cpus_allocated = if torque {
-            if let Some(jobs) = pbs_lookup(attrs, &["jobs"]) {
-                parse_torque_jobs_slots(jobs)
-            } else if let Some(raw) = pbs_lookup(attrs, &["resources_assigned.ncpus"]) {
-                Some(raw.parse::<u32>().map_err(|_| {
-                    format!(
-                        "malformed pbsnodes node '{name}': unparseable resources_assigned.ncpus"
-                    )
-                })?)
-            } else if pbs_state_usable_free_only(state) {
-                Some(0)
+            let jobs_allocation = pbs_lookup(attrs, &["jobs"]).map(parse_torque_jobs_allocation);
+            let available_numa = pbs_lookup(attrs, &["available_cores", "available_threads"])
+                .or_else(|| status.get("available_cores").map(String::as_str))
+                .or_else(|| status.get("available_threads").map(String::as_str))
+                .and_then(|raw| raw.trim().parse::<u32>().ok());
+            if let Some(available) = available_numa {
+                if matches!(jobs_allocation, Some(TorqueJobsAllocation::Malformed)) {
+                    None
+                } else {
+                    // NUMA-aware TORQUE: available_cores/available_threads
+                    // is the reliable free capacity; standalone job IDs (which
+                    // occupy whole sockets) are accounted here instead of
+                    // being fabricated as one CPU each.
+                    Some(cpus_total.saturating_sub(available.min(cpus_total)))
+                }
             } else {
-                None
+                match jobs_allocation {
+                    Some(TorqueJobsAllocation::Slots(count)) => Some(count),
+                    // Standalone job IDs or malformed content do not expose a
+                    // reliable CPU count without a NUMA capacity field.
+                    Some(TorqueJobsAllocation::Standalone | TorqueJobsAllocation::Malformed) => {
+                        None
+                    }
+                    None => {
+                        if let Some(raw) = pbs_lookup(attrs, &["resources_assigned.ncpus"]) {
+                            Some(raw.parse::<u32>().map_err(|_| {
+                                format!(
+                                    "malformed pbsnodes node '{name}': unparseable \
+                                     resources_assigned.ncpus"
+                                )
+                            })?)
+                        } else if pbs_state_usable_free_only(state) {
+                            Some(0)
+                        } else {
+                            None
+                        }
+                    }
+                }
             }
         } else {
             pbs_lookup(attrs, &["resources_assigned.ncpus"])
@@ -3084,14 +3159,16 @@ pub mod probes {
     ///   host (row per GPU; allocated when RUN/SUSP/RSV > 0). Otherwise a
     ///   numeric `ngpus=`/`gpus=`/`gpu=` in the `lshosts` RESOURCES column
     ///   gives a total with unknown allocation (GPU match fails closed).
-    /// - `bqueues -l` supplies each queue's `HOSTS` list; `HOSTS: all`
-    ///   expands to every host; `HOSTS: none` yields an empty queue.
-    ///   Membership is explicit, never guessed: a host group (`group+N`) or
-    ///   host name that cannot be resolved against the `bhosts` host set
-    ///   marks that queue's membership unresolved (never routed) without
-    ///   failing the whole probe, so other queues remain usable. The queue's
-    ///   partition is recorded in every node's `unresolved_partitions` so
-    ///   snapshot coverage does not treat it as a truncated probe.
+    /// - `bqueues -l` supplies each queue's `HOSTS` list; `HOSTS: all`,
+    ///   `allremote`, and `alllocal` expand to every host in the probed
+    ///   cluster inventory (the adapter has no local/remote topology map);
+    ///   `HOSTS: none` yields an empty queue. Membership is explicit, never
+    ///   guessed: a host group (`group+N`) or host name that cannot be
+    ///   resolved against the `bhosts` host set marks that queue's membership
+    ///   unresolved (never routed) without failing the whole probe, so other
+    ///   queues remain usable. The queue's partition is recorded in every
+    ///   node's `unresolved_partitions` so snapshot coverage does not treat it
+    ///   as a truncated probe.
     ///
     /// The three primary outputs must agree on the host set; a mismatch is
     /// a partial probe failure.

@@ -1080,12 +1080,13 @@ picks one `(partition, node)` by rule (`first-fit` pool/node order;
 `most-free` free memory/CPU/GPU; `least-allocated` lowest allocated
 fractions). A fresh probe credits a reservation as reflected only when its
 observed allocation covers the whole reservation above baseline; a smaller
-delta is conservatively treated as external allocation and the reservation
-stays fully counted (so capacity is never double-counted, at the cost of
-over-subtracting when external jobs allocate at least a reservation's
-size). Arrays take one decision per chunk, check resources per element, and
-refcount the chunk reservation across settling elements (freed only after
-the last element settles). Submission uses scheduler CLI overrides
+delta stays fully counted (conservative: can over-subtract on partial
+reflections or partial external allocations). An external allocation at
+least as large as a pending reservation is indistinguishable from reflected
+run allocation and may credit it (residual under-subtraction). Arrays take
+one decision per chunk, check resources per element, and refcount the chunk
+reservation across settling elements (freed only after the last element
+settles). Submission uses scheduler CLI overrides
 (`--partition/--nodelist`, `-q`, and for PBS/TORQUE `-l` with the complete
 resource list: PBS Pro keeps the script resources plus `host=<n>`, TORQUE
 replaces `nodes=` with `nodes=<n>:ppn=<threads>`; SGE `-l h=`, LSF `-m`);

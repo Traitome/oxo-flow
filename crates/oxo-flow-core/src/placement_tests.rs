@@ -600,13 +600,46 @@ n5
     np = 8
     ntype = cluster
     status = rectime=1,ncpus=8,totmem=1048576kb,availmem=1048576kb
-    jobs = 0/1.job, 0/1.job, 1/1.job, 113.torque-devtest-01, 113.torque-devtest-01
+    jobs = 0/1.job, 0/1.job, 1/1.job
 n6
     state = mixed
     np = 8
     ntype = cluster
     status = rectime=1,ncpus=8,totmem=1048576kb,availmem=1048576kb
     jobs = bogus/not-a-slot
+n7
+    state = free
+    np = 16
+    ntype = cluster
+    status = rectime=1,ncpus=16,totmem=1048576kb,availmem=1048576kb
+    jobs = 113.torque-devtest-01
+    available_cores = 8
+n8
+    state = busy
+    np = 16
+    ntype = cluster
+    status = rectime=1,ncpus=16,totmem=1048576kb,availmem=1048576kb
+    jobs = 113.torque-devtest-01
+    available_threads = 4
+n9
+    state = job-exclusive
+    np = 16
+    ntype = cluster
+    status = rectime=1,ncpus=16,totmem=1048576kb,availmem=1048576kb
+    jobs = 113.torque-devtest-01
+n10
+    state = job-exclusive
+    np = 16
+    ntype = cluster
+    status = rectime=1,ncpus=16,totmem=1048576kb,availmem=1048576kb
+    jobs = 113.torque-devtest-01
+    available_cores = 0
+n11
+    state = mixed
+    np = 8
+    ntype = cluster
+    status = rectime=1,ncpus=8,totmem=1048576kb,availmem=1048576kb
+    jobs = garbage
 ";
     let pool = vec!["cpu".to_string()];
     let nodes = probes::parse_pbsnodes_nodes(sample, &pool).unwrap();
@@ -614,28 +647,53 @@ n6
     assert_eq!(nodes["n1"].free_cpus(), Some(2));
     assert!(nodes["n1"].usable, "busy node remains usable");
     assert_eq!(
-        nodes["n2"].cpus_allocated,
-        Some(1),
-        "standalone jobid counts one allocation unit"
+        nodes["n2"].cpus_allocated, None,
+        "standalone jobid without NUMA capacity fails closed"
     );
+    assert_eq!(nodes["n2"].free_cpus(), None);
     assert_eq!(
         nodes["n3"].cpus_allocated,
         Some(5),
         "slot/jobid mixed with ranges: 2 + 2 + 1"
     );
     assert_eq!(
-        nodes["n4"].cpus_allocated,
-        Some(3),
-        "jobid/slot plus standalone jobid: 2 + 1"
+        nodes["n4"].cpus_allocated, None,
+        "slot entries plus a standalone jobid have unknown CPU allocation"
     );
     assert_eq!(
         nodes["n5"].cpus_allocated,
-        Some(3),
-        "duplicate slots and standalone jobids are deduplicated: 2 slots + 1 job"
+        Some(2),
+        "duplicate slots are deduplicated: {{0,1}}"
     );
     assert_eq!(
         nodes["n6"].cpus_allocated, None,
         "malformed jobs value stays unknown"
+    );
+    assert_eq!(
+        nodes["n7"].cpus_allocated,
+        Some(8),
+        "NUMA available_cores=8 on np=16 means 8 allocated"
+    );
+    assert_eq!(nodes["n7"].free_cpus(), Some(8));
+    assert_eq!(
+        nodes["n8"].cpus_allocated,
+        Some(12),
+        "NUMA available_threads=4 on np=16 means 12 allocated"
+    );
+    assert_eq!(nodes["n8"].free_cpus(), Some(4));
+    assert_eq!(
+        nodes["n9"].cpus_allocated, None,
+        "job-exclusive standalone job without NUMA capacity stays unknown"
+    );
+    assert_eq!(
+        nodes["n10"].cpus_allocated,
+        Some(16),
+        "job-exclusive with available_cores=0 is fully allocated"
+    );
+    assert_eq!(nodes["n10"].free_cpus(), Some(0));
+    assert_eq!(
+        nodes["n11"].cpus_allocated, None,
+        "garbage standalone token stays unknown"
     );
 
     // A busy node with 2 free of 4 CPUs still accepts a 2-CPU rule and
@@ -668,6 +726,26 @@ n6
     )
     .unwrap_err();
     assert!(err.contains("no usable eligible node"), "{err}");
+
+    // Standalone-unknown and job-exclusive nodes never satisfy CPU rules.
+    for node_name in ["n2", "n9", "n10"] {
+        let only = snapshot(vec![nodes[node_name].clone()]);
+        let err = decide_placement(
+            &policy,
+            "one",
+            &rule_with("one", 1, Some("1G"), None, None),
+            None,
+            None,
+            1,
+            Ok(&only),
+            &mut PlacementState::default(),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("no usable eligible node"),
+            "{node_name}: {err}"
+        );
+    }
 }
 
 #[test]

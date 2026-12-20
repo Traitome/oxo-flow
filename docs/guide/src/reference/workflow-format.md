@@ -4449,14 +4449,12 @@ memory grammar (decimal/byte-suffix scheduler forms included), and
 `match`: CPUs must have `free ≥ requested`; declared memory must have
 `free memory ≥ requested`; a GPU request must have `free GPUs ≥ requested`.
 `free = total − allocated`, with this run's still-unreflected in-flight
-reservations subtracted from free capacity. A fresh probe that already
-reports a reservation's allocation reduces the reservation's deduction
-accordingly (baselines are per-dimension, so the allocation is never
-double-counted); a probe that still shows the job unallocated keeps the
-full reservation, preserving in-flight spread. A dimension excluded by
-`match` is ignored; a GPU rule still requires a node with GPUs. When a rule
-declares memory that cannot be parsed, placement fails closed for that
-rule.
+reservations subtracted from free capacity. A fresh probe that fully covers
+a reservation above its baseline credits it as reflected; a smaller increase
+leaves the reservation fully counted, preserving in-flight spread (see
+In-flight accounting below). A dimension excluded by `match` is ignored; a
+GPU rule still requires a node with GPUs. When a rule declares memory that
+cannot be parsed, placement fails closed for that rule.
 
 **Usable node states** (non-usable nodes are skipped before matching):
 
@@ -4486,20 +4484,22 @@ nodes while fresh-snapshot allocations are not double-counted (per-node,
 per-dimension allocation baselines are captured at reservation time). A
 reservation is credited as reflected only when the fresh snapshot's
 observed allocation covers the whole reservation above its baseline
-(`observed >= baseline + reservation`); a smaller increase is treated as a
-possible external allocation and the reservation stays fully counted
-(conservative, never under-subtracts a pending job). Residual approximation:
+(`observed >= baseline + reservation`); a smaller increase leaves the
+entire reservation counted. This is conservative: it can over-subtract when
+only part of a reservation is reflected (or when an external partial
+allocation stays below the reservation size). Residual approximation:
 without per-job scheduler queries, an external allocation *at least* as
 large as a pending reservation cannot be distinguished from that
-reservation's own reflected allocation (and may therefore credit it); the
-driver also releases a reservation when its job settles. A plain-job
-reservation is released when the job reaches a terminal state (or fails
-before submission). A scheduler array chunk takes ONE placement decision
-(all elements share the chosen partition/node); resources are checked per
-element, the reservation covers every element, and its remaining-element
-refcount releases only one element's share as each element settles — the
-reservation is freed only after the last element settles (or the chunk
-fails to submit). Array elements are not spread across nodes.
+reservation's own reflected allocation and may credit it — a residual
+under-subtraction. The driver also releases a reservation when its job
+settles. A plain-job reservation is released when the job reaches a terminal
+state (or fails before submission). A scheduler array chunk takes ONE
+placement decision (all elements share the chosen partition/node);
+resources are checked per element, the reservation covers every element,
+and its remaining-element refcount releases only one element's share as each
+element settles — the reservation is freed only after the last element
+settles (or the chunk fails to submit). Array elements are not spread across
+nodes.
 
 ### Fallback modes
 
@@ -4586,9 +4586,15 @@ with `totmem`/`availmem` in kb, and `jobs` lists); any allocation a probe
 does not expose stays unknown and its `match` dimension fails closed.
 TORQUE `jobs` accepts `slot/jobid` (with ranges such as `0-2/job`),
 `jobid/slot` (such as `110298.hpc-head01/0, 110298.hpc-head01/1`), and
-standalone `jobid` (such as `113.torque-devtest-01`): allocated CPUs are
-the count of unique `(jobid, slot)` pairs after range expansion plus one
-per unique standalone jobid; busy nodes remain usable while capacity fits.
+standalone `jobid` (such as `113.torque-devtest-01`): slot-aware entries
+count unique `(jobid, slot)` pairs after range expansion. Standalone job IDs
+do not expose a CPU count (they may occupy a whole socket), so allocation
+stays unknown and CPU matching fails closed — a `job-exclusive` node with
+unknown allocation is never eligible for CPU rules — unless a documented
+NUMA field `available_cores`/`available_threads` supplies free capacity
+(then `allocated = np − available`, clamped to `np`). Malformed job tokens
+also stay unknown rather than fabricating capacity. Busy nodes remain usable
+while known capacity fits.
 SGE requests `qhost -q -F -st` (Altair/Univa) for total/available resource
 values and falls back to plain `qhost -q -F` on older SGE that rejects
 `-st`; availability-only GPU values are recorded as observed free capacity

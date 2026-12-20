@@ -1926,6 +1926,111 @@ memory = "1G"
 }
 
 #[test]
+fn resolve_placement_preview_caps_static_batch_at_max_submitted_for_mixed_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    sched_dir(root);
+    std::fs::create_dir_all(root.join("data")).unwrap();
+    for s in ["S1", "S2", "S3", "S4"] {
+        std::fs::write(root.join(format!("data/{s}.txt")), format!("{s}\n")).unwrap();
+    }
+    write_profile(
+        root,
+        "slurm",
+        r#"
+[cluster]
+backend = "slurm"
+partition = "work"
+max_submitted = 2
+max_array_size = 10
+
+[cluster.placement]
+partitions = ["work"]
+strategy = "first-fit"
+fallback = "fail"
+"#,
+    );
+    write_workflow(
+        root,
+        r#"
+[workflow]
+name = "resolve-preview-mixed"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S1", "S2", "S3", "S4"]
+
+[[rules]]
+name = "step"
+input = ["data/{sample}.txt"]
+output = ["out/{sample}.txt"]
+shell = "mkdir -p out && cp data/{sample}.txt out/{sample}.txt"
+[rules.resources]
+threads = 3
+memory = "1G"
+
+[[rules]]
+name = "extra"
+output = ["extra.txt"]
+shell = "echo ok > extra.txt"
+[rules.resources]
+threads = 2
+memory = "1G"
+"#,
+    );
+    // 8-CPU nodes. The static preview caps the 4-element array signature
+    // batch at min(max_array_size=10, max_submitted=2) = 2 elements/chunk:
+    // each 2×3-CPU chunk reserves 6 CPUs, so the two chunks use n1 then n2.
+    // Ignoring max_submitted would group all 4 elements into one chunk on
+    // n1 and put all four on n1. The independent non-array rule is previewed
+    // separately and competes for the same throwaway reservations.
+    write_scontrol_out(
+        root,
+        &format!(
+            "{}{}",
+            node_line("n1", "work", 8, 100_000, 100_000),
+            node_line("n2", "work", 8, 100_000, 100_000),
+        ),
+    );
+    let resolved = dry_run(
+        root,
+        &["--profile", "slurm", "--resolve-placement", "--json"],
+    );
+    assert!(
+        resolved.status.success(),
+        "--resolve-placement failed:\n{}",
+        String::from_utf8_lossy(&resolved.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&resolved.stdout).unwrap();
+    let entries = doc["placement"]["resolved"].as_array().unwrap();
+    assert_eq!(entries.len(), 5, "{doc}");
+    let mut array_nodes: Vec<&str> = Vec::new();
+    let mut extra_node: Option<&str> = None;
+    for entry in entries {
+        assert_eq!(entry["source"], "placement", "{entry}");
+        let rule = entry["rule"].as_str().unwrap_or_default();
+        let node = entry["node"].as_str().unwrap_or_default();
+        if rule.contains("step") {
+            array_nodes.push(node);
+        } else if rule == "extra" {
+            extra_node = Some(node);
+        }
+    }
+    assert_eq!(array_nodes.len(), 4, "{doc}");
+    assert_eq!(
+        array_nodes.iter().filter(|n| **n == "n1").count(),
+        2,
+        "one static 2-element chunk on n1: {array_nodes:?}"
+    );
+    assert_eq!(
+        array_nodes.iter().filter(|n| **n == "n2").count(),
+        2,
+        "second static chunk on n2: {array_nodes:?}"
+    );
+    assert_eq!(extra_node, Some("n1"), "mixed non-array rule: {doc}");
+}
+
+#[test]
 fn resolve_placement_flag_requires_cluster_profile_and_policy() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
