@@ -1734,6 +1734,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#placement-policy-clusterplacement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placement policy ([cluster.placement])
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cluster-flag-surface" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4841,6 +4852,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#placement-policy-clusterplacement" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placement policy ([cluster.placement])
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#cluster-flag-surface" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5565,9 +5587,10 @@ wrapping forms — other pages link here instead of restating them:</p>
   container. The Singularity/Apptainer backend does not add these mounts —
   if your site needs them, keep inputs inside the workdir or wrap the
   command yourself. (There is no <code>[cluster.container]</code> sub-table: the
-  <code>[cluster]</code> profile block accepts these ten keys — <code>account</code>, <code>backend</code>,
-  <code>extra_args</code>, <code>max_array_size</code>, <code>max_submitted</code>, <code>partition</code>,
-  <code>poll_interval</code>, <code>singularity_sifs</code>, <code>volume</code>, <code>walltime</code>.)</li>
+  <code>[cluster]</code> profile block accepts these twelve keys — <code>account</code>, <code>backend</code>,
+  <code>environment_prefer</code>, <code>extra_args</code>, <code>max_array_size</code>, <code>max_submitted</code>,
+  <code>partition</code>, <code>placement</code>, <code>poll_interval</code>, <code>singularity_sifs</code>, <code>volume</code>,
+  <code>walltime</code>.)</li>
 <li><strong><code>apptainer</code> wins when both it and <code>singularity</code> are installed</strong>, so
   clusters that renamed the binary keep working without configuration.</li>
 </ul>
@@ -6135,6 +6158,80 @@ unvalidated</strong> — a typo reaches the scheduler as written (the same appli
 flag &gt; <code>$OXO_FLOW_CLUSTER_BACKEND</code> &gt; <code>slurm</code> (see
 <a href="#monitoring-jobs">Monitoring Jobs</a>); the profile block's <code>backend</code> key
 remains required and is validated the same strict way.</p>
+<h3 id="placement-policy-clusterplacement">Placement policy (<code>[cluster.placement]</code>)<a class="headerlink" href="#placement-policy-clusterplacement" title="Permanent link">#</a></h3>
+<p>On multi-partition clusters you can let <code>run --profile</code> choose a partition
+and node per submission instead of pinning every job to one static
+partition. The block is opt-in: without it, no probe runs and rendered
+scripts and submission argv are byte-identical to previous releases.</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="k">[cluster.placement]</span>
+</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">partitions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"cpu"</span><span class="p">,</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">]</span><span class="w">            </span><span class="c1"># ordered pool; required</span>
+</span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a><span class="n">strategy</span><span class="w">   </span><span class="o">=</span><span class="w"> </span><span class="s2">"most-free"</span><span class="w">               </span><span class="c1"># or "first-fit" (default) / "least-allocated"</span>
+</span><span id="__span-19-4"><a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="n">match</span><span class="w">      </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"memory"</span><span class="p">,</span><span class="w"> </span><span class="s2">"cpus"</span><span class="p">,</span><span class="w"> </span><span class="s2">"gpu"</span><span class="p">]</span><span class="w"> </span><span class="c1"># default all three</span>
+</span><span id="__span-19-5"><a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="n">probe</span><span class="w">      </span><span class="o">=</span><span class="w"> </span><span class="s2">"auto"</span><span class="w">                    </span><span class="c1"># scontrol | pbsnodes | qhost | bhosts</span>
+</span><span id="__span-19-6"><a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="n">probe_timeout</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"5s"</span><span class="w">                   </span><span class="c1"># per attempt; retried once then fallback</span>
+</span><span id="__span-19-7"><a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a><span class="n">respect_rule_partition</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w">          </span><span class="c1"># a rule's resources.partition narrows the pool</span>
+</span><span id="__span-19-8"><a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="n">fallback</span><span class="w">   </span><span class="o">=</span><span class="w"> </span><span class="s2">"profile-partition"</span><span class="w">       </span><span class="c1"># or "fail" / "scheduler"</span>
+</span></code></pre></div>
+<p>Before each submission the engine runs the backend's read-only node probe
+(SLURM <code>scontrol show node -o</code>; PBS/TORQUE <code>pbsnodes -a</code>; SGE <code>qhost -q -F
+-st</code> with <code>-q -F</code> fallback; LSF <code>bhosts</code>/<code>lshosts</code>/<code>lsload</code>/<code>bqueues</code>),
+rejects unusable node states (SLURM only base IDLE/MIXED/ALLOCATED, with
+optional safe flags DYNAMIC/DYNAMIC_NORM/CLOUD; PBS/TORQUE
+down/offline/stale/unknown/...; SGE disabled/suspended/alarm/unknown/error
+queue states; LSF closed/non-<code>ok</code>), filters nodes by the request dimensions
+in <code>match</code> minus this run's still-unreflected in-flight reservations, and
+picks one <code>(partition, node)</code> by rule (<code>first-fit</code> pool/node order;
+<code>most-free</code> free memory/CPU/GPU; <code>least-allocated</code> lowest allocated
+fractions). A fresh probe credits a reservation as reflected only when its
+observed allocation covers the whole reservation above baseline; a smaller
+delta stays fully counted (conservative: can over-subtract on partial
+reflections or partial external allocations). An external allocation at
+least as large as a pending reservation is indistinguishable from reflected
+run allocation and may credit it (residual under-subtraction). Arrays take
+one decision per chunk, check resources per element, and refcount the chunk
+reservation across settling elements (freed only after the last element
+settles). Submission uses scheduler CLI overrides
+(<code>--partition/--nodelist</code>, <code>-q</code>, and for PBS/TORQUE <code>-l</code> with the complete
+resource list: PBS Pro keeps the script resources plus <code>host=&lt;n&gt;</code>, TORQUE
+replaces <code>nodes=</code> with <code>nodes=&lt;n&gt;:ppn=&lt;threads&gt;</code>; SGE <code>-l h=</code>, LSF <code>-m</code>);
+these command-line overrides win over script directives (including
+<code>extra_args</code>, which remain in the script in their historical placement).</p>
+<p>A probe timeout (process group killed and fractional durations reported
+accurately), non-zero exit, malformed output, or incomplete snapshot
+(a configured pool partition with no reported nodes) retries once and then
+takes <code>fallback</code>: <code>profile-partition</code> (default; existing rule/profile
+precedence, no node pin, warning event <code>PLACEMENT_FALLBACK</code>), <code>fail</code> (fail
+closed, nothing submitted), or <code>scheduler</code> (hand the pool to the scheduler as
+its native multi-partition/queue request; rejected on PBS). SLURM nodes
+reported with missing, empty, or <code>(null)</code> <code>Partitions</code> are outside every pool
+and are skipped without failing the probe. A terminal probe failure is cached
+for 30s per run so a large ready wave does not repeat the timeout chain.
+<code>fallback = "fail"</code> also applies when a successful probe yields no fitting
+node.</p>
+<p>Every decision is observable: <code>status.json</code> and <code>events.jsonl</code> carry
+<code>placement: {partition, node, source, strategy?, fallback_reason?}</code> (<code>node</code>
+is <code>"scheduler"</code> when no node pin applies; a real node named <code>scheduler</code> is
+still pinned), <code>cluster status</code> prints a placement column and includes
+<code>placement</code> in <code>--json</code>, and the checkpoint records
+<code>rule_runs.&lt;rule&gt;.placement</code>. Placement-enabled <code>WAITING</code> events include the
+scheduler pending reason where available (<code>squeue %r</code> on SLURM, <code>qstat -f</code>
+comment on PBS); with placement off, no reason query runs and the text stays
+<code>pending for Ns</code>. Submission errors name the chosen partition and node.</p>
+<p>Preview the policy and eligible pool with <code>dry-run --profile &lt;NAME&gt;</code> (no
+probe); add <code>--resolve-placement</code> for one read-only probe that prints an
+approximate preview of the choices. It statically batches planned rules by
+array signature (template, directives, dependencies), capped by
+<code>min(max_array_size, max_submitted)</code>, and accounts static chunk reservations;
+it does not simulate per-round quota, runtime <code>when</code> gates, settle timing,
+or cross-rule in-flight competition, so an actual run may split chunks
+differently.
+<code>[cluster.placement]</code> is supported on SLURM, PBS, SGE, and LSF only —
+cloud/non-HPC backends reject it at plan time (<code>CLUSTER_PLACEMENT</code>), and
+static <code>cluster submit</code> refuses it because it cannot resolve a placement per
+manual submission. The complete reference (validation errors, per-scheduler
+state/field rules, tie-breaks, CR_CPU memory, TORQUE/SGE/LSF parsing,
+fallback semantics, and backend limitations) is in
+<a href="../../reference/workflow-format/">workflow format reference</a>.</p>
 <h3 id="cluster-flag-surface">Cluster flag surface<a class="headerlink" href="#cluster-flag-surface" title="Permanent link">#</a></h3>
 <p><code>run --profile</code> does not consume every <code>run</code> flag. The flags below are
 parsed but have no effect on the cluster path — the flagged rows print a
@@ -6322,28 +6419,28 @@ The first <code>merge</code> cannot run until the slowest sample's producers fin
 and no per-sample result exists until the end of the run.</p>
 <p>Set <code>[engine] dispatch_order = "sample"</code> to order ties by the sample
 binding first, then by rule declaration order:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="k">[engine]</span>
-</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">dispatch_order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sample"</span>
-</span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>
-</span><span id="__span-19-4"><a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="k">[[sample_groups]]</span>
-</span><span id="__span-19-5"><a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"cohort"</span>
-</span><span id="__span-19-6"><a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="n">samples</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"S1"</span><span class="p">,</span><span class="w"> </span><span class="s2">"S2"</span><span class="p">]</span>
-</span><span id="__span-19-7"><a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a>
-</span><span id="__span-19-8"><a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="k">[[rules]]</span>
-</span><span id="__span-19-9"><a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align"</span>
-</span><span id="__span-19-10"><a id="__codelineno-19-10" name="__codelineno-19-10" href="#__codelineno-19-10"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">]</span>
-</span><span id="__span-19-11"><a id="__codelineno-19-11" name="__codelineno-19-11" href="#__codelineno-19-11"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align {sample} &gt; out/{sample}/align.bam"</span>
-</span><span id="__span-19-12"><a id="__codelineno-19-12" name="__codelineno-19-12" href="#__codelineno-19-12"></a>
-</span><span id="__span-19-13"><a id="__codelineno-19-13" name="__codelineno-19-13" href="#__codelineno-19-13"></a><span class="k">[[rules]]</span>
-</span><span id="__span-19-14"><a id="__codelineno-19-14" name="__codelineno-19-14" href="#__codelineno-19-14"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc"</span>
-</span><span id="__span-19-15"><a id="__codelineno-19-15" name="__codelineno-19-15" href="#__codelineno-19-15"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
-</span><span id="__span-19-16"><a id="__codelineno-19-16" name="__codelineno-19-16" href="#__codelineno-19-16"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc {sample} &gt; out/{sample}/qc.txt"</span>
-</span><span id="__span-19-17"><a id="__codelineno-19-17" name="__codelineno-19-17" href="#__codelineno-19-17"></a>
-</span><span id="__span-19-18"><a id="__codelineno-19-18" name="__codelineno-19-18" href="#__codelineno-19-18"></a><span class="k">[[rules]]</span>
-</span><span id="__span-19-19"><a id="__codelineno-19-19" name="__codelineno-19-19" href="#__codelineno-19-19"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge"</span>
-</span><span id="__span-19-20"><a id="__codelineno-19-20" name="__codelineno-19-20" href="#__codelineno-19-20"></a><span class="n">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">,</span><span class="w"> </span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
-</span><span id="__span-19-21"><a id="__codelineno-19-21" name="__codelineno-19-21" href="#__codelineno-19-21"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/merge.txt"</span><span class="p">]</span>
-</span><span id="__span-19-22"><a id="__codelineno-19-22" name="__codelineno-19-22" href="#__codelineno-19-22"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge out/{sample}/align.bam out/{sample}/qc.txt &gt; out/{sample}/merge.txt"</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="k">[engine]</span>
+</span><span id="__span-20-2"><a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="n">dispatch_order</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sample"</span>
+</span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>
+</span><span id="__span-20-4"><a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="k">[[sample_groups]]</span>
+</span><span id="__span-20-5"><a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"cohort"</span>
+</span><span id="__span-20-6"><a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a><span class="n">samples</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"S1"</span><span class="p">,</span><span class="w"> </span><span class="s2">"S2"</span><span class="p">]</span>
+</span><span id="__span-20-7"><a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a>
+</span><span id="__span-20-8"><a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a><span class="k">[[rules]]</span>
+</span><span id="__span-20-9"><a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align"</span>
+</span><span id="__span-20-10"><a id="__codelineno-20-10" name="__codelineno-20-10" href="#__codelineno-20-10"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">]</span>
+</span><span id="__span-20-11"><a id="__codelineno-20-11" name="__codelineno-20-11" href="#__codelineno-20-11"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"align {sample} &gt; out/{sample}/align.bam"</span>
+</span><span id="__span-20-12"><a id="__codelineno-20-12" name="__codelineno-20-12" href="#__codelineno-20-12"></a>
+</span><span id="__span-20-13"><a id="__codelineno-20-13" name="__codelineno-20-13" href="#__codelineno-20-13"></a><span class="k">[[rules]]</span>
+</span><span id="__span-20-14"><a id="__codelineno-20-14" name="__codelineno-20-14" href="#__codelineno-20-14"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc"</span>
+</span><span id="__span-20-15"><a id="__codelineno-20-15" name="__codelineno-20-15" href="#__codelineno-20-15"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
+</span><span id="__span-20-16"><a id="__codelineno-20-16" name="__codelineno-20-16" href="#__codelineno-20-16"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"qc {sample} &gt; out/{sample}/qc.txt"</span>
+</span><span id="__span-20-17"><a id="__codelineno-20-17" name="__codelineno-20-17" href="#__codelineno-20-17"></a>
+</span><span id="__span-20-18"><a id="__codelineno-20-18" name="__codelineno-20-18" href="#__codelineno-20-18"></a><span class="k">[[rules]]</span>
+</span><span id="__span-20-19"><a id="__codelineno-20-19" name="__codelineno-20-19" href="#__codelineno-20-19"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge"</span>
+</span><span id="__span-20-20"><a id="__codelineno-20-20" name="__codelineno-20-20" href="#__codelineno-20-20"></a><span class="n">input</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/align.bam"</span><span class="p">,</span><span class="w"> </span><span class="s2">"out/{sample}/qc.txt"</span><span class="p">]</span>
+</span><span id="__span-20-21"><a id="__codelineno-20-21" name="__codelineno-20-21" href="#__codelineno-20-21"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"out/{sample}/merge.txt"</span><span class="p">]</span>
+</span><span id="__span-20-22"><a id="__codelineno-20-22" name="__codelineno-20-22" href="#__codelineno-20-22"></a><span class="n">shell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"merge out/{sample}/align.bam out/{sample}/qc.txt &gt; out/{sample}/merge.txt"</span>
 </span></code></pre></div>
 <p>Both producers read the same sample independently, and <code>merge</code> joins
 them. Under the default <code>"rule"</code> mode the ready list is

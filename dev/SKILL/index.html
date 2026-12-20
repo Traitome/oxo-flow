@@ -4611,7 +4611,11 @@ ends with a <strong>Done when</strong> condition — do not proceed without it.<
   <code>oxo-flow wait --workdir &lt;dir&gt; --timeout &lt;secs&gt;</code> (exit 0 success,
   1 failed/incomplete, 3 timeout, 4 no run) instead of a poll-for-files loop.</li>
 <li>Cluster: <code>oxo-flow run --profile &lt;NAME&gt;</code> with a <code>[cluster]</code> block;
-  manual escape hatch <code>oxo-flow cluster submit|status|cancel|logs</code>.</li>
+  manual escape hatch <code>oxo-flow cluster submit|status|cancel|logs</code>.
+  Optional HPC placement: <code>[cluster.placement]</code> (SLURM/PBS-TORQUE/SGE/LSF)
+  chooses partition/node per submission from an ordered pool; without it
+  no probe runs, and <code>dry-run --profile &lt;NAME&gt; --resolve-placement</code>
+  previews choices read-only.</li>
 <li>Web: <code>POST /api/runs</code> or the web UI.</li>
 <li>Done when: run id + checkpoint path recorded.</li>
 </ul>

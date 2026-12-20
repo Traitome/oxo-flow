@@ -4433,6 +4433,39 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#placement-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placement policy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-decision-and-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placement decision and source
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-fallback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placement fallback
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#wall-time" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5545,6 +5578,39 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#placement-policy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placement policy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-decision-and-source" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placement decision and source
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#placement-fallback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Placement fallback
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#wall-time" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6079,6 +6145,45 @@ notarization: it proves internal consistency, not authorship.</p>
 <h3 id="partitionqueue">Partition/Queue<a class="headerlink" href="#partitionqueue" title="Permanent link">#</a></h3>
 <p>A group of cluster nodes with specific characteristics. Jobs are submitted to a partition/queue.</p>
 <p><strong>Example</strong>: <code>-q compute</code> submits to the "compute" partition.</p>
+<hr />
+<h3 id="placement-policy">Placement policy<a class="headerlink" href="#placement-policy" title="Permanent link">#</a></h3>
+<p>The opt-in <code>[cluster.placement]</code> table (issue #1663) that lets
+<code>run --profile</code> choose a partition and node per submission from an ordered
+pool on SLURM, PBS/TORQUE, SGE, or LSF. The engine probes the scheduler's
+normalized node inventory, filters by the rule request dimensions in
+<code>match</code> minus this run's still-unreflected in-flight reservations, and
+selects a <code>(partition, node)</code> by <code>first-fit</code>, <code>most-free</code>, or
+<code>least-allocated</code>.
+Array chunks take one decision (elements share it, and the reservation is
+refcounted across settling elements). Supported on the file-based HPC
+schedulers only; cloud backends and static <code>cluster submit</code> reject it. See
+<a href="../workflow-format/#cluster-cluster-execution-profile">Workflow format</a>.</p>
+<hr />
+<h3 id="placement-decision-and-source">Placement decision and source<a class="headerlink" href="#placement-decision-and-source" title="Permanent link">#</a></h3>
+<p>The observable record of a placement choice:
+<code>{partition, node, source, strategy?, fallback_reason?}</code>, written to
+<code>status.json</code>, <code>events.jsonl</code> (including <code>PLACEMENT_FALLBACK</code>), <code>cluster
+status</code>, and checkpoint <code>rule_runs.&lt;rule&gt;.placement</code>. Such records exist
+only for runs with a configured <code>[cluster.placement]</code> policy; when placement
+is off no placement object is emitted and no <code>rule-partition</code> /
+<code>profile-partition</code> / <code>scheduler</code> source is recorded. <code>node</code> is
+<code>"scheduler"</code> when no node pin applies (a real node named <code>scheduler</code> is
+still pinned internally). <code>source</code> is <code>placement</code> for a policy-chosen
+partition/node, or <code>fallback:profile-partition</code> / <code>fallback:scheduler</code> when
+a probe failure/no-fit fallback applied. <code>CLUSTER_PLACEMENT</code> is
+the plan-time gate code (dry-run <code>blocked</code> entry, kind
+<code>cluster_plan_gate</code>, directive <code>[cluster.placement]</code>) for invalid placement
+values and non-HPC backends.</p>
+<hr />
+<h3 id="placement-fallback">Placement fallback<a class="headerlink" href="#placement-fallback" title="Permanent link">#</a></h3>
+<p>What <code>[cluster.placement]</code> does when probing fails or no node fits:
+<code>profile-partition</code> (default; existing precedence — rule partition else
+profile partition, no node pin), <code>fail</code> (fail closed, nothing submitted), or
+<code>scheduler</code> (scheduler-native multi-partition/queue list over the rule's
+effective pool: SLURM/SGE comma list, LSF quoted space list; rejected on
+PBS). A partial/malformed snapshot
+retries once before the fallback applies and never produces a partial
+selection.</p>
 <hr />
 <h3 id="wall-time">Wall-time<a class="headerlink" href="#wall-time" title="Permanent link">#</a></h3>
 <p>The maximum time a job can run before being terminated by the scheduler.</p>

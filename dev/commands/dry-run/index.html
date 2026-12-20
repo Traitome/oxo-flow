@@ -4790,6 +4790,11 @@ are up to date is predicted as skipped, exactly as <code>run</code> would skip i
 <td>Execution profile loaded from <code>profiles/&lt;NAME&gt;.toml</code> — the SAME merge semantics as <code>run</code></td>
 </tr>
 <tr>
+<td><code>--resolve-placement</code></td>
+<td>—</td>
+<td>With a cluster-routed <code>--profile</code> whose effective <code>[cluster]</code> carries <code>[cluster.placement]</code>, perform one read-only scheduler probe (bounded by <code>probe_timeout</code>) and print an approximate preview of the partition/node choice for each planned rule (JSON <code>placement.resolved[]</code>). Rules are statically batched by array signature and capped by <code>min(max_array_size, max_submitted)</code>; per-round quota, runtime <code>when</code>, settle timing, and cross-rule in-flight competition are not simulated (a real run may split chunks differently). Never submits or mutates scheduler state; default dry-run performs no probe at all</td>
+</tr>
+<tr>
 <td><code>--arg &lt;KEY=VALUE&gt;</code></td>
 <td>—</td>
 <td>Set a workflow config value (overrides <code>[config]</code> defaults). Repeatable</td>
@@ -5053,6 +5058,17 @@ exiting 0 and recommending execution (issue #1646):</p>
   stale domain whose producer is now invalidated is not replayed. <code>when</code>-false
   and otherwise skipped rules outside the execution set are not offenders.
   Local plans and non-cluster profiles keep honoring these directives.</li>
+<li><strong>Cluster placement policy validation</strong> (issue #1663) — when a
+  cluster-routed <code>--profile</code> carries <code>[cluster.placement]</code>, the table is
+  validated with the same rules as <code>run --profile</code> and <code>cluster submit</code>:
+  unknown/invalid values (empty or duplicate partitions, whitespace or comma
+  in a partition, unknown strategy/fallback/match dimension, empty match,
+  mismatched probe, non-positive or over-300s probe_timeout) and placement on
+  a non-HPC/cloud backend block the plan with
+  <code>code: "CLUSTER_PLACEMENT"</code>, <code>kind: "cluster_plan_gate"</code>,
+  <code>directive: "[cluster.placement]"</code>, <code>rules: []</code>, and the shared actionable
+  <code>message</code>. Unknown placement keys in the workflow are rejected earlier by
+  the key whitelist (<code>E017</code>).</li>
 </ul>
 <p>When blocked, the plan still renders (so the broken rule and its command are
 visible), but <code>dry-run</code> exits non-zero <strong>after</strong> printing its (human or
@@ -5102,9 +5118,11 @@ values/instance bindings, <code>code: "MISSING_SOURCE"</code> /
 <code>kind: "missing_source"</code> for absent required sources, and the cluster plan
 gates (<code>kind: "cluster_plan_gate"</code>) with
 <code>code: "CLUSTER_CHECKPOINT_REENTRY"</code> / <code>"CLUSTER_LOCALRULE"</code> /
-<code>"CLUSTER_SCRATCH"</code>, <code>directive</code>, <code>rules</code> (sorted
-offenders; <code>rule</code> is also present when exactly one rule declares it), and
-the shared actionable <code>message</code>; <code>blocked</code> is empty on an executable plan.
+<code>"CLUSTER_SCRATCH"</code> (rule directives; <code>directive</code>, <code>rules</code> sorted
+offenders; <code>rule</code> is also present when exactly one rule declares it) or
+<code>"CLUSTER_PLACEMENT"</code> (cluster-level <code>[cluster.placement]</code> validation;
+<code>directive: "[cluster.placement]"</code>, <code>rules: []</code>), and the shared actionable
+<code>message</code>; <code>blocked</code> is empty on an executable plan.
 <code>optional_skipped</code> is
 shared with <code>validate --json</code> when both judge the same effective config and
 workdir (<code>validate</code> always resolves against the workflow file's directory;
@@ -5327,7 +5345,13 @@ prediction is machine-readable:</p>
 </span><span id="__span-11-10"><a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="w">  </span><span class="nt">"cascade_chains"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"genotype_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"vqsr_snps"</span><span class="p">]]</span>
 </span><span id="__span-11-11"><a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="p">}</span>
 </span></code></pre></div>
-<p>Top-level fields: <code>"profile"</code> (the <code>--profile</code> name, when given) and
+<p>Top-level fields: <code>"profile"</code> (the <code>--profile</code> name, when given),
+<code>"placement"</code> (issue #1663; <code>null</code> unless the plan is cluster-routed with a
+valid <code>[cluster.placement]</code>: an object with <code>policy</code> — effective
+<code>partitions</code>, <code>strategy</code>, <code>match</code>, <code>probe</code>, <code>probe_timeout</code>,
+<code>respect_rule_partition</code>, <code>fallback</code> — and <code>eligible_pool</code>, plus <code>resolved</code>
+(<code>[{rule, partition, node, source, strategy?, fallback_reason?}]</code>) only when
+<code>--resolve-placement</code> was passed), and
 <code>"reference_builds"</code> (reference names the run would build — a missing output,
 a newer source, or a changed definition/source/config fingerprint, evaluated
 with the same freshness helper as <code>run</code>; <code>--skip-ref-build</code> empties the list;
@@ -5488,7 +5512,21 @@ duplicate key keeps the <code>--arg</code> value). Sensitive overrides
 (<code>[config] key = { sensitive = true }</code>) are omitted from the suggestion so
 their values never echo into terminal output. A cluster-routed profile
 suggests <code>oxo-flow run &lt;workflow&gt; --profile &lt;name&gt;</code> without the local-only
-<code>-j</code> counter; a local plan keeps <code>-j &lt;n&gt;</code>.</p>
+<code>-j</code> counter; a local plan keeps <code>-j &lt;n&gt;</code>. A cluster-routed profile with
+<code>[cluster.placement]</code> also prints the effective policy and eligible pool
+(human <code>Placement:</code> block; JSON <code>placement.policy</code> / <code>eligible_pool</code>) without
+probing the scheduler. Passing <code>--resolve-placement</code> runs one explicit
+read-only probe and adds an <strong>approximate preview</strong> of the per-rule
+would-be choices under
+<code>Placement: resolved (read-only probe, nothing submitted)</code> / JSON
+<code>placement.resolved[]</code>. The preview statically batches rules by array
+signature (template, directives, dependency set), capped by
+<code>min(max_array_size, max_submitted)</code>, and accounts each static chunk's
+element reservation in throwaway state; it does not simulate per-round
+quota, runtime <code>when</code> gates, settle timing, or cross-rule in-flight
+competition, so an actual run may split chunks differently. The flag
+requires a cluster-routed profile with <code>[cluster.placement]</code> and never
+submits a job.</p>
 <p>Pre-plan failures include the two shared plan-time gates, so dry-run and
 <code>run</code> refuse the same workflows with the same words: an undefined
 <code>{config.&lt;key&gt;}</code> (<a href="../../reference/glossary/#diagnostic-codes">E005</a>, never softened) and an engine-reserved placeholder
