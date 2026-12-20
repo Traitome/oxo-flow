@@ -1056,13 +1056,29 @@ def version_rebase(text: str, current: str, new: str) -> str:
     )
 
 
-def rebase_version(current: str, new: str) -> int:
+def rebase_version(current: str, new: str, skips: list[str] | None = None) -> int:
     """Apply only deterministic version substitutions, then rebase their hashes."""
     if not all(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value) for value in (current, new)):
         raise TranslationError("invalid version")
+    skip_paths = {Path(skip) for skip in (skips or [])}
     state = load_state()
     updates = []
     for source in source_files():
+        if source.relative_to(SOURCE) in skip_paths:
+            included = included_source(source)
+            original = included or source
+            target = TARGET / source.relative_to(SOURCE)
+            if not target.exists():
+                raise TranslationError(f"missing translation: {source.relative_to(SOURCE)}")
+            source_text = read(source)
+            target_text = read(target)
+            original_text = read(original)
+            validate(original_text, target_text, source, translated=included is None)
+            previous = page_record(state, source)
+            previous["source_sha256"] = sha256(original_text)
+            previous["target_sha256"] = sha256(target_text)
+            store_page_record(state, source, previous)
+            continue
         original = included_source(source) or source
         relative = source.relative_to(SOURCE).as_posix()
         target = TARGET / relative
@@ -1185,6 +1201,7 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--old-version")
     parser.add_argument("--new-version")
+    parser.add_argument("--skip", action="append", default=[])
     parser.add_argument("--check", action="store_true", help="check generated navigation without writing")
     parser.add_argument("paths", nargs="*", help="source-relative pages for record-direct")
     args = parser.parse_args()
@@ -1200,7 +1217,7 @@ def main() -> int:
         if not args.old_version or not args.new_version:
             parser.error("rebase-version requires --old-version and --new-version")
         try:
-            return rebase_version(args.old_version, args.new_version)
+            return rebase_version(args.old_version, args.new_version, args.skip)
         except TranslationError as error:
             print(f"ERROR: {error}", file=sys.stderr)
             return 1

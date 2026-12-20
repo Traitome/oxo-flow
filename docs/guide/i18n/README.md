@@ -50,7 +50,7 @@ python3 -I scripts/translate_docs.py record-direct commands/run.md reference/glo
 `record-direct` 要求列出源文相对路径；未列出的页面不会改变状态。直接撰写
 同样需要提交源文、译文和状态清单，不能绕过新鲜度门禁。
 
-直接撰写页面的译告明确记录 `coding agent`；以后 API 生成的页面仍标记为
+直接撰写页面的说明明确记录 `coding agent`；以后 API 生成的页面仍标记为
 机器翻译。两者都保留英文原文入口，且使用相同的代码、结构和新鲜度门禁。
 
 ## 自动更新边界

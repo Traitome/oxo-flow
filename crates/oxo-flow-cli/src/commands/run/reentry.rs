@@ -125,6 +125,7 @@ pub(crate) fn replay_output_pattern_domains(
     checkpoint: &CheckpointState,
     rerun: bool,
     ordering: ReplayPlanOrdering,
+    force_rules: &HashSet<String>,
 ) -> anyhow::Result<usize> {
     if checkpoint.output_pattern_domains.is_empty() || rerun {
         return Ok(0);
@@ -134,7 +135,7 @@ pub(crate) fn replay_output_pattern_domains(
         oxo_flow_core::output_pattern::all_producer_instances_complete(
             plan.config,
             template,
-            &|r| checkpoint.completed_rules.contains(&r.name),
+            &|r| checkpoint.completed_rules.contains(&r.name) && !force_rules.contains(&r.name),
         )
     });
     let replayed = if all_producers_complete {
@@ -343,6 +344,7 @@ shell = "true"
                 &ck,
                 false,
                 ReplayPlanOrdering::ExecutionOrder,
+                &HashSet::new(),
             )
             .unwrap(),
             0
@@ -356,6 +358,7 @@ shell = "true"
                 &ck,
                 true,
                 ReplayPlanOrdering::ExecutionOrder,
+                &HashSet::new(),
             )
             .unwrap(),
             0
@@ -412,6 +415,7 @@ shell = "true"
             &ck,
             false,
             ReplayPlanOrdering::ExecutionOrder,
+            &HashSet::new(),
         )
         .unwrap();
         assert_eq!(replayed, 0);
@@ -424,6 +428,7 @@ shell = "true"
             &ck,
             false,
             ReplayPlanOrdering::ExecutionOrder,
+            &HashSet::new(),
         )
         .unwrap();
         assert_eq!(replayed, 1);
@@ -431,5 +436,62 @@ shell = "true"
         assert!(plan.order.contains(&"split".to_string()));
         assert!(plan.order.contains(&"collect_1".to_string()));
         assert!(plan.config.get_rule("collect_1").is_some());
+    }
+
+    #[test]
+    fn replay_output_pattern_domains_excludes_forced_producers() {
+        let mut config = WorkflowConfig::parse(
+            r#"
+[workflow]
+name = "fanout"
+
+[[rules]]
+name = "split"
+output_pattern = "results/chunks/{part}.txt"
+shell = "true"
+
+[[rules]]
+name = "collect"
+input = ["results/chunks/{part}.txt"]
+output = ["results/merged/{part}.txt"]
+shell = "true"
+"#,
+        )
+        .unwrap();
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let mut dag = WorkflowDag::from_rules_with_config(
+            &config.rules,
+            &config_placeholder_values(&config.config),
+        )
+        .unwrap();
+        let mut order = vec!["split".to_string()];
+        let when_false = HashSet::new();
+        let workdir = std::path::PathBuf::from(".");
+        let mut plan = ReplayPlan {
+            config: &mut config,
+            dag: &mut dag,
+            order: &mut order,
+            target: &[],
+            when_false_rules: &when_false,
+            workdir: &workdir,
+            run_log: None,
+        };
+        let mut ck = CheckpointState::new();
+        let mut combo = HashMap::new();
+        combo.insert("part".to_string(), "1".to_string());
+        ck.record_output_pattern_domain("split", vec![combo]);
+        ck.mark_completed_quiet("split");
+
+        let replayed = replay_output_pattern_domains(
+            &mut plan,
+            &ck,
+            false,
+            ReplayPlanOrdering::ExecutionOrder,
+            &HashSet::from(["split".to_string()]),
+        )
+        .unwrap();
+        assert_eq!(replayed, 0);
+        assert_eq!(plan.order, &["split"]);
     }
 }

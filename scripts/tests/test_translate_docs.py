@@ -567,6 +567,52 @@ class PipelineTests(unittest.TestCase):
             self.assertIn("v1.2.4", (target / "demo.md").read_text(encoding="utf-8"))
             self.assertIn("oxo-flow:1.2", (target / "demo.md").read_text(encoding="utf-8"))
 
+    def test_rebase_can_skip_captured_transcripts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "src"
+            target = root / "src-zh"
+            source.mkdir()
+            target.mkdir()
+            source_text = "Captured third-party output: version v1.2.3\n"
+            target_text = MODULE.add_anchors_and_notice(
+                source_text,
+                "捕获的第三方输出：version v1.2.3\n",
+                "demo.md",
+            )
+            (source / "demo.md").write_text(source_text, encoding="utf-8")
+            (target / "demo.md").write_text(target_text, encoding="utf-8")
+            state = root / "state.json"
+            state.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "pages": {
+                            "demo.md": {
+                                "source_sha256": MODULE.sha256(source_text),
+                                "target_sha256": MODULE.sha256(target_text),
+                                "fingerprint": MODULE.fingerprint(),
+                            }
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.multiple(
+                MODULE,
+                SOURCE=source,
+                TARGET=target,
+                STATE=state,
+            ):
+                (source / "demo.md").write_text(
+                    MODULE.version_rebase(source_text, "1.2.3", "1.2.4"),
+                    encoding="utf-8",
+                )
+                self.assertEqual(
+                    MODULE.rebase_version("1.2.3", "1.2.4", ["demo.md"]), 0
+                )
+                self.assertEqual(MODULE.check(), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

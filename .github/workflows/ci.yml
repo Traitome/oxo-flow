@@ -199,6 +199,8 @@ jobs:
           [ -f README.md ] && git add README.md
           # Whole tree: nested docs pages live more than one level down.
           [ -d docs/guide/src ] && git add docs/guide/src
+          [ -d docs/guide/src-zh ] && git add docs/guide/src-zh
+          [ -f docs/guide/i18n/state.json ] && git add docs/guide/i18n/state.json
           # Excluded-desktop crate: manifest pins + its own lockfile.
           [ -f crates/oxo-flow-desktop/Cargo.toml ] && \
             git add crates/oxo-flow-desktop/Cargo.toml crates/oxo-flow-desktop/Cargo.lock

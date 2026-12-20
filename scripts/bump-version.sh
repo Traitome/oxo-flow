@@ -403,7 +403,8 @@ run_set() {
   if [ -f "$ROOT/docs/guide/i18n/state.json" ]; then
     if [ "$ROOT" = "$(cd "$SELF_DIR/.." && pwd)" ]; then
       python3 -I "$SELF_DIR/translate_docs.py" rebase-version \
-        --old-version "$cur" --new-version "$v" || exit 1
+        --old-version "$cur" --new-version "$v" \
+        --skip "${skip#$ROOT/}" || exit 1
     else
       echo "::error::translation state rebase requires the canonical repository root" >&2
       exit 1
