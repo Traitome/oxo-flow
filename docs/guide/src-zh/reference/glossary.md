@@ -6,6 +6,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -384,13 +385,13 @@ GPU 密集规则的**容量级**本地并发上限，由 `--max-gpus N` 或 `OXO
 
 ### 放置策略 {#placement-policy}
 
-可选的 `[cluster.placement]` 表（issue #1663），让 `run --profile` 在 SLURM、PBS、SGE 或 LSF 上按每次提交从有序池中选择分区和节点。引擎探测调度器的归一化节点清单，按 `match` 中的规则请求维度减去本次运行的在途预留进行过滤，并用 `first-fit`、`most-free` 或 `least-allocated` 选择 `(partition, node)`。数组块取一个决策（元素共享该决策）。仅在文件型 HPC 调度器上支持；云后端和静态 `cluster submit` 拒绝它。见[工作流格式](./workflow-format.md#cluster--cluster-execution-profile)。
+可选的 `[cluster.placement]` 表（issue #1663），让 `run --profile` 在 SLURM、PBS/TORQUE、SGE 或 LSF 上按每次提交从有序池中选择分区和节点。引擎探测调度器的归一化节点清单，按 `match` 中的规则请求维度减去本次运行尚未被调度器反映的在途预留进行过滤，并用 `first-fit`、`most-free` 或 `least-allocated` 选择 `(partition, node)`。数组块取一个决策（元素共享该决策，且预留跨正在结算的元素引用计数）。仅在文件型 HPC 调度器上支持；云后端和静态 `cluster submit` 拒绝它。见[工作流格式](./workflow-format.md#cluster-cluster-execution-profile)。
 
 ---
 
 ### 放置决策与来源 {#placement-decision-and-source}
 
-放置选择的可观测记录：`{partition, node, source, strategy?, fallback_reason?}`，写入 `status.json`、`events.jsonl`（包括 `PLACEMENT_FALLBACK`）、`cluster status` 和检查点 `rule_runs.<rule>.placement`。无节点固定时 `node` 为 `"scheduler"`。`source` 对于策略选择的分区/节点为 `placement`；探测失败/无匹配回退时为 `fallback:profile-partition` 或 `fallback:scheduler`；放置关闭时按既有优先级语义为 `rule-partition` / `profile-partition` / `scheduler`。`CLUSTER_PLACEMENT` 是计划期门禁码（dry-run `blocked` 条目，kind `cluster_plan_gate`，directive `[cluster.placement]`），用于无效放置值和非 HPC 后端。
+放置选择的可观测记录：`{partition, node, source, strategy?, fallback_reason?}`，写入 `status.json`、`events.jsonl`（包括 `PLACEMENT_FALLBACK`）、`cluster status` 和检查点 `rule_runs.<rule>.placement`。这些记录仅存在于配置了 `[cluster.placement]` 策略的运行中；放置关闭时不发出放置对象，也不记录 `rule-partition` / `profile-partition` / `scheduler` 来源。无节点固定时 `node` 为 `"scheduler"`（名为 `scheduler` 的真实节点仍会在内部固定）。`source` 对于策略选择的分区/节点为 `placement`；探测失败/无匹配回退时为 `fallback:profile-partition` 或 `fallback:scheduler`。`CLUSTER_PLACEMENT` 是计划期门禁码（dry-run `blocked` 条目，kind `cluster_plan_gate`，directive `[cluster.placement]`），用于无效放置值和非 HPC 后端。
 
 ---
 

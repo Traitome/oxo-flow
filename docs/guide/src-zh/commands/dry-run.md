@@ -34,7 +34,7 @@ oxo-flow dry-run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 | `--samples <LIST>` | — | 与 [`run`](run.md#options) 语义相同：`@path` **替换**工作流样本，`+@path` **追加**（同名组合并、新组添加），按给定顺序应用；名称**过滤**（工作流无样本时则**声明**），`first:N`（试点）和 `ready`（入口输入完整的样本）**过滤**。过滤在每次表操作后应用并取**并集**。可重复、逗号分隔 |
 | `--workdir <DIR>` | `-d` | 相对路径基于此目录解析（默认：工作流文件目录） |
 | `--profile <NAME>` | — | 从 `profiles/<NAME>.toml` 加载执行配置——与 `run` 的合并语义**相同** |
-| `--resolve-placement` | — | 当集群路由的 `--profile` 的有效 `[cluster]` 带 `[cluster.placement]` 时，执行一次只读调度器探测（受 `probe_timeout` 限制），并为每条计划规则打印预期的分区/节点选择（JSON `placement.resolved[]`）。绝不提交或修改调度器状态；默认 dry-run 完全不探测 |
+| `--resolve-placement` | — | 当集群路由的 `--profile` 的有效 `[cluster]` 带 `[cluster.placement]` 时，执行一次只读调度器探测（受 `probe_timeout` 限制），将计划规则归入预期数组块（相同模板/签名/依赖，按 `max_array_size`/`max_submitted` 分块），核算块预留，并为每条计划规则打印预期的分区/节点选择（JSON `placement.resolved[]`）。绝不提交或修改调度器状态；默认 dry-run 完全不探测 |
 | `--arg <KEY=VALUE>` | — | 设置工作流配置值（覆盖 `[config]` 默认值）。可重复 |
 | `KEY=VALUE`… | — | 尾部位置参数直接配置覆盖（`KEY=VALUE`、`--KEY=VALUE`、`--KEY VALUE`）——与 `run` 形式相同；命令标志必须位于它们之前 |
 | `--rerun` | — | 预览 `run --rerun`：执行集中每条规则被强制（`when`-false 规则仍跳过） |
@@ -324,7 +324,7 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 }
 ```
 
-工作流解析/反序列化失败使用 `code` = `PARSE`（与 `validate --json` 和 `lint --json` 相同），其他计划前失败使用 `ERROR`，包括未知尾部 `--flag`（覆盖解析器错误包装进信封）。`--json` 放在尾部覆盖 token 之后仍会被识别为全局标志以输出信封；错放标志本身会带指引报告。计划文档打印**后**检测到的失败（E011 shell 安全阻断、缺失必需源输入、集群路由 `--profile` 上的仅集群指令、元数据契约错误，或声明的 pixi 清单不存在）保持单文档契约：计划仅打印一次，带 `runnable: false`（前三项带 `blocked` 发现），命令非零退出——不输出第二份文档。`To execute:` 运行命令仅为可执行计划打印，并从当前调用推导（issue #1659）：携带实际 `--profile <name>`、显式 `-d <workdir>`、选择标志（`-t`、`--module`、`--samples`）、已应用运行上下文（`--rerun`、`--resume-failed`、`--verify-outputs`、`--skip-ref-build`、`--cache-dir`）和非敏感配置覆盖。`--arg KEY=VALUE` 条目作为标志输出在尾部位置覆盖（`KEY=VALUE` / `--KEY=VALUE` / `--KEY VALUE`）之前，保持位置参数后 `--arg` 的优先级（重复键保留 `--arg` 值）。敏感覆盖（`[config] key = { sensitive = true }`）从建议省略，避免其值回显到终端。集群路由配置建议 `oxo-flow run <workflow> --profile <name>`，不含仅本地的 `-j`；本地计划保留 `-j <n>`。集群路由且带 `[cluster.placement]` 的配置还会打印有效策略和合格池（人类可读 `Placement:` 块；JSON `placement.policy` / `eligible_pool`），而不探测调度器。传入 `--resolve-placement` 会执行一次显式只读探测，并在 `Placement: resolved (read-only probe, nothing submitted)` / JSON `placement.resolved[]` 下添加每条规则的预期选择；该标志要求集群路由配置带 `[cluster.placement]`，且绝不提交作业。
+工作流解析/反序列化失败使用 `code` = `PARSE`（与 `validate --json` 和 `lint --json` 相同），其他计划前失败使用 `ERROR`，包括未知尾部 `--flag`（覆盖解析器错误包装进信封）。`--json` 放在尾部覆盖 token 之后仍会被识别为全局标志以输出信封；错放标志本身会带指引报告。计划文档打印**后**检测到的失败（E011 shell 安全阻断、缺失必需源输入、集群路由 `--profile` 上的仅集群指令、元数据契约错误，或声明的 pixi 清单不存在）保持单文档契约：计划仅打印一次，带 `runnable: false`（前三项带 `blocked` 发现），命令非零退出——不输出第二份文档。`To execute:` 运行命令仅为可执行计划打印，并从当前调用推导（issue #1659）：携带实际 `--profile <name>`、显式 `-d <workdir>`、选择标志（`-t`、`--module`、`--samples`）、已应用运行上下文（`--rerun`、`--resume-failed`、`--verify-outputs`、`--skip-ref-build`、`--cache-dir`）和非敏感配置覆盖。`--arg KEY=VALUE` 条目作为标志输出在尾部位置覆盖（`KEY=VALUE` / `--KEY=VALUE` / `--KEY VALUE`）之前，保持位置参数后 `--arg` 的优先级（重复键保留 `--arg` 值）。敏感覆盖（`[config] key = { sensitive = true }`）从建议省略，避免其值回显到终端。集群路由配置建议 `oxo-flow run <workflow> --profile <name>`，不含仅本地的 `-j`；本地计划保留 `-j <n>`。集群路由且带 `[cluster.placement]` 的配置还会打印有效策略和合格池（人类可读 `Placement:` 块；JSON `placement.policy` / `eligible_pool`），而不探测调度器。传入 `--resolve-placement` 会执行一次显式只读探测，将计划规则归入与驱动器相同的预期数组块（核算每个块的元素预留），并在 `Placement: resolved (read-only probe, nothing submitted)` / JSON `placement.resolved[]` 下添加每条规则的预期选择；该标志要求集群路由配置带 `[cluster.placement]`，且绝不提交作业。
 
 计划前失败包括两个共享计划期门禁，因此 dry-run 与 `run` 以相同措辞拒绝相同工作流：未定义的 `{config.<key>}`（[E005](../reference/glossary.md#diagnostic-codes)，绝不放宽），以及规则未声明任何来源的引擎保留占位符——无 `log =` 的 `{log}`/`{log[0]}`、无内存的 `{memory}`、transform combine shell 外的 `{chunks}`、N > 0 的 `{log[N]}`，或无 `[[values]]` 表或规则扇出绑定可提供的 `{values.<name>}` 引用——`envvars` 值、字符串参数值和 `benchmark` 路径绝不接受命名空间展开，因此即使表或绑定提供名称，该 token 在这些位置仍被拒绝（E024）。E024 遵循迁移逃生口：设置 `[engine] strict_placeholders = false`（或 `OXO_FLOW_STRICT_PLACEHOLDERS=0`）时 dry-run 打印警告并照旧规划——但输出路径中的裸 `{log}`/`{memory}`/`{chunks}`/`{threads}`/`{effective_threads}`/`{effective_memory_mb}`/`{input}`/`{output}` 被无条件输出路径门禁拒绝，因此计划门禁仍失败关闭。
 
@@ -419,6 +419,7 @@ To execute:  oxo-flow run 02_file_pipeline.oxoflow -j 1
 - 逐规则显示线程和资源设置
 - 在投入计算资源前用 dry-run 验证工作流
 - 指定 `--target` 时，仅显示指定规则（或指定输出产物的唯一生产者）及其全部传递依赖——排除下游规则
+
 
 
 

@@ -5,6 +5,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -91,19 +92,19 @@ pub trait ExecutorBackend: Send + Sync {
 
 | 后端 | 探测命令 | 解析字段 | 提交覆盖（脚本路径之前） |
 |---|---|---|---|
-| SLURM | `scontrol show node -o` | `NodeName`、`Partitions`、`State`、`CPUAlloc`/`CPUTot`、`RealMemory`、`AllocMem`/`AllocTRES mem`（MB）、`CfgTRES gres/gpu` 或 `Gres gpu:…`、`AllocTRES gres/gpu` | `--partition=<p> [--nodelist=<n>]`；调度器回退 `--partition=p1,p2` |
-| PBS/Torque | `pbsnodes -a`（文本或可识别 JSON） | 节点块：`state`、`queue`、`resources_available.ncpus`（回退 `pcpus`）、`resources_available.mem`、`resources_assigned.ncpus`/`.mem`，可选 `*_available.ngpus`/`gpus` 及已分配值 | `-q <p> [-l host=<n>]`（计划期拒绝调度器回退） |
-| SGE | `qhost -q -F` | 按表头索引的 `NCPU`、`MEMTOT`、`MEMUSE`；队列行 `<qname> <type> <reserved>/<used>/<avail>`（成员关系 + 已用槽位）；资源行 `<src>:<name>=<value>`（仅数字 `gpu`） | `-q <p> [-l h=<n>]`；调度器回退 `-q p1,p2` |
-| LSF | `bhosts -X`、`lshosts`、`lsload`、`bqueues -l <partition>`，可选 `bhosts -gpu` | 来自 `bhosts` 的状态/`MAX`/`NJOBS`；来自 `lshosts` 的 `ncpus`/`maxmem`/`RESOURCES ngpus=`；来自 `lsload` 的可用 `mem`；来自 `bqueues` 的 `HOSTS`；来自 `bhosts -gpu` 的 GPU 行 | `-q <p> [-m <n>]`；调度器回退 `-q "p1 p2"` |
+| SLURM | `scontrol show node -o` | `NodeName`、`Partitions`、`State`（允许列表 `IDLE`/`MIXED`/`ALLOCATED` 且无标志）、`CPUAlloc`/`CPUTot`、`RealMemory`、`AllocMem`/`AllocTRES mem` 或 CR_CPU 集群上的 `FreeMem`、`CfgTRES gres/gpu`（或带类型的 `gres/gpu:<model>`）或剥离 `(...)` 后缀的 `Gres gpu:…` | `--partition=<p> [--nodelist=<n>]`；调度器回退 `--partition=p1,p2` |
+| PBS/Torque | `pbsnodes -a`（文本或可识别 JSON） | PBS Pro：`state`、`queue`、`resources_available.ncpus`/`mem`、`resources_assigned.*`，可选 `ngpus`/`gpus`；TORQUE：`state`、`np`、复合 `status`（`ncpus`、`totmem`/`physmem`/`availmem`，单位 kb）、`jobs` 槽位列表、`gpus`/`gres` | PBS Pro/OpenPBS 用 `-q <p> [-l host=<n>]`；TORQUE 用 `-q <p> [-l nodes=<n>]`；计划期拒绝调度器回退 |
+| SGE | `qhost -q -F -st`（旧版 SGE 拒绝 `-st` 时回退 `qhost -q -F`） | 按表头索引的 `NCPU`、`MEMTOT`、`MEMUSE`；队列行 `<qname> <type> <reserved>/<used>/<avail> [state]`（可用状态仅空/`-`）；资源行 `<src>:<name>=<value>`，含小数 `gpu` 计数（`2.000000[/4.000000]`） | `-q <p> [-l h=<n>]`；调度器回退 `-q p1,p2` |
+| LSF | `bhosts -X`、`lshosts`、`lsload`、`bqueues -l <partition>`，可选 `bhosts -gpu` | 来自 `bhosts` 的状态/`MAX`/`NJOBS`；来自 `lshosts` 的 `ncpus`/`maxmem`/`RESOURCES ngpus=`；来自 `lsload` 的可用 `mem`；来自 `bqueues` 的 `HOSTS`（`all`、`none`、主机组、冒号带空格的节键）；来自 `bhosts -gpu` 的 GPU 行 | `-q <p> [-m <n>]`；调度器回退 `-q "p1 p2"` |
 
 值得了解的细节：
 
-- **失败关闭解析。** 任何格式错误/不完整的探测输出都会使本次尝试失败；`probe_timeout` 约束每条命令；失败以及缺少已配置池分区的快照会重试一次（`PROBE_ATTEMPTS = 2`），然后采用配置的回退（或对 `fallback = "fail"` 失败关闭）。某个 `match` 维度值未知的节点不匹配。
-- **SLURM 内存。** 空闲内存为 `RealMemory − max(AllocMem, AllocTRES mem)`；在 `AllocMem` 读数为 0 的站点上，`AllocTRES` 携带真实分配。可用状态为不带 `DRAIN`/`DRAINING`/`DOWN`/`FAIL`/`NOT_RESPONDING` 标志的 `IDLE`/`MIXED`/`ALLOCATED`（真实输出使用 `IDLE+DRAIN`、`DOWN+NOT_RESPONDING`）。
-- **PBS。** 节点属性 `queue =` 将该节点限制到该队列；没有该属性的节点未关联，可参与每个池分区（PBS 语义）。缺失的 `resources_assigned.*` 字段保持未知，因此对应 `match` 维度失败关闭。
-- **SGE。** `qhost` 没有逐主机管理状态列；在 CPU/内存中报告 `-` 的主机不可达并被排除。CPU 分配是队列行已用槽位之和，上限为 `NCPU`；没有队列行的主机 CPU 分配未知且无分区成员关系。仅识别数字主机 `gpu` 资源——站点特定 GPU complex 名（如 `cuda`）保持未知，不满足 GPU 请求。
-- **LSF。** `bhosts` 不报告已分配槽位；`NJOBS`（上限为 `MAX`）被视为已占用槽位，保守地排除可能仍有空闲槽位的节点。空闲内存为 `maxmem − lsload mem`；在三个主要输出中任一缺失的主机都是部分快照失败。GPU 容量为尽力而为（`bhosts -gpu` 行数；否则 `lshosts` 中数字 `ngpus=` 给出总量但分配未知，使 GPU 匹配失败关闭）。
-- **待处理原因。** 在可用时，`WAITING` 事件追加调度器待处理原因：SLURM `squeue -j <ids> --noheader -o "%i|%r"`（`Resources`、`Priority`、`Dependency`、`JobArrayTaskLimit` 等）、PBS `qstat -f` 的 `comment` 字段；SGE/LSF 目前仅回退到已等待时间。
+- **失败关闭解析。** 任何格式错误/不完整的探测输出都会使本次尝试失败；`probe_timeout` 约束每条命令并在超时后杀死探测的进程组；失败以及缺少已配置池分区的快照会重试一次（`PROBE_ATTEMPTS = 2`），然后采用配置的回退（或对 `fallback = "fail"` 失败关闭）。终止性失败在本次运行内缓存 30s，使大规模就绪波次不会重放超时链。某个 `match` 维度值未知的节点不匹配。
+- **SLURM 内存与状态。** 当该分配为正时，空闲内存为 `RealMemory − max(AllocMem, AllocTRES mem)`；在 `CR_CPU` 集群（`AllocMem=0`，`AllocTRES` 中无 `mem`）上改用节点的 `FreeMem`。如果 `FreeMem` 也缺失，空闲节点视为完全空闲，已分配节点的内存为未知（失败关闭）。可用状态为基本 `IDLE`/`MIXED`/`ALLOCATED` 且**无**额外状态标志；任何标志（`DRAIN`、`DOWN`、`RESERVED`、`MAINT`/`MAINTENANCE`、`POWERED_DOWN`/`POWER_DOWN`、`PLANNED`、`PERFCTRS`、`REBOOT_ISSUED`、`INVALID_REG` 等）都排除该节点。
+- **PBS/TORQUE。** 节点属性 `queue =` 将该节点限制到该队列；没有该属性的节点未关联，可参与每个池分区（PBS 语义）。PBS Pro/OpenPBS 字段按原样解析；TORQUE `np` 给出 CPU 总量（回退状态 `ncpus`），status 的 `totmem`/`physmem` 给出总内存，`availmem` 给出空闲内存（kb → MB），顶层 `jobs = <slot>[/<jobid>], …` 列表（范围计入每个槽位）给出已分配 CPU，`gpus = N` / `gres` 给出 GPU 总量。输出未暴露的分配保持未知，其 `match` 维度失败关闭。可用状态包括 `mixed`、`job-shared` 和 `job-sharing`，以及 `free`、`busy`、`job-exclusive`、`time-shared`；down/offline/stale/unknown/provisioning token 排除该节点。检测到的变体在提交时选择 `-l nodes=<host>`（TORQUE）或 `-l host=<host>`（PBS Pro/OpenPBS）。
+- **SGE。** 在 CPU/内存中报告 `-` 的主机不可达并被排除。CPU 分配是队列行已用槽位之和，上限为 `NCPU`；没有队列行的主机 CPU 分配未知且无分区成员关系。状态字段为空/`-` 的队列行合格；任何状态标志（`u`、`a`/`A`、`C`、`s`/`S`、`d`/`D`、`E`、`c`、`o`、`P` 或其组合）都会排除该队列，但其已用槽位仍计数。`qhost -q -F -st` 提供 `available/total`；旧版 SGE 拒绝 `-st` 时，回退 `qhost -q -F` 仅报告可用量，建模为已观测空闲容量，总量/分配未知（不为 `least-allocated` 编造 0% 分配）。十进制值（`2.000000`）按浮点解析；小数 GPU 计数（如 `0.5`）作为未知拒绝而非四舍五入。站点特定 GPU complex 名（如 `cuda`）保持未知。
+- **LSF。** `bhosts` 不报告已分配槽位；`NJOBS`（上限为 `MAX`）被视为已占用槽位，保守地排除可能仍有空闲槽位的节点。空闲内存为 `maxmem − lsload mem`；在三个主要输出中任一缺失的主机都是部分快照失败。GPU 容量为尽力而为（`bhosts -gpu` 行数；否则 `lshosts` 中数字 `ngpus=` 给出总量但分配未知，使 GPU 匹配失败关闭）。`bqueues -l` 的 `HOSTS` 主机组（`name+N`）、未知主机名和 `HOSTS: none` 将该队列标记为未解析/空——绝不会被路由，但其他队列仍可用且快照覆盖不会失败；`KEY : value` 头（冒号前有空格）终止 `HOSTS` 节。
+- **待处理原因。** 仅启用放置的运行会查询它们（关闭特性的运行不发出额外调度器调用，并保持 `pending for Ns`）：在可用时，`WAITING` 事件追加调度器待处理原因——SLURM `squeue -j <ids> --noheader -o "%i|%r"`（`Resources`、`Priority`、`Dependency`、`JobArrayTaskLimit` 等）、PBS `qstat -f` 的 `comment`；SGE/LSF 仅回退到已等待时间。查询受 `probe_timeout` 约束，并使用相同的进程组杀死路径。
 - **提交错误** 追加所选放置上下文（`chosen placement: partition '<p>', node '<n>'` 或 `(node chosen by scheduler)`），保留调度器自身错误文本。
 
 ## 无集群测试 {#testing-without-a-cluster}
