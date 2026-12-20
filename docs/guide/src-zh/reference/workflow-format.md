@@ -10,6 +10,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -2866,7 +2867,7 @@ fallback   = "profile-partition"   # default; or "fail" | "scheduler"
 
 `[cluster.placement]` 下的未知键会被 schema/键白名单拒绝（工作流文件中为 `E017`，profile 中为指明字段的 serde 错误）。无效值（空/重复/非法字符分区、未知 strategy、空/重复/未知 `match`、不匹配的 `probe`、错误的 `probe_timeout`、未知 `fallback`，或在非 HPC 后端上使用放置）是共享的计划期错误，适用于 `run --profile`、`cluster submit`（真实和 `--dry-run`）以及集群路由的 `dry-run --profile`（在 `blocked` 中报告为 `{"code": "CLUSTER_PLACEMENT", "kind": "cluster_plan_gate", "directive": "[cluster.placement]", "rules": [], "message": "…"}`）。
 
-**请求与匹配规则。** 每元素请求为规则的 `effective_threads()` CPU、其声明内存（由共享内存语法解析，包括小数/字节后缀调度器形式）以及 `max(resources.gpu, resources.gpu_spec.count)` GPU。对于 `match` 中的每个维度：CPU 必须满足 `free ≥ requested`；声明内存必须满足 `free memory ≥ requested`；GPU 请求必须满足 `free GPUs ≥ requested`。`free = total − allocated`，其中本次运行尚未被调度器反映的在途预留会从空闲容量中扣除。已报告某预留分配的较新探测会相应减少该预留的扣除量（基线按维度计算，因此分配绝不会被重复计数）；仍显示作业未分配的探测保留完整预留，以维持行进中的分散。被 `match` 排除的维度忽略；GPU 规则仍要求节点有 GPU。规则声明的内存无法解析时，该规则的放置失败关闭。
+**请求与匹配规则。** 每元素请求为规则的 `effective_threads()` CPU、其声明内存（由共享内存语法解析，包括小数/字节后缀调度器形式）以及 `max(resources.gpu, resources.gpu_spec.count)` GPU。对于 `match` 中的每个维度：CPU 必须满足 `free ≥ requested`；声明内存必须满足 `free memory ≥ requested`；GPU 请求必须满足 `free GPUs ≥ requested`。`free = total − allocated`，其中本次运行尚未被调度器反映的在途预留会从空闲容量中扣除。高出基线并完全覆盖某预留的较新探测会将其记为已反映；较小的增量使预留保持完整计数，以维持行进中的分散（见下文在途核算）。被 `match` 排除的维度忽略；GPU 规则仍要求节点有 GPU。规则声明的内存无法解析时，该规则的放置失败关闭。
 
 **可用节点状态**（不可用节点在匹配前跳过）：
 
@@ -2879,7 +2880,7 @@ fallback   = "profile-partition"   # default; or "fail" | "scheduler"
 
 **快照完整性。** 一次探测是调度器的完整视图：每个已配置池分区必须至少报告一个节点（无论是否可用）。输出格式错误、非零退出、超时或缺少某个池分区的快照都是探测失败——绝不产生部分选择。`HOSTS` 成员关系未解析（主机组或未知主机）的 LSF 队列会在每个节点的 `unresolved_partitions` 中记录：它绝不会被路由，但也不会让其他可用队列看起来像被截断的探测。如果探测成功但某分区所有节点不可用，则跳过该分区；如果没有任何分区产生匹配节点，则应用回退。
 
-**在途核算与数组。** 驱动器跟踪本次运行自身已提交但尚未终止的放置（节点、分区、每元素请求 × 剩余数组元素数量），在选择时从节点容量中扣除尚未被反映的部分，因此一波派发会分散到多个节点，同时新快照中的分配不会被重复计数（每个节点、每个维度的分配基线在预留时捕获）。仅当新快照的观测分配高出基线并覆盖整个预留时（`observed >= baseline + reservation`），才将该预留记为已反映；较小的增量被视为可能的外部分配，预留保持完整计数（保守，绝不少扣待处理作业）。残余近似：在没有逐作业调度器查询时，至少与待处理预留一样大的外部分配无法与该预留自身的已反映分配区分（因此可能将其计入）；驱动器也会在作业结算时释放预留。普通作业预留会在作业达到终止状态（或在提交前失败）时释放。一个调度器数组块只取一个放置决策（所有元素共享所选分区/节点）；资源按元素检查，预留覆盖每个元素，其剩余元素引用计数在每个元素结算时仅释放该元素份额——预留仅在最后一个元素结算（或块提交失败）后释放。数组元素不会分散到不同节点。
+**在途核算与数组。** 驱动器跟踪本次运行自身已提交但尚未终止的放置（节点、分区、每元素请求 × 剩余数组元素数量），在选择时从节点容量中扣除尚未被反映的部分，因此一波派发会分散到多个节点，同时新快照中的分配不会被重复计数（每个节点、每个维度的分配基线在预留时捕获）。仅当新快照的观测分配高出基线并覆盖整个预留时（`observed >= baseline + reservation`），才将该预留记为已反映；较小的增量使整个预留保持计数。这是保守的：当预留只有部分被反映（或外部部分分配低于预留大小时）可能过度扣除。残余近似：在没有逐作业调度器查询时，至少与待处理预留一样大的外部分配无法与该预留自身的已反映分配区分，并可能将其计入——残余少扣。驱动器也会在作业结算时释放预留。普通作业预留会在作业达到终止状态（或在提交前失败）时释放。一个调度器数组块只取一个放置决策（所有元素共享所选分区/节点）；资源按元素检查，预留覆盖每个元素，其剩余元素引用计数在每个元素结算时仅释放该元素份额——预留仅在最后一个元素结算（或块提交失败）后释放。数组元素不会分散到不同节点。
 
 ### 回退模式 {#fallback-modes}
 
@@ -2893,7 +2894,7 @@ fallback   = "profile-partition"   # default; or "fail" | "scheduler"
 
 **Dry-run。** 集群路由的 `dry-run --profile` 默认不探测，打印有效策略和合格池（人类可读及 JSON `placement.policy` / `eligible_pool`）。`oxo-flow dry-run <workflow> --profile <NAME> --resolve-placement` 执行一次显式只读探测（受 `probe_timeout` 限制），为每条计划规则打印预期的分区/节点选择**近似预览**（JSON `placement.resolved[]`）。它按数组分组签名（模板、指令签名、依赖集）静态分批规则，上限为 `min(max_array_size, max_submitted)`，并在一次性状态中核算每个静态块的元素预留。它不模拟驱动器的每轮配额、运行时 `when` 门禁、结算时机或跨规则在途竞争，因此实际运行可能以不同方式拆分块，或将后续规则放置到不同节点。它绝不提交或修改调度器状态。
 
-**后端限制（已记录，失败关闭）。** 当内存记账报告正分配时，SLURM 空闲内存为 `RealMemory − max(AllocMem, AllocTRES mem)`；在 `AllocMem=0` 且 `AllocTRES` 无 `mem` 的 `CR_CPU` 集群上，改用节点的 `FreeMem`（两者皆无的已分配节点保持未知，而不是声称全部内存空闲）。SLURM `Gres` GPU 条目会剥离 `(...)` 后缀（如 `gpu:quadro:4(S:0-1)`），带类型的 `gres/gpu:<model>` TRES 键会求和。PBS/TORQUE 解析同时接受 PBS Pro（`resources_available.*` / `resources_assigned.*`）和 TORQUE（`np`、`gpus`/`gres`、含 kb 单位 `totmem`/`availmem` 的复合 `status` 以及 `jobs` 列表）；探测未暴露的任何分配保持未知，其 `match` 维度失败关闭。TORQUE `jobs` 接受 `slot/jobid`（支持 `0-2/job` 等范围）、`jobid/slot`（如 `110298.hpc-head01/0, 110298.hpc-head01/1`）和独立 `jobid`（如 `113.torque-devtest-01`）：已分配 CPU 计为范围展开后唯一 `(jobid, slot)` 对的数量，加上每个唯一独立 jobid 计一；只要容量足够，忙碌节点保持可用。SGE 请求 `qhost -q -F -st`（Altair/Univa）获取总量/可用资源值，在拒绝 `-st` 的旧版 SGE 上回退到普通 `qhost -q -F`；仅可用量 GPU 值记录为已观测空闲容量，总量/分配未知（因此 `least-allocated` 将 GPU 比例视为未知而非 0%），绝不编造分配。GPU 值按浮点解析且仅在为整数时接受（误差在 1e-6 内）：`2.000000` 可用，而 `0.5` 之类小数值保持未知并使 GPU 匹配失败关闭，而不是四舍五入。其他站点特定 GPU complex 名（如 `cuda`）同样保持未知。LSF 从 `bhosts -gpu` 尽力而为读取 GPU 容量（否则 `lshosts` RESOURCES `ngpus=` 给出总量但分配未知），并将 `NJOBS`（上限为 `MAX`）视为已占用槽位——它可能排除仍有空闲槽位的节点，但绝不选择超额分配的节点。PBS 与 LSF 队列成员关系是显式的：没有 `queue` 属性的 PBS/TORQUE 节点可参与每个池分区（未关联节点接受任何队列），而 LSF 读取 `bqueues -l <partition>` 的 `HOSTS` 列表，`HOSTS` 缺失时拒绝猜测。LSF 的 `HOSTS: all`、`allremote` 和 `alllocal` 展开为探测到的集群清单中的所有主机（适配器没有本地/远程拓扑映射）；`HOSTS: none`、`monkey_ib+10` 之类主机组或未知主机名将该队列标记为未解析/空（绝不路由），而其他队列保持可用；冒号前有空格的 `KEY : value` 节终止 `HOSTS`。探测超时使用有界回收/输出宽限杀死探测的整个进程组，待处理原因查询使用相同的有限进程组运行器。
+**后端限制（已记录，失败关闭）。** 当内存记账报告正分配时，SLURM 空闲内存为 `RealMemory − max(AllocMem, AllocTRES mem)`；在 `AllocMem=0` 且 `AllocTRES` 无 `mem` 的 `CR_CPU` 集群上，改用节点的 `FreeMem`（两者皆无的已分配节点保持未知，而不是声称全部内存空闲）。SLURM `Gres` GPU 条目会剥离 `(...)` 后缀（如 `gpu:quadro:4(S:0-1)`），带类型的 `gres/gpu:<model>` TRES 键会求和。PBS/TORQUE 解析同时接受 PBS Pro（`resources_available.*` / `resources_assigned.*`）和 TORQUE（`np`、`gpus`/`gres`、含 kb 单位 `totmem`/`availmem` 的复合 `status` 以及 `jobs` 列表）；探测未暴露的任何分配保持未知，其 `match` 维度失败关闭。TORQUE `jobs` 接受 `slot/jobid`（支持 `0-2/job` 等范围）、`jobid/slot`（如 `110298.hpc-head01/0, 110298.hpc-head01/1`）和独立 `jobid`（如 `113.torque-devtest-01`）：带槽位条目计为范围展开后唯一 `(jobid, slot)` 对的数量。独立 job ID 不暴露 CPU 数量（它们可能占用整个插槽），因此分配保持未知，CPU 匹配失败关闭——分配未知的 `job-exclusive` 节点绝不符合 CPU 规则——除非有文档记录的 NUMA 字段 `available_cores`/`available_threads` 提供空闲容量（此时 `allocated = np − available`，上限截断为 `np`）。格式错误的 job token 也保持未知，而不是编造容量。只要已知容量足够，忙碌节点保持可用。SGE 请求 `qhost -q -F -st`（Altair/Univa）获取总量/可用资源值，在拒绝 `-st` 的旧版 SGE 上回退到普通 `qhost -q -F`；仅可用量 GPU 值记录为已观测空闲容量，总量/分配未知（因此 `least-allocated` 将 GPU 比例视为未知而非 0%），绝不编造分配。GPU 值按浮点解析且仅在为整数时接受（误差在 1e-6 内）：`2.000000` 可用，而 `0.5` 之类小数值保持未知并使 GPU 匹配失败关闭，而不是四舍五入。其他站点特定 GPU complex 名（如 `cuda`）同样保持未知。LSF 从 `bhosts -gpu` 尽力而为读取 GPU 容量（否则 `lshosts` RESOURCES `ngpus=` 给出总量但分配未知），并将 `NJOBS`（上限为 `MAX`）视为已占用槽位——它可能排除仍有空闲槽位的节点，但绝不选择超额分配的节点。PBS 与 LSF 队列成员关系是显式的：没有 `queue` 属性的 PBS/TORQUE 节点可参与每个池分区（未关联节点接受任何队列），而 LSF 读取 `bqueues -l <partition>` 的 `HOSTS` 列表，`HOSTS` 缺失时拒绝猜测。LSF 的 `HOSTS: all`、`allremote` 和 `alllocal` 展开为探测到的集群清单中的所有主机（适配器没有本地/远程拓扑映射）；`HOSTS: none`、`monkey_ib+10` 之类主机组或未知主机名将该队列标记为未解析/空（绝不路由），而其他队列保持可用；冒号前有空格的 `KEY : value` 节终止 `HOSTS`。探测超时使用有界回收/输出宽限杀死探测的整个进程组，待处理原因查询使用相同的有限进程组运行器。
 
 ## `[webhook]` — 工作流级通知 {#webhook-workflow-level-notifications}
 

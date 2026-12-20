@@ -9,6 +9,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -577,7 +578,7 @@ respect_rule_partition = true          # a rule's resources.partition narrows th
 fallback   = "profile-partition"       # or "fail" / "scheduler"
 ```
 
-每次提交前，引擎运行后端的只读节点探测（SLURM `scontrol show node -o`；PBS/TORQUE `pbsnodes -a`；SGE `qhost -q -F -st`，回退到 `-q -F`；LSF `bhosts`/`lshosts`/`lsload`/`bqueues`），拒绝不可用节点状态（SLURM 仅允许基本 IDLE/MIXED/ALLOCATED，可选安全标志 DYNAMIC/DYNAMIC_NORM/CLOUD；PBS/TORQUE 的 down/offline/stale/unknown/...；SGE 的 disabled/suspended/alarm/unknown/error 队列状态；LSF 的 closed/非 `ok`），按 `match` 中的请求维度减去本次运行尚未被调度器反映的在途预留来过滤节点，并按规则选择一个 `(partition, node)`（`first-fit`：池/节点顺序；`most-free`：最大空闲内存/CPU/GPU；`least-allocated`：最低已分配比例）。较新探测仅在其观测分配高出基线并覆盖整个预留时才将该预留记为已反映；较小的增量保守地视为外部分配，预留保持完整计数（因此容量绝不会被重复计算，代价是当外部作业分配至少等于某个预留大小时会过度扣除）。数组每个块取一个决策，逐元素检查资源，并让块预留跨正在结算的元素引用计数（仅在最后一个元素结算后释放）。提交使用调度器 CLI 覆盖（`--partition/--nodelist`、`-q`，以及 PBS/TORQUE 的完整资源列表 `-l`：PBS Pro 保留脚本资源并加 `host=<n>`，TORQUE 用 `nodes=<n>:ppn=<threads>` 替换 `nodes=`；SGE `-l h=`，LSF `-m`）；这些命令行覆盖优先于脚本指令（包括 `extra_args`，它们仍按历史位置保留在脚本中）。
+每次提交前，引擎运行后端的只读节点探测（SLURM `scontrol show node -o`；PBS/TORQUE `pbsnodes -a`；SGE `qhost -q -F -st`，回退到 `-q -F`；LSF `bhosts`/`lshosts`/`lsload`/`bqueues`），拒绝不可用节点状态（SLURM 仅允许基本 IDLE/MIXED/ALLOCATED，可选安全标志 DYNAMIC/DYNAMIC_NORM/CLOUD；PBS/TORQUE 的 down/offline/stale/unknown/...；SGE 的 disabled/suspended/alarm/unknown/error 队列状态；LSF 的 closed/非 `ok`），按 `match` 中的请求维度减去本次运行尚未被调度器反映的在途预留来过滤节点，并按规则选择一个 `(partition, node)`（`first-fit`：池/节点顺序；`most-free`：最大空闲内存/CPU/GPU；`least-allocated`：最低已分配比例）。较新探测仅在其观测分配高出基线并覆盖整个预留时才将该预留记为已反映；较小的增量保持完整计数（保守：在部分反映或部分外部分配时可能过度扣除）。至少与待处理预留一样大的外部分配无法与本次运行的已反映分配区分，并可能将其计入（残余少扣）。数组每个块取一个决策，逐元素检查资源，并让块预留跨正在结算的元素引用计数（仅在最后一个元素结算后释放）。提交使用调度器 CLI 覆盖（`--partition/--nodelist`、`-q`，以及 PBS/TORQUE 的完整资源列表 `-l`：PBS Pro 保留脚本资源并加 `host=<n>`，TORQUE 用 `nodes=<n>:ppn=<threads>` 替换 `nodes=`；SGE `-l h=`，LSF `-m`）；这些命令行覆盖优先于脚本指令（包括 `extra_args`，它们仍按历史位置保留在脚本中）。
 
 探测超时（杀死进程组并准确报告小数时长）、非零退出、输出格式错误或不完整快照（已配置的池分区没有任何报告节点）会重试一次，然后采用 `fallback`：`profile-partition`（默认；既有规则/profile 优先级，无节点固定，警告事件 `PLACEMENT_FALLBACK`）、`fail`（失败关闭，不提交任何内容）或 `scheduler`（将池交给调度器作为其原生多分区/队列请求；PBS 上拒绝）。终止性探测失败在每次运行内缓存 30s，使大规模就绪波次不会重复超时链。`fallback = "fail"` 同样在成功探测但没有匹配节点时适用。
 
