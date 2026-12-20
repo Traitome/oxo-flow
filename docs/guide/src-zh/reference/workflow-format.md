@@ -4,6 +4,7 @@
 
 
 
+
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -1865,7 +1866,7 @@ shell  = "gatk Mutect2 -I {input[0]} -I {input[1]} -normal {control} -O {output[
 
 生成具有具体文件路径的规则 `mutect2_CASE_001`。
 
-See [`examples/gallery/15_paired_experiment_control_pairs.oxoflow`](https://github.com/Traitome/oxo-flow/blob/main/examples/gallery/15_paired_experiment_control_pairs.oxoflow) for a full clinical somatic calling pipeline.
+完整临床体细胞检测流水线请见 [`examples/gallery/15_paired_experiment_control_pairs.oxoflow`](https://github.com/Traitome/oxo-flow/blob/main/examples/gallery/15_paired_experiment_control_pairs.oxoflow)。
 
 ---
 
@@ -1972,7 +1973,7 @@ shell  = "bwa mem ref.fa {input[0]} > {output[0]}"
 
 生成 `align_treatment_S001` 和 `align_treatment_S002`。
 
-See [`examples/gallery/12_cohort_analysis.oxoflow`](https://github.com/Traitome/oxo-flow/blob/main/examples/gallery/12_cohort_analysis.oxoflow) for a complete cohort study pipeline.
+完整队列研究流水线请见 [`examples/gallery/12_cohort_analysis.oxoflow`](https://github.com/Traitome/oxo-flow/blob/main/examples/gallery/12_cohort_analysis.oxoflow)。
 
 ### 组合组与配对 — 重复样本所有权 {#combining-groups-and-pairs-duplicate-sample-ownership}
 
@@ -2368,7 +2369,7 @@ when = 'config.mode == "WGS"'
 # ...
 ```
 
-See [`examples/gallery/11_conditional_workflow.oxoflow`](https://github.com/Traitome/oxo-flow/blob/main/examples/gallery/11_conditional_workflow.oxoflow) for a full example.
+完整示例请见 [`examples/gallery/11_conditional_workflow.oxoflow`](https://github.com/Traitome/oxo-flow/blob/main/examples/gallery/11_conditional_workflow.oxoflow)。
 
 ---
 

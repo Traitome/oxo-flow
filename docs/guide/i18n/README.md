@@ -58,7 +58,8 @@ python3 -I scripts/translate_docs.py record-direct commands/run.md reference/glo
 翻译需要模型凭据，因此不会在普通文档 PR 中静默联网调用。维护者可手动运行
 `docs-translate.yml`；`main` 上的英文文档、提示词、术语表或翻译器变更也会自动
 触发它。维护者也可在本地运行 `translate`，把源文、译文和状态作为同一个 PR
-提交。工作流只写入专用分支，不直接修改受保护分支；API 密钥从 GitHub Secret
+提交。工作流在翻译后同时执行 `docs-i18n-check` 和 `docs-lint`。工作流只写入
+专用分支，不直接修改受保护分支；API 密钥从 GitHub Secret
 `OXO_DOCS_TRANSLATION_API_KEY` 读取，模型地址从仓库变量
 `OXO_DOCS_TRANSLATION_BASE_URL` 读取，绝不提交凭据。
 

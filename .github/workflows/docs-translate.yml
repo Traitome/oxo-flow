@@ -48,6 +48,9 @@ jobs:
       - name: Verify translations
         run: make docs-i18n-check
 
+      - name: Lint translated Markdown
+        run: make docs-lint
+
       - name: Open translation pull request
         uses: peter-evans/create-pull-request@v7
         with:
