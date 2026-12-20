@@ -808,8 +808,9 @@ async fn dry_run_command_inner(
     // values or a non-HPC backend render the plan non-runnable with code
     // `CLUSTER_PLACEMENT`. A valid policy prints its effective settings and
     // eligible pool; only the explicit `--resolve-placement` flag probes the
-    // scheduler (read-only, bounded by probe_timeout) — default dry-run
-    // performs no probe and mutates no scheduler state.
+    // scheduler (read-only, bounded by probe_timeout) and resolves an
+    // approximate static-chunk preview — default dry-run performs no probe
+    // and mutates no scheduler state.
     let placement_blockers = if cluster_routed {
         crate::commands::cluster_plan_gates::placement_findings(config.cluster.as_ref())
     } else {

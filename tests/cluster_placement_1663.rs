@@ -1839,7 +1839,7 @@ gpu = 1
 }
 
 #[test]
-fn resolve_placement_accounts_for_array_chunk_size_and_reservations() {
+fn resolve_placement_approximates_array_chunk_size_and_reservations() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     sched_dir(root);
@@ -1883,9 +1883,11 @@ threads = 4
 memory = "1G"
 "#,
     );
-    // 6-CPU nodes: per-element 4 CPU fits, but a 2-element chunk reserves 8
-    // and must exhaust n1 for the next chunk. Ignoring chunk size (elements=1)
-    // would place S1/S2 on n1 and fail S3/S4 with fallback=fail.
+    // 6-CPU nodes: per-element 4 CPU fits, but the approximated static
+    // 2-element chunk reserves 8 and exhausts n1 for the next chunk. Ignoring
+    // chunk size (elements=1) would place S1/S2 on n1 and fail S3/S4 with
+    // fallback=fail. This preview does not simulate per-round quota, runtime
+    // gates, or settle timing; the real run may split chunks differently.
     write_scontrol_out(
         root,
         &format!(

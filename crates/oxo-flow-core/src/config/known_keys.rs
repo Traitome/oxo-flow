@@ -1680,4 +1680,21 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn placement_partition_schema_description_matches_validation() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../oxo-flow-cli/schema/oxoflow-v1.schema.json");
+        let schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("schema file is readable"))
+                .expect("schema is valid JSON");
+        let description = schema
+            .pointer("/properties/cluster/properties/placement/properties/partitions/description")
+            .and_then(|value| value.as_str())
+            .expect("placement partitions schema description");
+        assert!(
+            description.contains("control/ANSI") && description.contains("start with '-'"),
+            "schema description must document control/ANSI and leading-dash rejection: {description}"
+        );
+    }
 }

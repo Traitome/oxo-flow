@@ -583,11 +583,15 @@ inventory (read-only, bounded by `probe_timeout`, process-group killed on
 timeout, retried once on failure or an incomplete snapshot), filters nodes
 by state and by the request dimensions in `match` (subtracting only this
 run's still-unreflected in-flight reservations, so fresh-snapshot
-allocations are not double-counted), and selects one `(partition, node)`
-with `first-fit`, `most-free`, or `least-allocated`. It submits with
-scheduler-native override flags (SLURM `--partition=<p> [--nodelist=<n>]`;
-PBS Pro/OpenPBS `-q <p> [-l host=<n>]`; TORQUE `-q <p> [-l nodes=<n>]`;
-SGE `-q <p> [-l h=<n>]`; LSF `-q <p> [-m <n>]`). Placement's CLI overrides
+allocations are credited only when they fully cover a reservation), and
+selects one `(partition, node)` with `first-fit`, `most-free`, or
+`least-allocated`. It submits with scheduler-native override flags (SLURM
+`--partition=<p> [--nodelist=<n>]`; PBS Pro/OpenPBS `-q <p> -l` with the
+script resources plus `host=<n>`; TORQUE `-q <p> -l` with
+`nodes=<n>:ppn=<threads>` plus the script resources; SGE `-q <p>
+[-l h=<n>]`; LSF `-q <p> [-m <n>]`). The complete
+PBS/TORQUE `-l` list preserves mem/gpu/walltime because a command-line
+`qsub -l` replaces the script's `#PBS -l` list. Placement's CLI overrides
 win over script directives, including `extra_args`; without
 `[cluster.placement]` no probe runs and rendered scripts and submission argv
 are byte-identical to previous releases. A terminal probe failure is cached
@@ -609,8 +613,9 @@ submit` cannot apply per-submission placement, so it validates the table and
 then refuses to render scripts with it — use `run --profile`. Preview the
 policy and eligible pool with cluster-routed `dry-run --profile` (no probe);
 `dry-run --profile <NAME> --resolve-placement` performs one read-only probe
-and prints the would-be choices (array chunks account their element count)
-with a `placement.resolved` array in JSON.
+and prints an approximate preview (static signature batching capped by
+`min(max_array_size, max_submitted)`, no per-round quota/runtime `when`/
+settle simulation) with a `placement.resolved` array in JSON.
 
 Keys the profile omits fall back to the driver defaults: `max_submitted`
 50, `max_array_size` 1001, `poll_interval` 5s (`poll_interval` accepts

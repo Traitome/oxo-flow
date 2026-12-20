@@ -1071,21 +1071,26 @@ fallback   = "profile-partition"       # or "fail" / "scheduler"
 Before each submission the engine runs the backend's read-only node probe
 (SLURM `scontrol show node -o`; PBS/TORQUE `pbsnodes -a`; SGE `qhost -q -F
 -st` with `-q -F` fallback; LSF `bhosts`/`lshosts`/`lsload`/`bqueues`),
-rejects unusable node states (SLURM only base IDLE/MIXED/ALLOCATED with no
-state flags; PBS/TORQUE down/offline/stale/unknown/...; SGE disabled/
-suspended/alarm/unknown/error queue states; LSF closed/non-`ok`),
-filters nodes by the request dimensions in `match` minus this run's
-still-unreflected in-flight reservations, and picks one `(partition, node)`
-by rule (`first-fit` pool/node order; `most-free` free memory/CPU/GPU;
-`least-allocated` lowest allocated fractions). A fresh probe that already
-reflects a reservation's allocation reduces its deduction so capacity is
-never double-counted. Arrays take one decision per chunk, check resources
-per element, and refcount the chunk reservation across settling elements
-(freed only after the last element settles). Submission uses scheduler CLI
-overrides (`--partition/--nodelist`, `-q`, `-l host=` for PBS Pro / `-l
-nodes=` for TORQUE, `-l h=`, `-m`); these command-line overrides win over
-script directives (including `extra_args`, which remain in the script in
-their historical placement).
+rejects unusable node states (SLURM only base IDLE/MIXED/ALLOCATED, with
+optional safe flags DYNAMIC/DYNAMIC_NORM/CLOUD; PBS/TORQUE
+down/offline/stale/unknown/...; SGE disabled/suspended/alarm/unknown/error
+queue states; LSF closed/non-`ok`), filters nodes by the request dimensions
+in `match` minus this run's still-unreflected in-flight reservations, and
+picks one `(partition, node)` by rule (`first-fit` pool/node order;
+`most-free` free memory/CPU/GPU; `least-allocated` lowest allocated
+fractions). A fresh probe credits a reservation as reflected only when its
+observed allocation covers the whole reservation above baseline; a smaller
+delta is conservatively treated as external allocation and the reservation
+stays fully counted (so capacity is never double-counted, at the cost of
+over-subtracting when external jobs allocate at least a reservation's
+size). Arrays take one decision per chunk, check resources per element, and
+refcount the chunk reservation across settling elements (freed only after
+the last element settles). Submission uses scheduler CLI overrides
+(`--partition/--nodelist`, `-q`, and for PBS/TORQUE `-l` with the complete
+resource list: PBS Pro keeps the script resources plus `host=<n>`, TORQUE
+replaces `nodes=` with `nodes=<n>:ppn=<threads>`; SGE `-l h=`, LSF `-m`);
+these command-line overrides win over script directives (including
+`extra_args`, which remain in the script in their historical placement).
 
 A probe timeout (process group killed and fractional durations reported
 accurately), non-zero exit, malformed output, or incomplete snapshot
@@ -1109,10 +1114,13 @@ comment on PBS); with placement off, no reason query runs and the text stays
 `pending for Ns`. Submission errors name the chosen partition and node.
 
 Preview the policy and eligible pool with `dry-run --profile <NAME>` (no
-probe); add `--resolve-placement` for one read-only probe that groups the
-planned rules into would-be array chunks (same template, signature, and
-dependencies, chunked at `max_array_size`/`max_submitted`), accounts chunk
-reservations, and prints the would-be choices without submitting.
+probe); add `--resolve-placement` for one read-only probe that prints an
+approximate preview of the choices. It statically batches planned rules by
+array signature (template, directives, dependencies), capped by
+`min(max_array_size, max_submitted)`, and accounts static chunk reservations;
+it does not simulate per-round quota, runtime `when` gates, settle timing,
+or cross-rule in-flight competition, so an actual run may split chunks
+differently.
 `[cluster.placement]` is supported on SLURM, PBS, SGE, and LSF only —
 cloud/non-HPC backends reject it at plan time (`CLUSTER_PLACEMENT`), and
 static `cluster submit` refuses it because it cannot resolve a placement per

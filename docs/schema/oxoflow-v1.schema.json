@@ -741,7 +741,7 @@
               "minItems": 1,
               "items": { "type": "string" },
               "uniqueItems": true,
-              "description": "Ordered partition/queue pool. Order is pool priority for first-fit and the final pool-order tie-break for load-aware strategies. Entries must be unique, non-empty, and contain no whitespace or commas."
+              "description": "Ordered partition/queue pool. Order is pool priority for first-fit and the final pool-order tie-break for load-aware strategies. Entries must be unique and non-empty, and cannot contain whitespace, commas, or control/ANSI escape characters or start with '-' (scheduler option injection)."
             },
             "strategy": {
               "type": "string",

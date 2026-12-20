@@ -1258,7 +1258,8 @@ fn finish_script(script: &str, backend: &ClusterBackend, workdir: &Path) -> Stri
 
 /// Input for [`ClusterExecutor::resolve_placements`] (dry-run
 /// `--resolve-placement`): one planned rule plus the metadata the driver's
-/// array grouping uses (template, dependencies, workdir).
+/// array grouping uses (template, dependencies, workdir) for the approximate
+/// static chunk preview.
 #[derive(Debug, Clone)]
 pub struct PlacementResolutionInput {
     /// Rule instance name.
@@ -1689,14 +1690,15 @@ impl ClusterExecutor {
         )
     }
 
-    /// Probe the scheduler once and resolve would-be placements for `rules`
-    /// without submitting or mutating scheduler state (dry-run
-    /// `--resolve-placement`, issue #1663). Rules that the driver would
-    /// batch into one scheduler array (same template, array-grouping
-    /// signature, and dependency set) share one decision and reserve
-    /// `chunk.len()` elements, chunked at `max_array_size` and
-    /// `max_submitted`; reservations live in a throwaway state so later
-    /// chunks/rules see the in-flight capacity like the real run.
+    /// Probe the scheduler once and produce an APPROXIMATE placement preview
+    /// for `rules` without submitting or mutating scheduler state (dry-run
+    /// `--resolve-placement`, issue #1663). Rules with the same template,
+    /// array-grouping signature, and dependency set are statically batched
+    /// and chunked by `min(max_array_size, max_submitted)`, each chunk
+    /// reserving `chunk.len()` elements in throwaway state. This does NOT
+    /// simulate the driver's per-round quota, runtime `when` gates, settle
+    /// timing, or cross-rule in-flight competition, so an actual run may
+    /// split chunks differently or place later rules on different nodes.
     pub async fn resolve_placements(
         &self,
         rules: &[PlacementResolutionInput],
@@ -2027,8 +2029,9 @@ impl super::ExecutorBackend for ClusterExecutor {
         if !self.backend.is_hpc_scheduler() {
             return self.submit(script_path).await;
         }
-        if let Ok(script) = std::fs::read_to_string(script_path) {
-            ensure_log_dirs(&script, &self.workdir);
+        let script_text = std::fs::read_to_string(script_path).ok();
+        if let Some(script) = &script_text {
+            ensure_log_dirs(script, &self.workdir);
         }
         let path_str = script_path.to_string_lossy().to_string();
         let flavor = {
@@ -2038,8 +2041,12 @@ impl super::ExecutorBackend for ClusterExecutor {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             *guard
         };
-        let overrides =
-            crate::placement::placement_override_args_with_flavor(self.backend, decision, flavor);
+        let overrides = crate::placement::placement_override_args_for_script(
+            self.backend,
+            decision,
+            flavor,
+            script_text.as_deref(),
+        );
         let (program, args): (&str, Vec<String>) = match self.backend {
             ClusterBackend::Slurm => {
                 let mut args = vec!["--parsable".to_string()];
@@ -7238,14 +7245,31 @@ q1 lx-amd64 16 1 0.0 64.0G 1.0G - 0.0
     #[cfg(unix)]
     async fn pbs_torque_probe_uses_nodes_pin_flag_on_submit() {
         let script_dir = tempfile::tempdir().unwrap();
-        let script = script_dir.path().join("job.sh");
-        std::fs::write(&script, "#!/bin/bash\ntrue\n").unwrap();
+        let script_path = script_dir.path().join("job.sh");
+        let rule = pbs_resource_rule("p");
+        let job_config = ClusterJobConfig {
+            backend: ClusterBackend::Pbs,
+            queue: Some("gpu".into()),
+            ..cluster_config()
+        };
+        let script = crate::cluster::generate_submit_script(
+            &ClusterBackend::Pbs,
+            &rule,
+            "true",
+            &job_config,
+        )
+        .unwrap();
+        assert!(
+            script.contains("#PBS -l nodes=1:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00"),
+            "{script}"
+        );
+        std::fs::write(&script_path, &script).unwrap();
         let bin = tempfile::tempdir().unwrap();
         write_scheduler_shim(
             bin.path(),
             "pbsnodes",
             "cat <<'EOF'\n\
-tq01\n    state = mixed\n    np = 8\n    ntype = cluster\n    status = rectime=1,ncpus=8,totmem=1048576kb,availmem=1048576kb\n    jobs = 0/1.job\n    gpus = 4\nEOF",
+tq01\n    state = mixed\n    np = 16\n    ntype = cluster\n    status = rectime=1,ncpus=16,totmem=67108864kb,availmem=67108864kb\n    jobs = 0/1.job\n    gpus = 4\n    gpus_used = 0\nEOF",
         );
         let log = bin.path().join("qsub-args");
         write_scheduler_shim(
@@ -7256,18 +7280,18 @@ tq01\n    state = mixed\n    np = 8\n    ntype = cluster\n    status = rectime=1
                 log = log.display()
             ),
         );
-        let exec = ClusterExecutor::new(ClusterBackend::Pbs, cluster_config())
+        let exec = ClusterExecutor::new(ClusterBackend::Pbs, job_config)
             .with_scheduler_dir(bin.path().to_path_buf())
             .with_placement(Some(placement_raw(&["gpu"], "first-fit")))
             .unwrap();
         let decision = exec
-            .choose_placement(&placement_rule("p", 1, Some("1G")), 1)
+            .choose_placement(&rule, 1)
             .await
             .unwrap()
             .expect("decision");
         assert_eq!(decision.node, "tq01");
         let id = exec
-            .submit_with_placement(&script, Some(&decision))
+            .submit_with_placement(&script_path, Some(&decision))
             .await
             .unwrap();
         assert_eq!(id, "456");
@@ -7282,11 +7306,90 @@ tq01\n    state = mixed\n    np = 8\n    ntype = cluster\n    status = rectime=1
                 "-q".to_string(),
                 "gpu".to_string(),
                 "-l".to_string(),
-                "nodes=tq01".to_string(),
-                script.to_string_lossy().into_owned(),
+                "nodes=tq01:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00".to_string(),
+                script_path.to_string_lossy().into_owned(),
             ],
-            "TORQUE node pin must use -l nodes=<host>"
+            "TORQUE node pin must preserve the complete node/resource spec"
         );
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn pbs_pro_placement_preserves_script_resources_on_submit() {
+        let script_dir = tempfile::tempdir().unwrap();
+        let script_path = script_dir.path().join("job.sh");
+        let rule = pbs_resource_rule("p");
+        let job_config = ClusterJobConfig {
+            backend: ClusterBackend::Pbs,
+            queue: Some("gpu".into()),
+            ..cluster_config()
+        };
+        let script = crate::cluster::generate_submit_script(
+            &ClusterBackend::Pbs,
+            &rule,
+            "true",
+            &job_config,
+        )
+        .unwrap();
+        std::fs::write(&script_path, &script).unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        write_scheduler_shim(
+            bin.path(),
+            "pbsnodes",
+            "cat <<'EOF'\n\
+p1\n    state = free\n    queue = gpu\n    ntype = PBS\n    resources_available.ncpus = 16\n    resources_available.mem = 64gb\n    resources_available.ngpus = 4\n    resources_assigned.ncpus = 0\n    resources_assigned.mem = 0kb\n    resources_assigned.ngpus = 0\nEOF",
+        );
+        let log = bin.path().join("qsub-args");
+        write_scheduler_shim(
+            bin.path(),
+            "qsub",
+            &format!(
+                "printf '%s\\n' \"$@\" > {log}\necho 789",
+                log = log.display()
+            ),
+        );
+        let exec = ClusterExecutor::new(ClusterBackend::Pbs, job_config)
+            .with_scheduler_dir(bin.path().to_path_buf())
+            .with_placement(Some(placement_raw(&["gpu"], "first-fit")))
+            .unwrap();
+        let decision = exec
+            .choose_placement(&rule, 1)
+            .await
+            .unwrap()
+            .expect("decision");
+        assert_eq!(decision.node, "p1");
+        let id = exec
+            .submit_with_placement(&script_path, Some(&decision))
+            .await
+            .unwrap();
+        assert_eq!(id, "789");
+        let args: Vec<String> = std::fs::read_to_string(&log)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "-q".to_string(),
+                "gpu".to_string(),
+                "-l".to_string(),
+                "nodes=1:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00,host=p1".to_string(),
+                script_path.to_string_lossy().into_owned(),
+            ],
+            "PBS Pro node pin must keep the full script resource list and host pin"
+        );
+        assert!(
+            script.contains("nodes=1:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00"),
+            "{script}"
+        );
+    }
+
+    fn pbs_resource_rule(name: &str) -> crate::rule::Rule {
+        let mut rule = placement_rule(name, 8, Some("16G"));
+        rule.resources.gpu = Some(1);
+        rule.resources.time_limit = Some("2h".to_string());
+        rule
     }
 
     #[tokio::test]
@@ -7456,6 +7559,57 @@ tq01\n    state = mixed\n    np = 8\n    ntype = cluster\n    status = rectime=1
         assert!(
             lines[0].contains("-st") && !lines[1].contains("-st"),
             "{calls}"
+        );
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn sge_qhost_st_success_path_uses_total_and_availability() {
+        let bin = tempfile::tempdir().unwrap();
+        let log = bin.path().join("args");
+        write_scheduler_shim(
+            bin.path(),
+            "qhost",
+            &format!(
+                "echo \"$*\" >> {log}\n\
+                 case \" $* \" in *\" -st \"*) printf 'HOSTNAME ARCH NCPU MEMTOT MEMUSE\\nnodeA lx-amd64 16 64G 1G\\n   gpu.q B 0/0/16\\n   hc:gpu=2.000000/4.000000\\n';; *) echo 'plain -F output should not be needed' >&2; exit 2;; esac",
+                log = log.display()
+            ),
+        );
+        let mut raw = placement_raw(&["gpu.q"], "first-fit");
+        raw.match_dims = Some(vec!["cpus".to_string(), "gpu".to_string()]);
+        raw.fallback = Some("fail".to_string());
+        let exec = ClusterExecutor::new(ClusterBackend::Sge, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf())
+            .with_placement(Some(raw))
+            .unwrap();
+        let mut two_gpus = placement_rule("gpu2", 1, None);
+        two_gpus.resources.gpu = Some(2);
+        let decision = exec
+            .choose_placement(&two_gpus, 1)
+            .await
+            .unwrap()
+            .expect("decision");
+        assert_eq!(decision.partition, "gpu.q");
+        assert_eq!(decision.node, "nodeA");
+        exec.release_placement(&decision).await;
+
+        // The `-st` output reports available=2/total=4: a 3-GPU request must
+        // fail closed against the 2 available GPUs.
+        let mut three_gpus = placement_rule("gpu3", 1, None);
+        three_gpus.resources.gpu = Some(3);
+        let err = exec
+            .choose_placement(&three_gpus, 1)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no usable eligible node"), "{err}");
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = calls.lines().collect();
+        assert_eq!(lines.len(), 2, "{calls}");
+        assert!(
+            lines.iter().all(|line| line.contains("-q -F -st")),
+            "both probes must succeed through -st without fallback: {calls}"
         );
     }
 

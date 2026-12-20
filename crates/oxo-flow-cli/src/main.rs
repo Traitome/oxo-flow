@@ -483,14 +483,17 @@ pub enum Commands {
         )]
         verify_outputs: bool,
         /// Read-only placement resolution for a cluster-routed profile with
-        /// `[cluster.placement]`: probes the scheduler and prints the
-        /// would-be partition/node choice per planned rule. Never submits or
-        /// mutates scheduler state; default dry-run does not probe at all.
+        /// `[cluster.placement]`: probes the scheduler and prints an
+        /// approximate preview of the partition/node choice per planned
+        /// rule. Never submits or mutates scheduler state; default dry-run
+        /// does not probe at all.
         #[arg(
             long,
             help = "With a cluster-routed --profile and [cluster.placement], probe the scheduler \
-                    read-only (bounded by probe_timeout) and print the would-be partition/node \
-                    choice for each planned rule without submitting. Default dry-run never probes"
+                    read-only (bounded by probe_timeout) and print an approximate preview of the \
+                    partition/node choice for each planned rule without submitting. Static chunk \
+                    grouping does not simulate per-round quota or runtime gates. Default dry-run \
+                    never probes"
         )]
         resolve_placement: bool,
     },

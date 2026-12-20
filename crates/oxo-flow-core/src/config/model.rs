@@ -825,8 +825,9 @@ pub struct ClusterProfile {
 pub struct ClusterPlacement {
     /// Ordered partition/queue pool; order is pool priority for
     /// `first-fit` and the final pool-order tie-break for load-aware
-    /// strategies. Required, non-empty, unique; entries may not contain
-    /// whitespace, commas, or be empty.
+    /// strategies. Required, non-empty, unique; entries may not be empty,
+    /// contain whitespace, commas, control/ANSI escape characters, or start
+    /// with `-` (scheduler option injection).
     #[serde(default)]
     pub partitions: Vec<String>,
     /// `first-fit` (default), `most-free`, or `least-allocated`.

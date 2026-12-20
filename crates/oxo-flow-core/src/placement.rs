@@ -731,8 +731,9 @@ pub struct Reservation {
     pub elements: u32,
     /// Effective CPU allocation baseline at reservation time: the node's
     /// observed allocated CPUs plus prior unreflected reservations. A fresh
-    /// snapshot allocation above this baseline has already absorbed part of
-    /// this run's reservation and is not double-counted.
+    /// snapshot allocation that fully covers this baseline plus this
+    /// reservation is treated as reflecting the reservation (no partial
+    /// credit from a smaller delta — see [`Self::unreflected_cpus`]).
     pub baseline_cpus_allocated: Option<u32>,
     /// Effective memory-allocation baseline at reservation time.
     pub baseline_mem_allocated_mb: Option<u64>,
@@ -761,10 +762,20 @@ impl Reservation {
     }
 
     /// Reservation capacity not yet reflected in `observed` allocation.
+    ///
+    /// Conservation rule (issue #1663 review R3): attribute a reservation
+    /// only when the observed allocation covers the whole reservation above
+    /// its baseline (`observed >= baseline + total`). A smaller delta is
+    /// ambiguous — it may be another user's allocation — so the reservation
+    /// stays fully counted. This can over-subtract temporarily, never
+    /// under-subtract a pending job.
     fn unreflected_cpus(&self, observed: Option<u32>) -> u64 {
         let total = self.total_cpus();
         match (observed, self.baseline_cpus_allocated) {
-            (Some(obs), Some(base)) => total.saturating_sub(u64::from(obs.saturating_sub(base))),
+            (Some(obs), Some(base)) => {
+                let covered = u64::from(base).saturating_add(total);
+                if u64::from(obs) >= covered { 0 } else { total }
+            }
             _ => total,
         }
     }
@@ -772,7 +783,10 @@ impl Reservation {
     fn unreflected_memory_mb(&self, observed: Option<u64>) -> u64 {
         let total = self.total_memory_mb();
         match (observed, self.baseline_mem_allocated_mb) {
-            (Some(obs), Some(base)) => total.saturating_sub(obs.saturating_sub(base)),
+            (Some(obs), Some(base)) => {
+                let covered = base.saturating_add(total);
+                if obs >= covered { 0 } else { total }
+            }
             _ => total,
         }
     }
@@ -785,12 +799,22 @@ impl Reservation {
         if let (Some(observed), Some(baseline)) =
             (node.gpus_allocated, self.baseline_gpus_allocated)
         {
-            return total.saturating_sub(u64::from(observed.saturating_sub(baseline)));
+            let covered = u64::from(baseline).saturating_add(total);
+            return if u64::from(observed) >= covered {
+                0
+            } else {
+                total
+            };
         }
         if let (Some(free), Some(baseline)) =
             (node.gpus_free_observed, self.baseline_gpus_free_observed)
         {
-            return total.saturating_sub(u64::from(baseline.saturating_sub(free)));
+            let consumed = baseline.saturating_sub(free);
+            return if u64::from(consumed) >= total {
+                0
+            } else {
+                total
+            };
         }
         total
     }
@@ -961,9 +985,13 @@ impl PlacementState {
     }
 
     /// Capacity on `node` still unreflected in `node`'s observed allocation.
-    /// A fresh probe that already reports this run's allocations reduces the
-    /// deduction accordingly; a snapshot that still shows them unallocated
-    /// keeps the full reservation, preserving in-flight spread.
+    /// A reservation is credited only when the fresh observed allocation
+    /// covers the whole reservation above its baseline; a smaller delta is
+    /// treated as possible external allocation and keeps the full
+    /// reservation, preserving in-flight spread and failing conservatively.
+    /// Residual: an external allocation at least as large as a pending
+    /// reservation is indistinguishable from that reservation being reflected
+    /// without per-job scheduler queries.
     pub fn reserved_on_node(&self, node: &NodeInfo) -> ReservedTotals {
         let mut totals = ReservedTotals::default();
         for reservation in self.reservations.values() {
@@ -1484,8 +1512,137 @@ fn fallback_decision(
 pub enum PbsFlavor {
     /// PBS Pro / OpenPBS: `-l host=<node>`.
     PbsPro,
-    /// TORQUE: `-l nodes=<node>`.
+    /// TORQUE: `-l nodes=<node>:ppn=<threads>`.
     Torque,
+}
+
+fn pbs_resource_key(part: &str) -> &str {
+    part.split_once('=').map_or(part, |(key, _)| key).trim()
+}
+
+/// Extract the `-l` resource tokens from a rendered PBS script's directive
+/// block (`#PBS -l nodes=...,mem=...,gpu=...,walltime=...`, including
+/// `extra_args` lines). Stops at the first non-comment command line.
+fn pbs_script_resource_parts(script: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    for raw in script.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with("#!") {
+            continue;
+        }
+        if !line.starts_with('#') {
+            break;
+        }
+        let Some(rest) = line.strip_prefix("#PBS") else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some(value) = rest.strip_prefix("-l") else {
+            continue;
+        };
+        let value = value.trim_start();
+        let value = value.strip_prefix('=').unwrap_or(value).trim();
+        let value = value
+            .strip_prefix('"')
+            .and_then(|v| v.strip_suffix('"'))
+            .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
+            .unwrap_or(value);
+        for token in value.split(',') {
+            let token = token.trim();
+            if !token.is_empty() {
+                parts.push(token.to_string());
+            }
+        }
+    }
+    parts
+}
+
+/// Extract `ppn` from a PBS resource list (`nodes=1:ppn=8`, or a standalone
+/// `ppn=8` token). Prefers the first `nodes` token because it is the one the
+/// script generator emits from the rule's effective threads.
+fn pbs_resource_ppn(parts: &[String]) -> Option<u32> {
+    for part in parts {
+        let key = pbs_resource_key(part);
+        if key.eq_ignore_ascii_case("ppn")
+            && let Some((_, value)) = part.split_once('=')
+            && let Ok(ppn) = value.trim().parse::<u32>()
+        {
+            return Some(ppn);
+        }
+        if key.eq_ignore_ascii_case("nodes")
+            && let Some((_, value)) = part.split_once('=')
+        {
+            for segment in value.split(':') {
+                if let Some((k, v)) = segment.split_once('=')
+                    && k.trim().eq_ignore_ascii_case("ppn")
+                    && let Ok(ppn) = v.trim().parse::<u32>()
+                {
+                    return Some(ppn);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Build the complete `-l` resource list for a node-pinned PBS/TORQUE
+/// submission. The `qsub -l` command-line option replaces the script's
+/// entire `#PBS -l` list, so every script resource must be repeated:
+///
+/// - TORQUE: replace `nodes=` with `nodes=<node>:ppn=<threads>` (threads from
+///   the script's `nodes=...:ppn=...`), preserving mem/gpu/walltime/other
+///   resources.
+/// - PBS Pro/OpenPBS: keep the script resource list and add/replace
+///   `host=<node>`.
+fn pbs_resource_list_with_node(parts: &[String], node: &str, flavor: PbsFlavor) -> String {
+    let ppn = pbs_resource_ppn(parts);
+    match flavor {
+        PbsFlavor::Torque => {
+            let node_spec = match ppn {
+                Some(ppn) => format!("nodes={node}:ppn={ppn}"),
+                None => format!("nodes={node}"),
+            };
+            let mut out = Vec::with_capacity(parts.len() + 1);
+            let mut inserted = false;
+            for part in parts {
+                let key = pbs_resource_key(part);
+                if key.eq_ignore_ascii_case("nodes") {
+                    if !inserted {
+                        out.push(node_spec.clone());
+                        inserted = true;
+                    }
+                    continue;
+                }
+                if key.eq_ignore_ascii_case("host") {
+                    continue;
+                }
+                out.push(part.clone());
+            }
+            if !inserted {
+                out.insert(0, node_spec);
+            }
+            out.join(",")
+        }
+        PbsFlavor::PbsPro => {
+            let host_spec = format!("host={node}");
+            let mut out = Vec::with_capacity(parts.len() + 1);
+            let mut inserted = false;
+            for part in parts {
+                if pbs_resource_key(part).eq_ignore_ascii_case("host") {
+                    if !inserted {
+                        out.push(host_spec.clone());
+                        inserted = true;
+                    }
+                    continue;
+                }
+                out.push(part.clone());
+            }
+            if !inserted {
+                out.push(host_spec);
+            }
+            out.join(",")
+        }
+    }
 }
 
 /// Scheduler-native CLI override arguments for a placement decision,
@@ -1493,8 +1650,10 @@ pub enum PbsFlavor {
 ///
 /// - `source = "placement"`: chosen partition + node pin, per scheduler:
 ///   - Slurm: `--partition=<p> [--nodelist=<n>]`
-///   - PBS: `-q <p> [-l host=<n>]` (PBS Pro/OpenPBS; TORQUE uses
-///     `-l nodes=<n>` via [`placement_override_args_with_flavor`])
+///   - PBS: `-q <p> [-l host=<n>]` (PBS Pro/OpenPBS) or
+///     `-q <p> [-l nodes=<n>]` (TORQUE) in this decision-only form;
+///     [`placement_override_args_for_script`] repeats the complete script
+///     resource list so `qsub -l` never drops ppn/mem/gpu/walltime
 ///   - SGE: `-q <p> [-l h=<n>]`
 ///   - LSF: `-q <p> [-m <n>]`
 /// - `source = "fallback:scheduler"`: the pool as the scheduler's native
@@ -1519,6 +1678,12 @@ pub fn placement_override_args(
 /// [`placement_override_args`] with an explicit PBS flavor. `flavor` is
 /// ignored by non-PBS backends; `None` defaults to PBS Pro (`-l host=<n>`)
 /// for compatibility with sites that do not expose a detectable flavor.
+///
+/// This decision-only form emits a minimal `-l` value and does not know the
+/// rendered script's resources; submit adapters use
+/// [`placement_override_args_for_script`], which repeats the complete script
+/// resource list so a Torque/PBS Pro `qsub -l` override never drops
+/// `ppn`/mem/gpu/walltime.
 pub fn placement_override_args_with_flavor(
     backend: ClusterBackend,
     decision: &PlacementDecision,
@@ -1571,6 +1736,37 @@ pub fn placement_override_args_with_flavor(
         },
         _ => Vec::new(),
     }
+}
+
+/// Submit-override arguments for a placement decision when the rendered job
+/// script is available (the submit adapters' entry point).
+///
+/// For PBS/TORQUE node-pinned submissions, `qsub -l` on the command line
+/// replaces the script's whole `#PBS -l` list, so this repeats the script's
+/// complete resource list: TORQUE pins `nodes=<node>:ppn=<threads>` (threads
+/// parsed from the script's generated `nodes=1:ppn=<threads>`), and PBS
+/// Pro/OpenPBS keeps the script resources and adds `host=<node>`. mem/gpu/
+/// walltime and any script-level `extra_args` resources therefore survive
+/// the placement override. Other backends delegate to
+/// [`placement_override_args_with_flavor`].
+pub fn placement_override_args_for_script(
+    backend: ClusterBackend,
+    decision: &PlacementDecision,
+    flavor: Option<PbsFlavor>,
+    script: Option<&str>,
+) -> Vec<String> {
+    if backend == ClusterBackend::Pbs && decision.source == SOURCE_PLACEMENT {
+        let mut args = vec!["-q".to_string(), decision.partition.clone()];
+        if let Some(node) = decision.node_pin() {
+            let parts = script.map(pbs_script_resource_parts).unwrap_or_default();
+            let resource =
+                pbs_resource_list_with_node(&parts, node, flavor.unwrap_or(PbsFlavor::PbsPro));
+            args.push("-l".to_string());
+            args.push(resource);
+        }
+        return args;
+    }
+    placement_override_args_with_flavor(backend, decision, flavor)
 }
 
 /// Namespace for probe parsers and the probe failure type.
@@ -1751,18 +1947,20 @@ pub mod probes {
             .map_err(|_| format!("malformed scontrol node '{node}': unparseable {key}='{raw}'"))
     }
 
-    /// Conservative SLURM usable-state allowlist: base state `IDLE`, `MIXED`,
-    /// or `ALLOCATED` with no additional state flags. Any flag (including
-    /// `RESERVED`, `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`,
-    /// `PLANNED`, `PERFCTRS`, `REBOOT_ISSUED`, `INVALID_REG`, as well as the
-    /// classic drain/down/fail flags) excludes the node.
+    /// SLURM usable-state rule: base state `IDLE`, `MIXED`, or `ALLOCATED`,
+    /// optionally carrying only the benign dynamic/cloud flags
+    /// `DYNAMIC`, `DYNAMIC_NORM`, or `CLOUD`. Every other flag (`DRAIN`,
+    /// `DRAINING`, `DOWN`, `FAIL`, `FAILING`, `NOT_RESPONDING`, `RESERVED`,
+    /// `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`,
+    /// `PERFCTRS`, `REBOOT*`, `INVALID*`, …) excludes the node.
     fn slurm_state_usable(raw: &str) -> bool {
+        const SAFE_FLAGS: [&str; 3] = ["DYNAMIC", "DYNAMIC_NORM", "CLOUD"];
         let mut parts = raw.split('+').map(|p| p.trim().to_ascii_uppercase());
         let base = parts.next().unwrap_or_default();
         if !matches!(base.as_str(), "IDLE" | "MIXED" | "ALLOCATED") {
             return false;
         }
-        parts.next().is_none()
+        parts.all(|flag| SAFE_FLAGS.contains(&flag.as_str()))
     }
 
     fn parse_tres(raw: Option<&String>) -> BTreeMap<String, String> {
@@ -1877,10 +2075,12 @@ pub mod probes {
     /// TORQUE: CPU total comes from `np` (fallback status `ncpus`), memory
     /// total from the `status` line's `totmem` (fallback `physmem`), free
     /// memory from `availmem` (kb → MB), CPU allocation from the top-level
-    /// `jobs = <slot>[/<jobid>], …` slot list (ranges count every slot), and
-    /// GPU total from top-level `gpus` / `gres` (fallback status `gpus` /
-    /// `gres`). Any allocation the probe does not expose stays unknown and a
-    /// matching dimension fails closed — no fabricated free capacity.
+    /// `jobs` list (supporting `slot/jobid` with ranges, `jobid/slot`, and
+    /// standalone jobids; unique slots/entries counted as documented on
+    /// `parse_torque_jobs_slots`), and GPU total from top-level `gpus` /
+    /// `gres` (fallback status `gpus` / `gres`). Any allocation the probe
+    /// does not expose stays unknown and a matching dimension fails closed —
+    /// no fabricated free capacity.
     ///
     /// Queue membership comes from the node `queue` attribute; an
     /// unassociated node (no `queue` attribute) is eligible for every pool
@@ -2058,40 +2258,119 @@ pub mod probes {
         }
     }
 
-    /// TORQUE top-level `jobs = <slot>[/<jobid>], …` (slot ranges count each
-    /// slot). Returns `None` for malformed content so CPU allocation stays
-    /// unknown.
+    /// Whether `raw` is a TORQUE slot index or inclusive slot range
+    /// (`0`, `3`, `0-2`).
+    fn is_torque_slot_spec(raw: &str) -> bool {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return false;
+        }
+        let mut parts = raw.split('-');
+        let Some(start) = parts.next() else {
+            return false;
+        };
+        let Some(end) = parts.next() else {
+            return start.parse::<u32>().is_ok();
+        };
+        if parts.next().is_some() {
+            return false;
+        }
+        match (start.trim().parse::<u32>(), end.trim().parse::<u32>()) {
+            (Ok(start), Ok(end)) => end >= start,
+            _ => false,
+        }
+    }
+
+    fn add_torque_slots(set: &mut BTreeSet<u32>, raw: &str) -> Option<()> {
+        const MAX_EXPANDED_SLOTS: u64 = 1_000_000;
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        if let Some((start, end)) = raw.split_once('-') {
+            let start: u32 = start.trim().parse().ok()?;
+            let end: u32 = end.trim().parse().ok()?;
+            let count = u64::from(end).checked_sub(u64::from(start))? + 1;
+            if count > MAX_EXPANDED_SLOTS {
+                return None;
+            }
+            for slot in start..=end {
+                set.insert(slot);
+            }
+            Some(())
+        } else {
+            set.insert(raw.parse::<u32>().ok()?);
+            Some(())
+        }
+    }
+
+    /// TORQUE top-level `jobs` value. Supports all three real forms:
+    ///
+    /// - `slot/jobid` (including ranges, e.g. `0-2/18.headnode`)
+    /// - `jobid/slot` (e.g. `110298.hpc-head01/0, 110298.hpc-head01/1`)
+    /// - standalone `jobid` (e.g. `113.torque-devtest-01`, whole-resource /
+    ///   NUMA allocation with no slot index)
+    ///
+    /// Allocated CPU count is the number of unique `(jobid, slot)` pairs
+    /// across range-expanded entries, plus one per unique standalone jobid
+    /// (a standalone job still occupies resources but exposes no slot count).
+    /// Returns `None` for malformed content so CPU allocation stays unknown.
     fn parse_torque_jobs_slots(raw: &str) -> Option<u32> {
         let text = raw.trim();
         if text.is_empty() {
             return Some(0);
         }
-        let mut total: u64 = 0;
+        let mut slots_by_job: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+        let mut standalone_jobs: BTreeSet<String> = BTreeSet::new();
         let mut saw = false;
         for token in text.split(|c: char| c == ',' || c.is_whitespace()) {
             let token = token.trim();
             if token.is_empty() {
                 continue;
             }
-            let (slots, job) = token.split_once('/')?;
-            if job.trim().is_empty() {
+            let Some((left, right)) = token.split_once('/') else {
+                // Standalone jobid (no slot index).
+                standalone_jobs.insert(token.to_string());
+                saw = true;
+                continue;
+            };
+            if right.contains('/') || left.is_empty() || right.is_empty() {
                 return None;
             }
-            let count = if let Some((start, end)) = slots.split_once('-') {
-                let start: u64 = start.trim().parse().ok()?;
-                let end: u64 = end.trim().parse().ok()?;
-                if end < start {
-                    return None;
+            let left_slot = is_torque_slot_spec(left);
+            let right_slot = is_torque_slot_spec(right);
+            let (job, slots) = match (left_slot, right_slot) {
+                (true, false) => (right, left),
+                (false, true) => (left, right),
+                (true, true) => {
+                    // Both numeric: prefer slot-range orientation when
+                    // unambiguous; otherwise treat as jobid/slot (counts are
+                    // identical for a single numeric token).
+                    if left.contains('-') && !right.contains('-') {
+                        (right, left)
+                    } else {
+                        (left, right)
+                    }
                 }
-                end - start + 1
-            } else {
-                let _: u64 = slots.trim().parse().ok()?;
-                1
+                (false, false) => return None,
             };
-            total = total.saturating_add(count);
+            let set = slots_by_job.entry(job.to_string()).or_default();
+            add_torque_slots(set, slots)?;
             saw = true;
         }
-        if saw && total <= u64::from(u32::MAX) {
+        if !saw {
+            return None;
+        }
+        let mut total: u64 = 0;
+        for slots in slots_by_job.values() {
+            total = total.saturating_add(slots.len() as u64);
+        }
+        for job in &standalone_jobs {
+            if !slots_by_job.contains_key(job) {
+                total = total.saturating_add(1);
+            }
+        }
+        if total <= u64::from(u32::MAX) {
             Some(total as u32)
         } else {
             None
@@ -3224,6 +3503,10 @@ pub mod probes {
     }
 
     /// Parse `bqueues -l <queue>` into the set of allowed host names.
+    /// `HOSTS` keywords `all`, `allremote`, and `alllocal` all expand to the
+    /// probed cluster's host set (no local/remote topology is available);
+    /// `none`, host groups (`name+N`), and unknown host names mark the queue
+    /// unresolved/empty so it is never routed to.
     fn parse_bqueues_hosts(
         text: &str,
         known_hosts: &BTreeSet<String>,
@@ -3274,7 +3557,14 @@ pub mod probes {
         for token in tokens {
             if token.eq_ignore_ascii_case("none") {
                 unresolved = true;
-            } else if token.eq_ignore_ascii_case("all") {
+            } else if token.eq_ignore_ascii_case("all")
+                || token.eq_ignore_ascii_case("allremote")
+                || token.eq_ignore_ascii_case("alllocal")
+            {
+                // LSF's alllocal/allremote keywords distinguish local vs
+                // remote hosts in multi-cluster setups; this adapter has no
+                // topology map, so both conservatively mean every host in
+                // the probed cluster's bhosts inventory (same as `all`).
                 all = true;
             } else if let Some(rest) = token.strip_prefix('!').or_else(|| token.strip_prefix('~')) {
                 match resolve_lsf_host_ref(rest, known_hosts) {

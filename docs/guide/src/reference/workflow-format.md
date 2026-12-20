@@ -4462,7 +4462,7 @@ rule.
 
 | Scheduler | Usable | Excluded |
 |---|---|---|
-| SLURM | conservative allowlist: base state exactly `IDLE`, `MIXED`, or `ALLOCATED`, with no additional state flag | any other base state and **every** `+flag` combination — `DRAIN`, `DRAINING`, `DOWN`, `FAIL`, `FAILING`, `NOT_RESPONDING`, `RESERVED`, `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`, `PERFCTRS`, `REBOOT_ISSUED`, `INVALID_REG`, `CLOUD`, … (e.g. `IDLE+DRAIN`, `IDLE+RESERVED`, `IDLE+MAINTENANCE+RESERVED`, `DOWN+NOT_RESPONDING`) |
+| SLURM | base state `IDLE`, `MIXED`, or `ALLOCATED`, optionally with only the benign dynamic/cloud flags `DYNAMIC`, `DYNAMIC_NORM`, `CLOUD` (e.g. `IDLE+DYNAMIC`, `MIXED+CLOUD`) | any other base state and every other `+flag` — `DRAIN`, `DRAINING`, `DOWN`, `FAIL`, `FAILING`, `NOT_RESPONDING`, `RESERVED`, `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`, `PERFCTRS`, `REBOOT*`, `INVALID*`, … (e.g. `IDLE+DRAIN`, `IDLE+RESERVED`, `IDLE+MAINTENANCE+RESERVED`, `DOWN+NOT_RESPONDING`) |
 | PBS/Torque | tokens (comma/space separated) drawn only from `free`, `busy`, `mixed`, `job-exclusive`, `job-shared`, `job-sharing`, `time-shared` | `down`, `offline`, `stale`, `unknown`, `state-unknown`, `provisioning`, and any other token or combination containing one |
 | SGE | host rows with numeric `NCPU`/`MEMTOT`/`MEMUSE`; queue lines with an empty or `-` state field. Queue state flags from qhost(1) — `u` unknown, `a`/`A` alarm, `C` calendar suspended, `s`/`S` suspended/subordinate, `d`/`D` disabled, `E` error, `c` ambiguous, `o` orphaned, `P` preempted, or combinations — exclude that queue from membership (its used slots still count for host CPU allocation); other queues on the host stay usable | host rows showing `-` (unreachable); queues carrying any state flag |
 | LSF | `bhosts` status `ok` | `closed`, `unavail`, `unreachable`, and every other status |
@@ -4484,14 +4484,22 @@ submitted-not-yet-terminal placements (node, partition, per-element request
 from node capacity during selection, so a dispatch wave spreads across
 nodes while fresh-snapshot allocations are not double-counted (per-node,
 per-dimension allocation baselines are captured at reservation time). A
-plain-job reservation is released when the job reaches a terminal state (or
-fails before submission). A scheduler array chunk takes ONE placement
-decision (all elements share the chosen partition/node); resources are
-checked per element, the reservation covers every element, and its
-remaining-element refcount releases only one element's share as each
-element settles — the reservation is freed only after the last element
-settles (or the chunk fails to submit). Array elements are not spread
-across nodes.
+reservation is credited as reflected only when the fresh snapshot's
+observed allocation covers the whole reservation above its baseline
+(`observed >= baseline + reservation`); a smaller increase is treated as a
+possible external allocation and the reservation stays fully counted
+(conservative, never under-subtracts a pending job). Residual approximation:
+without per-job scheduler queries, an external allocation *at least* as
+large as a pending reservation cannot be distinguished from that
+reservation's own reflected allocation (and may therefore credit it); the
+driver also releases a reservation when its job settles. A plain-job
+reservation is released when the job reaches a terminal state (or fails
+before submission). A scheduler array chunk takes ONE placement decision
+(all elements share the chosen partition/node); resources are checked per
+element, the reservation covers every element, and its remaining-element
+refcount releases only one element's share as each element settles — the
+reservation is freed only after the last element settles (or the chunk
+fails to submit). Array elements are not spread across nodes.
 
 ### Fallback modes
 
@@ -4516,17 +4524,25 @@ across nodes.
 **Precedence and submit overrides.** On a successful policy choice the
 engine selects the partition/node and submits with scheduler-native CLI
 overrides applied before the script path: SLURM `--partition=<p>
-[--nodelist=<n>]`; PBS Pro/OpenPBS `-q <p> [-l host=<n>]`; TORQUE
-`-q <p> [-l nodes=<n>]` (the flavor is detected from the probe snapshot);
-SGE `-q <p> [-l h=<n>]`; LSF `-q <p> [-m <n>]`. Placement's CLI override
-flags are passed on the submission command line, which the schedulers apply
-after directives inside the script (including `extra_args`), so the chosen
-partition/node pin wins over script-level directives even when `extra_args`
-pins a partition or nodelist. `extra_args` remain in the rendered script
-appended last (their historical behavior when no CLI override applies).
-Rule/profile partition directives remain in the script as authored; when
-placement is off (or in the `profile-partition` fallback) no override flags
-are passed and scripts are byte-identical to previous releases.
+[--nodelist=<n>]`; PBS Pro/OpenPBS `-q <p> -l` with the complete script
+resource list (`nodes=1:ppn=…`/mem/gpu/walltime/other `-l` tokens) plus
+`host=<n>`; TORQUE `-q <p> -l` with the complete script resource list where
+`nodes=<n>:ppn=<threads>` replaces the script `nodes=` token and the
+script's other resources are preserved (the flavor is detected from the
+probe snapshot); SGE `-q <p> [-l h=<n>]`; LSF `-q <p> [-m <n>]`. Because
+`qsub -l` on the command line replaces the script's entire `#PBS -l` list,
+the PBS/TORQUE override repeats the full resource list from the rendered
+script (threads/ppn, memory, gpu, walltime, and any script-level
+`extra_args` resources), so the node pin never drops those requests.
+Placement's CLI override flags are passed on the submission command line,
+which the schedulers apply after directives inside the script (including
+`extra_args`), so the chosen partition/node pin wins over script-level
+directives even when `extra_args` pins a partition or nodelist.
+`extra_args` remain in the rendered script appended last (their historical
+behavior when no CLI override applies). Rule/profile partition directives
+remain in the script as authored; when placement is off (or in the
+`profile-partition` fallback) no override flags are passed and scripts are
+byte-identical to previous releases.
 
 **Observability.** Each placed submission records `{partition, node,
 source, strategy?, fallback_reason?}` (with `node = "scheduler"` when no
@@ -4546,13 +4562,16 @@ pending-reason scheduler query is issued and `WAITING` keeps the historical
 **Dry-run.** Cluster-routed `dry-run --profile` prints the effective policy
 and eligible pool (human and JSON `placement.policy` / `eligible_pool`)
 without probing by default. `oxo-flow dry-run <workflow> --profile <NAME>
---resolve-placement` performs one read-only probe (bounded by
-`probe_timeout`), groups planned rules into the same would-be array chunks
-as the driver (same template, array-grouping signature, and dependency set,
-chunked at `max_array_size` / `max_submitted`), accounts each chunk's
-element reservations in throwaway state, prints the would-be
-partition/node choice per planned rule (JSON `placement.resolved[]`), and
-never submits or mutates scheduler state.
+--resolve-placement` performs one explicit read-only probe (bounded by
+`probe_timeout`) and prints an **approximate preview** of the
+partition/node choice per planned rule (JSON `placement.resolved[]`). It
+statically batches rules by array-grouping signature (template, directive
+signature, dependency set) capped by `min(max_array_size, max_submitted)`
+and accounts each static chunk's element reservation in throwaway state.
+It does not simulate the driver's per-round quota, runtime `when` gates,
+settle timing, or cross-rule in-flight competition, so an actual run may
+split chunks differently or place later rules on different nodes. It never
+submits or mutates scheduler state.
 
 **Backend limitations (documented, fail-closed).** SLURM free memory is
 `RealMemory − max(AllocMem, AllocTRES mem)` when memory accounting reports
@@ -4563,8 +4582,13 @@ free). SLURM `Gres` GPU entries strip `(...)` suffixes such as
 `gpu:quadro:4(S:0-1)`, and typed `gres/gpu:<model>` TRES keys are summed.
 PBS/TORQUE parsing accepts both PBS Pro (`resources_available.*` /
 `resources_assigned.*`) and TORQUE (`np`, `gpus`/`gres`, compound `status`
-with `totmem`/`availmem` in kb, and `jobs` slot lists); any allocation a
-probe does not expose stays unknown and its `match` dimension fails closed.
+with `totmem`/`availmem` in kb, and `jobs` lists); any allocation a probe
+does not expose stays unknown and its `match` dimension fails closed.
+TORQUE `jobs` accepts `slot/jobid` (with ranges such as `0-2/job`),
+`jobid/slot` (such as `110298.hpc-head01/0, 110298.hpc-head01/1`), and
+standalone `jobid` (such as `113.torque-devtest-01`): allocated CPUs are
+the count of unique `(jobid, slot)` pairs after range expansion plus one
+per unique standalone jobid; busy nodes remain usable while capacity fits.
 SGE requests `qhost -q -F -st` (Altair/Univa) for total/available resource
 values and falls back to plain `qhost -q -F` on older SGE that rejects
 `-st`; availability-only GPU values are recorded as observed free capacity
@@ -4581,12 +4605,14 @@ overcommitted one. PBS and LSF queue membership is explicit: PBS/TORQUE
 nodes without a `queue` attribute are eligible for every pool partition
 (unassociated nodes accept any queue), while LSF reads `bqueues -l
 <partition>` `HOSTS` lists and refuses to guess when `HOSTS` is absent.
-LSF `HOSTS: all` expands to every host; `HOSTS: none`, host groups such as
-`monkey_ib+10`, or unknown host names mark that queue unresolved/empty
-(never routed) while other queues remain usable; `KEY : value` sections
-with spaces before the colon terminate `HOSTS`. Probe timeouts kill the
-probe's whole process group with a bounded reaping/output grace, and
-pending-reason queries use the same bounded process-group runner.
+LSF `HOSTS: all`, `allremote`, and `alllocal` expand to every host in the
+probed cluster inventory (the adapter has no local/remote topology map);
+`HOSTS: none`, host groups such as `monkey_ib+10`, or unknown host names
+mark that queue unresolved/empty (never routed) while other queues remain
+usable; `KEY : value` sections with spaces before the colon terminate
+`HOSTS`. Probe timeouts kill the probe's whole process group with a bounded
+reaping/output grace, and pending-reason queries use the same bounded
+process-group runner.
 
 ## `[webhook]` — Workflow-Level Notifications
 

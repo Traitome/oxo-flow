@@ -121,10 +121,10 @@ this table records each adapter's commands, fields, and override syntax.
 
 | Backend | Probe command(s) | Fields parsed | Submit overrides (before script path) |
 |---|---|---|---|
-| SLURM | `scontrol show node -o` | `NodeName`, `Partitions`, `State` (allowlist `IDLE`/`MIXED`/`ALLOCATED` with no flags), `CPUAlloc`/`CPUTot`, `RealMemory`, `AllocMem`/`AllocTRES mem` or `FreeMem` on CR_CPU clusters, `CfgTRES gres/gpu` (or typed `gres/gpu:<model>`) or `Gres gpu:…` with `(...)` suffix stripped | `--partition=<p> [--nodelist=<n>]`; scheduler fallback `--partition=p1,p2` |
-| PBS/Torque | `pbsnodes -a` (text, or recognized JSON) | PBS Pro: `state`, `queue`, `resources_available.ncpus`/`mem`, `resources_assigned.*`, optional `ngpus`/`gpus`; TORQUE: `state`, `np`, compound `status` (`ncpus`, `totmem`/`physmem`/`availmem` in kb), `jobs` slot list, `gpus`/`gres` | `-q <p> [-l host=<n>]` for PBS Pro/OpenPBS; `-q <p> [-l nodes=<n>]` for TORQUE; scheduler fallback rejected at plan time |
+| SLURM | `scontrol show node -o` | `NodeName`, `Partitions`, `State` (base `IDLE`/`MIXED`/`ALLOCATED` plus optional safe flags `DYNAMIC`, `DYNAMIC_NORM`, `CLOUD`), `CPUAlloc`/`CPUTot`, `RealMemory`, `AllocMem`/`AllocTRES mem` or `FreeMem` on CR_CPU clusters, `CfgTRES gres/gpu` (or typed `gres/gpu:<model>`) or `Gres gpu:…` with `(...)` suffix stripped | `--partition=<p> [--nodelist=<n>]`; scheduler fallback `--partition=p1,p2` |
+| PBS/Torque | `pbsnodes -a` (text, or recognized JSON) | PBS Pro: `state`, `queue`, `resources_available.ncpus`/`mem`, `resources_assigned.*`, optional `ngpus`/`gpus`; TORQUE: `state`, `np`, compound `status` (`ncpus`, `totmem`/`physmem`/`availmem` in kb), `jobs` lists (`slot/jobid`, `jobid/slot`, standalone jobid), `gpus`/`gres` | `-q <p> -l` with the complete resource list: PBS Pro keeps script resources and adds `host=<n>`; TORQUE replaces `nodes=` with `nodes=<n>:ppn=<threads>` and keeps all other script resources; scheduler fallback rejected at plan time |
 | SGE | `qhost -q -F -st` (fallback `qhost -q -F` on older SGE rejecting `-st`) | header-indexed `NCPU`, `MEMTOT`, `MEMUSE`; queue lines `<qname> <type> <reserved>/<used>/<avail> [state]` (usable states empty/`-` only); resource lines `<src>:<name>=<value>` with decimal `gpu` counts (`2.000000[/4.000000]`) | `-q <p> [-l h=<n>]`; scheduler fallback `-q p1,p2` |
-| LSF | `bhosts -X`, `lshosts`, `lsload`, `bqueues -l <partition>`, optional `bhosts -gpu` | status/`MAX`/`NJOBS` from `bhosts`; `ncpus`/`maxmem`/`RESOURCES ngpus=` from `lshosts`; available `mem` from `lsload`; `HOSTS` from `bqueues` (`all`, `none`, host groups, spaced-colon section keys); GPU rows from `bhosts -gpu` | `-q <p> [-m <n>]`; scheduler fallback `-q "p1 p2"` |
+| LSF | `bhosts -X`, `lshosts`, `lsload`, `bqueues -l <partition>`, optional `bhosts -gpu` | status/`MAX`/`NJOBS` from `bhosts`; `ncpus`/`maxmem`/`RESOURCES ngpus=` from `lshosts`; available `mem` from `lsload`; `HOSTS` from `bqueues` (`all`, `alllocal`, `allremote`, `none`, host groups, spaced-colon section keys); GPU rows from `bhosts -gpu` | `-q <p> [-m <n>]`; scheduler fallback `-q "p1 p2"` |
 
 Details worth knowing:
 
@@ -141,23 +141,33 @@ Details worth knowing:
   (`AllocMem=0`, no `mem` in `AllocTRES`) the node's `FreeMem` is used
   instead. If `FreeMem` is also absent, an idle node is treated as fully
   free and an allocated node's memory is unknown (fail closed). Usable
-  states are base `IDLE`/`MIXED`/`ALLOCATED` with **no** additional state
-  flag; any flag (`DRAIN`, `DOWN`, `RESERVED`, `MAINT`/`MAINTENANCE`,
-  `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`, `PERFCTRS`, `REBOOT_ISSUED`,
-  `INVALID_REG`, …) excludes the node.
+  states are base `IDLE`/`MIXED`/`ALLOCATED` with only the benign flags
+  `DYNAMIC`, `DYNAMIC_NORM`, `CLOUD` (so `IDLE+DYNAMIC`, `IDLE+CLOUD`, etc.
+  are usable); every other flag (`DRAIN`, `DOWN`, `RESERVED`,
+  `MAINT`/`MAINTENANCE`, `POWERED_DOWN`/`POWER_DOWN`, `PLANNED`,
+  `PERFCTRS`, `REBOOT_ISSUED`, `INVALID_REG`, …) excludes the node.
 - **PBS/TORQUE.** A `queue =` node attribute restricts the node to that
   queue; nodes without the attribute are unassociated and eligible for
   every pool partition (PBS semantics). PBS Pro/OpenPBS fields are parsed
   as before; TORQUE `np` gives CPU total (fallback status `ncpus`), status
   `totmem`/`physmem` give total memory and `availmem` gives free memory
-  (kb → MB), the top-level `jobs = <slot>[/<jobid>], …` list (ranges count
-  every slot) gives allocated CPUs, and `gpus = N` / `gres` gives GPU total.
-  Allocation the output does not expose stays unknown and its `match`
-  dimension fails closed. Usable states include `mixed`, `job-shared`, and
-  `job-sharing` alongside `free`, `busy`, `job-exclusive`, `time-shared`;
-  down/offline/stale/unknown/provisioning tokens exclude the node. The
-  detected flavor selects `-l nodes=<host>` (TORQUE) vs `-l host=<host>`
-  (PBS Pro/OpenPBS) on submit.
+  (kb → MB), the top-level `jobs` list gives allocated CPUs, and `gpus = N`
+  / `gres` gives GPU total. TORQUE `jobs` accepts `slot/jobid` (with ranges
+  such as `0-2/job`), `jobid/slot` (e.g. `110298.hpc-head01/0,
+  110298.hpc-head01/1`), and standalone `jobid` (e.g.
+  `113.torque-devtest-01`): allocated CPUs count unique `(jobid, slot)`
+  pairs after range expansion plus one per unique standalone jobid; a busy
+  node remains usable while capacity remains. Allocation the output does
+  not expose stays unknown and its `match` dimension fails closed. Usable
+  states include `mixed`, `job-shared`, and `job-sharing` alongside `free`,
+  `busy`, `job-exclusive`, `time-shared`; down/offline/stale/unknown/
+  provisioning tokens exclude the node. On submit, `qsub -l` on the command
+  line replaces the script's entire `#PBS -l` list, so the adapter repeats
+  the script's complete resource list: TORQUE emits
+  `nodes=<host>:ppn=<threads>` replacing the script `nodes=` token, while
+  PBS Pro/OpenPBS preserves the script resources and adds `host=<host>`.
+  mem/gpu/walltime (and script-level `extra_args` resources) therefore
+  survive the placement override.
 - **SGE.** Hosts reporting `-` in CPU/memory are unreachable and excluded.
   CPU allocation is the sum of queue-line used slots capped at `NCPU`; a
   host with no queue lines has unknown CPU allocation and no partition
@@ -177,11 +187,20 @@ Details worth knowing:
   missing from any of the three primary outputs is a partial-snapshot
   failure. GPU capacity is best-effort (`bhosts -gpu` row count; otherwise a
   numeric `ngpus=` in `lshosts` gives a total with unknown allocation, which
-  fails a GPU match closed). `bqueues -l` `HOSTS` host groups (`name+N`),
-  unknown host names, and `HOSTS: none` mark that queue unresolved/empty —
-  never routed to, but other queues remain usable and snapshot coverage
-  does not fail; `KEY : value` headers (spaces before the colon) terminate
-  the `HOSTS` section.
+  fails a GPU match closed). `bqueues -l` `HOSTS` keywords `all`,
+  `allremote`, and `alllocal` expand to every host in the probed cluster
+  inventory (the adapter has no local/remote topology distinction); host
+  groups (`name+N`), unknown host names, and `HOSTS: none` mark that queue
+  unresolved/empty — never routed to, but other queues remain usable and
+  snapshot coverage does not fail; `KEY : value` headers (spaces before the
+  colon) terminate the `HOSTS` section.
+- **In-flight reservations.** Fresh probe allocation credits a pending
+  reservation only when it covers the reservation fully above its baseline
+  (`observed >= baseline + reservation`); a smaller delta may be an
+  external job and leaves the reservation fully counted. Residual
+  approximation: an external allocation at least as large as a pending
+  reservation is indistinguishable from the reservation's own reflected
+  allocation without per-job scheduler queries.
 - **Pending reasons.** Only placement-enabled runs query them (feature-off
   runs issue no extra scheduler call and keep `pending for Ns`): `WAITING`
   events append the scheduler pending reason where available — SLURM

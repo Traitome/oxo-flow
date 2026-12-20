@@ -318,7 +318,16 @@ fn parse_slurm_malformed_and_unusable_states() {
         let nodes = probes::parse_slurm_nodes(&text).unwrap();
         assert!(!nodes["n"].usable, "{state} must be unusable");
     }
-    for state in ["IDLE", "MIXED", "ALLOCATED"] {
+    for state in [
+        "IDLE",
+        "MIXED",
+        "ALLOCATED",
+        "IDLE+DYNAMIC",
+        "IDLE+DYNAMIC_NORM",
+        "MIXED+CLOUD",
+        "ALLOCATED+DYNAMIC+CLOUD",
+        "IDLE+CLOUD+DYNAMIC_NORM",
+    ] {
         let text =
             format!("NodeName=n CPUAlloc=1 CPUTot=2 RealMemory=10 State={state} Partitions=a\n");
         let nodes = probes::parse_slurm_nodes(&text).unwrap();
@@ -557,6 +566,108 @@ tq03
         probes::detect_pbsnodes_flavor(r#"{"nodes": {}}"#),
         PbsFlavor::PbsPro
     );
+}
+
+#[test]
+fn parse_torque_jobs_formats_and_busy_capacity() {
+    let sample = "\
+n1
+    state = busy
+    np = 4
+    ntype = cluster
+    status = rectime=1,ncpus=4,totmem=1048576kb,availmem=1048576kb
+    jobs = 110298.hpc-head01/0, 110298.hpc-head01/1
+n2
+    state = busy
+    np = 8
+    ntype = cluster
+    status = rectime=1,ncpus=8,totmem=1048576kb,availmem=1048576kb
+    jobs = 113.torque-devtest-01
+n3
+    state = mixed
+    np = 8
+    ntype = cluster
+    status = rectime=1,ncpus=8,totmem=1048576kb,availmem=1048576kb
+    jobs = 0/77.sdb, 1/77.sdb, 2-3/18.headnode, 5/19.headnode
+n4
+    state = mixed
+    np = 8
+    ntype = cluster
+    status = rectime=1,ncpus=8,totmem=1048576kb,availmem=1048576kb
+    jobs = 110298.hpc-head01/0, 110298.hpc-head01/1, 113.torque-devtest-01
+n5
+    state = mixed
+    np = 8
+    ntype = cluster
+    status = rectime=1,ncpus=8,totmem=1048576kb,availmem=1048576kb
+    jobs = 0/1.job, 0/1.job, 1/1.job, 113.torque-devtest-01, 113.torque-devtest-01
+n6
+    state = mixed
+    np = 8
+    ntype = cluster
+    status = rectime=1,ncpus=8,totmem=1048576kb,availmem=1048576kb
+    jobs = bogus/not-a-slot
+";
+    let pool = vec!["cpu".to_string()];
+    let nodes = probes::parse_pbsnodes_nodes(sample, &pool).unwrap();
+    assert_eq!(nodes["n1"].cpus_allocated, Some(2), "jobid/slot entries");
+    assert_eq!(nodes["n1"].free_cpus(), Some(2));
+    assert!(nodes["n1"].usable, "busy node remains usable");
+    assert_eq!(
+        nodes["n2"].cpus_allocated,
+        Some(1),
+        "standalone jobid counts one allocation unit"
+    );
+    assert_eq!(
+        nodes["n3"].cpus_allocated,
+        Some(5),
+        "slot/jobid mixed with ranges: 2 + 2 + 1"
+    );
+    assert_eq!(
+        nodes["n4"].cpus_allocated,
+        Some(3),
+        "jobid/slot plus standalone jobid: 2 + 1"
+    );
+    assert_eq!(
+        nodes["n5"].cpus_allocated,
+        Some(3),
+        "duplicate slots and standalone jobids are deduplicated: 2 slots + 1 job"
+    );
+    assert_eq!(
+        nodes["n6"].cpus_allocated, None,
+        "malformed jobs value stays unknown"
+    );
+
+    // A busy node with 2 free of 4 CPUs still accepts a 2-CPU rule and
+    // rejects a 3-CPU request.
+    let policy = validated_with_fallback(&["cpu"], "first-fit", "fail");
+    let only_n1 = snapshot(vec![nodes["n1"].clone()]);
+    let fits = rule_with("fits", 2, Some("1G"), None, None);
+    let decision = decide_placement(
+        &policy,
+        "fits",
+        &fits,
+        None,
+        None,
+        1,
+        Ok(&only_n1),
+        &mut PlacementState::default(),
+    )
+    .unwrap();
+    assert_eq!(decision.node, "n1");
+    let too_big = rule_with("too_big", 3, Some("1G"), None, None);
+    let err = decide_placement(
+        &policy,
+        "too_big",
+        &too_big,
+        None,
+        None,
+        1,
+        Ok(&only_n1),
+        &mut PlacementState::default(),
+    )
+    .unwrap_err();
+    assert!(err.contains("no usable eligible node"), "{err}");
 }
 
 #[test]
@@ -944,14 +1055,34 @@ fn parse_lsf_bqueues_host_groups_none_and_spaced_section_terminators() {
         "empty".to_string(),
         "QUEUE: empty\n  HOSTS: none\n  RERUNNABLE : yes\n".to_string(),
     );
+    queues.insert(
+        "all_remote".to_string(),
+        "QUEUE: all_remote\n  HOSTS: all allremote\n  RERUNNABLE : yes\n".to_string(),
+    );
+    queues.insert(
+        "all_local".to_string(),
+        "QUEUE: all_local\n  HOSTS: alllocal\n  RERUNNABLE : yes\n".to_string(),
+    );
     let nodes = probes::parse_lsf_nodes(&lsf_input(BHOSTS, LSHOSTS, LSLOAD, None, &queues))
         .expect("host groups, none, and spaced keys must parse");
     assert_eq!(
         nodes["hostA"].partitions,
-        ["cpu".to_string()].into_iter().collect(),
+        [
+            "all_local".to_string(),
+            "all_remote".to_string(),
+            "cpu".to_string(),
+        ]
+        .into_iter()
+        .collect(),
         "RERUNNABLE : yes terminates HOSTS; NOTE content is not part of the list"
     );
-    assert!(nodes["hostB"].partitions.is_empty());
+    assert_eq!(
+        nodes["hostB"].partitions,
+        ["all_local".to_string(), "all_remote".to_string()]
+            .into_iter()
+            .collect(),
+        "allremote/alllocal conservatively expand to every cluster host"
+    );
     for node in nodes.values() {
         assert!(node.unresolved_partitions.contains("gpu"));
         assert!(node.unresolved_partitions.contains("empty"));
@@ -963,7 +1094,13 @@ fn parse_lsf_bqueues_host_groups_none_and_spaced_section_terminators() {
     assert!(
         validate_snapshot_coverage(
             &nodes,
-            &["cpu".to_string(), "gpu".to_string(), "empty".to_string()]
+            &[
+                "cpu".to_string(),
+                "gpu".to_string(),
+                "empty".to_string(),
+                "all_remote".to_string(),
+                "all_local".to_string(),
+            ]
         )
         .is_ok()
     );
@@ -981,6 +1118,22 @@ fn parse_lsf_bqueues_host_groups_none_and_spaced_section_terminators() {
     )
     .unwrap_err();
     assert!(err.contains("no usable eligible node"), "{err}");
+    // `allremote`/`alllocal` queues route to both hosts.
+    for partition in ["all_remote", "all_local"] {
+        let decision = decide_placement(
+            &validated(&[partition], "first-fit", ClusterBackend::Lsf),
+            "r",
+            &rule,
+            None,
+            None,
+            1,
+            Ok(&nodes),
+            &mut PlacementState::default(),
+        )
+        .unwrap();
+        assert_eq!(decision.partition, partition);
+        assert_eq!(decision.node, "hostA");
+    }
 }
 
 // ── selection engine ────────────────────────────────────────────────────
@@ -1384,6 +1537,51 @@ fn reservations_reconcile_with_fresh_snapshot_allocations() {
 }
 
 #[test]
+fn partial_external_allocation_does_not_credit_pending_reservation() {
+    // Reviewer repro R3: 8-CPU node, fallback=fail. r1 reserves 5 CPUs
+    // (baseline 0, pending); another user's 4-CPU job starts (CPUAlloc=4).
+    // The delta 4 is smaller than r1's reservation, so it must not be
+    // partially credited to r1: only 4 CPUs are free while r1 still needs 5,
+    // so r2 (3 CPU) must fail closed.
+    let policy = validated_with_fallback(&["p"], "first-fit", "fail");
+    let first_rule = rule_with("r1", 5, Some("1G"), None, None);
+    let mut state = PlacementState::default();
+    let before = snapshot(vec![node("nodeA", &["p"], 8, 0, 100_000, 0, None)]);
+    let r1 = decide_placement(
+        &policy,
+        "r1",
+        &first_rule,
+        None,
+        None,
+        1,
+        Ok(&before),
+        &mut state,
+    )
+    .unwrap();
+    assert_eq!(r1.node, "nodeA");
+
+    let external = snapshot(vec![node("nodeA", &["p"], 8, 4, 100_000, 0, None)]);
+    assert_eq!(
+        state.reserved_on_node(&external["nodeA"]).cpus,
+        5,
+        "a partial external delta must not partially consume r1's reservation"
+    );
+    let second_rule = rule_with("r2", 3, Some("1G"), None, None);
+    let err = decide_placement(
+        &policy,
+        "r2",
+        &second_rule,
+        None,
+        None,
+        1,
+        Ok(&external),
+        &mut state,
+    )
+    .unwrap_err();
+    assert!(err.contains("no usable eligible node"), "{err}");
+}
+
+#[test]
 fn array_chunk_reservation_is_refcounted_per_settling_element() {
     let request = PlacementRequest {
         cpus: 2,
@@ -1753,6 +1951,59 @@ fn override_flags_match_each_scheduler_cli() {
     ] {
         assert!(placement_override_args(backend, &fallback).is_empty());
     }
+}
+
+#[test]
+fn pbs_script_aware_overrides_preserve_full_node_resource_spec() {
+    let script = "\
+#!/bin/bash
+#PBS -N train
+#PBS -l nodes=1:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00
+#PBS -l software=genomics
+#PBS -q cpu
+set -e
+true
+";
+    let pinned = decision("gpu", "gpu01", SOURCE_PLACEMENT);
+    let torque = placement_override_args_for_script(
+        ClusterBackend::Pbs,
+        &pinned,
+        Some(PbsFlavor::Torque),
+        Some(script),
+    );
+    assert_eq!(
+        torque,
+        vec![
+            "-q",
+            "gpu",
+            "-l",
+            "nodes=gpu01:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00,software=genomics",
+        ]
+    );
+    let pbs_pro = placement_override_args_for_script(
+        ClusterBackend::Pbs,
+        &pinned,
+        Some(PbsFlavor::PbsPro),
+        Some(script),
+    );
+    assert_eq!(
+        pbs_pro,
+        vec![
+            "-q",
+            "gpu",
+            "-l",
+            "nodes=1:ppn=8,mem=16384mb,gpu=1,walltime=02:00:00,software=genomics,host=gpu01",
+        ]
+    );
+    // A script with no resource directives keeps the minimal decision-level
+    // override so existing bare-script callers are unchanged.
+    let minimal = placement_override_args_for_script(
+        ClusterBackend::Pbs,
+        &pinned,
+        Some(PbsFlavor::Torque),
+        Some("#!/bin/bash\ntrue\n"),
+    );
+    assert_eq!(minimal, vec!["-q", "gpu", "-l", "nodes=gpu01"]);
 }
 
 #[test]
