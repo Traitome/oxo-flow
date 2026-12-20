@@ -1,0 +1,5022 @@
+
+<!doctype html>
+<html lang="zh" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="oxo-flow 中文文档 — Rust 原生生物信息学流水线引擎">
+      
+      
+      
+        <link rel="canonical" href="https://traitome.github.io/oxo-flow/zh/dev/reference/environment-variables/">
+      
+      
+        <link rel="prev" href="../license/">
+      
+      
+        <link rel="next" href="../../how-to/deploy-modes/">
+      
+      
+        
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+        
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+        
+      
+      
+      <link rel="icon" href="../../assets/logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>环境变量 - oxo-flow</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#environment-variables" class="md-skip">
+          跳转至
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="页眉">
+    <a href="../.." title="oxo-flow" class="md-header__button md-logo" aria-label="oxo-flow" data-md-component="logo">
+      
+  <img src="../../assets/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            oxo-flow
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              环境变量
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="跟随系统"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="跟随系统" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="切换到深色模式"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="切换到深色模式" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="跟随系统偏好"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="跟随系统偏好" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+      
+<div class="md-header__option">
+  <div class="md-select">
+    
+    <button class="md-header__button md-icon" aria-label="切换语言">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        
+        
+          
+          
+            
+          
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/environment-variables" hreflang="en" lang="en">
+              English
+            </a>
+          </li>
+        
+          
+          
+            
+          
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/environment-variables" hreflang="zh" lang="zh">
+              简体中文
+            </a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+</div>
+
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="搜索" placeholder="搜索" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="查找">
+        
+        <button type="reset" class="md-search__icon md-icon" title="清空当前内容" aria-label="清空当前内容" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            正在初始化搜索引擎
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/Traitome/oxo-flow" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Traitome/oxo-flow
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="导航栏" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="oxo-flow" class="md-nav__button md-logo" aria-label="oxo-flow" data-md-component="logo">
+      
+  <img src="../../assets/logo.svg" alt="logo">
+
+    </a>
+    oxo-flow
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/Traitome/oxo-flow" title="前往仓库" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    Traitome/oxo-flow
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    简介
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    愿景：可验证、AI 原生的科学工作流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SKILL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow 科学分析
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://oxo-flow-community.github.io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    教程
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    教程
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安装
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    快速开始
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/first-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    你的第一个工作流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/custom-scripts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    编写自定义脚本
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    变异检测流水线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/environment-management/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    环境管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../gallery/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    工作流示例库
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    工作流示例库
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/hello-world/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    01 — Hello World
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/file-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    02 — 文件流水线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/parallel-samples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    03 — 并行样本
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/scatter-gather/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    04 — 分散-汇集
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/environment-mgmt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    05 — 环境管理
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/rnaseq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    06 — RNA-seq 定量
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/wgs-germline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    07 — WGS 生殖系变异检测
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/multiomics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    08 — 多组学整合
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/single-cell-rnaseq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    09 — 单细胞 RNA-seq
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/transform-operator/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    10 — Transform 运算符
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/conditional-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    11 — 条件执行
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/cohort-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    12 — 使用样本组进行队列分析
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/simple-variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    13 — 生殖系变异检测（简单链）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/paired-experiment-control/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    14 — 配对实验-对照（单对）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/paired-experiment-control-pairs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    15 — 配对实验-对照（多对）
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/16s-qiime2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    16 — 使用 QIIME2 进行 16S 扩增子分析
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/typed-variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    17 — 带类型生殖系变异检测
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    操作指南
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    操作指南
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/create-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    创建工作流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/web-editor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    在 Web 画布上构建工作流
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-environments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    使用环境
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-on-cluster/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    在集群上运行
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/resource-tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    资源调优指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/generate-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    生成报告
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/experiment-control-pairing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    实验-对照配对变异检测
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/cohort-sample-groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    使用样本组进行队列研究
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/concurrent-runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    并发运行
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/conditional-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    使用 `when` 进行条件规则执行
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/migrate-from-nextflow-snakemake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    从 Nextflow 或 Snakemake 迁移
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/china-mirrors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    中国镜像配置
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/editor-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    为 `.oxoflow` 文件配置编辑器
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    故障排查指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/agent-safety/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent 安全与工作区纪律
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/desktop-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    桌面应用打包
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    命令参考
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    命令参考
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/agent-docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow agent-docs`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/audit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow 审计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/batch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow batch`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/clean/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow clean`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/cluster/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow cluster`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/completions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow completions`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow config`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow debug`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/diagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow 诊断
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/diff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow diff`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/dry-run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow dry-run`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/env/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow env`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow runs`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow export`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/export-cwl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow export-cwl
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/export-dsl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow export-dsl
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow format`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow graph`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow import
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/init/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow init`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/info/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow info`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow 知识库
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/license/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow license`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/lint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow lint`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/lock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow lock`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/provenance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow provenance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/publish/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow publish
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/pull/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow pull
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/report/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow report`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/resume/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow resume
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow run`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/ai/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow ai`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/serve/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow serve`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow status`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/wait/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    wait
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/template/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow template
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/test/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    oxo-flow test
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/touch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow touch`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/validate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `oxo-flow validate`
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../commands/verify-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    verify-data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    架构与设计
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    架构与设计
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    系统架构
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workflow-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    工作流格式
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vscode-extension/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VS Code 扩展
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../versioning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    工作流版本化
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../wildcards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    通配符
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dag-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DAG 引擎
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph-subcommand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    `graph` 子命令：使用者角色、粒度阶梯与导出设计
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dag-edit-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DAG 编辑 API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../environment-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    环境系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../china-mirrors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    中国网络镜像源
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../execution-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    执行后端
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reporting-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    报告系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../webhook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Webhook 通知
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ga4gh-wes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GA4GH WES 1.1.0 服务器界面
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web-system-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web 系统架构
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-translation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 翻译层
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI 驱动的 CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    评估 AI 功能
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../custom-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    自定义技能
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diagnostics-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    诊断引擎
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cloud-storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    云存储
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugin-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    插件系统
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    术语表
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    安全模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../license/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    许可证模型
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    部署
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    部署
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    环境变量
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    环境变量
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#docker-compose-ai-provider-examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker Compose AI 提供商示例
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        另请参见
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/deploy-modes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    部署模式
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/collaboration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    在团队间共享和版本化流水线
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    开发
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    开发
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    贡献指南
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    更新日志
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="目录">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      目录
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#docker-compose-ai-provider-examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docker Compose AI 提供商示例
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#see-also" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        另请参见
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+<h1 id="environment-variables">环境变量<a class="headerlink" href="#environment-variables" title="Permanent link">#</a></h1>
+<div class="admonition info">
+<p class="admonition-title">中文翻译说明</p>
+<p>本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。</p>
+<p><a href="https://traitome.github.io/oxo-flow/dev/reference/environment-variables/">阅读英文原文</a></p>
+</div>
+<p>本页是 oxo-flow 读取的主要环境变量的操作员参考（少数范围狭窄、仅限单页的开关在其适用页面记录，并由本页链接）。除非某行另有说明，CLI、<code>oxo-flow-web</code> 服务器和桌面外壳共享相同变量。这些开关背后的子系统契约见链接页面；部分变量会覆盖的工作流 <code>[engine]</code> 和 <code>[resource_budget]</code> 键见<a href="../workflow-format/">工作流格式</a>。</p>
+<table>
+<thead>
+<tr>
+<th>变量</th>
+<th>必需</th>
+<th>默认值</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OXO_FLOW_MODE</code></td>
+<td>否</td>
+<td><code>personal</code></td>
+<td><code>oxo-flow serve</code> 的服务模式：<code>personal</code>（回环、无认证）、<code>team</code> 或 <code>hpc</code>——同 <code>--mode</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_HOST</code></td>
+<td>否</td>
+<td><code>127.0.0.1</code></td>
+<td><code>oxo-flow serve</code> 的绑定主机（同 <code>--host</code>）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_BASE_PATH</code></td>
+<td>否</td>
+<td><code>/</code></td>
+<td>应用挂载的子路径（同 <code>--base-path</code>）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_OPEN_BROWSER</code></td>
+<td>否</td>
+<td>未设置（关闭）</td>
+<td><code>oxo-flow serve --open</code> 的环境变量形式：派生后台任务，等待 800 ms 后在默认浏览器打开 <code>http://&lt;host&gt;:&lt;port&gt;&lt;base-path&gt;</code>（macOS 用 <code>open</code>，Linux 用 <code>xdg-open</code>，Windows 用 <code>cmd /c start</code>），尽力而为——缺少打开程序时输出带 URL 的提示，绝不使 <code>serve</code> 失败。仅接受小写 <code>true</code> 和 <code>false</code>（clap 布尔解析器拒绝 <code>1</code>、<code>yes</code>、<code>on</code>、大写和空值，退出码 2）；命令行 <code>--open</code> 绕过此变量。由调用 <code>oxo-flow serve --open</code> 的桌面启动器使用；独立 <code>oxo-flow-web</code> 二进制没有等价标志，也不读取它。参见 <a href="../../commands/serve/"><code>serve</code></a></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CONFIG</code></td>
+<td>否</td>
+<td>未设置（回退至 <code>./oxo-flow.web.toml</code>，再至 <code>~/.config/oxo-flow/web.toml</code>）</td>
+<td>平台配置 TOML 路径。候选查找顺序：此变量、进程工作目录中的 <code>oxo-flow.web.toml</code>、<code>~/.config/oxo-flow/web.toml</code>（<code>$HOME</code>）；按序尝试，不可读路径跳过，首个可读文件解析错误时警告并保持平台配置未加载（不回退至后续候选）。为 <code>oxo-flow serve</code> 和 <code>oxo-flow-web</code> 服务器设置提供最低优先级层（<code>[server]</code>：<code>mode</code>、<code>host</code>、<code>port</code>、<code>base_path</code>；CLI 标志 &gt; 存在环境绑定的环境变量 &gt; 文件 &gt; 内置默认值——独立 <code>oxo-flow-web</code> 不为 <code>--base-path</code> 绑定环境变量，而 <code>oxo-flow serve</code> 读取 <code>OXO_FLOW_BASE_PATH</code>），<code>[ai]</code> 默认值（环境注册表初始化 &gt; DB 设置 &gt; 文件；密钥通过 <code>api_key_env</code> 留在环境变量中），以及启动时幂等导入 DB 的 <code>[[clusters]]</code> SSH 定义（既有 DB 行优先）。未知字段会被明确拒绝。参见<a href="../../how-to/deploy-modes/#platform-configuration">平台配置</a></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_ALLOWED_ORIGINS</code></td>
+<td>否</td>
+<td>localhost 来源</td>
+<td>Web 服务器的逗号分隔 CORS 白名单；空值 = 仅 <code>localhost:3000</code>/<code>:5173</code> 和 <code>127.0.0.1:3000</code>/<code>:5173</code>。同一来源列表也是 OAuth 重定向目标的服务器端白名单（issue #1141）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_PROVIDER</code></td>
+<td>否</td>
+<td>自动检测</td>
+<td><code>"claude"</code>、<code>"openai"</code>、<code>"deepseek"</code>、<code>"ollama"</code> 或 <code>"disabled"</code>。未设置 = 从标准提供商凭据自动检测（<code>ANTHROPIC_AUTH_TOKEN</code>、<code>OPENAI_API_KEY</code>、<code>DEEPSEEK_API_KEY</code>、<code>OLLAMA_HOST</code>……）；只有无法解析时才为 <code>disabled</code>，显式 <code>disabled</code> 始终优先——在配置文件、平台配置和 DB 层加载后固定，因此它们无法复活已禁用的注册表。此状态下 <code>GET /api/health</code> 报告 <code>components.ai_provider.status = "disabled"</code>，仅运行时的 <code>POST /api/ai/config</code> 返回 <code>409 AI_DISABLED_BY_ENV</code>，持久化的 <code>PUT /api/ai/config/server</code> 和 <code>/api/ai/config/user</code> 端点仍保存（200、<code>applied_to_runtime: false</code>，绝不重配置已固定的运行时；需要密钥的提供商若无可用存储/请求密钥则返回 <code>400 AI_KEY_REQUIRED</code>），<code>POST /api/ai/test</code> 返回 <code>success: false</code> / <code>provider: "disabled"</code>，不发起网络调用</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_API_KEY</code></td>
+<td>否</td>
+<td>—</td>
+<td>通用 API 密钥回退值</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_API_URL</code></td>
+<td>否</td>
+<td>（提供商默认值）</td>
+<td>自定义 API 端点 URL</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_MODEL</code></td>
+<td>否</td>
+<td>（提供商默认值）</td>
+<td>模型名称覆盖</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_CONFIG</code></td>
+<td>否</td>
+<td><code>$HOME/.oxo-flow/ai_config.json</code></td>
+<td>显式 AI 配置文件路径，读取和写入<strong>均</strong>使用（<code>ai_config_path()</code>）。设置后为权威路径：跳过旧版 <code>$HOME/.config/oxo-flow/ai_config.json</code> 迁移回退。空值 = 未设置；相对路径基于进程 cwd；保存时创建父目录。测试/CI 的隔离开关——此前一个进程内 Web 测试未设置它，覆盖了操作员真实配置（测试隔离事故）。测试体系在 <code>crates/oxo-flow-web/tests/common/mod.rs</code> 和 <code>tests/common/mod.rs</code> 设置它</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_MAX_TOKENS</code></td>
+<td>否</td>
+<td><code>16384</code>（Claude）/ 未设置（OpenAI 兼容）</td>
+<td>输出 token 上限。Claude/Anthropic 后端<strong>始终</strong>发送（默认 16384），针对推理块计入 <code>max_tokens</code> 的思考型后端校准。OpenAI 兼容请求仅在显式设置变量时以 <code>max_tokens</code> 发送（未设置 = 省略字段，采用端点默认值）；无效值警告一次并保持省略。字段刻意使用 <code>max_tokens</code>——要求 <code>max_completion_tokens</code> 的端点不会自动映射。Ollama 忽略它</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_CONTEXT_TOKENS</code></td>
+<td>否</td>
+<td>未设置</td>
+<td>为代理较小模型的第三方声明的上下文窗口（如 <code>131072</code>）。共享估算器/钳制器（1.5× 安全系数 + 4096 token 余量，下限 1024）在发送输出预算前从窗口减去估算输入：Claude 后端始终启用；OpenAI 兼容请求仅在显式设置 OXO_FLOW_AI_MAX_TOKENS 时启用。未设置 = 不钳制。Ollama 忽略它</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_FALLBACK</code></td>
+<td>否</td>
+<td><code>auto</code></td>
+<td>Web <code>POST /api/ai/translate</code> 的提供商回退策略。<code>auto</code> 保留历史链（操作用户提供商 → 配置的运行时 → 环境发现的 Claude/OpenAI/Ollama），每次回退记录 WARN；<code>disabled</code> 将链限制为首个可用提供商（操作用户的，否则运行时），使显式提供商固定不会花费另一套凭据。无法识别的值警告并保持 <code>auto</code>。两种模式下计费尝试（最大轮次、空/无效响应、工具错误）均为终态——<strong>不</strong>尝试下一提供商。CLI 和 Web 聊天无跨提供商回退链——此开关仅影响 translate</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_TIMEOUT_SECS</code></td>
+<td>否</td>
+<td><code>300</code></td>
+<td>所有 AI 提供商后端的逐请求超时。一次操作员观察中，某 Anthropic 兼容端点后的 GLM 思考轮耗时 145 s（单一提供商/主机；非基准）——旧 120 s 默认值会在轮中途杀死它。较慢端点可继续调高，并配合 <code>OXO_FLOW_AI_MAX_TOKENS</code>。也是非流式 Web AI JSON 路由（<code>POST /api/chat/send/json</code>、<code>POST /api/ai/translate</code>）的<strong>总</strong>预算：路由预算比提供商超时早 1 秒触发，超时类提供商错误归类为同一 <code>504 AI_TIMEOUT</code>，因此无论哪个计时器先到期，文档化行为均成立</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MASTER_KEY</code></td>
+<td>否</td>
+<td>—</td>
+<td>静态加密 AI 提供商密钥的 AES-256-GCM 种子（本地 DB 中以 <code>v1:</code> 开头的行）。未设置 = 明文旧模式</td>
+</tr>
+<tr>
+<td><code>ANTHROPIC_AUTH_TOKEN</code></td>
+<td>否</td>
+<td>—</td>
+<td>Claude/Anthropic API 密钥（覆盖 OXO_FLOW_AI_API_KEY）</td>
+</tr>
+<tr>
+<td><code>ANTHROPIC_BASE_URL</code></td>
+<td>否</td>
+<td><code>https://api.anthropic.com/v1/messages</code>（端点；基址 <code>https://api.anthropic.com</code>）</td>
+<td>Anthropic 兼容 API 端点 URL</td>
+</tr>
+<tr>
+<td><code>ANTHROPIC_MODEL</code></td>
+<td>否</td>
+<td><code>claude-sonnet-4-20250514</code></td>
+<td>Claude 模型名称</td>
+</tr>
+<tr>
+<td><code>OPENAI_API_KEY</code></td>
+<td>否</td>
+<td>—</td>
+<td>OpenAI 兼容 API 密钥（覆盖 OXO_FLOW_AI_API_KEY）</td>
+</tr>
+<tr>
+<td><code>OPENAI_BASE_URL</code></td>
+<td>否</td>
+<td><code>https://api.openai.com/v1/chat/completions</code>（端点；基址 <code>https://api.openai.com/v1</code>）</td>
+<td>OpenAI 兼容 API 端点 URL</td>
+</tr>
+<tr>
+<td><code>OPENAI_MODEL</code></td>
+<td>否</td>
+<td><code>gpt-4o</code></td>
+<td>OpenAI 兼容模型名称</td>
+</tr>
+<tr>
+<td><code>OLLAMA_HOST</code></td>
+<td>否</td>
+<td>—</td>
+<td>本地 Ollama 端点（启用 Ollama 自动检测）</td>
+</tr>
+<tr>
+<td><code>OLLAMA_MODEL</code></td>
+<td>否</td>
+<td>（提供商默认值）</td>
+<td>Ollama 模型名称（显式 <code>model</code> 覆盖时沿用规范模型层级；#948 P2-3）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_FRONTEND_DIR</code></td>
+<td>否</td>
+<td>—</td>
+<td>已构建前端 dist 目录路径。Web 服务器也接受裸 <code>FRONTEND_DIR</code> 作为旧版回退（仅在此变量未设置时检查）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_LICENSE</code></td>
+<td>否</td>
+<td>未设置（平台配置目录、旧版 <code>~/.config/oxo-flow/license.oxo.json</code> 中首个存在者；否则内置学术许可）</td>
+<td>签名许可 JSON 文件（<code>oxo-flow-license-v1</code>）路径，使用 Ed25519 对照内置 Traitome 公钥离线验证。<code>oxo_license</code> / <code>check_license()</code> 的发现规则：设置此变量时，仅读取其去除首尾空白后的路径，即使缺失或无效也不回退到默认位置；未设置时，依次从平台配置目录（macOS 为 <code>~/Library/Application Support/io.traitome.oxo-flow/license.oxo.json</code>；Linux 为 <code>$XDG_CONFIG_HOME/oxo-flow</code> 或 <code>~/.config/oxo-flow</code>）和旧版 <code>~/.config/oxo-flow/license.oxo.json</code> 选择首个<strong>存在</strong>候选。仅验证所选文件——读取、解析、Schema 或签名失败均<strong>不</strong>尝试下一位置；<code>check_license()</code> 回退至内置学术许可。<code>oxo-flow license</code> 无路径参数时读取（显式 <code>oxo-flow license &lt;path&gt;</code> 直接验证该文件并忽略变量）；Web 服务器启动横幅、<code>X-OxoFlow-License</code> 响应头和 <code>GET /api/license</code> 是不查阅它的静态学术文本。仅供参考——无 DRM、功能锁或运行时强制执行。参见<a href="../license/">许可模型</a></td>
+</tr>
+<tr>
+<td><code>NO_COLOR</code></td>
+<td>否</td>
+<td>未设置</td>
+<td>标准无颜色约定：设置后 CLI 输出去除 ANSI 颜色（同全局 <code>--no-color</code> 标志）；命令级 <code>--no-color</code> 优先</td>
+</tr>
+<tr>
+<td><code>RUST_LOG</code></td>
+<td>否</td>
+<td>未设置</td>
+<td>CLI/Web 日志的标准 <code>tracing</code> 环境过滤器（如 <code>debug</code>、<code>oxo_flow=trace</code>）；未设置时使用由 <code>-v</code>/<code>--quiet</code> 驱动的默认级别</td>
+</tr>
+<tr>
+<td><code>DATABASE_URL</code></td>
+<td>否</td>
+<td><code>sqlite://oxo-flow.db</code></td>
+<td><code>oxo-flow serve</code>、<code>oxo-flow-web</code>、桌面端和 <code>oxo-flow runs gc</code> 共享的数据库选择：<code>postgres://</code>/<code>postgresql://</code> URL 选择 PostgreSQL 后端（需要 <code>postgres</code> 编译特性；发布的 Docker 镜像未包含），其他值保持 SQLite。Web 领域处理器通过统一 <code>StorageBackend</code> 路由；CI 冒烟测试（<code>services: postgres</code>）在实时服务器上验证 Schema 引导 + 核心 <code>StorageBackend</code> CRUD，存储契约已于 2026-11-05 对照 <code>postgres:16</code> 实时验证，已有单主机并发/崩溃恢复/实例共享测量（<code>docs/superpowers/audits/postgres-ledger-2026-11-19.md</code> 及 #1402 活动 <code>docs/superpowers/audits/postgres-two-instance-2026-11-26.md</code>，ROADMAP 12.1“已实现并验证”），但独立物理主机、生产规模、逐查询网络超时、数据库介质损坏和跨主机时钟偏差仍未测量。运行端点通过与后端无关的 <code>RUNS_REQUIRE_STORAGE_BACKEND</code> 门禁——不能从此门禁推断生产对等性缺失</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_PORT</code></td>
+<td>否</td>
+<td><code>8080</code></td>
+<td>Web 服务器端口（也可通过 <code>--port</code> 设置）。独立 <code>oxo-flow-web</code> 二进制默认 <code>3000</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_ADMIN_PASSWORD</code></td>
+<td>Team/HPC</td>
+<td>—</td>
+<td>管理员登录密码。team/hpc 模式下若 ADMIN/USER/VIEWER_PASSWORD 均未设置至少一个，服务器仍启动但在设置前拒绝所有登录（启动时警告）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_USER_PASSWORD</code></td>
+<td>Team/HPC</td>
+<td>—</td>
+<td>标准用户登录密码</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_VIEWER_PASSWORD</code></td>
+<td>Team/HPC</td>
+<td>—</td>
+<td>只读登录密码</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_DEV_MODE</code></td>
+<td>否</td>
+<td>未设置</td>
+<td><code>"1"</code> 接受任意用户的 <code>password == username</code> 登录（仅本地开发）。team/hpc 模式下设置它时服务器拒绝在非回环绑定启动；personal 模式已强制回环（警告并忽略请求的非回环主机），因此开发模式也不会网络暴露启动</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_DISABLE_RATE_LIMIT</code></td>
+<td>否</td>
+<td>未设置</td>
+<td><code>"1"</code> 禁用所有限流器——登录/API 限流器和专用运行创建限流器（#213）：两条路径均“关闭即彻底关闭”（仅测试）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_OAUTH_REDIRECT_URI</code></td>
+<td>否</td>
+<td><code>http://localhost:3000/api/auth/oauth/callback</code></td>
+<td>向 OAuth 提供商（ORCID）注册的重定向 URI；位于代理后或使用非默认端口时设置。其来源始终在 OAuth 重定向白名单中（issue #1141），签发的 <code>state</code> 绑定到精确 URI</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_PULL_MAX_BYTES</code></td>
+<td>否</td>
+<td><code>1073741824</code>（1 GiB）</td>
+<td><code>pull</code>/包下载上限（校验和验证前缓冲）；较大包需调高</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_OUTPUT_TAIL_BYTES</code></td>
+<td>否</td>
+<td><code>65536</code>（64 KiB）</td>
+<td>逐规则<strong>完整</strong> stdout/stderr 尾部上限（issue #1520 OPT-02）：每个终态尝试将受限完整尾部<strong>写入一次</strong>到逐运行 sidecar <code>.oxo-flow/rule-logs/&lt;percent-encoded-instance&gt;.{stdout,stderr}.tail</code>（暂存写入、无 fsync、尽力而为——写入失败降级为内联摘录，绝不使规则失败），检查点记录引用其精确字节长度；sidecar 字节数上限为 2 × 规则数 × 此上限，并随运行工作目录销毁。检查点内联 <code>stdout_tail</code>/<code>stderr_tail</code> 是受限<strong>摘录</strong>（<code>OXO_FLOW_TAIL_EXCERPT_BYTES</code>）；sidecar 读取缺失/非普通文件/截断/超大均视为未知，绝非空成功。设置值高于 1 MiB 下限时，内存捕获窗口同步扩大。无效/零值警告并回退默认值</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_TAIL_EXCERPT_BYTES</code></td>
+<td>否</td>
+<td><code>2048</code>（2 KiB）</td>
+<td>checkpoint.json 中逐规则持久化的内联 stdout/stderr <strong>摘录</strong>（<code>stdout_tail</code>/<code>stderr_tail</code>，issue #1520 OPT-02）：流的前半 + 后半以 <code>…</code> 标记连接，使 status/report/AI 完成诊断保持低成本，完整尾部位于逐运行 sidecar。<code>0</code> 有效（无内联摘录——仅 sidecar 记录）；无效值警告并回退默认值</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MANIFEST_HASH_MAX_BYTES</code></td>
+<td>否</td>
+<td><code>67108864</code>（64 MiB）</td>
+<td>每个成功规则记录的逐规则<strong>输出清单</strong>内容哈希上限（issue #1426）：每个展开的声明输出记录大小，普通文件不超过此上限时另记 <code>sha256</code>。<code>resume</code> 默认验证清单（输出缺失、大小改变、内容变化或未哈希的规则会重跑）；超过上限的输出仅记大小并视为未验证，因此大型 BAM/CRAM/VCF 产物需调高（每次完成的哈希成本按比例增加）或传入 <code>resume --trust-mtime</code>。无效/零值警告并回退默认值——拼写错误绝不会静默禁用内容哈希。独立于 <code>--provenance</code>；仅约束输出清单（输入清单保持 64 MiB 策略）。本地 Web 生成环境白名单转发它，使 Web 本地生成的运行、重试和恢复与直接 CLI 运行使用相同上限（Web 集群运行在远程主机执行暂存副本，使用远程 CLI 自身环境）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code></td>
+<td>否</td>
+<td><code>67108864</code>（64 MiB）</td>
+<td><strong>检查点文件读取</strong>的读取侧上限（issue #1520 OPT-05）：加载器读取前先 stat，因此现有非普通检查点路径（FIFO/socket/device/directory）无需打开即被拒绝（无写入者的 FIFO 会永久阻塞），超过上限的普通文件被拒绝并指明大小、上限和此变量。覆盖所有通过 <code>CheckpointState::load_from_file</code> 加载检查点的读者（CLI <code>status</code>/<code>resume</code>/<code>wait</code>/<code>report</code>/<code>repair</code>，以及 Web 运行 status/DAG/instances/diagnostics/ai-status/retry/explain 读取）；检查点缺失保持历史错误契约。OPT-02 将尾部移入 sidecar 后从 256 MiB 收紧（实测：噪声 N=1000 检查点缩至数 MB——<code>benches/execution/results/</code>；64 MiB 约为该上限 10 倍；仍携带完整内联尾部的旧版 OPT-02 前检查点可能超过它，读取需调高此变量——拒绝信息会指明）。无效/零值警告并回退默认值——拼写错误绝不会静默禁用门禁</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MAX_GPUS</code></td>
+<td>否</td>
+<td>未设置（= 不执行限制）</td>
+<td>容量级<strong>本地</strong> GPU 并发上限（issue #1486 D1）。未设置或 <code>0</code> 保持历史行为：本地 <code>resources.gpu</code>/<code>resources.gpu_spec</code> 仅作元数据，绝不门禁派发（本地执行器警告，<code>lint</code> 报告信息级 <code>W044</code>）。设为 <code>N</code> 时，并发运行规则最多准入 <code>N</code> 个 GPU 单元：规则需求为 <code>max(resources.gpu, resources.gpu_spec.count)</code>（两字段为替代拼写，绝不相加），预留为 <code>min(demand, N)</code>，超容量规则预留整个池并独占运行；每个终态路径（成功/失败/取消）均归还<strong>已存储</strong>预留，而非原始需求。显式 <code>--max-gpus</code> 优先于环境，包括 <code>--max-gpus 0</code>（文档化的退出开关，即使导出环境也强制关闭限制）；无标志时应用环境，<code>0</code>/未设置即关闭，与 <code>--max-threads</code>/<code>--max-memory</code> 一致。本地路径上非数字或负环境值为<strong>硬错误</strong>（拼写错误绝不会静默禁用上限）。仅本地：<code>run --profile</code> 警告并忽略标志/环境，绝不解析环境（畸形值不会使集群运行失败），渲染 GPU 指令保持不变（GPU 分配是集群调度器职责）。池按进程/运行隔离，非跨进程（独立 <code>oxo-flow run</code> 调用不协调；需主机守护进程）。容量加<strong>尽力而为的设备固定</strong>：预留将最低空闲逻辑索引作为 <code>CUDA_VISIBLE_DEVICES</code>/<code>HIP_VISIBLE_DEVICES</code> 导出给规则 shell 及 <code>pre_exec</code> 钩子（显式 <code>envvars</code> 优先）。主机进程后端和 Singularity/Apptainer 可见固定；Docker 不向容器转发变量，因此那里仅自身 <code>environment.gpus</code> 标志控制设备暴露。仍无主机 GPU 枚举、设备内存/计算隔离，也无法对忽略变量的工具隐藏设备；<code>environment.gpus</code> 不计为需求。本地 Web 生成环境白名单转发它，使 Web 本地生成运行遵守相同上限。文档：<code>docs/guide/src/commands/run.md</code>（本地 GPU 容量）、<code>docs/guide/src/reference/workflow-format.md</code>、<code>LIMITATIONS.md</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_HOOK_TIMEOUT_SECS</code></td>
+<td>否</td>
+<td><code>300</code></td>
+<td><code>pre_exec</code>、规则级和工作流级钩子的逐钩子超时（issue #1015 H-3）。钩子输出通过与规则 shell 相同的受限收集器捕获；<code>pre_exec</code> 超过期限会中止规则，尽力而为钩子警告。无效或 <code>0</code> 值回退默认值，使拼写错误绝不会禁用中止。集群作业脚本中的内联 <code>pre_exec</code>（<code>run --profile</code>、<code>cluster submit</code>）在作业 shell 下运行，因此由调度器/作业而非此超时控制其时间</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_TMPDIR</code></td>
+<td>否</td>
+<td>—</td>
+<td><code>[engine] tmp_dir</code> 的逐调用覆盖（#907）：将 <code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code> 注入每个规则 shell 和钩子（规则级 + 工作流级），并导出相同变量到每个集群作业脚本（issue #1013 C2）。值原样使用——必须为绝对路径（不展开 <code>~/</code> 或 <code>..</code>）；相对值基于进程 cwd，不同于基于工作流目录的配置键。运行启动时按需创建（节点看到共享文件系统路径；提交主机执行 mkdir）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_ENV_PASSTHROUGH</code></td>
+<td>否</td>
+<td>未设置</td>
+<td>重新准入规则 shell 和钩子的环境变量名逗号分隔列表（issue #1108，RB-15）。规则/pre_exec/钩子 shell 在 <code>env_clear()</code> 加固定白名单（<code>PATH</code>、<code>HOME</code>、<code>LANG</code>、<code>LC_*</code>、声明 <code>envvars</code> 和 <code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code> 三项）下运行，因此无环境变量的规则不能再从自身环境读取引擎的 <code>ANTHROPIC_AUTH_TOKEN</code>/云令牌；名称首尾空白修剪，空条目忽略。使用环境变量而非 <code>[engine]</code> 键，因为需求是主机/调用级，与 <code>OXO_FLOW_TMPDIR</code> 类似。同一白名单隔离 <code>oxo-flow cluster submit</code> 为 SLURM/PBS/SGE/LSF 生成的 HPC 作业脚本（它们用 <code>env -i ...</code> 包裹规则命令和数组派发行，因为调度器默认导出提交主机环境）、参考构建 shell 和 <code>batch</code> 语法糖 shell（#1233），Web 生成路径转发此变量及所列名称值，使 Web 生成运行复现直接 CLI 契约（#1241，审阅）。本地 docker/singularity 规则还重新准入 <code>CONTAINER_DAEMON_ENV_VARS</code> 中的精确容器守护进程名称（issue #1173，RB-15 残余：<code>DOCKER_HOST</code>、<code>DOCKER_CONFIG</code>、<code>DOCKER_CERT_PATH</code>、<code>DOCKER_TLS_VERIFY</code>、<code>DOCKER_BUILDKIT</code>，以及 <code>APPTAINER_*</code>/<code>SINGULARITY_*</code> 的 cachedir/bind/tmpdir/localcachedir 对——精确名称，绝非前缀；声明 <code>envvars</code> 仍优先）；远程云派发（k8s/aws/gcp）绝不将提交主机环境转发进作业体——作业只见镜像自身 <code>ENV</code>、声明 <code>envvars</code> 和路由的 <code>OXO_FLOW_SENSITIVE_&lt;n&gt;</code> 密钥引用（边界由测试按后端固定，issue #1171）；未来若增加环境转发，必须通过同一白名单</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MODULE_INIT_PATHS</code></td>
+<td>否</td>
+<td>标准 init 链</td>
+<td><code>modules</code> 规则包装器和主机模块验证所 source 的 HPC 模块 init 脚本的路径分隔符（Unix 为 <code>:</code>）覆盖（issue #1656）：未设置时，按序 source 每个匹配的默认脚本——<code>/etc/profile.d/modules.sh</code>、<code>/etc/profile.d/lmod.sh</code>、<code>/etc/profile.d/z00_lmod.sh</code>（Lmod 最后，以便双安装主机上 Lmod 优先），然后 <code>$MODULESHOME/init/bash</code>、<code>/usr/share/modules/init/bash</code>、<code>/usr/share/Modules/init/bash</code>、<code>/opt/Modules/default/init/bash</code> 仅在无 <code>module</code> 命令时；设置时仅按序 source 所列文件；空值禁用 init source（Lmod 的 <code>$LMOD_CMD</code> 和 <code>modulecmd</code> 回退仍适用）。相对条目基于引擎进程 cwd 规范为绝对路径，使探测与规则包装器（在规则工作目录运行）一致；<code>$LMOD_CMD</code> 本身必须为绝对路径，因为规则 shell 从规则工作目录使用它。从引擎进程环境读取（非规则 shell），在渲染包装器/运行探测时解析。由本地 Web 生成白名单转发；Landlock 沙箱下自定义 init 脚本目录须经 <code>OXO_FLOW_SANDBOX_READ_PATHS</code> 授予</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MODULE_PROBE_TIMEOUT_SECS</code></td>
+<td>否</td>
+<td><code>30</code></td>
+<td>每次主机模块系统探测（版本检查和顺序模块加载验证）的正整数秒上限（issue #1656）：超时探测杀死整个探测进程组，并以点名模块的方式失败关闭。超过 <code>86400</code> 的值钳制为 <code>86400</code>，无效或 <code>0</code> 值回退 <code>30</code>，使拼写错误或超大值绝不会溢出探测期限。由本地 Web 生成白名单转发，使 Web 生成运行与直接 CLI 使用相同上限</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_ENV_PREFER</code></td>
+<td>否</td>
+<td>未设置</td>
+<td>操作员后端偏好的逗号分隔列表（issue #1605），如 <code>pixi,conda,singularity</code>。优先于工作流 <code>[cluster] environment_prefer</code> 列表，并替换每条规则编写的 <code>environment.prefer</code>；仅此处命名的已声明后端有资格，并按此顺序尝试（列出时 <code>system</code> 仍有资格）。拼写错误或重复为硬错误并点名变量。若列表排除了规则声明的所有后端，选择失败关闭并给出可操作诊断，而非静默运行主机 shell。由本地 Web 生成白名单转发，使 Web 生成运行与直接 CLI 选择相同后端</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_STRICT_PLACEHOLDERS</code></td>
+<td>否</td>
+<td>未设置（门禁开启）</td>
+<td>执行期占位符门禁的逐调用覆盖（issue #1078 F2）：<code>0</code>/<code>false</code>/<code>no</code>/<code>off</code> 为仍含未绑定引擎占位符的工作流恢复历史“警告并执行”行为；<code>1</code>/<code>true</code>/<code>yes</code>/<code>on</code> 强制门禁开启。无法解析的值警告并回落到 <code>[engine] strict_placeholders</code>（默认开启）——拼写错误绝不会静默禁用门禁</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_DISK_TICK_SECS</code></td>
+<td>否</td>
+<td><code>60</code></td>
+<td>运行处于 Hold 暂停期间磁盘压力测量的间隔秒数（#843）。无效或 <code>0</code> 值静默回退默认值</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_DISK_HOLD_ROUNDS</code></td>
+<td>否</td>
+<td><code>2</code></td>
+<td>运行中止前 Hold 下的宽限暂停轮数（#843）；中止消息列出精确计数。无效或 <code>0</code> 值回退默认值，使拼写错误绝不会禁用中止</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SPAWN_WATCHDOG_SECS</code></td>
+<td>否</td>
+<td><code>600</code></td>
+<td>本地运行调度器检查仍标记为 <em>Running</em> 却无活动子进程的规则的秒数阈值（issue #685）。看门狗每 30 s 固定触发。正整数；无法解析或 <code>0</code> 值静默回退默认值——拼写错误绝不会禁用看门狗。资源池中等待的规则报告为良性 WARN；未排队规则在触发次数低于重新排队阈值时记录状态 <code>dispatched-not-forked</code> 的 ERROR，升级触发时记录状态 <code>requeued</code>。排队 WARN 和未排队 ERROR 均增加同一逐规则触发计数；规则在首次未排队且共享计数达到 <code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code> 时重新排队（规则排队期间排队触发绝不升级，因此累积排队触发的规则可在首次 ERROR 时重排队）。仅本地执行（集群配置运行使用集群驱动）；本地 Web 生成白名单转发此变量和 <code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code>，使 Web 生成 CLI 运行使用相同阈值和重排队升级。参见<a href="../workflow-format/">工作流格式</a>中的 Spawn watchdog 说明</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code></td>
+<td>否</td>
+<td><code>6</code></td>
+<td>本地调度器将未排队规则重新排为 Pending、而非任其泳道卡死的共享逐规则触发计数（issue #872）。正整数；无法解析或 <code>0</code> 值回退默认值——拼写错误绝不会禁用重排队。超过阈值后每次无活动子进程的触发均增加计数，无论良性资源池 WARN 还是未排队 ERROR；排队规则在排队期间绝不升级，并在计数达到此值的首次未排队触发时重排队（超阈值后 N−1 次排队 WARN 加一次 ERROR 会立即重排队）。默认下首次触发在 600 s，此后每 30 s，因此 6 次约 13 分钟；看到活动子进程或规则重排队时计数重置（无累计重排队上限）。重排队杀死卡死进程树、中止从未 fork 的生成任务、释放资源池预留、清除检查点 running-set 条目，并在规则再次就绪时重新派发。仅本地执行；本地 Web 生成白名单转发此变量（以及 <code>OXO_FLOW_SPAWN_WATCHDOG_SECS</code>），使 Web 生成 CLI 运行使用相同重排队阈值。参见<a href="../workflow-format/">工作流格式</a>中的 Spawn watchdog 说明</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WEB_RLIMIT_CPU_SECS</code></td>
+<td>否</td>
+<td>未设置（= 不安装）</td>
+<td>Web 生成路径安装在生成的 CLI 及其整个进程树上的操作员级 <code>RLIMIT_CPU</code> 上限，单位为 CPU 秒（#1129，RB-01a）。未设置<strong>且</strong> <code>0</code> 均表示“不安装”；无法解析的值警告并视为未设置。超过上限的进程收到 <code>SIGXCPU</code>（然后 <code>SIGKILL</code>），使失控规则可观察地失败，而非占满服务器核心。仅 Linux——非 Linux 为空操作</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WEB_RLIMIT_NPROC</code></td>
+<td>否</td>
+<td>未设置（= 不安装）</td>
+<td>Web 生成路径与 <code>OXO_FLOW_WEB_RLIMIT_CPU_SECS</code> 一同安装的操作员级 <code>RLIMIT_NPROC</code> 进程上限（#1129，RB-01a）。未设置<strong>且</strong> <code>0</code> 均表示“不安装”。统计服务器<strong>真实 uid</strong> 拥有的每个进程，而非仅此运行树——应设为远高于服务器稳态进程数（防 fork 炸弹，非逐运行配额）。仅 Linux——非 Linux 为空操作</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WEB_SANDBOX</code></td>
+<td>否</td>
+<td>未设置（= 沙箱关闭）</td>
+<td>Web 生成运行的逐运行 OS 文件系统/网络沙箱（#1129，RB-01）：<code>landlock</code> 在 <code>pre_exec</code> 钩子安装内核 Landlock 规则集（Linux 5.13+），使 CLI 及其派生的每个规则 shell 只能读取+执行系统目录和引擎二进制，并写入运行工作目录、运行临时目录和操作员引擎目录——<code>/proc</code>、<code>/sys</code>、<code>/etc</code>、服务器 <code>$HOME</code> 和其他租户工作目录在内核层被拒绝；内核 6.7+（ABI v4）另拒绝 TCP bind/connect，6.10+/6.12+（ABI v5/v6）限制抽象 UNIX socket 和信号。<strong>失败关闭</strong>：任何配置或内核错误都拒绝生成并标记运行失败——拼写错误的值绝不会静默禁用门禁。非 Linux 上请求此模式会报错。已强制执行与残余矩阵见 Web API 参考</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SANDBOX_READ_PATHS</code></td>
+<td>否</td>
+<td>—</td>
+<td>授予沙箱运行的绝对只读目录树逗号分隔列表（参考数据、工具安装）；授权为读取 + 列目录 + 执行，绝不写入。相对条目被拒绝（失败关闭）。仅在启用 <code>OXO_FLOW_WEB_SANDBOX</code> 时读取</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SANDBOX_WRITE_PATHS</code></td>
+<td>否</td>
+<td>—</td>
+<td>在自动可写集合（运行工作目录、<code>OXO_FLOW_TMPDIR</code>、<code>OXO_FLOW_MODULE_CACHE</code>、<code>OXO_FLOW_ENV_STORE</code>、<code>$HOME/.oxo-flow/locks</code>）之外，授予沙箱运行的绝对读写目录树逗号分隔列表。注意：授予的可写树由服务器账户的<strong>所有</strong>运行共享——只授予数据/工具树，绝不授予另一租户工作区。相对条目被拒绝（失败关闭）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WEB_SANDBOX_NET</code></td>
+<td>否</td>
+<td><code>deny</code>（沙箱开启时）</td>
+<td>沙箱运行的网络姿态：<code>deny</code> = 内核支持处拒绝 TCP bind/connect（尽力而为——ABI &lt; 4 内核记录警告），<code>require</code> = 内核无法拒绝 TCP 时失败关闭（绝不允许运行联网租户的操作员），<code>off</code> = 无网络限制。无法识别的值使生成失败（失败关闭）。仅 Linux；6.x 内核的 Landlock ABI 不覆盖 UDP/ICMP（文档化残余）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WEB_ISOLATION</code></td>
+<td>否</td>
+<td>未设置（= 关闭）</td>
+<td>本地 Web 生成运行的逐运行<strong>用户 + PID 命名空间</strong>隔离（issue #1401，RB-01 残余）：<code>userns</code> 通过 <code>unshare --user --map-root-user --pid --fork --mount-proc --kill-child=SIGTERM -- …</code> 生成 CLI，使运行在命名空间内为 uid 0（外部为服务器 uid——工作目录/检查点所有权不变），作为私有 PID 命名空间的 PID 1 并拥有私有 <code>/proc</code>，无法看到或向主机/兄弟租户进程发信号（主机侧信号仍可送达——取消正依赖此机制），取消时整体拆除（组 SIGTERM 直达命名空间 init；unshare 父进程自身终止时 <code>--kill-child=SIGTERM</code> 兜底；init 忽略 SIGTERM 时由 5 s SIGKILL 升级覆盖；组 SIGKILL/SIGSTOP 直接送达）。接受值：<code>off</code>（或未设置/空值 = 禁用）、<code>userns</code>、<code>cgroupv2-uid</code>。无法识别的值<strong>使生成失败</strong>（拼写错误绝不会静默禁用隔离）。使用前以精确包装器 argv 探测可用性（成功探测按进程缓存；失败可重试）；请求但不可用的模式使生成失败并指明修复方法——绝不静默降级。主机前提：<code>kernel.unprivileged_userns_clone=1</code>，Ubuntu 24.04 上需有向服务器二进制授予 <code>userns,</code> 的 AppArmor 配置（首选）或 <code>kernel.apparmor_restrict_unprivileged_userns=0</code>；安装 util-linux <code>unshare</code>。与 <code>OXO_FLOW_WEB_SANDBOX=landlock</code> <strong>互斥</strong>（失败关闭）：在 Landlock ABI 4 主机实测，<code>unshare</code> 经 forked 子进程的动态 <code>/proc/&lt;pid&gt;</code> 写入 <code>uid_map</code>/<code>gid_map</code>/<code>setgroups</code>，而 pre-exec 静态规则集无法命名它——授予主机 <code>/proc</code> 会重新暴露所有进程。RLIMIT 安装在包装器上并继承。仅 Linux 且<strong>仅本地</strong>（集群/远程运行在另一主机执行）。<code>userns</code> 残余：单 uid 映射；<code>RLIMIT_NPROC</code> 按真实 uid 而非命名空间分区统计；UDP/ICMP 不受限；无文件系统限制（使用 Landlock，一次一种模式）。第三个值 <code>cgroupv2-uid</code>（issue #1520 OPT-20 原型，仅 Linux，根服务器，与 Landlock 和 sudo 载荷互斥）组合逐运行专用 uid（经 <code>setpriv</code> 从 <code>OXO_FLOW_RUN_UID_POOL</code> 取）、逐运行 cgroup v2 和拒绝符号链接的 <code>0700</code> 工作目录限制——见后续行和 <code>docs/guide/src/reference/web-api.md</code>（逐运行 cgroup + uid 组合）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RUN_UID_POOL</code></td>
+<td>否</td>
+<td>未设置（= 模式不可用）</td>
+<td>为 <code>OXO_FLOW_WEB_ISOLATION=cgroupv2-uid</code> 保留的数字 uid 范围 <code>first-last</code>（如 <code>24000-24015</code>）（#1520 OPT-20 原型）：服务器为每个活动运行租用一个 uid，通过 util-linux <code>setpriv</code> 应用，拆除时归还。不创建账户；每个 uid 必须非零且<strong>不是</strong>现有 <code>/etc/passwd</code> 账户（探测拒绝冲突范围——以真实账户运行会继承其文件访问权）。模式必需（缺失使生成失败，失败关闭）；池按服务器进程隔离（多实例租用暂缓；服务器崩溃丢失租约）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RUN_GID</code></td>
+<td>否</td>
+<td>= 运行 uid</td>
+<td><code>cgroupv2-uid</code> 下与池 uid 一同应用的主 gid。仅数字；拒绝 <code>0</code>（root 组）。不授予附加组</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_ROOT</code></td>
+<td>否</td>
+<td><code>/sys/fs/cgroup/oxo-flow</code></td>
+<td><code>cgroupv2-uid</code> 在其下创建逐运行 cgroup（<code>&lt;root&gt;/&lt;run-id&gt;</code>）的已委派 cgroup v2 子树；控制器（必需 <code>+memory +pids</code>，设置 <code>OXO_FLOW_CGROUP_CPU_MAX</code> 时加 <code>+cpu</code>，提供时加 <code>+io</code>）在父级和根级 <code>cgroup.subtree_control</code> 上幂等启用（内核“无内部进程”规则使写入失败时，错误会指明 systemd 委派替代方案）。同一运行 ID 的陈旧 cgroup 使生成失败（失败关闭）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_MEMORY_MAX</code></td>
+<td>否</td>
+<td>= 运行声明内存（按 <code>RLIMIT_DATA</code> 方式设置下限），否则 <code>max</code></td>
+<td><code>cgroupv2-uid</code> 的逐运行 cgroup <code>memory.max</code> 字节覆盖；大于 0 的数字或 <code>max</code>。无此开关时运行声明内存成为 cgroup 上限，因此租户内存尖峰会在自己的 cgroup 内被 OOM 杀死</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_SWAP_MAX</code></td>
+<td>否</td>
+<td>未设置（= 主机默认，无限 swap）</td>
+<td><code>cgroupv2-uid</code> 的逐运行 cgroup <code>memory.swap.max</code>；数字（字节，<code>0</code> 有效）或 <code>max</code>。<strong>实测</strong>（tx-ubuntu，6 GiB swap）：仅 <code>memory.max</code> 限制内存计费，不限制含 swap 后备的总量——租户超过上限的尖峰会被换出而非 OOM 杀死；设为 <code>0</code> 获得硬 OOM 语义</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_PIDS_MAX</code></td>
+<td>否</td>
+<td>= <code>OXO_FLOW_WEB_RLIMIT_NPROC</code>，否则 <code>max</code></td>
+<td><code>cgroupv2-uid</code> 的逐运行 cgroup <code>pids.max</code> 覆盖；运行 uid 不同时每个运行有独立进程预算（rlimit 按 uid，cgroup 上限按 cgroup——仅设置 rlimit 开关时两者数值相同）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CGROUP_CPU_MAX</code></td>
+<td>否</td>
+<td>未设置（= 无 cpu 上限）</td>
+<td><code>cgroupv2-uid</code> 的逐运行 cgroup <code>cpu.max</code>，使用内核 <code>"$MAX $PERIOD"</code> 语法（如 <code>200000 100000</code>）或 <code>max</code>；仅在主机提供 <code>cpu</code> 控制器时写入——设置值但无 cpu 控制器会使生成失败（失败关闭）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_ENV_STORE</code></td>
+<td>否</td>
+<td>未设置（存储禁用）</td>
+<td><strong>可选</strong>共享 pixi/venv 环境存储（#904）：设置非空路径即激活（位置<strong>就是</strong>激活条件）——每个环境按内容键在该根目录下物化一次，工作流树持有符号链接；未设置 = 保持 #904 前的树内自包含环境。通过 <code>oxo-flow env gc</code> 回收（检查点引用 + 年龄门禁，先 <code>--dry-run</code>）；损坏链接在下次运行自动重建。按进程变量：多用户服务器上每个选择启用的用户各用独立存储，除非操作员让所有人指向共享路径</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_FETCH_ALLOW</code></td>
+<td>否</td>
+<td>—</td>
+<td>免受 AI fetch/MCP SSRF 防护的逗号分隔主机名/IP 字面量（#204、#518）；仅用于可信内部端点。仅控制可达性——数据释放另由 <code>OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS</code> 控制</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS</code></td>
+<td>否</td>
+<td>未设置（无预授权来源）</td>
+<td>模型发起 <code>fetch_url</code> 调用时预授权数据释放的逗号分隔精确来源（#1123，审计 AI-05），如 <code>https://docs.example.com,http://127.0.0.1:9000</code>。<code>scheme://host[:port]</code>，省略默认端口，忽略路径，无通配符/后缀别名；无法解析条目警告并忽略。未设置/空值 = 每次模型发起 fetch 均需明确人工批准，非交互会话拒绝。与 <code>OXO_FLOW_AI_FETCH_ALLOW</code> 不同（SSRF 可达性）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_AI_SESSION_DIR</code></td>
+<td>否</td>
+<td><code>.oxo-flow/ai_sessions</code>（cwd 本地，否则 <code>$HOME/.oxo-flow/ai_sessions</code>）</td>
+<td>重定向 AI 会话归档（issue #1040）。写入采用临时文件 + 原子重命名；失败/中止运行持久化 <code>outcome: "Failed"</code> 及原因，保留策略绝不清理不足 10 分钟的归档。测试体系及共享/只读项目树应设置它</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MCP_TOKEN</code></td>
+<td>否</td>
+<td>—</td>
+<td>通用 bearer token（#948 P3-7），仅作为 <code>Authorization: Bearer …</code> 发送给 <code>OXO_FLOW_MCP_TRUSTED_ORIGINS</code> 所列 MCP 来源（#1123）；对其他端点完全扣留；从环境读取，绝不从技能清单读取；绝不记录日志（连前缀也不记录）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MCP_TOKEN_&lt;SERVER&gt;</code></td>
+<td>否</td>
+<td>—</td>
+<td>逐服务器 bearer token 覆盖（服务器名大写，非字母数字 → <code>_</code>，如 <code>fs-gdrive</code> → <code>OXO_FLOW_MCP_TOKEN_FS_GDRIVE</code>）；优先于 <code>OXO_FLOW_MCP_TOKEN</code>，且构造上按目的地限定，无需信任列表条目</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MCP_TRUSTED_ORIGINS</code></td>
+<td>否</td>
+<td>未设置（绝不释放通用 token）</td>
+<td>批准接收通用 <code>OXO_FLOW_MCP_TOKEN</code> 的逗号分隔精确来源（#1123），如 <code>https://mcp.example.com,http://127.0.0.1:9000</code>。<code>scheme://host[:port]</code>，无通配符/后缀；接受 <code>mcp://</code> 拼写并映射为其 <code>http://</code> 传输来源；无法解析条目警告并忽略。仅控制凭据释放——MCP 可达性仍需 <code>OXO_FLOW_AI_FETCH_ALLOW</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_UNSAFE_WILDCARDS</code></td>
+<td>否</td>
+<td>未设置</td>
+<td>设为 <code>"1"</code> 放松通配符安全默认字符集检查（#203）；命令替换值仍被阻止，并记录一次警告</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RUNS_RATE_LIMIT</code></td>
+<td>否</td>
+<td><code>5</code></td>
+<td>POST /api/runs 每身份每分钟运行创建额度（#213）；<code>0</code> 禁用专用限流器</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_TRUSTED_PROXY</code></td>
+<td>否</td>
+<td>未设置</td>
+<td><code>"1"</code> 使限流器在标识客户端时信任客户端提供的 <code>X-Forwarded-For</code> / <code>X-Real-IP</code> 头（审计轨迹完全不记录 IP）。除非服务器位于会覆盖这些头的代理后，否则保持未设置——否则客户端可伪造身份并绕过登录限流器</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_PUBLIC_URL</code></td>
+<td>否</td>
+<td>未设置</td>
+<td>操作员声明的公开来源，用于生成分享 URL（#907 R16）：Web 服务器无原生 TLS，因此默认分享 URL 使用本地绑定主机/端口的 <code>oxo+http://</code>（IPv6 字面量加括号）；设置如 <code>https://flows.example.com</code>（建议带 scheme——无 scheme 值会警告并强制为 <code>oxo+http://</code>；空值警告并视为未设置；无主机的值（包括仅端口 <code>:8080</code>）警告并忽略，改为生成本地 URL），以便反向代理 TLS 部署生成 <code>oxo+https://flows.example.com/share/&lt;token&gt;</code>——声明的 authority 替代本地主机/端口猜测；若值自带挂载路径（<code>https://flows.example.com/oxo-flow</code>），则替换（而非叠加）本地 <code>--base-path</code> 前缀。覆盖路径上 IPv6 字面量也加括号。导入接受两种 scheme</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SESSION_TTL_HOURS</code></td>
+<td>否</td>
+<td><code>24</code></td>
+<td>每个签发会话（登录 + OAuth 回调）的小时寿命，issue #976。最小 <code>1</code>，上限 <code>8760</code>（一年）；无法解析或越界值警告并回退默认值。仅在创建会话时读取——既有会话保留签发时有效期</td>
+</tr>
+<tr>
+<td><code>ORCID_CLIENT_ID</code> / <code>ORCID_CLIENT_SECRET</code></td>
+<td>Team/HPC</td>
+<td>—</td>
+<td>启用 <code>ORCID</code> 登录的 ORCID OAuth 应用凭据；两者都必须设置（配合 <code>OXO_FLOW_OAUTH_REDIRECT_URI</code>）</td>
+</tr>
+<tr>
+<td><code>ORCID_SANDBOX</code></td>
+<td>否</td>
+<td>未设置</td>
+<td>设置（任意值，甚至空值）将 ORCID 登录指向 <code>sandbox.orcid.org</code> 而非生产环境——用于针对 ORCID 沙箱成员资格测试 OAuth 流程</td>
+</tr>
+<tr>
+<td><code>GITHUB_CLIENT_ID</code> / <code>GITHUB_CLIENT_SECRET</code></td>
+<td>Team/HPC</td>
+<td>—</td>
+<td>启用 <code>GitHub</code> 登录的 GitHub OAuth 应用凭据；两者都必须设置，否则回调拒绝提供商（<code>GITHUB_CLIENT_ID not set</code>）。配合 <code>OXO_FLOW_OAUTH_REDIRECT_URI</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_BIN</code></td>
+<td>否</td>
+<td>—</td>
+<td>Web 服务器/桌面端用于生成运行的 <code>oxo-flow</code> CLI 二进制显式路径（二进制搜索第一步，先于 cargo-target 查找和 <code>PATH</code>）；操作员可通过启动引擎探测将有意固定与过时 <code>PATH</code> 命中区分开</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_WORKSPACE</code></td>
+<td>否</td>
+<td><code>workspace</code>（相对进程 cwd）</td>
+<td>所有 Web 服务器用户数据的根目录：<code>users/&lt;u&gt;/inputs/</code>、<code>users/&lt;u&gt;/runs/&lt;run_id&gt;/</code>（每个运行不可变工作目录；#1130 前的 <code>users/&lt;u&gt;/pipelines/&lt;pipeline_id&gt;/</code> 树不再写入）。用户名/运行 ID 经遍历验证；容器部署应指向持久卷</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_MODULE_CACHE</code></td>
+<td>否</td>
+<td><code>~/.cache/oxo-flow/modules</code></td>
+<td>git 固定 <code>[[include]]</code> 模块检出的缓存根（<code>&lt;repo&gt;@&lt;ref&gt;@&lt;hash&gt;</code> 布局）；只读 <code>$HOME</code> 或共享缓存可覆盖。参见工作流格式参考的 <code>[[include]]</code> 节</td>
+</tr>
+<tr>
+<td><code>OXO_REGISTRY_MIRRORS</code></td>
+<td>否</td>
+<td>—</td>
+<td>singularity/apptainer/docker 镜像拉取的容器注册表镜像映射：分号分隔的 <code>host=mirror</code> 对（如 <code>docker.io=mirror.gcr.io;quay.io=quay-mirror.example.com</code>）；不区分大小写，仅重写带注册表的规格（其他 scheme 直通）；缓存键保留原始规格。参见中国镜像参考</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_K8S_DOCKER_SOCKET</code></td>
+<td>否</td>
+<td>未设置（= 关闭）</td>
+<td><code>"1"</code>/<code>"true"</code> 将 Kubernetes 节点的 <code>/var/run/docker.sock</code> 挂载进生成的 Job Pod（hostPath 类型 <code>Socket</code>），并导出 <code>DOCKER_HOST=unix:///var/run/docker.sock</code>——这是命令需要访问节点守护进程的作业的<strong>仅回退</strong>通道（本地 SIF/conda/pixi/venv/modules 等不可渲染环境把包装器折入命令，或调用 docker 的 <code>system</code> 规则）。规则镜像必须携带 docker CLI，且挂载授予相当于主机 root 的访问权——仅可选、可信单操作员集群；无法识别的值保持关闭。自 #1388 起，<code>docker = "&lt;spec&gt;"</code> 或 <code>singularity = "docker://&lt;spec&gt;"</code> 环境渲染为 Pod 自身镜像（丢弃本地包装器，刻意<strong>不</strong>附此 socket——Pod 无法使用）；不可渲染环境在 Job 中标注 <code>oxoflow.io/environment-render: wrapper-fallback</code>，并逐规则记录在检查点 <code>cluster_images</code> 映射（<code>provenance verify</code> 打印它，仅当提交主机本地 docker 离线报告摘要时记录摘要）。注册表受限节点另在渲染时通过 <code>OXO_REGISTRY_MIRRORS</code> 重写 manifest <code>image</code>（身份/标注保留原始规格）。实测证据：<code>docs/superpowers/audits/kubernetes-image-render-2026-11-25.md</code></td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_K8S_IMAGE_RENDER</code></td>
+<td>否</td>
+<td>未设置（镜像渲染开启）</td>
+<td><code>0</code>/<code>false</code>/<code>no</code>/<code>off</code> 强制 Kubernetes 后端对可渲染容器环境使用 #1388 前的<strong>包装器回退</strong>（issue #1388）：重新提交折叠的 <code>docker run</code>/<code>singularity exec</code> 包装器；docker 规则需要工作目录外主机路径或嵌套容器时，配合 <code>OXO_FLOW_K8S_DOCKER_SOCKET=1</code>。真值保持镜像渲染开启；无法识别的值警告并保持开启（默认）。强制回退被标注并记录为 <code>wrapper-fallback</code>；<code>system</code> 规则始终记录/标注为 <code>system</code>（无包装器）</td>
+</tr>
+<tr>
+<td><code>OXO_ENV_LOCK_TIMEOUT_SECS</code></td>
+<td>否</td>
+<td><code>7200</code>（2 h）</td>
+<td>逐环境创建锁（<code>~/.oxo-flow/locks/</code> 下 flock，每环境一个——不同环境永不互相阻塞）的最大等待时间；并发构建同一环境的运行排队而非竞争，过期时以诊断快速失败而非挂起。持有者死亡时 OS 释放锁</td>
+</tr>
+<tr>
+<td><code>OXO_S3_FORCE_PATH_STYLE</code></td>
+<td>否</td>
+<td>未设置</td>
+<td><code>"1"</code>/<code>"true"</code> 对 S3 兼容服务器（MinIO、LocalStack）强制路径式 S3 寻址（<code>https://endpoint/bucket/key</code> 而非虚拟主机式）；配合 <code>AWS_ENDPOINT_URL</code>。参见云存储参考</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_CLUSTER_BACKEND</code></td>
+<td>否</td>
+<td><code>slurm</code></td>
+<td>未传 <code>-b/--backend</code> 时 <code>oxo-flow cluster submit</code> 的默认后端：<code>slurm</code>、<code>pbs</code>、<code>sge</code>、<code>lsf</code>、<code>kubernetes</code>/<code>k8s</code>、<code>aws-batch</code>、<code>gcp-batch</code> 或 <code>tencent-batch</code>。参见集群命令参考</td>
+</tr>
+<tr>
+<td><code>TENCENTBATCH_INSTANCE_TYPE</code></td>
+<td>否</td>
+<td><code>S5.MEDIUM4</code></td>
+<td><code>tencent-batch</code> 后端写入每任务内联 MANAGED 计算环境的 CVM 实例类型（<code>ComputeEnv.EnvData.InstanceType</code>）。该后端的 profile <code>queue</code> 键携带可用性 <code>Placement.Zone</code>（必需），<code>account</code> 携带 <code>ImageId</code>（必需）</td>
+</tr>
+<tr>
+<td><code>TENCENTBATCH_ENV_ID</code></td>
+<td>否</td>
+<td>未设置（内联环境）</td>
+<td>指向<strong>预创建</strong>命名计算环境（<code>tccli batch CreateComputeEnv</code>），而非内联匿名环境：任务引用 <code>EnvId</code> 并完全丢弃 <code>ComputeEnv</code>（<code>account</code>/ImageId 随后不用）。实测：某些账户匿名作业级环境创建失败，而相同载荷在命名环境上可运行至 SUCCEED</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_SECRET_REFS</code></td>
+<td>否</td>
+<td>—</td>
+<td>云派发的操作员侧密钥引用映射（issue #1120，RB-12）：<code>NAME=REFERENCE</code> 对，以 <code>;</code>/<code>,</code>/换行分隔（如 <code>OXO_FLOW_SENSITIVE_0=projects/p/secrets/token/versions/latest</code>），为每个路由的 <code>OXO_FLOW_SENSITIVE_&lt;n&gt;</code> 注入为 GCP Batch <code>taskSpec.environment.secretVariables</code> 条目；畸形条目警告并跳过，绝不猜测。AWS Batch 的 <code>SubmitJob</code> 无 secrets 字段（改为在作业定义映射名称——该映射在那里被忽略）；Kubernetes 使用 <code>oxoflow-secrets</code> Secret。参见工作流格式 <code>[config]</code> 节和 run-on-cluster.md</td>
+</tr>
+</tbody>
+</table>
+<h2 id="docker-compose-ai-provider-examples">Docker Compose AI 提供商示例<a class="headerlink" href="#docker-compose-ai-provider-examples" title="Permanent link">#</a></h2>
+<p>Compose 会透传 AI/部署环境：<code>docker-compose.yml</code> 将下列变量声明为无值的 <code>environment:</code> 条目，因此主机导出的变量会流入容器（<code>OXO_FLOW_AI_PROVIDER=... docker compose up -d</code> 可直接使用）。未设置变量在容器内直接缺席。</p>
+<p><strong>Claude（Anthropic）：</strong>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>claude<span class="w"> </span><span class="nv">ANTHROPIC_AUTH_TOKEN</span><span class="o">=</span>sk-ant-&lt;YOUR-KEY&gt;<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</span></code></pre></div></p>
+<p><strong>通过 Anthropic 兼容 API 使用 DeepSeek：</strong>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>claude<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nv">ANTHROPIC_BASE_URL</span><span class="o">=</span>https://api.deepseek.com/anthropic<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nv">ANTHROPIC_AUTH_TOKEN</span><span class="o">=</span>sk-&lt;YOUR-KEY&gt;<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nv">ANTHROPIC_MODEL</span><span class="o">=</span>deepseek-chat<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</span></code></pre></div></p>
+<p><strong>OpenAI 兼容（DeepSeek、Groq、Azure 等）：</strong>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nv">OPENAI_BASE_URL</span><span class="o">=</span>https://api.deepseek.com/v1<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span>sk-&lt;YOUR-KEY&gt;<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nv">OPENAI_MODEL</span><span class="o">=</span>deepseek-chat<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</span></code></pre></div></p>
+<p><strong>Ollama（本地）：</strong>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>ollama<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</span></code></pre></div></p>
+<h2 id="see-also">另请参见<a class="headerlink" href="#see-also" title="Permanent link">#</a></h2>
+<ul>
+<li><a href="../ai-cli/">AI 驱动的 CLI</a>——提供商解析、凭据优先级和会话归档</li>
+<li><a href="../web-api/">Web API</a>——由这些变量门禁的服务器行为</li>
+<li><a href="../../commands/run/">Run</a>——<code>OXO_FLOW_MAX_GPUS</code>、<code>OXO_FLOW_TMPDIR</code> 和磁盘压力变量等执行开关</li>
+<li><a href="../workflow-format/">工作流格式</a>——多个变量会覆盖的 <code>[engine]</code> / <code>[resource_budget]</code> 键</li>
+</ul>
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  回到页面顶部
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="页脚" >
+        
+          
+          <a href="../license/" class="md-footer__link md-footer__link--prev" aria-label="上一页: 许可证模型">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                上一页
+              </span>
+              <div class="md-ellipsis">
+                许可证模型
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../how-to/deploy-modes/" class="md-footer__link md-footer__link--next" aria-label="下一页: 部署模式">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                下一页
+              </span>
+              <div class="md-ellipsis">
+                部署模式
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Built at <a href="https://github.com/WangLabCSU">WangLabCSU</a> · Site visits: <span id="busuanzi_value_site_pv"></span>
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/Traitome/oxo-flow" target="_blank" rel="noopener" title="oxo-flow on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/WangLabCSU" target="_blank" rel="noopener" title="WangLabCSU on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M256 0a64 64 0 1 1 0 128 64 64 0 1 1 0-128m96 312c0 25-12.7 47-32 59.9V464c0 26.5-21.5 48-48 48h-32c-26.5 0-48-21.5-48-48v-92.1C172.7 359 160 337 160 312v-40c0-53 43-96 96-96s96 43 96 96zM96 32a56 56 0 1 1 0 112 56 56 0 1 1 0-112m16 240v32c0 32.5 12.1 62.1 32 84.7V464c0 1.2 0 2.5.1 3.7-8.5 7.6-19.7 12.3-32.1 12.3H80c-26.5 0-48-21.5-48-48v-56.6c-19.1-11-32-31.7-32-55.4v-32c0-53 43-96 96-96 12.7 0 24.8 2.5 35.9 6.9-12.6 21.4-19.9 46.4-19.9 73.1m256 192v-75.3c19.9-22.5 32-52.2 32-84.7v-32c0-26.7-7.3-51.6-19.9-73.1 11.1-4.5 23.2-6.9 35.9-6.9 53 0 96 43 96 96v32c0 23.7-12.9 44.4-32 55.4V432c0 26.5-21.5 48-48 48h-32c-12.3 0-23.6-4.6-32.1-12.3 0-1.2.1-2.5.1-3.7m48-432a56 56 0 1 1 0 112 56 56 0 1 1 0-112"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.code.annotate", "content.action.edit", "content.tabs.link", "content.tooltips", "navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.indexes", "navigation.top", "navigation.footer", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "\u5df2\u590d\u5236", "clipboard.copy": "\u590d\u5236", "search.result.more.one": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.more.other": "\u5728\u8be5\u9875\u4e0a\u8fd8\u6709 # \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.none": "\u6ca1\u6709\u627e\u5230\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.one": "\u627e\u5230 1 \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.other": "# \u4e2a\u7b26\u5408\u6761\u4ef6\u7684\u7ed3\u679c", "search.result.placeholder": "\u952e\u5165\u4ee5\u5f00\u59cb\u641c\u7d22", "search.result.term.missing": "\u7f3a\u5c11", "select.version": "\u9009\u62e9\u5f53\u524d\u7248\u672c"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+        <script src="../../javascripts/busuanzi-stats.js"></script>
+      
+    
+  </body>
+</html>
