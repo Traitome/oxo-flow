@@ -235,7 +235,10 @@ and confirm the matching scenario turns red before reverting.
 ## Documentation
 
 - MkDocs source: `docs/guide/src/`
+- Simplified Chinese source: `docs/guide/src-zh/` (synchronized from the English source; do not hand-copy the tree)
 - Build locally: `cd docs/guide && mkdocs serve`
+- Build Chinese locally: `cd docs/guide && mkdocs serve --config-file mkdocs.zh.yml`
+- Translation maintenance: [`docs/guide/i18n/README.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/guide/i18n/README.md); `make docs-i18n-check` runs the unit tests and offline freshness gate
 - API docs: `cargo doc --workspace --open`
 - When CLI behavior changes, update the corresponding command reference page
 
@@ -249,6 +252,20 @@ itself. Markdown structure is gated separately by `make docs-lint`
 `AGENTS.md`): a merged `||` table row silently drops the extra cells in
 every renderer, which is how a whole ROADMAP maturity row once stopped
 rendering.
+
+Chinese documentation is a complete, separately built edition rather than a
+language plugin inside the English build. The initial edition was authored
+directly by coding agents; later updates can use the OpenAI-compatible
+provider configured in `docs/guide/i18n/config.json` with at most two workers.
+The PR `docs-strict` job builds
+both configurations; `make ci` runs the translation unit tests plus the
+offline source/target hash and protected-content gate. English remains the
+canonical source. A documentation PR that changes English pages must include
+the regenerated Chinese pages and `docs/guide/i18n/state.json` from
+`python3 -I scripts/translate_docs.py translate --workers 2`, reviewed with
+the same change. Release-version rebases are deterministic and do not invoke
+a model. The deploy job uses mike `--deploy-prefix zh`, preserving English
+URLs and publishing the same versions under `/zh/<version>/`.
 
 The header version/stars widget is rendered **at build time** from
 `extra.source` (see `overrides/partials/source.html` and the `Inject docs

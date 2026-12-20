@@ -1,0 +1,1502 @@
+{
+  "included_sources": {
+    "development/changelog.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "824a209d6f95bfafaa5721a0b09e2cc4f5d3259bae3d2ad373812e4b9d5ff1ed",
+      "target_sha256": "4dcee0b7f6dbf11d8e1c6bc4f0265135c2230987d1c2f455b5f17dba084e5406",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    }
+  },
+  "pages": {
+    "SKILL.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "72aae1af3c179cf170fe0cb37494bfef8850f34452800e62380f71977a098fca",
+      "target_sha256": "ad9edbdaf62eefd65caf0f0783d7b4906d10fec656f183c50b28b3eecb6fc3fd",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/agent-docs.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "7c85bb6f3f1a2514389d7925c89729922bc7c7022b8b7380914607883b26b5c8",
+      "target_sha256": "562e69402c401c8801f8f5984bc5ebb467689ee015598b911d4d9f67aed05300",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/ai.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "bf702e66dfe9b2ba8d03694e3f4995eccfeca3a706ec929a25f1f64f12e98a98",
+      "target_sha256": "a1d85ca32e28ef2b0d926962bdfc7c790b3faee14c606bea9fe9fab14a57c967",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/audit.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "39874f671f7a97eaa9558d35115b099a47d859ce9489537143ed43e60cbc6ffc",
+      "target_sha256": "ed7d157ac14b20cb9c98cb7f518356be9951d4771ad25fbaa3a98b61c17a0a1b",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/batch.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "7a0bc360c28440c47223da33a00fdd396f414c3a60615bb9f9f1678d62249ff6",
+      "target_sha256": "0343d0e5867d8434e588e8c43b7edfcee3bbd9d3ae236c5364d16bb726bee0b4",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/clean.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "146fb7a6100c0b5acc3e1f4bfed4257c1638293e761afaed9c397db9a31661a5",
+      "target_sha256": "01e2946d011d76d1a8a65e04ad1bfdd900849edf270f06027998bef8b604de48",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/cluster.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "0a929aba39eb210f5db7a7e1a33ccb0d2975e4a8498c5dc6c09e996b833006c6",
+      "target_sha256": "65a047159dbfbc2fb3f037db5a89397d4b1d1824705c596c5554fec7a12edde3",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/completions.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "00e0bc23a18197b241dc600a70fb48a1e322f45cc9cfb034d5dd7ef6ff061260",
+      "target_sha256": "9df9ff845509a66eb3bcfe43bca143ba014cacd970bc0bf16870a40a7a69eb33",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/config.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "88b4470c432003f4641148453fe12003c6b4ff0525587af1e15825ae2f707214",
+      "target_sha256": "58949d71a85b1450b82d69b7a560f828a27a8f5b7220e7b91479b555aa501c57",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/debug.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "e979f1a3f95c5456bbb97f2f88416322979d33a0c164976b10d06c1eeffc9bd2",
+      "target_sha256": "842ff18fef28de94ebb2da1bbe5e976d48052d0fb6c4d361dd31826eed03d778",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/diagnostics.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "6b5ed045dd6eb0e2fcd0e4a729f1fc214869dac35ebcf46f7a1b758732750405",
+      "target_sha256": "1c564132f1708a2d461245ceb8876009fdbc6287472c248ac31c202f03729169",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/diff.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "bc3a66dde8b520a3e6ab7208b498293332019be9bb7cd96a8004b501854aa49e",
+      "target_sha256": "42390a75d65406fbecfdffa8e406f567bdf3e46c7d11f17d673a54f0122bc696",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/dry-run.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "f00e1977b83e1b26bc67b5f3e625d5a92da7e685c2bc166ec74e97ab6e2e9ae4",
+      "target_sha256": "033553197fe8b6df28fc1decee9c040865b05bce6e88e4b955a552edcf3d90a5",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/env.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "cc96b44286b984209a425d64aa32263238deb7f2578e6f3aa89a550ae2e467cd",
+      "target_sha256": "5c59fdf34004fba5427193c9c8db82180a0747b2f1df8816ad3ce6f85a4c90eb",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/export-cwl.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "0bc799d22ff67f9a8a984453633c83841d89ae7e428f0e50ccff8ce1ac56108c",
+      "target_sha256": "a159c66011a824ca865325d8c21af71bcd44835a84b44a31177406d0000d496c",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/export-dsl.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "8aba9f33c021078f6f951e825cb160ba37f7f4fa8cc1e7a1c01f871e17a83096",
+      "target_sha256": "3c3b2b2ce0f2362c4742469814868a0ec5e7a6d344cf7726f2f0a03b35a0b05c",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/export.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "765bba082d553be63d3073d21ad36dc80f356a8a7a251437c062e8a4f4d4ae96",
+      "target_sha256": "d9ed04ca6046ffef5f0580458b5903d740b68f77323fec79f5dbb8cf2a0abbcc",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/format.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "fce4915fd71e8a1f5de783cd998f3e038edaedf01d5eb9ff8c0c4e99b6da6e4f",
+      "target_sha256": "7d4ad51a22f7f177be03e1fcbb799fdf1dca2e838789089f1b32159b98e9f0f7",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/graph.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "d3b978064361a6a67dcff8f4d7278b6b8b0fae812e804e956ffa26519b94f963",
+      "target_sha256": "ae5388a810a7362565a41c0ceec51d8130b179e2324481f4f8c649378ae4b84d",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/import.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "319bac6dbd3b03f32b5894c5eb81d9d5dce65db17ef4188cbb7a5e65881670ab",
+      "target_sha256": "9504d90da2dfe9b498e728865ca3391708ad0383a476d2476bbbbf9252e20fb5",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/info.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "01523853eacde5a7400e822d3ac43a772570bc50ec89fe61eb73c785079f79cb",
+      "target_sha256": "feaf19f49fdd5736c20f4a1c56d6eedbefdcf83db143bc40c8d78759aa9b552e",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/init.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "440d0aa8f453d6c3f91b2840e1edd5f0dce82d47b06383d9707b53c3af6d209c",
+      "target_sha256": "27fb5b54578e847aff6cd0d5ed4daa5e28d82c037c2c6bf163a23d5866ca122e",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/knowledge.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "61160c0037601713b075a0edb0c79e5b079d2ff66acd9fa8e57b8a423a5108d4",
+      "target_sha256": "a44707c45b27031c41c555513071ff83ea7a8d8be0200d16d10dca9127df2bbd",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/license.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "14965e302de7348260603eb07a70b2d58566f2486521f56263be41150db974ac",
+      "target_sha256": "0fff79f0580bbcb008fac94c3728730a8c23821b418d3327c8d1ed642283b28b",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/lint.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "b57248464b6dfb649e957466ca68024f99ee3e9b94c480906b21e69cbca39279",
+      "target_sha256": "f9d89b2821fc18a788a86ff87b4553aa48705a5bfab98ae1c460fca4c5731100",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/lock.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "52d298e6827cffdc7b052ec36b8055ab63a6dccbe26490e71216fc4e4b1a838e",
+      "target_sha256": "cdc4b0d12ec912a226712ca88e8a46ddd90f70b025f79ec91b2a1a5ea6d74f03",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/provenance.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "e3fec6643898692e2aa1f70377e4e6af7ee63c54a341be440c5687879c6b55c0",
+      "target_sha256": "cf543cfb746af84a7dfb66e6f7332f2b808e62447a41220e8196c5fb9e6e4e29",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/publish.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "49d211ee3430f6dda4664211e3f3cc239539ed3c09732f6da19487665d100757",
+      "target_sha256": "d2f7d30b2ff6c14bab3fe03aec4dc48a7268b3d6bf3fb6d12c2d3d5e875bff3a",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/pull.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "58e7eed08fd0c75935248560b8cf68cb5641a80f5beee1ef5bb6574d9c9d2822",
+      "target_sha256": "ba09dd1fa9f957155667b51d0f12bc90be7cf4752d7785483999b92692421027",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/report.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "ef967df6636401a7fded23364d76b493795e2ba55365f302a67ce30f409ef8c4",
+      "target_sha256": "364163a7d45ab78d53c8deea9b63f3dc0d398b55d974ad7a00897104c1e4fdee",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/resume.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "70d659219487285342c3c71494f1e0f5f341c4f0ec3e5d270b7a0051f7f2c6bd",
+      "target_sha256": "765e6278d2061f13a64f729a9d9882cbe02d090fade18e860026fe392623262e",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/run.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "d7f2a8d15ef697ff5b507cc3edf78d399b95cacd2f5e2daae73faf014a46d291",
+      "target_sha256": "9d02270062fcd28721053a265e78c54c97f3e59263ad15f3015e3efeb4342425",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/runs.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "eb105ac611734841f632555460f905ae71cb2fa4967442000a573cc1c6b82b50",
+      "target_sha256": "a942a447422ad7508e19a4acec898513e9c62f4cf951cf79858f59c7df65b7c1",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/schema.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "a16525578973473742f00de667c73b9055c057c2d1aaba29c753435a7fc8ab90",
+      "target_sha256": "9e1fe605e4f0b1e406437285bc55b2b65f5581db5b25fe6995752df576d52484",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/serve.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "3869787fedbed56b464c096570ebfd877799e85db4dee467ec597fda49cb6867",
+      "target_sha256": "70c63d7c399cc3f77b85f773cc65f5e9b28d890c5cc62a251c68234cc978a8ed",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/status.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "871340085dc53a978500118c3f17bd19ef28abca1d783d4e380c9ef32c419c87",
+      "target_sha256": "347d8c9264debf20a4dc7fa5df1a21a64b75ded9369afd1e466aad5e559288fb",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/template.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "c0efa88e097d107bb0a09d827d0e21f9272f7e71bebd030c8c3511fd3aa8744e",
+      "target_sha256": "25a78b814c900d90ab0a55b98dbc8c398379b4cf4c2466b31cb1e1ff86ceef45",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/test.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "6e5ab36fac47153b431d208c5ff1d063515001acd3a3173866626f9b6f1470ac",
+      "target_sha256": "eef856e4de81ff3da4157f1e8b7cf5cf45b07f920aae74a543d82e3362bba2ba",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/touch.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "722daab2ba6d9f206c74c1835ee580b0bcd4cc76469f22e18075ef389bd23d13",
+      "target_sha256": "d3cd3bc1b49cdc26ae2626f2c850650ef63783c682ff1bcbf41ceea809db12c4",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/validate.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "66f8ec292f84062d2df1cb6c1e65f26978ceb71c8cebad716d70d1cd7d09e83a",
+      "target_sha256": "a9252d99a62e9a733f58fc172640cf4225a496ba8f42f67b91bcd350347d8378",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/verify-data.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "9c03f41cbda8638f488caa5ede4a9db86c64ede00f72493c60d3674884fea155",
+      "target_sha256": "c0fb63b7bd31a83c19285b5ed4103428b677fc35014993573b141e14e5b8935a",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "commands/wait.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "a9cb53aaf7305fd40355482d71665fbc8f153367e93ff2d5f755ed4439bf506a",
+      "target_sha256": "fa195e2015687a948cf4e542151a17f34215f139ca3bc55beacfde6822a3d5f5",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "development/contributing.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "01f2f4ca18fdf58831ec0db0f2d65df65c79ab82cf5d575e18dd3c62de8d94fa",
+      "target_sha256": "159c9c2d306b191f1e63175185279dfc4f1c62f207078af697bc27721fec18fd",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/16s-qiime2.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "72d5206009d1eedcaf98763362342ffa8622a7f173d9e38c925596d10650571c",
+      "target_sha256": "9d2e091dc31dcd9501f50edd0ee10db1acc5960439f999eba88c5c5b348790f8",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/cohort-analysis.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "b3abf0de71d1712c43c12ffaddb5a0d45113330995cede51afd4c501d42a7bcd",
+      "target_sha256": "0d55f18f21389cb7091e716dad0d27d3640d37ccbe3d1850fd1c85b346fa5e53",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/conditional-workflow.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "8af9c9f2ee8adbb52caf372d30d87321267108389ea403767afa300f26b6267d",
+      "target_sha256": "fa45e3bfd8ee3f42a8a2fc07b8e1e62423199063ae2923a04868aab1fa0db88c",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/environment-mgmt.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "7e83e30cc23e4505499beeba716123988ae99fa16df83a66aba6a8b8a59b9308",
+      "target_sha256": "7e1edcb8b41e2a739ac9bba3ac5f0ca0fd386e1e5cbbfcbdbaaece94553e0aa6",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/file-pipeline.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "17dc8acc6fd786b07b0ac33713e8ebb18068710ed63048a91bd24b353c2d012d",
+      "target_sha256": "fa2b4725736a89ef9e3a09ebb5a6cdf48512140a2587cd263761ced6a263f0ce",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/hello-world.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "fceaeb940fc6ee2c3666e15017504ae68bfd4b2e9f2e6454410bdcfbb1e9bf9c",
+      "target_sha256": "9e24f29a02f0e6f163a44421fa1bc2420dc5c3b79f8ef49c55d48f3e2b5dfcb4",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/index.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "b55c74b234cb677a777d21509f8949989b5ff1835616c2023fb85fcd4b4ac78a",
+      "target_sha256": "a38310ff27871a06bd6cba989b17076aaa13e66aacbab4a395cfc3c8a4b72900",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/multiomics.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "2e10c5be37189f37332c57329b60b45843b3c209468e2b5d58599bff09f923e2",
+      "target_sha256": "7a80ce7ec91c6f2735e0ee60643ed07f4529ffcde789f422745cababc103029f",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/paired-experiment-control-pairs.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "665962658361608c3db6213ae0f0261d124c426b6c5b5ac8fea68908dfa1e9d1",
+      "target_sha256": "1ec5a6dcf83075adf3b28f50340162591848d342137145c3ace5788a650a4561",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/paired-experiment-control.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "83edfffb1f638c891da590182226d439694a9333b2305145d4efff373018c2c1",
+      "target_sha256": "48d1e0f05d52c3ff03e5147417440e02b84cc5f7e3ddab67098b71b06fe5b118",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/parallel-samples.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "3fe81b94cc811878fec2a19d7e33a0bd1ffd4de2d8ae47833ca8296e1e9fb6d5",
+      "target_sha256": "3e66c3202f1bc958d68caabd0f2f8794007c9956567cbac495e09a64161628e6",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/rnaseq.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "2e9f85a0bf9f052cd06e71eba2db3ef66cbc4cbe097cfab22b39bc583b0f6129",
+      "target_sha256": "f08a6488182389034980f83257c4f162fd66531ad7af7effbcbb1b44953ab38f",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/scatter-gather.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "478cf95b9cac28dfbd5e4e497c99f2dcd4e1b7becdc0c687b82927105e8ca3b7",
+      "target_sha256": "b2f70dac1b868b0101e75dd980f6382f549a346ecce0f5589123b8c3095cda80",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/simple-variant-calling.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "a4c0ae3e9453a7576b2ab8aa049f54da0b905837ba1b1617b7bcbde8362f8bd4",
+      "target_sha256": "3f410ce6b49d0cd4ace266e66df44620fae2fea7c2a5ea2af6ebda902a0b6d44",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/single-cell-rnaseq.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "c1f437f5fb01ae403ff089aa95b44a54a218585ee618276412f451307b0748a0",
+      "target_sha256": "58f6c6ba4404e3b0141efae4cc3786c2eef4861b693053c9e8beeb64de82ab4d",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/transform-operator.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "1fea3f0f5c46472450ea0c5da34b5cd24db85a2e24698fff8f2c6ee695767ffe",
+      "target_sha256": "35aed5d153bc3865326ae6f04b5971dd2e2186cf55dce68a3ff1f681856612ad",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/typed-variant-calling.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "0768083cc2a75bfc01328e4ad8df2d27032448829d9ea645b4c6f95ade19e1b3",
+      "target_sha256": "4bf4cccc915ecacb306bff46ece6fac49bbcfc8bcd3a389703bc569fba495873",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "gallery/wgs-germline.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "ebccee6c48e0ae6b720b6b414023ec53ea9ff39c0f55f08870f39e0b03496652",
+      "target_sha256": "a978934ed79cdf94c21c2fba50aba69ab4923d0f6536b9ee71b88e5ca209ea39",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/agent-safety.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "a610ac99a245c4ce3f8d48c951e4ba4a34f4465211f956825bc1a77e29ccf522",
+      "target_sha256": "9effd43bd7b91f55d1ea347165ec71c2330526956d4b54e86e23c43ee494b946",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/china-mirrors.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "7dc50da06e912346b86d04bb3a80663f9604822e0cbe8466d8f12a0343fab4ad",
+      "target_sha256": "3b061e6bdd5e92a03e5803d23e0c6999fd17b7f636610d9ac7ac1082f0085b32",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/cohort-sample-groups.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "9f901f0cd3683c29cb5467ed90566b8089b75d0561152b77fb267c1c8fb44fc3",
+      "target_sha256": "d7a0b0eba37df9f2a298d4e9a2ad7ed56dfc9046bed09c41561d3340da8e46a7",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/collaboration.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "0b02b14d38aff0841be5427133c90284c4668638190b63379e77553f686687f1",
+      "target_sha256": "a48b8c1dfe150e0df6af6f7a3d6c830dde04725537e6e8283bc7941b8059ff7b",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/concurrent-runs.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "8d236dc0a58996cee82ccbf860bf2687026c9b7aa807e1b9b1dffca833aa7647",
+      "target_sha256": "9690ae6957ca8717862b15b6c5e9ae17b681e4ea85672c13d3a12789a06fcd9e",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/conditional-rules.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "9fcb80b85f36d853d40668a2a0b14352ba6d6bfeeeb989c45f23be8a013d6f12",
+      "target_sha256": "89bdb586b41a015f6968e95b7ce2270c5d37c84fc4992d7f5aa12545fe7e9e52",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/create-workflow.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "9387cf5260545b95e4dde9c84b14660e2f8195357d6ba4d7b84b31a65c2dc4a0",
+      "target_sha256": "8ed176d0baf428fcf23a0882e1246dc170861cab688f47e50ba58906d9243506",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/deploy-modes.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "a61d864e83f4cc393be0761f749a8562a29f1ff25864919c4cc60c92c0122fd2",
+      "target_sha256": "d5563c5839cfc7d94c0745544a62c7782714c1f98a845e6e3dfb89e671984944",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/desktop-app.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "4b89a793bef7ec7fa0297d8f3ee9b64a9cb0b1b584688fbc1d236fda3a247b20",
+      "target_sha256": "df2d3c99b07dff9979e9bcdf22fec544cbe4f06dde427fe442616656c7c2ca5b",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/editor-setup.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "32545a3bd3ee7f3f207b2bcb6ad13e553dde221f1e8b3ff1838cc0719a8b6adc",
+      "target_sha256": "d27e03cec20e530c41ebe2ee0a5336b3ab0f173468ca1a569e155f7de32013ab",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/experiment-control-pairing.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "cbff4a8be599f2d27efb93d709b8865ff87d322292c600f832eb1510b07fc7e8",
+      "target_sha256": "9b22eeee548e2e25c0ac870ee133f6b1b9e9d388193dd1b2c43c9313ffb03de7",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/generate-reports.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "461ccbcbf505b2e2a4c024252649fe72d9cf0cd986859a64d29c50def05b6138",
+      "target_sha256": "33863e1ea25251a4c2b240b1ee2df0e22ba812496d0d41f93c800c7759d5bb8b",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/migrate-from-nextflow-snakemake.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "265f564117f8e45e4526ea9286e847acfb2f24c3d24446e2233c6e9b7db9ae34",
+      "target_sha256": "17312a2113c6a1d7ba53bf24d626a708abd7f1c7bc7051e44fd013d9424aeb8e",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/resource-tuning.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "534d1e20c2c0e90b3e9a46e7d8016f57b2a43756adf749b1280fb9b44db80c27",
+      "target_sha256": "3c41234865502088fe06a72907dd3aa28e5e942fb02cd880ea5959a469f933dd",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/run-on-cluster.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "76d263338540e178e7b3f8f67ab755dd32d1f0d0f214e54e26bbeddee5657e30",
+      "target_sha256": "d8723f561e94bc91a69cc68a02cf2c4a73978d165f0f411be011c12baeb7b374",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/troubleshooting.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "3e1817b35fc2ee4ac30c37bbce7d1a34d0e81bd284cf906177024b701fbb65e4",
+      "target_sha256": "6ff78d2c872d30f52a032bdebf61f6674c3ff45e43f05d0b4db44ff564fe5d1b",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/use-environments.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "275f0a3b5678b67c7530d95f950e92e0770ff2c71cdb39edd72619e415e74af2",
+      "target_sha256": "7aa8938880449d6d25fb018f115b5f0f6ddffc86449d3712bec0541dfc6a9c24",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "how-to/web-editor.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "bc7c85c9364f4de90d40e2219a84ce98fbe726b3682e8ad745e119a61558729d",
+      "target_sha256": "37fcd398292ad70e6729ee687bf319f10878d538aa1af81d516e2afb9ff371dd",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "index.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "1c198b34a37f7d61a60e9791073c588e388f1c706d841e20264dd5d0f631bc46",
+      "target_sha256": "3f4fc7c0257edd07dd7629c89c724e559c929344b44f847d69a16e42e5f419f1",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/ai-cli.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "3cb3918023550c682869a1dc3aa945c09dc7a3539ed0f1e0e480d8ec62dec5bb",
+      "target_sha256": "3a46c829d7db899bf4824057cb5fee9ff67c75ebd96b8d36b3099d5c6b041b24",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/ai-eval.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "378414c3cc405330f7622a53e8887d43e87ce51886bcc8308fb469206ecf4bb7",
+      "target_sha256": "8d5b04b130958e17ac96c9492e7c20b23654143e387d18849e2bf11b2a566baf",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/ai-translation.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "ae0ff24336483dd703ce74bf0518c0f3410b1fcb4fe7742baf3f7c5150414e4f",
+      "target_sha256": "8c2726129990120b948c9fe1473eec01c1ebfef86a6099d6001ec38dc37eb27f",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/architecture.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "511fcdfa3d2f20a4028dd435270998539e9bcc1c49b64f5bb9826eb52c82b5c8",
+      "target_sha256": "4dbf44415e53a4e1dfcbec70307b92553e3aff11a71a38c53a9fcaa306db3a50",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/china-mirrors.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "53fe342ca9e794b430c74e8c4ca4b90fe3fc49acc15b7319ce0395a0bb5c7f61",
+      "target_sha256": "23dc4c13a9533f56910349f046940388f052de557b2547e41d5608f0c70f6c0b",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/cloud-storage.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "44749b4bb9ed47329de84b3b40e657d28c5a9358c5d2b0686592c3f08cecaa20",
+      "target_sha256": "f8ffb0c4f101c0dffaf0fefa49900a1a57917a8fcf13ca905ac1b73ba0b37461",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/custom-skills.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "eb8bade1b3d026af465eb0b504a5c11b11e60180a351e8512638deef57f8a5ed",
+      "target_sha256": "e3f4ef2007b1228fab9c51ef358e3ac9940b7d3f58195c15c868feb1e004c8a7",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/dag-edit-api.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "9d2a1a20180916ff6e622eed140ebd7deb4c95535cdc87d6db491ab725068043",
+      "target_sha256": "30fe199f6629be76fe7d7aafdbe982217375c352d01d3028fca6dabdbf4c8a78",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/dag-engine.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "43a781d3317bbc43d640de96ff8dbf309c790c5e0f431fea44c9820bc9b2bc90",
+      "target_sha256": "3095654b9a9bd113dafa7bedb7d4ea8b5a1288ae1b356e52e5cd48cf9aee2712",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/diagnostics-engine.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "79592b52934df2da88759851dc179562abc2d654cf817e63fdb3627ccf14b321",
+      "target_sha256": "bebca58cee86ee087f424ff102baf52ec32329e79603ed5e4998095b8acbaa9c",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/environment-system.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "061a68c5cb24ff01b9bb224b89d6ae76c08e0771edd10f2c5f8125bf065a4f15",
+      "target_sha256": "10b96b2721c827c2e26ccb501b6c72f12c14e3b4ad0a571a8ed1633dc2e5010c",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/environment-variables.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "914f5178ded3c67603191f25a4485ee0050351cf041cd6dff6831da91dca6052",
+      "target_sha256": "0aabc8c30836da8d8521d238ff2bd528cf59094d74082112c2fe834e850d494c",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/execution-backends.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "83f3d6e7b25d362068ec543deafc86ba58b20260af87baa3ae6aa0c68b393405",
+      "target_sha256": "d8ffbce37287af59b321dfa2f22b7303905faae78b2d06591d8e425df772e3f5",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/ga4gh-wes.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "54794d64521b1e0f21e6d130bc73e725e9d5ae1def6393e2c719f2eefa30fcf7",
+      "target_sha256": "eeda86ba1fea51459c996b487c312b06f146b21c4e7a833c6c1dbe2947fffb50",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/glossary.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "7a21e7399020d9e12ef0a4bbc8202d0a1a9a5e7fbfb33e5337862269e3df4462",
+      "target_sha256": "48053096fbad6fc2816a86a0239e1e234a67d0044010c3280a23c624db8820fb",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/graph-subcommand.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "a919539d42205eb3809819d5cd79541bc60fb96e29a18821dc177316f3c36373",
+      "target_sha256": "2fa64c81df51cb7f861034d670be9c270163a7cfc11a0aacf48979f9d04506e6",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/license.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "67587637a856709f763defe841eae56d20f93e107905cb812845eff476617b9a",
+      "target_sha256": "f141332b2e03ab66adb185c510f5fd19e0ac8d01008665b85b066121edefa0e3",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/plugin-system.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "8287b4ff7d1ee690a06103f48b5321436148d6abeda7ca59fc1546afa4fafa36",
+      "target_sha256": "eda501b3f104a374967d4f975437d47f18488c1d6b0f7b254188aa9e3a59be9e",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/reporting-system.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "4c61aa7834512d9daf927f250cce41b78981e9e350f0dcb287851e1235467587",
+      "target_sha256": "d75609a25fa36549ad59603b189f001f7b727fad8fecf55062dd3a555597a4cf",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/security.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "ea4264e47d8fd610a064c0054b5f150999e6174ca32a1c6da9e396ae3bafe88e",
+      "target_sha256": "bcf6e34e7d7b284f27253b32e0bda4be6a79178bd674f1a1843fa6a10f47f243",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/versioning.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "f06af63be0f7cdfb93a3d65b97afc0ad30038982cb07d02877178eade9e03bc4",
+      "target_sha256": "89382c66cf85987fa25953cd93ddaa993b8d35888521a26b0e7d0f250f4eb86f",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/vscode-extension.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "166d136a0797696bb48b70002e33f1267fd5f0a7e6d4c7bb184eee788cc82378",
+      "target_sha256": "fcf0b4e642fd27d83572df208cf60fd780dc092a47c52d80d37755838b2fc590",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/web-api.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "3c405a92f96c4d183aef7d869836bb635d760a68b58128f523d35b60a9d45c68",
+      "target_sha256": "30e36ec3c7358ac6badb2da5515a9552d5864bf8e4319d63cde50c1eea0993e0",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/web-system-architecture.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "f956c6b493ec4827d823963444bde9c3304132cc7eb2f13cb14e78639b08e5dc",
+      "target_sha256": "8765c69376f6cf59c3a0f1dc7ef69ff148af6662f853a72e1335ad8c70d0a43b",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/webhook.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "94d45c0d177b1ed220f62e4ad59b5f39d63001cc66cb006344192e4346d718d7",
+      "target_sha256": "a04c3b1f597298acb32448b07cbeb87f7df277a11d29c655643b307c7bb6d558",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/wildcards.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "1a25921aaa76b54c344b1464aace1ea11094e583026f918083d1f186a0d44c37",
+      "target_sha256": "1b95d189e8f0d06c166c2f5f546f7709e3ac2f9bb7b36e9dd4d9fc4bc639850e",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "reference/workflow-format.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "36ee4badef7108d0fff75e00de7f2d121afc9935fc85cd0dcf6626e0a1c369b5",
+      "target_sha256": "faef086f789700d7f55c5abd2197d10a8e1c55d0e48ef3aefb5893ec0f367adb",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "tutorials/custom-scripts.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "acdc2d583bc7629e4b968a7e8d694f7c462984f1412984b75bc43e0b2a236dc7",
+      "target_sha256": "78a583899401cba258076f2f8210e4c21c91ef3a8f6b9c7d9e47508723a8b8ef",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "tutorials/environment-management.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "22be473d187438ab340326fdd7d37f449475ba47f27be86fa83147326d553af2",
+      "target_sha256": "7c8f96e20df6a177b4cdb1273ec2c54061e4c80e9059158fe5ac62f3b29415c4",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "tutorials/first-workflow.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "ac840b8f8fdf94d8088201cce4a19d23bad4989bb4022b4ee639696baab0479c",
+      "target_sha256": "8359492bec6f5fca05f75a3de0d47a30a23fc288cfed9d0f962973351f95641a",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "tutorials/installation.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "f17c52126d0bf91498770acea9cc5ff40710a96817aa6cace987dbfceb0e86a0",
+      "target_sha256": "569336ef452f374c398ecf4d045ab26a1250d42b434f090b90746e7377146512",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "tutorials/quickstart.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "dfb02e31f2a1b2b093bc9d7d1ad8a91cea394d1966f8d27e2f6f8b8a436b4494",
+      "target_sha256": "4178100d8025c1c8dbea0249cffce4a2821b0b5752d78b9b09731aeb3d7761a2",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "tutorials/variant-calling.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "4eb55dc8ac4897a139916d21f26945c3c74108a158d22905167ea8c4bf4b8616",
+      "target_sha256": "327fd8a39c96450644a86318d3796095c90e84ec2fe59044cc4b7da260aa9670",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    },
+    "vision.md": {
+      "chunks": 1,
+      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
+      "model": "codex-direct",
+      "provider": "coding_agent",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "26325cf3f950cf973298cd9fa85dcd3395c3a8106d87cbcd06fdcfe58d9e13d8",
+      "target_sha256": "82f49f93e074dfdf91fd923caaf733090602d4f3b13bd43c654f3a3feeee1011",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0
+      }
+    }
+  },
+  "version": 1
+}

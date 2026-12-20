@@ -41,6 +41,7 @@ Process (one harness across all generation surfaces):
      validation errors feed the orchestrator's correction loop (bounded)
 Output: { pipeline_id, toml_content, explanation, alternatives, confidence,
           provider, model, fallback_used, attempts }
+```
 
 **Draft id semantics**: the returned `pipeline_id` is an unsaved draft id —
 the generated TOML lives only in the server's in-memory request cache and is
@@ -48,7 +49,6 @@ never persisted to the pipeline store. `GET /api/pipelines/{pipeline_id}`
 returns 404 for it. To keep a translated pipeline, save the returned
 `toml_content` yourself (e.g. `POST /api/pipelines` or `oxo-flow run`), then
 pass the resulting saved id to `POST /api/ai/optimize`.
-```
 
 The attribution fields are additive: `provider`/`model` name the backend that
 actually produced the pipeline, `fallback_used` says whether an earlier

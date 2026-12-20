@@ -1,0 +1,32 @@
+{% if config.extra.alternate %}
+<div class="md-select" data-md-component="language">
+  <button class="md-header__button md-icon" aria-label="切换语言" data-md-component="select">
+    <div class="md-icon">
+      {% set icon = config.theme.icon.alternate | default("material/translate") %}
+      {% include ".icons/" ~ icon ~ ".svg" %}
+    </div>
+    <div class="md-icon">
+      {% set icon = config.theme.icon.dropdown | default("material/chevron-down") %}
+      {% include ".icons/" ~ icon ~ ".svg" %}
+    </div>
+  </button>
+  <div class="md-select__menu" data-md-menu="hidden">
+    <ul class="md-select__list">
+      {% set version = config.extra.source.version or "latest" %}
+      {% for item in config.extra.alternate %}
+        {% set link = "https://traitome.github.io/oxo-flow/" %}
+        {% if item.lang == "en" %}
+          {% set link = link ~ version ~ "/" ~ (page.url | trim("/")) %}
+        {% else %}
+          {% set link = link ~ "zh/" ~ version ~ "/" ~ (page.url | trim("/")) %}
+        {% endif %}
+        <li class="md-select__item">
+          <a class="md-select__link" href="{{ link }}" hreflang="{{ item.lang }}" lang="{{ item.lang }}">
+            {{ item.name }}
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
+</div>
+{% endif %}

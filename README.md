@@ -453,7 +453,8 @@ production-parity evidence.
 
 ## Documentation
 
-Full documentation is available at **[traitome.github.io/oxo-flow/latest/](https://traitome.github.io/oxo-flow/latest/)**.
+Full documentation is available in **[English](https://traitome.github.io/oxo-flow/latest/)** and **[简体中文](https://traitome.github.io/oxo-flow/zh/latest/)**.
+The initial Chinese edition was authored directly by coding agents from the same source; future updates can use the configured OpenAI-compatible translation provider with at most two workers. Freshness and structure checks run in CI, and every page links to its English original.
 
 ### 📖 Documentation Quick Links
 
@@ -465,7 +466,7 @@ Full documentation is available at **[traitome.github.io/oxo-flow/latest/](https
 | **A DevOps/Cloud Admin** | [Environment Management](https://traitome.github.io/oxo-flow/latest/tutorials/environment-management/) · [Running on Cluster](https://traitome.github.io/oxo-flow/latest/how-to/run-on-cluster/) |
 | **A Bioinformatics Core** | [Workflow Gallery](https://traitome.github.io/oxo-flow/latest/gallery/) · [Environment Management](https://traitome.github.io/oxo-flow/latest/tutorials/environment-management/) |
 
-MkDocs source lives under [`docs/guide/src/`](docs/guide/src/).
+English MkDocs source lives under [`docs/guide/src/`](docs/guide/src/); Chinese source and the translation pipeline live under [`docs/guide/src-zh/`](docs/guide/src-zh/) and [`docs/guide/i18n/`](docs/guide/i18n/).
 
 ## Development
 

@@ -1,0 +1,112 @@
+# `oxo-flow ai` {#oxo-flow-ai}
+
+查看 AI 状态、执行自检、进行配置，并获取三层工作流解释。
+
+```bash
+oxo-flow ai                 # quick status: provider, model, endpoint, sessions
+oxo-flow ai test            # full self-test (provider round-trip)
+oxo-flow ai setup           # interactive provider configuration wizard
+oxo-flow ai explain wf.oxoflow
+```
+
+## 选项 {#options}
+
+| 选项 | 简写 | 说明 |
+|---|---|---|
+| `--step <RULE>` | — | 按名称解释单条规则（与 `explain` 一起使用） |
+| `--level <LEVEL>` | — | 解释深度：`beginner`（默认，解释术语）或 `expert`（参数级、侧重效率） |
+| `--json` | — | 机器可读的 JSON 输出（与 `explain` 一起使用）：确定性骨架加模型撰写的说明字段 |
+
+## 三层解释（`ai explain`） {#the-three-layer-explanation-ai-explain}
+
+1. **概览**——用通俗语言说明工作流的用途。
+2. **逐步详情**——说明每条规则的作用及步骤之间的连接。
+3. **科学审查**——以规则文本为依据、由确定性证据支持的约束（与 `dry-run` 打印的相同预检规则），再加上模型撰写的说明。依据的生成是确定性的；模型只为机器推导出的事实撰写说明。
+
+## 降级模式 {#degraded-mode}
+
+`ai explain` 不会因模型问题而硬失败：当提供方不可达、报错或被显式禁用时，它输出**确定性依据骨架**（工作流标识、逐步顺序/说明/工具/输入/输出/资源，以及知识库依据），并在 stderr 上附加说明，且**以 0 退出**。骨架与模型本应接收的数据相同——这是可核验数据，不是幻觉——因此脚本在任何状态下都能依赖该 JSON 契约。
+
+- `OXO_FLOW_AI_PROVIDER=disabled` 显式禁用模型，并覆盖任何已保存的提供方配置：输出骨架，附带“disabled”说明，以 0 退出。
+- 提供方调用失败（端点失效、配额不足、超时）也以相同方式降级，并在说明中解释错误。
+
+## 内置知识的新鲜度 {#embedded-knowledge-freshness}
+
+`oxo-flow ai` 在 **Knowledge freshness** 部分报告八个内置知识来源的新鲜度（Bioconda、bio.tools、商业工具、EDAM 本体、nf-core modules、流水线图、skillgraph 文档、bioSkills 库）：每个来源的记录数、生成日期、陈旧天数，以及来源是自动更新（`auto`）还是人工维护（`manual`）：
+
+```text
+Knowledge freshness (example output from the 2026-12-16 knowledge refresh):
+  bioconda_tools (auto) 6911 records, generated 2026-12-16 (1 day)
+  biotools_overlay (auto) 1952 records, generated 2026-12-16 (1 day)
+  commercial_tools (auto) 25 records, generated 2026-12-16 (1 day)
+  edam_terms (auto) 839 records, generated 2026-12-16 (1 day)
+  nfcore_modules (auto) 2189 records, generated 2026-12-16 (1 day)
+  pipeline_graph (auto) 543 records, generated 2026-12-16 (1 day)
+  skillgraph_docs (auto) 77 records, generated 2026-12-16 (1 day)
+  skills_index (auto) 562 records, generated 2026-12-16 (1 day)
+```
+
+- 自动更新来源超过 60 天即标记为 `STALE`——与发布流水线新鲜度门禁的阈值相同，因此发布的二进制文件绝不会内置超过 60 天的自动更新知识。
+- `lookup_tool` 响应在新鲜度提示中携带相同的数据日期和记录数，便于智能体判断内置数据库的时效性。
+- 更新频率、更新 GitHub Action 和门禁详情见 [AI CLI 参考](https://traitome.github.io/oxo-flow/latest/reference/ai-cli/) 的“Embedded Knowledge Freshness”。
+
+## 其他命令上的 `--ai` 标志 {#the-ai-flag-on-other-commands}
+
+同一个标志，不同命令执行不同操作——具体语义由命令本身决定：
+
+| 命令 | `--ai` 的作用 |
+|---|---|
+| `run --ai-recover` | AI 错误恢复：规则失败时，模型分析 stderr 并提出修复（注意：此处是 `--ai-recover`，不是 `--ai`） |
+| `dry-run --ai` | 用通俗语言分析工作流（将科学预检结果传给模型） |
+| `validate --ai` | 结构之外的语义验证——检查科学合理性 |
+| `lint --ai` | 在确定性最佳实践规则之上进行语义 lint |
+| `debug --ai` | 用通俗语言解释规则展开后的 shell 命令 |
+| `report --ai` | AI 结果解读——总结执行结果、注意事项和后续步骤 |
+| `template --ai` | 从自然语言描述生成工作流（可通过 `--from-url`/`--from-file` 参考资料提供依据） |
+| `env create --ai` | 从自然语言描述生成 conda/pixi 环境规范 |
+
+所有 AI 功能都通过已配置的提供方执行（见 `oxo-flow ai`）；确定性行为绝不依赖模型——AI 输出始终是附加说明或建议，绝不会静默地作出引擎决策。
+
+## `template --ai` 如何生成工作流 {#how-template-ai-generates-a-workflow}
+
+`template --ai` 运行与 Web 翻译和聊天界面相同的生成智能体——`oxo-flow-ai` 中使用同一个角色设定和同一个编排循环。步骤如下：
+
+1. **确定目标位置**——`-o` 在任何内容发送给提供方之前解析，因此无效输出路径会立即失败。在交互式终端中，已存在的目标需要确认；非交互式会话除非传入 `--force`，否则拒绝覆盖，因此绝不会静默覆盖已审查的工作流，拒绝操作也无需付费。
+2. **收集上下文**——通过经过 SSRF 筛查的抓取器获取 `--from-url` 引用；读取 `--from-file` 文件时使用有限预览。两者都作为外部参考资料进入提示词。
+3. **规划**——共享角色的系统提示词包含 `.oxoflow` 模式（单花括号模板、`[[rules]]` 数组、`depends_on`、锁定版本的 conda 包），并明确禁止模型常会误用的错误方言（`foreach`、`inputs = {...}` 映射、`[resources]` 部分）。匹配领域的 bioSkills 及已启用的 `[ai] skills` 会作为提示词部分注入。
+4. **使用工具获取依据**——模型按需查询内置知识库：用 `lookup_tool` 查准确的 Bioconda 名称/版本，用 `lookup_skill`/`lookup_pipeline` 查领域流程和拓扑，用 `lookup_doc` 查每个技能的完整 SKILL.md 协议文档（必需工具、规范工作流、注意事项）。非只读工具（例如已启用工具技能中的 MCP 工具）运行前会在 stderr 上请求交互式批准；非交互式会话拒绝运行它们。
+5. **依据引擎验证**——每个草稿都由核心引擎（`WorkflowConfig`）解析。失败时，错误会反馈给模型修正；循环次数由 `--ai-max-retries` 限制。
+6. **交付**——经过验证的 TOML 以原子方式写入（临时文件、fsync、重命名覆盖目标），随后三个静态门禁（`validate` / `dry-run` / `lint`）可进行确认；AI 会话（token 用量、工具调用）归档到已解析 `.oxo-flow` 数据目录的 `ai_sessions/`——存在项目本地 `.oxo-flow/` 时使用它，否则使用 `~/.oxo-flow/`。
+
+### 修正预算与失败行为 {#correction-budget-and-failure-behavior}
+
+- `--ai-max-retries N` 设定编排器“工具调用 + 修正轮次”的合并预算（默认取自 `[ai]` 配置，未设置时为 10——知识查询和修正共用预算，探索较多的模型在起草前会花费 7–10 轮，草稿一旦通过验证循环立即停止）。这是**生成侧**预算；`run`/`dry-run`/`resume` 上同名的恢复侧标志默认值为 1，限制的是失败调用后的恢复尝试次数（见 [`run`](run.md#options)）。如果预算的前一半连续消耗在助手回复仅为工具调用的轮次上（零说明文字），编排器会提醒一次：在下一条工具结果中附带警告，要求模型整合发现并开始产出交付物——这一措施针对思考型后端，否则它们的采样可能每轮只做查询，达到上限却什么都没写。
+- `--ai-attempts N` 是**跨多次生成**的重新采样预算（best-of-N，可提前退出）：每次尝试都重新采样，由确定性门禁判定，只有先前尝试失败才需要为后续尝试付费。默认值为 1。
+- 在因草稿失败而消耗任何模型轮次之前，机械错误会先在代码中修复（例如缺失 `[config]` 声明——[E005](../reference/glossary.md#diagnostic-codes)）；只有修复器无法处理的问题才交给模型。
+- 如果已起草流水线后预算耗尽，命令会**降级交付而非丢弃**：从对话记录中提取生成的 TOML，写入时附带醒目的审查警告——已付费的产物绝不会静默丢失。降级交付绝不会写入结构损坏的 TOML。提取时从最新到最旧扫描对话记录中由 toml 围栏包围的草稿（修正轮次会不断累积，最后一个完整草稿就是模型的最终版本）；围栏候选只有在能解析为 TOML 且通过结构底线（一个 `[workflow]` 表，以及每条规则都带有 `shell`）时才被接受。模型通过开启新围栏修正、却没有关闭旧围栏时，修正不会被遮蔽：游离的围栏行会关闭悬空草稿并重新开启。如果不存在完整草稿，可解析但不完整的围栏片段会作为尽力而为的备用内容保留（仍在审查警告下交付）。如果完全没有闭合围栏（预算在代码块中途耗尽），从第一个 `[workflow]` 行开始的原始备用内容同样只接受可解析且通过底线的前缀——未终止草稿无法提取，不写产物，错误会解释原因。
+- 提供方故障（认证、配额、网络）会快速失败并报告错误。唯一例外是瞬态传输故障（连接中断、传输中途重置、非 2xx 错误响应体被截断，或 502/503/504 等空响应体的瞬态网关状态——健康会话中偶尔单次请求失败的典型抖动），会以短退避重试两次后再上报，因为这符合用户自己的重试行为。响应在 2xx 状态下到达但读取或解码失败属于终止性错误，绝不重试：提供方可能已经完成并计费，因此将其作为已计费的无效响应（`InvalidResponse`，对 Web 备用链为终止性）上报。超时不重试——超时有独立控制项（`OXO_FLOW_AI_TIMEOUT_SECS`），重试只会确定性再次超时；2xx 响应体超时仍保留超时分类。
+
+### Scientist Team 配置（可选启用） {#scientist-team-profile-opt-in}
+
+`--ai-team-profile full`（或 `[ai] team_profile = "full"`）在同一个生成智能体外再包装三个角色：在生成前将描述不足的请求标准化的**任务契约**、预先注入 Bioconda 候选、领域流程和流水线图转换的确定性 **Curator** 简报，以及**独立审查**——其阻断性发现恰好触发一次重新生成。Compact 仍为默认；实测质量/成本权衡见仓库中的 `eval/frontier/`（另见 [AI CLI 参考 → 生成团队配置](https://traitome.github.io/oxo-flow/latest/reference/ai-cli/)）。
+
+### 生成调优参数 {#generation-tuning-knobs}
+
+| 变量 | 默认值 | 何时调整 |
+|---|---|---|
+| `OXO_FLOW_AI_MAX_TOKENS` | `16384`（Claude）/ 未设置（OpenAI 兼容接口） | 针对思考型后端校准（例如 Anthropic 兼容端点后的 DeepSeek 或 GLM）：推理块会占用此上限，旧的 4096 默认值会在产出任何 TOML 前耗尽。非思考模型保留 ≥3 倍余量（实测每次生成输出 1.9k–4.4k token）。较旧的第一方 `claude-3-*` 模型在服务端将 `max_tokens` 限制为 4096–8192——在真实 api.anthropic.com 上以它们为目标时调低此值。对于 OpenAI 兼容请求，只有显式设置此变量时才发送 `max_tokens` 字段（未设置即采用端点默认值） |
+| `OXO_FLOW_AI_CONTEXT_TOKENS` | 未设置 | 为代理较小的模型声明完整上下文窗口（例如 `131072`）：输出预算会被限制，使估算输入加输出适配窗口（1.5 倍安全系数、4096 token 余量，最低 1024）。Claude 始终适用；OpenAI 兼容请求仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时适用；未设置则禁用限制 |
+| `OXO_FLOW_AI_TIMEOUT_SECS` | `300` | 在一次运维观察中，非思考生成耗时 12–20 秒，而单个思考轮次超过两分钟（某 Anthropic 兼容端点后的 GLM 单轮耗时 145 秒，会被旧的 120 秒默认值中途终止）。这是用于支撑默认值的单次提供方/主机观察，**并非基准测试**——较慢端点应调高此值，并同时调整 `OXO_FLOW_AI_MAX_TOKENS` |
+
+Anthropic Messages 后端始终发送预算；OpenAI 兼容请求仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时发送（并按 `OXO_FLOW_AI_CONTEXT_TOKENS` 限制）。Ollama 使用模型自身的输出预算，忽略这两个参数。
+
+这些校准的质量证据（生成统一前后的门禁评分基准）位于仓库的 `eval/frontier/`。共享架构——CLI、翻译和聊天界面仅在提供方解析、工具策略和呈现方式上不同——见 [架构 → AI 子系统](https://traitome.github.io/oxo-flow/latest/reference/architecture/#ai-subsystem)。
+
+
+
+
+
+!!! info "中文翻译说明"
+    本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
+
+    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/commands/ai/)
