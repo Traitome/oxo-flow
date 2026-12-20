@@ -1,10 +1,5 @@
 # Webhook 通知 {#webhook-notifications}
 
-
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -75,7 +70,7 @@ Webhook 模块没有 `RuleStarted` 或 `RuleSkipped` 事件：被 `when` 门禁�
     "exit_code": 1,
     "error": "bwa: command not found"
   },
-  "version": "0.37.0"
+  "version": "0.38.0"
 }
 ```
 

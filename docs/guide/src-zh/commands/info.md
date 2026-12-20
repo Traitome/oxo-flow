@@ -1,11 +1,5 @@
 # `oxo-flow info` {#oxo-flow-info}
 
-
-
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -66,7 +60,7 @@ oxo-flow info [OPTIONS] <WORKFLOW>
   "output_dirs": ["aligned", "dedup", "qc", "recal", "trimmed", "variants"],
   "git_sha": "8f005dab60a0ce024acc5048885d88e246119b5c",
   "git_remote": "https://github.com/example/simple-variant-calling.git",
-  "git_describe": "v0.37.0"
+  "git_describe": "v0.38.0"
 }
 ```
 
@@ -90,7 +84,7 @@ oxo-flow info --format text workflow/rnaseq.oxoflow
 ```
 
 ```
-Workflow: rnaseq v0.37.0
+Workflow: rnaseq v0.38.0
 Rules: 44
 Config keys: fasta = refs/genome.fa, reads_dir = test/fixtures/raw, ...
 ```

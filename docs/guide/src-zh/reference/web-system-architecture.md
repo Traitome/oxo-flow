@@ -429,11 +429,6 @@ SPA 是 Vite 构建的 React 19 + TypeScript 应用（`frontend/`）。客户端
 - `frontend/src/api/types.ts`——匹配 Rust API 响应的 TypeScript 类型
 - `frontend/src/utils/identityStorage.ts`——身份作用域客户端状态（issue #1144 / UX-02）；见[浏览器存储与账户切换](../how-to/web-editor.md#browser-storage-and-account-switching)。不要在此模块外新增账户作用域 `localStorage` 键
 
-
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 

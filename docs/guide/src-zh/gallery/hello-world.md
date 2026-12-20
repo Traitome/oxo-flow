@@ -1,9 +1,5 @@
 # 01 — Hello World {#01-hello-world}
 
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -68,7 +64,7 @@ $ oxo-flow validate examples/gallery/01_hello_world.oxoflow
 
 ```bash
 $ oxo-flow dry-run examples/gallery/01_hello_world.oxoflow
-oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
 Plan: would run: 1 | skip: 0 | completed: 0 (DAG size: 1)
   1. greet
      threads=1
@@ -97,7 +93,7 @@ Done: 1 succeeded, 0 skipped, 0 failed
 
 ```bash
 $ oxo-flow graph -f dot examples/gallery/01_hello_world.oxoflow
-oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
 digraph {
     0 [ label = "greet"]
 }

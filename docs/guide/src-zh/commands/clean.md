@@ -1,11 +1,5 @@
 # `oxo-flow clean` {#oxo-flow-clean}
 
-
-
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -81,7 +75,7 @@ oxo-flow clean pipeline.oxoflow --orphans
 ### 试运行输出 {#dry-run-output}
 
 ```
-oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
 Would clean (dry-run):
   results/trimmed/sample1_R1.fastq.gz (exists)
   results/trimmed/sample1_R2.fastq.gz (exists)
@@ -96,7 +90,7 @@ Run with --force to actually delete these files.
 ### 清理输出 {#clean-output}
 
 ```
-oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
 ⚠ 2 files will be deleted. Continue? [y/N]
 y
   ✓ results/trimmed/sample1_R1.fastq.gz

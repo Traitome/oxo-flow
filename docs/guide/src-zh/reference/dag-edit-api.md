@@ -1,10 +1,5 @@
 # DAG 编辑 API {#dag-edit-api}
 
-
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -232,7 +227,7 @@ POST /api/pipeline/{id}/command
   "source": "dag_editor",
   "operation": "update_workflow",
   "payload": {
-    "patch": {"workflow": {"name": "renamed", "version": "0.37.0", "description": "d"}}
+    "patch": {"workflow": {"name": "renamed", "version": "0.38.0", "description": "d"}}
   }
 }
 ```

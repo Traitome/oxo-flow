@@ -1,17 +1,5 @@
 # 工作流格式 {#workflow-format}
 
-
-
-
-
-
-
-
-
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -76,7 +64,7 @@ reference_dir = "..."   # Optional: base directory for auto-derived reference pa
 [[reference_db]]    # Optional: tracked reference database versions
 [citation]          # Optional: citation metadata (DOI, authors, etc.)
 [ai]                # Optional: AI companion settings (provider, model, skills activation — see the AI CLI reference)
-[plugins]           # Optional: plugin configuration (parsed but not executed in v0.37.0; see Plugin System)
+[plugins]           # Optional: plugin configuration (parsed but not executed in v0.38.0; see Plugin System)
 [webhook]           # Optional: workflow-level webhook notifications
 [engine]            # Optional: disk-pressure guard + scratch routing + protected data trees + placeholder gate
 ```
@@ -191,7 +179,7 @@ shell = "true"
 | `outputs` | Array of String | 模块向宿主暴露的文件。模块规则未生产的声明输出会使验证失败；宿主规则读取未在此声明的模块内部文件会产生封装警告。带通配符的宿主输入按结构匹配（字面前后缀相同，如 `qc/{sample}.tmp`），因此可能指向同一文件的模式也会警告；解析为不同字面量的模式无法静态检查 |
 | `params` | Table | 模块读取的配置键默认值，按 profile 风格填充（`or_insert`——显式宿主值优先）。模块自身 `[config]` 条目填补剩余缺口：模块声明 `[config] trim_quality = "20"` 时，没有 `params` 的 include 保留该默认值，而任何宿主值（其自身 `[config]` 表或 `[[include]]` `params`）仍优先。被引用但无处定义的键仍是 [E005](glossary.md#diagnostic-codes) 错误 |
 | `name` | String | 部分运行的模块身份（`run --module <name>`）。默认为包含文件的 stem（`rules/20_germline.oxoflow` → `20_germline`），因此现有组合工作流无需修改即可寻址 |
-| `repo` + `ref` | String pair | 将包含路径固定到 git 仓库的 tag/branch/commit：`repo = "https://github.com/org/oxo-flow-modules"`、`ref = "v0.37.0"`、`path = "rules/qc.oxoflow"`。任何 git URL 均可（https/ssh/file://）；github.com 克隆回退到中国镜像。checkout 缓存于 `~/.cache/oxo-flow/modules/<repo>@<ref>@<hash>`（哈希区分易混淆的 repo/ref 对；`OXO_FLOW_MODULE_CACHE` 覆盖缓存根）——版本化模块、可复现组合。checkout 解析后的 HEAD SHA 按 include 记录在检查点（`include_resolutions`）中，并列于运行报告的 Provenance 章节，证明运行/恢复对实际使用的模块内容（branch/tag 固定每次激活都重新获取） |
+| `repo` + `ref` | String pair | 将包含路径固定到 git 仓库的 tag/branch/commit：`repo = "https://github.com/org/oxo-flow-modules"`、`ref = "v0.38.0"`、`path = "rules/qc.oxoflow"`。任何 git URL 均可（https/ssh/file://）；github.com 克隆回退到中国镜像。checkout 缓存于 `~/.cache/oxo-flow/modules/<repo>@<ref>@<hash>`（哈希区分易混淆的 repo/ref 对；`OXO_FLOW_MODULE_CACHE` 覆盖缓存根）——版本化模块、可复现组合。checkout 解析后的 HEAD SHA 按 include 记录在检查点（`include_resolutions`）中，并列于运行报告的 Provenance 章节，证明运行/恢复对实际使用的模块内容（branch/tag 固定每次激活都重新获取） |
 
 ### 模块中的样本域（`sample_groups` / `pairs`） {#sample-domain-in-modules-sample_groups-pairs}
 

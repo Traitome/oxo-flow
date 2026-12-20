@@ -102,12 +102,6 @@ Anthropic Messages 后端始终发送预算；OpenAI 兼容请求仅在显式设
 
 这些校准的质量证据（生成统一前后的门禁评分基准）位于仓库的 `eval/frontier/`。共享架构——CLI、翻译和聊天界面仅在提供方解析、工具策略和呈现方式上不同——见 [架构 → AI 子系统](https://traitome.github.io/oxo-flow/latest/reference/architecture/#ai-subsystem)。
 
-
-
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 

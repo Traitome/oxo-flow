@@ -219,7 +219,7 @@ oxo-flow cluster logs -b slurm 12345
 ### 基本输出 {#basic-output}
 
 ```
-oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
 Cluster: Generating slurm job scripts for 5 rule instances
   ✓ cluster_scripts/fastqc.sh
   ✓ cluster_scripts/trim_reads.sh
@@ -238,7 +238,7 @@ Done: 5 scripts written to cluster_scripts
 ### 带依赖输出 {#with-dependencies-output}
 
 ```
-oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
 Cluster: Generating slurm job scripts for 5 rule instances
   ✓ cluster_scripts/fastqc.sh
   ✓ cluster_scripts/trim_reads.sh
@@ -611,16 +611,6 @@ max_array_size = 1001   # optional — the scheduler's MaxArraySize; larger
 - `status`、`cancel` 和 `logs` 主动执行原生集群命令（`squeue`、`scancel` 等）。`status` 捕获调度器输出并解析为每作业一个规范状态（pending / running / completed / failed / cancelled / unknown）；显式请求的 ID 离开队列后回退到调度器计费存储（`sacct`、`qstat -x`、`qacct`、`bacct`），因此已完成作业报告真实最终状态而非“不在队列”。无 ID 列表仅显示活跃（排队或运行）作业——这是调度器自身报告内容
 - 提交前确保所需环境（conda 环境、docker 镜像等）在集群节点可用
 - SLURM/PBS/SGE/LSF 上规则互相依赖的工作流使用 `--with-dependencies`——它写串联作业 ID 的 `submit.sh`；不用它（或 `--dry-run`）时汇总警告扁平命令忽略依赖顺序。云后端生成的 `submit.sh` 不连接依赖（立即按计划顺序提交所有作业）；依赖有序执行用 `run --profile`
-
-
-
-
-
-
-
-
-
-
 
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。

@@ -494,12 +494,6 @@ cost_unknown_rules,incomplete_metrics
 - `--no-timestamps` / `--ci` 控制生成时间戳；`--ci` 遵循 `SOURCE_DATE_EPOCH` 以支持可复现构建
 - PDF 输出使用 `wkhtmltopdf` 转换（上游已归档；二进制缺失时降级为可打印 HTML）：`brew install wkhtmltopdf`（macOS）或 `apt install wkhtmltopdf`（Linux）
 
-
-
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 

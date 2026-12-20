@@ -1,10 +1,5 @@
 # 桌面应用打包 {#desktop-app-packaging}
 
-
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -225,10 +220,10 @@ make desktop-smoke          # builds crates/oxo-flow-desktop, then runs the smok
 ### 从压缩包安装 {#install-from-a-tarball}
 
 ```bash
-curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.37.0/oxo-flow-v0.37.0-x86_64-unknown-linux-gnu.tar.gz
-curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.37.0/SHA256SUMS.txt
+curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.0/oxo-flow-v0.38.0-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.0/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt --ignore-missing   # verify before you run it
-tar xzf oxo-flow-v0.37.0-x86_64-unknown-linux-gnu.tar.gz
+tar xzf oxo-flow-v0.38.0-x86_64-unknown-linux-gnu.tar.gz
 sudo install -m 755 oxo-flow /usr/local/bin/oxo-flow
 ```
 
@@ -245,7 +240,7 @@ AppImage 启动时运行 `oxo-flow serve --open`；deb/rpm 安装 `/usr/bin/oxo-
 
 ## 说明 {#notes}
 
-- **版本**：桌面 crate 按值重复工作区版本（`0.37.0`）—— 它在工作区之外，不继承 `[workspace.package]`；发布时同步升级。
+- **版本**：桌面 crate 按值重复工作区版本（`0.38.0`）—— 它在工作区之外，不继承 `[workspace.package]`；发布时同步升级。
 - **数据目录**：桌面应用将所有状态保存在 `~/.oxo-flow/desktop`（数据库、日志、工作区、单实例锁）—— 见上表。CLI 的 `oxo-flow serve` 与桌面 shell 刻意不共享数据目录，因此可并排运行（例如比较发布安装与开发构建）。
 - **图标**：应用图标（macOS 为 `assets/oxo-flow.icns`）由 `logo.svg` 渲染并包含在 CI 包中。本地 cargo-bundle 构建时，在 `crates/oxo-flow-cli/Cargo.toml` 的 `[package.metadata.bundle]` 下添加 `icon = ["../../assets/oxo-flow.icns"]`（macOS 用 `.icns`，其他平台用 `.png`/`.ico`）；无图标也能打包。
 - **签名**：CI 对 macOS 包临时签名（`codesign --force --deep

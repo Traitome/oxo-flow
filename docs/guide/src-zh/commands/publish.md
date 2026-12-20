@@ -1,9 +1,5 @@
 # oxo-flow publish {#oxo-flow-publish}
 
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -75,7 +71,7 @@ oxo-flow run --bundle my_pipeline-bundle.tar.zst -j 16
 oxo-flow run --bundle my_pipeline-bundle.tar.zst -j 16 --yes
 
 # Pull a remote bundle and run it
-oxo-flow pull gh:user/repo@v0.37.0
+oxo-flow pull gh:user/repo@v0.38.0
 oxo-flow run --bundle repo-bundle.tar.zst --yes
 ```
 
@@ -89,7 +85,7 @@ oxo-flow run --bundle repo-bundle.tar.zst --yes
 {
   "format": "oxoflow-bundle-v1",
   "workflow": "my_pipeline.oxoflow",
-  "oxo_flow_version": "0.37.0",
+  "oxo_flow_version": "0.38.0",
   "created_at_epoch": 1234567890,
   "entrypoint": "my_pipeline.oxoflow",
   "files": [

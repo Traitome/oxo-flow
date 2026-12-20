@@ -122,7 +122,7 @@ stderr 上的人类进度和结果输出**不**被抑制——此 flag 追加汇
 ## 输出 {#output}
 
 ```
-oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
 DAG: 5 rules in dependency order
   1. fastqc
   2. trim_reads
@@ -219,11 +219,11 @@ oxo-flow run owner/pipeline
 
 # Pinned to a git tag or branch (@ref selects a git ref — unlike `pull`,
 # where @tag means a GitHub Release bundle)
-oxo-flow run owner/pipeline@v0.37.0
+oxo-flow run owner/pipeline@v0.38.0
 
 # The explicit forms work the same way (gh: can always be kept)
 oxo-flow run gh:owner/pipeline
-oxo-flow run gh:owner/pipeline@v0.37.0
+oxo-flow run gh:owner/pipeline@v0.38.0
 
 # Any git URL or local repository directory
 oxo-flow run https://example.com/team/pipeline.git
@@ -1170,12 +1170,6 @@ oxo-flow run --locked my_pipeline.oxoflow
 - 每环境首次使用前自动设置（conda、pixi、docker、singularity、venv）
 - 环境已预构建时用 `--skip-env-setup` 避免冗余设置
 - 用 `--cache-dir` 跨运行持久化环境设置状态以加快启动（用 `oxo-flow env gc` 回收陈旧条目——旧运行后老化清扫已退役）
-
-
-
-
-
-
 
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。

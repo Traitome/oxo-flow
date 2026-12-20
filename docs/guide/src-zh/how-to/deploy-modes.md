@@ -1,9 +1,5 @@
 # 部署模式 {#deployment-modes}
 
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -168,7 +164,7 @@ oxo-flow serve --mode team --host 0.0.0.0
 启动时，oxo-flow 会打印版本横幅、服务模式和地址，以及 tracing 日志行：
 
 ```
-oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
 Serve: Starting oxo-flow web server in personal mode on 127.0.0.1:8080
  INFO Logging initialized at logs
  INFO AI registry initialized: provider=disabled, model=default, enabled=false

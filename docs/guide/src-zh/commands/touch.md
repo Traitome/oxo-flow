@@ -1,9 +1,5 @@
 # `oxo-flow touch` {#oxo-flow-touch}
 
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -70,7 +66,7 @@ oxo-flow touch pipeline.oxoflow out_dir=results/cohort-A
 ## 输出 {#output}
 
 ```
-oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
   ✓ sample1.bam
   ✓ sample1.bam.bai
   ✓ sample2.bam

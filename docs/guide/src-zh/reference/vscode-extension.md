@@ -1,9 +1,5 @@
 # VS Code 扩展 {#vs-code-extension}
 
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -38,7 +34,7 @@ oxo-flow 提供官方 VS Code 扩展（发布者 [`traitome`](https://marketplac
     从发行页下载 `oxo-flow-vscode-v<version>.vsix`（带 `.sha256` 校验和）并直接安装：
 
     ```bash
-    code --install-extension oxo-flow-vscode-v0.37.0.vsix
+    code --install-extension oxo-flow-vscode-v0.38.0.vsix
     ```
 
 ## 语言支持 {#language-support}

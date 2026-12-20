@@ -1,11 +1,5 @@
 # `oxo-flow lint` {#oxo-flow-lint}
 
-
-
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -63,7 +57,7 @@ oxo-flow lint pipeline.oxoflow --strict
 ## 输出 {#output}
 
 ```
-oxo-flow v0.37.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
   warning [W003]: rule has no description (rule: bwa_align)
     hint: add description = "Brief one-line description of what bwa_align does" to this rule
   info [W004]: rule has a shell command but no log file specified (rule: bwa_align)
