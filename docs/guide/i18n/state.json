@@ -177,8 +177,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "dd74584cefb13767e0791122b692b49030697e8f37b3827463dfd7d875993a5f",
-      "target_sha256": "c67c95452a6b10cbbc069352cd9ee746e1f68b75587dd147a973acba65843276",
+      "source_sha256": "eb0dd018a86d077e16f556ce7380c45835f7a7212d8f7b2b15b97950216a671f",
+      "target_sha256": "007d7398047e7e2f3ec890527c80fa084e621bc91ebe93313a0c08ef6c6d9b86",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -528,8 +528,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "67cee27518b04244d9de0dbe9b2193ebc0367ea7448e005d757ff92b9ef21fd6",
-      "target_sha256": "d759d057d82ea7bdd09419345ca7743f4cd2200e2958524fd781b1100baa5e6d",
+      "source_sha256": "14799d0a04eb54d5f189b56c60e4d7eade2f36f12bff865436595b6b915d779c",
+      "target_sha256": "afb9c8721e38dc7a3ff0960a944829ba36c767ee323309de0005d37afe0254bf",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1243,8 +1243,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "94eafd66d92af8eee7fea6931b0b39564dfa6444e814ae30835bc4051dd6f3a4",
-      "target_sha256": "6492ca2ed9a2fecaabccf1138cfb24204362ac9f60fcc5f6816e340495b39802",
+      "source_sha256": "0590b2b273c15c80de2bb1751e8ade7aaef8a4e3610f977e8ee932cdf0cab57a",
+      "target_sha256": "f7c0264fb71d6c1ff7e61b42d97f337ad7dbe899403293aae2893ac8be2586ce",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1399,8 +1399,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "7d6cb519251e8741604cdf25a4209f308b8014040293490375380b036b73aa3d",
-      "target_sha256": "d04debf7354932bdbf6205c1051c4804e60ed29c7886bb88f27fb21c515278da",
+      "source_sha256": "604bcaf8c62e8964c3ccfc4976874701e59d7bd36b83cab7fc44795d554dbcdd",
+      "target_sha256": "4aaadc280a878c50082d402d9a929b7096be9cf12fa749079f424419035db292",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
