@@ -847,7 +847,7 @@ Config change:
   …
 ```
 
-`when` 门禁在执行时关闭，规则报告在 **Skipped (when condition false)** 下并带 `⊘`（配置变更复用视图中为 `⊝`）——门禁关闭规则是跳过而非失败（检查点侧显示及带陈旧 `failed_rules` 旧检查点见 [status](status.md#when-gated-off-rules)）。
+`when` 门禁在执行时关闭，规则报告在 **Skipped (when condition false)** 下并带 `⊘`（配置变更复用视图中为 `⊝`）——门禁关闭规则是跳过而非失败（检查点侧显示及带陈旧 `failed_rules` 旧检查点见 [status](status.md#when-gated-off-rules)）。`when` 门禁主导阻塞依赖分类：位于被跳过的可选生产者或失败上游下游的 `when`-false 规则按其自身条件跳过，绝不计入 `failed` 或 `blocked`，与 `dry-run` 的 `skip-when-condition` 判定一致。
 
 变换拆分集（`transform.split.values_from`）变化通过烘焙输入列表检测，因此拆分值变化时分块规则正确重新组合。
 
@@ -1152,7 +1152,7 @@ oxo-flow run --locked my_pipeline.oxoflow
 - 规则按拓扑顺序执行；独立规则可在 `-j` 上限内并行
 - 未设 `--keep-going` 时首次失败即停止
 - **`--keep-going` 只改变调度，绝不改变判定：** 它让失败后剩余规则继续，但 `required` 规则失败仍非零退出——脚本和 Web UI（按退出码分类）看到真相。仅 `required = false` 失败保持 0。
-- **带阻塞依赖的可选规则：** 输入缺失跳过的可选规则（`optional = true` 或 `optional = "any"`）在无必需规则依赖其输出时是成功跳过。若非可选依赖因跳过生产者未写输出而被直接或传递阻塞（包括经 `required = false` 中间规则），`required = true` 依赖使运行失败（非零、`--json` `status: "failed"`、每条阻塞必需规则在 `results.failed` 和 `results.blocked`，失败汇总注明阻塞规则和跳过可选上游）。`required = false` 依赖保持尽力而为且退出 0，但其下游必需规则仍失败。跳过可选判定是**本地执行器**契约：`run --profile`（集群驱动器）不评估本地 `optional_inputs_missing` 门禁，因此该跳过/阻塞计数和必需失败判定不适用。见[可选与必需规则](../reference/workflow-format.md#optional-and-required-rules)。
+- **带阻塞依赖的可选规则：** 输入缺失跳过的可选规则（`optional = true` 或 `optional = "any"`）在无必需规则依赖其输出时是成功跳过。若非可选依赖因跳过生产者未写输出而被直接或传递阻塞（包括经 `required = false` 中间规则），`required = true` 依赖使运行失败（非零、`--json` `status: "failed"`、每条阻塞必需规则在 `results.failed` 和 `results.blocked`，失败汇总注明阻塞规则和跳过可选上游）。`required = false` 依赖保持尽力而为且退出 0，但其下游必需规则仍失败。自身 `when` 条件为 false 的依赖会在阻塞依赖分类之前被该门禁跳过——它仅计入跳过，绝不会是 `blocked` 或失败，且运行退出码保持 0，与 `dry-run` 的 `skip-when-condition` 一致。跳过可选判定是**本地执行器**契约：`run --profile`（集群驱动器）不评估本地 `optional_inputs_missing` 门禁，因此该跳过/阻塞计数和必需失败判定不适用。见[可选与必需规则](../reference/workflow-format.md#optional-and-required-rules)。
 - `--retry` 在标记失败前重跑失败作业最多 N 次
 - 超时 `0` 表示无超时
 - 规则资源约束（`threads`、`memory`）在执行前对照可用资源检查
