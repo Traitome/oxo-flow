@@ -867,9 +867,9 @@ pub(crate) fn missing_source_records_with_view(
     // `output = ["qc/report.txt"]`) is not satisfied by its own directory
     // artifacts when checking whether an upstream producer exists. Shared
     // output paths (also declared by another rule) are not excluded.
-    let produced_by_rule = oxo_flow_core::readiness::produced_paths_by_rule(config);
+    let produced_by_rule = oxo_flow_core::readiness::produced_paths_by_rule_set(config);
     let excluded_by_rule =
-        oxo_flow_core::readiness::exclusive_outputs_by_producer(&produced_by_rule);
+        oxo_flow_core::readiness::exclusive_outputs_by_producer_sets(&produced_by_rule);
     let mut findings: Vec<MissingSourceFinding> = Vec::new();
     for name in order {
         let Some(rule) = config.get_rule(name) else {

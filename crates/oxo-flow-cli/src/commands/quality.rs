@@ -1304,13 +1304,18 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
     // path that cannot be proven producible is reported missing (never
     // suppressed). Per-template sets let the rule's own write-back outputs
     // be excluded from directory satisfaction.
-    let produced_by_template = oxo_flow_core::format::expanded_produced_paths_by_template(cfg);
+    let produced_by_template = oxo_flow_core::format::expanded_produced_paths_by_template_set(cfg);
     let excluded_by_template = produced_by_template
         .as_ref()
-        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer);
-    let producible: Option<std::collections::HashSet<String>> = produced_by_template
-        .as_ref()
-        .map(|by_template| by_template.values().flatten().cloned().collect());
+        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer_sets);
+    let producible: Option<oxo_flow_core::dag::ProducedPaths> =
+        produced_by_template.as_ref().map(|by_template| {
+            let mut produced = oxo_flow_core::dag::ProducedPaths::default();
+            for paths in by_template.values() {
+                produced.extend(paths);
+            }
+            produced
+        });
     let mut missing = Vec::new();
     for rule in &cfg.rules {
         // A `when`-gated-off rule can never run in this configuration —
@@ -1340,6 +1345,7 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
             continue;
         }
         let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(rule, &config_values);
+        let filter_unresolvable = !input_kind.dir_filter_is_valid();
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
@@ -1356,7 +1362,7 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
                 }
                 continue;
             }
-            if !workflow_dir.join(&expanded).exists() {
+            if filter_unresolvable || !workflow_dir.join(&expanded).exists() {
                 // Produced only when the EXPANDED workflow declares this
                 // path (the same set dry-run treats as produced), so a
                 // scatter/values/sample domain cannot hide an unbound path
@@ -1365,7 +1371,7 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
                 // shared with DAG edge inference, readiness, and lint W020,
                 // excluding the rule's own write-back outputs.
                 let is_generated = producible.as_ref().is_some_and(|produced| {
-                    oxo_flow_core::dag::input_is_produced_excluding(
+                    oxo_flow_core::dag::input_is_produced_excluding_paths(
                         produced,
                         &expanded,
                         input_kind.clone(),

@@ -2382,3 +2382,317 @@ shell = "cat 'qc[1]/a.txt' > out.txt"
         "two\n"
     );
 }
+
+#[test]
+fn literal_metachar_outputs_do_not_claim_glob_matches() {
+    // Fourth-round SHOULD: ordinary `output` entries are literal file paths.
+    // A producer writing `data[1].txt` (or `data?.txt`) must not satisfy a
+    // consumer of `data1.txt`, in required or optional classification.
+    for output_name in ["data?.txt", "data[1].txt"] {
+        for optional in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let wf = dir.path().join("literal_output.oxoflow");
+            let optional_flag = if optional { "optional = true" } else { "" };
+            let tail = if optional {
+                "\n[[rules]]\nname = \"zz_c\"\ninput = [\"out/used.txt\"]\noutput = [\"out/c.txt\"]\nshell = \"mkdir -p out; cp out/used.txt out/c.txt\"\n"
+            } else {
+                ""
+            };
+            std::fs::write(
+                &wf,
+                format!(
+                    r#"
+[workflow]
+name = "literal-output"
+version = "1.0.0"
+[[rules]]
+name = "z_prep"
+output = ["{output_name}"]
+shell = "printf x > '{output_name}'"
+[[rules]]
+name = "a_use"
+{optional_flag}
+input = ["data1.txt"]
+output = ["out/used.txt"]
+shell = "mkdir -p out; cp data1.txt out/used.txt"
+{tail}
+"#
+                ),
+            )
+            .unwrap();
+            let (ok, dry, stderr) =
+                json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+            assert!(
+                !ok,
+                "optional={optional} output={output_name}: {dry}\n{stderr}"
+            );
+            assert_eq!(
+                dry["runnable"],
+                serde_json::json!(false),
+                "optional={optional} output={output_name}: {dry}"
+            );
+            let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+            if optional {
+                assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+                assert_eq!(
+                    dry["optional_skipped"],
+                    serde_json::json!([{"rule": "a_use", "missing": ["data1.txt"]}]),
+                    "{dry}"
+                );
+                let blocked = dry["blocked"].as_array().expect("blocked array");
+                assert!(
+                    blocked.iter().any(|b| {
+                        b["rule"] == "zz_c"
+                            && b["code"] == "OPTIONAL_DEPENDENCY"
+                            && b["optional_upstream"] == "a_use"
+                    }),
+                    "{dry}"
+                );
+                assert_eq!(
+                    validate["optional_skipped"], dry["optional_skipped"],
+                    "{validate}"
+                );
+                let executed = oxo_flow()
+                    .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(
+                    !executed.status.success(),
+                    "optional={optional} output={output_name}: blocked zz_c must fail"
+                );
+                let run_stderr = String::from_utf8_lossy(&executed.stderr);
+                assert!(
+                    run_stderr.contains("zz_c — blocked by skipped upstream dependency")
+                        && run_stderr.contains("a_use"),
+                    "{run_stderr}"
+                );
+                assert!(!dir.path().join("out/used.txt").exists());
+                assert!(!dir.path().join("out/c.txt").exists());
+            } else {
+                assert_eq!(
+                    dry["missing_inputs"],
+                    serde_json::json!(["data1.txt"]),
+                    "{dry}"
+                );
+                assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+                let blocked = dry["blocked"].as_array().expect("blocked array");
+                assert!(
+                    blocked.iter().any(|b| {
+                        b["rule"] == "a_use"
+                            && b["code"] == "MISSING_SOURCE"
+                            && b["input"] == "data1.txt"
+                    }),
+                    "{dry}"
+                );
+                assert_eq!(
+                    validate["missing_inputs"],
+                    serde_json::json!(["data1.txt"]),
+                    "{validate}"
+                );
+                let executed = oxo_flow()
+                    .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(
+                    !executed.status.success(),
+                    "optional={optional} output={output_name}: missing source must fail"
+                );
+                let run_stderr = String::from_utf8_lossy(&executed.stderr);
+                assert!(
+                    run_stderr.contains("no rule produces it")
+                        && run_stderr.contains("a_use")
+                        && run_stderr.contains("data1.txt"),
+                    "{run_stderr}"
+                );
+                assert!(!dir.path().join("out/used.txt").exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn preserved_literal_metachar_output_is_not_glob_expanded() {
+    // Fourth-round SHOULD: a preserved literal `data[1].txt` must be credited
+    // as that literal path, not glob-expanded to `data1.txt` (which matches
+    // nothing on disk here and would lose the literal output).
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("preserved_literal.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "preserved-literal"
+version = "1.0.0"
+[[rules]]
+name = "a"
+output = ["data[1].txt"]
+shell = "printf x > 'data[1].txt'"
+[[rules]]
+name = "b"
+optional = true
+input = ["data[1].txt"]
+output = ["out/b.txt"]
+shell = "mkdir -p out; cp 'data[1].txt' out/b.txt"
+"#,
+    )
+    .unwrap();
+    let seed = oxo_flow()
+        .args(["run", "-t", "a", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        seed.status.success(),
+        "seed failed:\n{}",
+        String::from_utf8_lossy(&seed.stderr)
+    );
+    assert!(dir.path().join("data[1].txt").exists());
+    assert!(!dir.path().join("data1.txt").exists());
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+    let plan_b = dry["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "b")
+        .unwrap();
+    assert_eq!(plan_b["status"], "run", "{dry}");
+    let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+    assert_eq!(
+        validate["optional_skipped"],
+        serde_json::json!([]),
+        "{validate}"
+    );
+}
+
+#[test]
+fn invalid_dir_filters_match_dry_run_validate_run() {
+    // Fourth-round MINOR: malformed Dir filters are unresolvable (match
+    // nothing), not a match-all directory wildcard, across dry-run, validate,
+    // and run.
+    for filter in ["[abc", "a**b"] {
+        for optional in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let wf = dir.path().join("invalid_filter.oxoflow");
+            let optional_flag = if optional { "optional = true" } else { "" };
+            let tail = if optional {
+                "\n[[rules]]\nname = \"zz_c\"\ninput = [\"out/used.txt\"]\noutput = [\"out/c.txt\"]\nshell = \"mkdir -p out; cp out/used.txt out/c.txt\"\n"
+            } else {
+                ""
+            };
+            std::fs::write(
+                &wf,
+                format!(
+                    r#"
+[workflow]
+name = "invalid-filter"
+version = "1.0.0"
+[[rules]]
+name = "z_prep"
+output = ["qc/a.bam"]
+shell = "mkdir -p qc && printf a > qc/a.bam"
+[[rules]]
+name = "a_use"
+{optional_flag}
+input = {{ path = "qc", pattern = "{filter}" }}
+output = ["out/used.txt"]
+shell = "mkdir -p out && printf used > out/used.txt"
+{tail}
+"#
+                ),
+            )
+            .unwrap();
+            let (ok, dry, stderr) =
+                json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+            assert!(!ok, "filter={filter} optional={optional}: {dry}\n{stderr}");
+            assert_eq!(
+                dry["runnable"],
+                serde_json::json!(false),
+                "filter={filter} optional={optional}: {dry}"
+            );
+            let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+            if optional {
+                assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+                assert_eq!(
+                    dry["optional_skipped"],
+                    serde_json::json!([{"rule": "a_use", "missing": ["qc"]}]),
+                    "filter={filter}: {dry}"
+                );
+                let blocked = dry["blocked"].as_array().expect("blocked array");
+                assert!(
+                    blocked.iter().any(|b| {
+                        b["rule"] == "zz_c"
+                            && b["code"] == "OPTIONAL_DEPENDENCY"
+                            && b["optional_upstream"] == "a_use"
+                    }),
+                    "filter={filter}: {dry}"
+                );
+                assert_eq!(
+                    validate["optional_skipped"], dry["optional_skipped"],
+                    "filter={filter}: {validate}"
+                );
+                let executed = oxo_flow()
+                    .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(
+                    !executed.status.success(),
+                    "filter={filter} optional={optional}: blocked zz_c must fail"
+                );
+                let run_stderr = String::from_utf8_lossy(&executed.stderr);
+                assert!(
+                    run_stderr.contains("zz_c — blocked by skipped upstream dependency")
+                        && run_stderr.contains("a_use"),
+                    "filter={filter}: {run_stderr}"
+                );
+                assert!(!dir.path().join("out/used.txt").exists());
+                assert!(!dir.path().join("out/c.txt").exists());
+            } else {
+                assert_eq!(
+                    dry["missing_inputs"],
+                    serde_json::json!(["qc"]),
+                    "filter={filter}: {dry}"
+                );
+                assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+                let blocked = dry["blocked"].as_array().expect("blocked array");
+                assert!(
+                    blocked.iter().any(|b| {
+                        b["rule"] == "a_use" && b["code"] == "MISSING_SOURCE" && b["input"] == "qc"
+                    }),
+                    "filter={filter}: {dry}"
+                );
+                assert_eq!(
+                    validate["missing_inputs"],
+                    serde_json::json!(["qc"]),
+                    "filter={filter}: {validate}"
+                );
+                let executed = oxo_flow()
+                    .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(
+                    !executed.status.success(),
+                    "filter={filter} optional={optional}: missing source must fail"
+                );
+                let run_stderr = String::from_utf8_lossy(&executed.stderr);
+                assert!(
+                    run_stderr.contains("no rule produces it")
+                        && run_stderr.contains("a_use")
+                        && run_stderr.contains("qc"),
+                    "filter={filter}: {run_stderr}"
+                );
+                assert!(!dir.path().join("out/used.txt").exists());
+            }
+        }
+    }
+}

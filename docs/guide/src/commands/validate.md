@@ -133,11 +133,13 @@ effective config and workdir, issue #1646):
 `missing_inputs` therefore contains required-rule paths only, and
 `validate --json` and `dry-run --json` agree on both lists when they judge
 the same effective config and workdir. Classification is planned-producer
-aware (issue #1667): an optional input that is a declared concrete output
-(exact, glob, or directory path; `{config.*}` expanded; including
-`protected_output`, which is also a DAG producer claim) of an earlier rule in
-the DAG that will run is satisfiable, so it is not listed in
-`optional_skipped` on a clean tree; rules skipped by `when`, zero scatter
+aware (issue #1667): an optional input covered by a declared output (exact
+path, glob-input match, protected shell-glob claim, or directory path;
+`{config.*}` expanded; including `protected_output`, which is also a DAG
+producer claim) of an earlier rule in the DAG that will run is satisfiable,
+so it is not listed in `optional_skipped` on a clean tree. Ordinary `output`
+entries are literal file paths (`data[1].txt` never claims `data1.txt`); only
+`protected_output` declarations opt into shell-glob semantics. Rules skipped by `when`, zero scatter
 fan-out, tombstone deletion, or an optional skip itself do not satisfy a
 consumer. A non-optional rule blocked by a skipped optional chain (#1624)
 provides nothing, so a downstream optional rule fed by it is listed in
@@ -158,7 +160,9 @@ matches the pattern); the filter is `{config.*}`-expanded, supports glob
 character classes/ranges and `**` recursively like `glob::glob`, and a fixed
 directory name containing glob metacharacters (e.g. `qc[1]`) is matched
 literally — a `FilePatterns::Dir` without `pattern` is also a literal fixed
-directory and reports a missing source when absent. Remote storage URIs are unknown
+directory and reports a missing source when absent. Malformed filters such
+as `[abc` and `a**b` match nothing and are treated as unresolvable here and
+by dry-run/run. Remote storage URIs are unknown
 locally (never missing); an unknown remote input also vetoes an
 `optional = "any"` skip in the shared classification. `validate` has no `--workdir` or
 config-override flags and always resolves relative inputs against the

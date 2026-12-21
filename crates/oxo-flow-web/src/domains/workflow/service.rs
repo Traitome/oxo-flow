@@ -182,13 +182,20 @@ pub fn validate_pipeline(
     // a fan-out or config-routed output template must not surface as missing;
     // per-template sets also exclude the rule's own write-back outputs from
     // directory satisfaction.
-    let produced_by_template = oxo_flow_core::format::expanded_produced_paths_by_template(&config);
+    let produced_by_template =
+        oxo_flow_core::format::expanded_produced_paths_by_template_set(&config);
     let excluded_by_template = produced_by_template
         .as_ref()
-        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer);
-    let produced: std::collections::HashSet<String> = produced_by_template
+        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer_sets);
+    let produced = produced_by_template
         .as_ref()
-        .map(|by_template| by_template.values().flatten().cloned().collect())
+        .map(|by_template| {
+            let mut produced = oxo_flow_core::dag::ProducedPaths::default();
+            for paths in by_template.values() {
+                produced.extend(paths);
+            }
+            produced
+        })
         .unwrap_or_default();
     let mut missing_inputs: Vec<String> = Vec::new();
     for rule in &config.rules {
@@ -209,13 +216,14 @@ pub fn validate_pipeline(
             rule,
             &config.config_placeholder_values(),
         );
+        let filter_unresolvable = !input_kind.dir_filter_is_valid();
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
         for input in &rule.input {
             let expanded = oxo_flow_core::config::expand_config_vars_in_path(input, &config.config);
             if expanded.contains('{')
-                || oxo_flow_core::dag::input_is_produced_excluding(
+                || oxo_flow_core::dag::input_is_produced_excluding_paths(
                     &produced,
                     &expanded,
                     input_kind.clone(),
@@ -227,9 +235,10 @@ pub fn validate_pipeline(
             // base_dir comes from the caller; default to the server cwd.
             // Existence is the same check the CLI runs against the
             // workflow's directory.
-            let exists = base_dir
-                .map(|b| b.join(&*expanded).exists())
-                .unwrap_or(false);
+            let exists = !filter_unresolvable
+                && base_dir
+                    .map(|b| b.join(&*expanded).exists())
+                    .unwrap_or(false);
             if !exists {
                 missing_inputs.push(expanded);
             }

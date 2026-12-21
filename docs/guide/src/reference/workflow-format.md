@@ -815,7 +815,7 @@ memory = "32G"
 |---|---|---|---|
 | `name` | String | **Yes** | Unique rule identifier |
 | `input` | Array of strings | No | Input file paths. Optional (defaults to empty) — a rule with no `input` is legal (e.g. a pure producer or a setup step; pair it with `depends_on` when ordering matters) |
-| `output` | Array of strings | No | Output file paths. Optional (defaults to empty) — a shell-only rule with no declared outputs validates and runs; pair with `depends_on` for ordering |
+| `output` | Array of strings | No | Output file paths. Optional (defaults to empty) — a shell-only rule with no declared outputs validates and runs; pair with `depends_on` for ordering. Entries are literal paths: glob metacharacters such as `?`, `[`, or `*` in an ordinary output are filename characters, not patterns (only `protected_output` honors shell globs) |
 | `output_pattern` | String | No | Runtime-discovered output pattern: outputs enumerated by a filesystem scan after the rule completes; downstream consumers of its wildcard instantiate per discovered value. A `[[values]]` wildcard in the pattern is a plan-time fan-out trigger instead. Mutually exclusive with `output`/`transform`/`input_groups` — see [Runtime-Discovered Outputs](#runtime-discovered-outputs-output_pattern) |
 | `shell` | String | No | Shell command to execute |
 | `script` | String | No | Script file path with optional arguments (auto-detects the interpreter), or an interpreter-led command form such as `python scripts/gen.py --arg` |
@@ -858,7 +858,7 @@ memory = "32G"
 | `temporary` | Boolean | No | Delete the rule's outputs after a fully successful run once every dependent has completed, recording a tombstone so a future run regenerates them on demand (leaf rules keep their outputs) |
 | `scratch` | Boolean | No | Execute in an isolated per-instance scratch directory: inputs render as absolute paths, declared outputs written there move back to the main workdir and are verified, and the scratch is removed on success (preserved with a path note on failure). Use for tools that write fixed filenames or pollute the workdir. The scratch location can be offloaded to a configured `[engine]` scratch tier — see [Scratch tier ladder](#scratch-tier-ladder). Local-executor-only: cluster paths reject workflows whose runnable rules declare `scratch = true` before any submission |
 | `singleton` | Boolean | `false` | Declare a deliberate one-instance rule. A rule without a sample-domain binding in `output` runs exactly once; `singleton = true` silences the `lint` [W041](../reference/glossary.md#diagnostic-codes) warning for an unbound `{meta.<column>}` and opts out of the `{meta.<column>}`-implied sample fan-out. It does **not** soften the execution-time placeholder gate — a `{meta.*}` token that survives rendering (more than one metadata row and no sample-like binding) is still fatal, as are `{sample}`/`{group}`/`{input…}` survivors. A one-row metadata table is the supported constant read; use `{config.<key>}` for a true workflow constant |
-| `protected_output` | Array | No | Outputs the engine must never destroy: failure invalidation skips them (no delete, no move-aside to `<name>.oxo-failed`) and `oxo-flow clean` refuses them with a `(protected — skipped)` diagnostic, even with `--force`. Three pattern forms are honored: exact paths, `{wildcard}` patterns (`results/{sample}.bam`), and shell globs (`results/*.bam` — `*` does not cross `/`). Patterns the glob parser rejects (`***`, `a**b` mid-component forms, unterminated `[a-b` ranges) fail workflow validation — a protection typo is a hard error, never a silently unprotected file. Advisory in the remaining sense that the rule's own command can still overwrite them on a rerun |
+| `protected_output` | Array | No | Outputs the engine must never destroy: failure invalidation skips them (no delete, no move-aside to `<name>.oxo-failed`) and `oxo-flow clean` refuses them with a `(protected — skipped)` diagnostic, even with `--force`. Unlike ordinary `output` paths, entries here are patterns: exact paths, `{wildcard}` patterns (`results/{sample}.bam`), and shell globs (`results/*.bam` — `*` does not cross `/`) are all honored, and glob forms also act as DAG producer claims matching concrete/glob-input/directory consumers. Patterns the glob parser rejects (`***`, `a**b` mid-component forms, unterminated `[a-b` ranges) fail workflow validation — a protection typo is a hard error, never a silently unprotected file. Advisory in the remaining sense that the rule's own command can still overwrite them on a rerun |
 | `tags` | Array | No | Categorization tags (e.g., `["qc", "alignment"]`) |
 | `ancient` | Array | No | Inputs excluded from freshness tracking and input manifests — they never trigger re-execution (reference files; an engine wildcard in a declaration matches the expanded input structurally) |
 | `localrule` | Boolean | No | Pin the rule to local execution: cluster paths (`run --profile` with a `[cluster]` block, `oxo-flow cluster submit` real/`--dry-run`, and cluster-routed `dry-run --profile`, which marks the plan non-runnable/non-zero) refuse such rules — they fail before any submission/script write, naming every offender, because skipping them would unblock dependents while their outputs never materialize. Run workflows that use `localrule` on the local path (`oxo-flow run`); mixed local+cluster execution in one run needs a scheduler-side local executor and is not built yet (see [Resource Tuning](../how-to/resource-tuning.md)) |
@@ -2166,9 +2166,12 @@ executing a doomed shell command on missing files.
 
 Plan-time optional classification (`dry-run`, `validate --json`) is
 planned-producer aware (issue #1667): an optional input is satisfiable when it
-exists on disk **or** is a declared concrete output (exact, glob, or directory
-path; `{config.*}` expanded; including `protected_output`) of an earlier rule
-in topological plan order that will run or preserve its outputs.
+exists on disk **or** is covered by a declared output of an earlier rule in
+topological plan order (exact path, glob-input match, protected shell-glob
+claim, or directory path; `{config.*}` expanded) that will run or preserve
+its outputs. Ordinary `output` entries are literal file paths: a producer of
+`data[1].txt` or `data?.txt` never claims `data1.txt`; plain inputs may still
+use globs to match literal produced filenames.
 `protected_output` declarations are DAG producer claims too — including
 shell-glob forms such as `ref/*.secret`, which match concrete/glob/directory
 consumers and satisfy the missing-source gate — so a consumer ordering on a
@@ -2196,11 +2199,12 @@ satisfied only by a directory containing an entry matching the filter (or a
 planned output matching it); an empty or non-matching directory is missing in
 both planner and executor. The filter is `{config.*}`-expanded, supports glob
 character classes/ranges (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge
-cases like `glob::glob`, and `**` is recursive; malformed/unclosed classes
-are unresolvable. A fixed directory name with glob metacharacters (e.g.
-`qc[1]`) is matched literally, including a `FilePatterns::Dir` with no
-`pattern` (whose contents are still tracked in the input manifest and whose
-absence is a missing source). `validate --json` reads
+cases like `glob::glob`, and `**` is recursive; malformed filters such as
+`[abc` and `a**b` match nothing and are unresolvable consistently across
+dry-run, validate, readiness, and run. A fixed directory name with glob
+metacharacters (e.g. `qc[1]`) is matched literally, including a
+`FilePatterns::Dir` with no `pattern` (whose contents are still tracked in
+the input manifest and whose absence is a missing source). `validate --json` reads
 the default checkpoint read-only and silently for tombstone/preserved-output
 parity with dry-run. A clean-tree
 preview therefore agrees with `run`: an optional rule whose input an earlier

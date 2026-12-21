@@ -27,7 +27,14 @@ use crate::format::{Diagnostic, Severity};
 pub fn expanded_produced_paths(
     config: &WorkflowConfig,
 ) -> Option<std::collections::HashSet<String>> {
-    expand_for_plan(config).map(|expanded| crate::readiness::produced_paths(&expanded))
+    expanded_produced_path_set(config).map(|produced| produced.paths)
+}
+
+/// Origin-tagged version of [`expanded_produced_paths`] (issue #1668):
+/// ordinary outputs stay literal while glob-shaped `protected_output`
+/// declarations are tagged as patterns.
+pub fn expanded_produced_path_set(config: &WorkflowConfig) -> Option<crate::dag::ProducedPaths> {
+    expand_for_plan(config).map(|expanded| crate::readiness::produced_path_set(&expanded))
 }
 
 /// [`expanded_produced_paths`] grouped by authored rule template name, for
@@ -37,7 +44,21 @@ pub fn expanded_produced_paths(
 pub fn expanded_produced_paths_by_template(
     config: &WorkflowConfig,
 ) -> Option<std::collections::HashMap<String, std::collections::HashSet<String>>> {
-    expand_for_plan(config).map(|expanded| crate::readiness::produced_paths_by_template(&expanded))
+    expanded_produced_paths_by_template_set(config).map(|by_template| {
+        by_template
+            .into_iter()
+            .map(|(name, produced)| (name, produced.paths))
+            .collect()
+    })
+}
+
+/// Origin-tagged version of [`expanded_produced_paths_by_template`]
+/// (issue #1668), preserving protected shell-glob claims per rule template.
+pub fn expanded_produced_paths_by_template_set(
+    config: &WorkflowConfig,
+) -> Option<std::collections::HashMap<String, crate::dag::ProducedPaths>> {
+    expand_for_plan(config)
+        .map(|expanded| crate::readiness::produced_paths_by_template_set(&expanded))
 }
 
 /// Plan-expand a workflow (`apply_defaults` + `expand_wildcards`) exactly as
@@ -106,13 +127,18 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
     let expanded = expand_for_plan(config);
     let produced_by_template = expanded
         .as_ref()
-        .map(crate::readiness::produced_paths_by_template);
+        .map(crate::readiness::produced_paths_by_template_set);
     let excluded_by_template = produced_by_template
         .as_ref()
-        .map(crate::readiness::exclusive_outputs_by_producer);
-    let producible: Option<std::collections::HashSet<String>> = produced_by_template
-        .as_ref()
-        .map(|by_template| by_template.values().flatten().cloned().collect());
+        .map(crate::readiness::exclusive_outputs_by_producer_sets);
+    let producible: Option<crate::dag::ProducedPaths> =
+        produced_by_template.as_ref().map(|by_template| {
+            let mut produced = crate::dag::ProducedPaths::default();
+            for paths in by_template.values() {
+                produced.extend(paths);
+            }
+            produced
+        });
     let materialized = expanded
         .as_ref()
         .map(materialized_expand_inputs)
@@ -153,6 +179,7 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             std::collections::HashSet::new();
         let input_kind =
             crate::dag::InputPathKind::of_with_config(rule, &config.config_placeholder_values());
+        let filter_unresolvable = !input_kind.dir_filter_is_valid();
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
@@ -180,7 +207,7 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             if is_concrete
                 && !rule_gated_off
                 && !rule_scatter_empty
-                && !std::path::Path::new(&expanded_input).exists()
+                && (filter_unresolvable || !std::path::Path::new(&expanded_input).exists())
             {
                 // A concrete input is produced only when the expanded
                 // workflow actually declares that path. Expansion-domain
@@ -193,7 +220,7 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                 // infer the dependency edge, excluding the rule's own
                 // write-back outputs.
                 let generated_by_upstream = producible.as_ref().is_some_and(|produced| {
-                    crate::dag::input_is_produced_excluding(
+                    crate::dag::input_is_produced_excluding_paths(
                         produced,
                         &expanded_input,
                         input_kind.clone(),
@@ -276,7 +303,7 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                     continue;
                 }
                 let generated_by_upstream = producible.as_ref().is_some_and(|produced| {
-                    crate::dag::input_is_produced_excluding(
+                    crate::dag::input_is_produced_excluding_paths(
                         produced,
                         path,
                         crate::dag::InputPathKind::Plain,

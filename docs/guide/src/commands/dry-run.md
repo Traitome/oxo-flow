@@ -151,14 +151,17 @@ Rules are judged per sample:
   readiness — the executor skips them only when their inputs are still
   absent when the rule runs. Plan-time classification (shared by `dry-run`
   and `validate --json`) evaluates rules in topological order and treats an
-  optional input as satisfiable when it exists on disk **or** is a declared
-  concrete output (exact, glob, or directory path; `{config.*}` expanded;
-  including `protected_output`) of an earlier rule in the plan that will run
-  or preserve outputs (issue #1667). `protected_output` declarations are DAG
-  producer claims, including shell-glob forms (`ref/*.secret`), so the
-  producer is ordered before its consumers regardless of rule names or
-  `priority`, and glob claims satisfy concrete/glob/directory inputs
-  (issue #1668). Only outputs that still exist on disk count for
+  optional input as satisfiable when it exists on disk **or** is covered by a
+  declared output of an earlier rule in the plan that will run or preserve
+  outputs (exact path, glob-input match, protected shell-glob claim, or
+  directory path; `{config.*}` expanded; issue #1667). Ordinary `output`
+  entries are literal file paths: `data[1].txt` matches only that exact
+  filename and never claims `data1.txt`, even though plain inputs may be glob
+  patterns. Only `protected_output` declarations opt into shell-glob semantics
+  (`ref/*.secret`), and they are DAG producer claims too, so the producer is
+  ordered before its consumers regardless of rule names or `priority` and
+  protected glob claims satisfy concrete/glob/directory inputs (issue #1668).
+  Only outputs that still exist on disk count for
   up-to-date/preserved or fresh-skipped rules; preserved shell-glob
   declarations are expanded to their concrete existing files, so a surviving
   sibling never credits a deleted one and a deleted `protected_output` does
@@ -184,8 +187,9 @@ Rules are judged per sample:
   missing in both dry-run and the executor's optional gate. The `pattern`
   filter is `{config.*}`-expanded, supports glob character classes/ranges
   (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge cases like
-  `glob::glob`, and `**` is recursive; malformed/unclosed classes are
-  unresolvable. A fixed directory path containing glob metacharacters
+  `glob::glob`, and `**` is recursive; malformed/unclosed classes (for
+  example `[abc` or `a**b`) match nothing and are unresolvable consistently
+  across dry-run, validate, readiness, and the executor. A fixed directory path containing glob metacharacters
   (e.g. `qc[1]`) is matched literally — including a `FilePatterns::Dir`
   form with no `pattern` (missing such a directory is a missing source and
   its contents are tracked in the input manifest). If a genuinely

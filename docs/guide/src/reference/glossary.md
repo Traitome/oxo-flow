@@ -118,11 +118,13 @@ A rule whose declared inputs may be absent without failing the run. `optional
 input exists and skips only when none do. A skipped optional rule produces no
 outputs, so non-optional dependents that need those outputs are blocked
 instead of executing on missing files. Plan-time classification (`dry-run`,
-`validate --json`) credits declared concrete outputs (exact, glob, or
-directory paths; `{config.*}` expanded; including `protected_output`, which is
-a DAG producer claim ordered before its consumers, shell-glob forms included)
-of earlier rules that will run or preserve outputs that still exist on disk, so
-a clean-tree plan matches `run`; producers skipped by a false `when`, zero
+`validate --json`) credits declared outputs (exact path, glob-input match,
+directory path, or protected shell-glob claim; `{config.*}` expanded) of
+earlier rules that will run or preserve outputs that still exist on disk, so
+a clean-tree plan matches `run`; `protected_output` declarations are DAG
+producer claims ordered before their consumers. Ordinary `output` entries are literal file
+paths (`data[1].txt` never claims `data1.txt`); only `protected_output`
+entries opt into shell-glob matching. Producers skipped by a false `when`, zero
 scatter fan-out, tombstone deletion, an optional skip, or a non-optional rule
 blocked by a skipped optional chain do not satisfy a consumer, and the
 executor's optional-input gate runs before freshness (a fresh output with a
@@ -133,7 +135,8 @@ expand to concrete existing files (a deleted sibling is not credited). A
 patterned `input = { path, pattern }` optional directory input requires a
 matching entry; the filter is `{config.*}`-expanded, supports glob character
 classes/ranges and recursive `**`, and fixed directory paths are literal
-(including `FilePatterns::Dir` without `pattern`). `validate` reads the
+(including `FilePatterns::Dir` without `pattern`); malformed filters such as
+`[abc` and `a**b` match nothing and are unresolvable. `validate` reads the
 default checkpoint read-only and silently for tombstone/preserved parity
 (issues #1667/#1668). A
 skipped optional rule is a successful skip when nothing required depends on

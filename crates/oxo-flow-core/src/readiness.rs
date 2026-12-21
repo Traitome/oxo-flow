@@ -100,9 +100,9 @@ pub struct OptionalSkipScanner<'a> {
     config: &'a WorkflowConfig,
     base_dir: &'a std::path::Path,
     wildcard_values: std::collections::HashMap<String, String>,
-    produced_by_rule: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    produced_by_rule: std::collections::HashMap<String, crate::dag::ProducedPaths>,
     exclusive_by_rule: std::collections::HashMap<String, std::collections::HashSet<String>>,
-    planned_produced: std::collections::HashSet<String>,
+    planned_produced: crate::dag::ProducedPaths,
 }
 
 impl<'a> OptionalSkipScanner<'a> {
@@ -110,15 +110,15 @@ impl<'a> OptionalSkipScanner<'a> {
     /// planned producer has run yet.
     #[must_use]
     pub fn new(config: &'a WorkflowConfig, base_dir: &'a std::path::Path) -> Self {
-        let produced_by_rule = produced_paths_by_rule(config);
-        let exclusive_by_rule = exclusive_outputs_by_producer(&produced_by_rule);
+        let produced_by_rule = produced_paths_by_rule_set(config);
+        let exclusive_by_rule = exclusive_outputs_by_producer_sets(&produced_by_rule);
         Self {
             config,
             base_dir,
             wildcard_values: config_vars(config),
             produced_by_rule,
             exclusive_by_rule,
-            planned_produced: std::collections::HashSet::new(),
+            planned_produced: crate::dag::ProducedPaths::default(),
         }
     }
 
@@ -138,7 +138,7 @@ impl<'a> OptionalSkipScanner<'a> {
         if self.config.scatter_fan_out_is_empty(rule) {
             return None;
         }
-        crate::executor::checkpoint::optional_missing_inputs_with_planned(
+        crate::executor::checkpoint::optional_missing_inputs_with_planned_paths(
             rule,
             self.base_dir,
             &self.wildcard_values,
@@ -151,7 +151,7 @@ impl<'a> OptionalSkipScanner<'a> {
     /// effects) as available to later rules in topological order.
     pub fn record_rule(&mut self, rule_name: &str) {
         if let Some(paths) = self.produced_by_rule.get(rule_name) {
-            self.planned_produced.extend(paths.iter().cloned());
+            self.planned_produced.extend(paths);
         }
     }
 
@@ -160,19 +160,25 @@ impl<'a> OptionalSkipScanner<'a> {
     /// preserved/up-to-date and fresh-skipped rules: a raw glob must never
     /// prove every matching path (one surviving sibling cannot credit a
     /// deleted one), and a deleted `protected_output` must not satisfy a
-    /// later optional input.
+    /// later optional input. Ordinary outputs containing glob metacharacters
+    /// stay literal filenames and are never glob-expanded.
     pub fn record_existing_rule(&mut self, rule_name: &str) {
         if let Some(paths) = self.produced_by_rule.get(rule_name) {
-            for path in paths {
-                self.planned_produced
-                    .extend(existing_output_paths(self.base_dir, path));
+            for path in &paths.paths {
+                let is_glob = paths.glob_patterns.contains(path);
+                let existing = existing_output_paths(self.base_dir, path, is_glob);
+                self.planned_produced.paths.extend(existing);
             }
         }
     }
 }
 
-fn existing_output_paths(base_dir: &std::path::Path, path: &str) -> Vec<String> {
-    if crate::executor::checkpoint::is_glob_pattern(path) {
+fn existing_output_paths(
+    base_dir: &std::path::Path,
+    path: &str,
+    protected_glob: bool,
+) -> Vec<String> {
+    if protected_glob && crate::executor::checkpoint::is_glob_pattern(path) {
         let pattern = crate::executor::checkpoint::glob_pattern_under(base_dir, path);
         glob::glob(&pattern)
             .map(|paths| {
@@ -349,36 +355,51 @@ pub fn optional_skip_statuses_with_planned_producers_and_state(
     statuses
 }
 
-/// Concrete paths the workflow's rules declare as produced.
+/// Concrete paths the workflow's rules declare as produced, with
+/// `protected_output` shell-glob claims origin-tagged separately from
+/// ordinary literal `output` paths (issue #1668).
 ///
-/// The set is the expanded `output` list of every rule plus each rule's
-/// `protected_output` side effects concretized with the instance bindings
-/// the expansion pass recorded. Call it on an **expanded** config (after
-/// `apply_defaults` + `expand_wildcards`): every domain the expansion
-/// machinery understands — `[[sample_groups]]`, `[[pairs]]`, `scatter`
-/// (`values` / `values_from`), `[[values]]`, `sample_pattern` /
-/// `pairs_pattern`, and `expand_inputs` injections — is then materialized
-/// as concrete paths, so "is this path producible?" is answered
-/// conservatively: a template that matched no instance produces nothing.
+/// The set combines every rule's expanded `output` list (literal file paths,
+/// even when a filename contains glob metacharacters) with its
+/// `protected_output` side effects concretized with the instance bindings the
+/// expansion pass recorded; only glob-shaped `protected_output` declarations
+/// enter [`crate::dag::ProducedPaths::glob_patterns`]. Call it on an
+/// **expanded** config (after `apply_defaults` + `expand_wildcards`): every
+/// domain the expansion machinery understands — `[[sample_groups]]`,
+/// `[[pairs]]`, `scatter` (`values` / `values_from`), `[[values]]`,
+/// `sample_pattern` / `pairs_pattern`, and `expand_inputs` injections — is
+/// then materialized as concrete paths, so "is this path producible?" is
+/// answered conservatively: a template that matched no instance produces
+/// nothing.
 ///
 /// One definition shared by readiness (intermediates are not entry inputs)
 /// and `validate`/`lint`'s producer check, so the surfaces cannot disagree
 /// about whether a concrete input has a producer (audit C2 / round-2 B1).
 /// Callers must test input satisfaction with
-/// [`crate::dag::input_is_produced_excluding`] (passing the consuming rule's
-/// own outputs) or [`crate::dag::input_is_produced`], not raw `contains`: a
-/// directory input is satisfied by any produced path under it.
+/// [`crate::dag::input_is_produced_excluding_paths`] (passing the consuming
+/// rule's own outputs) or [`crate::dag::input_is_produced_paths`], not raw
+/// `contains`: a directory input is satisfied by any produced path under it
+/// and a protected glob claim matches concrete consumers.
 ///
-/// `produced_paths_by_rule` / `produced_paths_by_template` expose the same
-/// per-rule output sets so a rule's own write-back outputs can be excluded
-/// from directory satisfaction.
-pub fn produced_paths(config: &WorkflowConfig) -> std::collections::HashSet<String> {
+/// `produced_paths_by_rule_set` / `produced_paths_by_template_set` expose the
+/// same per-rule output sets so a rule's own write-back outputs can be
+/// excluded from directory satisfaction.
+pub fn produced_path_set(config: &WorkflowConfig) -> crate::dag::ProducedPaths {
     let wildcard_values = config_vars(config);
-    let mut produced: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut produced = crate::dag::ProducedPaths::default();
     for rule in &config.rules {
-        produced.extend(rule_produced_paths(config, rule, &wildcard_values));
+        produced.extend(&rule_produced_paths(config, rule, &wildcard_values));
     }
     produced
+}
+
+/// The declared output strings from [`produced_path_set`] as one set.
+///
+/// This flattened view cannot distinguish literal ordinary outputs from
+/// protected shell-glob claims; matching callers should use
+/// [`produced_path_set`] with [`crate::dag::input_is_produced_excluding_paths`].
+pub fn produced_paths(config: &WorkflowConfig) -> std::collections::HashSet<String> {
+    produced_path_set(config).paths
 }
 
 /// Concrete `protected_output` side effects one rule declares, expanded
@@ -447,16 +468,17 @@ pub fn protected_outputs_by_rule(
         .collect()
 }
 
-/// Concrete outputs one rule declares (config-expanded), including
-/// `protected_output` side effects.
+/// Concrete outputs one rule declares (config-expanded), with glob-shaped
+/// `protected_output` side effects tagged as patterns and ordinary `output`
+/// paths kept literal.
 fn rule_produced_paths(
     config: &WorkflowConfig,
     rule: &crate::rule::Rule,
     wildcard_values: &std::collections::HashMap<String, String>,
-) -> std::collections::HashSet<String> {
-    let mut produced = std::collections::HashSet::new();
+) -> crate::dag::ProducedPaths {
+    let mut produced = crate::dag::ProducedPaths::default();
     for output in rule.output.iter() {
-        produced.insert(crate::executor::checkpoint::expand_config_in_path(
+        produced.insert_literal(crate::executor::checkpoint::expand_config_in_path(
             output,
             wildcard_values,
         ));
@@ -465,16 +487,19 @@ fn rule_produced_paths(
     // (issue #865): a rule may declare expensive secondary artifacts
     // only in `protected_output` (deliberately absent from `output`),
     // and downstream `expand_inputs` consumers legitimately read them.
-    produced.extend(rule_protected_paths(config, rule, wildcard_values));
+    for protected in rule_protected_paths(config, rule, wildcard_values) {
+        produced.insert_protected(protected);
+    }
     produced
 }
 
-/// Produced paths grouped by the expanded rule's own name (fan-out instances
-/// keep their instance names). Used by readiness to exclude each rule's own
-/// write-back artifacts from directory satisfaction.
-pub fn produced_paths_by_rule(
+/// Produced path sets grouped by the expanded rule's own name (fan-out
+/// instances keep their instance names), with protected glob claims tagged
+/// separately. Used by readiness to exclude each rule's own write-back
+/// artifacts from directory satisfaction.
+pub fn produced_paths_by_rule_set(
     config: &WorkflowConfig,
-) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+) -> std::collections::HashMap<String, crate::dag::ProducedPaths> {
     let wildcard_values = config_vars(config);
     config
         .rules
@@ -488,16 +513,25 @@ pub fn produced_paths_by_rule(
         .collect()
 }
 
-/// Produced paths grouped by authored template name: fan-out instances fold
-/// back onto their source rule via `expansion_templates`, unexpanded rules
-/// keep their own name. Used by `validate`/`lint`/Web validation, which walk
-/// the authored rules, and by findings' `when_skipped_outputs` write-back
-/// guard.
-pub fn produced_paths_by_template(
+/// Flattened output strings from [`produced_paths_by_rule_set`].
+pub fn produced_paths_by_rule(
     config: &WorkflowConfig,
 ) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    produced_paths_by_rule_set(config)
+        .into_iter()
+        .map(|(name, produced)| (name, produced.paths))
+        .collect()
+}
+
+/// Produced path sets grouped by authored template name: fan-out instances
+/// fold back onto their source rule via `expansion_templates`, unexpanded
+/// rules keep their own name, with protected glob claims tagged separately.
+/// Used by `validate`/`lint`/Web validation, which walk the authored rules.
+pub fn produced_paths_by_template_set(
+    config: &WorkflowConfig,
+) -> std::collections::HashMap<String, crate::dag::ProducedPaths> {
     let wildcard_values = config_vars(config);
-    let mut by_template: std::collections::HashMap<String, std::collections::HashSet<String>> =
+    let mut by_template: std::collections::HashMap<String, crate::dag::ProducedPaths> =
         std::collections::HashMap::new();
     for rule in &config.rules {
         let template = config
@@ -507,9 +541,42 @@ pub fn produced_paths_by_template(
         by_template
             .entry(template)
             .or_default()
-            .extend(rule_produced_paths(config, rule, &wildcard_values));
+            .extend(&rule_produced_paths(config, rule, &wildcard_values));
     }
     by_template
+}
+
+/// Flattened output strings from [`produced_paths_by_template_set`].
+pub fn produced_paths_by_template(
+    config: &WorkflowConfig,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    produced_paths_by_template_set(config)
+        .into_iter()
+        .map(|(name, produced)| (name, produced.paths))
+        .collect()
+}
+
+fn exclusive_outputs_from_paths<'a>(
+    by_producer: impl Iterator<Item = (&'a str, &'a std::collections::HashSet<String>)>,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let entries: Vec<(&str, &std::collections::HashSet<String>)> = by_producer.collect();
+    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (_, outputs) in &entries {
+        for output in *outputs {
+            *counts.entry(output.as_str()).or_insert(0) += 1;
+        }
+    }
+    entries
+        .into_iter()
+        .map(|(producer, outputs)| {
+            let exclusive = outputs
+                .iter()
+                .filter(|output| counts.get(output.as_str()) == Some(&1))
+                .cloned()
+                .collect();
+            (producer.to_string(), exclusive)
+        })
+        .collect()
 }
 
 /// Filter per-producer output sets down to outputs that producer alone
@@ -519,28 +586,27 @@ pub fn produced_paths_by_template(
 /// dropped from every producer's set: directory matching must still credit
 /// a shared path to the *other* producer instead of excluding it because
 /// the consuming rule also declares it. Callers pass these exclusive sets
-/// to [`crate::dag::input_is_produced_excluding`] so a rule's own
+/// to [`crate::dag::input_is_produced_excluding_paths`] so a rule's own
 /// write-back output is ignored only when no upstream producer shares it.
 pub fn exclusive_outputs_by_producer(
     by_producer: &std::collections::HashMap<String, std::collections::HashSet<String>>,
 ) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
-    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for outputs in by_producer.values() {
-        for output in outputs {
-            *counts.entry(output.as_str()).or_insert(0) += 1;
-        }
-    }
-    by_producer
-        .iter()
-        .map(|(producer, outputs)| {
-            let exclusive = outputs
-                .iter()
-                .filter(|output| counts.get(output.as_str()) == Some(&1))
-                .cloned()
-                .collect();
-            (producer.clone(), exclusive)
-        })
-        .collect()
+    exclusive_outputs_from_paths(
+        by_producer
+            .iter()
+            .map(|(name, outputs)| (name.as_str(), outputs)),
+    )
+}
+
+/// [`exclusive_outputs_by_producer`] over origin-tagged produced path sets.
+pub fn exclusive_outputs_by_producer_sets(
+    by_producer: &std::collections::HashMap<String, crate::dag::ProducedPaths>,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    exclusive_outputs_from_paths(
+        by_producer
+            .iter()
+            .map(|(name, produced)| (name.as_str(), &produced.paths)),
+    )
 }
 
 /// Compute per-sample readiness on an expanded workflow config.
@@ -550,8 +616,18 @@ pub fn exclusive_outputs_by_producer(
 /// The executor spawns shells with that working directory, so readiness must
 /// judge existence from the same place or it predicts execution wrong.
 pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) -> ReadinessReport {
-    compute_readiness_with_probe(config, base_dir, |_rule, input| {
-        base_dir.join(input).exists()
+    let wildcard_values = config_vars(config);
+    compute_readiness_with_probe(config, base_dir, |rule, input| match &rule.input {
+        crate::rule::FilePatterns::Dir {
+            pattern: Some(filter),
+            ..
+        } => {
+            let dir = base_dir.join(input);
+            let filter =
+                crate::executor::checkpoint::expand_config_in_path(filter, &wildcard_values);
+            dir.is_dir() && crate::executor::checkpoint::glob_matches_under(&dir, &filter)
+        }
+        _ => base_dir.join(input).exists(),
     })
 }
 
@@ -602,10 +678,12 @@ pub fn compute_readiness_with_probe(
     // producing them is the DAG's job. Keep per-rule sets so a rule's own
     // write-back outputs under its input directory never satisfy itself
     // (outputs shared with another producer stay excluded from exclusion).
-    let produced_by_rule = produced_paths_by_rule(config);
-    let excluded_by_rule = exclusive_outputs_by_producer(&produced_by_rule);
-    let produced: std::collections::HashSet<String> =
-        produced_by_rule.values().flatten().cloned().collect();
+    let produced_by_rule = produced_paths_by_rule_set(config);
+    let excluded_by_rule = exclusive_outputs_by_producer_sets(&produced_by_rule);
+    let mut produced = crate::dag::ProducedPaths::default();
+    for paths in produced_by_rule.values() {
+        produced.extend(paths);
+    }
 
     let mut missing_by_sample: std::collections::HashMap<&str, Vec<String>> =
         std::collections::HashMap::new();
@@ -655,7 +733,7 @@ pub fn compute_readiness_with_probe(
             if input.is_empty()
                 || input.contains('{')
                 || (!is_dir_input && crate::executor::checkpoint::is_glob_pattern(&input))
-                || crate::dag::input_is_produced_excluding(
+                || crate::dag::input_is_produced_excluding_paths(
                     &produced,
                     &input,
                     input_kind.clone(),
@@ -1880,6 +1958,142 @@ mod planned_optional_tests {
                     },
                 ],
                 "intermediate {intermediate}: a blocked rule provides no outputs"
+            );
+        }
+    }
+
+    #[test]
+    fn literal_metachar_output_does_not_credit_different_optional_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = expanded(
+            r#"
+            [workflow]
+            name = "literal-metachar"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "prep"
+            output = ["data[1].txt"]
+            shell = "printf x > 'data[1].txt'"
+
+            [[rules]]
+            name = "opt"
+            optional = true
+            input = ["data1.txt"]
+            output = ["out/opt.txt"]
+            shell = "cp data1.txt out/opt.txt"
+            "#,
+        );
+        assert_eq!(
+            optional_skip_statuses_with_planned_producers(&config, dir.path()),
+            vec![OptionalSkipStatus {
+                rule: "opt".to_string(),
+                missing: vec!["data1.txt".to_string()],
+            }],
+            "ordinary output with glob metacharacters is literal"
+        );
+    }
+
+    #[test]
+    fn preserved_literal_metachar_output_is_recorded_as_literal() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("data[1].txt"), "x").unwrap();
+        let config = expanded(
+            r#"
+            [workflow]
+            name = "preserved-literal"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "a"
+            output = ["data[1].txt"]
+            shell = "true"
+
+            [[rules]]
+            name = "b"
+            optional = true
+            input = ["data[1].txt"]
+            output = ["out/b.txt"]
+            shell = "true"
+            "#,
+        );
+        let mut scan = OptionalSkipScanner::new(&config, dir.path());
+        scan.record_existing_rule("a");
+        let b = config.get_rule("b").expect("rule b");
+        assert_eq!(
+            scan.missing_for(b),
+            None,
+            "preserved literal output must not be glob-expanded away"
+        );
+    }
+
+    #[test]
+    fn invalid_dir_filter_does_not_match_planned_outputs() {
+        let dir = tempfile::tempdir().unwrap();
+        for (filter, skipped) in [("[abc", true), ("a**b", true), ("*.bam", false)] {
+            let config = expanded(&format!(
+                r#"
+                [workflow]
+                name = "invalid-filter"
+                version = "1.0.0"
+
+                [[rules]]
+                name = "prep"
+                output = ["qc/a.bam"]
+                shell = "true"
+
+                [[rules]]
+                name = "opt"
+                optional = true
+                input = {{ path = "qc", pattern = "{filter}" }}
+                output = ["out/opt.txt"]
+                shell = "true"
+                "#
+            ));
+            let statuses = optional_skip_statuses_with_planned_producers(&config, dir.path());
+            if skipped {
+                assert_eq!(
+                    statuses,
+                    vec![OptionalSkipStatus {
+                        rule: "opt".to_string(),
+                        missing: vec!["qc".to_string()],
+                    }],
+                    "filter {filter}"
+                );
+            } else {
+                assert!(statuses.is_empty(), "filter {filter}");
+            }
+        }
+    }
+
+    #[test]
+    fn readiness_treats_invalid_dir_filter_as_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("qc")).unwrap();
+        std::fs::write(dir.path().join("qc/a.bam"), "x").unwrap();
+        for (filter, missing) in [("[abc", true), ("a**b", true), ("*.bam", false)] {
+            let config = expanded(&format!(
+                r#"
+                [workflow]
+                name = "invalid-filter-readiness"
+                version = "1.0.0"
+
+                [[rules]]
+                name = "consume"
+                input = {{ path = "qc", pattern = "{filter}" }}
+                output = ["out.txt"]
+                shell = "true"
+                "#
+            ));
+            let report = compute_readiness(&config, dir.path());
+            assert_eq!(
+                report.missing_global,
+                if missing {
+                    vec!["qc".to_string()]
+                } else {
+                    Vec::new()
+                },
+                "filter {filter}"
             );
         }
     }

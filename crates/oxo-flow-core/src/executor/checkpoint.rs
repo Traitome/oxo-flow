@@ -3678,22 +3678,70 @@ pub fn optional_missing_inputs(
     workdir: &Path,
     wildcard_values: &HashMap<String, String>,
 ) -> Option<Vec<String>> {
-    optional_missing_inputs_with_planned(rule, workdir, wildcard_values, &HashSet::new(), None)
+    optional_missing_inputs_with_planned_impl(
+        rule,
+        workdir,
+        wildcard_values,
+        &HashSet::new(),
+        None,
+        None,
+    )
 }
 
 /// [`optional_missing_inputs`] with planned-producer awareness (issue #1667):
 /// an input absent on disk is also satisfiable when covered by
-/// `planned_produced` — the declared concrete outputs of earlier rules that
-/// will provide outputs in this plan. Matching uses the shared DAG matcher
-/// ([`crate::dag::input_is_produced_excluding`], covering exact, glob and
-/// directory inputs) and excludes `own_outputs` (the consuming rule's own
-/// exclusive write-back outputs). Engine wildcard and remote inputs keep the
-/// [`optional_missing_inputs`] semantics.
+/// `planned_produced` — the declared outputs of earlier rules that will
+/// provide outputs in this plan. Every entry in `planned_produced` is a
+/// literal path; use [`optional_missing_inputs_with_planned_paths`] when the
+/// caller tracks origin-tagged `protected_output` shell globs. Matching uses
+/// the shared DAG matcher ([`crate::dag::input_is_produced_excluding`],
+/// covering exact, glob and directory inputs) and excludes `own_outputs` (the
+/// consuming rule's own exclusive write-back outputs). Engine wildcard and
+/// remote inputs keep the [`optional_missing_inputs`] semantics.
 pub fn optional_missing_inputs_with_planned(
     rule: &Rule,
     workdir: &Path,
     wildcard_values: &HashMap<String, String>,
     planned_produced: &HashSet<String>,
+    own_outputs: Option<&HashSet<String>>,
+) -> Option<Vec<String>> {
+    optional_missing_inputs_with_planned_impl(
+        rule,
+        workdir,
+        wildcard_values,
+        planned_produced,
+        None,
+        own_outputs,
+    )
+}
+
+/// [`optional_missing_inputs_with_planned`] over origin-tagged
+/// [`crate::dag::ProducedPaths`]: ordinary output paths stay literal even
+/// when they contain glob metacharacters, while glob-shaped `protected_output`
+/// declarations match concrete consumers as shell globs (issue #1668).
+pub fn optional_missing_inputs_with_planned_paths(
+    rule: &Rule,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    planned_produced: &crate::dag::ProducedPaths,
+    own_outputs: Option<&HashSet<String>>,
+) -> Option<Vec<String>> {
+    optional_missing_inputs_with_planned_impl(
+        rule,
+        workdir,
+        wildcard_values,
+        &planned_produced.paths,
+        Some(&planned_produced.glob_patterns),
+        own_outputs,
+    )
+}
+
+fn optional_missing_inputs_with_planned_impl(
+    rule: &Rule,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    planned_produced: &HashSet<String>,
+    planned_glob_patterns: Option<&HashSet<String>>,
     own_outputs: Option<&HashSet<String>>,
 ) -> Option<Vec<String>> {
     if !rule.optional.is_optional() || rule.input.is_empty() {
@@ -3748,8 +3796,9 @@ pub fn optional_missing_inputs_with_planned(
         };
         let exists = disk_exists
             || (!planned_produced.is_empty()
-                && crate::dag::input_is_produced_excluding(
+                && crate::dag::input_is_produced_excluding_claims(
                     planned_produced,
+                    planned_glob_patterns.unwrap_or(&HashSet::new()),
                     &expanded,
                     input_kind.clone(),
                     own_outputs,

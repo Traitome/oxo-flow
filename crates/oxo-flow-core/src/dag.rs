@@ -58,6 +58,13 @@ pub struct WorkflowDag {
     /// pattern template is never mistaken for a concrete artifact.
     exact_output_to_node: HashMap<String, Vec<NodeIndex>>,
 
+    /// Per-rule `protected_output` declarations, tagged by origin. Those
+    /// entries are also registered in `output_to_node` for exact matching and
+    /// inference, but only they may act as shell-glob patterns when matching
+    /// concrete inputs; ordinary `output` strings stay literal file paths
+    /// even when they contain glob metacharacters (issue #1668).
+    protected_output_claims: HashMap<NodeIndex, HashSet<String>>,
+
     /// Consumer rule name → (expanded input path → producer rule names).
     /// Records which producers satisfy each input group so dead-node
     /// propagation can apply OR-per-output semantics (issue #340): an
@@ -134,6 +141,7 @@ impl WorkflowDag {
         let mut name_to_node = HashMap::new();
         let mut output_to_node: HashMap<String, Vec<NodeIndex>> = HashMap::new();
         let mut exact_output_to_node: HashMap<String, Vec<NodeIndex>> = HashMap::new();
+        let mut protected_output_claims: HashMap<NodeIndex, HashSet<String>> = HashMap::new();
         // Consumer name → expanded input → producer names (see
         // `input_producers`). Populated during edge inference below.
         let mut input_producers: HashMap<String, HashMap<String, HashSet<String>>> = HashMap::new();
@@ -226,6 +234,7 @@ impl WorkflowDag {
                     if !expanded.is_empty()
                         && !expanded.contains('{')
                         && crate::executor::checkpoint::is_glob_pattern(&expanded)
+                        && !protected_entries.contains(&expanded)
                     {
                         protected_entries.push(expanded);
                     }
@@ -239,10 +248,16 @@ impl WorkflowDag {
                 }
             }
             for protected in protected_entries {
-                let entry = output_to_node.entry(protected).or_default();
+                let entry = output_to_node.entry(protected.clone()).or_default();
                 if !entry.contains(&node) {
                     entry.push(node);
                 }
+                // Every protected declaration is origin-tagged; only the
+                // glob-shaped ones get pattern matchers below.
+                protected_output_claims
+                    .entry(node)
+                    .or_default()
+                    .insert(protected);
             }
         }
 
@@ -282,9 +297,13 @@ impl WorkflowDag {
                     .is_some_and(|claims| claims.contains(output))
             })
             .map(|(output, node)| {
+                let protected_glob = protected_output_claims
+                    .get(node)
+                    .is_some_and(|claims| claims.contains(output))
+                    && has_glob_chars(output);
                 let matcher = if output.contains('{') {
                     crate::wildcard::pattern_to_regex(output).ok()
-                } else if has_glob_chars(output) {
+                } else if protected_glob {
                     glob_pattern_to_regex(output)
                 } else {
                     None
@@ -345,6 +364,12 @@ impl WorkflowDag {
                     // same logical path expressed through different config keys
                     // still connects (see from_rules_with_config).
                     let input = expand(input);
+                    // A malformed declared directory filter is unresolvable:
+                    // it matches nothing, not even an exact same-string output
+                    // (issue #1668).
+                    if declared_dir.is_some_and(|matcher| !matcher.is_resolvable()) {
+                        return;
+                    }
                     // 1. Exact template-level match (legacy behavior, kept first).
                     //    Every producer declaring the same output string links —
                     //    shared-directory outputs must order ALL writers before
@@ -501,6 +526,7 @@ impl WorkflowDag {
             name_to_node,
             output_to_node,
             exact_output_to_node,
+            protected_output_claims,
             input_producers,
             hard_inputs,
         };
@@ -2025,18 +2051,32 @@ impl WorkflowDag {
         kind: InputPathKind,
         consumer: Option<&str>,
     ) -> Vec<&str> {
+        if !kind.dir_filter_is_valid() {
+            return Vec::new();
+        }
         let mut producers: BTreeSet<&str> = BTreeSet::new();
         for (output, nodes) in &self.output_to_node {
             let exact = output == input;
-            if !exact && !output_matches_input(output, input, &kind) {
-                continue;
-            }
+            let literal_match = !exact && output_matches_input(output, input, &kind, false);
+            let maybe_glob = has_glob_chars(output);
             for &node in nodes {
                 let name = self.graph[node].name.as_str();
                 // Exact self-output membership stays historical; glob and
                 // directory matches exclude the consumer's own write-back.
                 if !exact && consumer == Some(name) {
                     continue;
+                }
+                if !exact {
+                    let protected_glob = maybe_glob
+                        && self
+                            .protected_output_claims
+                            .get(&node)
+                            .is_some_and(|claims| claims.contains(output));
+                    let matches = literal_match
+                        || (protected_glob && output_matches_input(output, input, &kind, true));
+                    if !matches {
+                        continue;
+                    }
                 }
                 producers.insert(name);
             }
@@ -2055,15 +2095,7 @@ impl WorkflowDag {
         kind: InputPathKind,
         consumer: Option<&str>,
     ) -> bool {
-        self.output_to_node.iter().any(|(output, nodes)| {
-            let exact = output == input;
-            if !exact && !output_matches_input(output, input, &kind) {
-                return false;
-            }
-            nodes
-                .iter()
-                .any(|&node| exact || consumer != Some(self.graph[node].name.as_str()))
-        })
+        !self.producers_for_input(input, kind, consumer).is_empty()
     }
 
     /// Returns groups of rule names that can execute in parallel.
@@ -2367,6 +2399,21 @@ impl InputPathKind {
             _ => Self::Plain,
         }
     }
+
+    /// Whether a declared `FilePatterns::Dir` filter (if any) compiles as a
+    /// glob. Plain inputs and filter-less directories are always valid;
+    /// malformed filters (`[abc`, `a**b`) are unresolvable and match nothing
+    /// across the DAG, planner, readiness, and executor (issue #1668).
+    #[must_use]
+    pub fn dir_filter_is_valid(&self) -> bool {
+        match self {
+            Self::Plain => true,
+            Self::Dir { filter: None } => true,
+            Self::Dir {
+                filter: Some(filter),
+            } => glob_pattern_to_regex(filter).is_some(),
+        }
+    }
 }
 
 /// Matches producer outputs strictly under a directory input path,
@@ -2381,32 +2428,69 @@ impl InputPathKind {
 /// directory named `qc[1]` is not treated as a character class.
 struct DirectoryInputMatcher {
     prefix: String,
-    filter: Option<Regex>,
+    filter: DirectoryFilter,
+}
+
+/// A declared directory input's optional filter. An absent filter matches
+/// every entry under the directory; a malformed filter (`[abc`, `a**b`) is
+/// explicitly unresolvable and matches nothing, matching the executor's
+/// `glob_matches_under` (issue #1668).
+enum DirectoryFilter {
+    Any,
+    Pattern(Regex),
+    Invalid,
 }
 
 impl DirectoryInputMatcher {
     fn new(dir_path: &str, filter: Option<&str>) -> Self {
         let base = dir_path.trim_end_matches('/');
+        let filter = match filter {
+            None => DirectoryFilter::Any,
+            Some(pattern) => match glob_pattern_to_regex(pattern) {
+                Some(regex) => DirectoryFilter::Pattern(regex),
+                None => DirectoryFilter::Invalid,
+            },
+        };
         Self {
             prefix: format!("{base}/"),
-            filter: filter.and_then(glob_pattern_to_regex),
+            filter,
         }
     }
 
     fn matches(&self, output: &str) -> bool {
         output
             .strip_prefix(&self.prefix)
-            .is_some_and(|suffix| self.filter.as_ref().is_none_or(|re| re.is_match(suffix)))
+            .is_some_and(|suffix| match &self.filter {
+                DirectoryFilter::Any => true,
+                DirectoryFilter::Pattern(regex) => regex.is_match(suffix),
+                DirectoryFilter::Invalid => false,
+            })
+    }
+
+    fn is_resolvable(&self) -> bool {
+        !matches!(self.filter, DirectoryFilter::Invalid)
     }
 }
 
-/// Whether one declared producer output (concrete path or shell-glob pattern)
-/// satisfies a consumer input expression of `kind`.
+/// Whether one declared producer output satisfies a consumer input
+/// expression of `kind`.
 ///
-/// Exact equality is handled by callers for historical self-output semantics;
-/// this covers glob-output-to-concrete-input, glob-input-to-concrete-output,
-/// and directory matching (with a literal fixed directory path).
-fn output_matches_input(output: &str, input: &str, kind: &InputPathKind) -> bool {
+/// `output_is_glob_pattern` is true only for origin-tagged
+/// `protected_output` declarations: ordinary `output` strings are literal
+/// file paths even when they contain glob metacharacters, so they never
+/// match a different concrete input. Exact equality is handled by callers for
+/// historical self-output semantics; this covers protected-glob-to-concrete,
+/// glob-input-to-produced-path, and directory matching (with a literal fixed
+/// directory path).
+fn output_matches_input(
+    output: &str,
+    input: &str,
+    kind: &InputPathKind,
+    output_is_glob_pattern: bool,
+) -> bool {
+    if !kind.dir_filter_is_valid() {
+        return false;
+    }
     if output == input {
         return true;
     }
@@ -2420,11 +2504,15 @@ fn output_matches_input(output: &str, input: &str, kind: &InputPathKind) -> bool
             if input.ends_with('/') {
                 return DirectoryInputMatcher::new(input, None).matches(output);
             }
-            if has_glob_chars(output)
+            if output_is_glob_pattern
+                && has_glob_chars(output)
                 && glob_pattern_to_regex(output).is_some_and(|re| re.is_match(input))
             {
                 return true;
             }
+            // The input may itself be a glob; match it against the literal
+            // produced path string (ordinary outputs are not interpreted as
+            // patterns here).
             if has_glob_chars(input)
                 && glob_pattern_to_regex(input).is_some_and(|re| re.is_match(output))
             {
@@ -2435,18 +2523,68 @@ fn output_matches_input(output: &str, input: &str, kind: &InputPathKind) -> bool
     }
 }
 
+/// Declared producer paths with origin-tagged shell-glob claims (issue #1668).
+///
+/// Ordinary `output` entries are literal file paths, even when the filename
+/// contains glob metacharacters (`data?.txt`, `data[1].txt`). Only
+/// `protected_output` declarations opt into shell-glob semantics; those glob
+/// patterns are recorded in [`Self::glob_patterns`] separately from the
+/// literal paths in [`Self::paths`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProducedPaths {
+    /// Every declared path/pattern string verbatim (config-expanded).
+    pub paths: HashSet<String>,
+    /// Subset of [`Self::paths`] that comes from glob-shaped
+    /// `protected_output` declarations and may match other paths as a shell
+    /// glob.
+    pub glob_patterns: HashSet<String>,
+}
+
+impl ProducedPaths {
+    /// Insert an ordinary literal output path.
+    pub fn insert_literal(&mut self, path: String) {
+        self.paths.insert(path);
+    }
+
+    /// Insert a `protected_output` declaration, tagging it as a glob pattern
+    /// only when it contains glob metacharacters.
+    pub fn insert_protected(&mut self, path: String) {
+        if has_glob_chars(&path) {
+            self.glob_patterns.insert(path.clone());
+        }
+        self.paths.insert(path);
+    }
+
+    /// Merge another produced set into this one.
+    pub fn extend(&mut self, other: &Self) {
+        self.paths.extend(other.paths.iter().cloned());
+        self.glob_patterns
+            .extend(other.glob_patterns.iter().cloned());
+    }
+
+    /// Whether the set declares no paths.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+}
+
 /// Whether any path in `produced` satisfies the concrete `input`.
 ///
 /// Exact path matches always count. A glob input (`mapped/*.bam`) is matched
-/// against produced paths with the DAG's own glob matcher (issue #1667), and
-/// a shell-glob producer declaration (`ref/*.secret`) matches a concrete
-/// input (issue #1668). A directory input — a declared
-/// [`FilePatterns::Dir`] input, or a plain path `looks_like_directory`
-/// recognizes (trailing `/`, extensionless, …) — is also satisfied by any
-/// produced path strictly under the directory, matching the declared filter
-/// when present. This is the same matcher the DAG uses to infer edges, so a
-/// produced directory is never reported as a missing source and a truly
-/// unproduced one still is.
+/// against produced paths with the DAG's own glob matcher (issue #1667);
+/// ordinary produced paths are always literal strings. A directory input — a
+/// declared [`FilePatterns::Dir`] input, or a plain path
+/// `looks_like_directory` recognizes (trailing `/`, extensionless, …) — is
+/// also satisfied by any produced path strictly under the directory, matching
+/// the declared filter when present (an invalid filter matches nothing). This
+/// is the same matcher the DAG uses to infer edges, so a produced directory is
+/// never reported as a missing source and a truly unproduced one still is.
+///
+/// This raw-string entry point cannot tell a `protected_output` shell glob
+/// from a literal filename containing glob characters; it treats every entry
+/// literally. Use [`input_is_produced_paths`] with a [`ProducedPaths`] set to
+/// honor protected glob claims.
 #[must_use]
 pub fn input_is_produced(produced: &HashSet<String>, input: &str, kind: InputPathKind) -> bool {
     input_is_produced_excluding(produced, input, kind, None)
@@ -2464,6 +2602,9 @@ pub fn input_is_produced(produced: &HashSet<String>, input: &str, kind: InputPat
 /// an upstream rule emits the same path, the shared output must remain in
 /// `produced` and satisfy the directory input. Pass `None` when no rule
 /// context exists.
+///
+/// As with [`input_is_produced`], every entry is a literal path; use
+/// [`input_is_produced_excluding_paths`] to include protected glob claims.
 #[must_use]
 pub fn input_is_produced_excluding(
     produced: &HashSet<String>,
@@ -2471,12 +2612,70 @@ pub fn input_is_produced_excluding(
     kind: InputPathKind,
     excluded_outputs: Option<&HashSet<String>>,
 ) -> bool {
+    input_is_produced_excluding_impl(produced, None, input, kind, excluded_outputs)
+}
+
+/// Whether any declared path in `produced` satisfies `input`, honoring
+/// origin-tagged `protected_output` shell globs (issue #1668). Ordinary
+/// output paths with glob metacharacters remain literal.
+#[must_use]
+pub fn input_is_produced_paths(produced: &ProducedPaths, input: &str, kind: InputPathKind) -> bool {
+    input_is_produced_excluding_paths(produced, input, kind, None)
+}
+
+/// [`input_is_produced_paths`] with the consuming rule's producer-exclusive
+/// own produced paths excluded from non-exact matches.
+#[must_use]
+pub fn input_is_produced_excluding_paths(
+    produced: &ProducedPaths,
+    input: &str,
+    kind: InputPathKind,
+    excluded_outputs: Option<&HashSet<String>>,
+) -> bool {
+    input_is_produced_excluding_impl(
+        &produced.paths,
+        Some(&produced.glob_patterns),
+        input,
+        kind,
+        excluded_outputs,
+    )
+}
+
+/// Raw-set variant for callers that track declared paths and protected glob
+/// claims separately; ordinary paths stay literal unless they are in
+/// `glob_patterns`.
+#[must_use]
+pub fn input_is_produced_excluding_claims(
+    produced: &HashSet<String>,
+    glob_patterns: &HashSet<String>,
+    input: &str,
+    kind: InputPathKind,
+    excluded_outputs: Option<&HashSet<String>>,
+) -> bool {
+    input_is_produced_excluding_impl(produced, Some(glob_patterns), input, kind, excluded_outputs)
+}
+
+fn input_is_produced_excluding_impl(
+    produced: &HashSet<String>,
+    glob_patterns: Option<&HashSet<String>>,
+    input: &str,
+    kind: InputPathKind,
+    excluded_outputs: Option<&HashSet<String>>,
+) -> bool {
+    if !kind.dir_filter_is_valid() {
+        return false;
+    }
     if produced.contains(input) {
         return true;
     }
     produced.iter().any(|output| {
         !excluded_outputs.is_some_and(|excluded| excluded.contains(output))
-            && output_matches_input(output, input, &kind)
+            && output_matches_input(
+                output,
+                input,
+                &kind,
+                glob_patterns.is_some_and(|patterns| patterns.contains(output)),
+            )
     })
 }
 
@@ -4366,17 +4565,84 @@ mod tests {
         let dag = WorkflowDag::from_rules(&[producer, consumer]).unwrap();
         assert_eq!(dag.dependencies("use").unwrap(), vec!["prep"]);
         assert!(dag.input_has_producer("ref/a.secret", InputPathKind::Plain, Some("use")));
-        let produced: HashSet<String> = ["ref/*.secret"].into_iter().map(str::to_string).collect();
-        assert!(input_is_produced(
+        let mut produced = ProducedPaths::default();
+        produced.insert_protected("ref/*.secret".to_string());
+        assert!(input_is_produced_paths(
             &produced,
             "ref/a.secret",
             InputPathKind::Plain
         ));
-        assert!(!input_is_produced(
+        assert!(!input_is_produced_paths(
             &produced,
             "ref/sub/a.secret",
             InputPathKind::Plain
         ));
+        // Raw-string sets carry no origin tag: a glob-shaped entry there is
+        // literal, never a shell-glob claim.
+        let raw: HashSet<String> = ["ref/*.secret"].into_iter().map(str::to_string).collect();
+        assert!(!input_is_produced(
+            &raw,
+            "ref/a.secret",
+            InputPathKind::Plain
+        ));
+    }
+
+    #[test]
+    fn ordinary_glob_metachar_output_matches_literally() {
+        // Issue #1668 SHOULD: ordinary `output` entries are literal file
+        // paths, so `data[1].txt` never claims `data1.txt`.
+        let producer = make_rule("prep", vec![], vec!["data[1].txt"]);
+        let consumer = make_rule("use", vec!["data1.txt"], vec!["out/use.txt"]);
+        let dag = WorkflowDag::from_rules(&[producer, consumer]).unwrap();
+        assert!(dag.dependencies("use").unwrap().is_empty());
+        assert!(!dag.input_has_producer("data1.txt", InputPathKind::Plain, Some("use")));
+        assert!(dag.input_has_producer("data[1].txt", InputPathKind::Plain, Some("use")));
+
+        let mut literal = ProducedPaths::default();
+        literal.insert_literal("data[1].txt".to_string());
+        assert!(!input_is_produced_paths(
+            &literal,
+            "data1.txt",
+            InputPathKind::Plain
+        ));
+        assert!(input_is_produced_paths(
+            &literal,
+            "data[1].txt",
+            InputPathKind::Plain
+        ));
+
+        let mut protected = ProducedPaths::default();
+        protected.insert_protected("data[1].txt".to_string());
+        assert!(input_is_produced_paths(
+            &protected,
+            "data1.txt",
+            InputPathKind::Plain
+        ));
+    }
+
+    #[test]
+    fn invalid_dir_filter_matches_nothing_in_dag() {
+        let producer = make_rule("prep", vec![], vec!["qc/a.bam"]);
+        let cases: &[(Option<&str>, bool)] = &[
+            (Some("[abc"), false),
+            (Some("a**b"), false),
+            (Some("*.bam"), true),
+            (None, true),
+        ];
+        for (filter, matches) in cases {
+            let mut consumer = make_rule("consume", vec![], vec!["out.txt"]);
+            consumer.input = FilePatterns::Dir {
+                path: "qc".to_string(),
+                pattern: (*filter).map(str::to_string),
+            };
+            let kind = InputPathKind::of(&consumer);
+            let dag = WorkflowDag::from_rules(&[producer.clone(), consumer]).unwrap();
+            assert_eq!(
+                dag.input_has_producer("qc", kind, Some("consume")),
+                *matches,
+                "filter {filter:?}"
+            );
+        }
     }
 
     // ---- Post-expansion edge inference (wave 2-1) --------------------------
