@@ -243,11 +243,18 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                     )
                 });
                 if !generated_by_upstream {
+                    let missing_shape = match &input_kind {
+                        crate::dag::InputPathKind::Dir { filter } => MissingInputShape::Directory {
+                            filter: filter.as_deref(),
+                        },
+                        crate::dag::InputPathKind::Plain => MissingInputShape::File,
+                    };
                     push_missing_input(
                         diagnostics,
                         &rule.name,
                         &expanded_input,
                         rule.optional.is_optional(),
+                        missing_shape,
                     );
                 }
             }
@@ -326,7 +333,13 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                     )
                 });
                 if !generated_by_upstream {
-                    push_missing_input(diagnostics, &rule.name, path, rule.optional.is_optional());
+                    push_missing_input(
+                        diagnostics,
+                        &rule.name,
+                        path,
+                        rule.optional.is_optional(),
+                        MissingInputShape::File,
+                    );
                 }
             }
         }
@@ -379,15 +392,25 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
     }
 }
 
+/// Shape of a missing concrete input for diagnostic wording.
+#[derive(Clone, Copy)]
+enum MissingInputShape<'a> {
+    File,
+    Directory { filter: Option<&'a str> },
+}
+
 /// Emit the one missing-input diagnostic shape shared by declared inputs and
 /// materialized `expand_inputs` entries: optional rules warn (the executor
 /// skips them), an absent absolute path is E010, and every other absent
-/// relative path is W020.
+/// relative path is W020. Patterned directory inputs report the directory
+/// plus filter and the "missing or no matching entry" contract instead of
+/// claiming a file is absent (issue #1668 ninth review).
 fn push_missing_input(
     diagnostics: &mut Vec<Diagnostic>,
     rule_name: &str,
     path: &str,
     optional: bool,
+    shape: MissingInputShape<'_>,
 ) {
     let is_absolute = path.starts_with('/');
     let severity = if optional || !is_absolute {
@@ -395,25 +418,61 @@ fn push_missing_input(
     } else {
         Severity::Error
     };
+    let (message, suggestion) = match shape {
+        MissingInputShape::Directory {
+            filter: Some(filter),
+        } => (
+            format!(
+                "input directory '{path}' (pattern '{filter}') is missing or has no matching entry"
+            ),
+            if optional {
+                "this rule is optional — missing input will cause it to be skipped at execution time"
+                    .to_string()
+            } else if is_absolute {
+                "verify the absolute directory path and pattern; the directory must contain a matching entry before workflow execution"
+                    .to_string()
+            } else {
+                "verify the directory path relative to the workflow directory and that it contains a matching entry for the pattern, or ensure it is generated upstream"
+                    .to_string()
+            },
+        ),
+        MissingInputShape::Directory { filter: None } => (
+            format!("input directory '{path}' does not exist"),
+            if optional {
+                "this rule is optional — missing input will cause it to be skipped at execution time"
+                    .to_string()
+            } else if is_absolute {
+                "verify the absolute directory path; this directory must exist before workflow execution"
+                    .to_string()
+            } else {
+                "verify the directory path relative to the workflow directory or ensure it is generated upstream"
+                    .to_string()
+            },
+        ),
+        MissingInputShape::File => (
+            format!("input file '{path}' does not exist"),
+            if optional {
+                "this rule is optional — missing input will cause it to be skipped at execution time"
+                    .to_string()
+            } else if is_absolute {
+                "verify the absolute file path; this file must exist before workflow execution"
+                    .to_string()
+            } else {
+                "verify the file path relative to the workflow directory or ensure it is generated upstream"
+                    .to_string()
+            },
+        ),
+    };
     diagnostics.push(Diagnostic {
         severity,
-        message: format!("input file '{path}' does not exist"),
+        message,
         rule: Some(rule_name.to_string()),
         code: if severity == Severity::Error {
             "E010".to_string()
         } else {
             "W020".to_string()
         },
-        suggestion: Some(
-            if optional {
-                "this rule is optional — missing input will cause it to be skipped at execution time"
-            } else if is_absolute {
-                "verify the absolute file path; this file must exist before workflow execution"
-            } else {
-                "verify the file path relative to the workflow directory or ensure it is generated upstream"
-            }
-            .to_string(),
-        ),
+        suggestion: Some(suggestion),
         coercion_rule: None,
     });
 }

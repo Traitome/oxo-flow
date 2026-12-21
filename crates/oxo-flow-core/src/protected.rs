@@ -6,11 +6,11 @@
 //! (one of them failed open: an unparseable pattern read as "unprotected"
 //! and the engine deleted a file the user asked to protect).
 //!
-//! Config validation rejects patterns the glob parser refuses (`***`,
-//! mid-component `**`, invalid `[a-b]` ranges) so a protection typo is a
-//! hard error at load time. At match time an unparseable pattern fails
-//! closed — it protects — as defense in depth for callers that skip
-//! config validation.
+//! Config validation rejects patterns the glob parser/component validator
+//! refuses (`***`, mid-component `**`, invalid `[a-b]` ranges, and classes
+//! containing `/`) so a protection typo is a hard error at load time. At
+//! match time an unparseable pattern fails closed — it protects — as defense
+//! in depth for callers that skip config validation.
 
 use glob::MatchOptions;
 
@@ -51,16 +51,23 @@ pub fn wildcard_to_glob(pattern: &str) -> String {
 }
 
 /// Validate one `protected_output` declaration. Returns a human-readable
-/// reason when the glob parser refuses it — config validation surfaces this
-/// as a hard error so the pattern can never silently degrade to
-/// "unprotected" on a destroy path.
+/// reason when the glob parser or shared component validator refuses it —
+/// config validation surfaces this as a hard error so the pattern can never
+/// silently degrade to "unprotected" on a destroy path.
 ///
 /// # Errors
-/// The glob parser's rejection reason for the (wildcard-converted) pattern.
+/// The parser/validator rejection reason for the (wildcard-converted)
+/// pattern.
 pub fn validate_protected_pattern(pattern: &str) -> Result<(), String> {
-    glob::Pattern::new(&wildcard_to_glob(pattern))
-        .map(|_| ())
-        .map_err(|error| format!("invalid protected_output pattern {pattern:?}: {error}"))
+    let glob = wildcard_to_glob(pattern);
+    glob::Pattern::new(&glob)
+        .map_err(|error| format!("invalid protected_output pattern {pattern:?}: {error}"))?;
+    if !crate::dag::glob_pattern_is_valid(&glob) {
+        return Err(format!(
+            "invalid protected_output pattern {pattern:?}: unsupported glob syntax"
+        ));
+    }
+    Ok(())
 }
 
 /// Whether one protected-output declaration covers a candidate path
@@ -68,16 +75,31 @@ pub fn validate_protected_pattern(pattern: &str) -> Result<(), String> {
 /// output exists on disk). Honored forms: exact literal paths, `{wildcard}`
 /// patterns, and shell-glob patterns.
 ///
-/// Fail-closed: an unparseable pattern protects the candidate — the user's
-/// intent was to protect, and config validation rejects such patterns
+/// Pattern and candidate are normalized with the DAG's shared path spelling
+/// (`./`, repeated `/`, `/./`) and validated with the shared component
+/// validator (issue #1668 ninth review), so protection agrees with DAG
+/// matching. Fail-closed: an unparseable pattern protects the candidate — the
+/// user's intent was to protect, and config validation rejects such patterns
 /// upstream.
 #[must_use]
 pub fn protected_pattern_matches(pattern: &str, candidate: &str) -> bool {
     if pattern == candidate {
         return true;
     }
-    match glob::Pattern::new(&wildcard_to_glob(pattern)) {
-        Ok(pat) => pat.matches_with(candidate, match_options()),
+    let glob = wildcard_to_glob(pattern);
+    if !crate::dag::glob_pattern_is_valid(&glob) {
+        tracing::warn!(
+            "invalid protected_output pattern {pattern:?} — treating candidates as protected"
+        );
+        return true;
+    }
+    let normalized_pattern = crate::dag::normalize_glob_pattern(&glob);
+    let normalized_candidate = crate::dag::normalize_glob_pattern(candidate);
+    if normalized_pattern == normalized_candidate {
+        return true;
+    }
+    match glob::Pattern::new(&normalized_pattern) {
+        Ok(pat) => pat.matches_with(&normalized_candidate, match_options()),
         Err(error) => {
             tracing::warn!(
                 "invalid protected_output pattern {pattern:?} ({error}) — treating candidates as protected"
@@ -131,5 +153,47 @@ mod tests {
         assert!(validate_protected_pattern("results/*.bam").is_ok());
         assert!(validate_protected_pattern("results/{sample}.bam").is_ok());
         assert!(protected_pattern_matches("***", "anything/at/all"));
+    }
+
+    #[test]
+    fn protected_pattern_normalizes_path_spellings() {
+        for spelling in [
+            "./ref/*.secret",
+            "ref//*.secret",
+            "ref/./*.secret",
+            ".//ref/./*.secret",
+        ] {
+            assert!(
+                validate_protected_pattern(spelling).is_ok(),
+                "spelling {spelling}"
+            );
+            for candidate in ["ref/a.secret", "./ref//a.secret"] {
+                assert!(
+                    protected_pattern_matches(spelling, candidate),
+                    "spelling {spelling} must match candidate {candidate}"
+                );
+            }
+            assert!(
+                !protected_pattern_matches(spelling, "ref/a.txt"),
+                "spelling {spelling} must not match an unrelated output"
+            );
+        }
+        assert!(protected_pattern_matches("ref/*.secret", "./ref/a.secret"));
+    }
+
+    #[test]
+    fn protected_validation_rejects_component_split_classes() {
+        for bad in [
+            "ref/[/]",
+            "ref/[a/]",
+            "ref/[a/b]",
+            "ref/a[/b]",
+            "ref/[!a/b]",
+        ] {
+            assert!(
+                validate_protected_pattern(bad).is_err(),
+                "slash class {bad} must be rejected"
+            );
+        }
     }
 }

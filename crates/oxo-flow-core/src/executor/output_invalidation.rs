@@ -368,6 +368,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn protected_path_spelling_variants_survive_failure_cleanup() {
+        for protected in [
+            "./ref/*.secret",
+            "ref//*.secret",
+            "ref/./*.secret",
+            ".//ref/./*.secret",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+            let rule = rule_with_protected(&["ref/a.secret"], &[protected]);
+            let values = HashMap::new();
+            let snapshots = snapshot_outputs(&rule, dir.path(), &values);
+            assert!(
+                snapshots[0].protected,
+                "spelling {protected} must flag the output as protected"
+            );
+            std::fs::write(dir.path().join("ref/a.secret"), b"partial").unwrap();
+            invalidate_failed_outputs(&snapshots).await;
+            assert!(
+                dir.path().join("ref/a.secret").exists(),
+                "spelling {protected} must survive failure cleanup"
+            );
+        }
+        // Candidate spelling normalization too: a literal output written as
+        // `./ref/a.secret` is protected by `ref/*.secret`.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+        let rule = rule_with_protected(&["./ref/a.secret"], &["ref/*.secret"]);
+        let values = HashMap::new();
+        let snapshots = snapshot_outputs(&rule, dir.path(), &values);
+        assert!(snapshots[0].protected);
+        std::fs::write(dir.path().join("ref/a.secret"), b"partial").unwrap();
+        invalidate_failed_outputs(&snapshots).await;
+        assert!(dir.path().join("ref/a.secret").exists());
+    }
+
+    #[tokio::test]
     async fn protected_modified_output_is_never_moved_aside() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("out.txt"), b"user-data").unwrap();

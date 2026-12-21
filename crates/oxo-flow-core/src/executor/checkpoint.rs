@@ -3508,13 +3508,16 @@ fn recursive_glob_parts(base_dir: &Path, pattern: &str) -> RecursiveGlobParts {
         if absolute && index == 0 {
             continue;
         }
-        if literal_prefix && !component.is_empty() && !is_glob_pattern(component) {
-            root.push(component);
+        if literal_prefix
+            && !component.is_empty()
+            && let Some(literal) = crate::dag::literal_glob_component(component)
+        {
+            root.push(literal);
             has_literal_prefix = true;
-        } else {
-            literal_prefix = false;
-            rest.push(component);
+            continue;
         }
+        literal_prefix = false;
+        rest.push(component);
     }
     RecursiveGlobParts {
         root,
@@ -3600,11 +3603,12 @@ fn glob_paths_for_pattern(
         // review).
         matches.push(parts.root.clone());
     }
-    walk_recursive_glob(
+    let _ = walk_recursive_glob(
         &parts.root,
         "",
         &regex,
         parts.trailing_slash,
+        true,
         &mut ancestors,
         &mut matches,
     )?;
@@ -3612,19 +3616,45 @@ fn glob_paths_for_pattern(
     Ok(matches)
 }
 
+/// Returns `Ok(false)` for an unreadable child directory (skipped, including
+/// its own match if it had matched) and `Ok(true)` for a readable directory;
+/// an unreadable root is an explicit `Err`.
 fn walk_recursive_glob(
     dir: &Path,
     relative_prefix: &str,
     regex: &Regex,
     trailing_slash: bool,
+    is_root: bool,
     ancestors: &mut Vec<PathBuf>,
     matches: &mut Vec<PathBuf>,
-) -> std::result::Result<(), String> {
-    let entries = std::fs::read_dir(dir)
-        .map_err(|e| format!("glob error: cannot read directory {}: {e}", dir.display()))?;
-    let mut entries = entries
-        .collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(|e| format!("glob error: cannot read directory {}: {e}", dir.display()))?;
+) -> std::result::Result<bool, String> {
+    // An unreadable root is surfaced explicitly as an error; an unreadable
+    // child subtree is skipped so the rest of the pattern still matches,
+    // mirroring `glob::glob` callers that filter error entries
+    // (issue #1668 ninth review).
+    let read_dir = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(_) if !is_root => return Ok(false),
+        Err(error) => {
+            return Err(format!(
+                "glob error: cannot read directory {}: {error}",
+                dir.display()
+            ));
+        }
+    };
+    let mut entries: Vec<std::fs::DirEntry> = Vec::new();
+    for entry in read_dir {
+        match entry {
+            Ok(entry) => entries.push(entry),
+            Err(error) if is_root => {
+                return Err(format!(
+                    "glob error: cannot read directory {}: {error}",
+                    dir.display()
+                ));
+            }
+            Err(_) => {}
+        }
+    }
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
         // Match `glob::glob`'s UTF-8 path matching: skip non-UTF-8 names
@@ -3648,27 +3678,34 @@ fn walk_recursive_glob(
         let is_dir = metadata.is_dir();
         let matched = regex.is_match(&relative)
             || (trailing_slash && is_dir && regex.is_match(&format!("{relative}/")));
-        if matched {
-            matches.push(path.clone());
-        }
-        if is_dir {
-            let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            if !ancestors.contains(&identity) {
-                ancestors.push(identity);
-                let result = walk_recursive_glob(
-                    &path,
-                    &relative,
-                    regex,
-                    trailing_slash,
-                    ancestors,
-                    matches,
-                );
-                ancestors.pop();
-                result?;
+        if !is_dir {
+            if matched {
+                matches.push(path);
             }
+            continue;
+        }
+        let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let readable = if ancestors.contains(&identity) {
+            true
+        } else {
+            ancestors.push(identity);
+            let result = walk_recursive_glob(
+                &path,
+                &relative,
+                regex,
+                trailing_slash,
+                false,
+                ancestors,
+                matches,
+            );
+            ancestors.pop();
+            result?
+        };
+        if matched && readable {
+            matches.push(path);
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 fn collect_pattern_entries(
@@ -7155,6 +7192,81 @@ mod tests {
             elapsed < std::time::Duration::from_millis(500),
             "literal-prefix pruning must skip the 10k-file sibling (took {elapsed:?})"
         );
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_glob_skips_unreadable_child_subtrees() {
+        use std::os::unix::fs::PermissionsExt;
+        let wd = temp_workdir("glob-unreadable-child");
+        write_file(&wd, "ref/a.txt", "a");
+        write_file(&wd, "ref/locked/x.txt", "x");
+        std::fs::set_permissions(
+            wd.join("ref/locked"),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+        let all = resolve_pattern_paths(&wd, "**/*.txt");
+        let anchored = resolve_pattern_paths(&wd, "ref/**/*.txt");
+        let broad = resolve_pattern_paths(&wd, "ref/**");
+        let matched = glob_matches_under(&wd, "ref/**/*.txt");
+        let rule = list_rule("r", &["ref/**/*.txt"]);
+        let manifest = snapshot(&rule, &wd);
+        let _ = std::fs::set_permissions(
+            wd.join("ref/locked"),
+            std::fs::Permissions::from_mode(0o755),
+        );
+        assert_eq!(all, vec![wd.join("ref/a.txt")]);
+        assert_eq!(anchored, vec![wd.join("ref/a.txt")]);
+        assert_eq!(
+            broad,
+            vec![wd.join("ref/a.txt")],
+            "unreadable matched directory itself is skipped"
+        );
+        assert!(matched);
+        let manifest = manifest.expect("readable match must not be aborted by a child error");
+        assert_eq!(manifest.len(), 1);
+        assert_eq!(manifest[0].path, "ref/a.txt");
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_glob_root_read_error_is_explicit() {
+        use std::os::unix::fs::PermissionsExt;
+        let wd = temp_workdir("glob-unreadable-root");
+        write_file(&wd, "ref/a.txt", "a");
+        std::fs::set_permissions(wd.join("ref"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let direct = glob_paths_for_pattern(&wd, "ref/**/*.txt");
+        let resolved = resolve_pattern_paths(&wd, "ref/**/*.txt");
+        let matched = glob_matches_under(&wd, "ref/**/*.txt");
+        let _ = std::fs::set_permissions(wd.join("ref"), std::fs::Permissions::from_mode(0o755));
+        assert!(
+            direct.is_err(),
+            "an unreadable literal root is an explicit error, not silently empty"
+        );
+        assert!(resolved.is_empty());
+        assert!(!matched);
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_glob_unescapes_bracket_literal_prefixes() {
+        use std::os::unix::fs::PermissionsExt;
+        let wd = temp_workdir("glob-escaped-prefix");
+        write_file(&wd, "qc[1]/a.txt", "a");
+        write_file(&wd, "locked/b.txt", "b");
+        std::fs::set_permissions(wd.join("locked"), std::fs::Permissions::from_mode(0o000))
+            .unwrap();
+        let bare = resolve_pattern_paths(&wd, "qc[[]1]/**/*.txt");
+        let dotted = resolve_pattern_paths(&wd, "./qc[[]1]/**/*.txt");
+        let matched = glob_matches_under(&wd, "qc[[]1]/**/*.txt");
+        let _ = std::fs::set_permissions(wd.join("locked"), std::fs::Permissions::from_mode(0o755));
+        assert_eq!(bare, vec![wd.join("qc[1]/a.txt")]);
+        assert_eq!(dotted, vec![wd.join("qc[1]/a.txt")]);
+        assert!(matched);
         let _ = std::fs::remove_dir_all(&wd);
     }
 

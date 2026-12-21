@@ -148,14 +148,21 @@ glob character classes/ranges and recursive `**` (any depth including zero;
 trailing `/**` matches direct and nested files while requiring at least one
 component; patterns ending in `/` match directory entries) in both the
 filesystem walk and producer/overlap matching. Recursive patterns normalize
-`./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes prune
-the walk to their subtree; the walk follows symlinked directories with
-ancestor-chain cycle detection (distinct aliases each enumerated, loops
-terminated). Dangling symlinks and non-UTF-8 names are excluded everywhere
-(including unfiltered directory scans and preserved shell-glob expansion), and
-fixed directory paths are literal (including `FilePatterns::Dir` without
-`pattern`); malformed filters such as `[abc`, `a**b`, or classes containing
-`/` (`ref/[/]`, `ref/[a/b]`) match nothing and are unresolvable.
+`./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes
+(including bracket-escaped literal components such as `qc[[]1]`) prune the
+walk to their subtree; directory-input path spellings normalize `.`/`./`,
+repeated `/`, and `/./` for declared paths and literal producer outputs. The
+walk follows symlinked directories with ancestor-chain cycle detection
+(distinct aliases each enumerated, loops terminated; a pattern whose literal
+root resolves through a loop alias to a lexical ancestor is excluded
+entirely) and skips unreadable child subtrees so readable matches survive (an
+unreadable literal root remains an explicit error). Dangling symlinks and
+non-UTF-8 names are excluded everywhere (including unfiltered directory scans
+and preserved shell-glob expansion), and fixed directory paths are literal
+(including `FilePatterns::Dir` without `pattern`); malformed filters such as
+`[abc`, `a**b`, or classes containing `/` (`ref/[/]`, `ref/[a/b]`) match
+nothing and are unresolvable; protected-output patterns normalize the same
+path spellings on every destroy path.
 `validate` reads the
 default checkpoint read-only and silently for tombstone/preserved parity
 (issues #1667/#1668). A
@@ -699,7 +706,7 @@ for the field semantics.
 | `W017` | Input path is absolute |
 | `W018` | Input path references a home directory |
 | `W019` | Rule executes a command but declares no outputs |
-| `W020`/`W021`/`W022` | A missing relative input file (`W020`), or a `pre_exec`/`on_success`/`on_failure` hook containing a dangerous pattern. A directory input (trailing `/`, extensionless path, or declared `{ path, pattern }`) is not missing when any upstream rule declares an output under it; the consuming rule's own write-back outputs do not count unless an upstream rule also declares that shared path. `W021` also labels a `script` that references another rule's output without an ordering edge (`depends_on`) |
+| `W020`/`W021`/`W022` | A missing relative input file (`W020`), or a `pre_exec`/`on_success`/`on_failure` hook containing a dangerous pattern. A directory input (trailing `/`, extensionless path, or declared `{ path, pattern }`) is not missing when any upstream rule declares an output under it; the consuming rule's own write-back outputs do not count unless an upstream rule also declares that shared path. A patterned directory with no matching entry reports `input directory '<path>' (pattern '<filter>') is missing or has no matching entry` rather than claiming a file is absent. `W021` also labels a `script` that references another rule's output without an ordering edge (`depends_on`) |
 | `W023` | Shell command uses flagged idioms (`$()`, backticks, `rm -rf`, `chmod 777`, `eval`, curl-pipe-shell) — aggregated one diagnostic per command; common in bioinformatics scripts, verify intentional |
 | `W024` | A wildcard has no declared source — it will stay literal at run time. Shell `${VAR}` parameter expansion is not a wildcard (the shell surface uses the execution-time gate's shell-aware scan; path surfaces keep the plain scan). Also surfaced by `validate` (as a warning, exit 0), so the first gate in the validate → dry-run → run path is not silent about it |
 | `W025` | Legacy `threads =`/`memory =` keys under the rule body (use `resources.`) |

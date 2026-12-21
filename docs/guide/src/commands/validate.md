@@ -178,10 +178,15 @@ planned output matches the pattern); a filter matching a directory entry
 nested ones while requiring at least one component, and patterns ending in `/`
 match directory entries) in both the filesystem walk and producer matching.
 Recursive patterns normalize `./`, repeated `/`, and `/./` like `glob::glob`,
-and literal prefixes prune the walk to their subtree. The recursive walk
-follows symlinked directories with ancestor-chain cycle detection (distinct
-aliases each enumerated, loops terminated) and excludes dangling symlinks and
-non-UTF-8 names so they never count as present. A fixed
+and literal prefixes (including bracket-escaped literal components such as
+`qc[[]1]`) prune the walk to their subtree. Directory-input path spellings
+normalize `.`/`./`, repeated `/`, and `/./`. The recursive walk follows
+symlinked directories with ancestor-chain cycle detection (distinct aliases
+each enumerated, loops terminated; a pattern whose literal root resolves
+through a loop alias to a lexical ancestor is excluded entirely) and skips
+unreadable child subtrees so readable matches survive (an unreadable literal
+root remains an explicit error). It excludes dangling symlinks and non-UTF-8
+names so they never count as present. A fixed
 directory name containing glob metacharacters (e.g. `qc[1]`) is
 matched literally — a `FilePatterns::Dir` without `pattern` is also a literal
 fixed directory and reports a missing source when absent. Malformed filters

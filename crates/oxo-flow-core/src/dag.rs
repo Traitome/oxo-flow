@@ -2230,31 +2230,108 @@ fn glob_syntax_is_valid(pattern: &str) -> bool {
             .all(|component| glob::Pattern::new(component).is_ok())
 }
 
-/// Normalize a glob pattern the way `glob::glob` does before matching:
-/// drop empty and `.` path components, preserve a leading root and a trailing
-/// separator (issue #1668 eighth review). `..` stays a literal component.
-pub(crate) fn normalize_glob_pattern(pattern: &str) -> String {
-    let absolute = pattern.starts_with('/');
-    let trailing_slash = pattern.ends_with('/');
-    let components: Vec<&str> = pattern
+/// Shared path-spelling normalizer for directory inputs, literal outputs,
+/// and protected paths (issue #1668 ninth review): drop empty and `.`
+/// components while preserving a leading `/`, a trailing `/` on non-root
+/// paths, `..`, and literal glob metacharacters. Relative root spellings
+/// (`.`, `./`, `./.`) normalize to the empty root prefix.
+pub(crate) fn normalize_path_spelling(path: &str) -> String {
+    let absolute = path.starts_with('/');
+    let trailing_slash = path.ends_with('/');
+    let components: Vec<&str> = path
         .split('/')
         .filter(|component| !component.is_empty() && *component != ".")
         .collect();
-    let mut normalized = if components.is_empty() {
-        if absolute {
+    if components.is_empty() {
+        return if absolute {
             "/".to_string()
         } else {
-            ".".to_string()
-        }
-    } else if absolute {
+            String::new()
+        };
+    }
+    let mut normalized = if absolute {
         format!("/{}", components.join("/"))
     } else {
         components.join("/")
     };
-    if trailing_slash && !normalized.ends_with('/') {
+    if trailing_slash {
         normalized.push('/');
     }
     normalized
+}
+
+/// Normalize a glob pattern the way `glob::glob` does before matching:
+/// drop empty and `.` path components, preserve a leading root and a trailing
+/// separator (issue #1668 eighth review). `..` stays a literal component.
+pub(crate) fn normalize_glob_pattern(pattern: &str) -> String {
+    let normalized = normalize_path_spelling(pattern);
+    if normalized.is_empty() {
+        return if pattern.ends_with('/') {
+            "./".to_string()
+        } else {
+            ".".to_string()
+        };
+    }
+    normalized
+}
+
+/// Return the literal path component a glob component matches when it has no
+/// wildcard semantics, accounting for bracket escapes such as `[[]`, `[*]`,
+/// `[?]`, and `[]]` (issue #1668 ninth review). A component with `*`, `?`, a
+/// negated class, a multi-character class/range, or an invalid class yields
+/// `None` (it is a real glob component and cannot be used as a literal walk
+/// prefix). `glob::Pattern` treats backslashes literally on Unix, so only
+/// bracket escapes are unescaped here, matching the shared validator and
+/// regex compiler.
+pub(crate) fn literal_glob_component(component: &str) -> Option<String> {
+    let chars: Vec<char> = component.chars().collect();
+    let mut literal = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '*' | '?' => return None,
+            '[' => {
+                let parsed = parse_glob_class(&chars, i)?;
+                if parsed.negated {
+                    return None;
+                }
+                let mut matched: Vec<char> = Vec::new();
+                let mut spec = parsed.specs_start;
+                while spec < parsed.specs_end {
+                    if spec + 3 <= parsed.specs_end && chars[spec + 1] == '-' {
+                        let start = chars[spec];
+                        let end = chars[spec + 2];
+                        if start != end {
+                            return None;
+                        }
+                        if !matched.contains(&start) {
+                            matched.push(start);
+                        }
+                        spec += 3;
+                    } else {
+                        let c = chars[spec];
+                        if !matched.contains(&c) {
+                            matched.push(c);
+                        }
+                        spec += 1;
+                    }
+                }
+                if matched.len() != 1 || matched[0] == '/' {
+                    return None;
+                }
+                literal.push(matched[0]);
+                i = parsed.next;
+            }
+            c => {
+                literal.push(c);
+                i += 1;
+            }
+        }
+    }
+    if literal.is_empty() || literal == "." {
+        return None;
+    }
+    Some(literal)
 }
 
 /// Shared glob validator used by static checks, the walker, and the DAG
@@ -2794,10 +2871,16 @@ fn protected_glob_matches_directory(
         return false;
     }
     let base = dir_path.trim_end_matches('/');
-    let escaped = glob::Pattern::escape(base);
-    let target = match filter {
-        Some(filter) => format!("{escaped}/{filter}"),
-        None => format!("{escaped}/**"),
+    let relative_filter = filter.unwrap_or("**");
+    let target = if base.is_empty() {
+        if dir_path.starts_with('/') {
+            format!("/{relative_filter}")
+        } else {
+            relative_filter.to_string()
+        }
+    } else {
+        let escaped = glob::Pattern::escape(base);
+        format!("{escaped}/{relative_filter}")
     };
     shell_globs_overlap(output_pattern, &target)
 }
@@ -2822,12 +2905,17 @@ pub(crate) fn looks_like_directory(path: &str) -> bool {
     if path.ends_with('/') {
         return true;
     }
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return false;
+    // Normalize path spelling first (`./ref`, `ref/.`, `./.`) so directory
+    // candidates are classified by their effective path (issue #1668 ninth
+    // review). The relative root `.` is a directory; `..` keeps the legacy
+    // non-directory handling here (E009 rejects traversal paths separately).
+    let normalized = normalize_path_spelling(path);
+    if normalized.is_empty() {
+        return true;
     }
+    let trimmed = normalized.trim_end_matches('/');
     let basename = trimmed.rsplit('/').next().unwrap_or(trimmed);
-    if basename == "." || basename == ".." {
+    if basename == ".." {
         return false;
     }
     match basename.rfind('.') {
@@ -2950,7 +3038,23 @@ enum DirectoryFilter {
 
 impl DirectoryInputMatcher {
     fn new(dir_path: &str, filter: Option<&str>) -> Self {
-        let base = dir_path.trim_end_matches('/');
+        // Normalize path spelling so `.`, `./`, `./ref`, `ref/.`, rewritten
+        // slashes, and literal metacharacter names all name the same literal
+        // directory; relative root spellings normalize to the empty prefix
+        // (issue #1668 ninth review).
+        let normalized = normalize_path_spelling(dir_path);
+        let base = if normalized == "/" {
+            "/".to_string()
+        } else {
+            normalized.trim_end_matches('/').to_string()
+        };
+        let prefix = if base.is_empty() {
+            String::new()
+        } else if base == "/" {
+            "/".to_string()
+        } else {
+            format!("{base}/")
+        };
         let raw_filter = filter.map(str::to_string);
         let filter = match filter {
             None => DirectoryFilter::Any,
@@ -2963,8 +3067,8 @@ impl DirectoryInputMatcher {
             Some(_) => DirectoryFilter::Invalid,
         };
         Self {
-            dir_path: base.to_string(),
-            prefix: format!("{base}/"),
+            dir_path: base,
+            prefix,
             raw_filter,
             filter,
         }
@@ -2982,7 +3086,8 @@ impl DirectoryInputMatcher {
     }
 
     fn matches_literal(&self, output: &str) -> bool {
-        output
+        let normalized_output = normalize_path_spelling(output);
+        normalized_output
             .strip_prefix(&self.prefix)
             .is_some_and(|suffix| match &self.filter {
                 DirectoryFilter::Any => true,
@@ -5067,6 +5172,88 @@ mod tests {
         assert!(!nested.is_match("other/a.bam"));
         assert!(glob_pattern_to_regex("a**b").is_none());
         assert!(glob_pattern_to_regex("a/***/b").is_none());
+    }
+
+    #[test]
+    fn literal_glob_component_unescapes_single_character_classes() {
+        assert_eq!(literal_glob_component("qc[[]1]").as_deref(), Some("qc[1]"));
+        assert_eq!(literal_glob_component("[*]").as_deref(), Some("*"));
+        assert_eq!(literal_glob_component("[?]").as_deref(), Some("?"));
+        assert_eq!(literal_glob_component("[]]").as_deref(), Some("]"));
+        assert_eq!(literal_glob_component("plain").as_deref(), Some("plain"));
+        assert_eq!(literal_glob_component("qc[ab]"), None);
+        assert_eq!(literal_glob_component("qc[!a]"), None);
+        assert_eq!(literal_glob_component("qc[!]]"), None);
+        assert_eq!(literal_glob_component("qc[.]").as_deref(), Some("qc."));
+        assert_eq!(literal_glob_component("[.]"), None);
+        assert_eq!(literal_glob_component("**"), None);
+        assert_eq!(literal_glob_component("qc*"), None);
+    }
+
+    #[test]
+    fn directory_matcher_normalizes_path_spelling_for_literal_outputs() {
+        let cases: &[(&str, Option<&str>, &str)] = &[
+            (".", Some("data/**/*.txt"), "data/a.txt"),
+            ("./", Some("ref/**/*.txt"), "ref/a.txt"),
+            ("./ref", Some("**/*.txt"), "ref/a.txt"),
+            ("ref/.", Some("**/*.txt"), "ref/a.txt"),
+            ("ref//", Some("**/*.txt"), "ref/a.txt"),
+            (".//ref", Some("**/*.txt"), "ref/a.txt"),
+            (".", Some("data/**/*.txt"), "./data/./a.txt"),
+        ];
+        for (dir_path, filter, output) in cases {
+            let kind = InputPathKind::Dir {
+                filter: filter.map(str::to_string),
+            };
+            let produced: HashSet<String> = [(*output).to_string()].into_iter().collect();
+            assert!(
+                input_is_produced(&produced, dir_path, kind),
+                "dir={dir_path} filter={filter:?} output={output}"
+            );
+            let mut consumer = make_rule("consumer", vec![], vec!["out.txt"]);
+            consumer.input = FilePatterns::Dir {
+                path: (*dir_path).to_string(),
+                pattern: filter.map(str::to_string),
+            };
+            let producer = make_rule("producer", vec![], vec![*output]);
+            let dag = WorkflowDag::from_rules(&[consumer, producer]).unwrap();
+            assert_eq!(
+                dag.dependencies("consumer").unwrap(),
+                vec!["producer"],
+                "dir={dir_path} filter={filter:?} output={output}"
+            );
+        }
+        let literal_output: HashSet<String> = ["./data/./a.txt".to_string()].into_iter().collect();
+        assert!(input_is_produced(
+            &literal_output,
+            ".",
+            InputPathKind::Dir {
+                filter: Some("data/**/*.txt".to_string())
+            }
+        ));
+        let mut protected = ProducedPaths::default();
+        protected.insert_protected("./data/*.txt".to_string());
+        assert!(input_is_produced_paths(
+            &protected,
+            ".",
+            InputPathKind::Dir {
+                filter: Some("data/**/*.txt".to_string())
+            }
+        ));
+        // Directory outputs ending in `/` still match their directory input.
+        let dir_output: HashSet<String> = ["qc/".to_string()].into_iter().collect();
+        assert!(input_is_produced(
+            &dir_output,
+            "qc",
+            InputPathKind::Dir { filter: None }
+        ));
+        // A file output equal to the directory path without `/` stays excluded.
+        let file_output: HashSet<String> = ["qc".to_string()].into_iter().collect();
+        assert!(!input_is_produced(
+            &file_output,
+            "qc/",
+            InputPathKind::Plain
+        ));
     }
 
     #[test]

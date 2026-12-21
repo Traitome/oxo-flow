@@ -858,7 +858,7 @@ memory = "32G"
 | `temporary` | Boolean | No | Delete the rule's outputs after a fully successful run once every dependent has completed, recording a tombstone so a future run regenerates them on demand (leaf rules keep their outputs) |
 | `scratch` | Boolean | No | Execute in an isolated per-instance scratch directory: inputs render as absolute paths, declared outputs written there move back to the main workdir and are verified, and the scratch is removed on success (preserved with a path note on failure). Use for tools that write fixed filenames or pollute the workdir. The scratch location can be offloaded to a configured `[engine]` scratch tier — see [Scratch tier ladder](#scratch-tier-ladder). Local-executor-only: cluster paths reject workflows whose runnable rules declare `scratch = true` before any submission |
 | `singleton` | Boolean | `false` | Declare a deliberate one-instance rule. A rule without a sample-domain binding in `output` runs exactly once; `singleton = true` silences the `lint` [W041](../reference/glossary.md#diagnostic-codes) warning for an unbound `{meta.<column>}` and opts out of the `{meta.<column>}`-implied sample fan-out. It does **not** soften the execution-time placeholder gate — a `{meta.*}` token that survives rendering (more than one metadata row and no sample-like binding) is still fatal, as are `{sample}`/`{group}`/`{input…}` survivors. A one-row metadata table is the supported constant read; use `{config.<key>}` for a true workflow constant |
-| `protected_output` | Array | No | Outputs the engine must never destroy: failure invalidation skips them (no delete, no move-aside to `<name>.oxo-failed`) and `oxo-flow clean` refuses them with a `(protected — skipped)` diagnostic, even with `--force`. Unlike ordinary `output` paths, entries here are patterns: exact paths, `{wildcard}` patterns (`results/{sample}.bam`), and shell globs (`results/*.bam` — `*` does not cross `/`) are all honored, and glob forms also act as DAG producer claims matching concrete/glob-input/directory consumers, with directory filters and glob inputs matched by pattern overlap (`ref/*.secret` overlaps `a*` and `ref/a*.secret`). Patterns the glob parser rejects (`***`, `a**b` mid-component forms, unterminated `[a-b` ranges) fail workflow validation — a protection typo is a hard error, never a silently unprotected file. Advisory in the remaining sense that the rule's own command can still overwrite them on a rerun |
+| `protected_output` | Array | No | Outputs the engine must never destroy: failure invalidation skips them (no delete, no move-aside to `<name>.oxo-failed`) and `oxo-flow clean` refuses them with a `(protected — skipped)` diagnostic, even with `--force`. Unlike ordinary `output` paths, entries here are patterns: exact paths, `{wildcard}` patterns (`results/{sample}.bam`), and shell globs (`results/*.bam` — `*` does not cross `/`) are all honored, and glob forms also act as DAG producer claims matching concrete/glob-input/directory consumers, with directory filters and glob inputs matched by pattern overlap (`ref/*.secret` overlaps `a*` and `ref/a*.secret`). Patterns the glob parser rejects (`***`, `a**b` mid-component forms, unterminated `[a-b` ranges, classes containing `/` such as `ref/[/]`/`ref/[a/b]`) fail workflow validation — a protection typo is a hard error, never a silently unprotected file; patterns and candidate outputs normalize `./` and repeated `/` like other glob paths. Advisory in the remaining sense that the rule's own command can still overwrite them on a rerun |
 | `tags` | Array | No | Categorization tags (e.g., `["qc", "alignment"]`) |
 | `ancient` | Array | No | Inputs excluded from freshness tracking and input manifests — they never trigger re-execution (reference files; an engine wildcard in a declaration matches the expanded input structurally) |
 | `localrule` | Boolean | No | Pin the rule to local execution: cluster paths (`run --profile` with a `[cluster]` block, `oxo-flow cluster submit` real/`--dry-run`, and cluster-routed `dry-run --profile`, which marks the plan non-runnable/non-zero) refuse such rules — they fail before any submission/script write, naming every offender, because skipping them would unblock dependents while their outputs never materialize. Run workflows that use `localrule` on the local path (`oxo-flow run`); mixed local+cluster execution in one run needs a scheduler-side local executor and is not built yet (see [Resource Tuning](../how-to/resource-tuning.md)) |
@@ -2190,7 +2190,11 @@ per-instance bindings readiness uses. That plan-time overlap is optimistic
 pattern satisfaction, not concrete-file proof: a producer declaring
 `ref/*.secret` that writes only `ref/a.secret` can make an overlapping `b*`
 consumer planned as runnable while `run` checks the actual files and skips it;
-disjoint patterns are still rejected. Only outputs that still exist on disk count for
+disjoint patterns are still rejected. Protected patterns and candidate outputs
+normalize `./`, repeated `/`, and `/./` like other glob paths (so
+`./ref/*.secret` protects `ref/a.secret` on failure invalidation, reclaim, and
+GC), and classes containing `/` are rejected like any other glob component.
+Only outputs that still exist on disk count for
 preserved/up-to-date or fresh-skipped rules; preserved shell-glob declarations
 expand to their concrete existing files, so a surviving sibling never proves a
 deleted path. Preserved/tombstone `Skipped`
@@ -2218,15 +2222,21 @@ recursive in both the filesystem walk and the producer/overlap matcher: a `**`
 component matches any depth including zero, so trailing `/**` matches direct
 files as well as nested ones while requiring at least one component, and
 patterns ending in `/` match directory entries. Recursive patterns normalize
-`./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes prune
-the walk to their own subtree. The recursive walk follows symlinked
-directories with ancestor-chain cycle detection — distinct aliases are each
-enumerated while loops terminate — and excludes dangling symlinks and
-non-UTF-8 names so they never count as present, including in unfiltered
-directory scans; malformed filters such as `[abc`, `a**b`, or classes
-containing `/` (`ref/[/]`, `ref/[a/b]`) match nothing and are unresolvable
-consistently across dry-run, validate, readiness, and run. A fixed directory
-name with glob
+`./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes
+(including bracket-escaped literal components such as `qc[[]1]`) prune the
+walk to their own subtree. Directory-input path spellings normalize `.`/`./`,
+repeated `/`, and `/./` for both declared paths and literal producer outputs.
+The recursive walk follows symlinked directories with ancestor-chain cycle
+detection — distinct aliases are each enumerated while loops terminate;
+patterns whose literal root resolves through a loop alias to a lexical
+ancestor (for example `b/loop/**/*.txt` with `b/loop -> ..`) are excluded
+entirely rather than traversed. It skips unreadable child subtrees so readable
+matches survive (an unreadable literal root remains an explicit error), and
+excludes dangling symlinks and non-UTF-8 names so they never count as present,
+including in unfiltered directory scans; malformed filters such as `[abc`,
+`a**b`, or classes containing `/` (`ref/[/]`, `ref/[a/b]`) match nothing and
+are unresolvable consistently across dry-run, validate, readiness, and run. A
+fixed directory name with glob
 metacharacters (e.g. `qc[1]`) is matched literally, including a
 `FilePatterns::Dir` with no `pattern` (whose contents are still tracked in
 the input manifest and whose absence is a missing source). `validate --json` reads
@@ -2728,13 +2738,20 @@ files as well as nested ones while requiring at least one component, and bare
 `**` matches files/directories at any depth; a pattern ending in `/` matches
 directory entries (`**/`, `sub/**/`, `**/sub/`, `**/*.secret/`). Recursive
 patterns normalize `./`, repeated `/`, and `/./` like `glob::glob`, and
-literal prefixes prune the walk to their own subtree. The recursive walk
-follows symlinked directories with ancestor-chain canonical-path cycle
-detection — distinct aliases are each enumerated while loops terminate — and
-excludes entries whose target cannot be stat'ed (dangling symlinks) and
-non-UTF-8 names, including in unfiltered directory scans, so they never count
-as present; malformed filters such as `[abc`, `a**b`, or classes containing
-`/` (`ref/[/]`, `ref/[a/b]`) match nothing.
+literal prefixes (including bracket-escaped literal components such as
+`qc[[]1]`) prune the walk to their own subtree. Directory-input path spellings
+normalize `.`/`./`, repeated `/`, and `/./` for declared paths and literal
+producer outputs. The recursive walk follows symlinked directories with
+ancestor-chain canonical-path cycle detection — distinct aliases are each
+enumerated while loops terminate; patterns whose literal root resolves through
+a loop alias to a lexical ancestor (for example `b/loop/**/*.txt` with
+`b/loop -> ..`) are excluded entirely rather than traversed. It skips
+unreadable child subtrees so readable matches survive (an unreadable literal
+root remains an explicit error), and excludes entries whose target cannot be
+stat'ed (dangling symlinks) and non-UTF-8 names, including in unfiltered
+directory scans, so they never count as present; malformed filters such as
+`[abc`, `a**b`, or classes containing `/` (`ref/[/]`, `ref/[a/b]`) match
+nothing.
 The fixed directory path itself is matched literally (a directory named
 `qc[1]` is not a class).
 

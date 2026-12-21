@@ -2203,4 +2203,46 @@ mod planned_optional_tests {
             "preserved output expansion and the disk resolver must both exclude the loop alias"
         );
     }
+
+    #[test]
+    fn readiness_and_planned_producers_normalize_directory_spellings() {
+        for (dir_path, filter, output) in [
+            (".", "data/**/*.txt", "data/a.txt"),
+            ("./", "ref/**/*.txt", "ref/a.txt"),
+            ("./ref", "**/*.txt", "ref/a.txt"),
+            ("ref/.", "**/*.txt", "ref/a.txt"),
+            ("ref//", "**/*.txt", "ref/a.txt"),
+            ("ref", "**/*.txt", "./ref/a.txt"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let config = expanded(&format!(
+                r#"
+                [workflow]
+                name = "normalized-dir"
+                version = "1.0.0"
+
+                [[rules]]
+                name = "prep"
+                output = ["{output}"]
+                shell = "true"
+
+                [[rules]]
+                name = "opt"
+                optional = true
+                input = {{ path = "{dir_path}", pattern = "{filter}" }}
+                output = ["out/opt.txt"]
+                shell = "true"
+                "#
+            ));
+            assert!(
+                optional_skip_statuses_with_planned_producers(&config, dir.path()).is_empty(),
+                "dir={dir_path} filter={filter} output={output}: planned producer must satisfy opt"
+            );
+            let report = compute_readiness(&config, dir.path());
+            assert!(
+                report.missing_global.is_empty(),
+                "dir={dir_path} filter={filter} output={output}: readiness must credit producer: {report:#?}"
+            );
+        }
+    }
 }

@@ -212,14 +212,21 @@ Rules are judged per sample:
   still requiring at least one component (it does not match the prefix
   directory itself); a pattern ending in `/` matches directory entries
   (`**/`, `sub/**/`, `**/sub/`, `**/*.secret/`). Recursive patterns normalize
-  `./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes prune
-  the walk to their own subtree. The recursive walk follows symlinked
-  directories using an ancestor-chain canonical-path cycle guard — distinct
-  aliases are each enumerated while loops terminate — and skips entries whose
-  target cannot be stat'ed (dangling symlinks) and non-UTF-8 names, so they
-  never count as present in readiness, validate/W020, dry-run, optional
-  gates, run, or preserved shell-glob expansion (unfiltered directory scans
-  ignore dangling symlinks too). Malformed patterns — unterminated classes or
+  `./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes
+  (including bracket-escaped literal components such as `qc[[]1]`) prune the
+  walk to their own subtree. Directory-input path spellings normalize `.`/`./`,
+  repeated `/`, and `/./` for both declared paths and literal producer outputs.
+  The recursive walk follows symlinked directories using an ancestor-chain
+  canonical-path cycle guard — distinct aliases are each enumerated while loops
+  terminate; patterns whose literal root resolves through a loop alias to a
+  lexical ancestor (for example `b/loop/**/*.txt` with `b/loop -> ..`) are
+  excluded entirely rather than traversed. It skips unreadable child subtrees
+  so readable matches survive (an unreadable literal root remains an explicit
+  error), and skips entries whose target cannot be stat'ed (dangling symlinks)
+  and non-UTF-8 names, so they never count as present in readiness,
+  validate/W020, dry-run, optional gates, run, or preserved shell-glob
+  expansion (unfiltered directory scans ignore dangling symlinks too).
+  Malformed patterns — unterminated classes or
   holes such as `[abc` and `a**b`, and classes containing `/` such as
   `ref/[/]` or `ref/[a/b]` that `glob::glob` rejects when splitting path
   components — match nothing and are unresolvable consistently across

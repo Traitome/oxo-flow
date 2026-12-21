@@ -101,7 +101,14 @@ fn bare_interpreter_name_passes_config_validation() {
 fn invalid_protected_output_pattern_fails_validation() {
     // H-4: a protection typo must be a hard error at load time — the old
     // matchers failed open and treated the path as unprotected.
-    for bad in ["***", "results/a**b/x.bam", "results/[a-b"] {
+    for bad in [
+        "***",
+        "results/a**b/x.bam",
+        "results/[a-b",
+        "ref/[/]",
+        "ref/[a/b]",
+        "ref/a[/b]",
+    ] {
         let toml = format!(
             r#"
             [workflow]
@@ -136,7 +143,13 @@ fn valid_protected_output_patterns_pass_validation() {
         [[rules]]
         name = "step"
         output = ["out.txt"]
-        protected_output = ["results/*.bam", "results/{sample}.bam", "final.bam"]
+        protected_output = [
+            "results/*.bam",
+            "results/{sample}.bam",
+            "./results//*.secret",
+            "results/./final.bam",
+            "final.bam"
+        ]
         shell = "touch out.txt"
     "#;
     let config = WorkflowConfig::parse(toml).unwrap();
