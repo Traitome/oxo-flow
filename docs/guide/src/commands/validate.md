@@ -134,11 +134,21 @@ effective config and workdir, issue #1646):
 `validate --json` and `dry-run --json` agree on both lists when they judge
 the same effective config and workdir. Classification is planned-producer
 aware (issue #1667): an optional input that is a declared concrete output
-(exact, glob, or directory path; `{config.*}` expanded) of an earlier rule in
+(exact, glob, or directory path; `{config.*}` expanded; including
+`protected_output`, which is also a DAG producer claim) of an earlier rule in
 the DAG that will run is satisfiable, so it is not listed in
 `optional_skipped` on a clean tree; rules skipped by `when`, zero scatter
 fan-out, tombstone deletion, or an optional skip itself do not satisfy a
-consumer. Remote storage URIs are unknown
+consumer. A non-optional rule blocked by a skipped optional chain (#1624)
+provides nothing, so a downstream optional rule fed by it is listed in
+`optional_skipped` like `dry-run --json` reports. Validation reads the default
+`.oxo-flow/checkpoint.json` (same discovery as dry-run/run) read-only and
+silently when present: tombstoned rules whose dependents are complete and
+preserved rules' deleted `protected_output` side effects do not satisfy
+optional consumers, matching dry-run. A patterned
+`input = { path = "...", pattern = "..." }` optional directory input is
+missing unless the directory contains a matching entry (or a planned output
+matches the pattern). Remote storage URIs are unknown
 locally (never missing); an unknown remote input also vetoes an
 `optional = "any"` skip in the shared classification. `validate` has no `--workdir` or
 config-override flags and always resolves relative inputs against the

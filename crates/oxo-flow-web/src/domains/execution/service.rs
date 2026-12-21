@@ -65,8 +65,8 @@ pub fn create_run_from_config(
 ) -> Result<CreateRunResponse, CreateRunError> {
     // Config expansion matches `run` (issue #707): {config.*}-routed
     // producer/consumer pairs only match after placeholder expansion.
-    let dag = WorkflowDag::from_rules_with_config(&wf.rules, &wf.config_placeholder_values())
-        .map_err(|e| CreateRunError::Other(format!("DAG: {e}")))?;
+    let dag =
+        WorkflowDag::from_config(wf).map_err(|e| CreateRunError::Other(format!("DAG: {e}")))?;
 
     // Web admission uses the same canonical biological contract gate as the
     // CLI preflight. Rejecting here prevents an invalid run from being

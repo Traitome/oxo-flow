@@ -48,9 +48,7 @@ pub fn parse_pipeline(
 
     // Config expansion matches `run` (issue #707): {config.*}-routed
     // producer/consumer pairs only match after placeholder expansion.
-    let dag =
-        WorkflowDag::from_rules_with_config(&config.rules, &config.config_placeholder_values())
-            .map_err(|e| format!("DAG build: {e}"))?;
+    let dag = WorkflowDag::from_config(&config).map_err(|e| format!("DAG build: {e}"))?;
 
     let stats =
         oxo_flow_core::format::workflow_stats_with_prefer(&config, operator_prefer.as_deref());
@@ -549,9 +547,7 @@ pub fn build_dag(toml_content: &str) -> Result<DagJsonResponse, String> {
     let config = WorkflowConfig::parse(toml_content).map_err(|e| format!("Parse: {e}"))?;
     // Config expansion (issue #707) so visualised edges include
     // {config.*}-routed producer/consumer pairs.
-    let dag =
-        WorkflowDag::from_rules_with_config(&config.rules, &config.config_placeholder_values())
-            .map_err(|e| format!("DAG: {e}"))?;
+    let dag = WorkflowDag::from_config(&config).map_err(|e| format!("DAG: {e}"))?;
     Ok(dag_json(&config, &dag))
 }
 

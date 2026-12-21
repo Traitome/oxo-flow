@@ -39,11 +39,8 @@ fn rebuild_replay_plan(
     context: &str,
 ) -> anyhow::Result<()> {
     (|| -> anyhow::Result<()> {
-        *plan.dag = WorkflowDag::from_rules_with_config(
-            &plan.config.rules,
-            &config_placeholder_values(&plan.config.config),
-        )
-        .context("failed to rebuild workflow DAG")?;
+        *plan.dag =
+            WorkflowDag::from_config(plan.config).context("failed to rebuild workflow DAG")?;
         *plan.order = match ordering {
             ReplayPlanOrdering::ExecutionOrder => execution_order_skipping_with_notes(
                 plan.dag,
@@ -230,11 +227,8 @@ pub(crate) async fn process_reentry(
         order_set.insert(name.clone());
         order.push(name.clone());
     }
-    *dag = WorkflowDag::from_rules_with_config(
-        &config.rules,
-        &config_placeholder_values(&config.config),
-    )
-    .context("failed to rebuild workflow DAG after re-entry")?;
+    *dag = WorkflowDag::from_config(config)
+        .context("failed to rebuild workflow DAG after re-entry")?;
     tracing::info!(
         rule = %rule.name,
         round = round,
@@ -294,11 +288,8 @@ pub(crate) async fn process_output_pattern_discovery(
         order.push(name.clone());
     }
     if !new_names.is_empty() {
-        *dag = WorkflowDag::from_rules_with_config(
-            &config.rules,
-            &config_placeholder_values(&config.config),
-        )
-        .context("failed to rebuild workflow DAG after output_pattern fan-out")?;
+        *dag = WorkflowDag::from_config(config)
+            .context("failed to rebuild workflow DAG after output_pattern fan-out")?;
     }
     Ok(new_names)
 }

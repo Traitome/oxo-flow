@@ -381,7 +381,7 @@ pub async fn validate_command(
                 Vec::new()
             };
             let optional_skipped = if !as_include {
-                collect_optional_skipped(&cfg, workflow_dir)
+                collect_optional_skipped(&cfg, &workflow, workflow_dir)
             } else {
                 Vec::new()
             };
@@ -454,10 +454,7 @@ pub async fn validate_command(
             let (rules, dependencies) = if as_include {
                 (cfg.rules.len(), 0)
             } else {
-                match WorkflowDag::from_rules_with_config(
-                    &cfg.rules,
-                    &cfg.config_placeholder_values(),
-                ) {
+                match WorkflowDag::from_config(&cfg) {
                     Ok(dag) => (dag.node_count(), dag.edge_count()),
                     Err(e) => {
                         if json {
@@ -1414,6 +1411,7 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
 /// agrees with `dry-run --json`.
 fn collect_optional_skipped(
     cfg: &WorkflowConfig,
+    workflow: &std::path::Path,
     workflow_dir: &std::path::Path,
 ) -> Vec<oxo_flow_core::readiness::OptionalSkipStatus> {
     let mut expanded = cfg.clone();
@@ -1425,7 +1423,34 @@ fn collect_optional_skipped(
     } else {
         cfg.clone()
     };
-    oxo_flow_core::readiness::optional_skip_statuses_with_planned_producers(&scan, workflow_dir)
+    // Same default checkpoint location dry-run/run use, read silently and
+    // read-only for tombstone/preserved-output awareness (issue #1667).
+    let checkpoint = load_validate_checkpoint(workflow, workflow_dir);
+    oxo_flow_core::readiness::optional_skip_statuses_with_planned_producers_and_state(
+        &scan,
+        workflow_dir,
+        checkpoint.as_ref(),
+    )
+}
+
+/// Read the default checkpoint without warnings or side effects for
+/// validate's optional-skip classification; missing, corrupt, newer-format or
+/// foreign-workflow checkpoints degrade to `None`.
+fn load_validate_checkpoint(
+    workflow: &std::path::Path,
+    workflow_dir: &std::path::Path,
+) -> Option<oxo_flow_core::executor::checkpoint::CheckpointState> {
+    let path = oxo_flow_core::executor::checkpoint::CheckpointState::default_path(workflow_dir);
+    if !path.exists() {
+        return None;
+    }
+    let mut ck =
+        oxo_flow_core::executor::checkpoint::CheckpointState::load_from_file(&path).ok()?;
+    if ck.compat() != oxo_flow_core::executor::checkpoint::CheckpointCompat::Compatible {
+        return None;
+    }
+    crate::commands::run::findings::adopt_checkpoint_for_workflow(&mut ck, workflow, None);
+    Some(ck)
 }
 
 fn optional_skipped_json(

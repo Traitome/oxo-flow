@@ -101,6 +101,32 @@ impl WorkflowDag {
         rules: &[Rule],
         config_values: &HashMap<String, String>,
     ) -> Result<Self> {
+        Self::from_rules_with_config_and_protected(rules, config_values, None)
+    }
+
+    /// Build a DAG from an expanded [`WorkflowConfig`](crate::config::WorkflowConfig):
+    /// `{config.*}` placeholders expand and each rule's `protected_output`
+    /// side effects are concretized with its recorded fan-out bindings
+    /// exactly like [`crate::readiness::produced_paths_by_rule`] (issue
+    /// #1667). Protected outputs register as producer claims for dependency
+    /// inference — a consumer of a producer's `protected_output` gets a real
+    /// DAG edge, so run/dry-run/validate order the producer first regardless
+    /// of rule names or dispatch priority.
+    #[must_use = "building a DAG returns a Result that must be used"]
+    pub fn from_config(config: &crate::config::WorkflowConfig) -> Result<Self> {
+        let protected = crate::readiness::protected_outputs_by_rule(config);
+        Self::from_rules_with_config_and_protected(
+            &config.rules,
+            &config.config_placeholder_values(),
+            Some(&protected),
+        )
+    }
+
+    fn from_rules_with_config_and_protected(
+        rules: &[Rule],
+        config_values: &HashMap<String, String>,
+        protected_by_rule: Option<&HashMap<String, HashSet<String>>>,
+    ) -> Result<Self> {
         let expand = |path: &str| {
             crate::executor::expand_to_fixed_point(path, config_values, |value| value.to_owned())
         };
@@ -181,6 +207,43 @@ impl WorkflowDag {
                     .insert(claimed.clone());
                 output_to_node.entry(claimed).or_default().push(node);
             }
+            // `protected_output` side effects are producer-side claims too
+            // (issue #1667): a consumer reading a path only the producer
+            // declares there gets the same dependency edge as an `output`
+            // consumer. With an expanded config, use the readiness
+            // concretization (fan-out bindings + `{config.*}`); without one,
+            // fall back to config-expanded raw declarations so template
+            // matching below still links them best-effort.
+            let mut protected_entries: Vec<String> = Vec::new();
+            let concrete_protected = protected_by_rule.and_then(|map| map.get(&rule.name));
+            if let Some(paths) = concrete_protected.filter(|paths| !paths.is_empty()) {
+                protected_entries.extend(paths.iter().cloned());
+                // Shell-glob declarations are omitted from readiness's
+                // finite-path set; register them for exact/glob-input
+                // inference just like a glob-shaped `output`.
+                for pattern in &rule.protected_output {
+                    let expanded = expand(pattern);
+                    if !expanded.is_empty()
+                        && !expanded.contains('{')
+                        && crate::executor::checkpoint::is_glob_pattern(&expanded)
+                    {
+                        protected_entries.push(expanded);
+                    }
+                }
+            } else {
+                for pattern in &rule.protected_output {
+                    let expanded = expand(pattern);
+                    if !expanded.is_empty() {
+                        protected_entries.push(expanded);
+                    }
+                }
+            }
+            for protected in protected_entries {
+                let entry = output_to_node.entry(protected).or_default();
+                if !entry.contains(&node) {
+                    entry.push(node);
+                }
+            }
         }
 
         // Step 2: Add edges based on input/output matching.
@@ -254,10 +317,14 @@ impl WorkflowDag {
             // iterator yields the directory path; match it against every
             // producer output with the shared directory matcher below.
             let declared_dir: Option<DirectoryInputMatcher> = match &rule.input {
-                FilePatterns::Dir { path, pattern } => Some(DirectoryInputMatcher::new(
-                    &expand(path),
-                    pattern.as_deref(),
-                )),
+                FilePatterns::Dir { path, pattern } => {
+                    let expanded_path = expand(path);
+                    let expanded_filter = pattern.as_deref().map(&expand);
+                    Some(DirectoryInputMatcher::new(
+                        &expanded_path,
+                        expanded_filter.as_deref(),
+                    ))
+                }
                 _ => None,
             };
 
@@ -4028,6 +4095,64 @@ mod tests {
     }
 
     // ---- Post-expansion edge inference (wave 2-1) --------------------------
+
+    #[test]
+    fn protected_output_claims_create_dependency_edges() {
+        // Issue #1667 finding 1: a consumer reading a producer's
+        // protected_output gets a real edge (exact and per-instance
+        // concretized fan-out), so execution orders the producer first.
+        let mut prep = make_rule("z_prep", vec![], vec!["out/z.txt"]);
+        prep.protected_output = vec!["ref/secret.bin".to_string()];
+        let consumer = make_rule("a_opt", vec!["ref/secret.bin"], vec!["out/a.txt"]);
+        let dag = WorkflowDag::from_rules(&[prep, consumer]).unwrap();
+        assert_eq!(dag.dependencies("a_opt").unwrap(), vec!["z_prep"]);
+        assert!(dag.input_has_producer("ref/secret.bin", InputPathKind::Plain, Some("a_opt")));
+
+        let config = crate::config::WorkflowConfig::parse(
+            r#"
+            [workflow]
+            name = "protected-fanout"
+            version = "1.0.0"
+
+            [[values]]
+            name = "who"
+            values = ["S1", "S2"]
+
+            [[rules]]
+            name = "prep"
+            output = ["out/{who}.txt"]
+            protected_output = ["ref/{who}.secret"]
+            shell = "mkdir -p out ref && touch out/{who}.txt ref/{who}.secret"
+
+            [[rules]]
+            name = "consume"
+            input = ["ref/S1.secret"]
+            output = ["out/consumed.txt"]
+            shell = "cp ref/S1.secret out/consumed.txt"
+            "#,
+        )
+        .unwrap();
+        let mut config = config;
+        config.apply_defaults();
+        config.expand_wildcards().unwrap();
+        let s1 = config
+            .rules
+            .iter()
+            .find(|rule| {
+                rule.name.starts_with("prep")
+                    && config
+                        .expansion_values
+                        .get(&rule.name)
+                        .and_then(|values| values.get("who").map(String::as_str))
+                        == Some("S1")
+            })
+            .expect("S1 prep instance")
+            .name
+            .clone();
+        let dag = WorkflowDag::from_config(&config).unwrap();
+        assert_eq!(dag.dependencies("consume").unwrap(), vec![s1]);
+    }
+
     //
     // Producer outputs may be template-level (`variants/{sample}.g.vcf.gz`)
     // while consumer inputs are concrete — expand_inputs expands lists at

@@ -11,7 +11,6 @@ pub(crate) use checkpoint::*;
 pub(crate) use plan::*;
 pub(crate) use setup::*;
 
-use super::config_placeholder_values;
 use super::findings::{known_modules_hint, undefined_config_findings};
 use anyhow::{Context, Result};
 use colored::Colorize;
@@ -95,11 +94,7 @@ pub(crate) fn build_dag_and_targets(
         }
     }
 
-    let dag = WorkflowDag::from_rules_with_config(
-        &config.rules,
-        &config_placeholder_values(&config.config),
-    )
-    .context("failed to build workflow DAG")?;
+    let dag = WorkflowDag::from_config(config).context("failed to build workflow DAG")?;
 
     if let Err(type_errors) = oxo_flow_core::types::validate_workflow_types(config, &dag) {
         let findings = type_errors

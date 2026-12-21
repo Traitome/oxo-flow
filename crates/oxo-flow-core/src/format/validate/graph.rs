@@ -86,7 +86,7 @@ pub(super) fn check_dag_and_types(config: &WorkflowConfig, diagnostics: &mut Vec
     // config-routed templates infer the edges execution would (an
     // empty-config build silently missed cycles routed through
     // `{config.*}` outputs, issue #466).
-    match WorkflowDag::from_rules_with_config(&config.rules, &config.config_placeholder_values()) {
+    match WorkflowDag::from_config(config) {
         Ok(dag) => {
             if !config.types.is_empty() || config.rules.iter().any(|rule| rule.types.is_some()) {
                 for td in crate::types::check_workflow_types(config, &dag) {

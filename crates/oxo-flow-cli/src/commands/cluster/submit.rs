@@ -194,8 +194,7 @@ pub(super) fn submit_command(
     // script rendering below) — computing it once keeps the three
     // consumers in sync by construction.
     let wildcard_values = crate::commands::run::config_placeholder_values(&config.config);
-    let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values)
-        .context("failed to build workflow DAG")?;
+    let dag = WorkflowDag::from_config(&config).context("failed to build workflow DAG")?;
 
     // --module partial runs (issue #112 elasticity) — the same
     // resolution `run` and `dry-run` use: each module name resolves

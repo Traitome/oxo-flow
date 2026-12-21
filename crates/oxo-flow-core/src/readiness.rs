@@ -154,6 +154,50 @@ impl<'a> OptionalSkipScanner<'a> {
             self.planned_produced.extend(paths.iter().cloned());
         }
     }
+
+    /// Record only the rule's declared outputs that already exist on disk.
+    /// Used for preserved/up-to-date and fresh-skipped rules: a non-persisted
+    /// side effect (e.g. a deleted `protected_output`) must not satisfy a
+    /// later optional input.
+    pub fn record_existing_rule(&mut self, rule_name: &str) {
+        if let Some(paths) = self.produced_by_rule.get(rule_name) {
+            for path in paths {
+                if output_path_exists(self.base_dir, path) {
+                    self.planned_produced.insert(path.clone());
+                }
+            }
+        }
+    }
+}
+
+fn output_path_exists(base_dir: &std::path::Path, path: &str) -> bool {
+    if crate::executor::checkpoint::is_glob_pattern(path) {
+        let pattern = base_dir.join(path);
+        glob::glob(&pattern.to_string_lossy())
+            .map(|mut paths| paths.any(|p| p.is_ok()))
+            .unwrap_or(false)
+    } else {
+        base_dir.join(path).exists()
+    }
+}
+
+/// Tombstoned rules whose dependents are all still completed stay skipped.
+/// Shared by run's plan gates, the dry-run strict-verification preview, and
+/// validate's checkpoint-aware optional scan (issue #1667).
+#[must_use]
+pub fn tombstone_keep_set(
+    ck: &crate::executor::checkpoint::CheckpointState,
+    dag: &crate::dag::WorkflowDag,
+) -> std::collections::HashSet<String> {
+    ck.tombstones
+        .keys()
+        .filter(|rule| {
+            dag.dependents(rule)
+                .map(|deps| deps.iter().all(|d| ck.completed_rules.contains(d)))
+                .unwrap_or(true)
+        })
+        .cloned()
+        .collect()
 }
 
 /// Producer-aware optional-skip classification over the whole workflow in
@@ -161,21 +205,47 @@ impl<'a> OptionalSkipScanner<'a> {
 ///
 /// Rules whose `when` gate is false or whose scatter fans out to zero
 /// instances neither provide outputs nor skip for optional inputs. Every
-/// other non-optional rule contributes its declared outputs; an optional rule
-/// is classified as skipped only when its inputs are absent on disk AND not
-/// produced by an earlier contributing rule, and a skipped optional rule
-/// contributes no outputs (so a skipped-optional chain cannot satisfy a
-/// downstream consumer). Shares [`OptionalSkipScanner`] with dry-run and the
-/// run preview.
+/// other non-optional rule contributes its declared outputs unless it is
+/// blocked by a skipped-optional dependency chain (#1624) — a blocked rule
+/// provides nothing, and any downstream optional rule fed by its missing
+/// output is classified `SkippedOptional`. An optional rule is classified as
+/// skipped only when its inputs are absent on disk AND not produced by an
+/// earlier contributing rule, and a skipped optional rule contributes no
+/// outputs (so a skipped-optional chain cannot satisfy a downstream
+/// consumer). Shares [`OptionalSkipScanner`] with dry-run and the run preview.
 #[must_use]
 pub fn optional_skip_statuses_with_planned_producers(
     config: &WorkflowConfig,
     base_dir: &std::path::Path,
 ) -> Vec<OptionalSkipStatus> {
+    optional_skip_statuses_with_planned_producers_and_state(config, base_dir, None)
+}
+
+/// [`optional_skip_statuses_with_planned_producers`] with an optional
+/// read-only checkpoint view (issue #1667 finding 4): tombstoned rules whose
+/// dependents are complete contribute no outputs, and checkpoint-preserved
+/// completed rules only contribute outputs that still exist on disk (their
+/// missing `protected_output` side effects do not satisfy consumers).
+#[must_use]
+pub fn optional_skip_statuses_with_planned_producers_and_state(
+    config: &WorkflowConfig,
+    base_dir: &std::path::Path,
+    checkpoint: Option<&crate::executor::checkpoint::CheckpointState>,
+) -> Vec<OptionalSkipStatus> {
     let wildcard_values = config_vars(config);
-    let order = planned_scan_order(config, &wildcard_values);
+    let dag = crate::dag::WorkflowDag::from_config(config).ok();
+    let order = dag
+        .as_ref()
+        .and_then(|dag| dag.execution_order().ok())
+        .unwrap_or_else(|| config.rules.iter().map(|rule| rule.name.clone()).collect());
+    let tombstone_keep = match (checkpoint, &dag) {
+        (Some(ck), Some(dag)) => tombstone_keep_set(ck, dag),
+        _ => std::collections::HashSet::new(),
+    };
     let mut scan = OptionalSkipScanner::new(config, base_dir);
     let mut statuses = Vec::new();
+    let mut skipped_chain: std::collections::BTreeMap<String, String> =
+        std::collections::BTreeMap::new();
     for name in order {
         let Some(rule) = config.get_rule(&name) else {
             continue;
@@ -185,34 +255,62 @@ pub fn optional_skip_statuses_with_planned_producers(
         {
             continue;
         }
-        if !rule.optional.is_optional() {
-            scan.record_rule(&name);
+        let tombstoned = tombstone_keep.contains(&name);
+        let preserved = checkpoint.is_some_and(|ck| {
+            ck.completed_rules.contains(&name)
+                && crate::executor::checkpoint::rule_outputs_exist(rule, base_dir, &wildcard_values)
+        });
+        if rule.optional.is_optional() {
+            match scan.missing_for(rule) {
+                Some(missing) => {
+                    let unique: std::collections::BTreeSet<String> = missing.into_iter().collect();
+                    statuses.push(OptionalSkipStatus {
+                        rule: name.clone(),
+                        missing: unique.into_iter().collect(),
+                    });
+                    skipped_chain.insert(name.clone(), name);
+                }
+                // A tombstoned rule's outputs were deleted by design; a
+                // preserved rule only keeps outputs that still exist on disk.
+                None if tombstoned => {}
+                None if preserved => scan.record_existing_rule(&name),
+                None => scan.record_rule(&name),
+            }
             continue;
         }
-        match scan.missing_for(rule) {
-            Some(missing) => {
-                let unique: std::collections::BTreeSet<String> = missing.into_iter().collect();
-                statuses.push(OptionalSkipStatus {
-                    rule: name,
-                    missing: unique.into_iter().collect(),
-                });
-            }
-            None => scan.record_rule(&name),
+        if tombstoned {
+            // Tombstoned outputs were deleted by design; nothing to credit.
+            continue;
         }
+        if preserved {
+            // Up-to-date/preserved checkpoint hit: only outputs that still
+            // exist on disk are available (a deleted protected_output side
+            // effect must not satisfy a consumer).
+            scan.record_existing_rule(&name);
+            continue;
+        }
+        // #1624 propagation: a non-optional rule downstream of a skipped
+        // optional chain is blocked and provides no outputs (the executor
+        // never runs it). A required=false blocked rule stays best-effort
+        // but still propagates the chain to its dependents.
+        if let Some(dag) = &dag {
+            let deps = dag.dependencies(&name).unwrap_or_default();
+            if let Some(dep) = deps
+                .iter()
+                .filter(|dep| skipped_chain.contains_key(dep.as_str()))
+                .min()
+            {
+                let root = skipped_chain
+                    .get(dep.as_str())
+                    .cloned()
+                    .unwrap_or_else(|| (*dep).clone());
+                skipped_chain.insert(name, root);
+                continue;
+            }
+        }
+        scan.record_rule(&name);
     }
     statuses
-}
-
-/// Topological rule order for the workflow-wide optional scan; an unbuildable
-/// DAG (e.g. a cycle already reported elsewhere) falls back to declaration
-/// order so the scan never panics or hides its classification.
-fn planned_scan_order(
-    config: &WorkflowConfig,
-    wildcard_values: &std::collections::HashMap<String, String>,
-) -> Vec<String> {
-    crate::dag::WorkflowDag::from_rules_with_config(&config.rules, wildcard_values)
-        .and_then(|dag| dag.execution_order())
-        .unwrap_or_else(|_| config.rules.iter().map(|rule| rule.name.clone()).collect())
 }
 
 /// Concrete paths the workflow's rules declare as produced.
@@ -247,6 +345,71 @@ pub fn produced_paths(config: &WorkflowConfig) -> std::collections::HashSet<Stri
     produced
 }
 
+/// Concrete `protected_output` side effects one rule declares, expanded
+/// with its recorded fan-out bindings and `{config.*}` values (issue #1667).
+///
+/// This is the single concretization shared by readiness (`produced_paths*`)
+/// and `WorkflowDag::from_config`, so plan-time DAG ordering and producer
+/// checks agree on which per-instance protected paths a rule provides.
+/// Fan-out expansion leaves `protected_output` as raw `{wildcard}`
+/// templates; concretize them with the same per-instance bindings the
+/// `expand_inputs` pass resolves (`expansion_values` winning over
+/// `expansion_pairs`, the `expand_pattern_variables` order). Unresolved
+/// templates and shell-glob declarations (`results/*.bam`, issue #473) are
+/// omitted here — a glob has no finite path set for readiness.
+fn rule_protected_paths(
+    config: &WorkflowConfig,
+    rule: &crate::rule::Rule,
+    wildcard_values: &std::collections::HashMap<String, String>,
+) -> std::collections::HashSet<String> {
+    let mut bindings = std::collections::HashMap::new();
+    for source in [
+        config.expansion_values.get(&rule.name),
+        config.expansion_pairs.get(&rule.name),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for (name, value) in source {
+            bindings
+                .entry(name.clone())
+                .or_insert_with(|| value.clone());
+        }
+    }
+    let mut protected = std::collections::HashSet::new();
+    for pattern in rule.protected_output.iter() {
+        let concrete = crate::config::expand_rule_shell(pattern, &bindings);
+        let concrete =
+            crate::executor::checkpoint::expand_config_in_path(&concrete, wildcard_values);
+        if concrete.is_empty()
+            || concrete.contains('{')
+            || crate::executor::checkpoint::is_glob_pattern(&concrete)
+        {
+            continue;
+        }
+        protected.insert(concrete);
+    }
+    protected
+}
+
+/// Concrete `protected_output` paths per expanded rule name, for
+/// `WorkflowDag::from_config` dependency/claim registration (issue #1667).
+pub fn protected_outputs_by_rule(
+    config: &WorkflowConfig,
+) -> std::collections::HashMap<String, std::collections::HashSet<String>> {
+    let wildcard_values = config_vars(config);
+    config
+        .rules
+        .iter()
+        .map(|rule| {
+            (
+                rule.name.clone(),
+                rule_protected_paths(config, rule, &wildcard_values),
+            )
+        })
+        .collect()
+}
+
 /// Concrete outputs one rule declares (config-expanded), including
 /// `protected_output` side effects.
 fn rule_produced_paths(
@@ -265,42 +428,7 @@ fn rule_produced_paths(
     // (issue #865): a rule may declare expensive secondary artifacts
     // only in `protected_output` (deliberately absent from `output`),
     // and downstream `expand_inputs` consumers legitimately read them.
-    // Fan-out expansion bakes `input`/`output` but never touches
-    // `protected_output`, so per-instance declarations stay raw
-    // `{wildcard}` templates — concretize them with the same
-    // per-instance bindings the `expand_inputs` pass resolves
-    // (`expansion_values` winning over `expansion_pairs`, the
-    // `expand_pattern_variables` order), then resolve `{config.*}`.
-    // Report-only: this set never feeds the executor DAG. Shell-glob
-    // declarations (`results/*.bam`, issue #473) are left out — a glob
-    // has no finite path set here, and glob-shaped *inputs* are skipped
-    // in the readiness loop anyway.
-    let mut bindings = std::collections::HashMap::new();
-    for source in [
-        config.expansion_values.get(&rule.name),
-        config.expansion_pairs.get(&rule.name),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        for (name, value) in source {
-            bindings
-                .entry(name.clone())
-                .or_insert_with(|| value.clone());
-        }
-    }
-    for pattern in rule.protected_output.iter() {
-        let concrete = crate::config::expand_rule_shell(pattern, &bindings);
-        let concrete =
-            crate::executor::checkpoint::expand_config_in_path(&concrete, wildcard_values);
-        if concrete.is_empty()
-            || concrete.contains('{')
-            || crate::executor::checkpoint::is_glob_pattern(&concrete)
-        {
-            continue;
-        }
-        produced.insert(concrete);
-    }
+    produced.extend(rule_protected_paths(config, rule, wildcard_values));
     produced
 }
 
@@ -1660,5 +1788,59 @@ mod planned_optional_tests {
             }],
             "optional = true requires every input to exist or be planned"
         );
+    }
+
+    #[test]
+    fn blocked_non_optional_chain_does_not_satisfy_downstream_optional() {
+        for intermediate in ["soft", "mid"] {
+            let required = if intermediate == "mid" {
+                "required = true"
+            } else {
+                "required = false"
+            };
+            let dir = tempfile::tempdir().unwrap();
+            let config = expanded(&format!(
+                r#"
+                [workflow]
+                name = "blocked-chain"
+                version = "1.0.0"
+
+                [[rules]]
+                name = "opt"
+                optional = "any"
+                input = ["data/absent.txt"]
+                output = ["out/opt.txt"]
+                shell = "true"
+
+                [[rules]]
+                name = "{intermediate}"
+                {required}
+                input = ["out/opt.txt"]
+                output = ["out/{intermediate}.txt"]
+                shell = "true"
+
+                [[rules]]
+                name = "tail_opt"
+                optional = "any"
+                input = ["out/{intermediate}.txt"]
+                output = ["out/tail.txt"]
+                shell = "true"
+                "#
+            ));
+            assert_eq!(
+                optional_skip_statuses_with_planned_producers(&config, dir.path()),
+                vec![
+                    OptionalSkipStatus {
+                        rule: "opt".to_string(),
+                        missing: vec!["data/absent.txt".to_string()],
+                    },
+                    OptionalSkipStatus {
+                        rule: "tail_opt".to_string(),
+                        missing: vec![format!("out/{intermediate}.txt")],
+                    },
+                ],
+                "intermediate {intermediate}: a blocked rule provides no outputs"
+            );
+        }
     }
 }

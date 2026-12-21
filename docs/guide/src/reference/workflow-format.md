@@ -2168,12 +2168,27 @@ Plan-time optional classification (`dry-run`, `validate --json`) is
 planned-producer aware (issue #1667): an optional input is satisfiable when it
 exists on disk **or** is a declared concrete output (exact, glob, or directory
 path; `{config.*}` expanded; including `protected_output`) of an earlier rule
-in topological plan order that will run or preserve its outputs. Producers
-skipped by a false `when`, zero scatter fan-out, tombstone deletion, or an
-optional skip themselves do not satisfy a consumer, so a skipped-optional chain
-propagates. A clean-tree preview therefore agrees with `run`: an optional rule
-whose input an earlier planned rule will write is planned to run rather than
-`skip-optional-inputs`.
+in topological plan order that will run or preserve its outputs.
+`protected_output` declarations are DAG producer claims too, so a consumer
+ordering on a producer's protected side effect always gets a real dependency
+edge and the producer runs first regardless of rule names or `priority`;
+fan-out `protected_output` templates are concretized with the same per-instance
+bindings readiness uses. Only outputs that still exist on disk count for
+preserved/up-to-date or fresh-skipped rules. Producers skipped by a false
+`when`, zero scatter fan-out, tombstone deletion, or an optional skip
+themselves do not satisfy a consumer, and a non-optional rule blocked by a
+skipped optional chain produces nothing (#1624), so a downstream optional rule
+fed by a blocked rule is `SkippedOptional` and the skipped-optional chain
+propagates. The optional-input gate runs before freshness in the executor, so
+an optional rule with an existing fresh output but an absent optional input is
+still `SkippedOptional` rather than `skip-fresh`. A patterned
+`input = { path = "...", pattern = "..." }` optional directory input is
+satisfied only by a directory containing an entry matching the filter (or a
+planned output matching it); an empty or non-matching directory is missing in
+both planner and executor. `validate --json` reads the default checkpoint
+read-only for tombstone/preserved-output parity with dry-run. A clean-tree
+preview therefore agrees with `run`: an optional rule whose input an earlier
+planned rule will write is planned to run rather than `skip-optional-inputs`.
 
 A skipped optional rule is **not** a failure when nothing required depends on
 it: the run succeeds and counts the rule as skipped. However, if a **required**

@@ -3652,6 +3652,17 @@ pub fn optional_missing_inputs_with_planned(
     }
     let any_mode = rule.optional.is_any();
     let input_kind = crate::dag::InputPathKind::of(rule);
+    // `FilePatterns::Dir` may carry a filter glob; to_vec() omits it. The
+    // DAG/planner only credit outputs matching that filter, so the executor's
+    // optional gate must apply the same filter to on-disk entries (issue
+    // #1667 finding 5) — otherwise an empty/mismatched directory would run
+    // a rule the plan skipped.
+    let dir_filter = match &rule.input {
+        FilePatterns::Dir { pattern, .. } => pattern
+            .as_ref()
+            .map(|p| expand_config_in_path(p, wildcard_values)),
+        _ => None,
+    };
     let mut missing = Vec::new();
     let mut any_unknown = false;
     for input in rule.input.to_vec() {
@@ -3673,20 +3684,28 @@ pub fn optional_missing_inputs_with_planned(
             }
             continue;
         }
-        let exists = if is_glob_pattern(&expanded) {
+        let disk_exists = if let Some(filter) = dir_filter.as_deref() {
+            let dir = workdir.join(&expanded);
+            dir.is_dir()
+                && glob::glob(&dir.join(filter).to_string_lossy())
+                    .map(|paths| paths.filter_map(|p| p.ok()).next().is_some())
+                    .unwrap_or(false)
+        } else if is_glob_pattern(&expanded) {
             let pattern = workdir.join(&expanded);
             glob::glob(&pattern.to_string_lossy())
                 .map(|paths| paths.filter_map(|p| p.ok()).next().is_some())
                 .unwrap_or(false)
         } else {
             workdir.join(&expanded).exists()
-        } || (!planned_produced.is_empty()
-            && crate::dag::input_is_produced_excluding(
-                planned_produced,
-                &expanded,
-                input_kind,
-                own_outputs,
-            ));
+        };
+        let exists = disk_exists
+            || (!planned_produced.is_empty()
+                && crate::dag::input_is_produced_excluding(
+                    planned_produced,
+                    &expanded,
+                    input_kind,
+                    own_outputs,
+                ));
         if any_mode {
             if exists {
                 return None; // at least one input exists — run
@@ -7872,6 +7891,57 @@ mod optional_tests {
             optional_missing_inputs_with_planned(&glob_rule, &dir, &HashMap::new(), &read, None,),
             None,
             "a glob input matches a planned output through the DAG glob matcher"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn patterned_dir_optional_input_honors_filter_on_disk_and_planned() {
+        let dir = wd("dir-filter-opt");
+        std::fs::create_dir_all(dir.join("qc")).unwrap();
+        std::fs::write(dir.join("qc/a.txt"), "a").unwrap();
+        let mut rule = rule_optional("r", &["qc"]);
+        rule.input = FilePatterns::Dir {
+            path: "qc".to_string(),
+            pattern: Some("*.bam".to_string()),
+        };
+        assert_eq!(
+            optional_missing_inputs_with_planned(
+                &rule,
+                &dir,
+                &HashMap::new(),
+                &HashSet::new(),
+                None
+            ),
+            Some(vec!["qc".to_string()]),
+            "existing dir with no pattern match is an absent optional input"
+        );
+        let planned: HashSet<String> = ["qc/a.bam"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&rule, &dir, &HashMap::new(), &planned, None,),
+            None,
+            "a planned output matching the filter satisfies the Dir input"
+        );
+        let nonmatching: HashSet<String> = ["qc/a.txt"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&rule, &dir, &HashMap::new(), &nonmatching, None,),
+            Some(vec!["qc".to_string()]),
+            "a planned output outside the filter does not satisfy the Dir input"
+        );
+        rule.input = FilePatterns::Dir {
+            path: "qc".to_string(),
+            pattern: Some("*.txt".to_string()),
+        };
+        assert_eq!(
+            optional_missing_inputs_with_planned(
+                &rule,
+                &dir,
+                &HashMap::new(),
+                &HashSet::new(),
+                None
+            ),
+            None,
+            "disk match honors the pattern filter"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

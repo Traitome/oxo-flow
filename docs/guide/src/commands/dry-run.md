@@ -154,18 +154,31 @@ Rules are judged per sample:
   optional input as satisfiable when it exists on disk **or** is a declared
   concrete output (exact, glob, or directory path; `{config.*}` expanded;
   including `protected_output`) of an earlier rule in the plan that will run
-  or preserve outputs (issue #1667). Rules skipped by `when`, zero scatter
-  fan-out, tombstone deletion, or an optional skip itself do not satisfy a
-  consumer. Optional rules whose inputs are genuinely absent (no planned
-  producer) are classified under `optional_skipped`
-  (`[{"rule": "...", "missing": ["..."]}]`) instead of `missing_inputs`, and
-  the preview plan marks them `[skip: optional inputs missing]` so a clean
-  tree agrees with `run`. If a genuinely skipped optional rule leaves a
-  **required** non-optional downstream rule blocked (directly or transitively),
-  the plan is **not runnable**: the required consumer is listed in `blocked`
-  with `code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"` and
-  dry-run exits non-zero, matching the local `run` failure (issue #1624).
-  Optional dependents and `required = false` dependents do not block the plan.
+  or preserve outputs (issue #1667). `protected_output` declarations are DAG
+  producer claims, so the producer is ordered before its consumers regardless
+  of rule names or `priority`. Only outputs that still exist on disk count for
+  up-to-date/preserved or fresh-skipped rules; a preserved rule's deleted
+  `protected_output` does not satisfy a consumer. Rules skipped by `when`,
+  zero scatter fan-out, tombstone deletion, or an optional skip itself — and
+  non-optional rules **blocked** by a skipped optional chain (#1624) — do not
+  satisfy a consumer, so a downstream optional rule fed by a blocked rule is
+  classified `SkippedOptional` too. The executor runs the optional-input gate
+  before freshness, so an optional rule with a fresh output and an absent
+  optional input is also `SkippedOptional`, not `skip-fresh`. Optional rules
+  whose inputs are genuinely absent (no planned producer) are classified
+  under `optional_skipped` (`[{"rule": "...", "missing": ["..."]}]`) instead
+  of `missing_inputs`, and the preview plan marks them
+  `[skip: optional inputs missing]` so a clean tree agrees with `run`. A
+  patterned `input = { path = "...", pattern = "..." }` directory input is
+  satisfied only by a directory containing a matching entry (or a planned
+  output matching the pattern); an empty or non-matching directory counts as
+  missing in both dry-run and the executor's optional gate. If a genuinely
+  skipped optional rule leaves a **required** non-optional downstream rule
+  blocked (directly or transitively), the plan is **not runnable**: the
+  required consumer is listed in `blocked` with `code: "OPTIONAL_DEPENDENCY"` /
+  `kind: "optional_dependency"` and dry-run exits non-zero, matching the local
+  `run` failure (issue #1624). Optional dependents and `required = false`
+  dependents do not block the plan.
   (This gate is local-only: the `run --profile` cluster driver does not
   evaluate `optional_inputs_missing`. See
   [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).)

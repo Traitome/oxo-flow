@@ -973,10 +973,7 @@ fn contract_feedback_errors(toml: &str) -> Vec<String> {
     // them, so asking the model to satisfy them is an unsatisfiable loop. A
     // DAG-build failure is already an engine-schema class, not a contract
     // finding, so it is not reported here.
-    let placeholder_values = crate::commands::run::config_placeholder_values(&config.config);
-    if let Ok(dag) =
-        oxo_flow_core::dag::WorkflowDag::from_rules_with_config(&config.rules, &placeholder_values)
-    {
+    if let Ok(dag) = oxo_flow_core::dag::WorkflowDag::from_config(&config) {
         for d in oxo_flow_core::types::check_workflow_types(&config, &dag) {
             if oxo_flow_core::types::is_advisory_type_code(&d.violation.code) {
                 continue;

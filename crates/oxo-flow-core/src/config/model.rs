@@ -3407,10 +3407,7 @@ impl WorkflowState<Parsed> {
 impl WorkflowState<Validated> {
     /// Build the DAG and transition to Ready state.
     pub fn prepare(self) -> crate::Result<WorkflowState<Ready>> {
-        let _dag = crate::dag::WorkflowDag::from_rules_with_config(
-            &self.config.rules,
-            &self.config.config_placeholder_values(),
-        )?;
+        let _dag = crate::dag::WorkflowDag::from_config(&self.config)?;
         Ok(WorkflowState {
             config: self.config,
             _state: std::marker::PhantomData,
