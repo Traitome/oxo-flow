@@ -770,7 +770,7 @@ impl MissingSourceFinding {
     pub(crate) fn describe(&self) -> String {
         if let Some(pattern) = &self.dir_pattern {
             return format!(
-                "rule '{}': input directory '{}' (pattern '{}') is missing or has no matching entry and no rule produces it",
+                "rule '{}': input directory '{}' (pattern '{}') is missing, unreadable, or has no matching entry and no rule produces it",
                 self.rule, self.input, pattern
             );
         }
@@ -1893,7 +1893,7 @@ shell = "cat data/a.txt > out.txt"
         );
         assert_eq!(
             findings,
-            vec!["rule 'consume': input directory 'data' (pattern '*.bam') is missing or has no matching entry and no rule produces it".to_string()],
+            vec!["rule 'consume': input directory 'data' (pattern '*.bam') is missing, unreadable, or has no matching entry and no rule produces it".to_string()],
             "a filter matching no producer output must still gate"
         );
     }

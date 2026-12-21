@@ -188,14 +188,21 @@ missing-source requirement. The recursive walk follows symlinked directories
 with ancestor-chain cycle detection (distinct aliases each enumerated, loops
 terminated; a pattern whose literal root resolves through a loop alias to a
 lexical ancestor is excluded entirely) and skips unreadable child subtrees
-with a warning (deduplicated per path) so readable matches survive; an
-unreadable literal root yields no matches (snapshot/collection reports the
-root read error), and non-recursive patterns keep `glob::glob` stat semantics,
-so `*/` can match an unreadable child directory that recursive `**/` skips.
-Unfiltered directory inputs require a readable root too, so an unreadable root
-is missing/skipped consistently across validate/W020, dry-run, readiness,
-SourceView, and run. It excludes dangling symlinks and non-UTF-8 names so they
-never count as present. A fixed
+with a warning (deduplicated per path for the process lifetime; each CLI
+command is a separate process) so readable matches survive; an unreadable
+literal root yields no matches (snapshot/collection reports the root read
+error), and non-recursive patterns keep `glob::glob` stat semantics, so `*/`
+can match an unreadable child directory that recursive `**/` skips. Matched
+unreadable child directories in non-recursive patterns are skipped during
+manifest collection while readable matches remain recorded. Unfiltered
+directory inputs follow snapshot branch semantics: a real directory must be
+listable, a stat-able symlink to a directory is accepted as a single entry,
+and a declared `FilePatterns::Dir` on a regular file is missing/skipped across
+validate/W020, dry-run, readiness, SourceView, and run; a listable but
+non-traversable directory (for example mode `400`) remains present, skips
+stat-inaccessible children with warnings, and may record an empty or partial
+manifest (best-effort change tracking). It excludes dangling symlinks and
+non-UTF-8 names so they never count as present. A fixed
 directory name containing glob metacharacters (e.g. `qc[1]`) is
 matched literally — a `FilePatterns::Dir` without `pattern` is also a literal
 fixed directory and reports a missing source when absent. Malformed filters

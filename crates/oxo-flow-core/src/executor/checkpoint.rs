@@ -3141,7 +3141,7 @@ pub fn snapshot_protected_tree(tree: &Path, workdir: &Path) -> Result<Option<Inp
         return Ok(None);
     }
     let mut entries = std::collections::BTreeMap::new();
-    insert_manifest_entry(tree, workdir, &mut entries, None)?;
+    insert_manifest_entry(tree, workdir, &mut entries, None, true)?;
     Ok(Some(entries.into_values().collect()))
 }
 
@@ -3255,17 +3255,12 @@ pub fn snapshot_input_manifest(
                 // permanently-absent declared input — its producer was never
                 // instantiated (input_groups matched no files, or the
                 // endedness filter dropped it) — must not poison the whole
-                // snapshot. Skip the entry like the remote-path degradation
-                // above: the runtime skip semantics (`optional_inputs_missing`)
-                // already govern whether the rule may run, and a recorded
-                // partial manifest is what makes the completed rule stable
-                // across runs. Non-optional rules still propagate — a missing
-                // required input is genuine invalidation.
-                tracing::warn!(
-                    input = %expanded,
-                    error = %e,
-                    "optional input absent at snapshot time; entry skipped"
-                );
+                // snapshot. `collect_pattern_entries` stages this input
+                // atomically, so a failed pattern contributes no partial
+                // entries; earlier inputs stay recorded. Non-optional rules
+                // still propagate — a missing required input is genuine
+                // invalidation.
+                warn_optional_snapshot_absent_once(workdir, &expanded, &e);
                 continue;
             }
             if rule.expand_inputs_baked.contains(&expanded) {
@@ -3567,8 +3562,12 @@ fn glob_paths_for_pattern(
             // Entries whose target cannot be stat'ed (dangling symlink) are
             // not consumable inputs and must not count as present anywhere
             // (issue #1668 seventh review).
-            if std::fs::metadata(&matched).is_ok() {
-                paths.push(matched);
+            match std::fs::metadata(&matched) {
+                Ok(_) => paths.push(matched),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    warn_unreadable_path_once(&matched, "skipping unstat-able glob entry", &error)
+                }
             }
         }
         return Ok(paths);
@@ -3621,21 +3620,48 @@ fn glob_paths_for_pattern(
     Ok(matches)
 }
 
-/// Emit an unreadable-directory warning once per canonical path per process,
-/// so repeated internal resolution passes (readiness, validate, dry-run,
-/// snapshot, optional gates) do not duplicate the same line (issue #1668
-/// eleventh review).
-fn warn_unreadable_path_once(dir: &Path, context: &str, error: &dyn std::fmt::Display) {
-    static WARNED: std::sync::OnceLock<std::sync::Mutex<HashSet<PathBuf>>> =
+/// Deduplicate a warning key for the lifetime of this process. CLI commands
+/// are separate processes (one warning per command); long-lived web/desktop
+/// processes intentionally suppress repeated warnings for the same key
+/// (issue #1668 twelfth review documents this lifetime).
+fn warn_once_by_key(key: String) -> bool {
+    static WARNED: std::sync::OnceLock<std::sync::Mutex<HashSet<String>>> =
         std::sync::OnceLock::new();
-    let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let first = WARNED
+    WARNED
         .get_or_init(|| std::sync::Mutex::new(HashSet::new()))
         .lock()
         .map(|mut warned| warned.insert(key))
-        .unwrap_or(true);
-    if first {
+        .unwrap_or(true)
+}
+
+/// Emit an unreadable-directory warning once per canonical path per process,
+/// so repeated internal resolution passes (readiness, validate, dry-run,
+/// snapshot, optional gates) do not duplicate the same line (issue #1668
+/// eleventh/twelfth reviews).
+fn warn_unreadable_path_once(dir: &Path, context: &str, error: &dyn std::fmt::Display) {
+    let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if warn_once_by_key(format!("unreadable:{key:?}")) {
         tracing::warn!("{context} {}: {error}", dir.display());
+    }
+}
+
+/// Optional rules tolerate snapshot errors by skipping the input; warn once
+/// per input per process so pre- and post-snapshot passes do not duplicate
+/// the line (issue #1668 twelfth review).
+fn warn_optional_snapshot_absent_once(
+    workdir: &Path,
+    expanded: &str,
+    error: &dyn std::fmt::Display,
+) {
+    if warn_once_by_key(format!(
+        "optional-snapshot:{}:{expanded}",
+        workdir.display()
+    )) {
+        tracing::warn!(
+            input = %expanded,
+            error = %error,
+            "optional input absent at snapshot time; entry skipped"
+        );
     }
 }
 
@@ -3706,8 +3732,17 @@ fn walk_recursive_glob(
         // Follow symlinks for directory traversal and exclude dangling or
         // otherwise unstat-able entries everywhere (issue #1668 seventh
         // review).
-        let Ok(metadata) = std::fs::metadata(&path) else {
-            continue;
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                warn_unreadable_path_once(
+                    &path,
+                    "skipping unstat-able recursive glob entry",
+                    &error,
+                );
+                continue;
+            }
         };
         let is_dir = metadata.is_dir();
         let matched = regex.is_match(&relative)
@@ -3750,6 +3785,29 @@ fn collect_pattern_entries(
     entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
     memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
 ) -> Result<()> {
+    // Stage one input's entries atomically: an error must not leak a partial
+    // manifest for the pattern (issue #1668 twelfth review).
+    let mut staged = std::collections::BTreeMap::new();
+    collect_pattern_entries_into(
+        pattern,
+        dir_filter,
+        declared_dir,
+        workdir,
+        &mut staged,
+        memo,
+    )?;
+    entries.extend(staged);
+    Ok(())
+}
+
+fn collect_pattern_entries_into(
+    pattern: &str,
+    dir_filter: Option<&str>,
+    declared_dir: bool,
+    workdir: &Path,
+    entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
+    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
+) -> Result<()> {
     if pattern.is_empty() {
         // Empty config-optional inputs contribute nothing (issue #1668 tenth
         // review).
@@ -3761,27 +3819,27 @@ fn collect_pattern_entries(
     // when their name contains glob metacharacters (issue #1668); without a
     // filter the whole directory is the input.
     if declared_dir && dir_filter.is_none() {
-        if !full.exists() {
+        if !full.is_dir() {
             return Err(OxoFlowError::Execution {
                 rule: String::new(),
                 message: format!(
-                    "cannot verify input directory {}: it does not exist",
+                    "cannot verify input directory {}: it does not exist or is not a directory",
                     full.display()
                 ),
             });
         }
-        insert_manifest_entry(&full, workdir, entries, memo)?;
+        insert_manifest_entry(&full, workdir, entries, memo, true)?;
         return Ok(());
     }
 
     // A Dir input with a filter globs inside the directory; the directory
-    // itself must exist or the rule cannot be verified.
+    // itself must exist as a directory or the rule cannot be verified.
     if let Some(filter) = dir_filter {
-        if !full.exists() {
+        if !full.is_dir() {
             return Err(OxoFlowError::Execution {
                 rule: String::new(),
                 message: format!(
-                    "cannot verify input directory {}: it does not exist",
+                    "cannot verify input directory {}: it does not exist or is not a directory",
                     full.display()
                 ),
             });
@@ -3792,7 +3850,7 @@ fn collect_pattern_entries(
                 message,
             })?
         {
-            insert_manifest_entry(&matched, workdir, entries, memo)?;
+            insert_manifest_entry(&matched, workdir, entries, memo, false)?;
         }
         return Ok(());
     }
@@ -3804,13 +3862,13 @@ fn collect_pattern_entries(
                 message,
             })?
         {
-            insert_manifest_entry(&matched, workdir, entries, memo)?;
+            insert_manifest_entry(&matched, workdir, entries, memo, false)?;
         }
         // A glob matching nothing is a legitimate (if degenerate) input set.
         return Ok(());
     }
 
-    insert_manifest_entry(&full, workdir, entries, memo)
+    insert_manifest_entry(&full, workdir, entries, memo, true)
 }
 
 /// Record one path (file or directory) in the manifest.
@@ -3826,13 +3884,14 @@ fn insert_manifest_entry(
     workdir: &Path,
     entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
     memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
+    is_root: bool,
 ) -> Result<()> {
     let smd = std::fs::symlink_metadata(path).map_err(|e| OxoFlowError::Execution {
         rule: String::new(),
         message: format!("cannot stat input {}: {}", path.display(), e),
     })?;
     if smd.file_type().is_dir() {
-        return walk_dir(path, workdir, entries, memo, true);
+        return walk_dir(path, workdir, entries, memo, is_root);
     }
     if smd.file_type().is_symlink() {
         // Stat the target (size/mtime) without traversing into it.
@@ -3895,24 +3954,39 @@ fn walk_dir(
             continue;
         }
         let path = item.path();
-        let ft = item.file_type().map_err(|e| OxoFlowError::Execution {
-            rule: String::new(),
-            message: format!("cannot stat {}: {}", path.display(), e),
-        })?;
+        let ft = match item.file_type() {
+            Ok(ft) => ft,
+            Err(error) => {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    warn_unreadable_path_once(&path, "skipping unstat-able input entry", &error);
+                }
+                continue;
+            }
+        };
         if ft.is_dir() {
             walk_dir(&path, workdir, entries, memo, false)?;
         } else if ft.is_symlink() {
-            // Dangling or otherwise unstat-able symlink targets are not
-            // consumable entries and are excluded everywhere (issue #1668).
-            let Ok(md) = std::fs::metadata(&path) else {
-                continue;
-            };
-            record_manifest_file(&path, workdir, &md, entries, symlink_target(&path), memo);
+            // Dangling symlink targets are excluded silently; permission or
+            // other metadata errors skip with a warning (issue #1668).
+            match std::fs::metadata(&path) {
+                Ok(md) => {
+                    record_manifest_file(&path, workdir, &md, entries, symlink_target(&path), memo)
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    warn_unreadable_path_once(&path, "skipping unstat-able symlink input", &error);
+                    continue;
+                }
+            }
         } else {
-            let Ok(md) = item.metadata() else {
-                continue;
-            };
-            record_manifest_file(&path, workdir, &md, entries, None, memo);
+            match item.metadata() {
+                Ok(md) => record_manifest_file(&path, workdir, &md, entries, None, memo),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    warn_unreadable_path_once(&path, "skipping unstat-able input entry", &error);
+                    continue;
+                }
+            }
         }
     }
     Ok(())
@@ -7367,6 +7441,89 @@ mod tests {
             dir_snapshot.is_err(),
             "unreadable unfiltered Dir root must remain an explicit snapshot error"
         );
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn matched_unreadable_child_dirs_are_skipped_in_manifests() {
+        use std::os::unix::fs::PermissionsExt;
+        for (tag, locked, readable) in [
+            ("locked-first", "a_locked", "z_ok"),
+            ("readable-first", "a_ok", "z_locked"),
+        ] {
+            let wd = temp_workdir(&format!("glob-matched-child-{tag}"));
+            write_file(&wd, &format!("ref/{locked}/x.txt"), "locked");
+            write_file(&wd, &format!("ref/{readable}/a.txt"), "readable");
+            std::fs::set_permissions(
+                wd.join(format!("ref/{locked}")),
+                std::fs::Permissions::from_mode(0o000),
+            )
+            .unwrap();
+            let dir_rule = Rule {
+                name: "d".to_string(),
+                input: FilePatterns::Dir {
+                    path: "ref".to_string(),
+                    pattern: Some("*/".to_string()),
+                },
+                ..Default::default()
+            };
+            let plain_rule = list_rule("p", &["ref/*"]);
+            let dir_manifest = snapshot(&dir_rule, &wd);
+            let plain_manifest = snapshot(&plain_rule, &wd);
+            let _ = std::fs::set_permissions(
+                wd.join(format!("ref/{locked}")),
+                std::fs::Permissions::from_mode(0o755),
+            );
+            let expected = format!("ref/{readable}/a.txt");
+            let dir_manifest = dir_manifest.expect("dir filter snapshot must not abort");
+            let dir_paths: Vec<&str> = dir_manifest.iter().map(|e| e.path.as_str()).collect();
+            assert_eq!(dir_paths, [expected.as_str()], "tag={tag} dir");
+            let plain_manifest = plain_manifest.expect("plain glob snapshot must not abort");
+            let plain_paths: Vec<&str> = plain_manifest.iter().map(|e| e.path.as_str()).collect();
+            assert_eq!(plain_paths, [expected.as_str()], "tag={tag} plain");
+            let _ = std::fs::remove_dir_all(&wd);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn declared_dir_snapshot_rejects_file_and_accepts_symlink_entry() {
+        let wd = temp_workdir("declared-dir-branches");
+        write_file(&wd, "file.txt", "file");
+        write_file(&wd, "real/a.txt", "a");
+        std::os::unix::fs::symlink("real", wd.join("linkref")).unwrap();
+        let file_rule = Rule {
+            name: "f".to_string(),
+            input: FilePatterns::Dir {
+                path: "file.txt".to_string(),
+                pattern: None,
+            },
+            ..Default::default()
+        };
+        let file_snapshot = snapshot_input_manifest(
+            &file_rule,
+            &wd,
+            &HashMap::new(),
+            &StorageResolver::with_local(),
+            None,
+        );
+        assert!(
+            file_snapshot.is_err(),
+            "declared Dir on a regular file must be rejected in snapshot/collect"
+        );
+        let link_rule = Rule {
+            name: "l".to_string(),
+            input: FilePatterns::Dir {
+                path: "linkref".to_string(),
+                pattern: None,
+            },
+            ..Default::default()
+        };
+        let link_manifest = snapshot(&link_rule, &wd).expect("symlinked dir is a single entry");
+        let paths: Vec<&str> = link_manifest.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["linkref"]);
+        assert!(link_manifest[0].is_symlink);
         let _ = std::fs::remove_dir_all(&wd);
     }
 

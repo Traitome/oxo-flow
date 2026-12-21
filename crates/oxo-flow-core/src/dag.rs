@@ -2360,16 +2360,50 @@ pub(crate) fn literal_glob_component(component: &str) -> Option<String> {
     Some(literal)
 }
 
-/// Whether a glob path component resolves exclusively to the current/root
-/// component (`.`) or parent component (`..`), including bracket-escaped
-/// spellings such as `[.]`, `[.][.]`, `[.].`, and `.[.]` (issue #1668
-/// eleventh review). Broad wildcard components (`*`, `**`, `[ab]`) and
-/// ordinary names such as `..foo` return false.
-pub(crate) fn glob_component_is_dot_or_parent(component: &str) -> bool {
-    if component == "." || component == ".." {
+/// Whether a glob path component resolves exclusively to the parent component
+/// (`..`), including bracket-escaped spellings such as `[.][.]`, `[.].`, and
+/// `.[.]` (issue #1668 eleventh/twelfth reviews). Root-dot equivalents
+/// (`[.]`) are handled by [`normalize_protected_overlap_pattern`] instead.
+/// Broad wildcard components (`*`, `**`, `[ab]`) and ordinary names such as
+/// `..foo` return false.
+pub(crate) fn glob_component_is_parent(component: &str) -> bool {
+    if component == ".." {
         return true;
     }
-    literal_glob_component_raw(component).is_some_and(|literal| literal == "." || literal == "..")
+    literal_glob_component_raw(component).is_some_and(|literal| literal == "..")
+}
+
+/// Normalize a protected-output glob for containment overlap: drop root-dot
+/// components in any spelling, including bracket-escaped `[.]` (equivalent
+/// to the allowed `./` spelling), while preserving parent components so the
+/// caller can reject them (issue #1668 twelfth review).
+fn normalize_protected_overlap_pattern(pattern: &str) -> String {
+    let normalized = normalize_glob_pattern(pattern);
+    let absolute = normalized.starts_with('/');
+    let trailing_slash = normalized.ends_with('/');
+    let components: Vec<&str> = normalized
+        .split('/')
+        .filter(|component| {
+            !component.is_empty()
+                && !literal_glob_component_raw(component).is_some_and(|literal| literal == ".")
+        })
+        .collect();
+    if components.is_empty() {
+        return if absolute {
+            "/".to_string()
+        } else {
+            ".".to_string()
+        };
+    }
+    let mut result = if absolute {
+        format!("/{}", components.join("/"))
+    } else {
+        components.join("/")
+    };
+    if trailing_slash && !result.ends_with('/') {
+        result.push('/');
+    }
+    result
 }
 
 /// Shared glob validator used by static checks, the walker, and the DAG
@@ -2908,16 +2942,14 @@ fn protected_glob_matches_directory(
     if !has_glob_chars(output_pattern) {
         return false;
     }
-    let normalized_pattern = normalize_glob_pattern(output_pattern);
+    let normalized_pattern = normalize_protected_overlap_pattern(output_pattern);
     let trimmed = normalized_pattern.trim_end_matches('/');
     if trimmed.is_empty()
         || trimmed == "."
-        || normalized_pattern
-            .split('/')
-            .any(glob_component_is_dot_or_parent)
+        || normalized_pattern.split('/').any(glob_component_is_parent)
     {
-        // Parent/root components (raw or bracket-escaped) cannot satisfy a
-        // directory containment claim (issue #1668 eleventh review).
+        // Parent components (raw or bracket-escaped) cannot satisfy a
+        // directory containment claim (issue #1668 eleventh/twelfth reviews).
         return false;
     }
     let base = dir_path.trim_end_matches('/');
@@ -3059,11 +3091,12 @@ impl InputPathKind {
     }
 
     /// Whether a declared directory input's path exists with a matching entry
-    /// under `dir`: a filter-less directory requires a readable directory,
-    /// while a patterned directory requires a readable directory containing
-    /// at least one entry matching the filter (a valid filter with zero
-    /// matches or an invalid filter is missing). `None` for plain inputs,
-    /// whose existence is the caller's concern.
+    /// under `dir`: a filter-less directory requires a present directory root
+    /// (real readable directory or stat-able symlink to a directory), while a
+    /// patterned directory requires that root plus at least one entry matching
+    /// the filter (a valid filter with zero matches or an invalid filter is
+    /// missing). `None` for plain inputs, whose existence is the caller's
+    /// concern.
     #[must_use]
     pub fn dir_path_matches(&self, dir: &std::path::Path) -> Option<bool> {
         match self {
@@ -3071,28 +3104,38 @@ impl InputPathKind {
             Self::Dir {
                 filter: Some(filter),
             } => Some(
-                directory_input_is_readable(dir)
+                directory_input_present(dir)
                     && crate::executor::checkpoint::glob_matches_under(dir, filter),
             ),
-            Self::Dir { filter: None } => Some(directory_input_is_readable(dir)),
+            Self::Dir { filter: None } => Some(directory_input_present(dir)),
         }
     }
 }
 
-/// Shared directory-root readability check: a directory input counts as
-/// present only when it is a directory and its root can actually be listed,
-/// matching the snapshot walk's root-read requirement (issue #1668 eleventh
-/// review).
-pub(crate) fn directory_input_is_readable(dir: &std::path::Path) -> bool {
-    dir.is_dir() && std::fs::read_dir(dir).is_ok()
+/// Shared directory-root presence check aligned with the snapshot branch
+/// semantics (issue #1668 eleventh/twelfth reviews): a symlink to a
+/// directory is a single recorded entry and needs only stat-able target
+/// metadata (it is not traversed); a real directory must have a listable
+/// root; a regular file is not a directory input.
+pub(crate) fn directory_input_present(dir: &std::path::Path) -> bool {
+    let Ok(smd) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if smd.file_type().is_symlink() {
+        return std::fs::metadata(dir).is_ok_and(|md| md.is_dir());
+    }
+    if !smd.file_type().is_dir() {
+        return false;
+    }
+    std::fs::read_dir(dir).is_ok()
 }
 
 /// Shared concrete-input existence probe used by validate/W020, readiness,
 /// SourceView, and optional gates. Declared directory inputs use
-/// [`InputPathKind::dir_path_matches`]; plain inputs keep file existence,
-/// except a directory-shaped plain path whose directory is unreadable (the
-/// snapshot walk refuses it, so dry-run/validate must agree) (issue #1668
-/// eleventh review).
+/// [`InputPathKind::dir_path_matches`]. Plain directory-shaped inputs follow
+/// the snapshot branches: symlinks need only stat-able metadata, real
+/// directories need a listable root, and ordinary files (including
+/// extensionless files) keep plain existence (issue #1668 twelfth review).
 #[must_use]
 pub fn input_path_present(kind: &InputPathKind, input: &str, path: &std::path::Path) -> bool {
     if input.is_empty() {
@@ -3101,8 +3144,12 @@ pub fn input_path_present(kind: &InputPathKind, input: &str, path: &std::path::P
     match kind {
         InputPathKind::Dir { .. } => kind.dir_path_matches(path).unwrap_or(false),
         InputPathKind::Plain => {
-            if looks_like_directory(input) && path.is_dir() {
-                directory_input_is_readable(path)
+            if looks_like_directory(input) {
+                match std::fs::symlink_metadata(path) {
+                    Ok(smd) if smd.file_type().is_symlink() => std::fs::metadata(path).is_ok(),
+                    Ok(smd) if smd.file_type().is_dir() => std::fs::read_dir(path).is_ok(),
+                    _ => path.exists(),
+                }
             } else {
                 path.exists()
             }
@@ -5473,9 +5520,7 @@ mod tests {
         for (pattern, dir_path, kind) in [
             ("ref/../*.txt", "ref", dir_filtered.clone()),
             ("ref/[.][.]/*.txt", "ref", dir_filtered.clone()),
-            ("ref/[.]/*.txt", "ref", dir_filtered.clone()),
             ("[.][.]/*.txt", ".", dir_filtered.clone()),
-            ("[.]/*.txt", ".", dir_filtered.clone()),
             ("/tmp/ref/../*.txt", "/tmp/ref", dir_filtered.clone()),
             ("ref/../*.txt", "ref", InputPathKind::Dir { filter: None }),
             ("/tmp/ref/*.txt", "ref", dir_filtered.clone()),
@@ -5494,6 +5539,9 @@ mod tests {
             ("..foo/*.txt", ".", dir_filtered.clone()),
             ("./ref/*.txt", "ref", dir_filtered.clone()),
             ("ref/./*.txt", "ref", dir_filtered.clone()),
+            ("[.]/*.txt", ".", dir_filtered.clone()),
+            ("ref/[.]/*.txt", "ref", dir_filtered.clone()),
+            ("/[.]/tmp/ref/*.txt", "/tmp/ref", dir_filtered.clone()),
             ("/tmp/ref/*.txt", "/tmp/ref", dir_filtered),
         ] {
             let mut produced = ProducedPaths::default();

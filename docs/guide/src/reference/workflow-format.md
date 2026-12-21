@@ -2193,7 +2193,9 @@ consumer planned as runnable while `run` checks the actual files and skips it;
 disjoint patterns are still rejected. Protected patterns and candidate outputs
 normalize `./`, repeated `/`, and `/./` like other glob paths (so
 `./ref/*.secret` protects `ref/a.secret` on failure invalidation, reclaim, and
-GC), and classes containing `/` are rejected like any other glob component.
+GC), root-dot spellings such as `[.]` normalize like `./` in overlap
+containment, parent spellings resolving to `..` are rejected, and classes
+containing `/` are rejected like any other glob component.
 Only outputs that still exist on disk count for
 preserved/up-to-date or fresh-skipped rules; preserved shell-glob declarations
 expand to their concrete existing files, so a surviving sibling never proves a
@@ -2236,16 +2238,22 @@ are each enumerated while loops terminate; patterns whose literal root
 resolves through a loop alias to a lexical ancestor (for example
 `b/loop/**/*.txt` with `b/loop -> ..`) are excluded entirely rather than
 traversed. It skips unreadable child subtrees with a warning (deduplicated per
-path) so readable matches survive; an unreadable literal root yields no matches
+path for the process lifetime; each CLI command is a separate process) so
+readable matches survive; an unreadable literal root yields no matches
 (snapshot/collection reports the root read error), and non-recursive patterns
 keep `glob::glob` stat semantics, so `*/` can match an unreadable child
-directory that recursive `**/` skips. Unfiltered directory inputs require a
-readable root too, so an unreadable root is missing/skipped consistently
-across validate/W020, dry-run, readiness, SourceView, and run. It excludes
-dangling symlinks and non-UTF-8 names so they never count as present,
-including in unfiltered directory scans (unfiltered `FilePatterns::Dir`
-manifests also track readable files under unreadable children); malformed
-filters such as `[abc`, `a**b`,
+directory that recursive `**/` skips. Matched unreadable child directories in
+non-recursive patterns are skipped during manifest collection while readable
+matches remain recorded. Unfiltered directory inputs follow snapshot branch
+semantics: a real directory must be listable, a stat-able symlink to a
+directory is accepted as a single entry, and a declared `FilePatterns::Dir` on
+a regular file is missing/skipped consistently; a listable but
+non-traversable directory (for example mode `400`) remains present, skips
+stat-inaccessible children with warnings, and may record an empty or partial
+manifest (best-effort change tracking). It excludes dangling symlinks and
+non-UTF-8 names so they never count as present, including in unfiltered
+directory scans (unfiltered `FilePatterns::Dir` manifests also track readable
+files under unreadable children); malformed filters such as `[abc`, `a**b`,
 or classes containing `/` (`ref/[/]`, `ref/[a/b]`) match nothing and are
 unresolvable consistently across dry-run, validate, readiness, and run. A
 fixed directory name with glob
@@ -2735,10 +2743,13 @@ or a last component without a known file extension — unknown extensions are
 conservative directory candidates — reads as a directory). The
 heuristic cannot know that `results.txt` means a *directory* named
 `results.txt`; when a directory legitimately carries a file-like name,
-use the explicit form above or `depends_on`. A directory input counts
-present only when the directory root is readable; an unreadable root is
-missing/skipped consistently across validate/W020, dry-run, readiness,
-SourceView, and run.
+use the explicit form above or `depends_on`. Directory inputs follow snapshot
+branch semantics: a real directory must be listable, a stat-able symlink to a
+directory is accepted as a single entry, and a declared `FilePatterns::Dir` on
+a regular file is missing/skipped consistently across validate/W020, dry-run,
+readiness, SourceView, and run. A listable but non-traversable directory (for
+example mode `400`) remains present, skips stat-inaccessible children with
+warnings, and may record an empty or partial manifest.
 
 A declared `pattern` restricts what counts as a present directory input: it
 is satisfied only when the directory exists and contains at least one entry
