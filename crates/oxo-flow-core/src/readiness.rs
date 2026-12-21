@@ -179,21 +179,19 @@ fn existing_output_paths(
     protected_glob: bool,
 ) -> Vec<String> {
     if protected_glob && crate::executor::checkpoint::is_glob_pattern(path) {
-        let pattern = crate::executor::checkpoint::glob_pattern_under(base_dir, path);
-        glob::glob(&pattern)
-            .map(|paths| {
-                paths
-                    .filter_map(|p| p.ok())
-                    .map(|matched| {
-                        matched
-                            .strip_prefix(base_dir)
-                            .ok()
-                            .map(|rel| rel.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| matched.to_string_lossy().into_owned())
-                    })
-                    .collect()
+        // Use the shared walker semantics so preserved-protected-output
+        // expansion excludes dangling symlinks and breaks cycles exactly like
+        // readiness/validate/dry-run/run (issue #1668 eighth review).
+        crate::executor::checkpoint::resolve_pattern_paths(base_dir, path)
+            .into_iter()
+            .map(|matched| {
+                matched
+                    .strip_prefix(base_dir)
+                    .ok()
+                    .map(|rel| rel.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| matched.to_string_lossy().into_owned())
             })
-            .unwrap_or_default()
+            .collect()
     } else if base_dir.join(path).exists() {
         vec![path.to_string()]
     } else {
@@ -2115,5 +2113,94 @@ mod planned_optional_tests {
                 "filter {filter}"
             );
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserved_protected_glob_excludes_dangling_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("out")).unwrap();
+        std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+        std::fs::write(dir.path().join("out/marker.txt"), "marker").unwrap();
+        std::os::unix::fs::symlink("../missing", dir.path().join("ref/broken.secret")).unwrap();
+        let config = expanded(
+            r#"
+            [workflow]
+            name = "preserved-dangling"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "prep"
+            output = ["out/marker.txt"]
+            protected_output = ["ref/*.secret"]
+            shell = "true"
+
+            [[rules]]
+            name = "opt"
+            optional = true
+            input = ["ref/broken.secret"]
+            output = ["out/opt.txt"]
+            shell = "true"
+            "#,
+        );
+        let mut ck = crate::executor::checkpoint::CheckpointState::new();
+        ck.completed_rules.insert("prep".to_string());
+        assert!(!crate::executor::checkpoint::glob_matches_under(
+            dir.path(),
+            "ref/*.secret"
+        ));
+        assert_eq!(
+            optional_skip_statuses_with_planned_producers_and_state(&config, dir.path(), Some(&ck)),
+            vec![OptionalSkipStatus {
+                rule: "opt".to_string(),
+                missing: vec!["ref/broken.secret".to_string()],
+            }],
+            "a preserved protected-output glob must not credit a dangling symlink"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn preserved_protected_glob_and_optional_loop_input_agree() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("out")).unwrap();
+        std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+        std::fs::write(dir.path().join("out/marker.txt"), "marker").unwrap();
+        std::fs::write(dir.path().join("ref/a.secret"), "secret").unwrap();
+        std::os::unix::fs::symlink("..", dir.path().join("ref/loop")).unwrap();
+        let config = expanded(
+            r#"
+            [workflow]
+            name = "preserved-loop"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "prep"
+            output = ["out/marker.txt"]
+            protected_output = ["**/*.secret"]
+            shell = "true"
+
+            [[rules]]
+            name = "opt"
+            optional = true
+            input = ["ref/loop/**/*.secret"]
+            output = ["out/opt.txt"]
+            shell = "true"
+            "#,
+        );
+        let mut ck = crate::executor::checkpoint::CheckpointState::new();
+        ck.completed_rules.insert("prep".to_string());
+        assert!(
+            !crate::executor::checkpoint::glob_matches_under(dir.path(), "ref/loop/**/*.secret"),
+            "a recursive pattern rooted through a loop alias must be excluded"
+        );
+        assert_eq!(
+            optional_skip_statuses_with_planned_producers_and_state(&config, dir.path(), Some(&ck)),
+            vec![OptionalSkipStatus {
+                rule: "opt".to_string(),
+                missing: vec!["ref/loop/**/*.secret".to_string()],
+            }],
+            "preserved output expansion and the disk resolver must both exclude the loop alias"
+        );
     }
 }

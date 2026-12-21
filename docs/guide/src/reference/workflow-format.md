@@ -2176,8 +2176,9 @@ glob metacharacters are shell-glob patterns: `input = ["data[1].txt"]` matches
 `data[[]1].txt` to match the literal file). Syntactically valid plain
 glob-shaped inputs are not flagged as literal missing paths by validate/W020;
 matching and zero-match globs follow the same shell-glob semantics as
-dry-run/run, while malformed plain globs (`ref/[abc`, `ref/a**b`) are reported
-missing consistently.
+dry-run/run, while malformed plain globs (`ref/[abc`, `ref/a**b`, or classes
+containing `/` such as `ref/[/]`/`ref/[a/b]`) are reported missing
+consistently.
 `protected_output` declarations are DAG producer claims too — including
 shell-glob forms such as `ref/*.secret`, which match concrete/glob/directory
 consumers, match overlapping directory filters and glob inputs by pattern
@@ -2215,12 +2216,17 @@ validate/W020, and the run preflight/executor. The filter is
 `[0-9]`, `[!a]`) and literal `]`/`-` edge cases like `glob::glob`, and `**` is
 recursive in both the filesystem walk and the producer/overlap matcher: a `**`
 component matches any depth including zero, so trailing `/**` matches direct
-files as well as nested ones and patterns ending in `/` match directory
-entries. The recursive walk follows symlinked directories with cycle detection
-and excludes dangling symlinks so they never count as present, including in
-unfiltered directory scans; malformed filters such as `[abc` and `a**b`
-match nothing and are unresolvable consistently across dry-run, validate,
-readiness, and run. A fixed directory name with glob
+files as well as nested ones while requiring at least one component, and
+patterns ending in `/` match directory entries. Recursive patterns normalize
+`./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes prune
+the walk to their own subtree. The recursive walk follows symlinked
+directories with ancestor-chain cycle detection — distinct aliases are each
+enumerated while loops terminate — and excludes dangling symlinks and
+non-UTF-8 names so they never count as present, including in unfiltered
+directory scans; malformed filters such as `[abc`, `a**b`, or classes
+containing `/` (`ref/[/]`, `ref/[a/b]`) match nothing and are unresolvable
+consistently across dry-run, validate, readiness, and run. A fixed directory
+name with glob
 metacharacters (e.g. `qc[1]`) is matched literally, including a
 `FilePatterns::Dir` with no `pattern` (whose contents are still tracked in
 the input manifest and whose absence is a missing source). `validate --json` reads
@@ -2718,13 +2724,17 @@ preflight/executor. The filter is `{config.*}`-expanded, supports glob
 character classes/ranges (`[ab]`, `[0-9]`, `[!a]`), and `**` is recursive in
 both the filesystem walk and the producer/overlap matcher: a `**` path
 component matches any depth including zero, so a trailing `/**` matches direct
-files as well as nested ones and bare `**` matches files/directories at any
-depth; a pattern ending in `/` matches directory entries (`**/`, `sub/**/`,
-`**/sub/`, `**/*.secret/`). The recursive walk follows symlinked directories
-with canonical-directory cycle detection and excludes entries whose target
-cannot be stat'ed (dangling symlinks), including in unfiltered directory scans,
-so they never count as present; malformed filters such as `[abc` and `a**b`
-match nothing.
+files as well as nested ones while requiring at least one component, and bare
+`**` matches files/directories at any depth; a pattern ending in `/` matches
+directory entries (`**/`, `sub/**/`, `**/sub/`, `**/*.secret/`). Recursive
+patterns normalize `./`, repeated `/`, and `/./` like `glob::glob`, and
+literal prefixes prune the walk to their own subtree. The recursive walk
+follows symlinked directories with ancestor-chain canonical-path cycle
+detection — distinct aliases are each enumerated while loops terminate — and
+excludes entries whose target cannot be stat'ed (dangling symlinks) and
+non-UTF-8 names, including in unfiltered directory scans, so they never count
+as present; malformed filters such as `[abc`, `a**b`, or classes containing
+`/` (`ref/[/]`, `ref/[a/b]`) match nothing.
 The fixed directory path itself is matched literally (a directory named
 `qc[1]` is not a class).
 

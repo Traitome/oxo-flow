@@ -208,15 +208,22 @@ Rules are judged per sample:
   (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge cases like
   `glob::glob`, and `**` is recursive in both the filesystem walk and the
   DAG/overlap matcher: a `**` path component matches any depth including
-  zero, so a trailing `/**` matches direct files as well as nested ones; a
-  pattern ending in `/` matches directory entries (`**/`, `sub/**/`,
-  `**/sub/`, `**/*.secret/`). The recursive walk follows symlinked
-  directories with canonical-directory cycle detection, and excludes entries
-  whose target cannot be stat'ed (dangling symlinks) so they never count as
-  present in readiness, validate/W020, dry-run, optional gates, or run
-  (unfiltered directory scans ignore them too); malformed/unclosed classes
-  (for example `[abc` or `a**b`) match nothing and are unresolvable
-  consistently across dry-run, validate, readiness, and the executor. A
+  zero, so a trailing `/**` matches direct files as well as nested ones while
+  still requiring at least one component (it does not match the prefix
+  directory itself); a pattern ending in `/` matches directory entries
+  (`**/`, `sub/**/`, `**/sub/`, `**/*.secret/`). Recursive patterns normalize
+  `./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes prune
+  the walk to their own subtree. The recursive walk follows symlinked
+  directories using an ancestor-chain canonical-path cycle guard — distinct
+  aliases are each enumerated while loops terminate — and skips entries whose
+  target cannot be stat'ed (dangling symlinks) and non-UTF-8 names, so they
+  never count as present in readiness, validate/W020, dry-run, optional
+  gates, run, or preserved shell-glob expansion (unfiltered directory scans
+  ignore dangling symlinks too). Malformed patterns — unterminated classes or
+  holes such as `[abc` and `a**b`, and classes containing `/` such as
+  `ref/[/]` or `ref/[a/b]` that `glob::glob` rejects when splitting path
+  components — match nothing and are unresolvable consistently across
+  dry-run, validate, readiness, and the executor. A
   missing-source refusal for an unmatched directory pattern names the pattern.
   A fixed directory path containing glob metacharacters
   (e.g. `qc[1]`) is matched literally — including a `FilePatterns::Dir`
@@ -258,7 +265,9 @@ Rules are judged per sample:
   non-directory or dangling symlink in the target parent chain), and workdirs
   inside the workflow repo are not counted as materialized, so the readiness
   report and per-rule status agree on which external inputs are present
-  (issue #1644).
+  (issue #1644). Trailing-slash plain inputs are literal directories even when
+  their names contain glob metacharacters (`qc[1]/S1/`), so readiness checks
+  `workdir.join(input)` directly instead of treating them as absent patterns.
 - `--samples ready` previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.
 - When **zero** samples are ready the preview is an empty no-op: the command

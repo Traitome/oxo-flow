@@ -2216,16 +2216,73 @@ fn parse_glob_class(chars: &[char], i: usize) -> Option<ParsedGlobClass> {
     None
 }
 
+/// Whether `pattern` has the same glob syntax `glob::glob` accepts: the whole
+/// pattern parses, and every `/`-separated component parses on its own
+/// (issue #1668 eighth review). `glob_with` splits patterns into components
+/// before compiling each one, so classes containing `/` (for example
+/// `ref/[/]` or `ref/[a/b]`) are invalid even when the full string parses as
+/// one pattern. The DAG matcher, filesystem walker, static checks, and web
+/// validator share this predicate.
+fn glob_syntax_is_valid(pattern: &str) -> bool {
+    glob::Pattern::new(pattern).is_ok()
+        && pattern
+            .split('/')
+            .all(|component| glob::Pattern::new(component).is_ok())
+}
+
+/// Normalize a glob pattern the way `glob::glob` does before matching:
+/// drop empty and `.` path components, preserve a leading root and a trailing
+/// separator (issue #1668 eighth review). `..` stays a literal component.
+pub(crate) fn normalize_glob_pattern(pattern: &str) -> String {
+    let absolute = pattern.starts_with('/');
+    let trailing_slash = pattern.ends_with('/');
+    let components: Vec<&str> = pattern
+        .split('/')
+        .filter(|component| !component.is_empty() && *component != ".")
+        .collect();
+    let mut normalized = if components.is_empty() {
+        if absolute {
+            "/".to_string()
+        } else {
+            ".".to_string()
+        }
+    } else if absolute {
+        format!("/{}", components.join("/"))
+    } else {
+        components.join("/")
+    };
+    if trailing_slash && !normalized.ends_with('/') {
+        normalized.push('/');
+    }
+    normalized
+}
+
+/// Shared glob validator used by static checks, the walker, and the DAG
+/// matchers (issue #1668 eighth review). Mirrors `glob::glob`'s component
+/// validation and requires the recursive regex compilation to succeed.
+#[must_use]
+pub(crate) fn glob_pattern_is_valid(pattern: &str) -> bool {
+    glob_syntax_is_valid(pattern) && glob_pattern_to_regex(pattern).is_some()
+}
+
 /// Convert a filesystem glob (`mapped/*.bam`, `reads/S?.fq`, `**/*.bam`) into
 /// a regex.
 ///
 /// `*` and `?` never cross `/` (glob semantics). `**` is a recursive path
 /// component — `**/` matches zero or more directories, matching `glob::glob`
-/// (issue #1668). Character classes `[...]` pass through with the glob `!`
-/// negation translated to regex `^`. Returns `None` for malformed patterns
-/// (including a `**` that is not a whole path component, which `glob` also
-/// rejects) — callers then keep the legacy behavior (no edge).
+/// (issue #1668); a trailing `/**` requires at least one component, like
+/// [`path_tokens`] (issue #1668 eighth review). `.` matches newlines too, so
+/// filename bytes that are newlines behave like `[^/]*` / `glob::glob`.
+/// Character classes `[...]` pass through with the glob `!` negation
+/// translated to regex `^`. Returns `None` for malformed patterns (including
+/// a `**` that is not a whole path component, or a class containing `/`,
+/// which `glob` also rejects) — callers then keep the legacy behavior (no
+/// edge).
 pub(crate) fn glob_pattern_to_regex(pattern: &str) -> Option<Regex> {
+    if !glob_syntax_is_valid(pattern) {
+        return None;
+    }
+    let pattern = normalize_glob_pattern(pattern);
     let mut re = String::with_capacity(pattern.len() + 8);
     re.push('^');
     let chars: Vec<char> = pattern.chars().collect();
@@ -2240,10 +2297,16 @@ pub(crate) fn glob_pattern_to_regex(pattern: &str) -> Option<Regex> {
                     return None; // `**` must be a whole path component
                 }
                 if after < chars.len() && chars[after] == '/' {
-                    re.push_str("(?:.*/)?");
+                    re.push_str("(?:[\\s\\S]*/)?");
                     i = after + 1;
+                } else if i == 0 {
+                    re.push_str("[\\s\\S]*");
+                    i = after;
                 } else {
-                    re.push_str(".*");
+                    // Trailing `/**` after a literal component is OneOrMore
+                    // (path_tokens), so it never matches the prefix directory
+                    // itself.
+                    re.push_str("[\\s\\S]+");
                     i = after;
                 }
             }
@@ -2685,8 +2748,10 @@ fn shell_globs_overlap(a: &str, b: &str) -> bool {
     if glob_pattern_to_regex(a).is_none() || glob_pattern_to_regex(b).is_none() {
         return false;
     }
-    let ta = path_tokens(a);
-    let tb = path_tokens(b);
+    let normalized_a = normalize_glob_pattern(a);
+    let normalized_b = normalize_glob_pattern(b);
+    let ta = path_tokens(&normalized_a);
+    let tb = path_tokens(&normalized_b);
     let mut seen: HashSet<(usize, bool, usize, bool)> = HashSet::new();
     let mut stack = vec![(PathState::start(), PathState::start())];
     while let Some((sa, sb)) = stack.pop() {
@@ -2834,7 +2899,7 @@ impl InputPathKind {
             Self::Dir { filter: None } => true,
             Self::Dir {
                 filter: Some(filter),
-            } => glob_pattern_to_regex(filter).is_some(),
+            } => glob_pattern_is_valid(filter),
         }
     }
 
@@ -2889,10 +2954,13 @@ impl DirectoryInputMatcher {
         let raw_filter = filter.map(str::to_string);
         let filter = match filter {
             None => DirectoryFilter::Any,
-            Some(pattern) => match glob_pattern_to_regex(pattern) {
-                Some(regex) => DirectoryFilter::Pattern(regex),
-                None => DirectoryFilter::Invalid,
-            },
+            Some(pattern) if glob_pattern_is_valid(pattern) => {
+                match glob_pattern_to_regex(pattern) {
+                    Some(regex) => DirectoryFilter::Pattern(regex),
+                    None => DirectoryFilter::Invalid,
+                }
+            }
+            Some(_) => DirectoryFilter::Invalid,
         };
         Self {
             dir_path: base.to_string(),

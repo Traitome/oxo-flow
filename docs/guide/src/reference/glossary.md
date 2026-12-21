@@ -145,12 +145,17 @@ patterned `input = { path, pattern }` directory input (required or optional)
 requires a matching entry (a matched directory entry, even an empty
 subdirectory, counts as present); the filter is `{config.*}`-expanded, supports
 glob character classes/ranges and recursive `**` (any depth including zero;
-trailing `/**` matches direct and nested files; patterns ending in `/` match
-directory entries) in both the filesystem walk and producer/overlap matching,
-with symlinked-directory traversal and cycle detection; dangling symlinks are
-excluded everywhere (including unfiltered directory scans), and fixed
-directory paths are literal (including `FilePatterns::Dir` without `pattern`);
-malformed filters such as `[abc` and `a**b` match nothing and are unresolvable.
+trailing `/**` matches direct and nested files while requiring at least one
+component; patterns ending in `/` match directory entries) in both the
+filesystem walk and producer/overlap matching. Recursive patterns normalize
+`./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes prune
+the walk to their subtree; the walk follows symlinked directories with
+ancestor-chain cycle detection (distinct aliases each enumerated, loops
+terminated). Dangling symlinks and non-UTF-8 names are excluded everywhere
+(including unfiltered directory scans and preserved shell-glob expansion), and
+fixed directory paths are literal (including `FilePatterns::Dir` without
+`pattern`); malformed filters such as `[abc`, `a**b`, or classes containing
+`/` (`ref/[/]`, `ref/[a/b]`) match nothing and are unresolvable.
 `validate` reads the
 default checkpoint read-only and silently for tombstone/preserved parity
 (issues #1667/#1668). A

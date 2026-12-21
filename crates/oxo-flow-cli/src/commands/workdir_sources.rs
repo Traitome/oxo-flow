@@ -45,7 +45,7 @@ use oxo_flow_core::config::WorkflowConfig;
 use oxo_flow_core::dag::WorkflowDag;
 use oxo_flow_core::deep_check::{interpreter_script_candidates, rendered_shell_text};
 use oxo_flow_core::executor::checkpoint::{
-    is_glob_pattern, rendered_input_patterns, resolve_pattern_files,
+    is_glob_pattern, is_valid_glob_pattern, rendered_input_patterns, resolve_pattern_files,
 };
 use oxo_flow_core::rule::Rule;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -369,8 +369,19 @@ impl SourceView<'_> {
                 }
             }
             oxo_flow_core::dag::InputPathKind::Plain => {
-                if is_glob_pattern(input) {
-                    if !resolve_pattern_files(input, self.workdir).is_empty() {
+                if input.ends_with('/') {
+                    // A trailing-slash plain input is a literal directory even
+                    // when its name contains glob metacharacters (`qc[1]/`):
+                    // `resolve_pattern_files` skips trailing-slash patterns,
+                    // which made readiness disagree with validate/run
+                    // (issue #1668 eighth review).
+                    if self.workdir.join(input).exists() {
+                        return true;
+                    }
+                } else if is_glob_pattern(input) {
+                    if is_valid_glob_pattern(input)
+                        && !resolve_pattern_files(input, self.workdir).is_empty()
+                    {
                         return true;
                     }
                 } else if self.workdir.join(input).exists() {

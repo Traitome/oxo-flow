@@ -3081,8 +3081,11 @@ fn content_hash_if_small_with_algorithm(
 ///   by the Dir `pattern` glob,
 /// - plain paths that resolve to directories (recursive listing).
 ///
-/// Symlinked directories are recorded as single entries, never traversed —
-/// the `walkdir` default — which keeps walks cycle-safe.
+/// Symlinked directories are traversed by recursive glob inputs (and by glob
+/// filters) with ancestor-chain canonical-path cycle detection, so distinct
+/// aliases are each enumerated while loops terminate; unfiltered `Dir` and
+/// plain path inputs record a symlinked directory as a single entry without
+/// traversing it.
 ///
 /// Returns `Err` when an input cannot be resolved (missing file/dir,
 /// unreadable metadata, invalid glob pattern). Callers treat that as "cannot
@@ -3463,20 +3466,14 @@ pub fn glob_matches_under(base_dir: &Path, pattern: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether `pattern` parses with the same glob syntax the filesystem walk,
-/// DAG matcher, and static checks use. Malformed patterns (`ref/[abc`,
-/// `ref/a**b`) are invalid; valid recursive `**` forms remain valid
-/// (issue #1668 seventh review).
+/// Whether `pattern` parses with the same glob syntax `glob::glob`, the
+/// filesystem walk, DAG matcher, and static checks use (issue #1668 eighth
+/// review). Mirrors `glob_with` component validation, so classes containing
+/// `/` (`ref/[/]`, `ref/[a/b]`) are invalid; malformed patterns (`ref/[abc`,
+/// `ref/a**b`) remain invalid and valid recursive `**` forms remain valid.
 #[must_use]
 pub fn is_valid_glob_pattern(pattern: &str) -> bool {
-    if glob::Pattern::new(pattern).is_err() {
-        return false;
-    }
-    if !pattern_has_recursive_component(pattern) {
-        return true;
-    }
-    let (_, relative_pattern) = recursive_glob_parts(Path::new("."), pattern);
-    crate::dag::glob_pattern_to_regex(&relative_pattern).is_some()
+    crate::dag::glob_pattern_is_valid(pattern)
 }
 
 fn pattern_has_recursive_component(pattern: &str) -> bool {
@@ -3484,30 +3481,56 @@ fn pattern_has_recursive_component(pattern: &str) -> bool {
 }
 
 /// Split a relative/absolute glob into the literal directory root and the
-/// remaining recursive pattern relative to that root.
-fn recursive_glob_parts(base_dir: &Path, pattern: &str) -> (PathBuf, String) {
-    if !Path::new(pattern).is_absolute() {
-        // Match the full relative pattern against paths under `base_dir` so
-        // literal prefixes (e.g. `sub/**/`) still test the prefix directory
-        // itself and preserve trailing-slash semantics.
-        return (base_dir.to_path_buf(), pattern.to_string());
-    }
-    let mut root = PathBuf::from("/");
+/// remaining recursive pattern relative to that root (issue #1668 eighth
+/// review). Relative patterns now prune at the literal prefix instead of
+/// walking all of `base_dir`, so an unreadable or large sibling subtree is
+/// never touched.
+struct RecursiveGlobParts {
+    root: PathBuf,
+    relative_pattern: String,
+    trailing_slash: bool,
+    has_literal_prefix: bool,
+}
+
+fn recursive_glob_parts(base_dir: &Path, pattern: &str) -> RecursiveGlobParts {
+    let normalized = crate::dag::normalize_glob_pattern(pattern);
+    let absolute = normalized.starts_with('/');
+    let trailing_slash = normalized.ends_with('/');
+    let mut root = if absolute {
+        PathBuf::from("/")
+    } else {
+        base_dir.to_path_buf()
+    };
     let mut rest = Vec::new();
     let mut literal_prefix = true;
-    let mut components = pattern.split('/');
-    let _ = components.next();
-    for component in components {
-        if literal_prefix && !is_glob_pattern(component) {
-            if !component.is_empty() {
-                root.push(component);
-            }
+    let mut has_literal_prefix = false;
+    for (index, component) in normalized.split('/').enumerate() {
+        if absolute && index == 0 {
+            continue;
+        }
+        if literal_prefix && !component.is_empty() && !is_glob_pattern(component) {
+            root.push(component);
+            has_literal_prefix = true;
         } else {
             literal_prefix = false;
             rest.push(component);
         }
     }
-    (root, rest.join("/"))
+    RecursiveGlobParts {
+        root,
+        relative_pattern: rest.join("/"),
+        trailing_slash,
+        has_literal_prefix,
+    }
+}
+
+/// Resolve a glob relative to `base_dir` with the shared metadata/cycle/
+/// trailing-slash semantics used by readiness, validate, dry-run, and run
+/// (issue #1668 eighth review). Returns concrete matching paths (files or
+/// directories); absence and invalid patterns yield an empty vector.
+#[must_use]
+pub fn resolve_pattern_paths(base_dir: &Path, pattern: &str) -> Vec<PathBuf> {
+    glob_paths_for_pattern(base_dir, pattern).unwrap_or_default()
 }
 
 /// Resolve a glob relative to `base_dir`. Non-recursive patterns keep the
@@ -3515,10 +3538,17 @@ fn recursive_glob_parts(base_dir: &Path, pattern: &str) -> (PathBuf, String) {
 /// with [`crate::dag::glob_pattern_to_regex`] so `**` matches any depth
 /// including zero (trailing `/**` matches direct files too) — the same
 /// semantics the DAG/overlap matcher and docs use (issue #1668 sixth review).
+/// Both branches share [`crate::dag::glob_pattern_is_valid`] validation and
+/// per-entry metadata filtering; recursive walks use an ancestor-chain cycle
+/// guard so distinct aliases are each enumerated while loops terminate
+/// (issue #1668 eighth review).
 fn glob_paths_for_pattern(
     base_dir: &Path,
     pattern: &str,
 ) -> std::result::Result<Vec<PathBuf>, String> {
+    if !crate::dag::glob_pattern_is_valid(pattern) {
+        return Err(format!("invalid glob pattern '{pattern}'"));
+    }
     if !pattern_has_recursive_component(pattern) {
         let full_glob = glob_pattern_under(base_dir, pattern);
         let mut paths = Vec::new();
@@ -3535,18 +3565,49 @@ fn glob_paths_for_pattern(
         }
         return Ok(paths);
     }
-    let (root, relative_pattern) = recursive_glob_parts(base_dir, pattern);
-    let regex = crate::dag::glob_pattern_to_regex(&relative_pattern).ok_or_else(|| {
+    let parts = recursive_glob_parts(base_dir, pattern);
+    let regex = crate::dag::glob_pattern_to_regex(&parts.relative_pattern).ok_or_else(|| {
         format!("invalid glob pattern '{pattern}': unsupported recursive pattern")
     })?;
-    if !root.is_dir() {
+    if !parts.root.is_dir() {
         return Ok(Vec::new());
     }
     let mut matches = Vec::new();
-    let mut visited = HashSet::new();
-    let root_identity = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-    visited.insert(root_identity);
-    walk_recursive_glob(&root, "", &regex, &mut visited, &mut matches)?;
+    // Ancestor-chain cycle guard (not a global visited set): each alias is
+    // enumerated, while a symlink back to any active ancestor is skipped.
+    // Seed the chain with the root's lexical ancestors too, so a pattern
+    // rooted *through* a loop (`ref/loop -> ..`) is excluded rather than
+    // escaping the literal subtree (issue #1668 eighth review).
+    let mut ancestors = Vec::new();
+    let mut lexical_parent = parts.root.parent();
+    while let Some(parent) = lexical_parent {
+        ancestors.push(std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()));
+        lexical_parent = parent.parent();
+    }
+    let root_identity = std::fs::canonicalize(&parts.root).unwrap_or_else(|_| parts.root.clone());
+    let root_has_parent_segment = parts
+        .root
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir));
+    if !root_has_parent_segment && ancestors.contains(&root_identity) {
+        return Ok(Vec::new());
+    }
+    ancestors.push(root_identity);
+    if parts.has_literal_prefix && parts.trailing_slash && regex.is_match("") {
+        // The literal prefix directory itself is not visited as an entry
+        // under `root`; test it explicitly for trailing-slash/zero-depth
+        // patterns such as `sub/**/` on an empty `sub` (issue #1668 eighth
+        // review).
+        matches.push(parts.root.clone());
+    }
+    walk_recursive_glob(
+        &parts.root,
+        "",
+        &regex,
+        parts.trailing_slash,
+        &mut ancestors,
+        &mut matches,
+    )?;
     matches.sort();
     Ok(matches)
 }
@@ -3555,7 +3616,8 @@ fn walk_recursive_glob(
     dir: &Path,
     relative_prefix: &str,
     regex: &Regex,
-    visited: &mut HashSet<PathBuf>,
+    trailing_slash: bool,
+    ancestors: &mut Vec<PathBuf>,
     matches: &mut Vec<PathBuf>,
 ) -> std::result::Result<(), String> {
     let entries = std::fs::read_dir(dir)
@@ -3565,10 +3627,14 @@ fn walk_recursive_glob(
         .map_err(|e| format!("glob error: cannot read directory {}: {e}", dir.display()))?;
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
+        // Match `glob::glob`'s UTF-8 path matching: skip non-UTF-8 names
+        // instead of lossily converting them (which could collide manifest
+        // keys) — issue #1668 eighth review.
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
         let relative = if relative_prefix.is_empty() {
-            name.into_owned()
+            name
         } else {
             format!("{relative_prefix}/{name}")
         };
@@ -3580,15 +3646,25 @@ fn walk_recursive_glob(
             continue;
         };
         let is_dir = metadata.is_dir();
-        let matched =
-            regex.is_match(&relative) || (is_dir && regex.is_match(&format!("{relative}/")));
+        let matched = regex.is_match(&relative)
+            || (trailing_slash && is_dir && regex.is_match(&format!("{relative}/")));
         if matched {
             matches.push(path.clone());
         }
         if is_dir {
             let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-            if visited.insert(identity) {
-                walk_recursive_glob(&path, &relative, regex, visited, matches)?;
+            if !ancestors.contains(&identity) {
+                ancestors.push(identity);
+                let result = walk_recursive_glob(
+                    &path,
+                    &relative,
+                    regex,
+                    trailing_slash,
+                    ancestors,
+                    matches,
+                );
+                ancestors.pop();
+                result?;
             }
         }
     }
@@ -3664,9 +3740,11 @@ fn collect_pattern_entries(
 /// Record one path (file or directory) in the manifest.
 ///
 /// Symlinked files are recorded with their target's size/mtime plus the
-/// symlink fact (`is_symlink`/`link_target`, issue #926 P0); symlinked
-/// directories are recorded as single entries, never traversed (cycle-safe,
-/// `walkdir` semantics); real directories are walked recursively.
+/// symlink fact (`is_symlink`/`link_target`, issue #926 P0); a symlinked
+/// directory passed here directly is recorded as a single entry without
+/// traversal (recursive glob walks traverse symlinked directories separately
+/// with ancestor-chain cycle detection, issue #1668 eighth review); real
+/// directories are walked recursively.
 fn insert_manifest_entry(
     path: &Path,
     workdir: &Path,
@@ -3709,6 +3787,12 @@ fn walk_dir(
             rule: String::new(),
             message: format!("cannot read directory {}: {}", dir.display(), e),
         })?;
+        // Manifest keys are UTF-8 strings; skip non-UTF-8 names instead of
+        // lossily converting them (which could collide keys), matching the
+        // recursive glob walker and `glob::glob` (issue #1668 eighth review).
+        if item.file_name().to_str().is_none() {
+            continue;
+        }
         let path = item.path();
         let ft = item.file_type().map_err(|e| OxoFlowError::Execution {
             rule: String::new(),
@@ -6899,12 +6983,179 @@ mod tests {
             "sub/**/",
             "**/*.secret/",
             "data[[]1].txt",
+            "./ref/**/*.txt",
+            "ref//**/*.txt",
+            "ref/./**/*.txt",
         ] {
             assert!(is_valid_glob_pattern(valid), "valid {valid}");
         }
-        for invalid in ["ref/[abc", "ref/a**b", "ref/***", "***"] {
+        for invalid in [
+            "ref/[abc",
+            "ref/a**b",
+            "ref/***",
+            "***",
+            "ref/[/]",
+            "ref/[a/]",
+            "ref/[a/b]",
+            "ref/a[/b]",
+            "ref/[!a/b]",
+            "ref/**/[a/b]",
+        ] {
             assert!(!is_valid_glob_pattern(invalid), "invalid {invalid}");
         }
+    }
+
+    #[test]
+    fn recursive_glob_normalizes_dot_and_repeated_slashes() {
+        let wd = temp_workdir("glob-normalize");
+        write_file(&wd, "ref/a.txt", "a");
+        for pattern in [
+            "./ref/**/*.txt",
+            "ref//**/*.txt",
+            "ref/./**/*.txt",
+            ".//ref/./**/*.txt",
+        ] {
+            assert!(
+                glob_matches_under(&wd, pattern),
+                "normalized pattern {pattern} must match"
+            );
+        }
+        assert!(!glob_matches_under(&wd, "ref/a**b"));
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn recursive_glob_trailing_double_star_requires_a_component() {
+        let wd = temp_workdir("glob-trailing");
+        std::fs::create_dir_all(wd.join("sub")).unwrap();
+        assert!(!glob_matches_under(&wd, "sub/**"));
+        assert!(glob_matches_under(&wd, "sub/**/"));
+        let absolute_trailing = format!("{}/sub/**", wd.display());
+        let absolute_slash = format!("{}/sub/**/", wd.display());
+        assert!(!glob_matches_under(&wd, &absolute_trailing));
+        assert!(glob_matches_under(&wd, &absolute_slash));
+
+        // Empty prefix: `**` matches entries at any depth, while `**/` does
+        // not invent the base directory itself.
+        let empty = temp_workdir("glob-empty");
+        assert!(!glob_matches_under(&empty, "**/"));
+        std::fs::create_dir_all(empty.join("sub")).unwrap();
+        assert!(glob_matches_under(&empty, "**/"));
+        let _ = std::fs::remove_dir_all(&wd);
+        let _ = std::fs::remove_dir_all(&empty);
+    }
+
+    #[test]
+    fn recursive_glob_double_star_matches_newline_names() {
+        let wd = temp_workdir("glob-newline");
+        write_file(&wd, "ref/x\ny/a\nb.txt", "x");
+        assert!(glob_matches_under(&wd, "ref/**"));
+        assert!(glob_matches_under(&wd, "ref/**/*.txt"));
+        assert!(glob_matches_under(&wd, "**/*.txt"));
+        assert!(glob_matches_under(&wd.join("ref"), "**"));
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_glob_visits_distinct_aliases_but_breaks_cycles() {
+        let wd = temp_workdir("glob-alias");
+        write_file(&wd, "b/f.txt", "f");
+        std::fs::create_dir_all(wd.join("a")).unwrap();
+        std::fs::create_dir_all(wd.join("z")).unwrap();
+        std::os::unix::fs::symlink("../b", wd.join("a/b_link")).unwrap();
+        std::os::unix::fs::symlink("../b", wd.join("z/b_link")).unwrap();
+        std::os::unix::fs::symlink("..", wd.join("b/loop")).unwrap();
+
+        // Both the real path and each alias are enumerated; the cycle
+        // terminates.
+        let mut expected = vec![
+            wd.join("a/b_link/f.txt"),
+            wd.join("b/f.txt"),
+            wd.join("z/b_link/f.txt"),
+        ];
+        expected.sort();
+        assert_eq!(resolve_pattern_paths(&wd, "**/*.txt"), expected);
+        assert!(glob_matches_under(&wd, "b/**/*.txt"));
+        assert!(glob_matches_under(&wd, "a/b_link/**/*.txt"));
+        assert!(glob_matches_under(&wd, "z/b_link/**/*.txt"));
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_glob_skips_non_utf8_names_like_glob_crate() {
+        use std::os::unix::ffi::OsStrExt;
+        let wd = temp_workdir("glob-nonutf8");
+        write_file(&wd, "ref/ok.txt", "ok");
+        let bad = std::ffi::OsStr::from_bytes(b"ref/bad\xff.txt");
+        // Some filesystems (notably macOS APFS/HFS+) reject non-UTF-8 names
+        // at the syscall layer; the walker behavior is exercised on the
+        // filesystems that permit them.
+        if std::fs::write(wd.join(bad), "bad").is_err() {
+            let _ = std::fs::remove_dir_all(&wd);
+            return;
+        }
+        let matches = resolve_pattern_paths(&wd, "ref/**/*.txt");
+        assert_eq!(matches, vec![wd.join("ref/ok.txt")]);
+        let dir_rule = Rule {
+            name: "r".to_string(),
+            input: FilePatterns::Dir {
+                path: "ref".to_string(),
+                pattern: None,
+            },
+            ..Default::default()
+        };
+        let manifest = snapshot(&dir_rule, &wd).unwrap();
+        let paths: Vec<&str> = manifest.iter().map(|entry| entry.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["ref/ok.txt"],
+            "unfiltered directory scans skip non-UTF-8 names consistently"
+        );
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn recursive_glob_prefix_pruning_ignores_unreadable_siblings() {
+        let wd = temp_workdir("glob-prune");
+        write_file(&wd, "sub/a.txt", "a");
+        std::fs::create_dir_all(wd.join("locked")).unwrap();
+        write_file(&wd, "locked/b.txt", "b");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(wd.join("locked"), std::fs::Permissions::from_mode(0o000))
+                .unwrap();
+        }
+        let result = glob_matches_under(&wd, "sub/**/*.txt");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ =
+                std::fs::set_permissions(wd.join("locked"), std::fs::Permissions::from_mode(0o755));
+        }
+        assert!(result, "anchored glob must not read a sibling subtree");
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn recursive_glob_literal_prefix_ignores_large_sibling_tree() {
+        let wd = temp_workdir("glob-large-sibling");
+        write_file(&wd, "sub/a.txt", "a");
+        std::fs::create_dir_all(wd.join("big")).unwrap();
+        for index in 0..10_000 {
+            std::fs::write(wd.join(format!("big/f{index:05}.txt")), "x").unwrap();
+        }
+        let started = std::time::Instant::now();
+        let matched = resolve_pattern_paths(&wd, "sub/**/*.txt");
+        let elapsed = started.elapsed();
+        assert_eq!(matched, vec![wd.join("sub/a.txt")]);
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "literal-prefix pruning must skip the 10k-file sibling (took {elapsed:?})"
+        );
+        let _ = std::fs::remove_dir_all(&wd);
     }
 
     #[test]

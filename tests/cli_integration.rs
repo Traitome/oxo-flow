@@ -16752,3 +16752,177 @@ shell = "echo one > out.txt"
         );
     }
 }
+
+// ─── Eighth-round review: readiness and manifest alias parity (issue #1668) ──
+
+#[test]
+fn cli_samples_ready_treats_trailing_slash_literal_dirs_as_available() {
+    for (label, input) in [("literal-dir", "qc[1]/"), ("sample-dir", "qc[1]/{sample}/")] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("qc[1]/S1")).unwrap();
+        fs::write(dir.path().join("qc[1]/S1/in.txt"), b"data").unwrap();
+        let wf = dir.path().join("trailing_dir_ready.oxoflow");
+        fs::write(
+            &wf,
+            format!(
+                "[workflow]\nname = \"trailing-dir-ready\"\nversion = \"1.0.0\"\n\n\
+                 [[sample_groups]]\nname = \"cohort\"\nsamples = [\"S1\"]\n\n\
+                 [[rules]]\nname = \"qc\"\ninput = [\"{input}\"]\n\
+                 output = [\"out/{{sample}}.txt\"]\n\
+                 shell = \"mkdir -p out && echo ran > out/{{sample}}.txt\"\n"
+            ),
+        )
+        .unwrap();
+
+        let validate = oxo_flow_cmd()
+            .args(["validate", "--json", wf.to_str().unwrap()])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            validate.status.success(),
+            "{label}: validate failed:\n{}",
+            String::from_utf8_lossy(&validate.stderr)
+        );
+        let validate_doc: serde_json::Value =
+            serde_json::from_slice(&validate.stdout).expect("validate JSON");
+        assert_eq!(
+            validate_doc["missing_inputs"],
+            serde_json::json!([]),
+            "{label}: {validate_doc}"
+        );
+
+        let dry = oxo_flow_cmd()
+            .args(["dry-run", wf.to_str().unwrap(), "--json"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            dry.status.success(),
+            "{label}: dry-run failed:\n{}",
+            String::from_utf8_lossy(&dry.stderr)
+        );
+        let dry_doc: serde_json::Value = serde_json::from_slice(&dry.stdout).expect("dry-run JSON");
+        assert_eq!(
+            dry_doc["runnable"],
+            serde_json::json!(true),
+            "{label}: {dry_doc}"
+        );
+        assert_eq!(
+            dry_doc["missing_inputs"],
+            serde_json::json!([]),
+            "{label}: {dry_doc}"
+        );
+        assert_eq!(dry_doc["samples"]["total"], 1, "{label}: {dry_doc}");
+        assert_eq!(dry_doc["samples"]["ready"], 1, "{label}: {dry_doc}");
+        assert_eq!(dry_doc["samples"]["waiting_count"], 0, "{label}: {dry_doc}");
+
+        let ready_dry = oxo_flow_cmd()
+            .args([
+                "dry-run",
+                wf.to_str().unwrap(),
+                "--samples",
+                "ready",
+                "--json",
+            ])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            ready_dry.status.success(),
+            "{label}: dry-run --samples ready failed:\n{}",
+            String::from_utf8_lossy(&ready_dry.stderr)
+        );
+        let ready_doc: serde_json::Value =
+            serde_json::from_slice(&ready_dry.stdout).expect("dry-run --samples ready JSON");
+        assert_eq!(ready_doc["samples"]["ready"], 1, "{label}: {ready_doc}");
+        assert_eq!(
+            ready_doc["samples"]["waiting_count"], 0,
+            "{label}: {ready_doc}"
+        );
+
+        let human = oxo_flow_cmd()
+            .args(["dry-run", wf.to_str().unwrap()])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            human.status.success(),
+            "{label}: human dry-run failed:\n{}",
+            String::from_utf8_lossy(&human.stderr)
+        );
+        let human_err = String::from_utf8_lossy(&human.stderr);
+        assert!(
+            human_err.contains("Sample readiness: 1/1 complete"),
+            "{label}: human readiness must report the sample ready:\n{human_err}"
+        );
+
+        let ready_run = oxo_flow_cmd()
+            .args(["run", wf.to_str().unwrap(), "--samples", "ready"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            ready_run.status.success(),
+            "{label}: run --samples ready failed:\n{}",
+            String::from_utf8_lossy(&ready_run.stderr)
+        );
+        assert!(
+            dir.path().join("out/S1.txt").exists(),
+            "{label}: ready sample must execute"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_recursive_glob_alias_manifest_change_invalidates() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("data/aaa")).unwrap();
+    fs::write(dir.path().join("data/aaa/f.txt"), "one\n").unwrap();
+    std::os::unix::fs::symlink("aaa", dir.path().join("data/zzz")).unwrap();
+    let wf = dir.path().join("alias_manifest.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"alias-manifest\"\n\n\
+         [[rules]]\nname = \"gather\"\ninput = [\"data/zzz/**/*.txt\"]\n\
+         output = [\"out.txt\"]\n\
+         shell = \"cat data/zzz/f.txt > out.txt\"\n",
+    )
+    .unwrap();
+    let run = |tag: &str| {
+        let out = oxo_flow_cmd()
+            .args(["run", wf.to_str().unwrap()])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{tag} failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+
+    let _ = run("run1");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "one\n"
+    );
+    let stderr2 = run("run2");
+    assert!(
+        stderr2.contains("1 skipped"),
+        "unchanged alias input must skip: {stderr2}"
+    );
+
+    fs::write(dir.path().join("data/aaa/f.txt"), "two\n").unwrap();
+    let stderr3 = run("run3");
+    assert!(
+        stderr3.contains("input changes invalidated"),
+        "alias target change must invalidate through data/zzz: {stderr3}"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out.txt")).unwrap(),
+        "two\n"
+    );
+}
