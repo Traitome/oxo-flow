@@ -130,8 +130,9 @@ non-matching concrete files, while disjoint patterns are rejected. Ordinary
 `output` entries are literal file paths
 (`data[1].txt` never claims `data1.txt`); plain inputs with glob metacharacters
 are shell-glob patterns (`data[1].txt` matches `data1.txt`; escape as
-`data[[]1].txt` to match the literal filename), validate/W020 do not flag
-their pattern text as literal missing paths, and only `protected_output`
+`data[[]1].txt` to match the literal filename), validate/W020 do not flag the
+pattern text of valid globs as literal missing paths (malformed globs are
+reported missing consistently), and only `protected_output`
 entries opt into shell-glob matching. Producers skipped by a false `when`, zero
 scatter fan-out, tombstone deletion, an optional skip, or a non-optional rule
 blocked by a skipped optional chain do not satisfy a consumer, and the
@@ -144,10 +145,13 @@ patterned `input = { path, pattern }` directory input (required or optional)
 requires a matching entry (a matched directory entry, even an empty
 subdirectory, counts as present); the filter is `{config.*}`-expanded, supports
 glob character classes/ranges and recursive `**` (any depth including zero;
-trailing `/**` matches direct and nested files) in both the filesystem walk and
-producer/overlap matching, and fixed directory paths are
-literal (including `FilePatterns::Dir` without `pattern`); malformed filters
-such as `[abc` and `a**b` match nothing and are unresolvable. `validate` reads the
+trailing `/**` matches direct and nested files; patterns ending in `/` match
+directory entries) in both the filesystem walk and producer/overlap matching,
+with symlinked-directory traversal and cycle detection; dangling symlinks are
+excluded everywhere (including unfiltered directory scans), and fixed
+directory paths are literal (including `FilePatterns::Dir` without `pattern`);
+malformed filters such as `[abc` and `a**b` match nothing and are unresolvable.
+`validate` reads the
 default checkpoint read-only and silently for tombstone/preserved parity
 (issues #1667/#1668). A
 skipped optional rule is a successful skip when nothing required depends on

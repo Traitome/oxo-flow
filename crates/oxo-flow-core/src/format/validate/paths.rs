@@ -200,21 +200,29 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             let expanded_input = expand_config_vars_in_path(input, &config.config);
             checked_inputs.insert(expanded_input.clone());
             let is_dir_input = matches!(input_kind, crate::dag::InputPathKind::Dir { .. });
-            // Plain glob-shaped inputs are shell-glob patterns, not literal
-            // paths: readiness and the run missing-source gate do not flag
-            // them as literal missing files (a glob matching nothing is a
-            // degenerate set), so neither W020 nor validate missing_inputs
-            // may do so (issue #1668). A trailing-slash literal directory and
+            // Syntactically valid plain glob-shaped inputs are shell-glob
+            // patterns, not literal paths: readiness and the run missing-source
+            // gate do not flag them as literal missing files (a glob matching
+            // nothing is a degenerate set). Malformed globs (`ref/[abc`,
+            // `ref/a**b`) are unresolvable and must be reported missing like
+            // dry-run/run (issue #1668). A trailing-slash literal directory and
             // declared `FilePatterns::Dir` inputs keep their checks.
             let plain_glob_input = !is_dir_input
                 && !expanded_input.ends_with('/')
                 && crate::executor::checkpoint::is_glob_pattern(&expanded_input);
+            let valid_plain_glob = plain_glob_input
+                && crate::executor::checkpoint::is_valid_glob_pattern(&expanded_input);
+            let malformed_plain_glob = plain_glob_input && !valid_plain_glob;
             let is_concrete = !expanded_input.contains('{')
-                && !plain_glob_input
+                && !valid_plain_glob
                 && !expanded_input.contains("..");
-            let input_present = input_kind
-                .dir_path_matches(std::path::Path::new(&expanded_input))
-                .unwrap_or_else(|| std::path::Path::new(&expanded_input).exists());
+            let input_present = if malformed_plain_glob {
+                false
+            } else {
+                input_kind
+                    .dir_path_matches(std::path::Path::new(&expanded_input))
+                    .unwrap_or_else(|| std::path::Path::new(&expanded_input).exists())
+            };
             if is_concrete && !rule_gated_off && !rule_scatter_empty && !input_present {
                 // A concrete input is produced only when the expanded
                 // workflow actually declares that path. Expansion-domain

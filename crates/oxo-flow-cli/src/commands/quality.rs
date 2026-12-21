@@ -1361,20 +1361,27 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
                 }
                 continue;
             }
-            // Plain glob-shaped inputs are shell-glob patterns, not literal
-            // paths. A matching file is present and a zero-match glob is a
-            // degenerate set; either way validate must not flag the literal
-            // pattern text as missing (dry-run/run agree; issue #1668).
+            // Syntactically valid plain glob-shaped inputs are shell-glob
+            // patterns, not literal paths: a matching file is present and a
+            // zero-match glob is a degenerate set, so validate does not flag
+            // the literal pattern text as missing. Malformed globs are
+            // unresolvable and must be reported missing like dry-run/run.
             let plain_glob_input = matches!(&input_kind, oxo_flow_core::dag::InputPathKind::Plain)
                 && !expanded.ends_with('/')
                 && oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded);
-            if plain_glob_input {
+            let valid_plain_glob = plain_glob_input
+                && oxo_flow_core::executor::checkpoint::is_valid_glob_pattern(&expanded);
+            if valid_plain_glob {
                 continue;
             }
             let input_path = workflow_dir.join(&expanded);
-            let input_present = input_kind
-                .dir_path_matches(&input_path)
-                .unwrap_or_else(|| input_path.exists());
+            let input_present = if plain_glob_input {
+                false
+            } else {
+                input_kind
+                    .dir_path_matches(&input_path)
+                    .unwrap_or_else(|| input_path.exists())
+            };
             if !input_present {
                 // Produced only when the EXPANDED workflow declares this
                 // path (the same set dry-run treats as produced), so a

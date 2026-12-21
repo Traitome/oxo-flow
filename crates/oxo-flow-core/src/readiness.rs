@@ -720,23 +720,32 @@ pub fn compute_readiness_with_probe(
         let own_outputs = excluded_by_rule.get(&rule.name);
         for input in rule.input.iter() {
             let input = crate::executor::checkpoint::expand_config_in_path(input, &wildcard_values);
-            // Skip what cannot be resolved yet (unknown config vars or plain
-            // globs) and what the workflow itself produces. A declared Dir
-            // path is a literal fixed directory even when its name contains
-            // glob metacharacters (issue #1668).
-            if input.is_empty()
-                || input.contains('{')
-                || (!is_dir_input && crate::executor::checkpoint::is_glob_pattern(&input))
-                || crate::dag::input_is_produced_excluding_paths(
+            // Skip what cannot be resolved yet (unknown config vars), valid
+            // plain globs (matching/gather semantics are handled by the
+            // missing-source/optional gates), and what the workflow itself
+            // produces. A declared Dir path is a literal fixed directory even
+            // when its name contains glob metacharacters; malformed plain
+            // globs stay missing consistently with dry-run/run.
+            if input.is_empty() || input.contains('{') {
+                continue;
+            }
+            let plain_glob_input = !is_dir_input
+                && !input.ends_with('/')
+                && crate::executor::checkpoint::is_glob_pattern(&input);
+            let valid_plain_glob =
+                plain_glob_input && crate::executor::checkpoint::is_valid_glob_pattern(&input);
+            if valid_plain_glob {
+                continue;
+            }
+            let malformed_plain_glob = plain_glob_input && !valid_plain_glob;
+            if !malformed_plain_glob
+                && (crate::dag::input_is_produced_excluding_paths(
                     &produced,
                     &input,
                     input_kind.clone(),
                     own_outputs,
-                )
+                ) || input_exists(rule, input.as_str()))
             {
-                continue;
-            }
-            if input_exists(rule, input.as_str()) {
                 continue;
             }
             if let Some(name) = longest_matching_sample(&input, scoped) {

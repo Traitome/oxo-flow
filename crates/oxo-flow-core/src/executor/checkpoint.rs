@@ -3455,12 +3455,28 @@ pub fn glob_pattern_under(base_dir: &Path, pattern: &str) -> String {
 /// Whether `pattern` (a glob relative to the fixed `base_dir`) matches at
 /// least one filesystem entry, escaping the fixed base path (issue #1668).
 /// Recursive `**` components use the same walk semantics as
-/// [`collect_pattern_entries`] (issue #1668 sixth review).
+/// `collect_pattern_entries` (issue #1668 sixth review).
 #[must_use]
 pub fn glob_matches_under(base_dir: &Path, pattern: &str) -> bool {
     glob_paths_for_pattern(base_dir, pattern)
         .map(|paths| !paths.is_empty())
         .unwrap_or(false)
+}
+
+/// Whether `pattern` parses with the same glob syntax the filesystem walk,
+/// DAG matcher, and static checks use. Malformed patterns (`ref/[abc`,
+/// `ref/a**b`) are invalid; valid recursive `**` forms remain valid
+/// (issue #1668 seventh review).
+#[must_use]
+pub fn is_valid_glob_pattern(pattern: &str) -> bool {
+    if glob::Pattern::new(pattern).is_err() {
+        return false;
+    }
+    if !pattern_has_recursive_component(pattern) {
+        return true;
+    }
+    let (_, relative_pattern) = recursive_glob_parts(Path::new("."), pattern);
+    crate::dag::glob_pattern_to_regex(&relative_pattern).is_some()
 }
 
 fn pattern_has_recursive_component(pattern: &str) -> bool {
@@ -3470,18 +3486,17 @@ fn pattern_has_recursive_component(pattern: &str) -> bool {
 /// Split a relative/absolute glob into the literal directory root and the
 /// remaining recursive pattern relative to that root.
 fn recursive_glob_parts(base_dir: &Path, pattern: &str) -> (PathBuf, String) {
-    let absolute = Path::new(pattern).is_absolute();
-    let mut root = if absolute {
-        PathBuf::from("/")
-    } else {
-        base_dir.to_path_buf()
-    };
+    if !Path::new(pattern).is_absolute() {
+        // Match the full relative pattern against paths under `base_dir` so
+        // literal prefixes (e.g. `sub/**/`) still test the prefix directory
+        // itself and preserve trailing-slash semantics.
+        return (base_dir.to_path_buf(), pattern.to_string());
+    }
+    let mut root = PathBuf::from("/");
     let mut rest = Vec::new();
     let mut literal_prefix = true;
     let mut components = pattern.split('/');
-    if absolute {
-        let _ = components.next();
-    }
+    let _ = components.next();
     for component in components {
         if literal_prefix && !is_glob_pattern(component) {
             if !component.is_empty() {
@@ -3510,7 +3525,13 @@ fn glob_paths_for_pattern(
         for matched in glob::glob(&full_glob)
             .map_err(|e| format!("invalid glob pattern '{full_glob}': {e}"))?
         {
-            paths.push(matched.map_err(|e| format!("glob error: {e}"))?);
+            let matched = matched.map_err(|e| format!("glob error: {e}"))?;
+            // Entries whose target cannot be stat'ed (dangling symlink) are
+            // not consumable inputs and must not count as present anywhere
+            // (issue #1668 seventh review).
+            if std::fs::metadata(&matched).is_ok() {
+                paths.push(matched);
+            }
         }
         return Ok(paths);
     }
@@ -3522,7 +3543,10 @@ fn glob_paths_for_pattern(
         return Ok(Vec::new());
     }
     let mut matches = Vec::new();
-    walk_recursive_glob(&root, "", &regex, &mut matches)?;
+    let mut visited = HashSet::new();
+    let root_identity = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
+    visited.insert(root_identity);
+    walk_recursive_glob(&root, "", &regex, &mut visited, &mut matches)?;
     matches.sort();
     Ok(matches)
 }
@@ -3531,6 +3555,7 @@ fn walk_recursive_glob(
     dir: &Path,
     relative_prefix: &str,
     regex: &Regex,
+    visited: &mut HashSet<PathBuf>,
     matches: &mut Vec<PathBuf>,
 ) -> std::result::Result<(), String> {
     let entries = std::fs::read_dir(dir)
@@ -3548,14 +3573,23 @@ fn walk_recursive_glob(
             format!("{relative_prefix}/{name}")
         };
         let path = entry.path();
-        if regex.is_match(&relative) {
+        // Follow symlinks for directory traversal and exclude dangling or
+        // otherwise unstat-able entries everywhere (issue #1668 seventh
+        // review).
+        let Ok(metadata) = std::fs::metadata(&path) else {
+            continue;
+        };
+        let is_dir = metadata.is_dir();
+        let matched =
+            regex.is_match(&relative) || (is_dir && regex.is_match(&format!("{relative}/")));
+        if matched {
             matches.push(path.clone());
         }
-        let file_type = entry
-            .file_type()
-            .map_err(|e| format!("glob error: cannot stat {}: {e}", path.display()))?;
-        if file_type.is_dir() {
-            walk_recursive_glob(&path, &relative, regex, matches)?;
+        if is_dir {
+            let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if visited.insert(identity) {
+                walk_recursive_glob(&path, &relative, regex, visited, matches)?;
+            }
         }
     }
     Ok(())
@@ -3683,16 +3717,16 @@ fn walk_dir(
         if ft.is_dir() {
             walk_dir(&path, workdir, entries, memo)?;
         } else if ft.is_symlink() {
-            let md = std::fs::metadata(&path).map_err(|e| OxoFlowError::Execution {
-                rule: String::new(),
-                message: format!("cannot stat symlink target {}: {}", path.display(), e),
-            })?;
+            // Dangling or otherwise unstat-able symlink targets are not
+            // consumable entries and are excluded everywhere (issue #1668).
+            let Ok(md) = std::fs::metadata(&path) else {
+                continue;
+            };
             record_manifest_file(&path, workdir, &md, entries, symlink_target(&path), memo);
         } else {
-            let md = item.metadata().map_err(|e| OxoFlowError::Execution {
-                rule: String::new(),
-                message: format!("cannot stat {}: {}", path.display(), e),
-            })?;
+            let Ok(md) = item.metadata() else {
+                continue;
+            };
             record_manifest_file(&path, workdir, &md, entries, None, memo);
         }
     }
@@ -6852,6 +6886,25 @@ mod tests {
         assert!(glob_matches_under(&wd, "**/*.secret"));
         assert!(!glob_matches_under(&wd, "ref/*.bam"));
         let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn valid_glob_pattern_matches_parser_and_recursive_rules() {
+        for valid in [
+            "ref/*.txt",
+            "ref/[ab].txt",
+            "ref/**",
+            "**",
+            "**/",
+            "sub/**/",
+            "**/*.secret/",
+            "data[[]1].txt",
+        ] {
+            assert!(is_valid_glob_pattern(valid), "valid {valid}");
+        }
+        for invalid in ["ref/[abc", "ref/a**b", "ref/***", "***"] {
+            assert!(!is_valid_glob_pattern(invalid), "invalid {invalid}");
+        }
     }
 
     #[test]

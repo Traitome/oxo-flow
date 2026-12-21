@@ -171,8 +171,10 @@ Rules are judged per sample:
   overlapping `ref/b*` consumer look satisfiable in the preview while `run`
   checks the actual files and skips it; disjoint patterns are still rejected.
   Plain glob-shaped inputs (`data[1].txt`, `data*.txt`) are shell-glob
-  patterns, not literal paths; validate/W020 do not flag their pattern text
-  as missing.
+  patterns, not literal paths; validate/W020 do not flag the pattern text of
+  syntactically valid globs as missing, while malformed globs (`ref/[abc`,
+  `ref/a**b`) are reported missing consistently by lint, validate, dry-run,
+  and run.
   Only outputs that still exist on disk count for
   up-to-date/preserved or fresh-skipped rules; preserved shell-glob
   declarations are expanded to their concrete existing files, so a surviving
@@ -206,10 +208,17 @@ Rules are judged per sample:
   (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge cases like
   `glob::glob`, and `**` is recursive in both the filesystem walk and the
   DAG/overlap matcher: a `**` path component matches any depth including
-  zero, so a trailing `/**` matches direct files as well as nested ones;
-  malformed/unclosed classes (for
-  example `[abc` or `a**b`) match nothing and are unresolvable consistently
-  across dry-run, validate, readiness, and the executor. A fixed directory path containing glob metacharacters
+  zero, so a trailing `/**` matches direct files as well as nested ones; a
+  pattern ending in `/` matches directory entries (`**/`, `sub/**/`,
+  `**/sub/`, `**/*.secret/`). The recursive walk follows symlinked
+  directories with canonical-directory cycle detection, and excludes entries
+  whose target cannot be stat'ed (dangling symlinks) so they never count as
+  present in readiness, validate/W020, dry-run, optional gates, or run
+  (unfiltered directory scans ignore them too); malformed/unclosed classes
+  (for example `[abc` or `a**b`) match nothing and are unresolvable
+  consistently across dry-run, validate, readiness, and the executor. A
+  missing-source refusal for an unmatched directory pattern names the pattern.
+  A fixed directory path containing glob metacharacters
   (e.g. `qc[1]`) is matched literally — including a `FilePatterns::Dir`
   form with no `pattern` (missing such a directory is a missing source and
   its contents are tracked in the input manifest). If a genuinely

@@ -2173,9 +2173,11 @@ its outputs. Ordinary `output` entries are literal file paths: a producer of
 `data[1].txt` or `data?.txt` never claims `data1.txt`. Plain inputs containing
 glob metacharacters are shell-glob patterns: `input = ["data[1].txt"]` matches
 `data1.txt`, not the literal filename `data[1].txt` (escape it as
-`data[[]1].txt` to match the literal file). Plain glob-shaped inputs are not
-flagged as literal missing paths by validate/W020; matching and zero-match
-globs follow the same shell-glob semantics as dry-run/run.
+`data[[]1].txt` to match the literal file). Syntactically valid plain
+glob-shaped inputs are not flagged as literal missing paths by validate/W020;
+matching and zero-match globs follow the same shell-glob semantics as
+dry-run/run, while malformed plain globs (`ref/[abc`, `ref/a**b`) are reported
+missing consistently.
 `protected_output` declarations are DAG producer claims too — including
 shell-glob forms such as `ref/*.secret`, which match concrete/glob/directory
 consumers, match overlapping directory filters and glob inputs by pattern
@@ -2213,7 +2215,10 @@ validate/W020, and the run preflight/executor. The filter is
 `[0-9]`, `[!a]`) and literal `]`/`-` edge cases like `glob::glob`, and `**` is
 recursive in both the filesystem walk and the producer/overlap matcher: a `**`
 component matches any depth including zero, so trailing `/**` matches direct
-files as well as nested ones; malformed filters such as `[abc` and `a**b`
+files as well as nested ones and patterns ending in `/` match directory
+entries. The recursive walk follows symlinked directories with cycle detection
+and excludes dangling symlinks so they never count as present, including in
+unfiltered directory scans; malformed filters such as `[abc` and `a**b`
 match nothing and are unresolvable consistently across dry-run, validate,
 readiness, and run. A fixed directory name with glob
 metacharacters (e.g. `qc[1]`) is matched literally, including a
@@ -2714,7 +2719,12 @@ character classes/ranges (`[ab]`, `[0-9]`, `[!a]`), and `**` is recursive in
 both the filesystem walk and the producer/overlap matcher: a `**` path
 component matches any depth including zero, so a trailing `/**` matches direct
 files as well as nested ones and bare `**` matches files/directories at any
-depth; malformed filters such as `[abc` and `a**b` match nothing.
+depth; a pattern ending in `/` matches directory entries (`**/`, `sub/**/`,
+`**/sub/`, `**/*.secret/`). The recursive walk follows symlinked directories
+with canonical-directory cycle detection and excludes entries whose target
+cannot be stat'ed (dangling symlinks), including in unfiltered directory scans,
+so they never count as present; malformed filters such as `[abc` and `a**b`
+match nothing.
 The fixed directory path itself is matched literally (a directory named
 `qc[1]` is not a class).
 

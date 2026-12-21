@@ -759,11 +759,21 @@ pub(crate) fn missing_source_findings(
 pub(crate) struct MissingSourceFinding {
     pub rule: String,
     pub input: String,
+    /// The config-expanded `FilePatterns::Dir` filter, when the missing input
+    /// is a patterned directory (used only for accurate wording; the JSON
+    /// `input` field remains the directory path).
+    pub dir_pattern: Option<String>,
 }
 
 impl MissingSourceFinding {
     /// The exact per-finding line `run`'s missing-source gate prints.
     pub(crate) fn describe(&self) -> String {
+        if let Some(pattern) = &self.dir_pattern {
+            return format!(
+                "rule '{}': input directory '{}' (pattern '{}') is missing or has no matching entry and no rule produces it",
+                self.rule, self.input, pattern
+            );
+        }
         format!(
             "rule '{}': input '{}' does not exist and no rule produces it",
             self.rule, self.input
@@ -907,6 +917,16 @@ pub(crate) fn missing_source_records_with_view(
         // uses, excluding this rule's own write-back outputs.
         let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(rule, wildcard_values);
         let own_outputs = excluded_by_rule.get(&rule.name);
+        let dir_pattern = match &rule.input {
+            oxo_flow_core::rule::FilePatterns::Dir {
+                pattern: Some(filter),
+                ..
+            } => Some(oxo_flow_core::executor::checkpoint::expand_config_in_path(
+                filter,
+                wildcard_values,
+            )),
+            _ => None,
+        };
         for pattern in missing {
             if reference_outputs.contains(&pattern) {
                 // Built by the [[references]] machinery later in this run.
@@ -946,6 +966,7 @@ pub(crate) fn missing_source_records_with_view(
             findings.push(MissingSourceFinding {
                 rule: name.clone(),
                 input: pattern,
+                dir_pattern: dir_pattern.clone(),
             });
         }
     }
@@ -1872,7 +1893,7 @@ shell = "cat data/a.txt > out.txt"
         );
         assert_eq!(
             findings,
-            vec!["rule 'consume': input 'data' does not exist and no rule produces it".to_string()],
+            vec!["rule 'consume': input directory 'data' (pattern '*.bam') is missing or has no matching entry and no rule produces it".to_string()],
             "a filter matching no producer output must still gate"
         );
     }

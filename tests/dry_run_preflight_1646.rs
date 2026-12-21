@@ -3411,7 +3411,7 @@ fn bare_recursive_glob_matches_direct_and_nested_files() {
         ("sub/**", &["ref/sub/deep/a.secret"], true),
         ("**/*.secret", &["ref/a.secret", "ref/sub/b.secret"], true),
         ("**", &[], false),
-        ("sub/**", &[], false),
+        ("missing/**", &[], false),
     ];
     for (pattern, files, present) in cases {
         let dir = tempfile::tempdir().unwrap();
@@ -3720,5 +3720,480 @@ shell = "printf ok > out.txt"
             );
             assert_eq!(dir.path().join("out.txt").exists(), matching);
         }
+    }
+}
+
+#[test]
+fn recursive_glob_trailing_slash_matches_directories_across_surfaces() {
+    // Seventh-round SHOULD 1: recursive patterns ending in `/` match
+    // directory entries (treating them as `relative/`) across lint, validate,
+    // dry-run, and run.
+    let cases: &[(&str, &[&str], bool)] = &[
+        ("**/", &["ref/sub/deep"], true),
+        ("sub/**/", &["ref/sub/deep"], true),
+        ("**/sub/", &["ref/sub"], true),
+        ("**/*.secret/", &["ref/a.secret"], true),
+        ("**/*.bam/", &["ref/a.secret"], false),
+    ];
+    for (pattern, dirs, present) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+        for path in *dirs {
+            std::fs::create_dir_all(dir.path().join(path)).unwrap();
+        }
+        let wf = dir.path().join("trailing_slash_glob.oxoflow");
+        std::fs::write(
+            &wf,
+            format!(
+                r#"
+[workflow]
+name = "trailing-slash-glob"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = {{ path = "ref", pattern = "{pattern}" }}
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#
+            ),
+        )
+        .unwrap();
+        let lint = json_stdout(dir.path(), &["lint", "--json", wf.to_str().unwrap()]);
+        let w020 = w020_messages(&lint);
+        let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+        if *present {
+            assert!(
+                !w020.iter().any(|m| m.contains("ref")),
+                "pattern={pattern}: trailing slash dir must not warn: {w020:?}"
+            );
+            let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+            assert_eq!(
+                dry["runnable"],
+                serde_json::json!(true),
+                "pattern={pattern}: {dry}"
+            );
+            assert_eq!(
+                dry["missing_inputs"],
+                serde_json::json!([]),
+                "pattern={pattern}: {dry}"
+            );
+            assert_eq!(
+                validate["missing_inputs"],
+                serde_json::json!([]),
+                "pattern={pattern}: {validate}"
+            );
+            let executed = oxo_flow()
+                .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                .current_dir(dir.path())
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(
+                executed.status.success(),
+                "pattern={pattern}: {}",
+                String::from_utf8_lossy(&executed.stderr)
+            );
+            assert!(dir.path().join("out.txt").exists());
+        } else {
+            assert!(
+                w020.iter().any(|m| m.contains("ref")),
+                "pattern={pattern}: non-matching trailing slash dir must warn: {w020:?}"
+            );
+            let (ok, dry, stderr) =
+                json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+            assert!(!ok, "pattern={pattern}: {dry}\n{stderr}");
+            assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+            assert_eq!(dry["missing_inputs"], serde_json::json!(["ref"]), "{dry}");
+            assert_eq!(
+                validate["missing_inputs"],
+                serde_json::json!(["ref"]),
+                "pattern={pattern}: {validate}"
+            );
+            let executed = oxo_flow()
+                .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                .current_dir(dir.path())
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(
+                !executed.status.success(),
+                "pattern={pattern}: must fail run"
+            );
+            let run_stderr = String::from_utf8_lossy(&executed.stderr);
+            assert!(
+                run_stderr.contains("no rule produces it") && run_stderr.contains(pattern),
+                "pattern={pattern}: {run_stderr}"
+            );
+            assert!(!dir.path().join("out.txt").exists());
+        }
+    }
+}
+
+#[test]
+fn recursive_walk_follows_symlinked_directories_and_breaks_cycles() {
+    // Seventh-round MINOR 1: symlinked directories are traversed like the old
+    // glob walk, with canonical-directory cycle detection.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("otherdir")).unwrap();
+    std::fs::write(dir.path().join("otherdir/a.secret"), "secret").unwrap();
+    std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+    std::os::unix::fs::symlink("../otherdir", dir.path().join("ref/linkdir")).unwrap();
+    std::os::unix::fs::symlink("..", dir.path().join("ref/loop")).unwrap();
+    std::fs::write(dir.path().join("ref/direct.secret"), "direct").unwrap();
+    let wf = dir.path().join("symlink_walk.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "symlink-walk"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = { path = "ref", pattern = "**/*.secret" }
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#,
+    )
+    .unwrap();
+    let lint = json_stdout(dir.path(), &["lint", "--json", wf.to_str().unwrap()]);
+    assert!(w020_messages(&lint).is_empty(), "{lint}");
+    let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+    assert_eq!(
+        validate["missing_inputs"],
+        serde_json::json!([]),
+        "{validate}"
+    );
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+    let executed = oxo_flow()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        executed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+    assert!(dir.path().join("out.txt").exists());
+
+    // A symlinked directory alone must also match the recursive pattern.
+    let dir2 = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir2.path().join("otherdir")).unwrap();
+    std::fs::write(dir2.path().join("otherdir/a.secret"), "x").unwrap();
+    std::fs::create_dir_all(dir2.path().join("ref")).unwrap();
+    std::os::unix::fs::symlink("../otherdir", dir2.path().join("ref/linkdir")).unwrap();
+    let wf2 = dir2.path().join("symlink_only.oxoflow");
+    std::fs::write(
+        &wf2,
+        r#"
+[workflow]
+name = "symlink-only"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = { path = "ref", pattern = "**/*.secret" }
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#,
+    )
+    .unwrap();
+    let dry2 = json_stdout(dir2.path(), &["dry-run", "--json", wf2.to_str().unwrap()]);
+    assert_eq!(dry2["runnable"], serde_json::json!(true), "{dry2}");
+    let run2 = oxo_flow()
+        .args(["run", wf2.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir2.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        run2.status.success(),
+        "symlink-only tree must run:\n{}",
+        String::from_utf8_lossy(&run2.stderr)
+    );
+    assert!(dir2.path().join("out.txt").exists());
+}
+
+#[test]
+fn dangling_symlinks_are_excluded_consistently() {
+    // Seventh-round SHOULD 2: entries whose target cannot be stat'ed are
+    // excluded everywhere; mixed and dangling-only trees agree across lint,
+    // validate, dry-run, and required/optional run (and unfiltered Dir scans).
+    for optional in [false, true] {
+        for keep_real in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+            if keep_real {
+                std::fs::write(dir.path().join("ref/a.secret"), "a").unwrap();
+            }
+            std::os::unix::fs::symlink("../missing", dir.path().join("ref/broken.secret")).unwrap();
+            let wf = dir.path().join("dangling_glob.oxoflow");
+            let optional_flag = if optional { "optional = true" } else { "" };
+            std::fs::write(
+                &wf,
+                format!(
+                    r#"
+[workflow]
+name = "dangling-glob"
+version = "1.0.0"
+[[rules]]
+name = "u"
+{optional_flag}
+input = {{ path = "ref", pattern = "**" }}
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#
+                ),
+            )
+            .unwrap();
+            let lint = json_stdout(dir.path(), &["lint", "--json", wf.to_str().unwrap()]);
+            let w020 = w020_messages(&lint);
+            let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+            if keep_real {
+                assert!(
+                    !w020.iter().any(|m| m.contains("ref")),
+                    "optional={optional}: mixed tree must not warn: {w020:?}"
+                );
+                let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+                assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+                assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+                assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+                assert_eq!(
+                    validate["missing_inputs"],
+                    serde_json::json!([]),
+                    "{validate}"
+                );
+                assert_eq!(
+                    validate["optional_skipped"],
+                    serde_json::json!([]),
+                    "{validate}"
+                );
+                let executed = oxo_flow()
+                    .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(
+                    executed.status.success(),
+                    "optional={optional}: {}",
+                    String::from_utf8_lossy(&executed.stderr)
+                );
+                assert!(
+                    !String::from_utf8_lossy(&executed.stderr)
+                        .contains("cannot stat symlink target"),
+                    "dangling symlink must be ignored without warning"
+                );
+                assert!(dir.path().join("out.txt").exists());
+            } else if optional {
+                assert!(
+                    w020.iter().any(|m| m.contains("ref")),
+                    "dangling-only optional must warn: {w020:?}"
+                );
+                let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+                assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+                assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+                assert_eq!(
+                    dry["optional_skipped"],
+                    serde_json::json!([{"rule": "u", "missing": ["ref"]}]),
+                    "{dry}"
+                );
+                assert_eq!(
+                    validate["optional_skipped"], dry["optional_skipped"],
+                    "{validate}"
+                );
+                assert_eq!(
+                    validate["missing_inputs"],
+                    serde_json::json!([]),
+                    "{validate}"
+                );
+                let executed = oxo_flow()
+                    .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(
+                    executed.status.success(),
+                    "dangling-only optional must skip successfully:\n{}",
+                    String::from_utf8_lossy(&executed.stderr)
+                );
+                assert!(
+                    !String::from_utf8_lossy(&executed.stderr)
+                        .contains("cannot stat symlink target"),
+                    "optional skip must not warn about dangling target"
+                );
+                assert!(!dir.path().join("out.txt").exists());
+            } else {
+                assert!(
+                    w020.iter().any(|m| m.contains("ref")),
+                    "dangling-only required must warn: {w020:?}"
+                );
+                let (ok, dry, stderr) =
+                    json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+                assert!(!ok, "dangling-only required must refuse: {dry}\n{stderr}");
+                assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+                assert_eq!(dry["missing_inputs"], serde_json::json!(["ref"]), "{dry}");
+                let blocked = dry["blocked"].as_array().expect("blocked array");
+                assert!(
+                    blocked.iter().any(|entry| {
+                        entry["rule"] == "u"
+                            && entry["code"] == "MISSING_SOURCE"
+                            && entry["input"] == "ref"
+                    }),
+                    "{dry}"
+                );
+                assert_eq!(
+                    validate["missing_inputs"],
+                    serde_json::json!(["ref"]),
+                    "{validate}"
+                );
+                let executed = oxo_flow()
+                    .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(!executed.status.success());
+                let run_stderr = String::from_utf8_lossy(&executed.stderr);
+                assert!(
+                    run_stderr.contains("no rule produces it")
+                        && run_stderr.contains("ref")
+                        && run_stderr.contains("pattern '**'"),
+                    "required error must mention the directory pattern: {run_stderr}"
+                );
+                assert!(!dir.path().join("out.txt").exists());
+            }
+        }
+    }
+
+    // Unfiltered Dir scans ignore dangling symlinks too; the directory itself
+    // remains present (empty when only the broken link exists).
+    for keep_real in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+        if keep_real {
+            std::fs::write(dir.path().join("ref/a.secret"), "a").unwrap();
+        }
+        std::os::unix::fs::symlink("../missing", dir.path().join("ref/broken.secret")).unwrap();
+        let wf = dir.path().join("dangling_unfiltered.oxoflow");
+        std::fs::write(
+            &wf,
+            r#"
+[workflow]
+name = "dangling-unfiltered"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = { path = "ref" }
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#,
+        )
+        .unwrap();
+        let lint = json_stdout(dir.path(), &["lint", "--json", wf.to_str().unwrap()]);
+        assert!(w020_messages(&lint).is_empty(), "{lint}");
+        let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+        assert_eq!(
+            validate["missing_inputs"],
+            serde_json::json!([]),
+            "{validate}"
+        );
+        let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+        assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+        let executed = oxo_flow()
+            .args(["run", wf.to_str().unwrap(), "-j", "1"])
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        assert!(
+            executed.status.success(),
+            "keep_real={keep_real}: {}",
+            String::from_utf8_lossy(&executed.stderr)
+        );
+        assert!(
+            !String::from_utf8_lossy(&executed.stderr).contains("cannot stat symlink target"),
+            "unfiltered Dir scan must ignore dangling symlinks without warning"
+        );
+        assert!(dir.path().join("out.txt").exists());
+    }
+}
+
+#[test]
+fn malformed_plain_globs_are_missing_across_static_and_run_surfaces() {
+    // Seventh-round MINOR 2: invalid plain globs are not skipped by static
+    // checks; lint, validate, dry-run, and run all report them missing.
+    for pattern in ["ref/[abc", "ref/a**b"] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+        std::fs::write(dir.path().join("ref/a.txt"), "a").unwrap();
+        let wf = dir.path().join("malformed_plain_glob.oxoflow");
+        std::fs::write(
+            &wf,
+            format!(
+                r#"
+[workflow]
+name = "malformed-plain-glob"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = ["{pattern}"]
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#
+            ),
+        )
+        .unwrap();
+        let lint = json_stdout(dir.path(), &["lint", "--json", wf.to_str().unwrap()]);
+        let w020 = w020_messages(&lint);
+        assert!(
+            w020.iter().any(|m| m.contains(pattern)),
+            "pattern={pattern}: lint must warn: {w020:?}"
+        );
+        let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+        assert_eq!(
+            validate["missing_inputs"],
+            serde_json::json!([pattern]),
+            "pattern={pattern}: {validate}"
+        );
+        let (ok, dry, stderr) = json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+        assert!(
+            !ok,
+            "pattern={pattern}: dry-run must refuse: {dry}\n{stderr}"
+        );
+        assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+        assert_eq!(
+            dry["missing_inputs"],
+            serde_json::json!([pattern]),
+            "pattern={pattern}: {dry}"
+        );
+        let blocked = dry["blocked"].as_array().expect("blocked array");
+        assert!(
+            blocked.iter().any(|entry| {
+                entry["rule"] == "u"
+                    && entry["code"] == "MISSING_SOURCE"
+                    && entry["input"] == pattern
+            }),
+            "pattern={pattern}: {dry}"
+        );
+        let executed = oxo_flow()
+            .args(["run", wf.to_str().unwrap(), "-j", "1"])
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        assert!(
+            !executed.status.success(),
+            "pattern={pattern}: malformed plain glob must fail run"
+        );
+        let run_stderr = String::from_utf8_lossy(&executed.stderr);
+        assert!(
+            run_stderr.contains("no rule produces it") && run_stderr.contains(pattern),
+            "pattern={pattern}: {run_stderr}"
+        );
+        assert!(!dir.path().join("out.txt").exists());
     }
 }

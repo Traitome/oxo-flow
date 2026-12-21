@@ -140,10 +140,12 @@ producer claim) of an earlier rule in the DAG that will run is satisfiable,
 so it is not listed in `optional_skipped` on a clean tree. Ordinary `output`
 entries are literal file paths (`data[1].txt` never claims `data1.txt`); plain
 inputs with glob metacharacters are shell-glob patterns (`data[1].txt` matches
-`data1.txt`; escape as `data[[]1].txt` to match the literal filename). Plain
-glob-shaped inputs (`[1]`, `*`, `?`) are not checked as literal paths by
-validate/W020: matching files count as present and zero-match globs are
-degenerate like dry-run/run, so the pattern text is never reported missing.
+`data1.txt`; escape as `data[[]1].txt` to match the literal filename).
+Syntactically valid plain glob-shaped inputs (`[1]`, `*`, `?`) are not
+checked as literal paths by validate/W020: matching files count as present
+and zero-match globs are degenerate like dry-run/run, so the pattern text is
+never reported missing. Malformed globs (`ref/[abc`, `ref/a**b`) are
+unresolvable and reported missing consistently by lint/validate/web/dry-run/run.
 Only
 `protected_output` declarations opt into shell-glob matching; protected glob
 claims match directory filters and glob inputs by pattern overlap
@@ -172,7 +174,10 @@ planned output matches the pattern); a filter matching a directory entry
 (including an empty subdirectory) counts as present. The filter is
 `{config.*}`-expanded, supports glob character classes/ranges and recursive
 `**` (any depth including zero; trailing `/**` matches direct files as well as
-nested ones) in both the filesystem walk and producer matching, and a fixed
+nested ones; patterns ending in `/` match directory entries) in both the
+filesystem walk and producer matching. The recursive walk follows symlinked
+directories with cycle detection and excludes dangling symlinks so they never
+count as present. A fixed
 directory name containing glob metacharacters (e.g. `qc[1]`) is
 matched literally — a `FilePatterns::Dir` without `pattern` is also a literal
 fixed directory and reports a missing source when absent. Malformed filters such
