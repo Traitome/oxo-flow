@@ -2164,6 +2164,17 @@ When a rule is skipped because none of its optional inputs exist, non-optional
 dependents are skipped too ("blocked by skipped upstream dependency") instead of
 executing a doomed shell command on missing files.
 
+Plan-time optional classification (`dry-run`, `validate --json`) is
+planned-producer aware (issue #1667): an optional input is satisfiable when it
+exists on disk **or** is a declared concrete output (exact, glob, or directory
+path; `{config.*}` expanded; including `protected_output`) of an earlier rule
+in topological plan order that will run or preserve its outputs. Producers
+skipped by a false `when`, zero scatter fan-out, tombstone deletion, or an
+optional skip themselves do not satisfy a consumer, so a skipped-optional chain
+propagates. A clean-tree preview therefore agrees with `run`: an optional rule
+whose input an earlier planned rule will write is planned to run rather than
+`skip-optional-inputs`.
+
 A skipped optional rule is **not** a failure when nothing required depends on
 it: the run succeeds and counts the rule as skipped. However, if a **required**
 (`required = true`, the default) non-optional dependent is blocked because an
@@ -2173,7 +2184,13 @@ transitively through an intermediate blocked rule, including one marked
 dependent's declared output missing. The exit code is non-zero, `--json`
 reports `status: "failed"` with each blocked required rule in `results.failed`
 (and `results.blocked`), and the failure summary names the blocked rule
-together with the skipped optional upstream and its skip reason. The blocked
+together with the skipped optional upstream and its skip reason. `dry-run`
+mirrors this verdict: the plan is not runnable and `blocked` carries a
+`code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"` entry naming the
+blocked required rule (`rule`), the direct skipped upstream dependency
+(`dependency`), the root skipped optional producer (`optional_upstream`), its
+`missing` inputs, a `message`, and a `suggestion`. Optional dependents and
+`required = false` dependents do not make the plan non-runnable. The blocked
 rules are persisted as failed in the checkpoint so `status` and `resume` see
 the incomplete state; a later run proceeds normally once an input satisfies
 the optional producer. To keep a dependent best-effort, declare

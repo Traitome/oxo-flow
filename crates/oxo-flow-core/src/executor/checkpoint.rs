@@ -5,7 +5,7 @@ use crate::resource_ledger::{ResourceSource, ResourceUsage};
 use crate::rule::{FilePatterns, Rule};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// `skipped_attempts` marker written by
@@ -3622,15 +3622,36 @@ pub fn optional_inputs_missing(
 /// assumed present (a "any" rule with one runs), matching the executor;
 /// remote storage URIs are likewise unknown here (skipped like
 /// `rendered_input_patterns`), never counted as locally missing.
+/// [`optional_missing_inputs_with_planned`] extends this with planned
+/// producers (issue #1667).
 pub fn optional_missing_inputs(
     rule: &Rule,
     workdir: &Path,
     wildcard_values: &HashMap<String, String>,
 ) -> Option<Vec<String>> {
+    optional_missing_inputs_with_planned(rule, workdir, wildcard_values, &HashSet::new(), None)
+}
+
+/// [`optional_missing_inputs`] with planned-producer awareness (issue #1667):
+/// an input absent on disk is also satisfiable when covered by
+/// `planned_produced` — the declared concrete outputs of earlier rules that
+/// will provide outputs in this plan. Matching uses the shared DAG matcher
+/// ([`crate::dag::input_is_produced_excluding`], covering exact, glob and
+/// directory inputs) and excludes `own_outputs` (the consuming rule's own
+/// exclusive write-back outputs). Engine wildcard and remote inputs keep the
+/// [`optional_missing_inputs`] semantics.
+pub fn optional_missing_inputs_with_planned(
+    rule: &Rule,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    planned_produced: &HashSet<String>,
+    own_outputs: Option<&HashSet<String>>,
+) -> Option<Vec<String>> {
     if !rule.optional.is_optional() || rule.input.is_empty() {
         return None;
     }
     let any_mode = rule.optional.is_any();
+    let input_kind = crate::dag::InputPathKind::of(rule);
     let mut missing = Vec::new();
     let mut any_unknown = false;
     for input in rule.input.to_vec() {
@@ -3659,7 +3680,13 @@ pub fn optional_missing_inputs(
                 .unwrap_or(false)
         } else {
             workdir.join(&expanded).exists()
-        };
+        } || (!planned_produced.is_empty()
+            && crate::dag::input_is_produced_excluding(
+                planned_produced,
+                &expanded,
+                input_kind,
+                own_outputs,
+            ));
         if any_mode {
             if exists {
                 return None; // at least one input exists — run
@@ -7779,5 +7806,83 @@ mod optional_tests {
         ck.restore_output_manifests(previous);
         assert_eq!(ck.output_manifests["chunk_producer"].len(), 1);
         assert_eq!(ck.output_manifests["mixed"].len(), 2);
+    }
+
+    // ── Planned-producer awareness (issue #1667) ──────────────────────────
+
+    #[test]
+    fn planned_outputs_satisfy_all_and_any_optional_inputs() {
+        let dir = wd("planned-modes");
+        let all = rule_optional("r", &["data/a.txt", "data/b.txt"]);
+        let only_a: HashSet<String> = ["data/a.txt"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&all, &dir, &HashMap::new(), &only_a, None),
+            Some(vec!["data/b.txt".to_string()]),
+            "optional = true requires every input to be planned"
+        );
+        let both: HashSet<String> = ["data/a.txt", "data/b.txt"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&all, &dir, &HashMap::new(), &both, None),
+            None
+        );
+        let any = rule_optional_any("r", &["data/a.txt", "data/b.txt"]);
+        assert_eq!(
+            optional_missing_inputs_with_planned(&any, &dir, &HashMap::new(), &only_a, None),
+            None,
+            "optional = \"any\" runs when one planned input exists"
+        );
+        assert_eq!(
+            optional_missing_inputs_with_planned(
+                &any,
+                &dir,
+                &HashMap::new(),
+                &HashSet::new(),
+                None
+            ),
+            Some(vec!["data/a.txt".to_string(), "data/b.txt".to_string()])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn planned_outputs_match_directory_glob_and_exclude_own_write_back() {
+        let dir = wd("planned-match");
+        let dir_rule = rule_optional("dir_r", &["qc/"]);
+        let planned: HashSet<String> = ["qc/a.txt"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&dir_rule, &dir, &HashMap::new(), &planned, None,),
+            None,
+            "a directory input is satisfied by a planned output under it"
+        );
+        let own: HashSet<String> = ["qc/a.txt"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(
+                &dir_rule,
+                &dir,
+                &HashMap::new(),
+                &own,
+                Some(&own),
+            ),
+            Some(vec!["qc/".to_string()]),
+            "a rule's own write-back output never satisfies its directory input"
+        );
+        let glob_rule = rule_optional_any("glob_r", &["reads/*.fq"]);
+        let read: HashSet<String> = ["reads/S1.fq"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&glob_rule, &dir, &HashMap::new(), &read, None,),
+            None,
+            "a glob input matches a planned output through the DAG glob matcher"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    trait ToStringSet {
+        fn to_string_set(&self) -> HashSet<String>;
+    }
+
+    impl ToStringSet for [&str] {
+        fn to_string_set(&self) -> HashSet<String> {
+            self.iter().map(|s| (*s).to_string()).collect()
+        }
     }
 }

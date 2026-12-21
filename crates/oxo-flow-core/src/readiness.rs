@@ -61,34 +61,158 @@ pub struct OptionalSkipStatus {
 /// spawning (`optional_inputs_missing`). Rules whose `when` gate is false or
 /// whose scatter fans out to zero instances are not classified as optional
 /// skips (their own gates dominate).
+///
+/// This is the disk-only classification; see
+/// [`optional_skip_statuses_with_planned_producers`] for the plan-time
+/// classification that also credits declared outputs of earlier planned rules
+/// (issue #1667).
 pub fn optional_skip_statuses(
     config: &WorkflowConfig,
     base_dir: &std::path::Path,
 ) -> Vec<OptionalSkipStatus> {
+    let scan = OptionalSkipScanner::new(config, base_dir);
+    config
+        .rules
+        .iter()
+        .filter_map(|rule| {
+            let missing = scan.missing_for(rule)?;
+            let unique: std::collections::BTreeSet<String> = missing.into_iter().collect();
+            Some(OptionalSkipStatus {
+                rule: rule.name.clone(),
+                missing: unique.into_iter().collect(),
+            })
+        })
+        .collect()
+}
+
+/// Incremental optional-skip classifier that credits the declared outputs of
+/// earlier rules in execution order (issue #1667).
+///
+/// The executor evaluates `optional_inputs_missing` when a rule runs, after
+/// its upstream producers have already executed. Plan-time surfaces walk the
+/// plan in topological order instead: for every rule that will provide its
+/// outputs (will run, up-to-date or preserved, fresh-skipped with existing
+/// outputs, …), call [`Self::record_rule`]; a later optional rule's input is
+/// then satisfiable when it exists on disk OR is covered by those recorded
+/// outputs through the shared DAG matcher (exact, glob, and directory inputs,
+/// excluding the consumer's own write-back outputs).
+pub struct OptionalSkipScanner<'a> {
+    config: &'a WorkflowConfig,
+    base_dir: &'a std::path::Path,
+    wildcard_values: std::collections::HashMap<String, String>,
+    produced_by_rule: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    exclusive_by_rule: std::collections::HashMap<String, std::collections::HashSet<String>>,
+    planned_produced: std::collections::HashSet<String>,
+}
+
+impl<'a> OptionalSkipScanner<'a> {
+    /// Build the scanner for an expanded config. Recording starts empty: no
+    /// planned producer has run yet.
+    #[must_use]
+    pub fn new(config: &'a WorkflowConfig, base_dir: &'a std::path::Path) -> Self {
+        let produced_by_rule = produced_paths_by_rule(config);
+        let exclusive_by_rule = exclusive_outputs_by_producer(&produced_by_rule);
+        Self {
+            config,
+            base_dir,
+            wildcard_values: config_vars(config),
+            produced_by_rule,
+            exclusive_by_rule,
+            planned_produced: std::collections::HashSet::new(),
+        }
+    }
+
+    /// Missing concrete inputs that would make `rule` skip, or `None` when it
+    /// is not optional, statically skipped (`when` false / empty scatter fan
+    /// out), or satisfiable on disk or by earlier recorded producers.
+    pub fn missing_for(&self, rule: &crate::rule::Rule) -> Option<Vec<String>> {
+        if !rule.optional.is_optional() || rule.input.is_empty() {
+            return None;
+        }
+        if self
+            .config
+            .when_condition_false(rule, &self.wildcard_values)
+        {
+            return None;
+        }
+        if self.config.scatter_fan_out_is_empty(rule) {
+            return None;
+        }
+        crate::executor::checkpoint::optional_missing_inputs_with_planned(
+            rule,
+            self.base_dir,
+            &self.wildcard_values,
+            &self.planned_produced,
+            self.exclusive_by_rule.get(&rule.name),
+        )
+    }
+
+    /// Record a rule's declared outputs (including `protected_output` side
+    /// effects) as available to later rules in topological order.
+    pub fn record_rule(&mut self, rule_name: &str) {
+        if let Some(paths) = self.produced_by_rule.get(rule_name) {
+            self.planned_produced.extend(paths.iter().cloned());
+        }
+    }
+}
+
+/// Producer-aware optional-skip classification over the whole workflow in
+/// topological order (issue #1667).
+///
+/// Rules whose `when` gate is false or whose scatter fans out to zero
+/// instances neither provide outputs nor skip for optional inputs. Every
+/// other non-optional rule contributes its declared outputs; an optional rule
+/// is classified as skipped only when its inputs are absent on disk AND not
+/// produced by an earlier contributing rule, and a skipped optional rule
+/// contributes no outputs (so a skipped-optional chain cannot satisfy a
+/// downstream consumer). Shares [`OptionalSkipScanner`] with dry-run and the
+/// run preview.
+#[must_use]
+pub fn optional_skip_statuses_with_planned_producers(
+    config: &WorkflowConfig,
+    base_dir: &std::path::Path,
+) -> Vec<OptionalSkipStatus> {
     let wildcard_values = config_vars(config);
+    let order = planned_scan_order(config, &wildcard_values);
+    let mut scan = OptionalSkipScanner::new(config, base_dir);
     let mut statuses = Vec::new();
-    for rule in &config.rules {
-        if !rule.optional.is_optional() {
-            continue;
-        }
-        if config.when_condition_false(rule, &wildcard_values) {
-            continue;
-        }
-        if config.scatter_fan_out_is_empty(rule) {
-            continue;
-        }
-        let Some(missing) =
-            crate::executor::checkpoint::optional_missing_inputs(rule, base_dir, &wildcard_values)
-        else {
+    for name in order {
+        let Some(rule) = config.get_rule(&name) else {
             continue;
         };
-        let unique: std::collections::BTreeSet<String> = missing.into_iter().collect();
-        statuses.push(OptionalSkipStatus {
-            rule: rule.name.clone(),
-            missing: unique.into_iter().collect(),
-        });
+        if config.when_condition_false(rule, &wildcard_values)
+            || config.scatter_fan_out_is_empty(rule)
+        {
+            continue;
+        }
+        if !rule.optional.is_optional() {
+            scan.record_rule(&name);
+            continue;
+        }
+        match scan.missing_for(rule) {
+            Some(missing) => {
+                let unique: std::collections::BTreeSet<String> = missing.into_iter().collect();
+                statuses.push(OptionalSkipStatus {
+                    rule: name,
+                    missing: unique.into_iter().collect(),
+                });
+            }
+            None => scan.record_rule(&name),
+        }
     }
     statuses
+}
+
+/// Topological rule order for the workflow-wide optional scan; an unbuildable
+/// DAG (e.g. a cycle already reported elsewhere) falls back to declaration
+/// order so the scan never panics or hides its classification.
+fn planned_scan_order(
+    config: &WorkflowConfig,
+    wildcard_values: &std::collections::HashMap<String, String>,
+) -> Vec<String> {
+    crate::dag::WorkflowDag::from_rules_with_config(&config.rules, wildcard_values)
+        .and_then(|dag| dag.execution_order())
+        .unwrap_or_else(|_| config.rules.iter().map(|rule| rule.name.clone()).collect())
 }
 
 /// Concrete paths the workflow's rules declare as produced.
@@ -1282,5 +1406,259 @@ mod tests {
         let report = compute_readiness(&config, work.path());
         assert_eq!(report.ready.len(), 1, "{report:#?}");
         assert_eq!(report.ready[0].name, "S1");
+    }
+}
+
+#[cfg(test)]
+mod planned_optional_tests {
+    use super::*;
+    use crate::config::WorkflowConfig;
+
+    fn expanded(toml: &str) -> WorkflowConfig {
+        let mut config = WorkflowConfig::parse(toml).expect("parse workflow");
+        config.apply_defaults();
+        config.expand_wildcards().expect("expand wildcards");
+        config
+    }
+
+    #[test]
+    fn planned_producer_satisfies_optional_inputs_on_clean_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = expanded(
+            r#"
+            [workflow]
+            name = "planned-producer"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "a"
+            output = ["out/a.txt"]
+            shell = "mkdir -p out && echo hi > out/a.txt"
+
+            [[rules]]
+            name = "b"
+            optional = "any"
+            input = ["out/a.txt"]
+            output = ["out/b.txt"]
+            shell = "cp out/a.txt out/b.txt"
+
+            [[rules]]
+            name = "c"
+            input = ["out/b.txt"]
+            output = ["out/c.txt"]
+            shell = "cp out/b.txt out/c.txt"
+            "#,
+        );
+        assert!(
+            optional_skip_statuses_with_planned_producers(&config, dir.path()).is_empty(),
+            "outputs of planned rules satisfy later optional inputs"
+        );
+        // The disk-only helper keeps the pre-run absence view.
+        assert_eq!(
+            optional_skip_statuses(&config, dir.path()),
+            vec![OptionalSkipStatus {
+                rule: "b".to_string(),
+                missing: vec!["out/a.txt".to_string()],
+            }]
+        );
+    }
+
+    #[test]
+    fn planned_producer_scan_uses_topological_order_not_declaration_order() {
+        // Consumer declared before producer: topology still runs `a` first,
+        // so the planned producer supplies `out/a.txt`.
+        let dir = tempfile::tempdir().unwrap();
+        let config = expanded(
+            r#"
+            [workflow]
+            name = "reverse-order"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "b"
+            optional = "any"
+            input = ["out/a.txt"]
+            output = ["out/b.txt"]
+            shell = "cp out/a.txt out/b.txt"
+
+            [[rules]]
+            name = "a"
+            output = ["out/a.txt"]
+            shell = "mkdir -p out && echo hi > out/a.txt"
+            "#,
+        );
+        assert!(optional_skip_statuses_with_planned_producers(&config, dir.path()).is_empty());
+    }
+
+    #[test]
+    fn skipped_optional_chain_does_not_satisfy_downstream() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = expanded(
+            r#"
+            [workflow]
+            name = "skip-chain"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "opt1"
+            optional = "any"
+            input = ["data/absent.txt"]
+            output = ["out/opt1.txt"]
+            shell = "cp data/absent.txt out/opt1.txt"
+
+            [[rules]]
+            name = "opt2"
+            optional = "any"
+            input = ["out/opt1.txt"]
+            output = ["out/opt2.txt"]
+            shell = "cp out/opt1.txt out/opt2.txt"
+            "#,
+        );
+        assert_eq!(
+            optional_skip_statuses_with_planned_producers(&config, dir.path()),
+            vec![
+                OptionalSkipStatus {
+                    rule: "opt1".to_string(),
+                    missing: vec!["data/absent.txt".to_string()],
+                },
+                OptionalSkipStatus {
+                    rule: "opt2".to_string(),
+                    missing: vec!["out/opt1.txt".to_string()],
+                },
+            ],
+            "a skipped optional producer contributes no outputs"
+        );
+    }
+
+    #[test]
+    fn planned_producer_matches_directory_glob_and_config_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = expanded(
+            r#"
+            [workflow]
+            name = "planned-match"
+            version = "1.0.0"
+
+            [config]
+            out_dir = "out"
+
+            [[rules]]
+            name = "prep"
+            output = ["qc/a.txt", "reads/S1.fq", "{config.out_dir}/cfg.txt"]
+            shell = "mkdir -p qc reads out && touch qc/a.txt reads/S1.fq out/cfg.txt"
+
+            [[rules]]
+            name = "prep_dir"
+            output = ["generated/"]
+            shell = "mkdir -p generated && touch generated/keep.txt"
+
+            [[rules]]
+            name = "dir_opt"
+            optional = true
+            input = ["qc/"]
+            output = ["dir.txt"]
+            shell = "cat qc/a.txt > dir.txt"
+
+            [[rules]]
+            name = "dir_exact_opt"
+            optional = true
+            input = ["generated/"]
+            output = ["dir_exact.txt"]
+            shell = "touch dir_exact.txt"
+
+            [[rules]]
+            name = "dir_filter_opt"
+            optional = true
+            input = { path = "qc", pattern = "*.txt" }
+            output = ["dir_filter.txt"]
+            shell = "cat qc/a.txt > dir_filter.txt"
+
+            [[rules]]
+            name = "glob_opt"
+            optional = "any"
+            input = ["reads/*.fq"]
+            output = ["glob.txt"]
+            shell = "cat reads/S1.fq > glob.txt"
+
+            [[rules]]
+            name = "config_opt"
+            optional = true
+            input = ["{config.out_dir}/cfg.txt"]
+            output = ["cfg_used.txt"]
+            shell = "cp {config.out_dir}/cfg.txt cfg_used.txt"
+            "#,
+        );
+        assert!(
+            optional_skip_statuses_with_planned_producers(&config, dir.path()).is_empty(),
+            "directory, glob and config-expanded inputs match planned outputs"
+        );
+    }
+
+    #[test]
+    fn when_false_producer_does_not_satisfy_optional_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = expanded(
+            r#"
+            [workflow]
+            name = "when-false-producer"
+            version = "1.0.0"
+
+            [config]
+            mode = "off"
+
+            [[rules]]
+            name = "a"
+            when = "config.mode == \"on\""
+            output = ["out/a.txt"]
+            shell = "mkdir -p out && echo hi > out/a.txt"
+
+            [[rules]]
+            name = "b"
+            optional = "any"
+            input = ["out/a.txt"]
+            output = ["out/b.txt"]
+            shell = "cp out/a.txt out/b.txt"
+            "#,
+        );
+        assert_eq!(
+            optional_skip_statuses_with_planned_producers(&config, dir.path()),
+            vec![OptionalSkipStatus {
+                rule: "b".to_string(),
+                missing: vec!["out/a.txt".to_string()],
+            }],
+            "a when-false producer provides no outputs"
+        );
+    }
+
+    #[test]
+    fn all_mode_still_skips_when_one_planned_input_is_unproduced() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = expanded(
+            r#"
+            [workflow]
+            name = "all-mode-partial"
+            version = "1.0.0"
+
+            [[rules]]
+            name = "a"
+            output = ["out/a.txt"]
+            shell = "mkdir -p out && echo hi > out/a.txt"
+
+            [[rules]]
+            name = "b"
+            optional = true
+            input = ["out/a.txt", "out/missing.txt"]
+            output = ["out/b.txt"]
+            shell = "cp out/a.txt out/b.txt"
+            "#,
+        );
+        assert_eq!(
+            optional_skip_statuses_with_planned_producers(&config, dir.path()),
+            vec![OptionalSkipStatus {
+                rule: "b".to_string(),
+                missing: vec!["out/missing.txt".to_string()],
+            }],
+            "optional = true requires every input to exist or be planned"
+        );
     }
 }

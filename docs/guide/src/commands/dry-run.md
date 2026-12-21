@@ -148,14 +148,26 @@ Rules are judged per sample:
   absent from `output`), and downstream `expand_inputs` consumers read
   them during the run, so they are not "missing".
 - Optional rules (`optional = true` / `optional = "any"`) do not block
-  readiness — the executor skips them when their inputs are absent, and both
-  `validate --json` and `dry-run --json` classify such rules under
-  `optional_skipped` (`[{"rule": "...", "missing": ["..."]}]`) instead of
-  `missing_inputs` when judging the same effective config and workdir. The preview plan marks the rule `[skip: optional inputs
-  missing]` so it matches execution. (In local `run`, a required
-  non-optional downstream blocked directly or transitively by such a skip
-  fails the run at execution time; the `run --profile` cluster driver does
-  not evaluate `optional_inputs_missing`. See
+  readiness — the executor skips them only when their inputs are still
+  absent when the rule runs. Plan-time classification (shared by `dry-run`
+  and `validate --json`) evaluates rules in topological order and treats an
+  optional input as satisfiable when it exists on disk **or** is a declared
+  concrete output (exact, glob, or directory path; `{config.*}` expanded;
+  including `protected_output`) of an earlier rule in the plan that will run
+  or preserve outputs (issue #1667). Rules skipped by `when`, zero scatter
+  fan-out, tombstone deletion, or an optional skip itself do not satisfy a
+  consumer. Optional rules whose inputs are genuinely absent (no planned
+  producer) are classified under `optional_skipped`
+  (`[{"rule": "...", "missing": ["..."]}]`) instead of `missing_inputs`, and
+  the preview plan marks them `[skip: optional inputs missing]` so a clean
+  tree agrees with `run`. If a genuinely skipped optional rule leaves a
+  **required** non-optional downstream rule blocked (directly or transitively),
+  the plan is **not runnable**: the required consumer is listed in `blocked`
+  with `code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"` and
+  dry-run exits non-zero, matching the local `run` failure (issue #1624).
+  Optional dependents and `required = false` dependents do not block the plan.
+  (This gate is local-only: the `run --profile` cluster driver does not
+  evaluate `optional_inputs_missing`. See
   [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).)
 - Remote storage URIs (`s3://…`, `gs://…`, …) are unknown locally and never
   counted as missing local paths for optional classification; for
@@ -294,9 +306,12 @@ When blocked, the plan still renders (so the broken rule and its command are
 visible), but `dry-run` exits non-zero **after** printing its (human or
 `--json`) plan document, and it does not print the `To execute: oxo-flow run
 …` suggestion (an explicit `plan is not runnable` line replaces it). Optional
-rules with absent inputs are not blockers; they are classified as
-`SkippedOptional` / `skip-optional-inputs` (`optional_skipped` in JSON) and
-the rest of the plan stays runnable.
+rules with absent inputs are not blockers by themselves; they are classified
+as `SkippedOptional` / `skip-optional-inputs` (`optional_skipped` in JSON)
+and the rest of the plan stays runnable. The exception is a genuinely skipped
+optional rule blocking a **required** non-optional downstream rule (directly
+or transitively): `run` fails that rule under the #1624 contract, so the plan
+adds an `OPTIONAL_DEPENDENCY` blocker and is not runnable.
 
 `--json` adds these top-level fields:
 
@@ -320,6 +335,16 @@ the rest of the plan stays runnable.
     "message": "rule 'consume': input 'data/raw.txt' does not exist and no rule produces it"
   },
   {
+    "code": "OPTIONAL_DEPENDENCY",
+    "kind": "optional_dependency",
+    "rule": "consumer",
+    "dependency": "opt",
+    "optional_upstream": "opt",
+    "missing": ["data/absent.txt"],
+    "message": "required rule 'consumer' depends on skipped optional rule 'opt' (missing: data/absent.txt) — run would fail with the rule blocked by the skipped upstream dependency",
+    "suggestion": "provide the optional rule's missing input(s), add fallback input to an optional = \"any\" rule, make the dependent optional or required = false, or gate it with a when condition"
+  },
+  {
     "code": "CLUSTER_SCRATCH",
     "kind": "cluster_plan_gate",
     "directive": "scratch = true",
@@ -339,8 +364,13 @@ entries use `code: "E011"` / `kind: "shell_safety"` for shell-safety blocks,
 cannot be prepared (run fails the rule before spawn), `code:
 "WILDCARD_INJECTION"` / `kind: "wildcard_validation"` for rejected wildcard
 values/instance bindings, `code: "MISSING_SOURCE"` /
-`kind: "missing_source"` for absent required sources, and the cluster plan
-gates (`kind: "cluster_plan_gate"`) with
+`kind: "missing_source"` for absent required sources,
+`code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"` for a required
+non-optional rule blocked by a genuinely skipped optional upstream (fields
+`rule`, `dependency` — the direct skipped upstream dependency —
+`optional_upstream` — the root skipped optional producer — `missing`, and the
+shared `message` / `suggestion`), and the cluster plan gates (`kind:
+"cluster_plan_gate"`) with
 `code: "CLUSTER_CHECKPOINT_REENTRY"` / `"CLUSTER_LOCALRULE"` /
 `"CLUSTER_SCRATCH"` (rule directives; `directive`, `rules` sorted
 offenders; `rule` is also present when exactly one rule declares it) or
@@ -685,8 +715,10 @@ field and semantics `validate --json` reports when both judge the same
 effective config and workdir, so a CI gate sees the static unproducible
 inputs without parsing the human text. Optional rules'
 missing inputs are classified separately under `optional_skipped` (same shape
-and contents as `validate --json` under the same effective config/workdir)
-and never appear in `missing_inputs`; `runnable` and `blocked` mirror the
+and contents as `validate --json` under the same effective config/workdir;
+inputs that are declared outputs of an earlier planned rule that will run or
+preserve outputs are satisfiable and not listed, issue #1667) and never
+appear in `missing_inputs`; `runnable` and `blocked` mirror the
 refusal gates described in
 [Runnability and refusal parity](#runnability-and-refusal-parity). Directory
 inputs

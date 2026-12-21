@@ -2225,13 +2225,14 @@ fn directory_matcher_for(input: &str, kind: InputPathKind<'_>) -> Option<Directo
 
 /// Whether any path in `produced` satisfies the concrete `input`.
 ///
-/// Exact path matches always count. A directory input — a declared
-/// [`FilePatterns::Dir`] input, or a plain path `looks_like_directory`
-/// recognizes (trailing `/`, extensionless, …) — is also satisfied by any
-/// produced path strictly under the directory, matching the declared filter
-/// when present. This is the same directory matcher the DAG uses to infer
-/// edges, so a produced directory is never reported as a missing source and
-/// a truly unproduced one still is.
+/// Exact path matches always count. A glob input (`mapped/*.bam`) is matched
+/// against produced paths with the DAG's own glob matcher (issue #1667). A
+/// directory input — a declared [`FilePatterns::Dir`] input, or a plain path
+/// `looks_like_directory` recognizes (trailing `/`, extensionless, …) — is
+/// also satisfied by any produced path strictly under the directory, matching
+/// the declared filter when present. This is the same matcher the DAG uses to
+/// infer edges, so a produced directory is never reported as a missing source
+/// and a truly unproduced one still is.
 #[must_use]
 pub fn input_is_produced(produced: &HashSet<String>, input: &str, kind: InputPathKind<'_>) -> bool {
     input_is_produced_excluding(produced, input, kind, None)
@@ -2258,6 +2259,14 @@ pub fn input_is_produced_excluding(
 ) -> bool {
     if produced.contains(input) {
         return true;
+    }
+    if has_glob_chars(input)
+        && let Some(glob_re) = glob_pattern_to_regex(input)
+    {
+        return produced.iter().any(|output| {
+            !excluded_outputs.is_some_and(|excluded| excluded.contains(output))
+                && glob_re.is_match(output)
+        });
     }
     directory_matcher_for(input, kind).is_some_and(|matcher| {
         produced.iter().any(|output| {

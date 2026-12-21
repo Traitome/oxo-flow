@@ -180,6 +180,144 @@ pub struct PreviewRule {
     pub status: RuleStatus,
 }
 
+/// Whether a predicted rule status leaves the rule's declared outputs
+/// available to later rules in topological order (issue #1667).
+///
+/// Will-run statuses, up-to-date/preserved checkpoint skips and fresh skips
+/// with existing outputs provide their outputs; `when`-skipped,
+/// optional-skipped and tombstone skips do not.
+fn status_provides_planned_outputs(status: &RuleStatus, tombstone_keep: bool) -> bool {
+    match status {
+        RuleStatus::SkippedByWhen | RuleStatus::SkippedOptional => false,
+        RuleStatus::Skipped => !tombstone_keep,
+        RuleStatus::SkippedFresh => true,
+        _ => true,
+    }
+}
+
+/// A required non-optional rule blocked by a genuinely skipped optional
+/// upstream chain (issues #1624/#1667). Dry-run treats this as a plan blocker
+/// because `run` fails the same rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionalDependencyBlock {
+    /// Required non-optional rule that would be blocked.
+    pub rule: String,
+    /// Direct upstream dependency whose output is missing.
+    pub dependency: String,
+    /// Root optional rule skipped for missing inputs.
+    pub optional_upstream: String,
+    /// Missing concrete inputs of the root optional rule (sorted, deduped).
+    pub missing: Vec<String>,
+}
+
+impl OptionalDependencyBlock {
+    /// Clear message naming the skipped optional upstream and the blocked
+    /// required consumer.
+    #[must_use]
+    pub fn message(&self) -> String {
+        let missing = if self.missing.is_empty() {
+            String::new()
+        } else {
+            format!(" (missing: {})", self.missing.join(", "))
+        };
+        if self.dependency == self.optional_upstream {
+            format!(
+                "required rule '{}' depends on skipped optional rule '{}'{} — run would fail with the rule blocked by the skipped upstream dependency",
+                self.rule, self.optional_upstream, missing
+            )
+        } else {
+            format!(
+                "required rule '{}' depends on '{}', blocked by skipped optional rule '{}'{} — run would fail with the rule blocked by the skipped upstream dependency",
+                self.rule, self.dependency, self.optional_upstream, missing
+            )
+        }
+    }
+
+    /// Actionable remediation shared by the human and JSON surfaces.
+    #[must_use]
+    pub fn suggestion(&self) -> &'static str {
+        "provide the optional rule's missing input(s), add fallback input to an optional = \"any\" rule, make the dependent optional or required = false, or gate it with a when condition"
+    }
+}
+
+/// Required non-optional rules blocked by a genuinely skipped optional
+/// upstream chain, in plan order (issue #1667 / #1624).
+///
+/// Mirrors `run`'s blocked propagation: a rule classified `SkippedOptional`
+/// produced no outputs, so a non-optional rule depending on it (directly or
+/// transitively through a blocked intermediate, including a `required = false`
+/// one) is blocked; a required blocked rule fails the run. Optional rules
+/// evaluate their own inputs and are never blocked, and a `required = false`
+/// non-optional rule stays best-effort. Rules a run pre-skips from the
+/// checkpoint (`Skipped`, `SkippedByWhen`) are never submitted or blocked.
+#[must_use]
+pub fn optional_dependency_blocks(
+    config: &WorkflowConfig,
+    dag: &WorkflowDag,
+    order: &[String],
+    preview: &RunPreview,
+) -> Vec<OptionalDependencyBlock> {
+    let status_by_name: HashMap<&str, &RuleStatus> = preview
+        .plan
+        .iter()
+        .map(|entry| (entry.name.as_str(), &entry.status))
+        .collect();
+    // Rule name → root optional producer for every rule whose outputs will be
+    // missing because of a skipped-optional chain.
+    let mut skipped_chain: std::collections::BTreeMap<String, String> = preview
+        .plan
+        .iter()
+        .filter(|entry| entry.status == RuleStatus::SkippedOptional)
+        .map(|entry| (entry.name.clone(), entry.name.clone()))
+        .collect();
+    let mut blocks: Vec<OptionalDependencyBlock> = Vec::new();
+    for name in order {
+        if skipped_chain.contains_key(name) {
+            continue;
+        }
+        let Some(rule) = config.get_rule(name) else {
+            continue;
+        };
+        if rule.optional.is_optional() {
+            continue;
+        }
+        if let Some(status) = status_by_name.get(name.as_str())
+            && (**status == RuleStatus::Skipped || **status == RuleStatus::SkippedByWhen)
+        {
+            continue;
+        }
+        let deps = dag.dependencies(name).unwrap_or_default();
+        let Some(dep) = deps
+            .iter()
+            .filter(|dep| skipped_chain.contains_key(dep.as_str()))
+            .min()
+            .cloned()
+        else {
+            continue;
+        };
+        let root = skipped_chain
+            .get(&dep)
+            .cloned()
+            .unwrap_or_else(|| dep.clone());
+        if rule.required {
+            let missing = preview
+                .optional_skips
+                .iter()
+                .find(|status| status.rule == root)
+                .map(|status| status.missing.clone())
+                .unwrap_or_default();
+            blocks.push(OptionalDependencyBlock {
+                rule: name.clone(),
+                dependency: dep,
+                optional_upstream: root.clone(),
+                missing,
+            });
+        }
+        skipped_chain.insert(name.clone(), root);
+    }
+    blocks
+}
+
 /// The predicted execution plan for one dry-run invocation.
 #[derive(Debug, Clone)]
 pub struct RunPreview {
@@ -202,6 +340,11 @@ pub struct RunPreview {
     /// applies (interrupted, config-change, input-manifest): the state
     /// strict output verification must judge (issue #1646 review).
     pub(crate) post_invalidation_checkpoint: CheckpointState,
+    /// Optional rules classified as `SkippedOptional`, with their missing
+    /// concrete inputs (issue #1667: computed in topological order with
+    /// planned-producer awareness, the same classification `dry-run --json`
+    /// reports as `optional_skipped`). Empty when `optional_skip_gate` is off.
+    pub optional_skips: Vec<oxo_flow_core::readiness::OptionalSkipStatus>,
 }
 
 /// The executor's freshness gate for a rule with no checkpoint entry:
@@ -373,28 +516,40 @@ pub fn preview_run_plan_with(
     if rerun {
         let mut plan = Vec::with_capacity(order.len());
         let mut will_skip = 0usize;
+        let mut optional_scan = oxo_flow_core::readiness::OptionalSkipScanner::new(config, workdir);
+        let mut optional_skips: Vec<oxo_flow_core::readiness::OptionalSkipStatus> = Vec::new();
         for name in order {
             let rule = config.get_rule(name);
-            let status =
-                if rule.is_some_and(|rule| when_condition_false(rule, config, wildcard_values)) {
-                    RuleStatus::SkippedByWhen
-                } else if options.optional_skip_gate
-                    && rule.is_some_and(|rule| {
-                        oxo_flow_core::executor::checkpoint::optional_inputs_missing(
-                            rule,
-                            workdir,
-                            wildcard_values,
-                        )
-                    })
-                {
-                    // The executor evaluates `optional_inputs_missing` before
-                    // freshness even under `--rerun` (issue #1646).
+            let status = if rule
+                .is_some_and(|rule| when_condition_false(rule, config, wildcard_values))
+            {
+                RuleStatus::SkippedByWhen
+            } else {
+                // The executor evaluates the optional-input gate before
+                // freshness even under `--rerun` (issue #1646), after the
+                // rule's planned producers have run; plan-time
+                // classification credits earlier forced rules' outputs
+                // (issue #1667).
+                let optional_missing = if options.optional_skip_gate {
+                    rule.and_then(|rule| optional_scan.missing_for(rule))
+                } else {
+                    None
+                };
+                if let Some(missing) = optional_missing {
+                    let unique: std::collections::BTreeSet<String> = missing.into_iter().collect();
+                    optional_skips.push(oxo_flow_core::readiness::OptionalSkipStatus {
+                        rule: name.clone(),
+                        missing: unique.into_iter().collect(),
+                    });
                     RuleStatus::SkippedOptional
                 } else {
                     RuleStatus::Forced
-                };
+                }
+            };
             if status.is_skip() {
                 will_skip += 1;
+            } else {
+                optional_scan.record_rule(name);
             }
             plan.push(PreviewRule {
                 name: name.clone(),
@@ -415,6 +570,7 @@ pub fn preview_run_plan_with(
                 .count(),
             cascade_chains: Vec::new(),
             post_invalidation_checkpoint: clone,
+            optional_skips,
         };
     }
 
@@ -574,6 +730,8 @@ pub fn preview_run_plan_with(
     let order_set: HashSet<&str> = order.iter().map(String::as_str).collect();
     let mut plan = Vec::with_capacity(order.len());
     let mut will_skip = 0usize;
+    let mut optional_scan = oxo_flow_core::readiness::OptionalSkipScanner::new(config, workdir);
+    let mut optional_skips: Vec<oxo_flow_core::readiness::OptionalSkipStatus> = Vec::new();
     for name in order {
         let rule = config.get_rule(name);
         let status = if rule.is_some_and(|rule| when_condition_false(rule, config, wildcard_values))
@@ -659,23 +817,30 @@ pub fn preview_run_plan_with(
         };
         // Optional skip gate (local executor semantics): an optional rule
         // with absent inputs skips before any would-run state, including
-        // strict-verification and forced invalidations.
-        let status = if options.optional_skip_gate
-            && rule.is_some_and(|rule| {
-                oxo_flow_core::executor::checkpoint::optional_inputs_missing(
-                    rule,
-                    workdir,
-                    wildcard_values,
-                )
-            })
-            && !status.is_skip()
-        {
+        // strict-verification and forced invalidations. Inputs covered by an
+        // earlier planned rule that will provide them are satisfiable
+        // (issue #1667); evaluate in topological order accumulating those
+        // outputs.
+        let optional_missing = if options.optional_skip_gate && !status.is_skip() {
+            rule.and_then(|rule| optional_scan.missing_for(rule))
+        } else {
+            None
+        };
+        let status = if let Some(missing) = optional_missing {
+            let unique: std::collections::BTreeSet<String> = missing.into_iter().collect();
+            optional_skips.push(oxo_flow_core::readiness::OptionalSkipStatus {
+                rule: name.clone(),
+                missing: unique.into_iter().collect(),
+            });
             RuleStatus::SkippedOptional
         } else {
             status
         };
         if status.is_skip() {
             will_skip += 1;
+        }
+        if status_provides_planned_outputs(&status, tombstone_keep.contains(name)) {
+            optional_scan.record_rule(name);
         }
         plan.push(PreviewRule {
             name: name.clone(),
@@ -713,6 +878,7 @@ pub fn preview_run_plan_with(
         protected_outside,
         cascade_chains,
         post_invalidation_checkpoint,
+        optional_skips,
     }
 }
 

@@ -376,7 +376,9 @@ async fn dry_run_command_inner(
                     defaults_only.apply_defaults();
                     defaults_only
                 };
-                oxo_flow_core::readiness::optional_skip_statuses(&scan, base_dir)
+                oxo_flow_core::readiness::optional_skip_statuses_with_planned_producers(
+                    &scan, base_dir,
+                )
             } else {
                 Vec::new()
             };
@@ -1059,10 +1061,20 @@ async fn dry_run_command_inner(
     };
 
     // Optional rules whose absent inputs make the executor skip them —
-    // shared classification with `validate --json` (issue #1646), gated off
-    // for cluster-routed profiles which do not evaluate that local gate.
+    // shared producer-aware classification with `validate --json` (issues
+    // #1646/#1667), computed by the preview in plan order so a planned
+    // producer's outputs satisfy a later optional input. Gated off for
+    // cluster-routed profiles which do not evaluate that local gate.
     let optional_skipped = if optional_skip_gate {
-        oxo_flow_core::readiness::optional_skip_statuses(&config, base_dir)
+        preview.optional_skips.clone()
+    } else {
+        Vec::new()
+    };
+    // Required non-optional rules that `run` would block (and fail) because a
+    // genuinely skipped optional upstream produces no outputs (issue #1624):
+    // dry-run must not call such a plan runnable (issue #1667).
+    let optional_dependency_blockers = if optional_skip_gate {
+        crate::commands::run_preview::optional_dependency_blocks(&config, &dag, &order, &preview)
     } else {
         Vec::new()
     };
@@ -1419,6 +1431,7 @@ async fn dry_run_command_inner(
     if !shell_safety_findings.is_empty()
         || !cluster_plan_blockers.is_empty()
         || !placement_blockers.is_empty()
+        || !optional_dependency_blockers.is_empty()
     {
         eprintln!("\n  {} plan is not runnable:", "✗".red().bold());
         for finding in &shell_safety_findings {
@@ -1455,10 +1468,15 @@ async fn dry_run_command_inner(
                 blocker.code()
             );
         }
+        for blocker in &optional_dependency_blockers {
+            eprintln!("    [OPTIONAL_DEPENDENCY] {}", blocker.message());
+            eprintln!("      {} {}", "hint:".yellow().bold(), blocker.suggestion());
+        }
     }
     let runnable = shell_safety_findings.is_empty()
         && cluster_plan_blockers.is_empty()
         && placement_blockers.is_empty()
+        && optional_dependency_blockers.is_empty()
         && missing_sources.is_empty()
         && !metadata_report.has_errors()
         && env_manifest_issues.is_empty();
@@ -1818,6 +1836,18 @@ async fn dry_run_command_inner(
                     .iter()
                     .map(crate::commands::cluster_plan_gates::ClusterPlacementGateFinding::to_json),
             )
+            .chain(optional_dependency_blockers.iter().map(|blocker| {
+                serde_json::json!({
+                    "code": "OPTIONAL_DEPENDENCY",
+                    "kind": "optional_dependency",
+                    "rule": blocker.rule,
+                    "dependency": blocker.dependency,
+                    "optional_upstream": blocker.optional_upstream,
+                    "missing": blocker.missing,
+                    "message": blocker.message(),
+                    "suggestion": blocker.suggestion(),
+                })
+            }))
             .collect();
         let optional_skipped_json = optional_skipped_json(&optional_skipped);
         let placement_json = validated_placement.as_ref().map(|policy| {
@@ -2042,6 +2072,7 @@ async fn dry_run_command_inner(
         || !missing_sources.is_empty()
         || !cluster_plan_blockers.is_empty()
         || !placement_blockers.is_empty()
+        || !optional_dependency_blockers.is_empty()
     {
         let mut parts: Vec<String> = Vec::new();
         if !shell_safety_findings.is_empty() {
@@ -2074,6 +2105,17 @@ async fn dry_run_command_inner(
                 .map(|finding| finding.message.clone())
                 .collect();
             parts.push(messages.join("\n\n"));
+        }
+        if !optional_dependency_blockers.is_empty() {
+            let lines: Vec<String> = optional_dependency_blockers
+                .iter()
+                .map(|blocker| format!("{} (hint: {})", blocker.message(), blocker.suggestion()))
+                .collect();
+            parts.push(format!(
+                "optional dependency blocked {} — the plan is not runnable:\n  {}",
+                oxo_flow_core::plural(optional_dependency_blockers.len(), "rule", "rules"),
+                lines.join("\n  ")
+            ));
         }
         if !missing_sources.is_empty() {
             parts.push(missing_source_error(&missing_sources).to_string());

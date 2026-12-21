@@ -1407,9 +1407,11 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
 
 /// Optional rules whose absent inputs make the executor skip them
 /// (`optional = true` / `optional = "any"`), classified with the shared
-/// core predicate on the same expanded config dry-run evaluates. Reported
-/// under `optional_skipped` in `validate --json` so the missing-input
-/// classification agrees with `dry-run --json`.
+/// producer-aware core predicate on the same expanded config dry-run
+/// evaluates (issue #1667: an input declared as an earlier planned rule's
+/// output is satisfiable and does not mark the rule skipped). Reported under
+/// `optional_skipped` in `validate --json` so the missing-input classification
+/// agrees with `dry-run --json`.
 fn collect_optional_skipped(
     cfg: &WorkflowConfig,
     workflow_dir: &std::path::Path,
@@ -1423,7 +1425,7 @@ fn collect_optional_skipped(
     } else {
         cfg.clone()
     };
-    oxo_flow_core::readiness::optional_skip_statuses(&scan, workflow_dir)
+    oxo_flow_core::readiness::optional_skip_statuses_with_planned_producers(&scan, workflow_dir)
 }
 
 fn optional_skipped_json(

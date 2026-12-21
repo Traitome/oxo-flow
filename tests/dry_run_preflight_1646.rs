@@ -30,6 +30,28 @@ fn json_stdout(dir: &Path, args: &[&str]) -> serde_json::Value {
         .unwrap_or_else(|e| panic!("`{} --json` is not JSON: {e}", args.join(" ")))
 }
 
+fn json_any(dir: &Path, args: &[&str]) -> (bool, serde_json::Value, String) {
+    let out = oxo_flow()
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap_or_else(|e| panic!("failed to spawn CLI with {args:?}: {e}"));
+    let value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "`{} --json` is not JSON: {e}\nstdout: {}\nstderr: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    (
+        out.status.success(),
+        value,
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
 fn assert_no_run_suggestion(stderr: &str) {
     assert!(
         !stderr.contains("To execute:") && !stderr.contains("oxo-flow run "),
@@ -521,4 +543,551 @@ shell = "printf 'bbbb' > b.txt"
         String::from_utf8_lossy(&run_fix.stderr)
     );
     assert_eq!(std::fs::read_to_string(&a_path).unwrap(), "aaaa");
+}
+
+/// Issue #1667 minimal repro: on a clean tree, `dry-run`/`validate` must
+/// treat an optional input produced by an earlier planned rule as satisfiable,
+/// matching the run that executes all three rules.
+#[test]
+fn dry_run_planned_optional_producer_matches_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("main.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "minopt"
+version = "1.0.0"
+
+[[rules]]
+name = "a"
+output = ["out/a.txt"]
+shell = "mkdir -p out; echo hi > {output[0]}"
+
+[[rules]]
+name = "b"
+input = ["out/a.txt"]
+output = ["out/b.txt"]
+optional = "any"
+shell = "cat {input[0]} > {output[0]}"
+
+[[rules]]
+name = "c"
+input = ["out/b.txt"]
+output = ["out/c.txt"]
+shell = "cat {input[0]} > {output[0]}"
+"#,
+    )
+    .unwrap();
+
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert_eq!(dry["blocked"], serde_json::json!([]), "{dry}");
+    assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+    for entry in dry["plan"].as_array().expect("plan array") {
+        assert_eq!(entry["status"], "run", "{dry}");
+    }
+    let preview = dry["checkpoint_preview"]["plan"].as_array().unwrap();
+    assert!(
+        preview
+            .iter()
+            .all(|e| e["status"] != "skip-optional-inputs"),
+        "{dry}"
+    );
+
+    let rerun = json_stdout(
+        dir.path(),
+        &["dry-run", "--json", "--rerun", wf.to_str().unwrap()],
+    );
+    assert_eq!(rerun["optional_skipped"], serde_json::json!([]), "{rerun}");
+    for entry in rerun["plan"].as_array().expect("plan array") {
+        assert_eq!(
+            entry["status"], "run",
+            "--rerun must keep the planned producer: {rerun}"
+        );
+    }
+
+    let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+    assert_eq!(
+        validate["optional_skipped"],
+        serde_json::json!([]),
+        "validate must not report the planned producer's consumer skipped: {validate}"
+    );
+    assert_eq!(
+        validate["missing_inputs"],
+        serde_json::json!([]),
+        "{validate}"
+    );
+
+    let human = oxo_flow()
+        .args(["dry-run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(human.status.success());
+    let stderr = String::from_utf8_lossy(&human.stderr);
+    assert!(
+        !stderr.contains("optional inputs missing") && stderr.contains("To execute:"),
+        "{stderr}"
+    );
+
+    let executed = oxo_flow()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        executed.status.success(),
+        "run must execute all three rules:\n{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+    for f in ["out/a.txt", "out/b.txt", "out/c.txt"] {
+        assert!(dir.path().join(f).exists(), "missing output {f}");
+    }
+    let run_stderr = String::from_utf8_lossy(&executed.stderr);
+    for rule in ["a", "b", "c"] {
+        assert!(
+            run_stderr.contains(&format!("Running: {rule}")),
+            "{run_stderr}"
+        );
+    }
+}
+
+#[test]
+fn optional_all_rule_planned_producers_and_reversed_declaration() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("all_planned.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "all-planned"
+version = "1.0.0"
+
+[[rules]]
+name = "opt_all"
+optional = true
+input = ["out/a.txt", "out/b.txt"]
+output = ["out/opt.txt"]
+shell = "cat out/a.txt out/b.txt > out/opt.txt"
+
+[[rules]]
+name = "a"
+output = ["out/a.txt"]
+shell = "mkdir -p out; echo a > out/a.txt"
+
+[[rules]]
+name = "b"
+output = ["out/b.txt"]
+shell = "mkdir -p out; echo b > out/b.txt"
+
+[[rules]]
+name = "final"
+input = ["out/opt.txt"]
+output = ["out/final.txt"]
+shell = "cp out/opt.txt out/final.txt"
+"#,
+    )
+    .unwrap();
+    let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+    assert_eq!(
+        validate["optional_skipped"],
+        serde_json::json!([]),
+        "{validate}"
+    );
+    assert_eq!(
+        validate["missing_inputs"],
+        serde_json::json!([]),
+        "{validate}"
+    );
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+    for entry in dry["plan"].as_array().unwrap() {
+        assert_eq!(entry["status"], "run", "{dry}");
+    }
+    let executed = oxo_flow()
+        .args(["run", wf.to_str().unwrap(), "-j", "2"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        executed.status.success(),
+        "optional = true rule with all inputs produced must run:\n{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+    assert!(dir.path().join("out/opt.txt").exists());
+    assert!(dir.path().join("out/final.txt").exists());
+}
+
+#[test]
+fn dry_run_planned_directory_glob_and_config_producers() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("match.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "planned-match"
+version = "1.0.0"
+
+[config]
+out_dir = "out"
+
+[[rules]]
+name = "prep"
+output = ["qc/a.txt", "reads/S1.fq", "{config.out_dir}/cfg.txt"]
+shell = "mkdir -p qc reads out && touch qc/a.txt reads/S1.fq out/cfg.txt"
+
+[[rules]]
+name = "dir_opt"
+optional = true
+input = ["qc/"]
+output = ["dir_out.txt"]
+shell = "cat qc/a.txt > dir_out.txt"
+
+[[rules]]
+name = "glob_opt"
+optional = "any"
+input = ["reads/*.fq"]
+output = ["glob_out.txt"]
+shell = "cat reads/S1.fq > glob_out.txt"
+
+[[rules]]
+name = "config_opt"
+optional = true
+input = ["{config.out_dir}/cfg.txt"]
+output = ["cfg_out.txt"]
+shell = "cp {config.out_dir}/cfg.txt cfg_out.txt"
+"#,
+    )
+    .unwrap();
+    let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+    assert_eq!(
+        validate["optional_skipped"],
+        serde_json::json!([]),
+        "{validate}"
+    );
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+    let executed = oxo_flow()
+        .args(["run", wf.to_str().unwrap(), "-j", "2"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        executed.status.success(),
+        "directory/glob/config planned producers must satisfy optional inputs:\n{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+    for f in ["dir_out.txt", "glob_out.txt", "cfg_out.txt"] {
+        assert!(dir.path().join(f).exists(), "missing output {f}");
+    }
+}
+
+#[test]
+fn dry_run_when_false_producer_blocks_required_consumer_like_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("when_false.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "when-false-block"
+version = "1.0.0"
+
+[config]
+mode = "off"
+
+[[rules]]
+name = "a"
+when = "config.mode == \"on\""
+output = ["out/a.txt"]
+shell = "mkdir -p out; echo a > out/a.txt"
+
+[[rules]]
+name = "b"
+optional = "any"
+input = ["out/a.txt"]
+output = ["out/b.txt"]
+shell = "cp out/a.txt out/b.txt"
+
+[[rules]]
+name = "c"
+input = ["out/b.txt"]
+output = ["out/c.txt"]
+shell = "cp out/b.txt out/c.txt"
+"#,
+    )
+    .unwrap();
+    let (ok, dry, stderr) = json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert!(
+        !ok,
+        "blocked required consumer must make dry-run non-zero: {dry}"
+    );
+    assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+    assert_eq!(
+        dry["optional_skipped"],
+        serde_json::json!([{"rule": "b", "missing": ["out/a.txt"]}]),
+        "{dry}"
+    );
+    let blocked = dry["blocked"].as_array().expect("blocked array");
+    assert_eq!(blocked.len(), 1, "{dry}");
+    assert_eq!(blocked[0]["code"], "OPTIONAL_DEPENDENCY", "{dry}");
+    assert_eq!(blocked[0]["kind"], "optional_dependency", "{dry}");
+    assert_eq!(blocked[0]["rule"], "c", "{dry}");
+    assert_eq!(blocked[0]["dependency"], "b", "{dry}");
+    assert_eq!(blocked[0]["optional_upstream"], "b", "{dry}");
+    assert_eq!(
+        blocked[0]["missing"],
+        serde_json::json!(["out/a.txt"]),
+        "{dry}"
+    );
+    let message = blocked[0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("'c'") && message.contains("'b'"),
+        "{message}"
+    );
+    assert!(
+        blocked[0]["suggestion"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert!(stderr.contains("OPTIONAL_DEPENDENCY") && stderr.contains("plan is not runnable"));
+    assert_no_run_suggestion(&stderr);
+
+    let executed = oxo_flow()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        !executed.status.success(),
+        "run must fail the blocked required rule"
+    );
+    let run_stderr = String::from_utf8_lossy(&executed.stderr);
+    assert!(
+        run_stderr.contains("c — blocked by skipped upstream dependency")
+            && run_stderr.contains("'b'"),
+        "{run_stderr}"
+    );
+    assert!(!dir.path().join("out/c.txt").exists());
+}
+
+#[test]
+fn dry_run_skipped_optional_chain_blocks_required_consumer_matching_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("chain.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "chain-block"
+version = "1.0.0"
+
+[[rules]]
+name = "opt1"
+optional = "any"
+input = ["data/absent.txt"]
+output = ["out/opt1.txt"]
+shell = "mkdir -p out; cp data/absent.txt out/opt1.txt"
+
+[[rules]]
+name = "opt2"
+optional = "any"
+input = ["out/opt1.txt"]
+output = ["out/opt2.txt"]
+shell = "cp out/opt1.txt out/opt2.txt"
+
+[[rules]]
+name = "final"
+input = ["out/opt2.txt"]
+output = ["out/final.txt"]
+shell = "cp out/opt2.txt out/final.txt"
+"#,
+    )
+    .unwrap();
+    let (ok, dry, _) = json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert!(!ok, "{dry}");
+    assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+    assert_eq!(
+        dry["optional_skipped"],
+        serde_json::json!([
+            {"rule": "opt1", "missing": ["data/absent.txt"]},
+            {"rule": "opt2", "missing": ["out/opt1.txt"]}
+        ]),
+        "{dry}"
+    );
+    let blocked = dry["blocked"].as_array().expect("blocked array");
+    assert_eq!(blocked.len(), 1, "{dry}");
+    assert_eq!(blocked[0]["rule"], "final", "{dry}");
+    assert_eq!(blocked[0]["dependency"], "opt2", "{dry}");
+    assert_eq!(blocked[0]["optional_upstream"], "opt2", "{dry}");
+
+    let executed = oxo_flow()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(!executed.status.success());
+    let run_stderr = String::from_utf8_lossy(&executed.stderr);
+    assert!(
+        run_stderr.contains("final — blocked by skipped upstream dependency")
+            && run_stderr.contains("'opt2'"),
+        "{run_stderr}"
+    );
+}
+
+#[test]
+fn dry_run_optional_and_best_effort_consumers_do_not_block_plan() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("soft.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "soft-consumers"
+version = "1.0.0"
+
+[[rules]]
+name = "opt"
+optional = "any"
+input = ["data/absent.txt"]
+output = ["out/opt.txt"]
+shell = "mkdir -p out; cp data/absent.txt out/opt.txt"
+
+[[rules]]
+name = "soft_consumer"
+input = ["out/opt.txt"]
+output = ["out/soft.txt"]
+required = false
+shell = "cp out/opt.txt out/soft.txt"
+
+[[rules]]
+name = "optional_consumer"
+optional = true
+input = ["out/opt.txt"]
+output = ["out/optc.txt"]
+shell = "cp out/opt.txt out/optc.txt"
+"#,
+    )
+    .unwrap();
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert_eq!(dry["blocked"], serde_json::json!([]), "{dry}");
+    assert_eq!(
+        dry["optional_skipped"],
+        serde_json::json!([
+            {"rule": "opt", "missing": ["data/absent.txt"]},
+            {"rule": "optional_consumer", "missing": ["out/opt.txt"]}
+        ]),
+        "{dry}"
+    );
+    let executed = oxo_flow()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        executed.status.success(),
+        "best-effort and optional consumers must keep the run successful:\n{}",
+        String::from_utf8_lossy(&executed.stderr)
+    );
+    assert!(!dir.path().join("out/soft.txt").exists());
+    assert!(!dir.path().join("out/optc.txt").exists());
+}
+
+#[test]
+fn dry_run_tombstoned_producer_does_not_satisfy_optional_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("tomb.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "tombstone-optional"
+version = "1.0.0"
+
+[[rules]]
+name = "a"
+temporary = true
+output = ["out/a.txt"]
+protected_output = ["ref/secret.bin"]
+shell = "mkdir -p out ref; echo a > out/a.txt; echo s > ref/secret.bin"
+
+[[rules]]
+name = "d"
+input = ["out/a.txt"]
+output = ["out/d.txt"]
+shell = "mkdir -p out; cp out/a.txt out/d.txt"
+"#,
+    )
+    .unwrap();
+    let first = oxo_flow()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        first.status.success(),
+        "seed run failed:\n{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let checkpoint: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join(".oxo-flow/checkpoint.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        checkpoint["tombstones"].get("a").is_some(),
+        "precondition: temporary producer must be tombstoned: {checkpoint}"
+    );
+    assert!(!dir.path().join("out/a.txt").exists());
+    std::fs::remove_file(dir.path().join("ref/secret.bin")).unwrap();
+
+    let mut wf_content = std::fs::read_to_string(&wf).unwrap();
+    wf_content.push_str(
+        r#"
+[[rules]]
+name = "b"
+optional = "any"
+input = ["ref/secret.bin"]
+output = ["out/b.txt"]
+shell = "mkdir -p out; cp ref/secret.bin out/b.txt"
+
+[[rules]]
+name = "c"
+input = ["out/b.txt"]
+output = ["out/c.txt"]
+shell = "cp out/b.txt out/c.txt"
+"#,
+    );
+    std::fs::write(&wf, wf_content).unwrap();
+
+    let (ok, dry, _) = json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert!(
+        !ok,
+        "tombstoned producer must not satisfy the optional input: {dry}"
+    );
+    assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+    assert_eq!(
+        dry["optional_skipped"],
+        serde_json::json!([{"rule": "b", "missing": ["ref/secret.bin"]}]),
+        "{dry}"
+    );
+    let preview = dry["checkpoint_preview"]["plan"].as_array().unwrap();
+    let a = preview.iter().find(|e| e["name"] == "a").unwrap();
+    assert_eq!(a["status"], "skip", "tombstone stays skipped: {dry}");
+    let blocked = dry["blocked"].as_array().expect("blocked array");
+    assert_eq!(blocked.len(), 1, "{dry}");
+    assert_eq!(blocked[0]["rule"], "c", "{dry}");
+    assert_eq!(blocked[0]["optional_upstream"], "b", "{dry}");
 }

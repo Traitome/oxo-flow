@@ -132,7 +132,13 @@ effective config and workdir, issue #1646):
 
 `missing_inputs` therefore contains required-rule paths only, and
 `validate --json` and `dry-run --json` agree on both lists when they judge
-the same effective config and workdir. Remote storage URIs are unknown
+the same effective config and workdir. Classification is planned-producer
+aware (issue #1667): an optional input that is a declared concrete output
+(exact, glob, or directory path; `{config.*}` expanded) of an earlier rule in
+the DAG that will run is satisfiable, so it is not listed in
+`optional_skipped` on a clean tree; rules skipped by `when`, zero scatter
+fan-out, tombstone deletion, or an optional skip itself do not satisfy a
+consumer. Remote storage URIs are unknown
 locally (never missing); an unknown remote input also vetoes an
 `optional = "any"` skip in the shared classification. `validate` has no `--workdir` or
 config-override flags and always resolves relative inputs against the
