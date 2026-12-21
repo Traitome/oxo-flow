@@ -117,13 +117,81 @@ A rule whose declared inputs may be absent without failing the run. `optional
 "any"` (the alternative-input pattern) runs when **at least one** declared
 input exists and skips only when none do. A skipped optional rule produces no
 outputs, so non-optional dependents that need those outputs are blocked
-instead of executing on missing files. A skipped optional rule is a successful
-skip when nothing required depends on it; if a required (`required = true`)
+instead of executing on missing files. Plan-time classification (`dry-run`,
+`validate --json`) credits declared outputs (exact path, glob-input match,
+directory path, or protected shell-glob claim; `{config.*}` expanded) of
+earlier rules that will run or preserve outputs that still exist on disk, so
+a clean-tree plan matches `run` for concrete planned producers;
+`protected_output` declarations are DAG producer claims ordered before their
+consumers, matching directory filters and glob inputs by optimistic pattern
+overlap (`ref/*.secret` overlaps `a*` and `ref/a*.secret`) — an overlapping
+consumer can still be skipped at runtime if the producer writes only
+non-matching concrete files, while disjoint patterns are rejected. Ordinary
+`output` entries are literal file paths
+(`data[1].txt` never claims `data1.txt`); plain inputs with glob metacharacters
+are shell-glob patterns (`data[1].txt` matches `data1.txt`; escape as
+`data[[]1].txt` to match the literal filename), validate/W020 do not flag the
+pattern text of valid globs as literal missing paths (malformed globs are
+reported missing consistently), and only `protected_output`
+entries opt into shell-glob matching. Producers skipped by a false `when`, zero
+scatter fan-out, tombstone deletion, an optional skip, or a non-optional rule
+blocked by a skipped optional chain do not satisfy a consumer, and the
+executor's optional-input gate runs before freshness (a fresh output with a
+missing optional input is still `SkippedOptional`); preserved/tombstone
+`Skipped` dominates optional missing unless manifest invalidation applies
+(`ancient` inputs do not invalidate). Preserved shell-glob declarations
+expand to concrete existing files (a deleted sibling is not credited). A
+patterned `input = { path, pattern }` directory input (required or optional)
+requires a matching entry (a matched directory entry, even an empty
+subdirectory, counts as present); the filter is `{config.*}`-expanded, supports
+glob character classes/ranges and recursive `**` (any depth including zero;
+trailing `/**` matches direct and nested files while requiring at least one
+component; patterns ending in `/` match directory entries) in both the
+filesystem walk and producer/overlap matching. Recursive patterns normalize
+`./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes
+(including bracket-escaped literal components such as `qc[[]1]`) prune the
+walk to their subtree; bracket-escaped spellings that would resolve to `..`
+(`[.][.]`, `[.].`, `.[.]`) do not traverse parents (only a raw `..` component
+does). Directory-input path spellings normalize `.`/`./`, repeated `/`, and
+`/./` for declared paths and literal producer outputs; a relative-root
+directory input matches only relative outputs strictly below it, and an empty
+expanded input (for example `{config.extra}` defaulting to `""`) contributes
+no edge or missing-source requirement. The walk follows symlinked directories
+with ancestor-chain cycle detection (distinct aliases each enumerated, loops
+terminated; a pattern whose literal root resolves through a loop alias to a
+lexical ancestor is excluded entirely) and skips unreadable child subtrees
+with a warning (deduplicated per path for the process lifetime; each CLI
+command is a separate process) so readable matches — including unfiltered
+`Dir` manifest files — survive; an unreadable literal root yields no matches
+(snapshot/collection reports the root read error), and non-recursive patterns
+keep `glob::glob` stat semantics, so `*/` can match an unreadable child
+directory that recursive `**/` skips. Matched unreadable child directories in
+non-recursive patterns are skipped during manifest collection while readable
+matches remain recorded. Unfiltered directory inputs follow snapshot branch
+semantics: a real directory must be listable, a stat-able symlink to a
+directory is accepted as a single entry, and a declared `FilePatterns::Dir` on
+a regular file is missing/skipped consistently; a listable but non-traversable
+directory (for example mode `400`) remains present, skips stat-inaccessible
+children with warnings, and may record an empty or partial manifest
+(best-effort change tracking). Dangling symlinks and non-UTF-8 names are
+excluded everywhere (including unfiltered directory scans and preserved
+shell-glob expansion), and fixed directory paths are literal (including
+`FilePatterns::Dir` without `pattern`); malformed filters such as `[abc`,
+`a**b`, or classes containing `/` (`ref/[/]`, `ref/[a/b]`) match nothing and
+are unresolvable; protected-output patterns normalize the same path spellings
+on every destroy path.
+`validate` reads the
+default checkpoint read-only and silently for tombstone/preserved parity
+(issues #1667/#1668). A
+skipped optional rule is a successful skip when nothing required depends on
+it; if a required (`required = true`)
 non-optional dependent is blocked directly or transitively (including through
 a `required = false` blocked intermediate) because an optional upstream was
 skipped for missing inputs, the run fails (exit code 1, `--json` `status:
 "failed"`, each blocked required rule persisted as failed) rather than
-reporting `completed`. A `required = false` dependent stays best-effort and
+reporting `completed`. `dry-run` mirrors that verdict with a non-runnable
+plan carrying `code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"`
+in `blocked`. A `required = false` dependent stays best-effort and
 leaves the exit code at 0, but a required rule downstream of it still fails.
 This skipped-optional verdict is **local-executor-only**: `run --profile` does
 not evaluate `optional_inputs_missing`. See
@@ -137,7 +205,11 @@ A rule that did not execute because one of its upstream dependencies failed or
 was skipped for missing optional inputs. Its checkpoint record is not marked
 completed; a dependent of a failed or skipped rule is blocked transitively.
 Blocked rules are listed in the run's `Blocked rules (did not run)` failure
-summary and counted under `results.blocked` in `--json`. The exit code depends
+summary and counted under `results.blocked` in `--json`. `dry-run` mirrors a
+required non-optional rule blocked by a genuinely skipped optional chain as a
+non-runnable plan with a `blocked` entry `code: "OPTIONAL_DEPENDENCY"` /
+`kind: "optional_dependency"` (`rule`, `dependency`, `optional_upstream`,
+`missing`, `message`, `suggestion`). The exit code depends
 on which rule is required and why it was blocked: a `required = false` rule
 failure leaves the run exit code at 0 (its dependents stay blocked), while a
 required non-optional rule blocked by a skipped optional upstream fails the run
@@ -651,7 +723,7 @@ for the field semantics.
 | `W017` | Input path is absolute |
 | `W018` | Input path references a home directory |
 | `W019` | Rule executes a command but declares no outputs |
-| `W020`/`W021`/`W022` | A missing relative input file (`W020`), or a `pre_exec`/`on_success`/`on_failure` hook containing a dangerous pattern. A directory input (trailing `/`, extensionless path, or declared `{ path, pattern }`) is not missing when any upstream rule declares an output under it; the consuming rule's own write-back outputs do not count unless an upstream rule also declares that shared path. `W021` also labels a `script` that references another rule's output without an ordering edge (`depends_on`) |
+| `W020`/`W021`/`W022` | A missing relative input file (`W020`), or a `pre_exec`/`on_success`/`on_failure` hook containing a dangerous pattern. A directory input (trailing `/`, trailing `/.`, extensionless path, a path whose last component has an unknown file extension, or declared `{ path, pattern }`) is not missing when any upstream rule declares an output under it; the consuming rule's own write-back outputs do not count unless an upstream rule also declares that shared path. A patterned directory with no matching entry reports `input directory '<path>' (pattern '<filter>') is missing or has no matching entry` rather than claiming a file is absent; a missing plain directory-shaped input (trailing `/`, trailing `/.`, extensionless, or unknown extension) likewise uses `input directory '<path>' does not exist` wording, and `run`/`dry-run` missing-source refusals use the same directory wording for unfiltered `Dir`, `Dir`-on-file, and plain directory shapes. `W021` also labels a `script` that references another rule's output without an ordering edge (`depends_on`) |
 | `W023` | Shell command uses flagged idioms (`$()`, backticks, `rm -rf`, `chmod 777`, `eval`, curl-pipe-shell) — aggregated one diagnostic per command; common in bioinformatics scripts, verify intentional |
 | `W024` | A wildcard has no declared source — it will stay literal at run time. Shell `${VAR}` parameter expansion is not a wildcard (the shell surface uses the execution-time gate's shell-aware scan; path surfaces keep the plain scan). Also surfaced by `validate` (as a warning, exit 0), so the first gate in the validate → dry-run → run path is not silent about it |
 | `W025` | Legacy `threads =`/`memory =` keys under the rule body (use `resources.`) |

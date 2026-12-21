@@ -381,7 +381,7 @@ pub async fn validate_command(
                 Vec::new()
             };
             let optional_skipped = if !as_include {
-                collect_optional_skipped(&cfg, workflow_dir)
+                collect_optional_skipped(&cfg, &workflow, workflow_dir)
             } else {
                 Vec::new()
             };
@@ -454,10 +454,7 @@ pub async fn validate_command(
             let (rules, dependencies) = if as_include {
                 (cfg.rules.len(), 0)
             } else {
-                match WorkflowDag::from_rules_with_config(
-                    &cfg.rules,
-                    &cfg.config_placeholder_values(),
-                ) {
+                match WorkflowDag::from_config(&cfg) {
                     Ok(dag) => (dag.node_count(), dag.edge_count()),
                     Err(e) => {
                         if json {
@@ -1300,19 +1297,25 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
         || !cfg.pairs.is_empty()
         || cfg.workflow.sample_pattern.is_some();
     let expand = |path: &str| oxo_flow_core::config::expand_config_vars_in_path(path, &cfg.config);
+    let config_values = cfg.config_placeholder_values();
     // Expansion-domain-aware producer sets: the SAME machinery dry-run/run
     // use (`expand_wildcards` + `readiness::produced_paths_by_template`).
     // Computed once; a domain that cannot be expanded yields `None`, so a
     // path that cannot be proven producible is reported missing (never
     // suppressed). Per-template sets let the rule's own write-back outputs
     // be excluded from directory satisfaction.
-    let produced_by_template = oxo_flow_core::format::expanded_produced_paths_by_template(cfg);
+    let produced_by_template = oxo_flow_core::format::expanded_produced_paths_by_template_set(cfg);
     let excluded_by_template = produced_by_template
         .as_ref()
-        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer);
-    let producible: Option<std::collections::HashSet<String>> = produced_by_template
-        .as_ref()
-        .map(|by_template| by_template.values().flatten().cloned().collect());
+        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer_sets);
+    let producible: Option<oxo_flow_core::dag::ProducedPaths> =
+        produced_by_template.as_ref().map(|by_template| {
+            let mut produced = oxo_flow_core::dag::ProducedPaths::default();
+            for paths in by_template.values() {
+                produced.extend(paths);
+            }
+            produced
+        });
     let mut missing = Vec::new();
     for rule in &cfg.rules {
         // A `when`-gated-off rule can never run in this configuration —
@@ -1341,12 +1344,15 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
         if rule.optional.is_optional() {
             continue;
         }
-        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(rule, &config_values);
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
         for input in &rule.input {
             let expanded = expand(input);
+            if expanded.is_empty() {
+                continue;
+            }
             if expanded.contains('{') {
                 if !sample_domain_declared
                     && SAMPLE_PLACEHOLDERS.iter().any(|ph| input.contains(ph))
@@ -1358,7 +1364,26 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
                 }
                 continue;
             }
-            if !workflow_dir.join(&expanded).exists() {
+            // Syntactically valid plain glob-shaped inputs are shell-glob
+            // patterns, not literal paths: a matching file is present and a
+            // zero-match glob is a degenerate set, so validate does not flag
+            // the literal pattern text as missing. Malformed globs are
+            // unresolvable and must be reported missing like dry-run/run.
+            let plain_glob_input = matches!(&input_kind, oxo_flow_core::dag::InputPathKind::Plain)
+                && !expanded.ends_with('/')
+                && oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded);
+            let valid_plain_glob = plain_glob_input
+                && oxo_flow_core::executor::checkpoint::is_valid_glob_pattern(&expanded);
+            if valid_plain_glob {
+                continue;
+            }
+            let input_path = workflow_dir.join(&expanded);
+            let input_present = if plain_glob_input {
+                false
+            } else {
+                oxo_flow_core::dag::input_path_present(&input_kind, &expanded, &input_path)
+            };
+            if !input_present {
                 // Produced only when the EXPANDED workflow declares this
                 // path (the same set dry-run treats as produced), so a
                 // scatter/values/sample domain cannot hide an unbound path
@@ -1367,10 +1392,10 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
                 // shared with DAG edge inference, readiness, and lint W020,
                 // excluding the rule's own write-back outputs.
                 let is_generated = producible.as_ref().is_some_and(|produced| {
-                    oxo_flow_core::dag::input_is_produced_excluding(
+                    oxo_flow_core::dag::input_is_produced_excluding_paths(
                         produced,
                         &expanded,
-                        input_kind,
+                        input_kind.clone(),
                         own_outputs,
                     )
                 });
@@ -1407,11 +1432,14 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
 
 /// Optional rules whose absent inputs make the executor skip them
 /// (`optional = true` / `optional = "any"`), classified with the shared
-/// core predicate on the same expanded config dry-run evaluates. Reported
-/// under `optional_skipped` in `validate --json` so the missing-input
-/// classification agrees with `dry-run --json`.
+/// producer-aware core predicate on the same expanded config dry-run
+/// evaluates (issue #1667: an input declared as an earlier planned rule's
+/// output is satisfiable and does not mark the rule skipped). Reported under
+/// `optional_skipped` in `validate --json` so the missing-input classification
+/// agrees with `dry-run --json`.
 fn collect_optional_skipped(
     cfg: &WorkflowConfig,
+    workflow: &std::path::Path,
     workflow_dir: &std::path::Path,
 ) -> Vec<oxo_flow_core::readiness::OptionalSkipStatus> {
     let mut expanded = cfg.clone();
@@ -1423,7 +1451,37 @@ fn collect_optional_skipped(
     } else {
         cfg.clone()
     };
-    oxo_flow_core::readiness::optional_skip_statuses(&scan, workflow_dir)
+    // Same default checkpoint location dry-run/run use, read silently and
+    // read-only for tombstone/preserved-output awareness (issue #1667).
+    let checkpoint = load_validate_checkpoint(workflow, workflow_dir);
+    oxo_flow_core::readiness::optional_skip_statuses_with_planned_producers_and_state(
+        &scan,
+        workflow_dir,
+        checkpoint.as_ref(),
+    )
+}
+
+/// Read the default checkpoint without warnings or side effects for
+/// validate's optional-skip classification; missing, corrupt, newer-format or
+/// foreign-workflow checkpoints degrade to `None`.
+fn load_validate_checkpoint(
+    workflow: &std::path::Path,
+    workflow_dir: &std::path::Path,
+) -> Option<oxo_flow_core::executor::checkpoint::CheckpointState> {
+    let path = oxo_flow_core::executor::checkpoint::CheckpointState::default_path(workflow_dir);
+    if !path.exists() {
+        return None;
+    }
+    let ck = oxo_flow_core::executor::checkpoint::CheckpointState::load_from_file(&path).ok()?;
+    if ck.compat() != oxo_flow_core::executor::checkpoint::CheckpointCompat::Compatible {
+        return None;
+    }
+    // Foreign-workflow checkpoints degrade silently (validate is a read-only
+    // static check; dry-run/run narrate the note themselves).
+    if ck.foreign_workflow(workflow) == Some(true) {
+        return None;
+    }
+    Some(ck)
 }
 
 fn optional_skipped_json(

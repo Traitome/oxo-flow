@@ -45,7 +45,7 @@ use oxo_flow_core::config::WorkflowConfig;
 use oxo_flow_core::dag::WorkflowDag;
 use oxo_flow_core::deep_check::{interpreter_script_candidates, rendered_shell_text};
 use oxo_flow_core::executor::checkpoint::{
-    is_glob_pattern, rendered_input_patterns, resolve_pattern_files,
+    is_glob_pattern, is_valid_glob_pattern, rendered_input_patterns, resolve_pattern_files,
 };
 use oxo_flow_core::rule::Rule;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -361,12 +361,37 @@ impl SourceView<'_> {
     /// a source available; a symlink resolving to an existing file does
     /// (the workdir existence check follows it, matching direct reads).
     pub(crate) fn input_available(&self, rule: &Rule, input: &str) -> bool {
-        if is_glob_pattern(input) {
-            if !resolve_pattern_files(input, self.workdir).is_empty() {
-                return true;
+        if input.is_empty() {
+            return false;
+        }
+        match oxo_flow_core::dag::InputPathKind::of_with_config(rule, self.wildcard_values) {
+            kind @ oxo_flow_core::dag::InputPathKind::Dir { .. } => {
+                let dir = self.workdir.join(input);
+                if kind.dir_path_matches(&dir).unwrap_or(false) {
+                    return true;
+                }
             }
-        } else if self.workdir.join(input).exists() {
-            return true;
+            kind @ oxo_flow_core::dag::InputPathKind::Plain => {
+                let direct = self.workdir.join(input);
+                if input.ends_with('/') {
+                    // A trailing-slash plain input is a literal directory even
+                    // when its name contains glob metacharacters (`qc[1]/`):
+                    // `resolve_pattern_files` skips trailing-slash patterns,
+                    // which made readiness disagree with validate/run
+                    // (issue #1668 eighth review).
+                    if oxo_flow_core::dag::input_path_present(&kind, input, &direct) {
+                        return true;
+                    }
+                } else if is_glob_pattern(input) {
+                    if is_valid_glob_pattern(input)
+                        && !resolve_pattern_files(input, self.workdir).is_empty()
+                    {
+                        return true;
+                    }
+                } else if oxo_flow_core::dag::input_path_present(&kind, input, &direct) {
+                    return true;
+                }
+            }
         }
         let Some(source_dir) = self.linked_source_dir else {
             return false;
@@ -492,10 +517,10 @@ fn source_link_candidates(
     }
 
     for rule in &rules {
-        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(rule, wildcard_values);
         let patterns = linkable_input_patterns(rule, wildcard_values, reference_outputs);
         for pattern in patterns {
-            if dag.input_has_producer(&pattern, input_kind, Some(rule.name.as_str())) {
+            if dag.input_has_producer(&pattern, input_kind.clone(), Some(rule.name.as_str())) {
                 continue; // generated intermediate, owned by the DAG
             }
             for (rel, _) in safe_repo_link_targets(&pattern, workflow_dir) {

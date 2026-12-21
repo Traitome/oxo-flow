@@ -107,8 +107,7 @@ logical errors. Output format per rule:
         }
     }
 
-    let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values)
-        .context("failed to build workflow DAG")?;
+    let dag = WorkflowDag::from_config(&config).context("failed to build workflow DAG")?;
 
     let rules_to_show: Vec<&oxo_flow_core::rule::Rule> = if let Some(ref name) = rule_name {
         match config.rules.iter().find(|r| r.name == *name) {

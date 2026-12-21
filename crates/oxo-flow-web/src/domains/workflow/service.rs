@@ -48,9 +48,7 @@ pub fn parse_pipeline(
 
     // Config expansion matches `run` (issue #707): {config.*}-routed
     // producer/consumer pairs only match after placeholder expansion.
-    let dag =
-        WorkflowDag::from_rules_with_config(&config.rules, &config.config_placeholder_values())
-            .map_err(|e| format!("DAG build: {e}"))?;
+    let dag = WorkflowDag::from_config(&config).map_err(|e| format!("DAG build: {e}"))?;
 
     let stats =
         oxo_flow_core::format::workflow_stats_with_prefer(&config, operator_prefer.as_deref());
@@ -184,13 +182,20 @@ pub fn validate_pipeline(
     // a fan-out or config-routed output template must not surface as missing;
     // per-template sets also exclude the rule's own write-back outputs from
     // directory satisfaction.
-    let produced_by_template = oxo_flow_core::format::expanded_produced_paths_by_template(&config);
+    let produced_by_template =
+        oxo_flow_core::format::expanded_produced_paths_by_template_set(&config);
     let excluded_by_template = produced_by_template
         .as_ref()
-        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer);
-    let produced: std::collections::HashSet<String> = produced_by_template
+        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer_sets);
+    let produced = produced_by_template
         .as_ref()
-        .map(|by_template| by_template.values().flatten().cloned().collect())
+        .map(|by_template| {
+            let mut produced = oxo_flow_core::dag::ProducedPaths::default();
+            for paths in by_template.values() {
+                produced.extend(paths);
+            }
+            produced
+        })
         .unwrap_or_default();
     let mut missing_inputs: Vec<String> = Vec::new();
     for rule in &config.rules {
@@ -207,28 +212,50 @@ pub fn validate_pipeline(
         }) {
             continue;
         }
-        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(
+            rule,
+            &config.config_placeholder_values(),
+        );
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
         for input in &rule.input {
             let expanded = oxo_flow_core::config::expand_config_vars_in_path(input, &config.config);
-            if expanded.contains('{')
-                || oxo_flow_core::dag::input_is_produced_excluding(
+            if expanded.is_empty()
+                || expanded.contains('{')
+                || oxo_flow_core::dag::input_is_produced_excluding_paths(
                     &produced,
                     &expanded,
-                    input_kind,
+                    input_kind.clone(),
                     own_outputs,
                 )
             {
                 continue;
             }
+            // Valid plain glob-shaped inputs follow shell-glob semantics;
+            // validate does not treat their pattern text as a literal missing
+            // path. Malformed globs are unresolvable and stay missing.
+            let plain_glob_input = matches!(&input_kind, oxo_flow_core::dag::InputPathKind::Plain)
+                && !expanded.ends_with('/')
+                && oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded);
+            let valid_plain_glob = plain_glob_input
+                && oxo_flow_core::executor::checkpoint::is_valid_glob_pattern(&expanded);
+            if valid_plain_glob {
+                continue;
+            }
             // base_dir comes from the caller; default to the server cwd.
             // Existence is the same check the CLI runs against the
-            // workflow's directory.
-            let exists = base_dir
-                .map(|b| b.join(&*expanded).exists())
-                .unwrap_or(false);
+            // workflow's directory, including patterned directory filters.
+            let exists = if plain_glob_input {
+                false
+            } else {
+                base_dir
+                    .map(|b| {
+                        let path = b.join(&*expanded);
+                        oxo_flow_core::dag::input_path_present(&input_kind, &expanded, &path)
+                    })
+                    .unwrap_or(false)
+            };
             if !exists {
                 missing_inputs.push(expanded);
             }
@@ -549,9 +576,7 @@ pub fn build_dag(toml_content: &str) -> Result<DagJsonResponse, String> {
     let config = WorkflowConfig::parse(toml_content).map_err(|e| format!("Parse: {e}"))?;
     // Config expansion (issue #707) so visualised edges include
     // {config.*}-routed producer/consumer pairs.
-    let dag =
-        WorkflowDag::from_rules_with_config(&config.rules, &config.config_placeholder_values())
-            .map_err(|e| format!("DAG: {e}"))?;
+    let dag = WorkflowDag::from_config(&config).map_err(|e| format!("DAG: {e}"))?;
     Ok(dag_json(&config, &dag))
 }
 

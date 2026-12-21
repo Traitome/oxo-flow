@@ -27,7 +27,14 @@ use crate::format::{Diagnostic, Severity};
 pub fn expanded_produced_paths(
     config: &WorkflowConfig,
 ) -> Option<std::collections::HashSet<String>> {
-    expand_for_plan(config).map(|expanded| crate::readiness::produced_paths(&expanded))
+    expanded_produced_path_set(config).map(|produced| produced.paths)
+}
+
+/// Origin-tagged version of [`expanded_produced_paths`] (issue #1668):
+/// ordinary outputs stay literal while glob-shaped `protected_output`
+/// declarations are tagged as patterns.
+pub fn expanded_produced_path_set(config: &WorkflowConfig) -> Option<crate::dag::ProducedPaths> {
+    expand_for_plan(config).map(|expanded| crate::readiness::produced_path_set(&expanded))
 }
 
 /// [`expanded_produced_paths`] grouped by authored rule template name, for
@@ -37,7 +44,21 @@ pub fn expanded_produced_paths(
 pub fn expanded_produced_paths_by_template(
     config: &WorkflowConfig,
 ) -> Option<std::collections::HashMap<String, std::collections::HashSet<String>>> {
-    expand_for_plan(config).map(|expanded| crate::readiness::produced_paths_by_template(&expanded))
+    expanded_produced_paths_by_template_set(config).map(|by_template| {
+        by_template
+            .into_iter()
+            .map(|(name, produced)| (name, produced.paths))
+            .collect()
+    })
+}
+
+/// Origin-tagged version of [`expanded_produced_paths_by_template`]
+/// (issue #1668), preserving protected shell-glob claims per rule template.
+pub fn expanded_produced_paths_by_template_set(
+    config: &WorkflowConfig,
+) -> Option<std::collections::HashMap<String, crate::dag::ProducedPaths>> {
+    expand_for_plan(config)
+        .map(|expanded| crate::readiness::produced_paths_by_template_set(&expanded))
 }
 
 /// Plan-expand a workflow (`apply_defaults` + `expand_wildcards`) exactly as
@@ -106,13 +127,18 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
     let expanded = expand_for_plan(config);
     let produced_by_template = expanded
         .as_ref()
-        .map(crate::readiness::produced_paths_by_template);
+        .map(crate::readiness::produced_paths_by_template_set);
     let excluded_by_template = produced_by_template
         .as_ref()
-        .map(crate::readiness::exclusive_outputs_by_producer);
-    let producible: Option<std::collections::HashSet<String>> = produced_by_template
-        .as_ref()
-        .map(|by_template| by_template.values().flatten().cloned().collect());
+        .map(crate::readiness::exclusive_outputs_by_producer_sets);
+    let producible: Option<crate::dag::ProducedPaths> =
+        produced_by_template.as_ref().map(|by_template| {
+            let mut produced = crate::dag::ProducedPaths::default();
+            for paths in by_template.values() {
+                produced.extend(paths);
+            }
+            produced
+        });
     let materialized = expanded
         .as_ref()
         .map(materialized_expand_inputs)
@@ -151,7 +177,8 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
         // reported twice.
         let mut checked_inputs: std::collections::HashSet<String> =
             std::collections::HashSet::new();
-        let input_kind = crate::dag::InputPathKind::of(rule);
+        let input_kind =
+            crate::dag::InputPathKind::of_with_config(rule, &config.config_placeholder_values());
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
@@ -171,16 +198,39 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             // and take the same existence check as `qc/` list-form inputs
             // (filter-aware producer matching below).
             let expanded_input = expand_config_vars_in_path(input, &config.config);
+            if expanded_input.is_empty() {
+                // Empty config-optional inputs contribute nothing (issue
+                // #1668 tenth review).
+                continue;
+            }
             checked_inputs.insert(expanded_input.clone());
+            let is_dir_input = matches!(input_kind, crate::dag::InputPathKind::Dir { .. });
+            // Syntactically valid plain glob-shaped inputs are shell-glob
+            // patterns, not literal paths: readiness and the run missing-source
+            // gate do not flag them as literal missing files (a glob matching
+            // nothing is a degenerate set). Malformed globs (`ref/[abc`,
+            // `ref/a**b`) are unresolvable and must be reported missing like
+            // dry-run/run (issue #1668). A trailing-slash literal directory and
+            // declared `FilePatterns::Dir` inputs keep their checks.
+            let plain_glob_input = !is_dir_input
+                && !expanded_input.ends_with('/')
+                && crate::executor::checkpoint::is_glob_pattern(&expanded_input);
+            let valid_plain_glob = plain_glob_input
+                && crate::executor::checkpoint::is_valid_glob_pattern(&expanded_input);
+            let malformed_plain_glob = plain_glob_input && !valid_plain_glob;
             let is_concrete = !expanded_input.contains('{')
-                && !expanded_input.contains('*')
-                && !expanded_input.contains('?')
+                && !valid_plain_glob
                 && !expanded_input.contains("..");
-            if is_concrete
-                && !rule_gated_off
-                && !rule_scatter_empty
-                && !std::path::Path::new(&expanded_input).exists()
-            {
+            let input_present = if malformed_plain_glob {
+                false
+            } else {
+                crate::dag::input_path_present(
+                    &input_kind,
+                    &expanded_input,
+                    std::path::Path::new(&expanded_input),
+                )
+            };
+            if is_concrete && !rule_gated_off && !rule_scatter_empty && !input_present {
                 // A concrete input is produced only when the expanded
                 // workflow actually declares that path. Expansion-domain
                 // aware (`out/{sample}.txt` produces `out/A.txt` only when
@@ -192,19 +242,35 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                 // infer the dependency edge, excluding the rule's own
                 // write-back outputs.
                 let generated_by_upstream = producible.as_ref().is_some_and(|produced| {
-                    crate::dag::input_is_produced_excluding(
+                    crate::dag::input_is_produced_excluding_paths(
                         produced,
                         &expanded_input,
-                        input_kind,
+                        input_kind.clone(),
                         own_outputs,
                     )
                 });
                 if !generated_by_upstream {
+                    let missing_shape = match &input_kind {
+                        crate::dag::InputPathKind::Dir { filter } => MissingInputShape::Directory {
+                            filter: filter.as_deref(),
+                        },
+                        crate::dag::InputPathKind::Plain => {
+                            if !plain_glob_input
+                                && (expanded_input.ends_with('/')
+                                    || crate::dag::looks_like_directory(&expanded_input))
+                            {
+                                MissingInputShape::Directory { filter: None }
+                            } else {
+                                MissingInputShape::File
+                            }
+                        }
+                    };
                     push_missing_input(
                         diagnostics,
                         &rule.name,
                         &expanded_input,
                         rule.optional.is_optional(),
+                        missing_shape,
                     );
                 }
             }
@@ -275,7 +341,7 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                     continue;
                 }
                 let generated_by_upstream = producible.as_ref().is_some_and(|produced| {
-                    crate::dag::input_is_produced_excluding(
+                    crate::dag::input_is_produced_excluding_paths(
                         produced,
                         path,
                         crate::dag::InputPathKind::Plain,
@@ -283,7 +349,13 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                     )
                 });
                 if !generated_by_upstream {
-                    push_missing_input(diagnostics, &rule.name, path, rule.optional.is_optional());
+                    push_missing_input(
+                        diagnostics,
+                        &rule.name,
+                        path,
+                        rule.optional.is_optional(),
+                        MissingInputShape::File,
+                    );
                 }
             }
         }
@@ -336,15 +408,25 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
     }
 }
 
+/// Shape of a missing concrete input for diagnostic wording.
+#[derive(Clone, Copy)]
+enum MissingInputShape<'a> {
+    File,
+    Directory { filter: Option<&'a str> },
+}
+
 /// Emit the one missing-input diagnostic shape shared by declared inputs and
 /// materialized `expand_inputs` entries: optional rules warn (the executor
 /// skips them), an absent absolute path is E010, and every other absent
-/// relative path is W020.
+/// relative path is W020. Patterned directory inputs report the directory
+/// plus filter and the "missing or no matching entry" contract instead of
+/// claiming a file is absent (issue #1668 ninth review).
 fn push_missing_input(
     diagnostics: &mut Vec<Diagnostic>,
     rule_name: &str,
     path: &str,
     optional: bool,
+    shape: MissingInputShape<'_>,
 ) {
     let is_absolute = path.starts_with('/');
     let severity = if optional || !is_absolute {
@@ -352,25 +434,61 @@ fn push_missing_input(
     } else {
         Severity::Error
     };
+    let (message, suggestion) = match shape {
+        MissingInputShape::Directory {
+            filter: Some(filter),
+        } => (
+            format!(
+                "input directory '{path}' (pattern '{filter}') is missing or has no matching entry"
+            ),
+            if optional {
+                "this rule is optional — missing input will cause it to be skipped at execution time"
+                    .to_string()
+            } else if is_absolute {
+                "verify the absolute directory path and pattern; the directory must contain a matching entry before workflow execution"
+                    .to_string()
+            } else {
+                "verify the directory path relative to the workflow directory and that it contains a matching entry for the pattern, or ensure it is generated upstream"
+                    .to_string()
+            },
+        ),
+        MissingInputShape::Directory { filter: None } => (
+            format!("input directory '{path}' does not exist"),
+            if optional {
+                "this rule is optional — missing input will cause it to be skipped at execution time"
+                    .to_string()
+            } else if is_absolute {
+                "verify the absolute directory path; this directory must exist before workflow execution"
+                    .to_string()
+            } else {
+                "verify the directory path relative to the workflow directory or ensure it is generated upstream"
+                    .to_string()
+            },
+        ),
+        MissingInputShape::File => (
+            format!("input file '{path}' does not exist"),
+            if optional {
+                "this rule is optional — missing input will cause it to be skipped at execution time"
+                    .to_string()
+            } else if is_absolute {
+                "verify the absolute file path; this file must exist before workflow execution"
+                    .to_string()
+            } else {
+                "verify the file path relative to the workflow directory or ensure it is generated upstream"
+                    .to_string()
+            },
+        ),
+    };
     diagnostics.push(Diagnostic {
         severity,
-        message: format!("input file '{path}' does not exist"),
+        message,
         rule: Some(rule_name.to_string()),
         code: if severity == Severity::Error {
             "E010".to_string()
         } else {
             "W020".to_string()
         },
-        suggestion: Some(
-            if optional {
-                "this rule is optional — missing input will cause it to be skipped at execution time"
-            } else if is_absolute {
-                "verify the absolute file path; this file must exist before workflow execution"
-            } else {
-                "verify the file path relative to the workflow directory or ensure it is generated upstream"
-            }
-            .to_string(),
-        ),
+        suggestion: Some(suggestion),
         coercion_rule: None,
     });
 }

@@ -280,11 +280,7 @@ fn quota_usage_for_run(run: &models::RunRow) -> (u32, u64) {
 pub(crate) fn dag_for_config(
     wf: &oxo_flow_core::config::WorkflowConfig,
 ) -> Option<oxo_flow_core::dag::WorkflowDag> {
-    oxo_flow_core::dag::WorkflowDag::from_rules_with_config(
-        &wf.rules,
-        &wf.config_placeholder_values(),
-    )
-    .ok()
+    oxo_flow_core::dag::WorkflowDag::from_config(wf).ok()
 }
 
 /// Path of the resolved workflow snapshot [`materialize_run_sources`]
@@ -1275,17 +1271,14 @@ pub async fn create_run(
             ));
         }
 
-        let resolved_dag = oxo_flow_core::dag::WorkflowDag::from_rules_with_config(
-            &effective_config.rules,
-            &effective_config.config_placeholder_values(),
-        )
-        .map_err(|e| {
-            err(
-                StatusCode::BAD_REQUEST,
-                "RUN_ERROR",
-                format!("resolved workflow DAG failed: {e}"),
-            )
-        })?;
+        let resolved_dag = oxo_flow_core::dag::WorkflowDag::from_config(&effective_config)
+            .map_err(|e| {
+                err(
+                    StatusCode::BAD_REQUEST,
+                    "RUN_ERROR",
+                    format!("resolved workflow DAG failed: {e}"),
+                )
+            })?;
         if let Err(type_errors) =
             oxo_flow_core::types::validate_workflow_types(&effective_config, &resolved_dag)
         {

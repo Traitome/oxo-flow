@@ -243,10 +243,7 @@ fn compute_current_plan(config: &WorkflowConfig) -> Option<WorkflowPlan> {
         tracing::debug!(error = %error, "status: cannot expand the workflow for orphan detection");
         return None;
     }
-    let dag = match WorkflowDag::from_rules_with_config(
-        &expanded.rules,
-        &config_placeholder_values(&expanded.config),
-    ) {
+    let dag = match WorkflowDag::from_config(&expanded) {
         Ok(dag) => dag,
         Err(error) => {
             tracing::debug!(error = %error, "status: cannot build the current plan for orphan detection");
@@ -316,10 +313,7 @@ pub(crate) fn compute_staleness_reasons(
         .as_deref()
         .map(|dir| normalize_dots(std::path::PathBuf::from(dir)))
         .unwrap_or_else(|| oxo_flow_core::parent_dir(&workflow).to_path_buf());
-    let Ok(dag) = WorkflowDag::from_rules_with_config(
-        &config.rules,
-        &config_placeholder_values(&config.config),
-    ) else {
+    let Ok(dag) = WorkflowDag::from_config(&config) else {
         return WorkflowPlanView { reasons, plan };
     };
     let Ok(raw_order) = dag.execution_order() else {
@@ -380,7 +374,8 @@ pub(crate) fn compute_staleness_reasons(
             RuleStatus::Skipped
             | RuleStatus::SkippedByWhen
             | RuleStatus::SkippedFresh
-            | RuleStatus::SkippedOptional => {
+            | RuleStatus::SkippedOptional
+            | RuleStatus::BlockedOptionalDependency { .. } => {
                 continue;
             }
             // After adoption a completed rule that survived classification

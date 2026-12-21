@@ -1472,10 +1472,7 @@ pub fn analyze_scientific_constraints(config: &WorkflowConfig) -> Vec<Scientific
     // pair, or a typed pair whose channels do not line up — and surface
     // here as advisory warnings, not failures).
     if (!config.types.is_empty() || config.rules.iter().any(|r| r.types.is_some()))
-        && let Ok(dag) = crate::dag::WorkflowDag::from_rules_with_config(
-            &config.rules,
-            &config.config_placeholder_values(),
-        )
+        && let Ok(dag) = crate::dag::WorkflowDag::from_config(config)
     {
         let type_diags = crate::types::check_workflow_types(config, &dag);
         for td in type_diags {

@@ -112,11 +112,7 @@ pub fn handle_graph(
     // empty config map an output like `{config.outdir}/x.txt` never matches a
     // consumer's concrete input, so `--expanded` showed fewer edges than the
     // runtime DAG it promises (audit finding).
-    let dag = WorkflowDag::from_rules_with_config(
-        &config.rules,
-        &crate::commands::run::config_placeholder_values(&config.config),
-    )
-    .context("failed to build workflow DAG")?;
+    let dag = WorkflowDag::from_config(&config).context("failed to build workflow DAG")?;
     if dag.node_count() == 0 {
         // An empty export (bare "graph LR") is indistinguishable from a
         // successful render downstream — fail loudly instead.

@@ -132,7 +132,83 @@ effective config and workdir, issue #1646):
 
 `missing_inputs` therefore contains required-rule paths only, and
 `validate --json` and `dry-run --json` agree on both lists when they judge
-the same effective config and workdir. Remote storage URIs are unknown
+the same effective config and workdir. Classification is planned-producer
+aware (issue #1667): an optional input covered by a declared output (exact
+path, glob-input match, protected shell-glob claim, or directory path;
+`{config.*}` expanded; including `protected_output`, which is also a DAG
+producer claim) of an earlier rule in the DAG that will run is satisfiable,
+so it is not listed in `optional_skipped` on a clean tree. Ordinary `output`
+entries are literal file paths (`data[1].txt` never claims `data1.txt`); plain
+inputs with glob metacharacters are shell-glob patterns (`data[1].txt` matches
+`data1.txt`; escape as `data[[]1].txt` to match the literal filename).
+Syntactically valid plain glob-shaped inputs (`[1]`, `*`, `?`) are not
+checked as literal paths by validate/W020: matching files count as present
+and zero-match globs are degenerate like dry-run/run, so the pattern text is
+never reported missing. Malformed globs (`ref/[abc`, `ref/a**b`, or classes
+containing `/` such as `ref/[/]`/`ref/[a/b]`) are unresolvable and reported
+missing consistently by lint/validate/web/dry-run/run.
+Only
+`protected_output` declarations opt into shell-glob matching; protected glob
+claims match directory filters and glob inputs by pattern overlap
+(`ref/*.secret` overlaps `a*` and `ref/a*.secret`), independent of priority.
+That plan-time overlap is optimistic (a producer writing only non-matching
+concrete files can still cause `run` to skip an overlapping optional
+consumer); disjoint patterns are rejected.
+Rules skipped by `when`, zero scatter
+fan-out, tombstone deletion, or an optional skip itself do not satisfy a
+consumer. A non-optional rule blocked by a skipped optional chain (#1624)
+provides nothing, so a downstream optional rule fed by it is listed in
+`optional_skipped` like `dry-run --json` reports. Validation reads the default
+`.oxo-flow/checkpoint.json` (same discovery as dry-run/run) read-only and
+silently: missing, corrupt, newer-format, or foreign-workflow checkpoints
+degrade to static classification with no stderr narration (dry-run/run print
+their own checkpoint notes). Tombstoned rules whose dependents are complete,
+preserved/tombstone `Skipped` status, and preserved rules' deleted
+`protected_output` side effects do not satisfy optional consumers or get
+reclassified as optional skips; an `ancient` missing input does not invalidate
+a preserved optional rule, while a recorded non-ancient input going missing
+does. Preserved shell-glob declarations expand to their concrete existing
+files only, so a deleted sibling is not credited. A patterned
+`input = { path = "...", pattern = "..." }` directory input (required or
+optional) is missing unless the directory contains a matching entry (or a
+planned output matches the pattern); a filter matching a directory entry
+(including an empty subdirectory) counts as present. The filter is
+`{config.*}`-expanded, supports glob character classes/ranges and recursive
+`**` (any depth including zero; trailing `/**` matches direct files as well as
+nested ones while requiring at least one component, and patterns ending in `/`
+match directory entries) in both the filesystem walk and producer matching.
+Recursive patterns normalize `./`, repeated `/`, and `/./` like `glob::glob`,
+and literal prefixes (including bracket-escaped literal components such as
+`qc[[]1]`) prune the walk to their subtree; bracket-escaped spellings that
+would resolve to `..` (`[.][.]`, `[.].`, `.[.]`) do not traverse parents (only
+a raw `..` component does). Directory-input path spellings normalize `.`/`./`,
+repeated `/`, and `/./`; a relative-root directory input matches only relative
+outputs strictly below it, and an empty expanded input contributes no edge or
+missing-source requirement. The recursive walk follows symlinked directories
+with ancestor-chain cycle detection (distinct aliases each enumerated, loops
+terminated; a pattern whose literal root resolves through a loop alias to a
+lexical ancestor is excluded entirely) and skips unreadable child subtrees
+with a warning (deduplicated per path for the process lifetime; each CLI
+command is a separate process) so readable matches survive; an unreadable
+literal root yields no matches (snapshot/collection reports the root read
+error), and non-recursive patterns keep `glob::glob` stat semantics, so `*/`
+can match an unreadable child directory that recursive `**/` skips. Matched
+unreadable child directories in non-recursive patterns are skipped during
+manifest collection while readable matches remain recorded. Unfiltered
+directory inputs follow snapshot branch semantics: a real directory must be
+listable, a stat-able symlink to a directory is accepted as a single entry,
+and a declared `FilePatterns::Dir` on a regular file is missing/skipped across
+validate/W020, dry-run, readiness, SourceView, and run; a listable but
+non-traversable directory (for example mode `400`) remains present, skips
+stat-inaccessible children with warnings, and may record an empty or partial
+manifest (best-effort change tracking). It excludes dangling symlinks and
+non-UTF-8 names so they never count as present. A fixed
+directory name containing glob metacharacters (e.g. `qc[1]`) is
+matched literally — a `FilePatterns::Dir` without `pattern` is also a literal
+fixed directory and reports a missing source when absent. Malformed filters
+such as `[abc`, `a**b`, or classes containing `/` (`ref/[/]`, `ref/[a/b]`)
+match nothing and are treated as unresolvable here and by dry-run/run. Remote
+storage URIs are unknown
 locally (never missing); an unknown remote input also vetoes an
 `optional = "any"` skip in the shared classification. `validate` has no `--workdir` or
 config-override flags and always resolves relative inputs against the

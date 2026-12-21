@@ -310,6 +310,20 @@ impl WorkflowConfig {
             }
         }
 
+        // A literal empty declared directory path is malformed: it must not
+        // collapse into the workdir root and match every producer (issue
+        // #1668 tenth review). Config-expanded empty placeholders are treated
+        // as contributing no input at the DAG/plan layers instead.
+        for rule in &self.rules {
+            if let crate::rule::FilePatterns::Dir { path, .. } = &rule.input
+                && path.is_empty()
+            {
+                return Err(OxoFlowError::Config {
+                    message: format!("rule '{}': directory input path cannot be empty", rule.name),
+                });
+            }
+        }
+
         // Ensure each rule has either shell, script, or transform
         for rule in &self.rules {
             if rule.shell.is_none()

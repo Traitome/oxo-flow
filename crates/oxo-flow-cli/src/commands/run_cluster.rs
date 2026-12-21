@@ -2499,14 +2499,12 @@ pub(crate) async fn run_on_cluster(
                     poisoned.into_inner().clone()
                 }
             };
-            let dag = WorkflowDag::from_rules_with_config(
-                &config.rules,
-                &crate::commands::run::config_placeholder_values(&config.config),
-            )
-            .map_err(|e| oxo_flow_core::error::OxoFlowError::Config {
-                message: format!(
-                    "failed to rebuild workflow DAG after output_pattern fan-out: {e}"
-                ),
+            let dag = WorkflowDag::from_config(&config).map_err(|e| {
+                oxo_flow_core::error::OxoFlowError::Config {
+                    message: format!(
+                        "failed to rebuild workflow DAG after output_pattern fan-out: {e}"
+                    ),
+                }
             })?;
             plan.merge_new_instances_token(
                 &config,

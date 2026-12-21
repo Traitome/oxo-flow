@@ -336,13 +336,7 @@ pub async fn get_share_landing(Path(token): Path<String>) -> ApiResult<serde_jso
     // producer/consumer pairs only match after placeholder expansion.
     let dag_names: Vec<String> = oxo_flow_core::WorkflowConfig::parse(&pipeline.toml_content)
         .ok()
-        .and_then(|wf| {
-            oxo_flow_core::dag::WorkflowDag::from_rules_with_config(
-                &wf.rules,
-                &wf.config_placeholder_values(),
-            )
-            .ok()
-        })
+        .and_then(|wf| oxo_flow_core::dag::WorkflowDag::from_config(&wf).ok())
         .and_then(|d| d.execution_order().ok())
         .unwrap_or_default();
 

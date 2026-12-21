@@ -4,8 +4,9 @@ use crate::executor::rule_logs::TailCapture;
 use crate::resource_ledger::{ResourceSource, ResourceUsage};
 use crate::rule::{FilePatterns, Rule};
 use chrono::{DateTime, Utc};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// `skipped_attempts` marker written by
@@ -3080,8 +3081,11 @@ fn content_hash_if_small_with_algorithm(
 ///   by the Dir `pattern` glob,
 /// - plain paths that resolve to directories (recursive listing).
 ///
-/// Symlinked directories are recorded as single entries, never traversed —
-/// the `walkdir` default — which keeps walks cycle-safe.
+/// Symlinked directories are traversed by recursive glob inputs (and by glob
+/// filters) with ancestor-chain canonical-path cycle detection, so distinct
+/// aliases are each enumerated while loops terminate; unfiltered `Dir` and
+/// plain path inputs record a symlinked directory as a single entry without
+/// traversing it.
 ///
 /// Returns `Err` when an input cannot be resolved (missing file/dir,
 /// unreadable metadata, invalid glob pattern). Callers treat that as "cannot
@@ -3137,7 +3141,7 @@ pub fn snapshot_protected_tree(tree: &Path, workdir: &Path) -> Result<Option<Inp
         return Ok(None);
     }
     let mut entries = std::collections::BTreeMap::new();
-    insert_manifest_entry(tree, workdir, &mut entries, None)?;
+    insert_manifest_entry(tree, workdir, &mut entries, None, true)?;
     Ok(Some(entries.into_values().collect()))
 }
 
@@ -3241,6 +3245,7 @@ pub fn snapshot_input_manifest(
         if let Err(e) = collect_pattern_entries(
             &expanded,
             dir_filter.as_deref(),
+            matches!(rule.input, FilePatterns::Dir { .. }),
             workdir,
             &mut entries,
             memo,
@@ -3250,17 +3255,12 @@ pub fn snapshot_input_manifest(
                 // permanently-absent declared input — its producer was never
                 // instantiated (input_groups matched no files, or the
                 // endedness filter dropped it) — must not poison the whole
-                // snapshot. Skip the entry like the remote-path degradation
-                // above: the runtime skip semantics (`optional_inputs_missing`)
-                // already govern whether the rule may run, and a recorded
-                // partial manifest is what makes the completed rule stable
-                // across runs. Non-optional rules still propagate — a missing
-                // required input is genuine invalidation.
-                tracing::warn!(
-                    input = %expanded,
-                    error = %e,
-                    "optional input absent at snapshot time; entry skipped"
-                );
+                // snapshot. `collect_pattern_entries` stages this input
+                // atomically, so a failed pattern contributes no partial
+                // entries; earlier inputs stay recorded. Non-optional rules
+                // still propagate — a missing required input is genuine
+                // invalidation.
+                warn_optional_snapshot_absent_once(workdir, &expanded, &e);
                 continue;
             }
             if rule.expand_inputs_baked.contains(&expanded) {
@@ -3315,7 +3315,10 @@ fn resolve_remote_stat(
 /// resolve, in declaration order. Mirrors [`snapshot_input_manifest`]'s
 /// per-pattern walk — same expansion, same skip rules — so callers can tell
 /// WHICH inputs are missing: tombstone-aware callers need the exact
-/// producers, not just "cannot verify".
+/// producers, not just "cannot verify". A patterned `FilePatterns::Dir`
+/// with an existing directory but no matching entry is missing; a filter
+/// that matches a directory entry (even an empty subdirectory) counts as
+/// present consistently with readiness/static checks (issue #1668).
 #[must_use]
 pub fn missing_input_patterns(
     rule: &Rule,
@@ -3332,17 +3335,22 @@ pub fn missing_input_patterns(
         _ => None,
     };
     let mut missing = Vec::new();
+    let declared_dir = matches!(rule.input, FilePatterns::Dir { .. });
     for expanded in rendered_input_patterns(rule, wildcard_values) {
         let mut entries = std::collections::BTreeMap::new();
-        if collect_pattern_entries(
+        let collected = collect_pattern_entries(
             &expanded,
             dir_filter.as_deref(),
+            declared_dir,
             workdir,
             &mut entries,
             None,
-        )
-        .is_err()
-        {
+        );
+        let unmatched_filter = declared_dir
+            && dir_filter
+                .as_deref()
+                .is_some_and(|filter| !glob_matches_under(&workdir.join(&expanded), filter));
+        if collected.is_err() || unmatched_filter {
             missing.push(expanded);
         }
     }
@@ -3403,14 +3411,13 @@ pub fn rendered_input_patterns(
 pub fn resolve_pattern_files(pattern: &str, base_dir: &Path) -> Vec<PathBuf> {
     let full = base_dir.join(pattern);
     let mut files = Vec::new();
-    if is_glob_pattern(pattern) {
-        if let Ok(paths) = glob::glob(&full.to_string_lossy()) {
-            for matched in paths.flatten() {
-                if matched.is_file() {
-                    files.push(matched);
-                }
+    if is_glob_pattern(pattern) && !pattern.ends_with('/') {
+        for matched in glob_paths_for_pattern(base_dir, pattern).unwrap_or_default() {
+            if matched.is_file() {
+                files.push(matched);
             }
         }
+        files.sort();
     } else if full.is_file() {
         files.push(full);
     }
@@ -3425,79 +3432,499 @@ pub fn is_glob_pattern(pattern: &str) -> bool {
     pattern.contains('*') || pattern.contains('?') || pattern.contains('[')
 }
 
+/// Build a glob pattern string for a pattern relative to the fixed
+/// `base_dir`, escaping glob metacharacters in `base_dir` so a directory
+/// named e.g. `qc[1]` is matched literally (issue #1668). An absolute pattern
+/// is used as-is.
+#[must_use]
+pub fn glob_pattern_under(base_dir: &Path, pattern: &str) -> String {
+    if Path::new(pattern).is_absolute() {
+        pattern.to_string()
+    } else {
+        let escaped_base = glob::Pattern::escape(&base_dir.to_string_lossy());
+        format!(
+            "{}/{}",
+            escaped_base.trim_end_matches('/'),
+            pattern.trim_start_matches('/')
+        )
+    }
+}
+
+/// Whether `pattern` (a glob relative to the fixed `base_dir`) matches at
+/// least one filesystem entry, escaping the fixed base path (issue #1668).
+/// Recursive `**` components use the same walk semantics as
+/// `collect_pattern_entries` (issue #1668 sixth review).
+#[must_use]
+pub fn glob_matches_under(base_dir: &Path, pattern: &str) -> bool {
+    glob_paths_for_pattern(base_dir, pattern)
+        .map(|paths| !paths.is_empty())
+        .unwrap_or(false)
+}
+
+/// Whether `pattern` parses with the same glob syntax `glob::glob`, the
+/// filesystem walk, DAG matcher, and static checks use (issue #1668 eighth
+/// review). Mirrors `glob_with` component validation, so classes containing
+/// `/` (`ref/[/]`, `ref/[a/b]`) are invalid; malformed patterns (`ref/[abc`,
+/// `ref/a**b`) remain invalid and valid recursive `**` forms remain valid.
+#[must_use]
+pub fn is_valid_glob_pattern(pattern: &str) -> bool {
+    crate::dag::glob_pattern_is_valid(pattern)
+}
+
+fn pattern_has_recursive_component(pattern: &str) -> bool {
+    pattern.split('/').any(|component| component == "**")
+}
+
+/// Split a relative/absolute glob into the literal directory root and the
+/// remaining recursive pattern relative to that root (issue #1668 eighth
+/// review). Relative patterns now prune at the literal prefix instead of
+/// walking all of `base_dir`, so an unreadable or large sibling subtree is
+/// never touched.
+struct RecursiveGlobParts {
+    root: PathBuf,
+    relative_pattern: String,
+    trailing_slash: bool,
+    has_literal_prefix: bool,
+}
+
+fn recursive_glob_parts(base_dir: &Path, pattern: &str) -> RecursiveGlobParts {
+    let normalized = crate::dag::normalize_glob_pattern(pattern);
+    let absolute = normalized.starts_with('/');
+    let trailing_slash = normalized.ends_with('/');
+    let mut root = if absolute {
+        PathBuf::from("/")
+    } else {
+        base_dir.to_path_buf()
+    };
+    let mut rest = Vec::new();
+    let mut literal_prefix = true;
+    let mut has_literal_prefix = false;
+    for (index, component) in normalized.split('/').enumerate() {
+        if absolute && index == 0 {
+            continue;
+        }
+        if literal_prefix
+            && !component.is_empty()
+            && let Some(literal) = crate::dag::literal_glob_component(component)
+        {
+            root.push(literal);
+            has_literal_prefix = true;
+            continue;
+        }
+        literal_prefix = false;
+        rest.push(component);
+    }
+    RecursiveGlobParts {
+        root,
+        relative_pattern: rest.join("/"),
+        trailing_slash,
+        has_literal_prefix,
+    }
+}
+
+/// Resolve a glob relative to `base_dir` with the shared metadata/cycle/
+/// trailing-slash semantics used by readiness, validate, dry-run, and run
+/// (issue #1668 eighth review). Returns concrete matching paths (files or
+/// directories); absence and invalid patterns yield an empty vector.
+#[must_use]
+pub fn resolve_pattern_paths(base_dir: &Path, pattern: &str) -> Vec<PathBuf> {
+    glob_paths_for_pattern(base_dir, pattern).unwrap_or_default()
+}
+
+/// Resolve a glob relative to `base_dir`. Non-recursive patterns keep the
+/// `glob::glob` walk; patterns with a whole `**` component walk the filesystem
+/// with [`crate::dag::glob_pattern_to_regex`] so `**` matches any depth
+/// including zero (trailing `/**` matches direct files too) — the same
+/// semantics the DAG/overlap matcher and docs use (issue #1668 sixth review).
+/// Both branches share [`crate::dag::glob_pattern_is_valid`] validation and
+/// per-entry metadata filtering; recursive walks use an ancestor-chain cycle
+/// guard so distinct aliases are each enumerated while loops terminate
+/// (issue #1668 eighth review).
+fn glob_paths_for_pattern(
+    base_dir: &Path,
+    pattern: &str,
+) -> std::result::Result<Vec<PathBuf>, String> {
+    if pattern.is_empty() {
+        // Empty config-optional inputs contribute nothing (issue #1668 tenth
+        // review).
+        return Ok(Vec::new());
+    }
+    if !crate::dag::glob_pattern_is_valid(pattern) {
+        return Err(format!("invalid glob pattern '{pattern}'"));
+    }
+    if !pattern_has_recursive_component(pattern) {
+        let full_glob = glob_pattern_under(base_dir, pattern);
+        let mut paths = Vec::new();
+        for matched in glob::glob(&full_glob)
+            .map_err(|e| format!("invalid glob pattern '{full_glob}': {e}"))?
+        {
+            let matched = matched.map_err(|e| format!("glob error: {e}"))?;
+            // Entries whose target cannot be stat'ed (dangling symlink) are
+            // not consumable inputs and must not count as present anywhere
+            // (issue #1668 seventh review).
+            match std::fs::metadata(&matched) {
+                Ok(_) => paths.push(matched),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    warn_unreadable_path_once(&matched, "skipping unstat-able glob entry", &error)
+                }
+            }
+        }
+        return Ok(paths);
+    }
+    let parts = recursive_glob_parts(base_dir, pattern);
+    let regex = crate::dag::glob_pattern_to_regex(&parts.relative_pattern).ok_or_else(|| {
+        format!("invalid glob pattern '{pattern}': unsupported recursive pattern")
+    })?;
+    if !parts.root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut matches = Vec::new();
+    // Ancestor-chain cycle guard (not a global visited set): each alias is
+    // enumerated, while a symlink back to any active ancestor is skipped.
+    // Seed the chain with the root's lexical ancestors too, so a pattern
+    // rooted *through* a loop (`ref/loop -> ..`) is excluded rather than
+    // escaping the literal subtree (issue #1668 eighth review).
+    let mut ancestors = Vec::new();
+    let mut lexical_parent = parts.root.parent();
+    while let Some(parent) = lexical_parent {
+        ancestors.push(std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf()));
+        lexical_parent = parent.parent();
+    }
+    let root_identity = std::fs::canonicalize(&parts.root).unwrap_or_else(|_| parts.root.clone());
+    let root_has_parent_segment = parts
+        .root
+        .components()
+        .any(|component| matches!(component, std::path::Component::ParentDir));
+    if !root_has_parent_segment && ancestors.contains(&root_identity) {
+        return Ok(Vec::new());
+    }
+    ancestors.push(root_identity);
+    if parts.has_literal_prefix && parts.trailing_slash && regex.is_match("") {
+        // The literal prefix directory itself is not visited as an entry
+        // under `root`; test it explicitly for trailing-slash/zero-depth
+        // patterns such as `sub/**/` on an empty `sub` (issue #1668 eighth
+        // review).
+        matches.push(parts.root.clone());
+    }
+    let _ = walk_recursive_glob(
+        &parts.root,
+        "",
+        &regex,
+        parts.trailing_slash,
+        true,
+        &mut ancestors,
+        &mut matches,
+    )?;
+    matches.sort();
+    Ok(matches)
+}
+
+/// Deduplicate a warning key for the lifetime of this process. CLI commands
+/// are separate processes (one warning per command); long-lived web/desktop
+/// processes intentionally suppress repeated warnings for the same key
+/// (issue #1668 twelfth review documents this lifetime).
+fn warn_once_by_key(key: String) -> bool {
+    static WARNED: std::sync::OnceLock<std::sync::Mutex<HashSet<String>>> =
+        std::sync::OnceLock::new();
+    WARNED
+        .get_or_init(|| std::sync::Mutex::new(HashSet::new()))
+        .lock()
+        .map(|mut warned| warned.insert(key))
+        .unwrap_or(true)
+}
+
+/// Build an absolute, symlink-resolved-as-deep-as-possible path key for
+/// warning deduplication. `canonicalize` fails for children of a mode-400
+/// directory, so fall back to canonicalizing the deepest existing ancestor
+/// and appending the remaining lexical components; relative and absolute
+/// spellings of the same path then map to one key (issue #1668 thirteenth
+/// review).
+fn normalized_warning_path(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    });
+    if let Ok(canonical) = std::fs::canonicalize(&absolute) {
+        return canonical;
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut prefix = absolute.clone();
+    loop {
+        if let Ok(canonical) = std::fs::canonicalize(&prefix) {
+            let mut key = canonical;
+            for component in tail.iter().rev() {
+                key.push(component);
+            }
+            return key;
+        }
+        let Some(name) = prefix.file_name().map(std::ffi::OsStr::to_os_string) else {
+            return absolute;
+        };
+        tail.push(name);
+        if !prefix.pop() {
+            return absolute;
+        }
+    }
+}
+
+/// Emit an unreadable-directory warning once per canonical path per process,
+/// so repeated internal resolution passes (readiness, validate, dry-run,
+/// snapshot, optional gates) do not duplicate the same line (issue #1668
+/// eleventh/twelfth/thirteenth reviews).
+fn warn_unreadable_path_once(dir: &Path, context: &str, error: &dyn std::fmt::Display) {
+    let key = normalized_warning_path(dir);
+    if warn_once_by_key(format!("unreadable:{key:?}")) {
+        tracing::warn!("{context} {}: {error}", dir.display());
+    }
+}
+
+/// Optional rules tolerate snapshot errors by skipping the input; warn once
+/// per input per process so pre- and post-snapshot passes do not duplicate
+/// the line (issue #1668 twelfth/thirteenth reviews).
+fn warn_optional_snapshot_absent_once(
+    workdir: &Path,
+    expanded: &str,
+    error: &dyn std::fmt::Display,
+) {
+    let workdir_key = normalized_warning_path(workdir);
+    if warn_once_by_key(format!("optional-snapshot:{:?}:{expanded}", workdir_key)) {
+        tracing::warn!(
+            input = %expanded,
+            error = %error,
+            "optional input absent at snapshot time; entry skipped"
+        );
+    }
+}
+
+/// Returns `Ok(false)` for an unreadable child directory (skipped, including
+/// its own match if it had matched) and `Ok(true)` for a readable directory;
+/// an unreadable root is an explicit `Err`.
+fn walk_recursive_glob(
+    dir: &Path,
+    relative_prefix: &str,
+    regex: &Regex,
+    trailing_slash: bool,
+    is_root: bool,
+    ancestors: &mut Vec<PathBuf>,
+    matches: &mut Vec<PathBuf>,
+) -> std::result::Result<bool, String> {
+    // An unreadable root is surfaced explicitly as an error; an unreadable
+    // child subtree is skipped so the rest of the pattern still matches,
+    // mirroring `glob::glob` callers that filter error entries
+    // (issue #1668 ninth review).
+    let read_dir = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if !is_root => {
+            warn_unreadable_path_once(dir, "skipping unreadable recursive glob subtree", &error);
+            return Ok(false);
+        }
+        Err(error) => {
+            warn_unreadable_path_once(dir, "cannot read recursive glob directory", &error);
+            return Err(format!(
+                "glob error: cannot read directory {}: {error}",
+                dir.display()
+            ));
+        }
+    };
+    let mut entries: Vec<std::fs::DirEntry> = Vec::new();
+    for entry in read_dir {
+        match entry {
+            Ok(entry) => entries.push(entry),
+            Err(error) if is_root => {
+                warn_unreadable_path_once(dir, "cannot read recursive glob directory", &error);
+                return Err(format!(
+                    "glob error: cannot read directory {}: {error}",
+                    dir.display()
+                ));
+            }
+            Err(error) => {
+                warn_unreadable_path_once(
+                    dir,
+                    "skipping unreadable recursive glob entry in",
+                    &error,
+                );
+            }
+        }
+    }
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        // Match `glob::glob`'s UTF-8 path matching: skip non-UTF-8 names
+        // instead of lossily converting them (which could collide manifest
+        // keys) — issue #1668 eighth review.
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let relative = if relative_prefix.is_empty() {
+            name
+        } else {
+            format!("{relative_prefix}/{name}")
+        };
+        let path = entry.path();
+        // Follow symlinks for directory traversal and exclude dangling or
+        // otherwise unstat-able entries everywhere (issue #1668 seventh
+        // review).
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                warn_unreadable_path_once(
+                    &path,
+                    "skipping unstat-able recursive glob entry",
+                    &error,
+                );
+                continue;
+            }
+        };
+        let is_dir = metadata.is_dir();
+        let matched = regex.is_match(&relative)
+            || (trailing_slash && is_dir && regex.is_match(&format!("{relative}/")));
+        if !is_dir {
+            if matched {
+                matches.push(path);
+            }
+            continue;
+        }
+        let identity = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        let readable = if ancestors.contains(&identity) {
+            true
+        } else {
+            ancestors.push(identity);
+            let result = walk_recursive_glob(
+                &path,
+                &relative,
+                regex,
+                trailing_slash,
+                false,
+                ancestors,
+                matches,
+            );
+            ancestors.pop();
+            result?
+        };
+        if matched && readable {
+            matches.push(path);
+        }
+    }
+    Ok(true)
+}
+
 fn collect_pattern_entries(
     pattern: &str,
     dir_filter: Option<&str>,
+    declared_dir: bool,
     workdir: &Path,
     entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
     memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
 ) -> Result<()> {
+    // Stage one input's entries atomically: an error must not leak a partial
+    // manifest for the pattern (issue #1668 twelfth review).
+    let mut staged = std::collections::BTreeMap::new();
+    collect_pattern_entries_into(
+        pattern,
+        dir_filter,
+        declared_dir,
+        workdir,
+        &mut staged,
+        memo,
+    )?;
+    entries.extend(staged);
+    Ok(())
+}
+
+fn collect_pattern_entries_into(
+    pattern: &str,
+    dir_filter: Option<&str>,
+    declared_dir: bool,
+    workdir: &Path,
+    entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
+    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
+) -> Result<()> {
+    if pattern.is_empty() {
+        // Empty config-optional inputs contribute nothing (issue #1668 tenth
+        // review).
+        return Ok(());
+    }
     let full = workdir.join(pattern);
 
-    // A Dir input with a filter globs inside the directory; the directory
-    // itself must exist or the rule cannot be verified.
-    if let Some(filter) = dir_filter {
-        let glob_pattern = full.join(filter);
-        if !full.exists() {
+    // Declared `FilePatterns::Dir` paths are fixed literal directories even
+    // when their name contains glob metacharacters (issue #1668); without a
+    // filter the whole directory is the input.
+    if declared_dir && dir_filter.is_none() {
+        if !full.is_dir() {
             return Err(OxoFlowError::Execution {
                 rule: String::new(),
                 message: format!(
-                    "cannot verify input directory {}: it does not exist",
+                    "cannot verify input directory {}: it does not exist or is not a directory",
+                    full.display()
+                ),
+            });
+        }
+        insert_manifest_entry(&full, workdir, entries, memo, true)?;
+        return Ok(());
+    }
+
+    // A Dir input with a filter globs inside the directory; the directory
+    // itself must exist as a directory or the rule cannot be verified.
+    if let Some(filter) = dir_filter {
+        if !full.is_dir() {
+            return Err(OxoFlowError::Execution {
+                rule: String::new(),
+                message: format!(
+                    "cannot verify input directory {}: it does not exist or is not a directory",
                     full.display()
                 ),
             });
         }
         for matched in
-            glob::glob(&glob_pattern.to_string_lossy()).map_err(|e| OxoFlowError::Execution {
+            glob_paths_for_pattern(&full, filter).map_err(|message| OxoFlowError::Execution {
                 rule: String::new(),
-                message: format!("invalid glob pattern '{}': {}", glob_pattern.display(), e),
+                message,
             })?
         {
-            let matched = matched.map_err(|e| OxoFlowError::Execution {
-                rule: String::new(),
-                message: format!("glob error: {}", e),
-            })?;
-            insert_manifest_entry(&matched, workdir, entries, memo)?;
+            insert_manifest_entry(&matched, workdir, entries, memo, false)?;
         }
         return Ok(());
     }
 
-    if is_glob_pattern(pattern) {
-        for matched in glob::glob(&full.to_string_lossy()).map_err(|e| OxoFlowError::Execution {
-            rule: String::new(),
-            message: format!("invalid glob pattern '{}': {}", full.display(), e),
-        })? {
-            let matched = matched.map_err(|e| OxoFlowError::Execution {
+    if is_glob_pattern(pattern) && !pattern.ends_with('/') {
+        for matched in
+            glob_paths_for_pattern(workdir, pattern).map_err(|message| OxoFlowError::Execution {
                 rule: String::new(),
-                message: format!("glob error: {}", e),
-            })?;
-            insert_manifest_entry(&matched, workdir, entries, memo)?;
+                message,
+            })?
+        {
+            insert_manifest_entry(&matched, workdir, entries, memo, false)?;
         }
         // A glob matching nothing is a legitimate (if degenerate) input set.
         return Ok(());
     }
 
-    insert_manifest_entry(&full, workdir, entries, memo)
+    insert_manifest_entry(&full, workdir, entries, memo, true)
 }
 
 /// Record one path (file or directory) in the manifest.
 ///
 /// Symlinked files are recorded with their target's size/mtime plus the
-/// symlink fact (`is_symlink`/`link_target`, issue #926 P0); symlinked
-/// directories are recorded as single entries, never traversed (cycle-safe,
-/// `walkdir` semantics); real directories are walked recursively.
+/// symlink fact (`is_symlink`/`link_target`, issue #926 P0); a symlinked
+/// directory passed here directly is recorded as a single entry without
+/// traversal (recursive glob walks traverse symlinked directories separately
+/// with ancestor-chain cycle detection, issue #1668 eighth review); real
+/// directories are walked recursively.
 fn insert_manifest_entry(
     path: &Path,
     workdir: &Path,
     entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
     memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
+    is_root: bool,
 ) -> Result<()> {
     let smd = std::fs::symlink_metadata(path).map_err(|e| OxoFlowError::Execution {
         rule: String::new(),
         message: format!("cannot stat input {}: {}", path.display(), e),
     })?;
     if smd.file_type().is_dir() {
-        return walk_dir(path, workdir, entries, memo);
+        return walk_dir(path, workdir, entries, memo, is_root);
     }
     if smd.file_type().is_symlink() {
         // Stat the target (size/mtime) without traversing into it.
@@ -3513,40 +3940,86 @@ fn insert_manifest_entry(
 }
 
 /// Recursively list regular files under `dir` (no symlink traversal).
+///
+/// An unreadable root is an explicit error; an unreadable child directory is
+/// skipped with a warning so readable files remain tracked (issue #1668
+/// tenth review).
 fn walk_dir(
     dir: &Path,
     workdir: &Path,
     entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
     memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
+    is_root: bool,
 ) -> Result<()> {
-    let rd = std::fs::read_dir(dir).map_err(|e| OxoFlowError::Execution {
-        rule: String::new(),
-        message: format!("cannot list input directory {}: {}", dir.display(), e),
-    })?;
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(error) if !is_root => {
+            warn_unreadable_path_once(dir, "skipping unreadable input subdirectory", &error);
+            return Ok(());
+        }
+        Err(e) => {
+            warn_unreadable_path_once(dir, "cannot list input directory", &e);
+            return Err(OxoFlowError::Execution {
+                rule: String::new(),
+                message: format!("cannot list input directory {}: {}", dir.display(), e),
+            });
+        }
+    };
     for item in rd {
-        let item = item.map_err(|e| OxoFlowError::Execution {
-            rule: String::new(),
-            message: format!("cannot read directory {}: {}", dir.display(), e),
-        })?;
+        let item = match item {
+            Ok(item) => item,
+            Err(e) if is_root => {
+                warn_unreadable_path_once(dir, "cannot list input directory", &e);
+                return Err(OxoFlowError::Execution {
+                    rule: String::new(),
+                    message: format!("cannot read directory {}: {}", dir.display(), e),
+                });
+            }
+            Err(e) => {
+                warn_unreadable_path_once(dir, "skipping unreadable entry in", &e);
+                continue;
+            }
+        };
+        // Manifest keys are UTF-8 strings; skip non-UTF-8 names instead of
+        // lossily converting them (which could collide keys), matching the
+        // recursive glob walker and `glob::glob` (issue #1668 eighth review).
+        if item.file_name().to_str().is_none() {
+            continue;
+        }
         let path = item.path();
-        let ft = item.file_type().map_err(|e| OxoFlowError::Execution {
-            rule: String::new(),
-            message: format!("cannot stat {}: {}", path.display(), e),
-        })?;
+        let ft = match item.file_type() {
+            Ok(ft) => ft,
+            Err(error) => {
+                if error.kind() != std::io::ErrorKind::NotFound {
+                    warn_unreadable_path_once(&path, "skipping unstat-able input entry", &error);
+                }
+                continue;
+            }
+        };
         if ft.is_dir() {
-            walk_dir(&path, workdir, entries, memo)?;
+            walk_dir(&path, workdir, entries, memo, false)?;
         } else if ft.is_symlink() {
-            let md = std::fs::metadata(&path).map_err(|e| OxoFlowError::Execution {
-                rule: String::new(),
-                message: format!("cannot stat symlink target {}: {}", path.display(), e),
-            })?;
-            record_manifest_file(&path, workdir, &md, entries, symlink_target(&path), memo);
+            // Dangling symlink targets are excluded silently; permission or
+            // other metadata errors skip with a warning (issue #1668).
+            match std::fs::metadata(&path) {
+                Ok(md) => {
+                    record_manifest_file(&path, workdir, &md, entries, symlink_target(&path), memo)
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    warn_unreadable_path_once(&path, "skipping unstat-able symlink input", &error);
+                    continue;
+                }
+            }
         } else {
-            let md = item.metadata().map_err(|e| OxoFlowError::Execution {
-                rule: String::new(),
-                message: format!("cannot stat {}: {}", path.display(), e),
-            })?;
-            record_manifest_file(&path, workdir, &md, entries, None, memo);
+            match item.metadata() {
+                Ok(md) => record_manifest_file(&path, workdir, &md, entries, None, memo),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    warn_unreadable_path_once(&path, "skipping unstat-able input entry", &error);
+                    continue;
+                }
+            }
         }
     }
     Ok(())
@@ -3622,19 +4095,93 @@ pub fn optional_inputs_missing(
 /// assumed present (a "any" rule with one runs), matching the executor;
 /// remote storage URIs are likewise unknown here (skipped like
 /// `rendered_input_patterns`), never counted as locally missing.
+/// [`optional_missing_inputs_with_planned`] extends this with planned
+/// producers (issue #1667).
 pub fn optional_missing_inputs(
     rule: &Rule,
     workdir: &Path,
     wildcard_values: &HashMap<String, String>,
 ) -> Option<Vec<String>> {
+    optional_missing_inputs_with_planned_impl(
+        rule,
+        workdir,
+        wildcard_values,
+        &HashSet::new(),
+        None,
+        None,
+    )
+}
+
+/// [`optional_missing_inputs`] with planned-producer awareness (issue #1667):
+/// an input absent on disk is also satisfiable when covered by
+/// `planned_produced` — the declared outputs of earlier rules that will
+/// provide outputs in this plan. Every entry in `planned_produced` is a
+/// literal path; use [`optional_missing_inputs_with_planned_paths`] when the
+/// caller tracks origin-tagged `protected_output` shell globs. Matching uses
+/// the shared DAG matcher ([`crate::dag::input_is_produced_excluding`],
+/// covering exact, glob and directory inputs) and excludes `own_outputs` (the
+/// consuming rule's own exclusive write-back outputs). Engine wildcard and
+/// remote inputs keep the [`optional_missing_inputs`] semantics.
+pub fn optional_missing_inputs_with_planned(
+    rule: &Rule,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    planned_produced: &HashSet<String>,
+    own_outputs: Option<&HashSet<String>>,
+) -> Option<Vec<String>> {
+    optional_missing_inputs_with_planned_impl(
+        rule,
+        workdir,
+        wildcard_values,
+        planned_produced,
+        None,
+        own_outputs,
+    )
+}
+
+/// [`optional_missing_inputs_with_planned`] over origin-tagged
+/// [`crate::dag::ProducedPaths`]: ordinary output paths stay literal even
+/// when they contain glob metacharacters, while glob-shaped `protected_output`
+/// declarations match concrete consumers as shell globs (issue #1668).
+pub fn optional_missing_inputs_with_planned_paths(
+    rule: &Rule,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    planned_produced: &crate::dag::ProducedPaths,
+    own_outputs: Option<&HashSet<String>>,
+) -> Option<Vec<String>> {
+    optional_missing_inputs_with_planned_impl(
+        rule,
+        workdir,
+        wildcard_values,
+        &planned_produced.paths,
+        Some(&planned_produced.glob_patterns),
+        own_outputs,
+    )
+}
+
+fn optional_missing_inputs_with_planned_impl(
+    rule: &Rule,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    planned_produced: &HashSet<String>,
+    planned_glob_patterns: Option<&HashSet<String>>,
+    own_outputs: Option<&HashSet<String>>,
+) -> Option<Vec<String>> {
     if !rule.optional.is_optional() || rule.input.is_empty() {
         return None;
     }
     let any_mode = rule.optional.is_any();
+    let input_kind = crate::dag::InputPathKind::of_with_config(rule, wildcard_values);
     let mut missing = Vec::new();
     let mut any_unknown = false;
     for input in rule.input.to_vec() {
         let expanded = expand_config_in_path(&input, wildcard_values);
+        if expanded.is_empty() {
+            // Empty config-optional inputs contribute nothing (issue #1668
+            // tenth review).
+            continue;
+        }
         if expanded.contains('{') {
             // Engine wildcard — assume present. In "any" mode one assumed
             // present is enough to run the rule.
@@ -3652,14 +4199,24 @@ pub fn optional_missing_inputs(
             }
             continue;
         }
-        let exists = if is_glob_pattern(&expanded) {
-            let pattern = workdir.join(&expanded);
-            glob::glob(&pattern.to_string_lossy())
-                .map(|paths| paths.filter_map(|p| p.ok()).next().is_some())
-                .unwrap_or(false)
+        let input_path = workdir.join(&expanded);
+        let disk_exists = if matches!(&input_kind, crate::dag::InputPathKind::Plain)
+            && is_glob_pattern(&expanded)
+            && !expanded.ends_with('/')
+        {
+            glob_matches_under(workdir, &expanded)
         } else {
-            workdir.join(&expanded).exists()
+            crate::dag::input_path_present(&input_kind, &expanded, &input_path)
         };
+        let exists = disk_exists
+            || (!planned_produced.is_empty()
+                && crate::dag::input_is_produced_excluding_claims(
+                    planned_produced,
+                    planned_glob_patterns.unwrap_or(&HashSet::new()),
+                    &expanded,
+                    input_kind.clone(),
+                    own_outputs,
+                ));
         if any_mode {
             if exists {
                 return None; // at least one input exists — run
@@ -3671,8 +4228,13 @@ pub fn optional_missing_inputs(
     }
     if any_mode {
         // "any" mode: none of the inputs existed — skip, unless an unknown
-        // remote input could satisfy the rule.
-        (!any_unknown).then_some(missing)
+        // remote input could satisfy the rule. Skipped empty inputs impose
+        // no constraint (issue #1668 tenth review).
+        if missing.is_empty() {
+            None
+        } else {
+            (!any_unknown).then_some(missing)
+        }
     } else if missing.is_empty() {
         None
     } else {
@@ -3695,7 +4257,7 @@ pub fn optional_missing_inputs(
 /// declaration matches after `{config.*}` expansion; a declaration that
 /// still carries engine wildcards (`ref/{build}/hg38.fa`) matches
 /// structurally via the template matcher.
-fn input_is_ancient(
+pub fn input_is_ancient(
     rule: &Rule,
     expanded_input: &str,
     wildcard_values: &HashMap<String, String>,
@@ -6583,6 +7145,480 @@ mod tests {
     }
 
     #[test]
+    fn manifest_dir_recursive_double_star_matches_direct_and_nested_files() {
+        let wd = temp_workdir("dirrec");
+        write_file(&wd, "results/direct.secret", "d");
+        write_file(&wd, "results/sub/deep/nested.secret", "n");
+        for pattern in ["**", "**/*.secret"] {
+            let rule = Rule {
+                name: "r".to_string(),
+                input: FilePatterns::Dir {
+                    path: "results".to_string(),
+                    pattern: Some(pattern.to_string()),
+                },
+                ..Default::default()
+            };
+            let manifest = snapshot(&rule, &wd).unwrap();
+            let paths: Vec<&str> = manifest.iter().map(|e| e.path.as_str()).collect();
+            assert_eq!(
+                paths,
+                ["results/direct.secret", "results/sub/deep/nested.secret"],
+                "pattern {pattern}"
+            );
+        }
+        let sub_rule = Rule {
+            name: "r".to_string(),
+            input: FilePatterns::Dir {
+                path: "results".to_string(),
+                pattern: Some("sub/**".to_string()),
+            },
+            ..Default::default()
+        };
+        let manifest = snapshot(&sub_rule, &wd).unwrap();
+        let paths: Vec<&str> = manifest.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["results/sub/deep/nested.secret"]);
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn glob_matches_under_recursive_double_star_matches_direct_files() {
+        let wd = temp_workdir("globrec");
+        write_file(&wd, "ref/a.secret", "a");
+        assert!(glob_matches_under(&wd, "ref/**"));
+        assert!(glob_matches_under(&wd, "**"));
+        assert!(glob_matches_under(&wd, "**/*.secret"));
+        assert!(!glob_matches_under(&wd, "ref/*.bam"));
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn valid_glob_pattern_matches_parser_and_recursive_rules() {
+        for valid in [
+            "ref/*.txt",
+            "ref/[ab].txt",
+            "ref/**",
+            "**",
+            "**/",
+            "sub/**/",
+            "**/*.secret/",
+            "data[[]1].txt",
+            "./ref/**/*.txt",
+            "ref//**/*.txt",
+            "ref/./**/*.txt",
+        ] {
+            assert!(is_valid_glob_pattern(valid), "valid {valid}");
+        }
+        for invalid in [
+            "ref/[abc",
+            "ref/a**b",
+            "ref/***",
+            "***",
+            "ref/[/]",
+            "ref/[a/]",
+            "ref/[a/b]",
+            "ref/a[/b]",
+            "ref/[!a/b]",
+            "ref/**/[a/b]",
+        ] {
+            assert!(!is_valid_glob_pattern(invalid), "invalid {invalid}");
+        }
+    }
+
+    #[test]
+    fn recursive_glob_normalizes_dot_and_repeated_slashes() {
+        let wd = temp_workdir("glob-normalize");
+        write_file(&wd, "ref/a.txt", "a");
+        for pattern in [
+            "./ref/**/*.txt",
+            "ref//**/*.txt",
+            "ref/./**/*.txt",
+            ".//ref/./**/*.txt",
+        ] {
+            assert!(
+                glob_matches_under(&wd, pattern),
+                "normalized pattern {pattern} must match"
+            );
+        }
+        assert!(!glob_matches_under(&wd, "ref/a**b"));
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn recursive_glob_trailing_double_star_requires_a_component() {
+        let wd = temp_workdir("glob-trailing");
+        std::fs::create_dir_all(wd.join("sub")).unwrap();
+        assert!(!glob_matches_under(&wd, "sub/**"));
+        assert!(glob_matches_under(&wd, "sub/**/"));
+        let absolute_trailing = format!("{}/sub/**", wd.display());
+        let absolute_slash = format!("{}/sub/**/", wd.display());
+        assert!(!glob_matches_under(&wd, &absolute_trailing));
+        assert!(glob_matches_under(&wd, &absolute_slash));
+
+        // Empty prefix: `**` matches entries at any depth, while `**/` does
+        // not invent the base directory itself.
+        let empty = temp_workdir("glob-empty");
+        assert!(!glob_matches_under(&empty, "**/"));
+        std::fs::create_dir_all(empty.join("sub")).unwrap();
+        assert!(glob_matches_under(&empty, "**/"));
+        let _ = std::fs::remove_dir_all(&wd);
+        let _ = std::fs::remove_dir_all(&empty);
+    }
+
+    #[test]
+    fn recursive_glob_double_star_matches_newline_names() {
+        let wd = temp_workdir("glob-newline");
+        write_file(&wd, "ref/x\ny/a\nb.txt", "x");
+        assert!(glob_matches_under(&wd, "ref/**"));
+        assert!(glob_matches_under(&wd, "ref/**/*.txt"));
+        assert!(glob_matches_under(&wd, "**/*.txt"));
+        assert!(glob_matches_under(&wd.join("ref"), "**"));
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_glob_visits_distinct_aliases_but_breaks_cycles() {
+        let wd = temp_workdir("glob-alias");
+        write_file(&wd, "b/f.txt", "f");
+        std::fs::create_dir_all(wd.join("a")).unwrap();
+        std::fs::create_dir_all(wd.join("z")).unwrap();
+        std::os::unix::fs::symlink("../b", wd.join("a/b_link")).unwrap();
+        std::os::unix::fs::symlink("../b", wd.join("z/b_link")).unwrap();
+        std::os::unix::fs::symlink("..", wd.join("b/loop")).unwrap();
+
+        // Both the real path and each alias are enumerated; the cycle
+        // terminates.
+        let mut expected = vec![
+            wd.join("a/b_link/f.txt"),
+            wd.join("b/f.txt"),
+            wd.join("z/b_link/f.txt"),
+        ];
+        expected.sort();
+        assert_eq!(resolve_pattern_paths(&wd, "**/*.txt"), expected);
+        assert!(glob_matches_under(&wd, "b/**/*.txt"));
+        assert!(glob_matches_under(&wd, "a/b_link/**/*.txt"));
+        assert!(glob_matches_under(&wd, "z/b_link/**/*.txt"));
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_glob_skips_non_utf8_names_like_glob_crate() {
+        use std::os::unix::ffi::OsStrExt;
+        let wd = temp_workdir("glob-nonutf8");
+        write_file(&wd, "ref/ok.txt", "ok");
+        let bad = std::ffi::OsStr::from_bytes(b"ref/bad\xff.txt");
+        // Some filesystems (notably macOS APFS/HFS+) reject non-UTF-8 names
+        // at the syscall layer; the walker behavior is exercised on the
+        // filesystems that permit them.
+        if std::fs::write(wd.join(bad), "bad").is_err() {
+            let _ = std::fs::remove_dir_all(&wd);
+            return;
+        }
+        let matches = resolve_pattern_paths(&wd, "ref/**/*.txt");
+        assert_eq!(matches, vec![wd.join("ref/ok.txt")]);
+        let dir_rule = Rule {
+            name: "r".to_string(),
+            input: FilePatterns::Dir {
+                path: "ref".to_string(),
+                pattern: None,
+            },
+            ..Default::default()
+        };
+        let manifest = snapshot(&dir_rule, &wd).unwrap();
+        let paths: Vec<&str> = manifest.iter().map(|entry| entry.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            ["ref/ok.txt"],
+            "unfiltered directory scans skip non-UTF-8 names consistently"
+        );
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn recursive_glob_prefix_pruning_ignores_unreadable_siblings() {
+        let wd = temp_workdir("glob-prune");
+        write_file(&wd, "sub/a.txt", "a");
+        std::fs::create_dir_all(wd.join("locked")).unwrap();
+        write_file(&wd, "locked/b.txt", "b");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(wd.join("locked"), std::fs::Permissions::from_mode(0o000))
+                .unwrap();
+        }
+        let result = glob_matches_under(&wd, "sub/**/*.txt");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ =
+                std::fs::set_permissions(wd.join("locked"), std::fs::Permissions::from_mode(0o755));
+        }
+        assert!(result, "anchored glob must not read a sibling subtree");
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn recursive_glob_literal_prefix_ignores_large_sibling_tree() {
+        let wd = temp_workdir("glob-large-sibling");
+        write_file(&wd, "sub/a.txt", "a");
+        std::fs::create_dir_all(wd.join("big")).unwrap();
+        for index in 0..10_000 {
+            std::fs::write(wd.join(format!("big/f{index:05}.txt")), "x").unwrap();
+        }
+        let started = std::time::Instant::now();
+        let matched = resolve_pattern_paths(&wd, "sub/**/*.txt");
+        let elapsed = started.elapsed();
+        assert_eq!(matched, vec![wd.join("sub/a.txt")]);
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "literal-prefix pruning must skip the 10k-file sibling (took {elapsed:?})"
+        );
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_glob_skips_unreadable_child_subtrees() {
+        use std::os::unix::fs::PermissionsExt;
+        let wd = temp_workdir("glob-unreadable-child");
+        write_file(&wd, "ref/a.txt", "a");
+        write_file(&wd, "ref/locked/x.txt", "x");
+        std::fs::set_permissions(
+            wd.join("ref/locked"),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+        let all = resolve_pattern_paths(&wd, "**/*.txt");
+        let anchored = resolve_pattern_paths(&wd, "ref/**/*.txt");
+        let broad = resolve_pattern_paths(&wd, "ref/**");
+        let matched = glob_matches_under(&wd, "ref/**/*.txt");
+        let rule = list_rule("r", &["ref/**/*.txt"]);
+        let manifest = snapshot(&rule, &wd);
+        let dir_rule = Rule {
+            name: "d".to_string(),
+            input: FilePatterns::Dir {
+                path: "ref".to_string(),
+                pattern: None,
+            },
+            ..Default::default()
+        };
+        let dir_manifest = snapshot(&dir_rule, &wd);
+        let nonrecursive_dirs = resolve_pattern_paths(&wd, "ref/*/");
+        let recursive_dirs = resolve_pattern_paths(&wd, "ref/**/");
+        let _ = std::fs::set_permissions(
+            wd.join("ref/locked"),
+            std::fs::Permissions::from_mode(0o755),
+        );
+        assert_eq!(all, vec![wd.join("ref/a.txt")]);
+        assert_eq!(anchored, vec![wd.join("ref/a.txt")]);
+        assert_eq!(
+            broad,
+            vec![wd.join("ref/a.txt")],
+            "unreadable matched directory itself is skipped"
+        );
+        assert!(matched);
+        let manifest = manifest.expect("readable match must not be aborted by a child error");
+        assert_eq!(manifest.len(), 1);
+        assert_eq!(manifest[0].path, "ref/a.txt");
+        let dir_manifest =
+            dir_manifest.expect("unfiltered Dir snapshot must survive an unreadable child");
+        let dir_paths: Vec<&str> = dir_manifest.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(dir_paths, ["ref/a.txt"]);
+        assert_eq!(
+            nonrecursive_dirs,
+            vec![wd.join("ref/locked")],
+            "non-recursive `*/` matches an unreadable directory by stat"
+        );
+        assert_eq!(
+            recursive_dirs,
+            vec![wd.join("ref")],
+            "recursive `**/` skips the unreadable child directory"
+        );
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_glob_root_read_error_is_explicit() {
+        use std::os::unix::fs::PermissionsExt;
+        let wd = temp_workdir("glob-unreadable-root");
+        write_file(&wd, "ref/a.txt", "a");
+        std::fs::set_permissions(wd.join("ref"), std::fs::Permissions::from_mode(0o000)).unwrap();
+        let direct = glob_paths_for_pattern(&wd, "ref/**/*.txt");
+        let resolved = resolve_pattern_paths(&wd, "ref/**/*.txt");
+        let matched = glob_matches_under(&wd, "ref/**/*.txt");
+        let dir_rule = Rule {
+            name: "d".to_string(),
+            input: FilePatterns::Dir {
+                path: "ref".to_string(),
+                pattern: None,
+            },
+            ..Default::default()
+        };
+        let dir_snapshot = snapshot_input_manifest(
+            &dir_rule,
+            &wd,
+            &HashMap::new(),
+            &StorageResolver::with_local(),
+            None,
+        );
+        let _ = std::fs::set_permissions(wd.join("ref"), std::fs::Permissions::from_mode(0o755));
+        assert!(
+            direct.is_err(),
+            "an unreadable literal root is an explicit error, not silently empty"
+        );
+        assert!(resolved.is_empty());
+        assert!(!matched);
+        assert!(
+            dir_snapshot.is_err(),
+            "unreadable unfiltered Dir root must remain an explicit snapshot error"
+        );
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn matched_unreadable_child_dirs_are_skipped_in_manifests() {
+        use std::os::unix::fs::PermissionsExt;
+        for (tag, locked, readable) in [
+            ("locked-first", "a_locked", "z_ok"),
+            ("readable-first", "a_ok", "z_locked"),
+        ] {
+            let wd = temp_workdir(&format!("glob-matched-child-{tag}"));
+            write_file(&wd, &format!("ref/{locked}/x.txt"), "locked");
+            write_file(&wd, &format!("ref/{readable}/a.txt"), "readable");
+            std::fs::set_permissions(
+                wd.join(format!("ref/{locked}")),
+                std::fs::Permissions::from_mode(0o000),
+            )
+            .unwrap();
+            let dir_rule = Rule {
+                name: "d".to_string(),
+                input: FilePatterns::Dir {
+                    path: "ref".to_string(),
+                    pattern: Some("*/".to_string()),
+                },
+                ..Default::default()
+            };
+            let plain_rule = list_rule("p", &["ref/*"]);
+            let dir_manifest = snapshot(&dir_rule, &wd);
+            let plain_manifest = snapshot(&plain_rule, &wd);
+            let _ = std::fs::set_permissions(
+                wd.join(format!("ref/{locked}")),
+                std::fs::Permissions::from_mode(0o755),
+            );
+            let expected = format!("ref/{readable}/a.txt");
+            let dir_manifest = dir_manifest.expect("dir filter snapshot must not abort");
+            let dir_paths: Vec<&str> = dir_manifest.iter().map(|e| e.path.as_str()).collect();
+            assert_eq!(dir_paths, [expected.as_str()], "tag={tag} dir");
+            let plain_manifest = plain_manifest.expect("plain glob snapshot must not abort");
+            let plain_paths: Vec<&str> = plain_manifest.iter().map(|e| e.path.as_str()).collect();
+            assert_eq!(plain_paths, [expected.as_str()], "tag={tag} plain");
+            let _ = std::fs::remove_dir_all(&wd);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn declared_dir_snapshot_rejects_file_and_accepts_symlink_entry() {
+        let wd = temp_workdir("declared-dir-branches");
+        write_file(&wd, "file.txt", "file");
+        write_file(&wd, "real/a.txt", "a");
+        std::os::unix::fs::symlink("real", wd.join("linkref")).unwrap();
+        let file_rule = Rule {
+            name: "f".to_string(),
+            input: FilePatterns::Dir {
+                path: "file.txt".to_string(),
+                pattern: None,
+            },
+            ..Default::default()
+        };
+        let file_snapshot = snapshot_input_manifest(
+            &file_rule,
+            &wd,
+            &HashMap::new(),
+            &StorageResolver::with_local(),
+            None,
+        );
+        assert!(
+            file_snapshot.is_err(),
+            "declared Dir on a regular file must be rejected in snapshot/collect"
+        );
+        let link_rule = Rule {
+            name: "l".to_string(),
+            input: FilePatterns::Dir {
+                path: "linkref".to_string(),
+                pattern: None,
+            },
+            ..Default::default()
+        };
+        let link_manifest = snapshot(&link_rule, &wd).expect("symlinked dir is a single entry");
+        let paths: Vec<&str> = link_manifest.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["linkref"]);
+        assert!(link_manifest[0].is_symlink);
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_glob_unescapes_bracket_literal_prefixes() {
+        use std::os::unix::fs::PermissionsExt;
+        let wd = temp_workdir("glob-escaped-prefix");
+        write_file(&wd, "qc[1]/a.txt", "a");
+        write_file(&wd, "locked/b.txt", "b");
+        std::fs::set_permissions(wd.join("locked"), std::fs::Permissions::from_mode(0o000))
+            .unwrap();
+        let bare = resolve_pattern_paths(&wd, "qc[[]1]/**/*.txt");
+        let dotted = resolve_pattern_paths(&wd, "./qc[[]1]/**/*.txt");
+        let matched = glob_matches_under(&wd, "qc[[]1]/**/*.txt");
+        let _ = std::fs::set_permissions(wd.join("locked"), std::fs::Permissions::from_mode(0o755));
+        assert_eq!(bare, vec![wd.join("qc[1]/a.txt")]);
+        assert_eq!(dotted, vec![wd.join("qc[1]/a.txt")]);
+        assert!(matched);
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn recursive_glob_escaped_parent_spellings_do_not_traverse() {
+        let outer = tempfile::tempdir().unwrap();
+        let base = outer.path().join("base");
+        std::fs::create_dir_all(base.join("ref")).unwrap();
+        std::fs::write(base.join("ref/inside.txt"), "inside").unwrap();
+        std::fs::write(outer.path().join("outside.txt"), "outside").unwrap();
+        for pattern in [
+            "[.][.]/**/*.txt",
+            "[.]./**/*.txt",
+            ".[.]/**/*.txt",
+            "ref/[.][.]/**/*.txt",
+        ] {
+            assert!(
+                resolve_pattern_paths(&base, pattern).is_empty(),
+                "escaped parent pattern {pattern} must resolve empty"
+            );
+            assert!(
+                !glob_matches_under(&base, pattern),
+                "escaped parent pattern {pattern} must not match parent entries"
+            );
+        }
+        // A raw explicit `..` component is still allowed to traverse.
+        let raw = resolve_pattern_paths(&base, "../**/*.txt");
+        assert!(
+            raw.iter().any(|path| path.ends_with("outside.txt")),
+            "raw explicit parent traversal remains available: {raw:?}"
+        );
+    }
+
+    #[test]
+    fn empty_glob_pattern_matches_nothing() {
+        let wd = temp_workdir("glob-empty-pattern");
+        write_file(&wd, "a.txt", "a");
+        assert!(!glob_matches_under(&wd, ""));
+        assert!(resolve_pattern_paths(&wd, "").is_empty());
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
     fn manifest_empty_inputs_return_none() {
         let wd = temp_workdir("empty");
         let rule = list_rule("r", &[]);
@@ -7779,5 +8815,134 @@ mod optional_tests {
         ck.restore_output_manifests(previous);
         assert_eq!(ck.output_manifests["chunk_producer"].len(), 1);
         assert_eq!(ck.output_manifests["mixed"].len(), 2);
+    }
+
+    // ── Planned-producer awareness (issue #1667) ──────────────────────────
+
+    #[test]
+    fn planned_outputs_satisfy_all_and_any_optional_inputs() {
+        let dir = wd("planned-modes");
+        let all = rule_optional("r", &["data/a.txt", "data/b.txt"]);
+        let only_a: HashSet<String> = ["data/a.txt"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&all, &dir, &HashMap::new(), &only_a, None),
+            Some(vec!["data/b.txt".to_string()]),
+            "optional = true requires every input to be planned"
+        );
+        let both: HashSet<String> = ["data/a.txt", "data/b.txt"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&all, &dir, &HashMap::new(), &both, None),
+            None
+        );
+        let any = rule_optional_any("r", &["data/a.txt", "data/b.txt"]);
+        assert_eq!(
+            optional_missing_inputs_with_planned(&any, &dir, &HashMap::new(), &only_a, None),
+            None,
+            "optional = \"any\" runs when one planned input exists"
+        );
+        assert_eq!(
+            optional_missing_inputs_with_planned(
+                &any,
+                &dir,
+                &HashMap::new(),
+                &HashSet::new(),
+                None
+            ),
+            Some(vec!["data/a.txt".to_string(), "data/b.txt".to_string()])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn planned_outputs_match_directory_glob_and_exclude_own_write_back() {
+        let dir = wd("planned-match");
+        let dir_rule = rule_optional("dir_r", &["qc/"]);
+        let planned: HashSet<String> = ["qc/a.txt"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&dir_rule, &dir, &HashMap::new(), &planned, None,),
+            None,
+            "a directory input is satisfied by a planned output under it"
+        );
+        let own: HashSet<String> = ["qc/a.txt"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(
+                &dir_rule,
+                &dir,
+                &HashMap::new(),
+                &own,
+                Some(&own),
+            ),
+            Some(vec!["qc/".to_string()]),
+            "a rule's own write-back output never satisfies its directory input"
+        );
+        let glob_rule = rule_optional_any("glob_r", &["reads/*.fq"]);
+        let read: HashSet<String> = ["reads/S1.fq"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&glob_rule, &dir, &HashMap::new(), &read, None,),
+            None,
+            "a glob input matches a planned output through the DAG glob matcher"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn patterned_dir_optional_input_honors_filter_on_disk_and_planned() {
+        let dir = wd("dir-filter-opt");
+        std::fs::create_dir_all(dir.join("qc")).unwrap();
+        std::fs::write(dir.join("qc/a.txt"), "a").unwrap();
+        let mut rule = rule_optional("r", &["qc"]);
+        rule.input = FilePatterns::Dir {
+            path: "qc".to_string(),
+            pattern: Some("*.bam".to_string()),
+        };
+        assert_eq!(
+            optional_missing_inputs_with_planned(
+                &rule,
+                &dir,
+                &HashMap::new(),
+                &HashSet::new(),
+                None
+            ),
+            Some(vec!["qc".to_string()]),
+            "existing dir with no pattern match is an absent optional input"
+        );
+        let planned: HashSet<String> = ["qc/a.bam"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&rule, &dir, &HashMap::new(), &planned, None,),
+            None,
+            "a planned output matching the filter satisfies the Dir input"
+        );
+        let nonmatching: HashSet<String> = ["qc/a.txt"].to_string_set();
+        assert_eq!(
+            optional_missing_inputs_with_planned(&rule, &dir, &HashMap::new(), &nonmatching, None,),
+            Some(vec!["qc".to_string()]),
+            "a planned output outside the filter does not satisfy the Dir input"
+        );
+        rule.input = FilePatterns::Dir {
+            path: "qc".to_string(),
+            pattern: Some("*.txt".to_string()),
+        };
+        assert_eq!(
+            optional_missing_inputs_with_planned(
+                &rule,
+                &dir,
+                &HashMap::new(),
+                &HashSet::new(),
+                None
+            ),
+            None,
+            "disk match honors the pattern filter"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    trait ToStringSet {
+        fn to_string_set(&self) -> HashSet<String>;
+    }
+
+    impl ToStringSet for [&str] {
+        fn to_string_set(&self) -> HashSet<String> {
+            self.iter().map(|s| (*s).to_string()).collect()
+        }
     }
 }

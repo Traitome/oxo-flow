@@ -34,9 +34,7 @@ pub fn lint_format(
     // Build DAG for dependency analysis — with config values, so
     // config-routed edges count for leaf/dependent lints (W007/W019) the
     // same way they exist at run time (issue #466).
-    let dag =
-        WorkflowDag::from_rules_with_config(&config.rules, &config.config_placeholder_values())
-            .ok();
+    let dag = WorkflowDag::from_config(config).ok();
 
     // Wildcard sources the engine can actually expand (W024): the same
     // declaration model W041 uses (`declared_fanout_wildcards`), including

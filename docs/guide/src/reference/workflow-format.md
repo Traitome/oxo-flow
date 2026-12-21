@@ -815,7 +815,7 @@ memory = "32G"
 |---|---|---|---|
 | `name` | String | **Yes** | Unique rule identifier |
 | `input` | Array of strings | No | Input file paths. Optional (defaults to empty) — a rule with no `input` is legal (e.g. a pure producer or a setup step; pair it with `depends_on` when ordering matters) |
-| `output` | Array of strings | No | Output file paths. Optional (defaults to empty) — a shell-only rule with no declared outputs validates and runs; pair with `depends_on` for ordering |
+| `output` | Array of strings | No | Output file paths. Optional (defaults to empty) — a shell-only rule with no declared outputs validates and runs; pair with `depends_on` for ordering. Entries are literal paths: glob metacharacters such as `?`, `[`, or `*` in an ordinary output are filename characters, not patterns (only `protected_output` honors shell globs) |
 | `output_pattern` | String | No | Runtime-discovered output pattern: outputs enumerated by a filesystem scan after the rule completes; downstream consumers of its wildcard instantiate per discovered value. A `[[values]]` wildcard in the pattern is a plan-time fan-out trigger instead. Mutually exclusive with `output`/`transform`/`input_groups` — see [Runtime-Discovered Outputs](#runtime-discovered-outputs-output_pattern) |
 | `shell` | String | No | Shell command to execute |
 | `script` | String | No | Script file path with optional arguments (auto-detects the interpreter), or an interpreter-led command form such as `python scripts/gen.py --arg` |
@@ -858,7 +858,7 @@ memory = "32G"
 | `temporary` | Boolean | No | Delete the rule's outputs after a fully successful run once every dependent has completed, recording a tombstone so a future run regenerates them on demand (leaf rules keep their outputs) |
 | `scratch` | Boolean | No | Execute in an isolated per-instance scratch directory: inputs render as absolute paths, declared outputs written there move back to the main workdir and are verified, and the scratch is removed on success (preserved with a path note on failure). Use for tools that write fixed filenames or pollute the workdir. The scratch location can be offloaded to a configured `[engine]` scratch tier — see [Scratch tier ladder](#scratch-tier-ladder). Local-executor-only: cluster paths reject workflows whose runnable rules declare `scratch = true` before any submission |
 | `singleton` | Boolean | `false` | Declare a deliberate one-instance rule. A rule without a sample-domain binding in `output` runs exactly once; `singleton = true` silences the `lint` [W041](../reference/glossary.md#diagnostic-codes) warning for an unbound `{meta.<column>}` and opts out of the `{meta.<column>}`-implied sample fan-out. It does **not** soften the execution-time placeholder gate — a `{meta.*}` token that survives rendering (more than one metadata row and no sample-like binding) is still fatal, as are `{sample}`/`{group}`/`{input…}` survivors. A one-row metadata table is the supported constant read; use `{config.<key>}` for a true workflow constant |
-| `protected_output` | Array | No | Outputs the engine must never destroy: failure invalidation skips them (no delete, no move-aside to `<name>.oxo-failed`) and `oxo-flow clean` refuses them with a `(protected — skipped)` diagnostic, even with `--force`. Three pattern forms are honored: exact paths, `{wildcard}` patterns (`results/{sample}.bam`), and shell globs (`results/*.bam` — `*` does not cross `/`). Patterns the glob parser rejects (`***`, `a**b` mid-component forms, unterminated `[a-b` ranges) fail workflow validation — a protection typo is a hard error, never a silently unprotected file. Advisory in the remaining sense that the rule's own command can still overwrite them on a rerun |
+| `protected_output` | Array | No | Outputs the engine must never destroy: failure invalidation skips them (no delete, no move-aside to `<name>.oxo-failed`) and `oxo-flow clean` refuses them with a `(protected — skipped)` diagnostic, even with `--force`. Unlike ordinary `output` paths, entries here are patterns: exact paths, `{wildcard}` patterns (`results/{sample}.bam`), and shell globs (`results/*.bam` — `*` does not cross `/`) are all honored, and glob forms also act as DAG producer claims matching concrete/glob-input/directory consumers, with directory filters and glob inputs matched by pattern overlap (`ref/*.secret` overlaps `a*` and `ref/a*.secret`). Patterns the glob parser rejects (`***`, `a**b` mid-component forms, unterminated `[a-b` ranges, classes containing `/` such as `ref/[/]`/`ref/[a/b]`) fail workflow validation — a protection typo is a hard error, never a silently unprotected file; patterns and candidate outputs normalize `./` and repeated `/` like other glob paths. Advisory in the remaining sense that the rule's own command can still overwrite them on a rerun |
 | `tags` | Array | No | Categorization tags (e.g., `["qc", "alignment"]`) |
 | `ancient` | Array | No | Inputs excluded from freshness tracking and input manifests — they never trigger re-execution (reference files; an engine wildcard in a declaration matches the expanded input structurally) |
 | `localrule` | Boolean | No | Pin the rule to local execution: cluster paths (`run --profile` with a `[cluster]` block, `oxo-flow cluster submit` real/`--dry-run`, and cluster-routed `dry-run --profile`, which marks the plan non-runnable/non-zero) refuse such rules — they fail before any submission/script write, naming every offender, because skipping them would unblock dependents while their outputs never materialize. Run workflows that use `localrule` on the local path (`oxo-flow run`); mixed local+cluster execution in one run needs a scheduler-side local executor and is not built yet (see [Resource Tuning](../how-to/resource-tuning.md)) |
@@ -2164,6 +2164,111 @@ When a rule is skipped because none of its optional inputs exist, non-optional
 dependents are skipped too ("blocked by skipped upstream dependency") instead of
 executing a doomed shell command on missing files.
 
+Plan-time optional classification (`dry-run`, `validate --json`) is
+planned-producer aware (issue #1667): an optional input is satisfiable when it
+exists on disk **or** is covered by a declared output of an earlier rule in
+topological plan order (exact path, glob-input match, protected shell-glob
+claim, or directory path; `{config.*}` expanded) that will run or preserve
+its outputs. Ordinary `output` entries are literal file paths: a producer of
+`data[1].txt` or `data?.txt` never claims `data1.txt`. Plain inputs containing
+glob metacharacters are shell-glob patterns: `input = ["data[1].txt"]` matches
+`data1.txt`, not the literal filename `data[1].txt` (escape it as
+`data[[]1].txt` to match the literal file). Syntactically valid plain
+glob-shaped inputs are not flagged as literal missing paths by validate/W020;
+matching and zero-match globs follow the same shell-glob semantics as
+dry-run/run, while malformed plain globs (`ref/[abc`, `ref/a**b`, or classes
+containing `/` such as `ref/[/]`/`ref/[a/b]`) are reported missing
+consistently.
+`protected_output` declarations are DAG producer claims too — including
+shell-glob forms such as `ref/*.secret`, which match concrete/glob/directory
+consumers, match overlapping directory filters and glob inputs by pattern
+overlap (`a*`, `ref/a*.secret`), and satisfy the missing-source gate — so a
+consumer ordering on a producer's protected side effect always gets a real
+dependency edge and the producer runs first regardless of rule names or
+`priority`; fan-out `protected_output` templates are concretized with the same
+per-instance bindings readiness uses. That plan-time overlap is optimistic
+pattern satisfaction, not concrete-file proof: a producer declaring
+`ref/*.secret` that writes only `ref/a.secret` can make an overlapping `b*`
+consumer planned as runnable while `run` checks the actual files and skips it;
+disjoint patterns are still rejected. Protected patterns and candidate outputs
+normalize `./`, repeated `/`, and `/./` like other glob paths (so
+`./ref/*.secret` protects `ref/a.secret` on failure invalidation, reclaim, and
+GC), root-dot spellings such as `[.]` normalize like `./` in overlap
+containment, parent spellings resolving to `..` are rejected, and classes
+containing `/` are rejected like any other glob component.
+Only outputs that still exist on disk count for
+preserved/up-to-date or fresh-skipped rules; preserved shell-glob declarations
+expand to their concrete existing files, so a surviving sibling never proves a
+deleted path. Preserved/tombstone `Skipped`
+dominates optional missing inputs unless a recorded non-ancient input went
+missing (manifest invalidation); `ancient` inputs never invalidate a preserved
+rule (issue #1668). Producers skipped by a false
+`when`, zero scatter fan-out, tombstone deletion, or an optional skip
+themselves do not satisfy a consumer, and a non-optional rule blocked by a
+skipped optional chain produces nothing (#1624), so a downstream optional rule
+fed by a blocked rule is `SkippedOptional` and the skipped-optional chain
+propagates; dry-run reports the blocked non-optional rule as `skip`
+(`skip-blocked-optional-dependency`). The optional-input gate runs before
+freshness in the executor, so an optional rule with an existing fresh output
+but an absent optional input is still `SkippedOptional` rather than
+`skip-fresh`. A patterned
+`input = { path = "...", pattern = "..." }` directory input (required or
+optional) is satisfied only by a directory containing an entry matching the
+filter (or a planned output matching it); a filter matching a directory entry
+(including an empty subdirectory) counts as present, while a directory with no
+matching entry is missing consistently across readiness, dry-run,
+validate/W020, and the run preflight/executor. The filter is
+`{config.*}`-expanded, supports glob character classes/ranges (`[ab]`,
+`[0-9]`, `[!a]`) and literal `]`/`-` edge cases like `glob::glob`, and `**` is
+recursive in both the filesystem walk and the producer/overlap matcher: a `**`
+component matches any depth including zero, so trailing `/**` matches direct
+files as well as nested ones while requiring at least one component, and
+patterns ending in `/` match directory entries. Recursive patterns normalize
+`./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes
+(including bracket-escaped literal components such as `qc[[]1]`) prune the
+walk to their own subtree; bracket-escaped spellings that would resolve to
+`..` (`[.][.]`, `[.].`, `.[.]`) do not traverse parents (only a raw `..`
+component does). Directory-input path spellings normalize `.`/`./`, repeated
+`/`, and `/./` for both declared paths and literal producer outputs; a
+relative-root directory input matches only relative outputs strictly below it,
+and an empty expanded input (for example `{config.extra}` defaulting to `""`)
+contributes no edge or missing-source requirement. The recursive walk follows
+symlinked directories with ancestor-chain cycle detection — distinct aliases
+are each enumerated while loops terminate; patterns whose literal root
+resolves through a loop alias to a lexical ancestor (for example
+`b/loop/**/*.txt` with `b/loop -> ..`) are excluded entirely rather than
+traversed. It skips unreadable child subtrees with a warning (deduplicated per
+path for the process lifetime; each CLI command is a separate process) so
+readable matches survive; an unreadable literal root yields no matches
+(snapshot/collection reports the root read error), and non-recursive patterns
+keep `glob::glob` stat semantics, so `*/` can match an unreadable child
+directory that recursive `**/` skips. Matched unreadable child directories in
+non-recursive patterns are skipped during manifest collection while readable
+matches remain recorded. Unfiltered directory inputs follow snapshot branch
+semantics: a real directory must be listable, a stat-able symlink to a
+directory is accepted as a single entry, and a declared `FilePatterns::Dir` on
+a regular file is missing/skipped consistently; a listable but
+non-traversable directory (for example mode `400`) remains present, skips
+stat-inaccessible children with warnings, and may record an empty or partial
+manifest (best-effort change tracking). It excludes dangling symlinks and
+non-UTF-8 names so they never count as present, including in unfiltered
+directory scans (unfiltered `FilePatterns::Dir` manifests also track readable
+files under unreadable children); malformed filters such as `[abc`, `a**b`,
+or classes containing `/` (`ref/[/]`, `ref/[a/b]`) match nothing and are
+unresolvable consistently across dry-run, validate, readiness, and run. A
+fixed directory name with glob
+metacharacters (e.g. `qc[1]`) is matched literally, including a
+`FilePatterns::Dir` with no `pattern` (whose contents are still tracked in
+the input manifest and whose absence is a missing source). `validate --json` reads
+the default checkpoint read-only and silently for tombstone/preserved-output
+parity with dry-run. A clean-tree
+preview therefore agrees with `run` for concrete planned producers: an
+optional rule whose input an earlier planned rule will write is planned to run
+rather than `skip-optional-inputs`. Protected-glob overlap is the documented
+exception — optimistic pattern overlap can plan an overlapping optional
+consumer while `run` skips it because the producer's concrete files do not
+match.
+
 A skipped optional rule is **not** a failure when nothing required depends on
 it: the run succeeds and counts the rule as skipped. However, if a **required**
 (`required = true`, the default) non-optional dependent is blocked because an
@@ -2173,7 +2278,13 @@ transitively through an intermediate blocked rule, including one marked
 dependent's declared output missing. The exit code is non-zero, `--json`
 reports `status: "failed"` with each blocked required rule in `results.failed`
 (and `results.blocked`), and the failure summary names the blocked rule
-together with the skipped optional upstream and its skip reason. The blocked
+together with the skipped optional upstream and its skip reason. `dry-run`
+mirrors this verdict: the plan is not runnable and `blocked` carries a
+`code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"` entry naming the
+blocked required rule (`rule`), the direct skipped upstream dependency
+(`dependency`), the root skipped optional producer (`optional_upstream`), its
+`missing` inputs, a `message`, and a `suggestion`. Optional dependents and
+`required = false` dependents do not make the plan non-runnable. The blocked
 rules are persisted as failed in the checkpoint so `status` and `resume` see
 the incomplete state; a later run proceeds normally once an input satisfies
 the optional producer. To keep a dependent best-effort, declare
@@ -2627,11 +2738,57 @@ shell = "multiqc {input.path}"
 `pattern` is optional (omit it to track the whole directory). The explicit
 form always creates dependency edges to every producer writing under that
 directory — optionally filtered by the glob — while a bare-string input
-goes through a directory-vs-file heuristic (a trailing `/`, or a last
-component without a known file extension, reads as a directory). The
+goes through a directory-vs-file heuristic (a trailing `/`, a trailing `/.`,
+or a last component without a known file extension — unknown extensions are
+conservative directory candidates — reads as a directory). The
 heuristic cannot know that `results.txt` means a *directory* named
 `results.txt`; when a directory legitimately carries a file-like name,
-use the explicit form above or `depends_on`.
+use the explicit form above or `depends_on`. Directory inputs follow snapshot
+branch semantics: a real directory must be listable, a stat-able symlink to a
+directory is accepted as a single entry, and a declared `FilePatterns::Dir` on
+a regular file is missing/skipped consistently across validate/W020, dry-run,
+readiness, SourceView, and run. A listable but non-traversable directory (for
+example mode `400`) remains present, skips stat-inaccessible children with
+warnings, and may record an empty or partial manifest.
+
+A declared `pattern` restricts what counts as a present directory input: it
+is satisfied only when the directory exists and contains at least one entry
+matching the filter (or an upstream planned output matches the filter). A
+filter matching a directory entry (including an empty subdirectory) counts as
+present; a directory with no matching entry is missing for required and
+optional rules alike across readiness, dry-run, validate/W020, and the run
+preflight/executor. The filter is `{config.*}`-expanded, supports glob
+character classes/ranges (`[ab]`, `[0-9]`, `[!a]`), and `**` is recursive in
+both the filesystem walk and the producer/overlap matcher: a `**` path
+component matches any depth including zero, so a trailing `/**` matches direct
+files as well as nested ones while requiring at least one component, and bare
+`**` matches files/directories at any depth; a pattern ending in `/` matches
+directory entries (`**/`, `sub/**/`, `**/sub/`, `**/*.secret/`). Recursive
+patterns normalize `./`, repeated `/`, and `/./` like `glob::glob`, and
+literal prefixes (including bracket-escaped literal components such as
+`qc[[]1]`) prune the walk to their own subtree; bracket-escaped spellings that
+would resolve to `..` (`[.][.]`, `[.].`, `.[.]`) do not traverse parents (only
+a raw `..` component does). Directory-input path spellings normalize `.`/`./`,
+repeated `/`, and `/./` for declared paths and literal producer outputs; a
+relative-root directory input matches only relative outputs strictly below
+it, and an empty expanded input (for example `{config.extra}` defaulting to
+`""`) contributes no edge or missing-source requirement (a literal empty
+declared `FilePatterns::Dir` path is rejected by validation). The recursive walk
+follows symlinked directories with ancestor-chain canonical-path cycle
+detection — distinct aliases are each enumerated while loops terminate;
+patterns whose literal root resolves through a loop alias to a lexical
+ancestor (for example `b/loop/**/*.txt` with `b/loop -> ..`) are excluded
+entirely rather than traversed. It skips unreadable child subtrees with a
+warning so readable matches survive; an unreadable literal root yields no
+matches (snapshot/collection reports the root read error), and non-recursive
+patterns keep `glob::glob` stat semantics, so `*/` can match an unreadable
+child directory that recursive `**/` skips. It also excludes entries whose
+target cannot be stat'ed (dangling symlinks) and non-UTF-8 names, including in
+unfiltered directory scans, so they never count as present; malformed filters
+such as `[abc`, `a**b`, or classes containing `/` (`ref/[/]`, `ref/[a/b]`)
+match nothing.
+The fixed directory path itself is matched literally (a directory named
+`qc[1]` is not a class).
 
 ### Custom Wildcards
 

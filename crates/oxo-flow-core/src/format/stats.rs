@@ -70,10 +70,7 @@ pub fn workflow_stats_with_prefer(
         }
     }
 
-    let (dependency_count, parallel_groups, max_depth) = match WorkflowDag::from_rules_with_config(
-        &config.rules,
-        &config.config_placeholder_values(),
-    ) {
+    let (dependency_count, parallel_groups, max_depth) = match WorkflowDag::from_config(config) {
         Ok(dag) => {
             let groups = dag.parallel_groups().unwrap_or_default();
             // Depth = level count, the same definition `DagMetrics`

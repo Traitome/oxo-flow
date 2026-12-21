@@ -411,10 +411,7 @@ fn ensure_acyclic_after_connect(new_toml: &str, from: &str, to: &str) -> Result<
         // Parse failures are reported by the validation gate below.
         return Ok(());
     };
-    match oxo_flow_core::dag::WorkflowDag::from_rules_with_config(
-        &config.rules,
-        &config.config_placeholder_values(),
-    ) {
+    match oxo_flow_core::dag::WorkflowDag::from_config(&config) {
         Err(oxo_flow_core::OxoFlowError::CycleDetected { details }) => Err(format!(
             "Connecting '{from}' → '{to}' would create a cycle ({details})"
         )),

@@ -148,14 +148,122 @@ Rules are judged per sample:
   absent from `output`), and downstream `expand_inputs` consumers read
   them during the run, so they are not "missing".
 - Optional rules (`optional = true` / `optional = "any"`) do not block
-  readiness — the executor skips them when their inputs are absent, and both
-  `validate --json` and `dry-run --json` classify such rules under
-  `optional_skipped` (`[{"rule": "...", "missing": ["..."]}]`) instead of
-  `missing_inputs` when judging the same effective config and workdir. The preview plan marks the rule `[skip: optional inputs
-  missing]` so it matches execution. (In local `run`, a required
-  non-optional downstream blocked directly or transitively by such a skip
-  fails the run at execution time; the `run --profile` cluster driver does
-  not evaluate `optional_inputs_missing`. See
+  readiness — the executor skips them only when their inputs are still
+  absent when the rule runs. Plan-time classification (shared by `dry-run`
+  and `validate --json`) evaluates rules in topological order and treats an
+  optional input as satisfiable when it exists on disk **or** is covered by a
+  declared output of an earlier rule in the plan that will run or preserve
+  outputs (exact path, glob-input match, protected shell-glob claim, or
+  directory path; `{config.*}` expanded; issue #1667). Ordinary `output`
+  entries are literal file paths: `data[1].txt` matches only that exact
+  filename and never claims `data1.txt`. Plain inputs containing glob
+  metacharacters remain shell-glob patterns — `input = ["data[1].txt"]`
+  matches `data1.txt`, not the literal file `data[1].txt` (escape it as
+  `data[[]1].txt` to match the literal name). Only `protected_output`
+  declarations opt into shell-glob semantics (`ref/*.secret`), and they are
+  DAG producer claims too, so the producer is ordered before its consumers
+  regardless of rule names or `priority`; protected glob claims satisfy
+  concrete/glob/directory inputs, matching directory filters and glob inputs
+  by pattern overlap (`ref/*.secret` overlaps `a*` or `ref/a*.secret`), while
+  disjoint spellings do not match (issue #1668). That overlap is optimistic
+  plan-time satisfaction, not a guarantee of concrete files: a producer
+  declaring `ref/*.secret` that later writes only `ref/a.secret` can make an
+  overlapping `ref/b*` consumer look satisfiable in the preview while `run`
+  checks the actual files and skips it; disjoint patterns are still rejected.
+  Plain glob-shaped inputs (`data[1].txt`, `data*.txt`) are shell-glob
+  patterns, not literal paths; validate/W020 do not flag the pattern text of
+  syntactically valid globs as missing, while malformed globs (`ref/[abc`,
+  `ref/a**b`) are reported missing consistently by lint, validate, dry-run,
+  and run.
+  Only outputs that still exist on disk count for
+  up-to-date/preserved or fresh-skipped rules; preserved shell-glob
+  declarations are expanded to their concrete existing files, so a surviving
+  sibling never credits a deleted one and a deleted `protected_output` does
+  not satisfy a consumer. Preserved/tombstone
+  `Skipped` also dominates optional missing inputs unless a recorded
+  non-ancient input went missing (manifest invalidation); `ancient` inputs do
+  not invalidate a preserved rule. Rules skipped by `when`, zero scatter
+  fan-out, tombstone deletion, or an optional skip itself — and non-optional
+  rules **blocked** by a skipped optional chain (#1624) — do not satisfy a
+  consumer, so a downstream optional rule fed by a blocked rule is classified
+  `SkippedOptional` too; blocked non-optional rules appear in the plan as
+  `skip` with reason `blocked by skipped optional upstream '<root>'` (machine
+  tag `skip-blocked-optional-dependency`). The executor runs the optional-input
+  gate before freshness, so an optional rule with a fresh output and an absent
+  optional input is also `SkippedOptional`, not `skip-fresh`. Optional rules
+  whose inputs are genuinely absent (no planned producer) are classified
+  under `optional_skipped` (`[{"rule": "...", "missing": ["..."]}]`) instead
+  of `missing_inputs`, and the preview plan marks them
+  `[skip: optional inputs missing]` so a clean tree agrees with `run` for
+  concrete planned producers (protected-glob overlap is optimistic; see
+  above). A
+  patterned `input = { path = "...", pattern = "..." }` directory input is
+  satisfied only by a directory containing a matching entry (or a planned
+  output matching the pattern); a filter matching a directory entry
+  (including an empty subdirectory) counts as present, while a directory with
+  no matching entry counts as missing for required and optional rules alike
+  across dry-run, validate/W020, readiness, the run preflight, and the
+  executor's optional gate. The `pattern`
+  filter is `{config.*}`-expanded, supports glob character classes/ranges
+  (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge cases like
+  `glob::glob`, and `**` is recursive in both the filesystem walk and the
+  DAG/overlap matcher: a `**` path component matches any depth including
+  zero, so a trailing `/**` matches direct files as well as nested ones while
+  still requiring at least one component (it does not match the prefix
+  directory itself); a pattern ending in `/` matches directory entries
+  (`**/`, `sub/**/`, `**/sub/`, `**/*.secret/`). Recursive patterns normalize
+  `./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes
+  (including bracket-escaped literal components such as `qc[[]1]`) prune the
+  walk to their own subtree; bracket-escaped spellings that would resolve to
+  `..` (`[.][.]`, `[.].`, `.[.]`) do not traverse parents (only a raw `..`
+  component does). Directory-input path spellings normalize `.`/`./`,
+  repeated `/`, and `/./` for both declared paths and literal producer outputs;
+  a relative-root directory input matches only relative outputs strictly
+  below it, and an empty expanded input (for example `{config.extra}`
+  defaulting to `""`) contributes no edge or missing-source requirement.
+  The recursive walk follows symlinked directories using an ancestor-chain
+  canonical-path cycle guard — distinct aliases are each enumerated while loops
+  terminate; patterns whose literal root resolves through a loop alias to a
+  lexical ancestor (for example `b/loop/**/*.txt` with `b/loop -> ..`) are
+  excluded entirely rather than traversed. It skips unreadable child subtrees
+  with a warning (deduplicated per path for the process lifetime; each CLI
+  command is a separate process) so readable matches survive; an unreadable
+  literal root yields no matches (snapshot/collection reports the root read
+  error), and non-recursive patterns keep `glob::glob` stat semantics, so `*/`
+  can match an unreadable child directory that recursive `**/` skips. Matched
+  unreadable child directories in non-recursive patterns are skipped during
+  manifest collection while readable matches remain recorded. Unfiltered
+  directory inputs follow snapshot branch semantics: a real directory must be
+  listable, a stat-able symlink to a directory is accepted as a single entry,
+  and a declared `FilePatterns::Dir` on a regular file is missing/skipped
+  consistently; a listable but non-traversable directory (for example mode
+  `400`) remains present, skips stat-inaccessible children with warnings, and
+  may record an empty or partial manifest (best-effort change tracking). It
+  also skips entries
+  whose target cannot be stat'ed (dangling symlinks) and non-UTF-8 names, so
+  they never count as present in readiness, validate/W020, dry-run, optional
+  gates, run, or preserved shell-glob expansion (unfiltered directory scans
+  ignore dangling symlinks too). Malformed patterns — unterminated classes or
+  holes such as `[abc` and `a**b`, and classes containing `/` such as
+  `ref/[/]` or `ref/[a/b]` that `glob::glob` rejects when splitting path
+  components — match nothing and are unresolvable consistently across
+  dry-run, validate, readiness, and the executor. A missing-source refusal for
+  an unmatched directory pattern names the pattern; unfiltered directory-shaped
+  inputs (declared `Dir` without a filter, `Dir` on a regular file, or plain
+  trailing-slash/trailing-`/.`/extensionless paths) use `input directory
+  '<path>' does not exist` wording instead of calling them missing files.
+  A fixed directory path containing glob metacharacters
+  (e.g. `qc[1]`) is matched literally — including a `FilePatterns::Dir`
+  form with no `pattern` (missing such a directory is a missing source and
+  its contents are tracked in the input manifest). If a genuinely
+  skipped optional rule leaves a **required** non-optional downstream rule
+  blocked (directly or transitively), the plan is **not runnable**: the
+  required consumer is listed in `blocked` with `code: "OPTIONAL_DEPENDENCY"` /
+  `kind: "optional_dependency"` and dry-run exits non-zero, matching the local
+  `run` failure (issue #1624). Optional dependents and `required = false`
+  dependents do not block the plan.
+  (This gate is local-only: the `run --profile` cluster driver does not
+  evaluate `optional_inputs_missing`. See
   [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).)
 - Remote storage URIs (`s3://…`, `gs://…`, …) are unknown locally and never
   counted as missing local paths for optional classification; for
@@ -184,7 +292,9 @@ Rules are judged per sample:
   non-directory or dangling symlink in the target parent chain), and workdirs
   inside the workflow repo are not counted as materialized, so the readiness
   report and per-rule status agree on which external inputs are present
-  (issue #1644).
+  (issue #1644). Trailing-slash plain inputs are literal directories even when
+  their names contain glob metacharacters (`qc[1]/S1/`), so readiness checks
+  `workdir.join(input)` directly instead of treating them as absent patterns.
 - `--samples ready` previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.
 - When **zero** samples are ready the preview is an empty no-op: the command
@@ -294,9 +404,12 @@ When blocked, the plan still renders (so the broken rule and its command are
 visible), but `dry-run` exits non-zero **after** printing its (human or
 `--json`) plan document, and it does not print the `To execute: oxo-flow run
 …` suggestion (an explicit `plan is not runnable` line replaces it). Optional
-rules with absent inputs are not blockers; they are classified as
-`SkippedOptional` / `skip-optional-inputs` (`optional_skipped` in JSON) and
-the rest of the plan stays runnable.
+rules with absent inputs are not blockers by themselves; they are classified
+as `SkippedOptional` / `skip-optional-inputs` (`optional_skipped` in JSON)
+and the rest of the plan stays runnable. The exception is a genuinely skipped
+optional rule blocking a **required** non-optional downstream rule (directly
+or transitively): `run` fails that rule under the #1624 contract, so the plan
+adds an `OPTIONAL_DEPENDENCY` blocker and is not runnable.
 
 `--json` adds these top-level fields:
 
@@ -320,6 +433,16 @@ the rest of the plan stays runnable.
     "message": "rule 'consume': input 'data/raw.txt' does not exist and no rule produces it"
   },
   {
+    "code": "OPTIONAL_DEPENDENCY",
+    "kind": "optional_dependency",
+    "rule": "consumer",
+    "dependency": "opt",
+    "optional_upstream": "opt",
+    "missing": ["data/absent.txt"],
+    "message": "required rule 'consumer' depends on skipped optional rule 'opt' (missing: data/absent.txt) — run would fail with the rule blocked by the skipped upstream dependency",
+    "suggestion": "provide the optional rule's missing input(s), add fallback input to an optional = \"any\" rule, make the dependent optional or required = false, or gate it with a when condition"
+  },
+  {
     "code": "CLUSTER_SCRATCH",
     "kind": "cluster_plan_gate",
     "directive": "scratch = true",
@@ -339,8 +462,13 @@ entries use `code: "E011"` / `kind: "shell_safety"` for shell-safety blocks,
 cannot be prepared (run fails the rule before spawn), `code:
 "WILDCARD_INJECTION"` / `kind: "wildcard_validation"` for rejected wildcard
 values/instance bindings, `code: "MISSING_SOURCE"` /
-`kind: "missing_source"` for absent required sources, and the cluster plan
-gates (`kind: "cluster_plan_gate"`) with
+`kind: "missing_source"` for absent required sources,
+`code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"` for a required
+non-optional rule blocked by a genuinely skipped optional upstream (fields
+`rule`, `dependency` — the direct skipped upstream dependency —
+`optional_upstream` — the root skipped optional producer — `missing`, and the
+shared `message` / `suggestion`), and the cluster plan gates (`kind:
+"cluster_plan_gate"`) with
 `code: "CLUSTER_CHECKPOINT_REENTRY"` / `"CLUSTER_LOCALRULE"` /
 `"CLUSTER_SCRATCH"` (rule directives; `directive`, `rules` sorted
 offenders; `rule` is also present when exactly one rule declares it) or
@@ -618,7 +746,8 @@ Status values: `run-never-completed`, `run-input-changed`,
 `run-config-changed`, `run-outputs-missing`, `run-cascaded`,
 `run-cascaded-upstream`, `run-forced`, `run-interrupted`,
 `run-output-verification-failed`, `skip`, `skip-fresh`,
-`skip-when-condition`, `skip-optional-inputs`.
+`skip-when-condition`, `skip-optional-inputs`,
+`skip-blocked-optional-dependency`.
 The metadata contract appears under the top-level keys
 `"metadata"` (the same stable, sorted findings array `validate --json`
 reports — see the [metadata contract reference](../reference/workflow-format.md#metadata-contract-workflowmetadata_schema))
@@ -656,7 +785,10 @@ for CI scripts and tooling that today grep the colored text:
 `status` ∈ `run | skip | rerun` matches the stderr bracket prefix;
 `reason` carries the status text. Optional rules whose inputs are absent use
 `skip` with reason `optional inputs missing` (machine tag
-`skip-optional-inputs`), and strict-verification failures use `run` with
+`skip-optional-inputs`), non-optional rules blocked by a skipped optional
+chain use `skip` with reason `blocked by skipped optional upstream '<root>'`
+(machine tag `skip-blocked-optional-dependency`), and strict-verification
+failures use `run` with
 reason `strict output verification failed: …` (machine tag
 `run-output-verification-failed`). `environment` names the backend the
 resolver selects on this host for the rule's effective environment —
@@ -685,8 +817,10 @@ field and semantics `validate --json` reports when both judge the same
 effective config and workdir, so a CI gate sees the static unproducible
 inputs without parsing the human text. Optional rules'
 missing inputs are classified separately under `optional_skipped` (same shape
-and contents as `validate --json` under the same effective config/workdir)
-and never appear in `missing_inputs`; `runnable` and `blocked` mirror the
+and contents as `validate --json` under the same effective config/workdir;
+inputs that are declared outputs of an earlier planned rule that will run or
+preserve outputs are satisfiable and not listed, issue #1667) and never
+appear in `missing_inputs`; `runnable` and `blocked` mirror the
 refusal gates described in
 [Runnability and refusal parity](#runnability-and-refusal-parity). Directory
 inputs
