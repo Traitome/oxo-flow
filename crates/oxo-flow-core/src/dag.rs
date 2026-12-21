@@ -362,6 +362,12 @@ impl WorkflowDag {
                     // same logical path expressed through different config keys
                     // still connects (see from_rules_with_config).
                     let input = expand(input);
+                    // An empty config-optional input contributes no edge and
+                    // is not a workdir-root directory (issue #1668 tenth
+                    // review).
+                    if input.is_empty() {
+                        return;
+                    }
                     // A malformed declared directory filter is unresolvable:
                     // it matches nothing, not even an exact same-string output
                     // (issue #1668).
@@ -506,6 +512,9 @@ impl WorkflowDag {
                 // path "live" in another instance, and the consumer is still
                 // expected to run with an empty channel (issue #1378).
                 let expanded = expand(input);
+                if expanded.is_empty() {
+                    continue;
+                }
                 if !rule
                     .expand_inputs_baked
                     .iter()
@@ -2233,9 +2242,13 @@ fn glob_syntax_is_valid(pattern: &str) -> bool {
 /// Shared path-spelling normalizer for directory inputs, literal outputs,
 /// and protected paths (issue #1668 ninth review): drop empty and `.`
 /// components while preserving a leading `/`, a trailing `/` on non-root
-/// paths, `..`, and literal glob metacharacters. Relative root spellings
-/// (`.`, `./`, `./.`) normalize to the empty root prefix.
+/// paths, `..`, and literal glob metacharacters. Raw empty stays empty,
+/// distinct from relative root spellings (`.`, `./`, `./.`), which normalize
+/// to `.`/`./` (issue #1668 tenth review).
 pub(crate) fn normalize_path_spelling(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
     let absolute = path.starts_with('/');
     let trailing_slash = path.ends_with('/');
     let components: Vec<&str> = path
@@ -2243,10 +2256,13 @@ pub(crate) fn normalize_path_spelling(path: &str) -> String {
         .filter(|component| !component.is_empty() && *component != ".")
         .collect();
     if components.is_empty() {
-        return if absolute {
-            "/".to_string()
+        if absolute {
+            return "/".to_string();
+        }
+        return if trailing_slash {
+            "./".to_string()
         } else {
-            String::new()
+            ".".to_string()
         };
     }
     let mut normalized = if absolute {
@@ -2266,11 +2282,7 @@ pub(crate) fn normalize_path_spelling(path: &str) -> String {
 pub(crate) fn normalize_glob_pattern(pattern: &str) -> String {
     let normalized = normalize_path_spelling(pattern);
     if normalized.is_empty() {
-        return if pattern.ends_with('/') {
-            "./".to_string()
-        } else {
-            ".".to_string()
-        };
+        return ".".to_string();
     }
     normalized
 }
@@ -2329,6 +2341,12 @@ pub(crate) fn literal_glob_component(component: &str) -> Option<String> {
         }
     }
     if literal.is_empty() || literal == "." {
+        return None;
+    }
+    // Only a raw explicit `..` component may traverse to the parent
+    // directory; escaped spellings such as `[.][.]`, `[.].`, or `.[.]`
+    // must not turn into parent traversal (issue #1668 tenth review).
+    if literal == ".." && component != ".." {
         return None;
     }
     Some(literal)
@@ -2871,6 +2889,19 @@ fn protected_glob_matches_directory(
         return false;
     }
     let base = dir_path.trim_end_matches('/');
+    if base.is_empty() && !dir_path.starts_with('/') {
+        let normalized_pattern = normalize_glob_pattern(output_pattern);
+        let trimmed = normalized_pattern.trim_end_matches('/');
+        if normalized_pattern.starts_with('/')
+            || normalized_pattern
+                .split('/')
+                .any(|component| component == "..")
+            || trimmed.is_empty()
+            || trimmed == "."
+        {
+            return false;
+        }
+    }
     let relative_filter = filter.unwrap_or("**");
     let target = if base.is_empty() {
         if dir_path.starts_with('/') {
@@ -2902,6 +2933,11 @@ const KNOWN_FILE_EXTENSIONS: &[&str] = &[
 /// strings fall back to this check: an explicit trailing slash, or a last
 /// path component without a known file extension.
 pub(crate) fn looks_like_directory(path: &str) -> bool {
+    // A raw empty config-optional input contributes nothing — do not turn it
+    // into the workdir root (issue #1668 tenth review).
+    if path.is_empty() {
+        return false;
+    }
     if path.ends_with('/') {
         return true;
     }
@@ -2910,7 +2946,7 @@ pub(crate) fn looks_like_directory(path: &str) -> bool {
     // review). The relative root `.` is a directory; `..` keeps the legacy
     // non-directory handling here (E009 rejects traversal paths separately).
     let normalized = normalize_path_spelling(path);
-    if normalized.is_empty() {
+    if normalized == "." || normalized == "./" {
         return true;
     }
     let trimmed = normalized.trim_end_matches('/');
@@ -3024,6 +3060,7 @@ struct DirectoryInputMatcher {
     prefix: String,
     raw_filter: Option<String>,
     filter: DirectoryFilter,
+    empty_path: bool,
 }
 
 /// A declared directory input's optional filter. An absent filter matches
@@ -3041,10 +3078,15 @@ impl DirectoryInputMatcher {
         // Normalize path spelling so `.`, `./`, `./ref`, `ref/.`, rewritten
         // slashes, and literal metacharacter names all name the same literal
         // directory; relative root spellings normalize to the empty prefix
-        // (issue #1668 ninth review).
+        // (issue #1668 ninth review). Raw empty stays invalid rather than
+        // becoming the workdir root (issue #1668 tenth review).
         let normalized = normalize_path_spelling(dir_path);
+        let empty_path = normalized.is_empty();
+        let root_spelling = normalized == "." || normalized == "./";
         let base = if normalized == "/" {
             "/".to_string()
+        } else if empty_path || root_spelling {
+            String::new()
         } else {
             normalized.trim_end_matches('/').to_string()
         };
@@ -3071,10 +3113,14 @@ impl DirectoryInputMatcher {
             prefix,
             raw_filter,
             filter,
+            empty_path,
         }
     }
 
     fn matches(&self, output: &str, output_is_glob_pattern: bool) -> bool {
+        if self.empty_path {
+            return false;
+        }
         if output_is_glob_pattern && has_glob_chars(output) {
             return protected_glob_matches_directory(
                 output,
@@ -3086,7 +3132,29 @@ impl DirectoryInputMatcher {
     }
 
     fn matches_literal(&self, output: &str) -> bool {
+        if self.empty_path {
+            return false;
+        }
         let normalized_output = normalize_path_spelling(output);
+        if !self.dir_path.starts_with('/') {
+            // Relative directory inputs only match outputs that stay relative
+            // and cannot escape through `..` (issue #1668 tenth review).
+            if normalized_output.starts_with('/')
+                || normalized_output
+                    .split('/')
+                    .any(|component| component == "..")
+            {
+                return false;
+            }
+        }
+        if self.dir_path.is_empty() {
+            // Relative root must still match a real path strictly below it;
+            // empty/`.` outputs are the root itself, not an entry under it.
+            let trimmed = normalized_output.trim_end_matches('/');
+            if trimmed.is_empty() || trimmed == "." {
+                return false;
+            }
+        }
         normalized_output
             .strip_prefix(&self.prefix)
             .is_some_and(|suffix| match &self.filter {
@@ -3097,7 +3165,7 @@ impl DirectoryInputMatcher {
     }
 
     fn is_resolvable(&self) -> bool {
-        !matches!(self.filter, DirectoryFilter::Invalid)
+        !self.empty_path && !matches!(self.filter, DirectoryFilter::Invalid)
     }
 }
 
@@ -3128,7 +3196,7 @@ fn output_matches_input(
     kind: &InputPathKind,
     output_is_glob_pattern: bool,
 ) -> bool {
-    if !kind.dir_filter_is_valid() {
+    if input.is_empty() || !kind.dir_filter_is_valid() {
         return false;
     }
     let input_is_glob = matches!(kind, InputPathKind::Plain) && plain_input_is_glob(input);
@@ -3138,7 +3206,10 @@ fn output_matches_input(
         }
         return glob_pattern_to_regex(input).is_some_and(|re| re.is_match(output));
     }
-    if output == input {
+    let normalized_input = normalize_path_spelling(input);
+    let relative_root_input = (normalized_input == "." || normalized_input == "./")
+        && (matches!(kind, InputPathKind::Dir { .. }) || looks_like_directory(input));
+    if output == input && !relative_root_input {
         return true;
     }
     match kind {
@@ -3310,11 +3381,14 @@ fn input_is_produced_excluding_impl(
     kind: InputPathKind,
     excluded_outputs: Option<&HashSet<String>>,
 ) -> bool {
-    if !kind.dir_filter_is_valid() {
+    if input.is_empty() || !kind.dir_filter_is_valid() {
         return false;
     }
     let input_is_glob = matches!(&kind, InputPathKind::Plain) && plain_input_is_glob(input);
-    if !input_is_glob && produced.contains(input) {
+    let normalized_input = normalize_path_spelling(input);
+    let relative_root_input = (normalized_input == "." || normalized_input == "./")
+        && (matches!(&kind, InputPathKind::Dir { .. }) || looks_like_directory(input));
+    if !input_is_glob && !relative_root_input && produced.contains(input) {
         return true;
     }
     produced.iter().any(|output| {
@@ -5254,6 +5328,74 @@ mod tests {
             "qc/",
             InputPathKind::Plain
         ));
+    }
+
+    #[test]
+    fn empty_inputs_contribute_no_edges_or_root_matching() {
+        assert!(!looks_like_directory(""));
+        assert!(looks_like_directory("."));
+        assert!(looks_like_directory("./"));
+
+        let producer = make_rule("producer", vec![], vec!["a.txt"]);
+        let consumer = make_rule("consumer", vec!["{config.extra}"], vec!["b.txt"]);
+        let downstream = make_rule("downstream", vec!["b.txt"], vec!["c.txt"]);
+        let values = HashMap::from([("config.extra".to_string(), String::new())]);
+        let dag = WorkflowDag::from_rules_with_config(
+            &[producer.clone(), consumer.clone(), downstream.clone()],
+            &values,
+        )
+        .unwrap();
+        assert!(
+            dag.dependencies("consumer").unwrap().is_empty(),
+            "empty config-optional input must add no producer edge"
+        );
+        assert_eq!(dag.dependencies("downstream").unwrap(), vec!["consumer"]);
+        assert!(
+            dag.execution_order().is_ok(),
+            "empty input must not create a cycle"
+        );
+
+        let literal = make_rule("literal_consumer", vec![""], vec!["d.txt"]);
+        let dag2 = WorkflowDag::from_rules(&[producer.clone(), literal]).unwrap();
+        assert!(dag2.dependencies("literal_consumer").unwrap().is_empty());
+
+        let mut dir_consumer = make_rule("dir_consumer", vec![], vec!["e.txt"]);
+        dir_consumer.input = FilePatterns::Dir {
+            path: String::new(),
+            pattern: None,
+        };
+        let dag3 = WorkflowDag::from_rules(&[producer, dir_consumer]).unwrap();
+        assert!(
+            dag3.dependencies("dir_consumer").unwrap().is_empty(),
+            "empty declared directory path must match no producer"
+        );
+        assert!(!input_is_produced(
+            &HashSet::from(["a.txt".to_string()]),
+            "",
+            InputPathKind::Dir { filter: None }
+        ));
+        assert!(!DirectoryInputMatcher::new("", None).matches("a.txt", false));
+    }
+
+    #[test]
+    fn relative_root_directory_matcher_rejects_absolute_and_parent_outputs() {
+        let absolute: HashSet<String> = ["/tmp/abs.txt".to_string()].into_iter().collect();
+        let parent: HashSet<String> = ["../outside.txt".to_string()].into_iter().collect();
+        let root_self: HashSet<String> = [".".to_string()].into_iter().collect();
+        let empty: HashSet<String> = ["".to_string()].into_iter().collect();
+        let relative: HashSet<String> = ["a.txt".to_string()].into_iter().collect();
+        for filter in [None, Some("**/*.txt".to_string())] {
+            let kind = InputPathKind::Dir { filter };
+            for produced in [&absolute, &parent, &root_self, &empty] {
+                assert!(
+                    !input_is_produced(produced, ".", kind.clone()),
+                    "root matcher must reject {produced:?} for {kind:?}"
+                );
+            }
+            assert!(input_is_produced(&relative, ".", kind));
+        }
+        assert!(!input_is_produced(&absolute, ".", InputPathKind::Plain));
+        assert!(!input_is_produced(&parent, ".", InputPathKind::Plain));
     }
 
     #[test]

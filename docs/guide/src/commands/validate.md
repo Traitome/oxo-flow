@@ -179,14 +179,20 @@ nested ones while requiring at least one component, and patterns ending in `/`
 match directory entries) in both the filesystem walk and producer matching.
 Recursive patterns normalize `./`, repeated `/`, and `/./` like `glob::glob`,
 and literal prefixes (including bracket-escaped literal components such as
-`qc[[]1]`) prune the walk to their subtree. Directory-input path spellings
-normalize `.`/`./`, repeated `/`, and `/./`. The recursive walk follows
-symlinked directories with ancestor-chain cycle detection (distinct aliases
-each enumerated, loops terminated; a pattern whose literal root resolves
-through a loop alias to a lexical ancestor is excluded entirely) and skips
-unreadable child subtrees so readable matches survive (an unreadable literal
-root remains an explicit error). It excludes dangling symlinks and non-UTF-8
-names so they never count as present. A fixed
+`qc[[]1]`) prune the walk to their subtree; bracket-escaped spellings that
+would resolve to `..` (`[.][.]`, `[.].`, `.[.]`) do not traverse parents (only
+a raw `..` component does). Directory-input path spellings normalize `.`/`./`,
+repeated `/`, and `/./`; a relative-root directory input matches only relative
+outputs strictly below it, and an empty expanded input contributes no edge or
+missing-source requirement. The recursive walk follows symlinked directories
+with ancestor-chain cycle detection (distinct aliases each enumerated, loops
+terminated; a pattern whose literal root resolves through a loop alias to a
+lexical ancestor is excluded entirely) and skips unreadable child subtrees
+with a warning so readable matches survive; an unreadable literal root yields
+no matches (snapshot/collection reports the root read error), and
+non-recursive patterns keep `glob::glob` stat semantics, so `*/` can match an
+unreadable child directory that recursive `**/` skips. It excludes dangling
+symlinks and non-UTF-8 names so they never count as present. A fixed
 directory name containing glob metacharacters (e.g. `qc[1]`) is
 matched literally — a `FilePatterns::Dir` without `pattern` is also a literal
 fixed directory and reports a missing source when absent. Malformed filters

@@ -214,19 +214,26 @@ Rules are judged per sample:
   (`**/`, `sub/**/`, `**/sub/`, `**/*.secret/`). Recursive patterns normalize
   `./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes
   (including bracket-escaped literal components such as `qc[[]1]`) prune the
-  walk to their own subtree. Directory-input path spellings normalize `.`/`./`,
-  repeated `/`, and `/./` for both declared paths and literal producer outputs.
+  walk to their own subtree; bracket-escaped spellings that would resolve to
+  `..` (`[.][.]`, `[.].`, `.[.]`) do not traverse parents (only a raw `..`
+  component does). Directory-input path spellings normalize `.`/`./`,
+  repeated `/`, and `/./` for both declared paths and literal producer outputs;
+  a relative-root directory input matches only relative outputs strictly
+  below it, and an empty expanded input (for example `{config.extra}`
+  defaulting to `""`) contributes no edge or missing-source requirement.
   The recursive walk follows symlinked directories using an ancestor-chain
   canonical-path cycle guard — distinct aliases are each enumerated while loops
   terminate; patterns whose literal root resolves through a loop alias to a
   lexical ancestor (for example `b/loop/**/*.txt` with `b/loop -> ..`) are
   excluded entirely rather than traversed. It skips unreadable child subtrees
-  so readable matches survive (an unreadable literal root remains an explicit
-  error), and skips entries whose target cannot be stat'ed (dangling symlinks)
-  and non-UTF-8 names, so they never count as present in readiness,
-  validate/W020, dry-run, optional gates, run, or preserved shell-glob
-  expansion (unfiltered directory scans ignore dangling symlinks too).
-  Malformed patterns — unterminated classes or
+  with a warning so readable matches survive; an unreadable literal root yields
+  no matches (snapshot/collection reports the root read error), and
+  non-recursive patterns keep `glob::glob` stat semantics, so `*/` can match an
+  unreadable child directory that recursive `**/` skips. It also skips entries
+  whose target cannot be stat'ed (dangling symlinks) and non-UTF-8 names, so
+  they never count as present in readiness, validate/W020, dry-run, optional
+  gates, run, or preserved shell-glob expansion (unfiltered directory scans
+  ignore dangling symlinks too). Malformed patterns — unterminated classes or
   holes such as `[abc` and `a**b`, and classes containing `/` such as
   `ref/[/]` or `ref/[a/b]` that `glob::glob` rejects when splitting path
   components — match nothing and are unresolvable consistently across

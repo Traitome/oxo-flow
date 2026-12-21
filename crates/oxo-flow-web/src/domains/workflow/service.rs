@@ -221,7 +221,8 @@ pub fn validate_pipeline(
             .and_then(|by_template| by_template.get(&rule.name));
         for input in &rule.input {
             let expanded = oxo_flow_core::config::expand_config_vars_in_path(input, &config.config);
-            if expanded.contains('{')
+            if expanded.is_empty()
+                || expanded.contains('{')
                 || oxo_flow_core::dag::input_is_produced_excluding_paths(
                     &produced,
                     &expanded,

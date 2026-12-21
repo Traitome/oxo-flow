@@ -2224,18 +2224,27 @@ files as well as nested ones while requiring at least one component, and
 patterns ending in `/` match directory entries. Recursive patterns normalize
 `./`, repeated `/`, and `/./` like `glob::glob`, and literal prefixes
 (including bracket-escaped literal components such as `qc[[]1]`) prune the
-walk to their own subtree. Directory-input path spellings normalize `.`/`./`,
-repeated `/`, and `/./` for both declared paths and literal producer outputs.
-The recursive walk follows symlinked directories with ancestor-chain cycle
-detection — distinct aliases are each enumerated while loops terminate;
-patterns whose literal root resolves through a loop alias to a lexical
-ancestor (for example `b/loop/**/*.txt` with `b/loop -> ..`) are excluded
-entirely rather than traversed. It skips unreadable child subtrees so readable
-matches survive (an unreadable literal root remains an explicit error), and
-excludes dangling symlinks and non-UTF-8 names so they never count as present,
-including in unfiltered directory scans; malformed filters such as `[abc`,
-`a**b`, or classes containing `/` (`ref/[/]`, `ref/[a/b]`) match nothing and
-are unresolvable consistently across dry-run, validate, readiness, and run. A
+walk to their own subtree; bracket-escaped spellings that would resolve to
+`..` (`[.][.]`, `[.].`, `.[.]`) do not traverse parents (only a raw `..`
+component does). Directory-input path spellings normalize `.`/`./`, repeated
+`/`, and `/./` for both declared paths and literal producer outputs; a
+relative-root directory input matches only relative outputs strictly below it,
+and an empty expanded input (for example `{config.extra}` defaulting to `""`)
+contributes no edge or missing-source requirement. The recursive walk follows
+symlinked directories with ancestor-chain cycle detection — distinct aliases
+are each enumerated while loops terminate; patterns whose literal root
+resolves through a loop alias to a lexical ancestor (for example
+`b/loop/**/*.txt` with `b/loop -> ..`) are excluded entirely rather than
+traversed. It skips unreadable child subtrees with a warning so readable
+matches survive; an unreadable literal root yields no matches
+(snapshot/collection reports the root read error), and non-recursive patterns
+keep `glob::glob` stat semantics, so `*/` can match an unreadable child
+directory that recursive `**/` skips. It excludes dangling symlinks and
+non-UTF-8 names so they never count as present, including in unfiltered
+directory scans (unfiltered `FilePatterns::Dir` manifests also track readable
+files under unreadable children); malformed filters such as `[abc`, `a**b`,
+or classes containing `/` (`ref/[/]`, `ref/[a/b]`) match nothing and are
+unresolvable consistently across dry-run, validate, readiness, and run. A
 fixed directory name with glob
 metacharacters (e.g. `qc[1]`) is matched literally, including a
 `FilePatterns::Dir` with no `pattern` (whose contents are still tracked in
@@ -2739,19 +2748,27 @@ files as well as nested ones while requiring at least one component, and bare
 directory entries (`**/`, `sub/**/`, `**/sub/`, `**/*.secret/`). Recursive
 patterns normalize `./`, repeated `/`, and `/./` like `glob::glob`, and
 literal prefixes (including bracket-escaped literal components such as
-`qc[[]1]`) prune the walk to their own subtree. Directory-input path spellings
-normalize `.`/`./`, repeated `/`, and `/./` for declared paths and literal
-producer outputs. The recursive walk follows symlinked directories with
-ancestor-chain canonical-path cycle detection — distinct aliases are each
-enumerated while loops terminate; patterns whose literal root resolves through
-a loop alias to a lexical ancestor (for example `b/loop/**/*.txt` with
-`b/loop -> ..`) are excluded entirely rather than traversed. It skips
-unreadable child subtrees so readable matches survive (an unreadable literal
-root remains an explicit error), and excludes entries whose target cannot be
-stat'ed (dangling symlinks) and non-UTF-8 names, including in unfiltered
-directory scans, so they never count as present; malformed filters such as
-`[abc`, `a**b`, or classes containing `/` (`ref/[/]`, `ref/[a/b]`) match
-nothing.
+`qc[[]1]`) prune the walk to their own subtree; bracket-escaped spellings that
+would resolve to `..` (`[.][.]`, `[.].`, `.[.]`) do not traverse parents (only
+a raw `..` component does). Directory-input path spellings normalize `.`/`./`,
+repeated `/`, and `/./` for declared paths and literal producer outputs; a
+relative-root directory input matches only relative outputs strictly below
+it, and an empty expanded input (for example `{config.extra}` defaulting to
+`""`) contributes no edge or missing-source requirement (a literal empty
+declared `FilePatterns::Dir` path is rejected by validation). The recursive walk
+follows symlinked directories with ancestor-chain canonical-path cycle
+detection — distinct aliases are each enumerated while loops terminate;
+patterns whose literal root resolves through a loop alias to a lexical
+ancestor (for example `b/loop/**/*.txt` with `b/loop -> ..`) are excluded
+entirely rather than traversed. It skips unreadable child subtrees with a
+warning so readable matches survive; an unreadable literal root yields no
+matches (snapshot/collection reports the root read error), and non-recursive
+patterns keep `glob::glob` stat semantics, so `*/` can match an unreadable
+child directory that recursive `**/` skips. It also excludes entries whose
+target cannot be stat'ed (dangling symlinks) and non-UTF-8 names, including in
+unfiltered directory scans, so they never count as present; malformed filters
+such as `[abc`, `a**b`, or classes containing `/` (`ref/[/]`, `ref/[a/b]`)
+match nothing.
 The fixed directory path itself is matched literally (a directory named
 `qc[1]` is not a class).
 

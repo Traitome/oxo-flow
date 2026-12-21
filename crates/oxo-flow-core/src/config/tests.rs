@@ -159,6 +159,31 @@ fn valid_protected_output_patterns_pass_validation() {
 }
 
 #[test]
+fn literal_empty_directory_input_path_fails_validation() {
+    let toml = r#"
+        [workflow]
+        name = "empty-dir"
+
+        [[rules]]
+        name = "step"
+        input = { path = "", pattern = "**/*.txt" }
+        output = ["out.txt"]
+        shell = "touch out.txt"
+    "#;
+    let err = match WorkflowConfig::parse(toml) {
+        Err(err) => err,
+        Ok(config) => config
+            .validate()
+            .expect_err("empty declared directory path must fail validation"),
+    };
+    assert!(
+        err.to_string()
+            .contains("directory input path cannot be empty"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
 fn parse_full_workflow() {
     let config = WorkflowConfig::parse(FULL_WORKFLOW).unwrap();
     assert_eq!(config.workflow.name, "test-pipeline");

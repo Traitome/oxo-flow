@@ -361,6 +361,9 @@ impl SourceView<'_> {
     /// a source available; a symlink resolving to an existing file does
     /// (the workdir existence check follows it, matching direct reads).
     pub(crate) fn input_available(&self, rule: &Rule, input: &str) -> bool {
+        if input.is_empty() {
+            return false;
+        }
         match oxo_flow_core::dag::InputPathKind::of_with_config(rule, self.wildcard_values) {
             kind @ oxo_flow_core::dag::InputPathKind::Dir { .. } => {
                 let dir = self.workdir.join(input);

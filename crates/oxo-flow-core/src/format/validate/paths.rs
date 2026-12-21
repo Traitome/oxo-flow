@@ -198,6 +198,11 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             // and take the same existence check as `qc/` list-form inputs
             // (filter-aware producer matching below).
             let expanded_input = expand_config_vars_in_path(input, &config.config);
+            if expanded_input.is_empty() {
+                // Empty config-optional inputs contribute nothing (issue
+                // #1668 tenth review).
+                continue;
+            }
             checked_inputs.insert(expanded_input.clone());
             let is_dir_input = matches!(input_kind, crate::dag::InputPathKind::Dir { .. });
             // Syntactically valid plain glob-shaped inputs are shell-glob
@@ -247,7 +252,16 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                         crate::dag::InputPathKind::Dir { filter } => MissingInputShape::Directory {
                             filter: filter.as_deref(),
                         },
-                        crate::dag::InputPathKind::Plain => MissingInputShape::File,
+                        crate::dag::InputPathKind::Plain => {
+                            if !plain_glob_input
+                                && (expanded_input.ends_with('/')
+                                    || crate::dag::looks_like_directory(&expanded_input))
+                            {
+                                MissingInputShape::Directory { filter: None }
+                            } else {
+                                MissingInputShape::File
+                            }
+                        }
                     };
                     push_missing_input(
                         diagnostics,

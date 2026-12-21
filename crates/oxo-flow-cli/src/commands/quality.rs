@@ -1350,6 +1350,9 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
             .and_then(|by_template| by_template.get(&rule.name));
         for input in &rule.input {
             let expanded = expand(input);
+            if expanded.is_empty() {
+                continue;
+            }
             if expanded.contains('{') {
                 if !sample_domain_declared
                     && SAMPLE_PLACEHOLDERS.iter().any(|ph| input.contains(ph))
