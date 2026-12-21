@@ -150,12 +150,15 @@ preserved/tombstone `Skipped` status, and preserved rules' deleted
 `protected_output` side effects do not satisfy optional consumers or get
 reclassified as optional skips; an `ancient` missing input does not invalidate
 a preserved optional rule, while a recorded non-ancient input going missing
-does. A patterned
+does. Preserved shell-glob declarations expand to their concrete existing
+files only, so a deleted sibling is not credited. A patterned
 `input = { path = "...", pattern = "..." }` optional directory input is
 missing unless the directory contains a matching entry (or a planned output
-matches the pattern); the filter is `{config.*}`-expanded, `**` is recursive
-like `glob::glob`, and a fixed directory name containing glob metacharacters
-(e.g. `qc[1]`) is matched literally. Remote storage URIs are unknown
+matches the pattern); the filter is `{config.*}`-expanded, supports glob
+character classes/ranges and `**` recursively like `glob::glob`, and a fixed
+directory name containing glob metacharacters (e.g. `qc[1]`) is matched
+literally — a `FilePatterns::Dir` without `pattern` is also a literal fixed
+directory and reports a missing source when absent. Remote storage URIs are unknown
 locally (never missing); an unknown remote input also vetoes an
 `optional = "any"` skip in the shared classification. `validate` has no `--workdir` or
 config-override flags and always resolves relative inputs against the

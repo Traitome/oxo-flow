@@ -159,8 +159,10 @@ Rules are judged per sample:
   producer is ordered before its consumers regardless of rule names or
   `priority`, and glob claims satisfy concrete/glob/directory inputs
   (issue #1668). Only outputs that still exist on disk count for
-  up-to-date/preserved or fresh-skipped rules; a preserved rule's deleted
-  `protected_output` does not satisfy a consumer. Preserved/tombstone
+  up-to-date/preserved or fresh-skipped rules; preserved shell-glob
+  declarations are expanded to their concrete existing files, so a surviving
+  sibling never credits a deleted one and a deleted `protected_output` does
+  not satisfy a consumer. Preserved/tombstone
   `Skipped` also dominates optional missing inputs unless a recorded
   non-ancient input went missing (manifest invalidation); `ancient` inputs do
   not invalidate a preserved rule. Rules skipped by `when`, zero scatter
@@ -180,9 +182,13 @@ Rules are judged per sample:
   satisfied only by a directory containing a matching entry (or a planned
   output matching the pattern); an empty or non-matching directory counts as
   missing in both dry-run and the executor's optional gate. The `pattern`
-  filter is `{config.*}`-expanded, `**` is recursive like `glob::glob`, and a
-  fixed directory path containing glob metacharacters (e.g. `qc[1]`) is
-  matched literally. If a genuinely
+  filter is `{config.*}`-expanded, supports glob character classes/ranges
+  (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge cases like
+  `glob::glob`, and `**` is recursive; malformed/unclosed classes are
+  unresolvable. A fixed directory path containing glob metacharacters
+  (e.g. `qc[1]`) is matched literally — including a `FilePatterns::Dir`
+  form with no `pattern` (missing such a directory is a missing source and
+  its contents are tracked in the input manifest). If a genuinely
   skipped optional rule leaves a **required** non-optional downstream rule
   blocked (directly or transitively), the plan is **not runnable**: the
   required consumer is listed in `blocked` with `code: "OPTIONAL_DEPENDENCY"` /
@@ -671,7 +677,8 @@ Status values: `run-never-completed`, `run-input-changed`,
 `run-config-changed`, `run-outputs-missing`, `run-cascaded`,
 `run-cascaded-upstream`, `run-forced`, `run-interrupted`,
 `run-output-verification-failed`, `skip`, `skip-fresh`,
-`skip-when-condition`, `skip-optional-inputs`.
+`skip-when-condition`, `skip-optional-inputs`,
+`skip-blocked-optional-dependency`.
 The metadata contract appears under the top-level keys
 `"metadata"` (the same stable, sorted findings array `validate --json`
 reports — see the [metadata contract reference](../reference/workflow-format.md#metadata-contract-workflowmetadata_schema))

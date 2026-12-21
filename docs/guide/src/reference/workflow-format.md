@@ -2176,7 +2176,9 @@ producer's protected side effect always gets a real dependency edge and the
 producer runs first regardless of rule names or `priority`; fan-out
 `protected_output` templates are concretized with the same per-instance
 bindings readiness uses. Only outputs that still exist on disk count for
-preserved/up-to-date or fresh-skipped rules. Preserved/tombstone `Skipped`
+preserved/up-to-date or fresh-skipped rules; preserved shell-glob declarations
+expand to their concrete existing files, so a surviving sibling never proves a
+deleted path. Preserved/tombstone `Skipped`
 dominates optional missing inputs unless a recorded non-ancient input went
 missing (manifest invalidation); `ancient` inputs never invalidate a preserved
 rule (issue #1668). Producers skipped by a false
@@ -2192,9 +2194,13 @@ but an absent optional input is still `SkippedOptional` rather than
 `input = { path = "...", pattern = "..." }` optional directory input is
 satisfied only by a directory containing an entry matching the filter (or a
 planned output matching it); an empty or non-matching directory is missing in
-both planner and executor. The filter is `{config.*}`-expanded, `**` is
-recursive like `glob::glob`, and a fixed directory name with glob
-metacharacters (e.g. `qc[1]`) is matched literally. `validate --json` reads
+both planner and executor. The filter is `{config.*}`-expanded, supports glob
+character classes/ranges (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge
+cases like `glob::glob`, and `**` is recursive; malformed/unclosed classes
+are unresolvable. A fixed directory name with glob metacharacters (e.g.
+`qc[1]`) is matched literally, including a `FilePatterns::Dir` with no
+`pattern` (whose contents are still tracked in the input manifest and whose
+absence is a missing source). `validate --json` reads
 the default checkpoint read-only and silently for tombstone/preserved-output
 parity with dry-run. A clean-tree
 preview therefore agrees with `run`: an optional rule whose input an earlier

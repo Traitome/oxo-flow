@@ -361,12 +361,29 @@ impl SourceView<'_> {
     /// a source available; a symlink resolving to an existing file does
     /// (the workdir existence check follows it, matching direct reads).
     pub(crate) fn input_available(&self, rule: &Rule, input: &str) -> bool {
-        if is_glob_pattern(input) {
-            if !resolve_pattern_files(input, self.workdir).is_empty() {
-                return true;
+        match oxo_flow_core::dag::InputPathKind::of_with_config(rule, self.wildcard_values) {
+            oxo_flow_core::dag::InputPathKind::Dir { filter } => {
+                let dir = self.workdir.join(input);
+                let available = match filter.as_deref() {
+                    Some(filter) => {
+                        dir.is_dir()
+                            && oxo_flow_core::executor::checkpoint::glob_matches_under(&dir, filter)
+                    }
+                    None => dir.exists(),
+                };
+                if available {
+                    return true;
+                }
             }
-        } else if self.workdir.join(input).exists() {
-            return true;
+            oxo_flow_core::dag::InputPathKind::Plain => {
+                if is_glob_pattern(input) {
+                    if !resolve_pattern_files(input, self.workdir).is_empty() {
+                        return true;
+                    }
+                } else if self.workdir.join(input).exists() {
+                    return true;
+                }
+            }
         }
         let Some(source_dir) = self.linked_source_dir else {
             return false;

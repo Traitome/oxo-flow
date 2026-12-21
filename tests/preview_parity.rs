@@ -75,7 +75,8 @@ fn preview_plan(dir: &Path, dry_args: &[&str]) -> (HashSet<String>, HashSet<Stri
             Some("skip")
             | Some("skip-when-condition")
             | Some("skip-fresh")
-            | Some("skip-optional-inputs") => {
+            | Some("skip-optional-inputs")
+            | Some("skip-blocked-optional-dependency") => {
                 will_skip.insert(name);
             }
             other => panic!("unknown plan status {other:?} for {name}: {entry}"),

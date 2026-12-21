@@ -3241,6 +3241,7 @@ pub fn snapshot_input_manifest(
         if let Err(e) = collect_pattern_entries(
             &expanded,
             dir_filter.as_deref(),
+            matches!(rule.input, FilePatterns::Dir { .. }),
             workdir,
             &mut entries,
             memo,
@@ -3332,11 +3333,13 @@ pub fn missing_input_patterns(
         _ => None,
     };
     let mut missing = Vec::new();
+    let declared_dir = matches!(rule.input, FilePatterns::Dir { .. });
     for expanded in rendered_input_patterns(rule, wildcard_values) {
         let mut entries = std::collections::BTreeMap::new();
         if collect_pattern_entries(
             &expanded,
             dir_filter.as_deref(),
+            declared_dir,
             workdir,
             &mut entries,
             None,
@@ -3457,11 +3460,29 @@ pub fn glob_matches_under(base_dir: &Path, pattern: &str) -> bool {
 fn collect_pattern_entries(
     pattern: &str,
     dir_filter: Option<&str>,
+    declared_dir: bool,
     workdir: &Path,
     entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
     memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
 ) -> Result<()> {
     let full = workdir.join(pattern);
+
+    // Declared `FilePatterns::Dir` paths are fixed literal directories even
+    // when their name contains glob metacharacters (issue #1668); without a
+    // filter the whole directory is the input.
+    if declared_dir && dir_filter.is_none() {
+        if !full.exists() {
+            return Err(OxoFlowError::Execution {
+                rule: String::new(),
+                message: format!(
+                    "cannot verify input directory {}: it does not exist",
+                    full.display()
+                ),
+            });
+        }
+        insert_manifest_entry(&full, workdir, entries, memo)?;
+        return Ok(());
+    }
 
     // A Dir input with a filter globs inside the directory; the directory
     // itself must exist or the rule cannot be verified.

@@ -2167,23 +2167,43 @@ fn glob_pattern_to_regex(pattern: &str) -> Option<Regex> {
                 i += 1;
             }
             '[' => {
-                i += 1;
-                if i < chars.len() && chars[i] == '!' {
-                    re.push('^');
-                    i += 1;
+                // Mirror `glob::Pattern` bracket parsing: `[!...]` negates,
+                // a `]` immediately after `[`/`[!` is a literal member, an
+                // unclosed/invalid class is a compile error, and a class
+                // never matches a path separator.
+                let len = chars.len();
+                let mut negated = false;
+                let mut content: Option<(usize, usize)> = None;
+                if i + 4 <= len && chars[i + 1] == '!' {
+                    if let Some(j) = chars[i + 3..].iter().position(|c| *c == ']') {
+                        negated = true;
+                        content = Some((i + 2, i + 3 + j));
+                        i += j + 4;
+                    }
+                } else if i + 3 <= len
+                    && chars[i + 1] != '!'
+                    && let Some(j) = chars[i + 2..].iter().position(|c| *c == ']')
+                {
+                    content = Some((i + 1, i + 2 + j));
+                    i += j + 3;
                 }
-                let mut closed = false;
-                while i < chars.len() && chars[i] != ']' {
-                    re.push(chars[i]);
-                    i += 1;
-                }
-                if i < chars.len() {
-                    closed = true;
-                    i += 1;
-                }
-                re.push(']');
-                if !closed {
-                    return None; // unbalanced bracket — unresolvable
+                let Some((start, end)) = content else {
+                    return None; // invalid/unclosed class — unresolvable
+                };
+                let body = glob_class_body(&chars[start..end]);
+                if body.is_empty() {
+                    if negated {
+                        re.push_str("[^/]");
+                    } else {
+                        // Class contains only `/` or reversed ranges: glob
+                        // never matches a separator and reversed ranges match
+                        // nothing, so the whole class matches nothing.
+                        re.push_str("[^\\x{0}-\\x{10ffff}]");
+                    }
+                } else if negated {
+                    re.push_str(&format!("[^/{body}]"));
+                } else {
+                    re.push_str(&format!("[{body}]"));
                 }
             }
             c => {
@@ -2194,6 +2214,72 @@ fn glob_pattern_to_regex(pattern: &str) -> Option<Regex> {
     }
     re.push('$');
     Regex::new(&re).ok()
+}
+
+fn push_regex_class_char(body: &mut String, c: char) {
+    body.push_str(&format!("\\x{{{:x}}}", c as u32));
+}
+
+/// Push one glob range into a regex character class body; glob classes never
+/// match `/`, so a range crossing the separator is split around it. A
+/// reversed range matches nothing (glob-crate behavior) and contributes no
+/// characters.
+fn push_regex_class_range(body: &mut String, start: char, end: char) {
+    if start > end {
+        return;
+    }
+    let push_seg = |body: &mut String, a: char, b: char| {
+        if a == b {
+            push_regex_class_char(body, a);
+        } else {
+            body.push_str(&format!("\\x{{{:x}}}-\\x{{{:x}}}", a as u32, b as u32));
+        }
+    };
+    if start == '/' && end == '/' {
+        return;
+    }
+    if start == '/' {
+        if end >= '0' {
+            push_seg(body, '0', end);
+        }
+        return;
+    }
+    if end == '/' {
+        if start <= '.' {
+            push_seg(body, start, '.');
+        }
+        return;
+    }
+    if start < '/' && end > '/' {
+        if start <= '.' {
+            push_seg(body, start, '.');
+        }
+        if end >= '0' {
+            push_seg(body, '0', end);
+        }
+        return;
+    }
+    push_seg(body, start, end);
+}
+
+/// Translate one glob character-class body (ranges + singles, glob-crate
+/// rules) into regex class content using `\x{..}` escapes.
+fn glob_class_body(specs: &[char]) -> String {
+    let mut body = String::new();
+    let mut i = 0;
+    while i < specs.len() {
+        if i + 3 <= specs.len() && specs[i + 1] == '-' {
+            push_regex_class_range(&mut body, specs[i], specs[i + 2]);
+            i += 3;
+        } else {
+            let c = specs[i];
+            if c != '/' {
+                push_regex_class_char(&mut body, c);
+            }
+            i += 1;
+        }
+    }
+    body
 }
 
 /// File extensions that mark a concrete input path as a file, not a
@@ -4143,6 +4229,86 @@ mod tests {
             !tree.contains("1. "),
             "the tree must not be the old flat list: {tree}"
         );
+    }
+
+    #[test]
+    fn glob_pattern_to_regex_character_classes_match_glob_crate() {
+        let options = glob::MatchOptions {
+            case_sensitive: true,
+            require_literal_separator: true,
+            require_literal_leading_dot: false,
+        };
+        let cases: &[(&str, &[(&str, bool)])] = &[
+            (
+                "data[1].txt",
+                &[
+                    ("data1.txt", true),
+                    ("data[1].txt", false),
+                    ("data2.txt", false),
+                ],
+            ),
+            (
+                "ref/[ab].secret",
+                &[
+                    ("ref/a.secret", true),
+                    ("ref/b.secret", true),
+                    ("ref/c.secret", false),
+                ],
+            ),
+            (
+                "qc/[a-z]*.bam",
+                &[
+                    ("qc/a1.bam", true),
+                    ("qc/z.bam", true),
+                    ("qc/A1.bam", false),
+                ],
+            ),
+            (
+                "x[!ab].txt",
+                &[("xc.txt", true), ("xa.txt", false), ("x/.txt", false)],
+            ),
+            (
+                "x[^a].txt",
+                &[("x^.txt", true), ("xa.txt", true), ("xb.txt", false)],
+            ),
+            ("m[]].txt", &[("m].txt", true), ("m[.txt", false)]),
+            ("n[!]].txt", &[("na.txt", true), ("n].txt", false)]),
+            (
+                "d[-a].txt",
+                &[("d-.txt", true), ("da.txt", true), ("db.txt", false)],
+            ),
+            (
+                "e[a-].txt",
+                &[("ea.txt", true), ("e-.txt", true), ("eb.txt", false)],
+            ),
+            (
+                "r[.-0].txt",
+                &[("r..txt", true), ("r0.txt", true), ("r/.txt", false)],
+            ),
+            ("bad[abc.txt", &[("bad[abc.txt", false)]),
+            ("bad[!].txt", &[("bad!.txt", false)]),
+            ("rev[z-a].txt", &[("revz.txt", false), ("reva.txt", false)]),
+            ("neg[!z-a].txt", &[("negq.txt", true), ("neg/.txt", false)]),
+        ];
+        for (pattern, candidates) in cases {
+            let compiled = glob_pattern_to_regex(pattern);
+            if pattern.starts_with("bad") {
+                assert!(compiled.is_none(), "invalid class {pattern}");
+                continue;
+            }
+            let compiled = compiled.unwrap_or_else(|| panic!("{pattern} must compile"));
+            for (candidate, expected) in *candidates {
+                let glob_match = glob::Pattern::new(pattern)
+                    .map(|p| p.matches_with(candidate, options))
+                    .unwrap_or(false);
+                assert_eq!(glob_match, *expected, "glob crate {pattern} vs {candidate}");
+                assert_eq!(
+                    compiled.is_match(candidate),
+                    *expected,
+                    "regex {pattern} vs {candidate}"
+                );
+            }
+        }
     }
 
     #[test]

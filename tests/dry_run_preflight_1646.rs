@@ -2028,3 +2028,357 @@ shell = "cp out/b.txt out/c.txt"
         String::from_utf8_lossy(&executed.stderr)
     );
 }
+
+#[test]
+fn preserved_glob_protected_output_expands_to_existing_siblings() {
+    // Third-round SHOULD 1: preserved shell-glob declarations expand to
+    // concrete existing files, so one surviving sibling never credits a
+    // deleted one.
+    for delete_sibling in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("glob_preserved.oxoflow");
+        std::fs::write(
+            &wf,
+            r#"
+[workflow]
+name = "glob-preserved"
+version = "1.0.0"
+[[rules]]
+name = "a"
+output = ["out/a.txt"]
+protected_output = ["ref/*.secret"]
+shell = "mkdir -p out ref; echo a > out/a.txt; echo a > ref/a.secret; echo b > ref/b.secret"
+[[rules]]
+name = "b"
+optional = "any"
+input = ["ref/a.secret"]
+output = ["out/b.txt"]
+shell = "mkdir -p out; cp ref/a.secret out/b.txt"
+[[rules]]
+name = "c"
+input = ["out/b.txt"]
+output = ["out/c.txt"]
+shell = "cp out/b.txt out/c.txt"
+"#,
+        )
+        .unwrap();
+        let seed = oxo_flow()
+            .args(["run", "-t", "a", wf.to_str().unwrap(), "-j", "1"])
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        assert!(
+            seed.status.success(),
+            "seed failed:\n{}",
+            String::from_utf8_lossy(&seed.stderr)
+        );
+        if delete_sibling {
+            std::fs::remove_file(dir.path().join("ref/a.secret")).unwrap();
+        }
+        let (ok, dry, _) = json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+        let validate = oxo_flow()
+            .args(["validate", "--json", wf.to_str().unwrap()])
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        let validate_doc: serde_json::Value = serde_json::from_slice(&validate.stdout).unwrap();
+        let executed = oxo_flow()
+            .args(["run", wf.to_str().unwrap(), "-j", "1"])
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        if delete_sibling {
+            assert!(!ok, "deleted sibling must not be credited: {dry}");
+            assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+            assert_eq!(
+                dry["optional_skipped"],
+                serde_json::json!([{"rule": "b", "missing": ["ref/a.secret"]}]),
+                "{dry}"
+            );
+            assert_eq!(
+                validate_doc["optional_skipped"], dry["optional_skipped"],
+                "{validate_doc}"
+            );
+            assert!(!executed.status.success(), "blocked c must fail the run");
+            assert!(!dir.path().join("out/c.txt").exists());
+        } else {
+            assert!(ok, "both siblings exist: {dry}");
+            assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+            assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+            assert_eq!(
+                validate_doc["optional_skipped"],
+                serde_json::json!([]),
+                "{validate_doc}"
+            );
+            assert!(
+                executed.status.success(),
+                "{}",
+                String::from_utf8_lossy(&executed.stderr)
+            );
+            assert!(dir.path().join("out/c.txt").exists());
+        }
+    }
+}
+
+#[test]
+fn glob_character_class_filters_and_protected_outputs_match_run() {
+    // Third-round SHOULD 2: bracket classes work for Dir filters and
+    // protected_output claims across required and optional consumers.
+    for optional in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("class_filter.oxoflow");
+        let optional_flag = if optional { "optional = true" } else { "" };
+        let tail = if optional {
+            "\n[[rules]]\nname = \"zz_c\"\ninput = [\"out/used.txt\"]\noutput = [\"out/c.txt\"]\nshell = \"cp out/used.txt out/c.txt\"\n"
+        } else {
+            ""
+        };
+        std::fs::write(
+            &wf,
+            format!(
+                r#"
+[workflow]
+name = "class-filter"
+version = "1.0.0"
+[[rules]]
+name = "z_prep"
+output = ["qc/a.bam"]
+shell = "mkdir -p qc && echo a > qc/a.bam"
+[[rules]]
+name = "a_use"
+{optional_flag}
+input = {{ path = "qc", pattern = "[ab]*.bam" }}
+output = ["out/used.txt"]
+shell = "mkdir -p out && echo used > out/used.txt"
+{tail}
+"#
+            ),
+        )
+        .unwrap();
+        let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+        assert_eq!(
+            dry["runnable"],
+            serde_json::json!(true),
+            "optional={optional}: {dry}"
+        );
+        assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+        assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+        assert_eq!(dry["execution_order"][0], "z_prep", "{dry}");
+        let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+        assert_eq!(
+            validate["missing_inputs"],
+            serde_json::json!([]),
+            "{validate}"
+        );
+        assert_eq!(
+            validate["optional_skipped"],
+            serde_json::json!([]),
+            "{validate}"
+        );
+        let executed = oxo_flow()
+            .args(["run", wf.to_str().unwrap(), "-j", "1"])
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        assert!(
+            executed.status.success(),
+            "optional={optional}: {}",
+            String::from_utf8_lossy(&executed.stderr)
+        );
+        assert!(dir.path().join("out/used.txt").exists());
+    }
+
+    for optional in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("class_protected.oxoflow");
+        let optional_flag = if optional { "optional = true" } else { "" };
+        let tail = if optional {
+            "\n[[rules]]\nname = \"zz_c\"\ninput = [\"out/used.txt\"]\noutput = [\"out/c.txt\"]\nshell = \"cp out/used.txt out/c.txt\"\n"
+        } else {
+            ""
+        };
+        std::fs::write(
+            &wf,
+            format!(
+                r#"
+[workflow]
+name = "class-protected"
+version = "1.0.0"
+[[rules]]
+name = "z_prep"
+priority = 1
+output = ["out/z.txt"]
+protected_output = ["ref/[ab].secret"]
+shell = "mkdir -p out ref; echo z > out/z.txt; echo s > ref/a.secret"
+[[rules]]
+name = "a_use"
+priority = 10
+{optional_flag}
+input = ["ref/a.secret"]
+output = ["out/used.txt"]
+shell = "mkdir -p out && echo used > out/used.txt"
+{tail}
+"#
+            ),
+        )
+        .unwrap();
+        let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+        assert_eq!(
+            dry["runnable"],
+            serde_json::json!(true),
+            "optional={optional}: {dry}"
+        );
+        assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+        assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+        assert_eq!(dry["execution_order"][0], "z_prep", "{dry}");
+        let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+        assert_eq!(
+            validate["missing_inputs"],
+            serde_json::json!([]),
+            "{validate}"
+        );
+        assert_eq!(
+            validate["optional_skipped"],
+            serde_json::json!([]),
+            "{validate}"
+        );
+        let executed = oxo_flow()
+            .args(["run", wf.to_str().unwrap(), "-j", "1"])
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        assert!(
+            executed.status.success(),
+            "optional={optional}: {}",
+            String::from_utf8_lossy(&executed.stderr)
+        );
+        assert!(dir.path().join("out/used.txt").exists());
+    }
+}
+
+#[test]
+fn literal_dir_without_pattern_refuses_missing_and_tracks_manifest() {
+    // Third-round MINOR: FilePatterns::Dir without a filter still treats a
+    // metacharacter directory name literally — missing dirs are refused as
+    // missing sources and an existing dir's contents are tracked.
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("qc1")).unwrap();
+    std::fs::write(dir.path().join("qc1/dummy.txt"), "x").unwrap();
+    let wf = dir.path().join("literal_dir.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "literal-dir"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = { path = "qc[1]" }
+output = ["out.txt"]
+shell = "mkdir -p out && echo ran > out.txt"
+"#,
+    )
+    .unwrap();
+    let (ok, dry, dry_stderr) = json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+    assert!(!ok, "missing literal dir must refuse: {dry}");
+    assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+    assert_eq!(dry["missing_inputs"], serde_json::json!(["qc[1]"]), "{dry}");
+    let blocked = dry["blocked"].as_array().unwrap();
+    assert_eq!(blocked[0]["code"], "MISSING_SOURCE", "{dry}");
+    assert_eq!(blocked[0]["input"], "qc[1]", "{dry}");
+    assert!(dry_stderr.contains("input ✗: qc[1]"), "{dry_stderr}");
+    let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+    assert_eq!(
+        validate["missing_inputs"],
+        serde_json::json!(["qc[1]"]),
+        "{validate}"
+    );
+    let refused = oxo_flow()
+        .args(["run", wf.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        !refused.status.success(),
+        "run must refuse missing literal dir"
+    );
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("no rule produces it"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert!(!dir.path().join("out.txt").exists());
+
+    // Existing literal dir: manifest records its contents and an edit
+    // invalidates the completed rule.
+    let dir2 = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir2.path().join("qc[1]")).unwrap();
+    std::fs::write(dir2.path().join("qc[1]/a.txt"), "one\n").unwrap();
+    let wf2 = dir2.path().join("literal_dir_existing.oxoflow");
+    std::fs::write(
+        &wf2,
+        r#"
+[workflow]
+name = "literal-dir-existing"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = { path = "qc[1]" }
+output = ["out.txt"]
+shell = "cat 'qc[1]/a.txt' > out.txt"
+"#,
+    )
+    .unwrap();
+    let seed = oxo_flow()
+        .args(["run", wf2.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir2.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        seed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&seed.stderr)
+    );
+    let checkpoint: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir2.path().join(".oxo-flow/checkpoint.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        checkpoint["input_manifests"]["u"]
+            .as_array()
+            .is_some_and(|entries| entries.iter().any(|e| e["path"] == "qc[1]/a.txt")),
+        "literal dir contents must be manifest-tracked: {checkpoint}"
+    );
+    std::fs::write(dir2.path().join("qc[1]/a.txt"), "two\n").unwrap();
+    let dry2 = json_stdout(dir2.path(), &["dry-run", "--json", wf2.to_str().unwrap()]);
+    let plan_u = dry2["plan"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "u")
+        .unwrap();
+    assert_eq!(plan_u["status"], "run", "{dry2}");
+    assert_eq!(plan_u["reason"], "input changed", "{dry2}");
+    let rerun = oxo_flow()
+        .args(["run", wf2.to_str().unwrap(), "-j", "1"])
+        .current_dir(dir2.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        rerun.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rerun.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir2.path().join("out.txt")).unwrap(),
+        "two\n"
+    );
+}

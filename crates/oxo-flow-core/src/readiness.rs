@@ -155,26 +155,43 @@ impl<'a> OptionalSkipScanner<'a> {
         }
     }
 
-    /// Record only the rule's declared outputs that already exist on disk.
-    /// Used for preserved/up-to-date and fresh-skipped rules: a non-persisted
-    /// side effect (e.g. a deleted `protected_output`) must not satisfy a
+    /// Record only outputs that already exist on disk, expanding shell-glob
+    /// declarations to their concrete matching paths. Used for
+    /// preserved/up-to-date and fresh-skipped rules: a raw glob must never
+    /// prove every matching path (one surviving sibling cannot credit a
+    /// deleted one), and a deleted `protected_output` must not satisfy a
     /// later optional input.
     pub fn record_existing_rule(&mut self, rule_name: &str) {
         if let Some(paths) = self.produced_by_rule.get(rule_name) {
             for path in paths {
-                if output_path_exists(self.base_dir, path) {
-                    self.planned_produced.insert(path.clone());
-                }
+                self.planned_produced
+                    .extend(existing_output_paths(self.base_dir, path));
             }
         }
     }
 }
 
-fn output_path_exists(base_dir: &std::path::Path, path: &str) -> bool {
+fn existing_output_paths(base_dir: &std::path::Path, path: &str) -> Vec<String> {
     if crate::executor::checkpoint::is_glob_pattern(path) {
-        crate::executor::checkpoint::glob_matches_under(base_dir, path)
+        let pattern = crate::executor::checkpoint::glob_pattern_under(base_dir, path);
+        glob::glob(&pattern)
+            .map(|paths| {
+                paths
+                    .filter_map(|p| p.ok())
+                    .map(|matched| {
+                        matched
+                            .strip_prefix(base_dir)
+                            .ok()
+                            .map(|rel| rel.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| matched.to_string_lossy().into_owned())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else if base_dir.join(path).exists() {
+        vec![path.to_string()]
     } else {
-        base_dir.join(path).exists()
+        Vec::new()
     }
 }
 
