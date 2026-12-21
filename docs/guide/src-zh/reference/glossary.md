@@ -505,7 +505,7 @@ oxo-flow 每个静态检查都带稳定码，便于工具和你编程分支：
 | `W017` | 输入路径为绝对路径 |
 | `W018` | 输入路径引用家目录 |
 | `W019` | 规则执行命令但未声明输出 |
-| `W020`/`W021`/`W022` | 缺失相对输入文件（`W020`），或 `pre_exec`/`on_success`/`on_failure` 钩子含危险模式。目录输入（尾 `/`、尾 `/.`、无扩展名路径、末组件为未知文件扩展名的路径，或声明 `{ path, pattern }`）在任一上游声明其下输出时不视为缺失；使用方自身写回输出不计，除非上游也声明共享路径。没有匹配条目的带模式目录会报告 `input directory '<path>' (pattern '<filter>') is missing or has no matching entry`，而不是声称文件缺失；缺失的普通目录形状输入（尾 `/`、尾 `/.`、无扩展名或未知扩展名）同样使用 `input directory '<path>' does not exist` 措辞。`W021` 也标记引用其他规则输出却无排序边（`depends_on`）的 `script` |
+| `W020`/`W021`/`W022` | 缺失相对输入文件（`W020`），或 `pre_exec`/`on_success`/`on_failure` 钩子含危险模式。目录输入（尾 `/`、尾 `/.`、无扩展名路径、末组件为未知文件扩展名的路径，或声明 `{ path, pattern }`）在任一上游声明其下输出时不视为缺失；使用方自身写回输出不计，除非上游也声明共享路径。没有匹配条目的带模式目录会报告 `input directory '<path>' (pattern '<filter>') is missing or has no matching entry`，而不是声称文件缺失；缺失的普通目录形状输入（尾 `/`、尾 `/.`、无扩展名或未知扩展名）同样使用 `input directory '<path>' does not exist` 措辞，并且 `run`/`dry-run` 缺失源拒绝会对未过滤的 `Dir`、普通文件上的 `Dir` 和普通目录形状使用相同的目录措辞。`W021` 也标记引用其他规则输出却无排序边（`depends_on`）的 `script` |
 | `W023` | Shell 命令使用标记惯用法（`$()`、反引号、`rm -rf`、`chmod 777`、`eval`、curl-pipe-shell）——每命令聚合一条；生信脚本常见，确认是否有意 |
 | `W024` | 通配符无声明来源——运行时保持字面。Shell `${VAR}` 参数展开不是通配符（shell 界面用执行期门禁的 shell 感知扫描，路径界面保留普通扫描）。`validate` 也呈现（警告，退出 0），因此 validate → dry-run → run 首门禁不静默 |
 | `W025` | 规则体旧 `threads =`/`memory =` 键（应用 `resources.`） |
