@@ -231,6 +231,14 @@ pub fn validate_pipeline(
             {
                 continue;
             }
+            // Plain glob-shaped inputs follow shell-glob semantics; validate
+            // does not treat their pattern text as a literal missing path.
+            let plain_glob_input = matches!(&input_kind, oxo_flow_core::dag::InputPathKind::Plain)
+                && !expanded.ends_with('/')
+                && oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded);
+            if plain_glob_input {
+                continue;
+            }
             // base_dir comes from the caller; default to the server cwd.
             // Existence is the same check the CLI runs against the
             // workflow's directory, including patterned directory filters.

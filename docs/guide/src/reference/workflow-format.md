@@ -2173,7 +2173,9 @@ its outputs. Ordinary `output` entries are literal file paths: a producer of
 `data[1].txt` or `data?.txt` never claims `data1.txt`. Plain inputs containing
 glob metacharacters are shell-glob patterns: `input = ["data[1].txt"]` matches
 `data1.txt`, not the literal filename `data[1].txt` (escape it as
-`data[[]1].txt` to match the literal file).
+`data[[]1].txt` to match the literal file). Plain glob-shaped inputs are not
+flagged as literal missing paths by validate/W020; matching and zero-match
+globs follow the same shell-glob semantics as dry-run/run.
 `protected_output` declarations are DAG producer claims too — including
 shell-glob forms such as `ref/*.secret`, which match concrete/glob/directory
 consumers, match overlapping directory filters and glob inputs by pattern
@@ -2181,7 +2183,11 @@ overlap (`a*`, `ref/a*.secret`), and satisfy the missing-source gate — so a
 consumer ordering on a producer's protected side effect always gets a real
 dependency edge and the producer runs first regardless of rule names or
 `priority`; fan-out `protected_output` templates are concretized with the same
-per-instance bindings readiness uses. Only outputs that still exist on disk count for
+per-instance bindings readiness uses. That plan-time overlap is optimistic
+pattern satisfaction, not concrete-file proof: a producer declaring
+`ref/*.secret` that writes only `ref/a.secret` can make an overlapping `b*`
+consumer planned as runnable while `run` checks the actual files and skips it;
+disjoint patterns are still rejected. Only outputs that still exist on disk count for
 preserved/up-to-date or fresh-skipped rules; preserved shell-glob declarations
 expand to their concrete existing files, so a surviving sibling never proves a
 deleted path. Preserved/tombstone `Skipped`
@@ -2199,20 +2205,28 @@ but an absent optional input is still `SkippedOptional` rather than
 `skip-fresh`. A patterned
 `input = { path = "...", pattern = "..." }` directory input (required or
 optional) is satisfied only by a directory containing an entry matching the
-filter (or a planned output matching it); an empty or non-matching directory
-is missing consistently across readiness, dry-run, validate/W020, and the run
-preflight/executor. The filter is `{config.*}`-expanded, supports glob
-character classes/ranges (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge
-cases like `glob::glob`, and `**` is recursive; malformed filters such as
-`[abc` and `a**b` match nothing and are unresolvable consistently across
-dry-run, validate, readiness, and run. A fixed directory name with glob
+filter (or a planned output matching it); a filter matching a directory entry
+(including an empty subdirectory) counts as present, while a directory with no
+matching entry is missing consistently across readiness, dry-run,
+validate/W020, and the run preflight/executor. The filter is
+`{config.*}`-expanded, supports glob character classes/ranges (`[ab]`,
+`[0-9]`, `[!a]`) and literal `]`/`-` edge cases like `glob::glob`, and `**` is
+recursive in both the filesystem walk and the producer/overlap matcher: a `**`
+component matches any depth including zero, so trailing `/**` matches direct
+files as well as nested ones; malformed filters such as `[abc` and `a**b`
+match nothing and are unresolvable consistently across dry-run, validate,
+readiness, and run. A fixed directory name with glob
 metacharacters (e.g. `qc[1]`) is matched literally, including a
 `FilePatterns::Dir` with no `pattern` (whose contents are still tracked in
 the input manifest and whose absence is a missing source). `validate --json` reads
 the default checkpoint read-only and silently for tombstone/preserved-output
 parity with dry-run. A clean-tree
-preview therefore agrees with `run`: an optional rule whose input an earlier
-planned rule will write is planned to run rather than `skip-optional-inputs`.
+preview therefore agrees with `run` for concrete planned producers: an
+optional rule whose input an earlier planned rule will write is planned to run
+rather than `skip-optional-inputs`. Protected-glob overlap is the documented
+exception — optimistic pattern overlap can plan an overlapping optional
+consumer while `run` skips it because the producer's concrete files do not
+match.
 
 A skipped optional rule is **not** a failure when nothing required depends on
 it: the run succeeds and counts the rule as skipped. However, if a **required**
@@ -2691,12 +2705,16 @@ use the explicit form above or `depends_on`.
 
 A declared `pattern` restricts what counts as a present directory input: it
 is satisfied only when the directory exists and contains at least one entry
-matching the filter (or an upstream planned output matches the filter). An
-empty or non-matching directory is missing for required and optional rules
-alike across readiness, dry-run, validate/W020, and the run
+matching the filter (or an upstream planned output matches the filter). A
+filter matching a directory entry (including an empty subdirectory) counts as
+present; a directory with no matching entry is missing for required and
+optional rules alike across readiness, dry-run, validate/W020, and the run
 preflight/executor. The filter is `{config.*}`-expanded, supports glob
-character classes/ranges (`[ab]`, `[0-9]`, `[!a]`) and `**` recursively like
-`glob::glob`; malformed filters such as `[abc` and `a**b` match nothing.
+character classes/ranges (`[ab]`, `[0-9]`, `[!a]`), and `**` is recursive in
+both the filesystem walk and the producer/overlap matcher: a `**` path
+component matches any depth including zero, so a trailing `/**` matches direct
+files as well as nested ones and bare `**` matches files/directories at any
+depth; malformed filters such as `[abc` and `a**b` match nothing.
 The fixed directory path itself is matched literally (a directory named
 `qc[1]` is not a class).
 

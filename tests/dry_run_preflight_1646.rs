@@ -3240,3 +3240,485 @@ shell = "cp out/used.txt out/c.txt"
         }
     }
 }
+
+#[test]
+fn matched_empty_directory_counts_present_across_surfaces() {
+    // Sixth-round SHOULD 1: a filter matching a directory entry (here an
+    // empty `ref/sub`) is present consistently for lint/validate/dry-run and
+    // required or optional run; a filter matching no entry stays missing.
+    for optional in [false, true] {
+        for (filter, present) in [("sub", true), ("other", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(dir.path().join("ref/sub")).unwrap();
+            let wf = dir.path().join("empty_dir_match.oxoflow");
+            let optional_flag = if optional { "optional = true" } else { "" };
+            std::fs::write(
+                &wf,
+                format!(
+                    r#"
+[workflow]
+name = "empty-dir-match"
+version = "1.0.0"
+[[rules]]
+name = "u"
+{optional_flag}
+input = {{ path = "ref", pattern = "{filter}" }}
+output = ["out.txt"]
+shell = "mkdir -p out && printf ok > out.txt"
+"#
+                ),
+            )
+            .unwrap();
+            let lint = json_stdout(dir.path(), &["lint", "--json", wf.to_str().unwrap()]);
+            let w020 = w020_messages(&lint);
+            let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+            if present {
+                assert!(
+                    !w020.iter().any(|m| m.contains("ref")),
+                    "optional={optional}: matched empty dir must not warn: {w020:?}"
+                );
+                let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+                assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+                assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+                assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+                assert_eq!(dry["blocked"], serde_json::json!([]), "{dry}");
+                let plan_u = dry["plan"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p["name"] == "u")
+                    .unwrap();
+                assert_eq!(plan_u["status"], "run", "{dry}");
+                assert_eq!(
+                    validate["missing_inputs"],
+                    serde_json::json!([]),
+                    "optional={optional}: {validate}"
+                );
+                assert_eq!(
+                    validate["optional_skipped"],
+                    serde_json::json!([]),
+                    "optional={optional}: {validate}"
+                );
+                let executed = oxo_flow()
+                    .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(
+                    executed.status.success(),
+                    "optional={optional}: {}",
+                    String::from_utf8_lossy(&executed.stderr)
+                );
+                assert!(dir.path().join("out.txt").exists());
+            } else if optional {
+                assert!(
+                    w020.iter().any(|m| m.contains("ref")),
+                    "matched-empty control must warn on optional unmatched filter: {w020:?}"
+                );
+                let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+                assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+                assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+                assert_eq!(
+                    dry["optional_skipped"],
+                    serde_json::json!([{"rule": "u", "missing": ["ref"]}]),
+                    "{dry}"
+                );
+                let plan_u = dry["plan"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p["name"] == "u")
+                    .unwrap();
+                assert_eq!(plan_u["status"], "skip", "{dry}");
+                assert_eq!(plan_u["reason"], "optional inputs missing", "{dry}");
+                assert_eq!(
+                    validate["optional_skipped"], dry["optional_skipped"],
+                    "{validate}"
+                );
+                assert_eq!(
+                    validate["missing_inputs"],
+                    serde_json::json!([]),
+                    "{validate}"
+                );
+                let executed = oxo_flow()
+                    .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(
+                    executed.status.success(),
+                    "optional unmatched dir must skip successfully:\n{}",
+                    String::from_utf8_lossy(&executed.stderr)
+                );
+                assert!(!dir.path().join("out.txt").exists());
+            } else {
+                assert!(
+                    w020.iter().any(|m| m.contains("ref")),
+                    "unmatched required dir must warn: {w020:?}"
+                );
+                let (ok, dry, stderr) =
+                    json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+                assert!(!ok, "unmatched required dir must refuse: {dry}\n{stderr}");
+                assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+                assert_eq!(dry["missing_inputs"], serde_json::json!(["ref"]), "{dry}");
+                let blocked = dry["blocked"].as_array().expect("blocked array");
+                assert!(
+                    blocked.iter().any(|entry| {
+                        entry["rule"] == "u"
+                            && entry["code"] == "MISSING_SOURCE"
+                            && entry["input"] == "ref"
+                    }),
+                    "{dry}"
+                );
+                assert_eq!(
+                    validate["missing_inputs"],
+                    serde_json::json!(["ref"]),
+                    "{validate}"
+                );
+                let executed = oxo_flow()
+                    .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(
+                    !executed.status.success(),
+                    "required unmatched dir must fail the run"
+                );
+                let run_stderr = String::from_utf8_lossy(&executed.stderr);
+                assert!(
+                    run_stderr.contains("no rule produces it") && run_stderr.contains("ref"),
+                    "{run_stderr}"
+                );
+                assert!(!dir.path().join("out.txt").exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn bare_recursive_glob_matches_direct_and_nested_files() {
+    // Sixth-round SHOULD 2: `**` is recursive in the filesystem walk too.
+    // Trailing `/**` matches direct and nested files, bare `**` matches any
+    // depth, and an empty directory tree still misses.
+    let cases: &[(&str, &[&str], bool)] = &[
+        ("**", &["ref/a.secret"], true),
+        ("**", &["ref/sub/deep/a.secret"], true),
+        ("**", &["ref/a.secret", "ref/sub/deep/b.secret"], true),
+        ("sub/**", &["ref/sub/a.secret"], true),
+        ("sub/**", &["ref/sub/deep/a.secret"], true),
+        ("**/*.secret", &["ref/a.secret", "ref/sub/b.secret"], true),
+        ("**", &[], false),
+        ("sub/**", &[], false),
+    ];
+    for (pattern, files, present) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+        if pattern.starts_with("sub") {
+            std::fs::create_dir_all(dir.path().join("ref/sub")).unwrap();
+        }
+        for file in *files {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let wf = dir.path().join("recursive_glob.oxoflow");
+        std::fs::write(
+            &wf,
+            format!(
+                r#"
+[workflow]
+name = "recursive-glob"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = {{ path = "ref", pattern = "{pattern}" }}
+output = ["out.txt"]
+shell = "mkdir -p out && printf ok > out.txt"
+"#
+            ),
+        )
+        .unwrap();
+        let lint = json_stdout(dir.path(), &["lint", "--json", wf.to_str().unwrap()]);
+        let w020 = w020_messages(&lint);
+        let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+        if *present {
+            assert!(
+                !w020.iter().any(|m| m.contains("ref")),
+                "pattern={pattern}: recursive glob must not warn: {w020:?}"
+            );
+            let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+            assert_eq!(
+                dry["runnable"],
+                serde_json::json!(true),
+                "pattern={pattern}: {dry}"
+            );
+            assert_eq!(
+                dry["missing_inputs"],
+                serde_json::json!([]),
+                "pattern={pattern}: {dry}"
+            );
+            assert_eq!(
+                validate["missing_inputs"],
+                serde_json::json!([]),
+                "pattern={pattern}: {validate}"
+            );
+            let executed = oxo_flow()
+                .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                .current_dir(dir.path())
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(
+                executed.status.success(),
+                "pattern={pattern} files={files:?}: {}",
+                String::from_utf8_lossy(&executed.stderr)
+            );
+            assert!(dir.path().join("out.txt").exists());
+        } else {
+            assert!(
+                w020.iter().any(|m| m.contains("ref")),
+                "pattern={pattern}: zero recursive matches must warn: {w020:?}"
+            );
+            let (ok, dry, stderr) =
+                json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+            assert!(
+                !ok,
+                "pattern={pattern}: zero recursive matches must refuse: {dry}\n{stderr}"
+            );
+            assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+            assert_eq!(dry["missing_inputs"], serde_json::json!(["ref"]), "{dry}");
+            let blocked = dry["blocked"].as_array().expect("blocked array");
+            assert!(
+                blocked.iter().any(|entry| {
+                    entry["rule"] == "u"
+                        && entry["code"] == "MISSING_SOURCE"
+                        && entry["input"] == "ref"
+                }),
+                "pattern={pattern}: {dry}"
+            );
+            assert_eq!(
+                validate["missing_inputs"],
+                serde_json::json!(["ref"]),
+                "pattern={pattern}: {validate}"
+            );
+            let executed = oxo_flow()
+                .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                .current_dir(dir.path())
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(
+                !executed.status.success(),
+                "pattern={pattern}: zero recursive matches must fail run"
+            );
+            assert!(!dir.path().join("out.txt").exists());
+        }
+    }
+}
+
+#[test]
+fn bare_recursive_glob_matches_optional_run_with_protected_producer() {
+    // Sixth-round SHOULD 2 repro B: a protected-output producer writing
+    // `ref/a.secret` satisfies an optional `pattern = "**"` consumer in both
+    // planner and executor, independent of priority.
+    for (producer_prio, consumer_prio) in [(100, 10), (10, 100)] {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("recursive_optional.oxoflow");
+        std::fs::write(
+            &wf,
+            format!(
+                r#"
+[workflow]
+name = "recursive-optional"
+version = "1.0.0"
+[[rules]]
+name = "z_prep"
+priority = {producer_prio}
+output = ["out/z.txt"]
+protected_output = ["ref/*.secret"]
+shell = "mkdir -p out ref; printf z > out/z.txt; printf s > ref/a.secret"
+[[rules]]
+name = "a_opt"
+priority = {consumer_prio}
+optional = true
+input = {{ path = "ref", pattern = "**" }}
+output = ["out/used.txt"]
+shell = "mkdir -p out && printf used > out/used.txt"
+[[rules]]
+name = "zz_c"
+input = ["out/used.txt"]
+output = ["out/c.txt"]
+shell = "cp out/used.txt out/c.txt"
+"#
+            ),
+        )
+        .unwrap();
+        let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+        assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+        assert_eq!(dry["optional_skipped"], serde_json::json!([]), "{dry}");
+        assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+        assert_eq!(dry["execution_order"][0], "z_prep", "{dry}");
+        let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+        assert_eq!(
+            validate["optional_skipped"],
+            serde_json::json!([]),
+            "{validate}"
+        );
+        assert_eq!(
+            validate["missing_inputs"],
+            serde_json::json!([]),
+            "{validate}"
+        );
+        let executed = oxo_flow()
+            .args(["run", wf.to_str().unwrap(), "-j", "1"])
+            .current_dir(dir.path())
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        assert!(
+            executed.status.success(),
+            "prio=({producer_prio},{consumer_prio}): {}",
+            String::from_utf8_lossy(&executed.stderr)
+        );
+        assert!(dir.path().join("out/c.txt").exists());
+    }
+}
+
+#[test]
+fn plain_glob_inputs_skip_literal_missing_checks_across_validate_and_run() {
+    // Sixth-round MINOR 1: glob-shaped plain inputs follow shell-glob
+    // semantics in validate/W020 too. Matching and zero-match required globs
+    // agree with dry-run/run (no literal-path missing); optional rules still
+    // classify matching vs missing through the shared optional gate.
+    for (pattern, matching_file) in [
+        ("data[1].txt", "data1.txt"),
+        ("data*.txt", "data1.txt"),
+        ("data?.txt", "data1.txt"),
+    ] {
+        for matching in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            if matching {
+                std::fs::write(dir.path().join(matching_file), "x").unwrap();
+            }
+            let wf = dir.path().join("plain_glob_required.oxoflow");
+            std::fs::write(
+                &wf,
+                format!(
+                    r#"
+[workflow]
+name = "plain-glob-required"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = ["{pattern}"]
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#
+                ),
+            )
+            .unwrap();
+            let lint = json_stdout(dir.path(), &["lint", "--json", wf.to_str().unwrap()]);
+            let w020 = w020_messages(&lint);
+            assert!(
+                !w020.iter().any(|m| m.contains(pattern)),
+                "pattern={pattern} matching={matching}: W020 must not flag plain glob: {w020:?}"
+            );
+            let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+            assert_eq!(
+                validate["missing_inputs"],
+                serde_json::json!([]),
+                "pattern={pattern} matching={matching}: {validate}"
+            );
+            let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+            assert_eq!(
+                dry["runnable"],
+                serde_json::json!(true),
+                "pattern={pattern} matching={matching}: {dry}"
+            );
+            assert_eq!(
+                dry["missing_inputs"],
+                serde_json::json!([]),
+                "pattern={pattern} matching={matching}: {dry}"
+            );
+            let executed = oxo_flow()
+                .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                .current_dir(dir.path())
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(
+                executed.status.success(),
+                "pattern={pattern} matching={matching}: {}",
+                String::from_utf8_lossy(&executed.stderr)
+            );
+            assert!(dir.path().join("out.txt").exists());
+        }
+        for matching in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            if matching {
+                std::fs::write(dir.path().join(matching_file), "x").unwrap();
+            }
+            let wf = dir.path().join("plain_glob_optional.oxoflow");
+            std::fs::write(
+                &wf,
+                format!(
+                    r#"
+[workflow]
+name = "plain-glob-optional"
+version = "1.0.0"
+[[rules]]
+name = "u"
+optional = true
+input = ["{pattern}"]
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#
+                ),
+            )
+            .unwrap();
+            let lint = json_stdout(dir.path(), &["lint", "--json", wf.to_str().unwrap()]);
+            let w020 = w020_messages(&lint);
+            assert!(
+                !w020.iter().any(|m| m.contains(pattern)),
+                "optional pattern={pattern} matching={matching}: W020 must not flag: {w020:?}"
+            );
+            let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+            let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+            let expected = if matching {
+                serde_json::json!([])
+            } else {
+                serde_json::json!([{"rule": "u", "missing": [pattern]}])
+            };
+            assert_eq!(
+                validate["missing_inputs"],
+                serde_json::json!([]),
+                "optional pattern={pattern} matching={matching}: {validate}"
+            );
+            assert_eq!(
+                validate["optional_skipped"], expected,
+                "optional pattern={pattern} matching={matching}: {validate}"
+            );
+            assert_eq!(
+                dry["optional_skipped"], expected,
+                "optional pattern={pattern} matching={matching}: {dry}"
+            );
+            assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+            assert_eq!(dry["missing_inputs"], serde_json::json!([]), "{dry}");
+            let executed = oxo_flow()
+                .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                .current_dir(dir.path())
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(
+                executed.status.success(),
+                "optional pattern={pattern} matching={matching}: {}",
+                String::from_utf8_lossy(&executed.stderr)
+            );
+            assert_eq!(dir.path().join("out.txt").exists(), matching);
+        }
+    }
+}

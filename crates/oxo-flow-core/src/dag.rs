@@ -2225,7 +2225,7 @@ fn parse_glob_class(chars: &[char], i: usize) -> Option<ParsedGlobClass> {
 /// negation translated to regex `^`. Returns `None` for malformed patterns
 /// (including a `**` that is not a whole path component, which `glob` also
 /// rejects) — callers then keep the legacy behavior (no edge).
-fn glob_pattern_to_regex(pattern: &str) -> Option<Regex> {
+pub(crate) fn glob_pattern_to_regex(pattern: &str) -> Option<Regex> {
     let mut re = String::with_capacity(pattern.len() + 8);
     re.push('^');
     let chars: Vec<char> = pattern.chars().collect();

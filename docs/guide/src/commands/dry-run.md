@@ -165,7 +165,14 @@ Rules are judged per sample:
   regardless of rule names or `priority`; protected glob claims satisfy
   concrete/glob/directory inputs, matching directory filters and glob inputs
   by pattern overlap (`ref/*.secret` overlaps `a*` or `ref/a*.secret`), while
-  disjoint spellings do not match (issue #1668).
+  disjoint spellings do not match (issue #1668). That overlap is optimistic
+  plan-time satisfaction, not a guarantee of concrete files: a producer
+  declaring `ref/*.secret` that later writes only `ref/a.secret` can make an
+  overlapping `ref/b*` consumer look satisfiable in the preview while `run`
+  checks the actual files and skips it; disjoint patterns are still rejected.
+  Plain glob-shaped inputs (`data[1].txt`, `data*.txt`) are shell-glob
+  patterns, not literal paths; validate/W020 do not flag their pattern text
+  as missing.
   Only outputs that still exist on disk count for
   up-to-date/preserved or fresh-skipped rules; preserved shell-glob
   declarations are expanded to their concrete existing files, so a surviving
@@ -185,15 +192,22 @@ Rules are judged per sample:
   whose inputs are genuinely absent (no planned producer) are classified
   under `optional_skipped` (`[{"rule": "...", "missing": ["..."]}]`) instead
   of `missing_inputs`, and the preview plan marks them
-  `[skip: optional inputs missing]` so a clean tree agrees with `run`. A
+  `[skip: optional inputs missing]` so a clean tree agrees with `run` for
+  concrete planned producers (protected-glob overlap is optimistic; see
+  above). A
   patterned `input = { path = "...", pattern = "..." }` directory input is
   satisfied only by a directory containing a matching entry (or a planned
-  output matching the pattern); an empty or non-matching directory counts as
-  missing for required and optional rules alike across dry-run, validate/W020,
-  readiness, the run preflight, and the executor's optional gate. The `pattern`
+  output matching the pattern); a filter matching a directory entry
+  (including an empty subdirectory) counts as present, while a directory with
+  no matching entry counts as missing for required and optional rules alike
+  across dry-run, validate/W020, readiness, the run preflight, and the
+  executor's optional gate. The `pattern`
   filter is `{config.*}`-expanded, supports glob character classes/ranges
   (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge cases like
-  `glob::glob`, and `**` is recursive; malformed/unclosed classes (for
+  `glob::glob`, and `**` is recursive in both the filesystem walk and the
+  DAG/overlap matcher: a `**` path component matches any depth including
+  zero, so a trailing `/**` matches direct files as well as nested ones;
+  malformed/unclosed classes (for
   example `[abc` or `a**b`) match nothing and are unresolvable consistently
   across dry-run, validate, readiness, and the executor. A fixed directory path containing glob metacharacters
   (e.g. `qc[1]`) is matched literally — including a `FilePatterns::Dir`

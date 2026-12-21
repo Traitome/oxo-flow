@@ -4,6 +4,7 @@ use crate::executor::rule_logs::TailCapture;
 use crate::resource_ledger::{ResourceSource, ResourceUsage};
 use crate::rule::{FilePatterns, Rule};
 use chrono::{DateTime, Utc};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -3317,8 +3318,9 @@ fn resolve_remote_stat(
 /// per-pattern walk — same expansion, same skip rules — so callers can tell
 /// WHICH inputs are missing: tombstone-aware callers need the exact
 /// producers, not just "cannot verify". A patterned `FilePatterns::Dir`
-/// with an existing directory but zero matching entries is missing, matching
-/// readiness, validate, and the otherwise-empty-glob contract (issue #1668).
+/// with an existing directory but no matching entry is missing; a filter
+/// that matches a directory entry (even an empty subdirectory) counts as
+/// present consistently with readiness/static checks (issue #1668).
 #[must_use]
 pub fn missing_input_patterns(
     rule: &Rule,
@@ -3346,7 +3348,11 @@ pub fn missing_input_patterns(
             &mut entries,
             None,
         );
-        if collected.is_err() || (declared_dir && dir_filter.is_some() && entries.is_empty()) {
+        let unmatched_filter = declared_dir
+            && dir_filter
+                .as_deref()
+                .is_some_and(|filter| !glob_matches_under(&workdir.join(&expanded), filter));
+        if collected.is_err() || unmatched_filter {
             missing.push(expanded);
         }
     }
@@ -3408,14 +3414,12 @@ pub fn resolve_pattern_files(pattern: &str, base_dir: &Path) -> Vec<PathBuf> {
     let full = base_dir.join(pattern);
     let mut files = Vec::new();
     if is_glob_pattern(pattern) && !pattern.ends_with('/') {
-        let full_glob = glob_pattern_under(base_dir, pattern);
-        if let Ok(paths) = glob::glob(&full_glob) {
-            for matched in paths.flatten() {
-                if matched.is_file() {
-                    files.push(matched);
-                }
+        for matched in glob_paths_for_pattern(base_dir, pattern).unwrap_or_default() {
+            if matched.is_file() {
+                files.push(matched);
             }
         }
+        files.sort();
     } else if full.is_file() {
         files.push(full);
     }
@@ -3450,12 +3454,111 @@ pub fn glob_pattern_under(base_dir: &Path, pattern: &str) -> String {
 
 /// Whether `pattern` (a glob relative to the fixed `base_dir`) matches at
 /// least one filesystem entry, escaping the fixed base path (issue #1668).
+/// Recursive `**` components use the same walk semantics as
+/// [`collect_pattern_entries`] (issue #1668 sixth review).
 #[must_use]
 pub fn glob_matches_under(base_dir: &Path, pattern: &str) -> bool {
-    let full = glob_pattern_under(base_dir, pattern);
-    glob::glob(&full)
-        .map(|mut paths| paths.any(|p| p.is_ok()))
+    glob_paths_for_pattern(base_dir, pattern)
+        .map(|paths| !paths.is_empty())
         .unwrap_or(false)
+}
+
+fn pattern_has_recursive_component(pattern: &str) -> bool {
+    pattern.split('/').any(|component| component == "**")
+}
+
+/// Split a relative/absolute glob into the literal directory root and the
+/// remaining recursive pattern relative to that root.
+fn recursive_glob_parts(base_dir: &Path, pattern: &str) -> (PathBuf, String) {
+    let absolute = Path::new(pattern).is_absolute();
+    let mut root = if absolute {
+        PathBuf::from("/")
+    } else {
+        base_dir.to_path_buf()
+    };
+    let mut rest = Vec::new();
+    let mut literal_prefix = true;
+    let mut components = pattern.split('/');
+    if absolute {
+        let _ = components.next();
+    }
+    for component in components {
+        if literal_prefix && !is_glob_pattern(component) {
+            if !component.is_empty() {
+                root.push(component);
+            }
+        } else {
+            literal_prefix = false;
+            rest.push(component);
+        }
+    }
+    (root, rest.join("/"))
+}
+
+/// Resolve a glob relative to `base_dir`. Non-recursive patterns keep the
+/// `glob::glob` walk; patterns with a whole `**` component walk the filesystem
+/// with [`crate::dag::glob_pattern_to_regex`] so `**` matches any depth
+/// including zero (trailing `/**` matches direct files too) — the same
+/// semantics the DAG/overlap matcher and docs use (issue #1668 sixth review).
+fn glob_paths_for_pattern(
+    base_dir: &Path,
+    pattern: &str,
+) -> std::result::Result<Vec<PathBuf>, String> {
+    if !pattern_has_recursive_component(pattern) {
+        let full_glob = glob_pattern_under(base_dir, pattern);
+        let mut paths = Vec::new();
+        for matched in glob::glob(&full_glob)
+            .map_err(|e| format!("invalid glob pattern '{full_glob}': {e}"))?
+        {
+            paths.push(matched.map_err(|e| format!("glob error: {e}"))?);
+        }
+        return Ok(paths);
+    }
+    let (root, relative_pattern) = recursive_glob_parts(base_dir, pattern);
+    let regex = crate::dag::glob_pattern_to_regex(&relative_pattern).ok_or_else(|| {
+        format!("invalid glob pattern '{pattern}': unsupported recursive pattern")
+    })?;
+    if !root.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut matches = Vec::new();
+    walk_recursive_glob(&root, "", &regex, &mut matches)?;
+    matches.sort();
+    Ok(matches)
+}
+
+fn walk_recursive_glob(
+    dir: &Path,
+    relative_prefix: &str,
+    regex: &Regex,
+    matches: &mut Vec<PathBuf>,
+) -> std::result::Result<(), String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("glob error: cannot read directory {}: {e}", dir.display()))?;
+    let mut entries = entries
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|e| format!("glob error: cannot read directory {}: {e}", dir.display()))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let relative = if relative_prefix.is_empty() {
+            name.into_owned()
+        } else {
+            format!("{relative_prefix}/{name}")
+        };
+        let path = entry.path();
+        if regex.is_match(&relative) {
+            matches.push(path.clone());
+        }
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("glob error: cannot stat {}: {e}", path.display()))?;
+        if file_type.is_dir() {
+            walk_recursive_glob(&path, &relative, regex, matches)?;
+        }
+    }
+    Ok(())
 }
 
 fn collect_pattern_entries(
@@ -3488,7 +3591,6 @@ fn collect_pattern_entries(
     // A Dir input with a filter globs inside the directory; the directory
     // itself must exist or the rule cannot be verified.
     if let Some(filter) = dir_filter {
-        let glob_pattern = glob_pattern_under(&full, filter);
         if !full.exists() {
             return Err(OxoFlowError::Execution {
                 rule: String::new(),
@@ -3498,29 +3600,24 @@ fn collect_pattern_entries(
                 ),
             });
         }
-        for matched in glob::glob(&glob_pattern).map_err(|e| OxoFlowError::Execution {
-            rule: String::new(),
-            message: format!("invalid glob pattern '{}': {glob_pattern}", e),
-        })? {
-            let matched = matched.map_err(|e| OxoFlowError::Execution {
+        for matched in
+            glob_paths_for_pattern(&full, filter).map_err(|message| OxoFlowError::Execution {
                 rule: String::new(),
-                message: format!("glob error: {}", e),
-            })?;
+                message,
+            })?
+        {
             insert_manifest_entry(&matched, workdir, entries, memo)?;
         }
         return Ok(());
     }
 
     if is_glob_pattern(pattern) && !pattern.ends_with('/') {
-        let full_glob = glob_pattern_under(workdir, pattern);
-        for matched in glob::glob(&full_glob).map_err(|e| OxoFlowError::Execution {
-            rule: String::new(),
-            message: format!("invalid glob pattern '{}': {full_glob}", e),
-        })? {
-            let matched = matched.map_err(|e| OxoFlowError::Execution {
+        for matched in
+            glob_paths_for_pattern(workdir, pattern).map_err(|message| OxoFlowError::Execution {
                 rule: String::new(),
-                message: format!("glob error: {}", e),
-            })?;
+                message,
+            })?
+        {
             insert_manifest_entry(&matched, workdir, entries, memo)?;
         }
         // A glob matching nothing is a legitimate (if degenerate) input set.
@@ -6707,6 +6804,53 @@ mod tests {
         let manifest = snapshot(&rule, &wd).unwrap();
         let paths: Vec<&str> = manifest.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(paths, ["results/a.fastq"]);
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn manifest_dir_recursive_double_star_matches_direct_and_nested_files() {
+        let wd = temp_workdir("dirrec");
+        write_file(&wd, "results/direct.secret", "d");
+        write_file(&wd, "results/sub/deep/nested.secret", "n");
+        for pattern in ["**", "**/*.secret"] {
+            let rule = Rule {
+                name: "r".to_string(),
+                input: FilePatterns::Dir {
+                    path: "results".to_string(),
+                    pattern: Some(pattern.to_string()),
+                },
+                ..Default::default()
+            };
+            let manifest = snapshot(&rule, &wd).unwrap();
+            let paths: Vec<&str> = manifest.iter().map(|e| e.path.as_str()).collect();
+            assert_eq!(
+                paths,
+                ["results/direct.secret", "results/sub/deep/nested.secret"],
+                "pattern {pattern}"
+            );
+        }
+        let sub_rule = Rule {
+            name: "r".to_string(),
+            input: FilePatterns::Dir {
+                path: "results".to_string(),
+                pattern: Some("sub/**".to_string()),
+            },
+            ..Default::default()
+        };
+        let manifest = snapshot(&sub_rule, &wd).unwrap();
+        let paths: Vec<&str> = manifest.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["results/sub/deep/nested.secret"]);
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn glob_matches_under_recursive_double_star_matches_direct_files() {
+        let wd = temp_workdir("globrec");
+        write_file(&wd, "ref/a.secret", "a");
+        assert!(glob_matches_under(&wd, "ref/**"));
+        assert!(glob_matches_under(&wd, "**"));
+        assert!(glob_matches_under(&wd, "**/*.secret"));
+        assert!(!glob_matches_under(&wd, "ref/*.bam"));
         let _ = std::fs::remove_dir_all(&wd);
     }
 
