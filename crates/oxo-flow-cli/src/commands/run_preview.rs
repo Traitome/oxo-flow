@@ -211,8 +211,10 @@ fn status_provides_planned_outputs(status: &RuleStatus, tombstone_keep: bool) ->
 /// A non-optional rule blocked by a skipped-optional dependency chain: the
 /// lexicographically smallest direct skipped upstream dependency and the root
 /// optional producer at the start of the chain (matching `run`'s
-/// `classify_blocked_dependencies`). Pre-skipped statuses (`SkippedByWhen`,
-/// checkpoint-preserved/tombstone `Skipped`) are never submitted or blocked.
+/// `classify_blocked_dependencies`). A `when`-false rule is skipped by its
+/// own gate before blocked-dependency classification (so it is never a
+/// blocked dependency), and a checkpoint-preserved/tombstone `Skipped` rule
+/// is pre-skipped and never submitted or blocked.
 fn blocked_skipped_dependency(
     name: &str,
     rule: Option<&Rule>,
@@ -292,8 +294,10 @@ impl OptionalDependencyBlock {
 /// transitively through a blocked intermediate, including a `required = false`
 /// one) is blocked; a required blocked rule fails the run. Optional rules
 /// evaluate their own inputs and are never blocked, and a `required = false`
-/// non-optional rule stays best-effort. Rules a run pre-skips from the
-/// checkpoint (`Skipped`, `SkippedByWhen`) are never submitted or blocked.
+/// non-optional rule stays best-effort. A `when`-false rule skips by its own
+/// gate before blocked-dependency classification (so it is never a blocker),
+/// and a checkpoint-preserved/tombstone `Skipped` rule is pre-skipped and
+/// never submitted or blocked.
 #[must_use]
 pub fn optional_dependency_blocks(
     config: &WorkflowConfig,

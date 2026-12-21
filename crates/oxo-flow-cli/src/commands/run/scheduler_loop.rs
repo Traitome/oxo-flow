@@ -866,11 +866,24 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
         let mut spawn_batch: Vec<SpawnPlan> = Vec::new();
         let mut dispatch_abort_rule: Option<String> = None;
         for rule_name in &to_submit {
+            let rule = config.get_rule(rule_name).cloned();
+            let rule_is_optional = rule.as_ref().is_some_and(|r| r.optional.is_optional());
+            // Evaluate the rule's own `when` gate BEFORE blocked-dependency
+            // classification (issue #1669): preview treats `when` as dominant
+            // (`SkippedByWhen`, never `BlockedOptionalDependency`), and the
+            // executor evaluates the gate before running. A when-false rule
+            // downstream of a skipped optional (or failed) upstream therefore
+            // skips by its own condition instead of failing as blocked. The
+            // shared predicate keeps preview, local run, and cluster aligned.
+            let when_gated_off = rule.as_ref().is_some_and(|rule| {
+                crate::commands::run_preview::when_condition_false(rule, config, wildcard_values)
+            });
             // Skip rules blocked by a failed — or no-output-skipped — upstream
             // dependency. Optional rules are exempt: they evaluate their own
-            // inputs and skip gracefully when they're absent (issue #200).
-            let rule_is_optional = rule_optional(config, rule_name);
-            let blocked_by: Option<BlockedDependency> = if rule_is_optional {
+            // inputs and skip gracefully when they're absent (issue #200). A
+            // `when`-false rule is exempt too: it is submitted so the
+            // executor records the condition-false skip.
+            let blocked_by: Option<BlockedDependency> = if rule_is_optional || when_gated_off {
                 None
             } else {
                 let frs = failed_rules_set.lock().await;
@@ -967,24 +980,13 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
 
             submitted.insert(rule_name.clone());
             sched.mark_running(rule_name);
-            let Some(rule) = config.get_rule(rule_name).cloned() else {
+            let Some(rule) = rule else {
                 anyhow::bail!("rule '{rule_name}' not found in workflow");
             };
-            let rule_caption = config.get_rule(rule_name).and_then(|r| {
-                oxo_flow_core::executor::process::rule_report_caption(r, workdir_actual.as_ref())
-            });
-            let when_gated_off = rule
-                .when
-                .as_deref()
-                .is_some_and(|when| {
-                    !when.contains('{')
-                        && !oxo_flow_core::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                            when,
-                            &config.config,
-                            wildcard_values,
-                            Some(workdir_actual.as_ref().as_path()),
-                        )
-                });
+            let rule_caption = oxo_flow_core::executor::process::rule_report_caption(
+                &rule,
+                workdir_actual.as_ref(),
+            );
             spawn_batch.push(SpawnPlan {
                 rule_name: rule_name.clone(),
                 rule,
@@ -1005,6 +1007,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             let _ = propagate_transitive_failures(TransitiveFailureContext {
                 dag,
                 rule_names: &*order,
+                wildcard_values: wildcard_values.as_ref(),
                 submitted: &mut submitted,
                 failed_rules_set: &failed_rules_set,
                 skipped_no_output: &skipped_no_output,
@@ -1748,6 +1751,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 // The dispatch-time `failed_rules_set` guard below stays the
                 // backstop for anything still racing.
                 rule_names: &*order,
+                wildcard_values: wildcard_values.as_ref(),
                 submitted: &mut submitted,
                 failed_rules_set: &failed_rules_set,
                 skipped_no_output: &skipped_no_output,

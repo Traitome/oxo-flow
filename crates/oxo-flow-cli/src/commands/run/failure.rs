@@ -105,12 +105,16 @@ fn failed_blocking_dependency(deps: &[String], failed_rules: &HashSet<String>) -
         .cloned()
 }
 
-/// Build the scheduler's terminal `Skipped` record for a blocked rule.
-pub(crate) fn blocked_job_record(
+/// Shared constructor for terminal `Skipped` records produced by the
+/// scheduler without spawning the rule (blocked dependents and when-gated
+/// skip propagation). Keeps the record shape in lockstep across all
+/// non-executor skip paths.
+fn skip_job_record(
     config: &WorkflowConfig,
     workdir: &Path,
     rule_name: &str,
-    blocked: &BlockedDependency,
+    skip_reason: &str,
+    finished_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> JobRecord {
     JobRecord {
         selected_backend: crate::commands::env_prefer::selected_backend_for_rule(config, rule_name),
@@ -120,19 +124,60 @@ pub(crate) fn blocked_job_record(
         status: JobStatus::Skipped,
         enqueued_at: None,
         started_at: None,
-        finished_at: None,
+        finished_at,
         exit_code: None,
         stdout: None,
         stderr: None,
         command: None,
         retries: 0,
-        skip_reason: Some(blocked.skip_reason().into()),
+        skip_reason: Some(skip_reason.to_string()),
         max_rss_mb: None,
         cpu_seconds: None,
         caption: config
             .get_rule(rule_name)
             .and_then(|r| oxo_flow_core::executor::process::rule_report_caption(r, workdir)),
     }
+}
+
+/// Build the scheduler's terminal `Skipped` record for a blocked rule.
+pub(crate) fn blocked_job_record(
+    config: &WorkflowConfig,
+    workdir: &Path,
+    rule_name: &str,
+    blocked: &BlockedDependency,
+) -> JobRecord {
+    skip_job_record(config, workdir, rule_name, blocked.skip_reason(), None)
+}
+
+/// Build the terminal `Skipped` record for a rule whose `when` gate is
+/// false — the same record shape the executor's execution-time gate emits
+/// (`SKIP_REASON_CONDITION_FALSE`).
+pub(crate) fn when_gated_skip_record(
+    config: &WorkflowConfig,
+    workdir: &Path,
+    rule_name: &str,
+) -> JobRecord {
+    skip_job_record(
+        config,
+        workdir,
+        rule_name,
+        oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE,
+        Some(chrono::Utc::now()),
+    )
+}
+
+/// Apply the checkpoint bookkeeping for a terminal when-gate skip: persist
+/// the false verdict, clear a stale failure entry, record the skip attempt,
+/// and resolve unsettled running/interrupted markers — matching the local
+/// executor's gate + task skip path so status/resume/ledger agree.
+async fn apply_when_gated_skip(checkpoint: &Mutex<CheckpointState>, rule_name: &str) {
+    let reason = oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE;
+    let mut ck = checkpoint.lock().await;
+    ck.when_verdicts.insert(rule_name.to_string(), false);
+    ck.failed_rules.remove(rule_name);
+    ck.record_skipped_attempt(rule_name, reason);
+    ck.resolve_unsettled_skip(rule_name, reason);
+    ck.mark_dirty();
 }
 
 /// Persist a required rule blocked by a skipped optional upstream as a failed
@@ -682,6 +727,9 @@ pub(crate) async fn handle_run_failure_abort(
 pub(crate) struct TransitiveFailureContext<'a> {
     pub dag: &'a WorkflowDag,
     pub rule_names: &'a [String],
+    /// Workflow-wide `{config.*}` placeholder map, shared with preview and
+    /// the scheduler's dispatch-time `when` gate.
+    pub wildcard_values: &'a HashMap<String, String>,
     pub submitted: &'a mut HashSet<String>,
     pub failed_rules_set: &'a Mutex<HashSet<String>>,
     pub skipped_no_output: &'a Mutex<HashMap<String, String>>,
@@ -778,6 +826,48 @@ pub(crate) async fn propagate_transitive_failures(
         }
         let deps = ctx.dag.dependencies(&name).unwrap_or_default();
         if deps.is_empty() {
+            continue;
+        }
+        // The rule's own `when` gate dominates blocked-dependency
+        // classification (issue #1669): preview reports a when-false rule as
+        // `SkippedByWhen` even when an upstream failed or skipped, so the
+        // propagation path must record a condition-false skip rather than a
+        // blocked/failed outcome. It is not a failure and does not enter the
+        // failed/skipped-no-output maps.
+        let when_gated_off = ctx.config.get_rule(&name).is_some_and(|rule| {
+            crate::commands::run_preview::when_condition_false(
+                rule,
+                ctx.config,
+                ctx.wildcard_values,
+            )
+        });
+        if when_gated_off {
+            let record = when_gated_skip_record(ctx.config, ctx.workdir_actual, &name);
+            ctx.submitted.insert(name.clone());
+            apply_when_gated_skip(ctx.checkpoint, &name).await;
+            ctx.skipped_count
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            ctx.sched.mark_completed(record);
+            ctx.progress.inc(1);
+            if !ctx.is_tty {
+                narrate_console_line(format_args!(
+                    "  {} {} ({})",
+                    "⊝".dimmed(),
+                    name,
+                    oxo_flow_core::executor::process::SKIP_REASON_CONDITION_FALSE
+                ));
+            }
+            enqueue_eligible_blocked(
+                ctx.dag,
+                ctx.rule_names,
+                ctx.submitted,
+                ctx.failed_rules_set,
+                ctx.skipped_no_output,
+                ctx.sched,
+                &mut queued,
+                &mut queue,
+            )
+            .await;
             continue;
         }
         let (blocked, failed_dep) = {

@@ -901,3 +901,373 @@ fn parity_stale_running_record_never_trusts_partial_outputs() {
         "completed rules without a running record stay protected: {predicted_skip:?}"
     );
 }
+
+/// Run the CLI in `dir` and return `(success, parsed_stdout_json, stderr)`.
+/// Unlike [`run_ok`], tolerates a non-zero exit (dry-run refusals and failed
+/// runs still emit their JSON document on stdout).
+fn command_json(dir: &Path, args: &[&str]) -> (bool, serde_json::Value, String) {
+    let out = oxo_flow()
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap_or_else(|e| panic!("failed to spawn CLI with {args:?}: {e}"));
+    let value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        panic!(
+            "`oxo-flow {}` stdout is not JSON: {e}\nstdout: {}\nstderr: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    (
+        out.status.success(),
+        value,
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// The checkpoint-preview plan status for `name`, if present.
+fn preview_status(doc: &serde_json::Value, name: &str) -> Option<String> {
+    doc.pointer("/checkpoint_preview/plan")?
+        .as_array()?
+        .iter()
+        .find(|entry| entry["name"] == name)?
+        .get("status")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Issue #1669: a `when`-false rule downstream of a skipped optional rule.
+/// Preview treats `when` as dominant (`skip-when-condition`, `runnable: true`),
+/// so `run` must skip it by its own gate too — never a required failure or a
+/// blocked outcome — for literal, config-based, required, `required = false`,
+/// optional, and transitive-chain dependents. Non-`when` and `when`-true
+/// controls must still block/fail as documented.
+#[test]
+fn parity_when_false_downstream_of_skipped_optional() {
+    // The issue's exact literal-condition repro.
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = write_workflow(
+            dir.path(),
+            "repro.oxoflow",
+            r#"[workflow]
+name = "when-optional"
+version = "1.0.0"
+
+[[rules]]
+name = "opt"
+optional = true
+input = ["missing.txt"]
+output = ["opt.txt"]
+shell = "echo opt >> exec_log.txt; cp missing.txt opt.txt"
+
+[[rules]]
+name = "req"
+when = "false"
+input = ["x.txt"]
+output = ["x.txt"]
+shell = "echo req >> exec_log.txt; touch x.txt"
+"#,
+        );
+        let (ok, dry, stderr) =
+            command_json(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+        assert!(ok, "issue repro dry-run must be runnable: {dry}\n{stderr}");
+        assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+        assert_eq!(
+            preview_status(&dry, "req").as_deref(),
+            Some("skip-when-condition"),
+            "{dry}"
+        );
+        let _ = fs::remove_file(dir.path().join(EXEC_LOG));
+        let (ok, run, stderr) = command_json(dir.path(), &["run", "--json", wf.to_str().unwrap()]);
+        assert!(ok, "issue repro run must succeed: {run}\n{stderr}");
+        assert_eq!(run["status"], "completed", "{run}");
+        assert_eq!(run["results"]["skipped"], 2, "{run}");
+        assert_eq!(run["results"]["failed"], 0, "{run}");
+        assert_eq!(run["results"]["blocked"], 0, "{run}");
+        assert!(executed(dir.path()).is_empty());
+    }
+
+    // A dependent of the skipped optional producer: literal `when = "false"`
+    // (required), config-based `when = "config.enable"` (required),
+    // `required = false`, optional, and a transitive chain through a
+    // `required = false` blocked intermediate. All must skip by when.
+    let success_cases: [(&str, &str, &str, &str, &str, u64, u64); 5] = [
+        (
+            "literal-required",
+            "",
+            r#"[[rules]]
+name = "req"
+when = "false"
+input = ["opt.txt"]
+output = ["req.txt"]
+shell = "echo req >> exec_log.txt; cp opt.txt req.txt""#,
+            "req",
+            "req.txt",
+            2,
+            0,
+        ),
+        (
+            "config-required",
+            "[config]\nenable = false\n",
+            r#"[[rules]]
+name = "req"
+when = "config.enable"
+input = ["opt.txt"]
+output = ["req.txt"]
+shell = "echo req >> exec_log.txt; cp opt.txt req.txt""#,
+            "req",
+            "req.txt",
+            2,
+            0,
+        ),
+        (
+            "required-false",
+            "",
+            r#"[[rules]]
+name = "soft"
+required = false
+when = "false"
+input = ["opt.txt"]
+output = ["soft.txt"]
+shell = "echo soft >> exec_log.txt; cp opt.txt soft.txt""#,
+            "soft",
+            "soft.txt",
+            2,
+            0,
+        ),
+        (
+            "optional-downstream",
+            "",
+            r#"[[rules]]
+name = "opt_down"
+optional = true
+when = "false"
+input = ["opt.txt"]
+output = ["opt_down.txt"]
+shell = "echo opt_down >> exec_log.txt; cp opt.txt opt_down.txt""#,
+            "opt_down",
+            "opt_down.txt",
+            2,
+            0,
+        ),
+        (
+            "transitive-through-required-false",
+            "",
+            r#"[[rules]]
+name = "mid"
+required = false
+input = ["opt.txt"]
+output = ["mid.txt"]
+shell = "echo mid >> exec_log.txt; cp opt.txt mid.txt"
+
+[[rules]]
+name = "final"
+when = "false"
+input = ["mid.txt"]
+output = ["final.txt"]
+shell = "echo final >> exec_log.txt; cp mid.txt final.txt""#,
+            "final",
+            "final.txt",
+            3,
+            1,
+        ),
+    ];
+    for (label, config_section, downstream, skipped_rule, output, skipped, blocked) in success_cases
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = format!(
+            r#"[workflow]
+name = "when-optional-{label}"
+version = "1.0.0"
+
+{config_section}[[rules]]
+name = "opt"
+optional = true
+input = ["missing.txt"]
+output = ["opt.txt"]
+shell = "echo opt >> exec_log.txt; cp missing.txt opt.txt"
+
+{downstream}
+"#
+        );
+        let wf = write_workflow(dir.path(), "wf.oxoflow", &toml);
+        let (ok, dry, stderr) =
+            command_json(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+        assert!(ok, "[{label}] dry-run must be runnable: {dry}\n{stderr}");
+        assert_eq!(dry["runnable"], serde_json::json!(true), "[{label}] {dry}");
+        assert_eq!(dry["blocked"], serde_json::json!([]), "[{label}] {dry}");
+        assert_eq!(
+            dry["optional_skipped"],
+            serde_json::json!([{"rule": "opt", "missing": ["missing.txt"]}]),
+            "[{label}] {dry}"
+        );
+        assert_eq!(
+            preview_status(&dry, skipped_rule).as_deref(),
+            Some("skip-when-condition"),
+            "[{label}] downstream rule must preview as when-skipped: {dry}"
+        );
+
+        let _ = fs::remove_file(dir.path().join(EXEC_LOG));
+        let (ok, run, stderr) = command_json(
+            dir.path(),
+            &["run", "--json", wf.to_str().unwrap(), "-j", "2"],
+        );
+        assert!(ok, "[{label}] run must succeed: {run}\n{stderr}");
+        assert_eq!(run["status"], "completed", "[{label}] {run}");
+        assert_eq!(run["results"]["skipped"], skipped, "[{label}] {run}");
+        assert_eq!(run["results"]["failed"], 0, "[{label}] {run}");
+        assert_eq!(run["results"]["blocked"], blocked, "[{label}] {run}");
+        assert!(
+            executed(dir.path()).is_empty(),
+            "[{label}] no rule shell may execute, got {:?}",
+            executed(dir.path())
+        );
+        assert!(
+            !dir.path().join(output).exists(),
+            "[{label}] skipped downstream must not create {output}"
+        );
+    }
+
+    // Controls: when-true and non-when required dependents stay blocked and
+    // fail the run exactly as documented (preview non-runnable + blocked
+    // entry; run exit non-zero with the skipped-upstream diagnostic).
+    let blocked_controls = [
+        (
+            "when-true",
+            "[config]\nenable = true\n",
+            r#"[[rules]]
+name = "req"
+when = "config.enable"
+input = ["opt.txt"]
+output = ["req.txt"]
+shell = "echo req >> exec_log.txt; cp opt.txt req.txt""#,
+        ),
+        (
+            "non-when",
+            "",
+            r#"[[rules]]
+name = "req"
+input = ["opt.txt"]
+output = ["req.txt"]
+shell = "echo req >> exec_log.txt; cp opt.txt req.txt""#,
+        ),
+    ];
+    for (label, config_section, downstream) in blocked_controls {
+        let dir = tempfile::tempdir().unwrap();
+        let toml = format!(
+            r#"[workflow]
+name = "when-optional-blocked-{label}"
+version = "1.0.0"
+
+{config_section}[[rules]]
+name = "opt"
+optional = true
+input = ["missing.txt"]
+output = ["opt.txt"]
+shell = "echo opt >> exec_log.txt; cp missing.txt opt.txt"
+
+{downstream}
+"#
+        );
+        let wf = write_workflow(dir.path(), "wf.oxoflow", &toml);
+        let (ok, dry, stderr) =
+            command_json(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+        assert!(
+            !ok,
+            "[{label}] dry-run must refuse a blocked required consumer: {dry}\n{stderr}"
+        );
+        assert_eq!(dry["runnable"], serde_json::json!(false), "[{label}] {dry}");
+        let blocked = dry["blocked"].as_array().expect("blocked array");
+        assert_eq!(blocked.len(), 1, "[{label}] {dry}");
+        assert_eq!(blocked[0]["rule"], "req", "[{label}] {dry}");
+        assert_eq!(blocked[0]["optional_upstream"], "opt", "[{label}] {dry}");
+        assert_eq!(
+            preview_status(&dry, "req").as_deref(),
+            Some("skip-blocked-optional-dependency"),
+            "[{label}] {dry}"
+        );
+
+        let _ = fs::remove_file(dir.path().join(EXEC_LOG));
+        let (ok, run, stderr) = command_json(
+            dir.path(),
+            &["run", "--json", wf.to_str().unwrap(), "-j", "2"],
+        );
+        assert!(
+            !ok,
+            "[{label}] run must fail the blocked required rule: {run}\n{stderr}"
+        );
+        assert_eq!(run["status"], "failed", "[{label}] {run}");
+        assert_eq!(run["results"]["failed"], 1, "[{label}] {run}");
+        assert_eq!(run["results"]["blocked"], 1, "[{label}] {run}");
+        assert!(
+            stderr.contains("req — blocked by skipped upstream dependency")
+                && stderr.contains("'opt'"),
+            "[{label}] diagnostic: {stderr}"
+        );
+        assert!(
+            executed(dir.path()).is_empty(),
+            "[{label}] no shell may run"
+        );
+        assert!(!dir.path().join("req.txt").exists(), "[{label}]");
+    }
+}
+
+/// Issue #1669 propagation path: a `when`-false rule downstream of a failed
+/// upstream dependency is skipped by its own gate (not marked blocked or
+/// failed) under `--keep-going`, matching its preview `SkippedByWhen` status.
+#[test]
+fn when_false_downstream_of_failed_upstream_is_skipped_not_blocked() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = write_workflow(
+        dir.path(),
+        "failed-upstream.oxoflow",
+        r#"[workflow]
+name = "when-after-failure"
+version = "1.0.0"
+
+[[rules]]
+name = "boom"
+output = ["boom.txt"]
+shell = "echo boom >> exec_log.txt; exit 1"
+
+[[rules]]
+name = "after"
+when = "false"
+input = ["boom.txt"]
+output = ["after.txt"]
+shell = "echo after >> exec_log.txt; cp boom.txt after.txt"
+"#,
+    );
+    let (ok, run, stderr) = command_json(
+        dir.path(),
+        &[
+            "run",
+            "--json",
+            "--keep-going",
+            wf.to_str().unwrap(),
+            "-j",
+            "2",
+        ],
+    );
+    assert!(
+        !ok,
+        "the failed producer must still fail the run: {run}\n{stderr}"
+    );
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(run["results"]["failed"], 1, "{run}");
+    assert_eq!(run["results"]["skipped"], 1, "{run}");
+    assert_eq!(run["results"]["blocked"], 0, "{run}");
+    assert!(
+        !stderr.contains("after — blocked by"),
+        "when-false dependent must not be reported blocked: {stderr}"
+    );
+    assert_eq!(
+        executed(dir.path()),
+        HashSet::from(["boom".to_string()]),
+        "only the failing producer may execute"
+    );
+    assert!(!dir.path().join("after.txt").exists());
+}

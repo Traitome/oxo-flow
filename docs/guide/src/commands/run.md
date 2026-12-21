@@ -1899,7 +1899,10 @@ When a `when` gate closes at execution time, the rule is reported under
 config-change reuse view) — a gated-off rule is a skip, never a failure
 (see [status](status.md#when-gated-off-rules) for the checkpoint-side
 display, including legacy checkpoints that carry stale `failed_rules`
-entries).
+entries). The `when` gate dominates blocked-dependency classification: a
+`when`-false rule downstream of a skipped optional producer or a failed
+upstream skips by its own condition and is never counted in `failed` or
+`blocked`, matching the `dry-run` `skip-when-condition` verdict.
 
 Rules changed by a transformed split set (`transform.split.values_from`)
 are detected through their baked input lists, so chunked rules re-combine
@@ -2687,10 +2690,14 @@ and [`test`](test.md#exit-codes).
   `results.failed` and `results.blocked`, and a failure summary naming the
   blocked rule and the skipped optional upstream). A `required = false`
   dependent stays best-effort and leaves the exit code at 0, but a required
-  rule downstream of it still fails. The skipped-optional verdict is a
-  **local-executor** contract: `run --profile` (cluster driver) does not
-  evaluate the local `optional_inputs_missing` gate, so this skip/blocked
-  accounting and required-failure verdict do not apply there. See
+  rule downstream of it still fails. A dependent whose own `when` condition is
+  false is skipped by that gate before blocked-dependency classification — it
+  counts only as skipped, is never `blocked` or failed, and keeps the run
+  exit code at 0, matching `dry-run`'s `skip-when-condition`. The
+  skipped-optional verdict is a **local-executor** contract: `run --profile`
+  (cluster driver) does not evaluate the local `optional_inputs_missing`
+  gate, so this skip/blocked accounting and required-failure verdict do not
+  apply there. See
   [Optional and Required Rules](../reference/workflow-format.md#optional-and-required-rules).
 - The `--retry` flag re-runs failed jobs up to N times before marking them as failed
 - A timeout of `0` means no timeout

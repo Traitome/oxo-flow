@@ -2162,7 +2162,11 @@ input = [
 
 When a rule is skipped because none of its optional inputs exist, non-optional
 dependents are skipped too ("blocked by skipped upstream dependency") instead of
-executing a doomed shell command on missing files.
+executing a doomed shell command on missing files. A dependent whose own `when`
+condition evaluates false is exempt: the `when` gate is evaluated before
+blocked-dependency classification (matching `dry-run`), so the rule skips with
+`condition evaluated to false` / `skip-when-condition` and is neither blocked
+nor failed.
 
 Plan-time optional classification (`dry-run`, `validate --json`) is
 planned-producer aware (issue #1667): an optional input is satisfiable when it
@@ -2290,10 +2294,21 @@ the incomplete state; a later run proceeds normally once an input satisfies
 the optional producer. To keep a dependent best-effort, declare
 `required = false` on it (the block is reported but the run exits 0 — note
 that a required rule downstream of that best-effort rule is still blocked and
-fails); make the dependent optional (or gate it with a `when` condition) so it
-evaluates its own inputs or is pruned; give an `optional = "any"` rule an
-unconditional fallback input so it still produces its output; or consume the
-optional output only when present.
+fails); make the dependent optional (or gate it with a `when` condition so the
+rule evaluates its own gate first — a `when`-false dependent is skipped by
+that gate before blocked-dependency classification in both `dry-run` and
+`run`); give an `optional = "any"` rule an unconditional fallback input so it
+still produces its output; or consume the optional output only when present.
+
+A dependent whose own `when` condition evaluates false is skipped by that gate
+before blocked-dependency classification: `dry-run` reports it as
+`skip / when condition false` (never as a `BlockedOptionalDependency`), `run`
+counts it only as skipped (never in `results.failed` or `results.blocked`),
+and it neither fails the run nor makes the plan non-runnable — even when the
+optional producer upstream skipped or an intermediate was blocked. This
+precedence applies to required, `required = false`, and optional dependents
+alike, and matches the executor, which evaluates `when` before any
+optional-input or blocked handling.
 
 This skipped-optional skip/blocked accounting and required-failure verdict are
 a **local-executor** contract: `run --profile` (the cluster driver) does not

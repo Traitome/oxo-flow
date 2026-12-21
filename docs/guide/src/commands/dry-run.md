@@ -409,7 +409,12 @@ as `SkippedOptional` / `skip-optional-inputs` (`optional_skipped` in JSON)
 and the rest of the plan stays runnable. The exception is a genuinely skipped
 optional rule blocking a **required** non-optional downstream rule (directly
 or transitively): `run` fails that rule under the #1624 contract, so the plan
-adds an `OPTIONAL_DEPENDENCY` blocker and is not runnable.
+adds an `OPTIONAL_DEPENDENCY` blocker and is not runnable. A downstream rule
+whose own `when` condition evaluates false is not a blocker: `when` dominates
+blocked-dependency classification (both here and in `run`), so the rule is
+reported as `skip / when condition false` (`skip-when-condition`) and the plan
+stays runnable even when an optional upstream skipped or an intermediate was
+blocked.
 
 `--json` adds these top-level fields:
 
