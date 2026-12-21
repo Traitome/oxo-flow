@@ -82,7 +82,7 @@ Sample readiness: 87/100 complete, 13 waiting
 规则按样本判断：
 
 - 只要样本的全部外部输入都存在，该样本即为**就绪**。外部输入是规则输入（通配符和 `{config.x}` 展开后）中不由工作流自身产生的部分；中间产物由 DAG 负责，绝不检查。规则在 `protected_output` 中声明的文件也算作工作流生产——规则可以只在那里声明昂贵的次级产物（有意不列入 `output`），而下游 `expand_inputs` 使用方在运行中读取它们，因此这些产物不算“缺失”。
-- 可选规则（`optional = true` / `optional = "any"`）不阻塞就绪度——输入缺失时执行器会跳过它们。在相同有效配置和工作目录下判断时，`validate --json` 和 `dry-run --json` 将这类规则归入 `optional_skipped`（`[{"rule": "...", "missing": ["..."]}]`），而不是 `missing_inputs`。预览计划将规则标记为 `[skip: optional inputs missing]`，与执行一致。（本地 `run` 中，被这类跳过直接或间接阻塞的必需非可选下游会在执行时使运行失败；`run --profile` 集群驱动器不评估 `optional_inputs_missing`。见 [可选与必需规则](../reference/workflow-format.md#optional-and-required-rules)。）
+- 可选规则（`optional = true` / `optional = "any"`）不阻塞就绪度——执行器仅在规则运行时其输入仍然缺失时跳过它们。计划期分类（由 `dry-run` 和 `validate --json` 共享）按拓扑顺序评估规则：可选输入在磁盘上存在**或**是计划中更早规则声明的具体输出（精确、glob 或目录路径；已展开 `{config.*}`；包括 `protected_output`），且该规则将运行或保留输出时，即视为可满足（issue #1667）。被 `when` 跳过、零 scatter 扇出、墓碑删除或自身被可选跳过的规则不满足使用方。输入真正缺失（无计划生产者）的可选规则归入 `optional_skipped`（`[{"rule": "...", "missing": ["..."]}]`）而不是 `missing_inputs`，预览计划将它们标记为 `[skip: optional inputs missing]`，因此干净树与 `run` 一致。如果真正跳过的可选规则使**必需**非可选下游规则被阻塞（直接或间接），计划**不可运行**：必需使用方列于 `blocked`，带 `code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"`，且 dry-run 以非零退出，与本地 `run` 失败一致（issue #1624）。可选依赖和 `required = false` 依赖不会阻塞计划。（此门禁仅限本地：`run --profile` 集群驱动器不评估 `optional_inputs_missing`。见 [可选与必需规则](../reference/workflow-format.md#optional-and-required-rules)。）
 - 远程存储 URI（`s3://…`、`gs://…` 等）在本地未知，进行可选分类时绝不算作缺失本地路径；对 `optional = "any"`，未知远程输入会否决跳过，因为它可能就是存在的输入。
 - 必需规则不同：无规则生产且磁盘缺失的必需源输入使计划**不可运行**（非零退出，issue #1646）——与 `run` 在调度前报告的拒绝相同。见 [可运行性与拒绝一致性](#runnability-and-refusal-parity)。
 - 不归属于特定样本的缺失文件（例如共享参考路径不含样本名）报告在 `missing_global` 下。它们**不**改变各样本的就绪/等待计数——样本可以报告就绪，而工作流级输入缺失。不过，必需的缺失源输入仍会使 `run` 的缺失源门禁失败。
@@ -122,7 +122,7 @@ Sample readiness: 87/100 complete, 13 waiting
 - **集群路由 `--profile` 上的仅集群指令**（issue #1659）——`--profile` 路由到集群（`[cluster]` 生效）时，将执行的规则（`scratch = true`、`localrule = true`、`checkpoint = true`）会被拒绝，消息与 `run --profile` 和 `cluster submit`（包括 `cluster submit --dry-run`）相同且可操作，按序列出每个违规者——包括展开/默认的 `sample_pattern` 实例、重入重放实例，以及生产者将执行的延迟 `output_pattern` 使用方模板（按模板名报告，因为其实例仅在生产者运行后已知）。持久化 `checkpoint.output_pattern_domains` 从失效后检查点只读重放（已应用配置/输入失效——与 `run --profile` 重放快照相同），因此重放使用方实例出现在计划中；即使生产者是已完成跳过，非跳过重放使用方也按 `run --profile` 相同方式门禁。生产者现已失效的陈旧域不重放。执行集外的 `when`-false 及其他跳过规则不算违规者。本地计划和非集群配置继续遵循这些指令。
 - **集群放置策略验证**（issue #1663）——当集群路由的 `--profile` 带 `[cluster.placement]` 时，该表使用与 `run --profile` 和 `cluster submit` 相同的规则验证：未知/无效值（空或重复分区、分区中含空白或逗号、未知 strategy/fallback/match 维度、空 match、不匹配的 probe、非正或超过 300s 的 probe_timeout）以及非 HPC/云后端上的 placement 均以 `code: "CLUSTER_PLACEMENT"`、`kind: "cluster_plan_gate"`、`directive: "[cluster.placement]"`、`rules: []` 和共享可操作 `message` 阻断计划。工作流中的未知 placement 键会更早被键白名单拒绝（`E017`）。
 
-被阻断时，计划仍会渲染，以便看到有问题的规则和命令；但 `dry-run` 会在打印其人类可读或 `--json` 计划文档**之后**以非零状态退出，且不打印 `To execute: oxo-flow run …` 建议（改为显示显式 `plan is not runnable` 行）。输入缺失的可选规则不是阻断项；这类规则归类为 `SkippedOptional` / `skip-optional-inputs`（JSON 中为 `optional_skipped`），其余计划仍可运行。
+被阻断时，计划仍会渲染，以便看到有问题的规则和命令；但 `dry-run` 会在打印其人类可读或 `--json` 计划文档**之后**以非零状态退出，且不打印 `To execute: oxo-flow run …` 建议（改为显示显式 `plan is not runnable` 行）。输入缺失的可选规则本身不是阻断项；它们归类为 `SkippedOptional` / `skip-optional-inputs`（JSON 中为 `optional_skipped`），其余计划仍可运行。例外是真正跳过的可选规则阻塞**必需**非可选下游规则（直接或间接）：`run` 会按 #1624 契约使该规则失败，因此计划添加 `OPTIONAL_DEPENDENCY` 阻断项并不可运行。
 
 `--json` 增加以下顶层字段：
 
@@ -146,6 +146,16 @@ Sample readiness: 87/100 complete, 13 waiting
     "message": "rule 'consume': input 'data/raw.txt' does not exist and no rule produces it"
   },
   {
+    "code": "OPTIONAL_DEPENDENCY",
+    "kind": "optional_dependency",
+    "rule": "consumer",
+    "dependency": "opt",
+    "optional_upstream": "opt",
+    "missing": ["data/absent.txt"],
+    "message": "required rule 'consumer' depends on skipped optional rule 'opt' (missing: data/absent.txt) — run would fail with the rule blocked by the skipped upstream dependency",
+    "suggestion": "provide the optional rule's missing input(s), add fallback input to an optional = \"any\" rule, make the dependent optional or required = false, or gate it with a when condition"
+  },
+  {
     "code": "CLUSTER_SCRATCH",
     "kind": "cluster_plan_gate",
     "directive": "scratch = true",
@@ -157,7 +167,7 @@ Sample readiness: 87/100 complete, 13 waiting
 "optional_skipped": [{"rule": "optional_step", "missing": ["data/absent.txt"]}]
 ```
 
-只有 `blocked` 为空、现有 `metadata` 契约无错误发现且 `env_manifest_issues` 为空时，`runnable` 才为 `true`（这些既有门禁也在文档输出后以非零退出）。`blocked` 条目：shell 安全阻断为 `code: "E011"` / `kind: "shell_safety"`；规则命令无法准备为 `code: "COMMAND_PREP"` / `kind: "command_preparation"`（run 在生成子进程前使规则失败）；通配符值/实例绑定被拒绝为 `code: "WILDCARD_INJECTION"` / `kind: "wildcard_validation"`；必需源缺失为 `code: "MISSING_SOURCE"` / `kind: "missing_source"`；集群计划门禁（`kind: "cluster_plan_gate"`）为规则指令 `code: "CLUSTER_CHECKPOINT_REENTRY"` / `"CLUSTER_LOCALRULE"` / `"CLUSTER_SCRATCH"`（带 `directive`、`rules` 排序违规者；恰好一条规则声明时也有 `rule`）或集群级 `[cluster.placement]` 验证 `"CLUSTER_PLACEMENT"`（`directive: "[cluster.placement]"`、`rules: []`），并带共享可操作 `message`；可执行计划的 `blocked` 为空。`optional_skipped` 与 `validate --json` 共享；两者判断相同有效配置和工作目录时结果相同（`validate` 始终相对于工作流文件目录解析；`dry-run --workdir`、`--profile`、`--samples` 和配置覆盖可改变其基础/有效配置）。
+只有 `blocked` 为空、现有 `metadata` 契约无错误发现且 `env_manifest_issues` 为空时，`runnable` 才为 `true`（这些既有门禁也在文档输出后以非零退出）。`blocked` 条目：shell 安全阻断为 `code: "E011"` / `kind: "shell_safety"`；规则命令无法准备为 `code: "COMMAND_PREP"` / `kind: "command_preparation"`（run 在生成子进程前使规则失败）；通配符值/实例绑定被拒绝为 `code: "WILDCARD_INJECTION"` / `kind: "wildcard_validation"`；必需源缺失为 `code: "MISSING_SOURCE"` / `kind: "missing_source"`；`code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"` 用于被真正跳过的可选上游阻塞的必需非可选规则（字段 `rule`、`dependency`——直接跳过的上游依赖——`optional_upstream`——根层跳过的可选生产者——`missing`，以及共享 `message` / `suggestion`）；集群计划门禁（`kind: "cluster_plan_gate"`）为规则指令 `code: "CLUSTER_CHECKPOINT_REENTRY"` / `"CLUSTER_LOCALRULE"` / `"CLUSTER_SCRATCH"`（带 `directive`、`rules` 排序违规者；恰好一条规则声明时也有 `rule`）或集群级 `[cluster.placement]` 验证 `"CLUSTER_PLACEMENT"`（`directive: "[cluster.placement]"`、`rules: []`），并带共享可操作 `message`；可执行计划的 `blocked` 为空。`optional_skipped` 与 `validate --json` 共享；两者判断相同有效配置和工作目录时结果相同（`validate` 始终相对于工作流文件目录解析；`dry-run --workdir`、`--profile`、`--samples` 和配置覆盖可改变其基础/有效配置）。
 
 ## 严格输出验证预览 {#strict-output-verification-preview}
 
@@ -310,7 +320,7 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 "optional_skipped": [{"rule": "optional_qc", "missing": ["inputs/extra.txt"]}]
 ```
 
-`status` ∈ `run | skip | rerun` 与 stderr 方括号前缀匹配；`reason` 携带状态文本。输入缺失的可选规则使用 `skip`，原因为 `optional inputs missing`（机器标签 `skip-optional-inputs`）；严格验证失败使用 `run`，原因为 `strict output verification failed: …`（机器标签 `run-output-verification-failed`）。`environment` 指明解析器在本主机为规则有效环境选择的后端——遵循作者 `prefer` 顺序、操作者偏好（`OXO_FLOW_ENV_PREFER` > `[cluster] environment_prefer`）和主机能力（issue #1605）——绝不采用旧式首个声明字段。规范允许多个候选时，计划条目（及对应 `rules` 数组条目）还携带 `environment_candidates`，给出完整优先顺序；人类列表渲染为 `env=<selected> (candidates: …)`。预览主机上无可用候选时，条目还携带 `"environment_unavailable": true`（人类行显示 `unavailable on this host`）——预览仍可渲染供离线检查，而 `run` 是失败关闭门禁。操作者偏好排除所有声明后端时，在任何列表前计划门禁即失败（E026）。否则 `--json` 不改变人类 stderr 输出。`inputs`/`outputs` 保留声明的原始模式；`inputs_expanded`/`outputs_expanded` 是引擎将触碰的精确逐实例路径——已解析 `{config.x}` 值**和**实例自身扇出绑定（`[[sample_groups]]`/`[[pairs]]` 元数据列、`[[values]]`、scatter），与执行器启动规则使用同一作用域，因此也与人类列表展示的展开相同。`command` 是从同一逐实例作用域渲染的 shell。`missing_inputs` 是 `input ✗` 行和 `Sample readiness:` 部分背后的扁平去重列表——与 `validate --json` 在相同有效配置和工作目录下的字段及语义相同，因此 CI 门禁无需解析人类文本即可看到静态不可生产输入。可选规则的缺失输入单独归入 `optional_skipped`（相同有效配置/工作目录下形状和内容与 `validate --json` 相同），绝不出现在 `missing_inputs`；`runnable` 和 `blocked` 镜像[可运行性与拒绝一致性](#runnability-and-refusal-parity)所述门禁。上游规则生产的目录输入，只要该目录下任一上游声明输出满足即可（与 DAG 所用目录匹配相同；除非上游也声明该共享路径，否则排除使用方自身回写输出），因此新工作目录上它们不出现在 `missing_inputs`。
+`status` ∈ `run | skip | rerun` 与 stderr 方括号前缀匹配；`reason` 携带状态文本。输入缺失的可选规则使用 `skip`，原因为 `optional inputs missing`（机器标签 `skip-optional-inputs`）；严格验证失败使用 `run`，原因为 `strict output verification failed: …`（机器标签 `run-output-verification-failed`）。`environment` 指明解析器在本主机为规则有效环境选择的后端——遵循作者 `prefer` 顺序、操作者偏好（`OXO_FLOW_ENV_PREFER` > `[cluster] environment_prefer`）和主机能力（issue #1605）——绝不采用旧式首个声明字段。规范允许多个候选时，计划条目（及对应 `rules` 数组条目）还携带 `environment_candidates`，给出完整优先顺序；人类列表渲染为 `env=<selected> (candidates: …)`。预览主机上无可用候选时，条目还携带 `"environment_unavailable": true`（人类行显示 `unavailable on this host`）——预览仍可渲染供离线检查，而 `run` 是失败关闭门禁。操作者偏好排除所有声明后端时，在任何列表前计划门禁即失败（E026）。否则 `--json` 不改变人类 stderr 输出。`inputs`/`outputs` 保留声明的原始模式；`inputs_expanded`/`outputs_expanded` 是引擎将触碰的精确逐实例路径——已解析 `{config.x}` 值**和**实例自身扇出绑定（`[[sample_groups]]`/`[[pairs]]` 元数据列、`[[values]]`、scatter），与执行器启动规则使用同一作用域，因此也与人类列表展示的展开相同。`command` 是从同一逐实例作用域渲染的 shell。`missing_inputs` 是 `input ✗` 行和 `Sample readiness:` 部分背后的扁平去重列表——与 `validate --json` 在相同有效配置和工作目录下的字段及语义相同，因此 CI 门禁无需解析人类文本即可看到静态不可生产输入。可选规则的缺失输入单独归入 `optional_skipped`（相同有效配置/工作目录下形状和内容与 `validate --json` 相同；作为更早计划规则声明输出且该规则将运行或保留输出的输入视为可满足，不列出，issue #1667），绝不出现在 `missing_inputs`；`runnable` 和 `blocked` 镜像[可运行性与拒绝一致性](#runnability-and-refusal-parity)所述门禁。上游规则生产的目录输入，只要该目录下任一上游声明输出满足即可（与 DAG 所用目录匹配相同；除非上游也声明该共享路径，否则排除使用方自身回写输出），因此新工作目录上它们不出现在 `missing_inputs`。
 
 ### `--json` 错误契约 {#-json-error-contract}
 

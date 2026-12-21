@@ -99,13 +99,13 @@ DAG 节点顺序：每个节点出现在依赖它的节点之前。决定执行�
 
 ### 可选规则 {#optional-rule}
 
-声明输入缺失可不失败运行的规则。`optional = true` 在**任一**声明输入缺失时跳过；`optional = "any"`（替代输入模式）在**至少一个**声明输入存在时运行，仅全部不存在时跳过。跳过的可选规则无输出，因此需要输出的非可选依赖被阻塞，而非缺文件执行。没有必需规则依赖时，跳过视为成功；若因可选上游缺输入跳过，直接或间接（含经 `required = false` 的阻塞中间节点）阻塞必需（`required = true`）非可选依赖，则运行失败（退出 1，`--json` `status: "failed"`，每个阻塞必需规则持久化为失败），而非报告 `completed`。`required = false` 依赖保持尽力而为，退出 0，但其下游必需规则仍失败。此跳过可选判决**仅本地执行器**：`run --profile` 不评估 `optional_inputs_missing`。见[可选与必需规则](workflow-format.md#optional-and-required-rules)。
+声明输入缺失可不失败运行的规则。`optional = true` 在**任一**声明输入缺失时跳过；`optional = "any"`（替代输入模式）在**至少一个**声明输入存在时运行，仅全部不存在时跳过。跳过的可选规则无输出，因此需要输出的非可选依赖被阻塞，而非缺文件执行。计划期分类（`dry-run`、`validate --json`）会计入将运行或保留输出的更早规则所声明的具体输出（精确、glob 或目录路径；已展开 `{config.*}`；包括 `protected_output`），因此干净树计划与 `run` 一致；被结果为 false 的 `when`、零 scatter 扇出、墓碑删除或自身被可选跳过的生产者不满足使用方（issue #1667）。没有必需规则依赖时，跳过视为成功；若因可选上游缺输入跳过，直接或间接（含经 `required = false` 的阻塞中间节点）阻塞必需（`required = true`）非可选依赖，则运行失败（退出 1，`--json` `status: "failed"`，每个阻塞必需规则持久化为失败），而非报告 `completed`。`dry-run` 以不可运行计划镜像该判定，在 `blocked` 中携带 `code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"`。`required = false` 依赖保持尽力而为，退出 0，但其下游必需规则仍失败。此跳过可选判决**仅本地执行器**：`run --profile` 不评估 `optional_inputs_missing`。见[可选与必需规则](workflow-format.md#optional-and-required-rules)。
 
 ---
 
 ### 阻塞规则 {#blocked-rule}
 
-因上游依赖失败或因缺失可选输入跳过而未执行的规则。检查点不标记完成；失败/跳过规则的依赖传递阻塞。阻塞规则列于运行失败摘要 `Blocked rules (did not run)`，并在 `--json` 的 `results.blocked` 计数。退出码取决于哪个规则必需及阻塞原因：`required = false` 规则失败保持退出 0（依赖仍阻塞）；因可选上游跳过而阻塞的必需非可选规则失败（退出 1）；被该跳过阻塞的 `required = false` 依赖也尽力而为（退出 0）。此判决仅本地执行器——`run --profile` 不评估 `optional_inputs_missing`（issue #1624）。
+因上游依赖失败或因缺失可选输入跳过而未执行的规则。检查点不标记完成；失败/跳过规则的依赖传递阻塞。阻塞规则列于运行失败摘要 `Blocked rules (did not run)`，并在 `--json` 的 `results.blocked` 计数。`dry-run` 将因真正跳过的可选链而被阻塞的必需非可选规则镜像为不可运行计划，其 `blocked` 条目为 `code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"`（`rule`、`dependency`、`optional_upstream`、`missing`、`message`、`suggestion`）。退出码取决于哪个规则必需及阻塞原因：`required = false` 规则失败保持退出 0（依赖仍阻塞）；因可选上游跳过而阻塞的必需非可选规则失败（退出 1）；被该跳过阻塞的 `required = false` 依赖也尽力而为（退出 0）。此判决仅本地执行器——`run --profile` 不评估 `optional_inputs_missing`（issue #1624）。
 
 ---
 

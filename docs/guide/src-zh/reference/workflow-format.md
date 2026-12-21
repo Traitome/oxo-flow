@@ -1368,7 +1368,9 @@ input = [
 
 规则因所有可选输入不存在而跳过时，非可选下游也跳过（“blocked by skipped upstream dependency”），而不是在缺文件情况下执行注定失败的 shell。
 
-没有必需规则依赖时，跳过的可选规则**不是**失败：运行成功并将该规则计为 skipped。但若**必需**（默认 `required = true`）非可选下游因可选上游缺输入跳过而被阻塞——直接或经由中间阻塞规则（包括标为 `required = false` 者）——运行失败，而不是在下游声明输出缺失时报告 `completed`。退出码非零，`--json` 报告 `status: "failed"`，每条阻塞必需规则在 `results.failed`（和 `results.blocked`）中，失败摘要同时指出阻塞规则、被跳过可选上游及跳过原因。阻塞规则在检查点中持久为 failed，使 `status` 和 `resume` 看到不完整状态；日后输入满足可选生产者后运行正常。要让下游保持 best-effort，可声明 `required = false`（阻塞被报告但退出 0——注意该 best-effort 规则下游的必需规则仍阻塞并失败）；让下游可选（或用 `when` 门禁）以评估自身输入或被修剪；给 `optional = "any"` 规则无条件 fallback 输入以仍生产输出；或仅在可选输出存在时消费它。
+计划期可选分类（`dry-run`、`validate --json`）会感知计划生产者（issue #1667）：如果某个可选输入在磁盘上存在**或**是拓扑计划顺序中更早规则声明的具体输出（精确、glob 或目录路径；已展开 `{config.*}`；包括 `protected_output`），且该规则将运行或保留其输出，则该输入可满足。被结果为 false 的 `when`、零 scatter 扇出、墓碑删除或自身被可选跳过的生产者不满足使用方，因此跳过可选链会传播。干净树预览因此与 `run` 一致：若更早计划规则将写入某可选规则的输入，该可选规则会被计划运行，而不是 `skip-optional-inputs`。
+
+没有必需规则依赖时，跳过的可选规则**不是**失败：运行成功并将该规则计为 skipped。但若**必需**（默认 `required = true`）非可选下游因可选上游缺输入跳过而被阻塞——直接或经由中间阻塞规则（包括标为 `required = false` 者）——运行失败，而不是在下游声明输出缺失时报告 `completed`。退出码非零，`--json` 报告 `status: "failed"`，每条阻塞必需规则在 `results.failed`（和 `results.blocked`）中，失败摘要同时指出阻塞规则、被跳过可选上游及跳过原因。`dry-run` 镜像此判定：计划不可运行，`blocked` 携带 `code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"` 条目，指出被阻塞的必需规则（`rule`）、直接跳过的上游依赖（`dependency`）、根层跳过的可选生产者（`optional_upstream`）、其 `missing` 输入、`message` 和 `suggestion`。可选依赖和 `required = false` 依赖不会使计划不可运行。阻塞规则在检查点中持久为 failed，使 `status` 和 `resume` 看到不完整状态；日后输入满足可选生产者后运行正常。要让下游保持 best-effort，可声明 `required = false`（阻塞被报告但退出 0——注意该 best-effort 规则下游的必需规则仍阻塞并失败）；让下游可选（或用 `when` 门禁）以评估自身输入或被修剪；给 `optional = "any"` 规则无条件 fallback 输入以仍生产输出；或仅在可选输出存在时消费它。
 
 此跳过可选输入、阻塞记账和必需失败判定是**本地执行器**契约：`run --profile`（集群驱动）不运行本地 `optional_inputs_missing` 门禁，集群作业遵循调度器自身状态语义。
 

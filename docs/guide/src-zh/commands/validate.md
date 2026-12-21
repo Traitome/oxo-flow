@@ -115,7 +115,7 @@ oxo-flow validate pipeline.oxoflow
 "optional_skipped": [{"rule": "optional_qc", "missing": ["inputs/extra.txt"]}]
 ```
 
-因此 `missing_inputs` 仅含必需规则路径；同一有效配置和工作目录下，`validate --json` 与 `dry-run --json` 对两个列表一致。远程存储 URI 在本地为未知（绝非缺失）；未知远程输入也会在共享分类中否决 `optional = "any"` 跳过。`validate` 无 `--workdir` 或配置覆盖标志，始终相对于工作流文件目录解析输入；`dry-run --workdir`、`--profile`、`--samples` 和参数覆盖可有意预览不同基础/配置。
+因此 `missing_inputs` 仅含必需规则路径；同一有效配置和工作目录下，`validate --json` 与 `dry-run --json` 对两个列表一致。分类会感知计划生产者（issue #1667）：如果可选输入是 DAG 中更早规则声明的具体输出（精确、glob 或目录路径；已展开 `{config.*}`），且该规则将运行，则该输入可满足，因此在干净树上不会列入 `optional_skipped`；被 `when` 跳过、零 scatter 扇出、墓碑删除或可选跳过本身跳过的规则不满足使用方。远程存储 URI 在本地为未知（绝非缺失）；未知远程输入也会在共享分类中否决 `optional = "any"` 跳过。`validate` 无 `--workdir` 或配置覆盖标志，始终相对于工作流文件目录解析输入；`dry-run --workdir`、`--profile`、`--samples` 和参数覆盖可有意预览不同基础/配置。
 
 ### 已声明样本域的通配符输入 {#wildcard-inputs-with-a-declared-sample-domain}
 
