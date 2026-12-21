@@ -20,6 +20,10 @@
       
       
         
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+        
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+        
       
       
       <link rel="icon" href="../../assets/logo.svg">
@@ -165,6 +169,42 @@
     
       <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
     
+    
+      
+<div class="md-header__option">
+  <div class="md-select">
+    
+    <button class="md-header__button md-icon" aria-label="Switch language / 切换语言" title="Switch language / 切换语言">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        
+        
+        
+          
+            
+          
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/gallery/hello-world/" hreflang="en" lang="en">
+              English
+            </a>
+          </li>
+        
+          
+            
+          
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/gallery/hello-world/" hreflang="zh" lang="zh">
+              简体中文
+            </a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+</div>
+
     
     
       
@@ -4556,7 +4596,7 @@ Declare them whenever files flow between rules — that's what the DAG engine us
 </span></code></pre></div>
 <h3 id="dry-run">Dry-Run<a class="headerlink" href="#dry-run" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>$<span class="w"> </span>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>examples/gallery/01_hello_world.oxoflow
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>oxo-flow<span class="w"> </span>v0.37.0<span class="w"> </span>—<span class="w"> </span>Rust-native<span class="w"> </span>bioinformatics<span class="w"> </span>pipeline<span class="w"> </span>engine
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>oxo-flow<span class="w"> </span>v0.38.0<span class="w"> </span>—<span class="w"> </span>Rust-native<span class="w"> </span>bioinformatics<span class="w"> </span>pipeline<span class="w"> </span>engine
 </span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>Plan:<span class="w"> </span>would<span class="w"> </span>run:<span class="w"> </span><span class="m">1</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>skip:<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="p">|</span><span class="w"> </span>completed:<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">(</span>DAG<span class="w"> </span>size:<span class="w"> </span><span class="m">1</span><span class="o">)</span>
 </span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="m">1</span>.<span class="w"> </span>greet
 </span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">     </span><span class="nv">threads</span><span class="o">=</span><span class="m">1</span>
@@ -4578,7 +4618,7 @@ Declare them whenever files flow between rules — that's what the DAG engine us
 <h3 id="dag-visualization">DAG Visualization<a class="headerlink" href="#dag-visualization" title="Permanent link">#</a></h3>
 <p>Since this is a single rule, the DAG is trivial. The default <code>graph</code> output is an ASCII level-based tree; use <code>-f dot</code> to export Graphviz DOT format:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>$<span class="w"> </span>oxo-flow<span class="w"> </span>graph<span class="w"> </span>-f<span class="w"> </span>dot<span class="w"> </span>examples/gallery/01_hello_world.oxoflow
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>oxo-flow<span class="w"> </span>v0.37.0<span class="w"> </span>—<span class="w"> </span>Rust-native<span class="w"> </span>bioinformatics<span class="w"> </span>pipeline<span class="w"> </span>engine
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>oxo-flow<span class="w"> </span>v0.38.0<span class="w"> </span>—<span class="w"> </span>Rust-native<span class="w"> </span>bioinformatics<span class="w"> </span>pipeline<span class="w"> </span>engine
 </span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>digraph<span class="w"> </span><span class="o">{</span>
 </span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">    </span><span class="m">0</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="nv">label</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"greet"</span><span class="o">]</span>
 </span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="o">}</span>

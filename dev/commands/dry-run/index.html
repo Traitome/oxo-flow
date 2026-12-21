@@ -20,6 +20,10 @@
       
       
         
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+        
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+        
       
       
       <link rel="icon" href="../../assets/logo.svg">
@@ -165,6 +169,42 @@
     
       <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
     
+    
+      
+<div class="md-header__option">
+  <div class="md-select">
+    
+    <button class="md-header__button md-icon" aria-label="Switch language / 切换语言" title="Switch language / 切换语言">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        
+        
+        
+          
+            
+          
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/commands/dry-run/" hreflang="en" lang="en">
+              English
+            </a>
+          </li>
+        
+          
+            
+          
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/commands/dry-run/" hreflang="zh" lang="zh">
+              简体中文
+            </a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+</div>
+
     
     
       
@@ -4935,14 +4975,122 @@ batches:</p>
   absent from <code>output</code>), and downstream <code>expand_inputs</code> consumers read
   them during the run, so they are not "missing".</li>
 <li>Optional rules (<code>optional = true</code> / <code>optional = "any"</code>) do not block
-  readiness — the executor skips them when their inputs are absent, and both
-  <code>validate --json</code> and <code>dry-run --json</code> classify such rules under
-  <code>optional_skipped</code> (<code>[{"rule": "...", "missing": ["..."]}]</code>) instead of
-  <code>missing_inputs</code> when judging the same effective config and workdir. The preview plan marks the rule <code>[skip: optional inputs
-  missing]</code> so it matches execution. (In local <code>run</code>, a required
-  non-optional downstream blocked directly or transitively by such a skip
-  fails the run at execution time; the <code>run --profile</code> cluster driver does
-  not evaluate <code>optional_inputs_missing</code>. See
+  readiness — the executor skips them only when their inputs are still
+  absent when the rule runs. Plan-time classification (shared by <code>dry-run</code>
+  and <code>validate --json</code>) evaluates rules in topological order and treats an
+  optional input as satisfiable when it exists on disk <strong>or</strong> is covered by a
+  declared output of an earlier rule in the plan that will run or preserve
+  outputs (exact path, glob-input match, protected shell-glob claim, or
+  directory path; <code>{config.*}</code> expanded; issue #1667). Ordinary <code>output</code>
+  entries are literal file paths: <code>data[1].txt</code> matches only that exact
+  filename and never claims <code>data1.txt</code>. Plain inputs containing glob
+  metacharacters remain shell-glob patterns — <code>input = ["data[1].txt"]</code>
+  matches <code>data1.txt</code>, not the literal file <code>data[1].txt</code> (escape it as
+  <code>data[[]1].txt</code> to match the literal name). Only <code>protected_output</code>
+  declarations opt into shell-glob semantics (<code>ref/*.secret</code>), and they are
+  DAG producer claims too, so the producer is ordered before its consumers
+  regardless of rule names or <code>priority</code>; protected glob claims satisfy
+  concrete/glob/directory inputs, matching directory filters and glob inputs
+  by pattern overlap (<code>ref/*.secret</code> overlaps <code>a*</code> or <code>ref/a*.secret</code>), while
+  disjoint spellings do not match (issue #1668). That overlap is optimistic
+  plan-time satisfaction, not a guarantee of concrete files: a producer
+  declaring <code>ref/*.secret</code> that later writes only <code>ref/a.secret</code> can make an
+  overlapping <code>ref/b*</code> consumer look satisfiable in the preview while <code>run</code>
+  checks the actual files and skips it; disjoint patterns are still rejected.
+  Plain glob-shaped inputs (<code>data[1].txt</code>, <code>data*.txt</code>) are shell-glob
+  patterns, not literal paths; validate/W020 do not flag the pattern text of
+  syntactically valid globs as missing, while malformed globs (<code>ref/[abc</code>,
+  <code>ref/a**b</code>) are reported missing consistently by lint, validate, dry-run,
+  and run.
+  Only outputs that still exist on disk count for
+  up-to-date/preserved or fresh-skipped rules; preserved shell-glob
+  declarations are expanded to their concrete existing files, so a surviving
+  sibling never credits a deleted one and a deleted <code>protected_output</code> does
+  not satisfy a consumer. Preserved/tombstone
+  <code>Skipped</code> also dominates optional missing inputs unless a recorded
+  non-ancient input went missing (manifest invalidation); <code>ancient</code> inputs do
+  not invalidate a preserved rule. Rules skipped by <code>when</code>, zero scatter
+  fan-out, tombstone deletion, or an optional skip itself — and non-optional
+  rules <strong>blocked</strong> by a skipped optional chain (#1624) — do not satisfy a
+  consumer, so a downstream optional rule fed by a blocked rule is classified
+  <code>SkippedOptional</code> too; blocked non-optional rules appear in the plan as
+  <code>skip</code> with reason <code>blocked by skipped optional upstream '&lt;root&gt;'</code> (machine
+  tag <code>skip-blocked-optional-dependency</code>). The executor runs the optional-input
+  gate before freshness, so an optional rule with a fresh output and an absent
+  optional input is also <code>SkippedOptional</code>, not <code>skip-fresh</code>. Optional rules
+  whose inputs are genuinely absent (no planned producer) are classified
+  under <code>optional_skipped</code> (<code>[{"rule": "...", "missing": ["..."]}]</code>) instead
+  of <code>missing_inputs</code>, and the preview plan marks them
+  <code>[skip: optional inputs missing]</code> so a clean tree agrees with <code>run</code> for
+  concrete planned producers (protected-glob overlap is optimistic; see
+  above). A
+  patterned <code>input = { path = "...", pattern = "..." }</code> directory input is
+  satisfied only by a directory containing a matching entry (or a planned
+  output matching the pattern); a filter matching a directory entry
+  (including an empty subdirectory) counts as present, while a directory with
+  no matching entry counts as missing for required and optional rules alike
+  across dry-run, validate/W020, readiness, the run preflight, and the
+  executor's optional gate. The <code>pattern</code>
+  filter is <code>{config.*}</code>-expanded, supports glob character classes/ranges
+  (<code>[ab]</code>, <code>[0-9]</code>, <code>[!a]</code>) and literal <code>]</code>/<code>-</code> edge cases like
+  <code>glob::glob</code>, and <code>**</code> is recursive in both the filesystem walk and the
+  DAG/overlap matcher: a <code>**</code> path component matches any depth including
+  zero, so a trailing <code>/**</code> matches direct files as well as nested ones while
+  still requiring at least one component (it does not match the prefix
+  directory itself); a pattern ending in <code>/</code> matches directory entries
+  (<code>**/</code>, <code>sub/**/</code>, <code>**/sub/</code>, <code>**/*.secret/</code>). Recursive patterns normalize
+  <code>./</code>, repeated <code>/</code>, and <code>/./</code> like <code>glob::glob</code>, and literal prefixes
+  (including bracket-escaped literal components such as <code>qc[[]1]</code>) prune the
+  walk to their own subtree; bracket-escaped spellings that would resolve to
+  <code>..</code> (<code>[.][.]</code>, <code>[.].</code>, <code>.[.]</code>) do not traverse parents (only a raw <code>..</code>
+  component does). Directory-input path spellings normalize <code>.</code>/<code>./</code>,
+  repeated <code>/</code>, and <code>/./</code> for both declared paths and literal producer outputs;
+  a relative-root directory input matches only relative outputs strictly
+  below it, and an empty expanded input (for example <code>{config.extra}</code>
+  defaulting to <code>""</code>) contributes no edge or missing-source requirement.
+  The recursive walk follows symlinked directories using an ancestor-chain
+  canonical-path cycle guard — distinct aliases are each enumerated while loops
+  terminate; patterns whose literal root resolves through a loop alias to a
+  lexical ancestor (for example <code>b/loop/**/*.txt</code> with <code>b/loop -&gt; ..</code>) are
+  excluded entirely rather than traversed. It skips unreadable child subtrees
+  with a warning (deduplicated per path for the process lifetime; each CLI
+  command is a separate process) so readable matches survive; an unreadable
+  literal root yields no matches (snapshot/collection reports the root read
+  error), and non-recursive patterns keep <code>glob::glob</code> stat semantics, so <code>*/</code>
+  can match an unreadable child directory that recursive <code>**/</code> skips. Matched
+  unreadable child directories in non-recursive patterns are skipped during
+  manifest collection while readable matches remain recorded. Unfiltered
+  directory inputs follow snapshot branch semantics: a real directory must be
+  listable, a stat-able symlink to a directory is accepted as a single entry,
+  and a declared <code>FilePatterns::Dir</code> on a regular file is missing/skipped
+  consistently; a listable but non-traversable directory (for example mode
+  <code>400</code>) remains present, skips stat-inaccessible children with warnings, and
+  may record an empty or partial manifest (best-effort change tracking). It
+  also skips entries
+  whose target cannot be stat'ed (dangling symlinks) and non-UTF-8 names, so
+  they never count as present in readiness, validate/W020, dry-run, optional
+  gates, run, or preserved shell-glob expansion (unfiltered directory scans
+  ignore dangling symlinks too). Malformed patterns — unterminated classes or
+  holes such as <code>[abc</code> and <code>a**b</code>, and classes containing <code>/</code> such as
+  <code>ref/[/]</code> or <code>ref/[a/b]</code> that <code>glob::glob</code> rejects when splitting path
+  components — match nothing and are unresolvable consistently across
+  dry-run, validate, readiness, and the executor. A missing-source refusal for
+  an unmatched directory pattern names the pattern; unfiltered directory-shaped
+  inputs (declared <code>Dir</code> without a filter, <code>Dir</code> on a regular file, or plain
+  trailing-slash/trailing-<code>/.</code>/extensionless paths) use <code>input directory
+  '&lt;path&gt;' does not exist</code> wording instead of calling them missing files.
+  A fixed directory path containing glob metacharacters
+  (e.g. <code>qc[1]</code>) is matched literally — including a <code>FilePatterns::Dir</code>
+  form with no <code>pattern</code> (missing such a directory is a missing source and
+  its contents are tracked in the input manifest). If a genuinely
+  skipped optional rule leaves a <strong>required</strong> non-optional downstream rule
+  blocked (directly or transitively), the plan is <strong>not runnable</strong>: the
+  required consumer is listed in <code>blocked</code> with <code>code: "OPTIONAL_DEPENDENCY"</code> /
+  <code>kind: "optional_dependency"</code> and dry-run exits non-zero, matching the local
+  <code>run</code> failure (issue #1624). Optional dependents and <code>required = false</code>
+  dependents do not block the plan.
+  (This gate is local-only: the <code>run --profile</code> cluster driver does not
+  evaluate <code>optional_inputs_missing</code>. See
   <a href="../../reference/workflow-format/#optional-and-required-rules">Optional and Required Rules</a>.)</li>
 <li>Remote storage URIs (<code>s3://…</code>, <code>gs://…</code>, …) are unknown locally and never
   counted as missing local paths for optional classification; for
@@ -4971,7 +5119,9 @@ batches:</p>
   non-directory or dangling symlink in the target parent chain), and workdirs
   inside the workflow repo are not counted as materialized, so the readiness
   report and per-rule status agree on which external inputs are present
-  (issue #1644).</li>
+  (issue #1644). Trailing-slash plain inputs are literal directories even when
+  their names contain glob metacharacters (<code>qc[1]/S1/</code>), so readiness checks
+  <code>workdir.join(input)</code> directly instead of treating them as absent patterns.</li>
 <li><code>--samples ready</code> previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.</li>
 <li>When <strong>zero</strong> samples are ready the preview is an empty no-op: the command
@@ -5074,9 +5224,12 @@ exiting 0 and recommending execution (issue #1646):</p>
 visible), but <code>dry-run</code> exits non-zero <strong>after</strong> printing its (human or
 <code>--json</code>) plan document, and it does not print the <code>To execute: oxo-flow run
 …</code> suggestion (an explicit <code>plan is not runnable</code> line replaces it). Optional
-rules with absent inputs are not blockers; they are classified as
-<code>SkippedOptional</code> / <code>skip-optional-inputs</code> (<code>optional_skipped</code> in JSON) and
-the rest of the plan stays runnable.</p>
+rules with absent inputs are not blockers by themselves; they are classified
+as <code>SkippedOptional</code> / <code>skip-optional-inputs</code> (<code>optional_skipped</code> in JSON)
+and the rest of the plan stays runnable. The exception is a genuinely skipped
+optional rule blocking a <strong>required</strong> non-optional downstream rule (directly
+or transitively): <code>run</code> fails that rule under the #1624 contract, so the plan
+adds an <code>OPTIONAL_DEPENDENCY</code> blocker and is not runnable.</p>
 <p><code>--json</code> adds these top-level fields:</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nt">"runnable"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
 </span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nt">"blocked"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
@@ -5097,15 +5250,25 @@ the rest of the plan stays runnable.</p>
 </span><span id="__span-4-17"><a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"rule 'consume': input 'data/raw.txt' does not exist and no rule produces it"</span>
 </span><span id="__span-4-18"><a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a><span class="w">  </span><span class="p">},</span>
 </span><span id="__span-4-19"><a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="w">  </span><span class="p">{</span>
-</span><span id="__span-4-20"><a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="w">    </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CLUSTER_SCRATCH"</span><span class="p">,</span>
-</span><span id="__span-4-21"><a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cluster_plan_gate"</span><span class="p">,</span>
-</span><span id="__span-4-22"><a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="w">    </span><span class="nt">"directive"</span><span class="p">:</span><span class="w"> </span><span class="s2">"scratch = true"</span><span class="p">,</span>
-</span><span id="__span-4-23"><a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sort_bam"</span><span class="p">,</span>
-</span><span id="__span-4-24"><a id="__codelineno-4-24" name="__codelineno-4-24" href="#__codelineno-4-24"></a><span class="w">    </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"sort_bam"</span><span class="p">],</span>
-</span><span id="__span-4-25"><a id="__codelineno-4-25" name="__codelineno-4-25" href="#__codelineno-4-25"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"`scratch = true` cannot be honored on the cluster path — 1 rule would run directly in the shared workdir, where fixed-filename outputs collide across concurrent instances; remove `scratch = true` or run the workflow on the local path (`oxo-flow run`) instead:\n  sort_bam"</span>
-</span><span id="__span-4-26"><a id="__codelineno-4-26" name="__codelineno-4-26" href="#__codelineno-4-26"></a><span class="w">  </span><span class="p">}</span>
-</span><span id="__span-4-27"><a id="__codelineno-4-27" name="__codelineno-4-27" href="#__codelineno-4-27"></a><span class="p">],</span>
-</span><span id="__span-4-28"><a id="__codelineno-4-28" name="__codelineno-4-28" href="#__codelineno-4-28"></a><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_step"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"data/absent.txt"</span><span class="p">]}]</span>
+</span><span id="__span-4-20"><a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="w">    </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"OPTIONAL_DEPENDENCY"</span><span class="p">,</span>
+</span><span id="__span-4-21"><a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_dependency"</span><span class="p">,</span>
+</span><span id="__span-4-22"><a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"consumer"</span><span class="p">,</span>
+</span><span id="__span-4-23"><a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a><span class="w">    </span><span class="nt">"dependency"</span><span class="p">:</span><span class="w"> </span><span class="s2">"opt"</span><span class="p">,</span>
+</span><span id="__span-4-24"><a id="__codelineno-4-24" name="__codelineno-4-24" href="#__codelineno-4-24"></a><span class="w">    </span><span class="nt">"optional_upstream"</span><span class="p">:</span><span class="w"> </span><span class="s2">"opt"</span><span class="p">,</span>
+</span><span id="__span-4-25"><a id="__codelineno-4-25" name="__codelineno-4-25" href="#__codelineno-4-25"></a><span class="w">    </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"data/absent.txt"</span><span class="p">],</span>
+</span><span id="__span-4-26"><a id="__codelineno-4-26" name="__codelineno-4-26" href="#__codelineno-4-26"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"required rule 'consumer' depends on skipped optional rule 'opt' (missing: data/absent.txt) — run would fail with the rule blocked by the skipped upstream dependency"</span><span class="p">,</span>
+</span><span id="__span-4-27"><a id="__codelineno-4-27" name="__codelineno-4-27" href="#__codelineno-4-27"></a><span class="w">    </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"provide the optional rule's missing input(s), add fallback input to an optional = \"any\" rule, make the dependent optional or required = false, or gate it with a when condition"</span>
+</span><span id="__span-4-28"><a id="__codelineno-4-28" name="__codelineno-4-28" href="#__codelineno-4-28"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-4-29"><a id="__codelineno-4-29" name="__codelineno-4-29" href="#__codelineno-4-29"></a><span class="w">  </span><span class="p">{</span>
+</span><span id="__span-4-30"><a id="__codelineno-4-30" name="__codelineno-4-30" href="#__codelineno-4-30"></a><span class="w">    </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CLUSTER_SCRATCH"</span><span class="p">,</span>
+</span><span id="__span-4-31"><a id="__codelineno-4-31" name="__codelineno-4-31" href="#__codelineno-4-31"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cluster_plan_gate"</span><span class="p">,</span>
+</span><span id="__span-4-32"><a id="__codelineno-4-32" name="__codelineno-4-32" href="#__codelineno-4-32"></a><span class="w">    </span><span class="nt">"directive"</span><span class="p">:</span><span class="w"> </span><span class="s2">"scratch = true"</span><span class="p">,</span>
+</span><span id="__span-4-33"><a id="__codelineno-4-33" name="__codelineno-4-33" href="#__codelineno-4-33"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sort_bam"</span><span class="p">,</span>
+</span><span id="__span-4-34"><a id="__codelineno-4-34" name="__codelineno-4-34" href="#__codelineno-4-34"></a><span class="w">    </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"sort_bam"</span><span class="p">],</span>
+</span><span id="__span-4-35"><a id="__codelineno-4-35" name="__codelineno-4-35" href="#__codelineno-4-35"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"`scratch = true` cannot be honored on the cluster path — 1 rule would run directly in the shared workdir, where fixed-filename outputs collide across concurrent instances; remove `scratch = true` or run the workflow on the local path (`oxo-flow run`) instead:\n  sort_bam"</span>
+</span><span id="__span-4-36"><a id="__codelineno-4-36" name="__codelineno-4-36" href="#__codelineno-4-36"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-4-37"><a id="__codelineno-4-37" name="__codelineno-4-37" href="#__codelineno-4-37"></a><span class="p">],</span>
+</span><span id="__span-4-38"><a id="__codelineno-4-38" name="__codelineno-4-38" href="#__codelineno-4-38"></a><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_step"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"data/absent.txt"</span><span class="p">]}]</span>
 </span></code></pre></div>
 <p><code>runnable</code> is <code>true</code> only when <code>blocked</code> is empty and the existing
 <code>metadata</code> contract has no error findings and <code>env_manifest_issues</code> is empty
@@ -5115,8 +5278,13 @@ entries use <code>code: "E011"</code> / <code>kind: "shell_safety"</code> for sh
 cannot be prepared (run fails the rule before spawn), <code>code:
 "WILDCARD_INJECTION"</code> / <code>kind: "wildcard_validation"</code> for rejected wildcard
 values/instance bindings, <code>code: "MISSING_SOURCE"</code> /
-<code>kind: "missing_source"</code> for absent required sources, and the cluster plan
-gates (<code>kind: "cluster_plan_gate"</code>) with
+<code>kind: "missing_source"</code> for absent required sources,
+<code>code: "OPTIONAL_DEPENDENCY"</code> / <code>kind: "optional_dependency"</code> for a required
+non-optional rule blocked by a genuinely skipped optional upstream (fields
+<code>rule</code>, <code>dependency</code> — the direct skipped upstream dependency —
+<code>optional_upstream</code> — the root skipped optional producer — <code>missing</code>, and the
+shared <code>message</code> / <code>suggestion</code>), and the cluster plan gates (<code>kind:
+"cluster_plan_gate"</code>) with
 <code>code: "CLUSTER_CHECKPOINT_REENTRY"</code> / <code>"CLUSTER_LOCALRULE"</code> /
 <code>"CLUSTER_SCRATCH"</code> (rule directives; <code>directive</code>, <code>rules</code> sorted
 offenders; <code>rule</code> is also present when exactly one rule declares it) or
@@ -5398,7 +5566,8 @@ stderr or the exit code:</p>
 <code>run-config-changed</code>, <code>run-outputs-missing</code>, <code>run-cascaded</code>,
 <code>run-cascaded-upstream</code>, <code>run-forced</code>, <code>run-interrupted</code>,
 <code>run-output-verification-failed</code>, <code>skip</code>, <code>skip-fresh</code>,
-<code>skip-when-condition</code>, <code>skip-optional-inputs</code>.
+<code>skip-when-condition</code>, <code>skip-optional-inputs</code>,
+<code>skip-blocked-optional-dependency</code>.
 The metadata contract appears under the top-level keys
 <code>"metadata"</code> (the same stable, sorted findings array <code>validate --json</code>
 reports — see the <a href="../../reference/workflow-format/#metadata-contract-workflowmetadata_schema">metadata contract reference</a>)
@@ -5432,7 +5601,10 @@ for CI scripts and tooling that today grep the colored text:</p>
 <p><code>status</code> ∈ <code>run | skip | rerun</code> matches the stderr bracket prefix;
 <code>reason</code> carries the status text. Optional rules whose inputs are absent use
 <code>skip</code> with reason <code>optional inputs missing</code> (machine tag
-<code>skip-optional-inputs</code>), and strict-verification failures use <code>run</code> with
+<code>skip-optional-inputs</code>), non-optional rules blocked by a skipped optional
+chain use <code>skip</code> with reason <code>blocked by skipped optional upstream '&lt;root&gt;'</code>
+(machine tag <code>skip-blocked-optional-dependency</code>), and strict-verification
+failures use <code>run</code> with
 reason <code>strict output verification failed: …</code> (machine tag
 <code>run-output-verification-failed</code>). <code>environment</code> names the backend the
 resolver selects on this host for the rule's effective environment —
@@ -5461,8 +5633,10 @@ field and semantics <code>validate --json</code> reports when both judge the sam
 effective config and workdir, so a CI gate sees the static unproducible
 inputs without parsing the human text. Optional rules'
 missing inputs are classified separately under <code>optional_skipped</code> (same shape
-and contents as <code>validate --json</code> under the same effective config/workdir)
-and never appear in <code>missing_inputs</code>; <code>runnable</code> and <code>blocked</code> mirror the
+and contents as <code>validate --json</code> under the same effective config/workdir;
+inputs that are declared outputs of an earlier planned rule that will run or
+preserve outputs are satisfiable and not listed, issue #1667) and never
+appear in <code>missing_inputs</code>; <code>runnable</code> and <code>blocked</code> mirror the
 refusal gates described in
 <a href="#runnability-and-refusal-parity">Runnability and refusal parity</a>. Directory
 inputs

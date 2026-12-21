@@ -20,6 +20,10 @@
       
       
         
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+        
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+        
       
       
       <link rel="icon" href="../../assets/logo.svg">
@@ -165,6 +169,42 @@
     
       <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
     
+    
+      
+<div class="md-header__option">
+  <div class="md-select">
+    
+    <button class="md-header__button md-icon" aria-label="Switch language / 切换语言" title="Switch language / 切换语言">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        
+        
+        
+          
+            
+          
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/commands/validate/" hreflang="en" lang="en">
+              English
+            </a>
+          </li>
+        
+          
+            
+          
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/commands/validate/" hreflang="zh" lang="zh">
+              简体中文
+            </a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+</div>
+
     
     
       
@@ -4744,7 +4784,83 @@ effective config and workdir, issue #1646):</p>
 </span></code></pre></div>
 <p><code>missing_inputs</code> therefore contains required-rule paths only, and
 <code>validate --json</code> and <code>dry-run --json</code> agree on both lists when they judge
-the same effective config and workdir. Remote storage URIs are unknown
+the same effective config and workdir. Classification is planned-producer
+aware (issue #1667): an optional input covered by a declared output (exact
+path, glob-input match, protected shell-glob claim, or directory path;
+<code>{config.*}</code> expanded; including <code>protected_output</code>, which is also a DAG
+producer claim) of an earlier rule in the DAG that will run is satisfiable,
+so it is not listed in <code>optional_skipped</code> on a clean tree. Ordinary <code>output</code>
+entries are literal file paths (<code>data[1].txt</code> never claims <code>data1.txt</code>); plain
+inputs with glob metacharacters are shell-glob patterns (<code>data[1].txt</code> matches
+<code>data1.txt</code>; escape as <code>data[[]1].txt</code> to match the literal filename).
+Syntactically valid plain glob-shaped inputs (<code>[1]</code>, <code>*</code>, <code>?</code>) are not
+checked as literal paths by validate/W020: matching files count as present
+and zero-match globs are degenerate like dry-run/run, so the pattern text is
+never reported missing. Malformed globs (<code>ref/[abc</code>, <code>ref/a**b</code>, or classes
+containing <code>/</code> such as <code>ref/[/]</code>/<code>ref/[a/b]</code>) are unresolvable and reported
+missing consistently by lint/validate/web/dry-run/run.
+Only
+<code>protected_output</code> declarations opt into shell-glob matching; protected glob
+claims match directory filters and glob inputs by pattern overlap
+(<code>ref/*.secret</code> overlaps <code>a*</code> and <code>ref/a*.secret</code>), independent of priority.
+That plan-time overlap is optimistic (a producer writing only non-matching
+concrete files can still cause <code>run</code> to skip an overlapping optional
+consumer); disjoint patterns are rejected.
+Rules skipped by <code>when</code>, zero scatter
+fan-out, tombstone deletion, or an optional skip itself do not satisfy a
+consumer. A non-optional rule blocked by a skipped optional chain (#1624)
+provides nothing, so a downstream optional rule fed by it is listed in
+<code>optional_skipped</code> like <code>dry-run --json</code> reports. Validation reads the default
+<code>.oxo-flow/checkpoint.json</code> (same discovery as dry-run/run) read-only and
+silently: missing, corrupt, newer-format, or foreign-workflow checkpoints
+degrade to static classification with no stderr narration (dry-run/run print
+their own checkpoint notes). Tombstoned rules whose dependents are complete,
+preserved/tombstone <code>Skipped</code> status, and preserved rules' deleted
+<code>protected_output</code> side effects do not satisfy optional consumers or get
+reclassified as optional skips; an <code>ancient</code> missing input does not invalidate
+a preserved optional rule, while a recorded non-ancient input going missing
+does. Preserved shell-glob declarations expand to their concrete existing
+files only, so a deleted sibling is not credited. A patterned
+<code>input = { path = "...", pattern = "..." }</code> directory input (required or
+optional) is missing unless the directory contains a matching entry (or a
+planned output matches the pattern); a filter matching a directory entry
+(including an empty subdirectory) counts as present. The filter is
+<code>{config.*}</code>-expanded, supports glob character classes/ranges and recursive
+<code>**</code> (any depth including zero; trailing <code>/**</code> matches direct files as well as
+nested ones while requiring at least one component, and patterns ending in <code>/</code>
+match directory entries) in both the filesystem walk and producer matching.
+Recursive patterns normalize <code>./</code>, repeated <code>/</code>, and <code>/./</code> like <code>glob::glob</code>,
+and literal prefixes (including bracket-escaped literal components such as
+<code>qc[[]1]</code>) prune the walk to their subtree; bracket-escaped spellings that
+would resolve to <code>..</code> (<code>[.][.]</code>, <code>[.].</code>, <code>.[.]</code>) do not traverse parents (only
+a raw <code>..</code> component does). Directory-input path spellings normalize <code>.</code>/<code>./</code>,
+repeated <code>/</code>, and <code>/./</code>; a relative-root directory input matches only relative
+outputs strictly below it, and an empty expanded input contributes no edge or
+missing-source requirement. The recursive walk follows symlinked directories
+with ancestor-chain cycle detection (distinct aliases each enumerated, loops
+terminated; a pattern whose literal root resolves through a loop alias to a
+lexical ancestor is excluded entirely) and skips unreadable child subtrees
+with a warning (deduplicated per path for the process lifetime; each CLI
+command is a separate process) so readable matches survive; an unreadable
+literal root yields no matches (snapshot/collection reports the root read
+error), and non-recursive patterns keep <code>glob::glob</code> stat semantics, so <code>*/</code>
+can match an unreadable child directory that recursive <code>**/</code> skips. Matched
+unreadable child directories in non-recursive patterns are skipped during
+manifest collection while readable matches remain recorded. Unfiltered
+directory inputs follow snapshot branch semantics: a real directory must be
+listable, a stat-able symlink to a directory is accepted as a single entry,
+and a declared <code>FilePatterns::Dir</code> on a regular file is missing/skipped across
+validate/W020, dry-run, readiness, SourceView, and run; a listable but
+non-traversable directory (for example mode <code>400</code>) remains present, skips
+stat-inaccessible children with warnings, and may record an empty or partial
+manifest (best-effort change tracking). It excludes dangling symlinks and
+non-UTF-8 names so they never count as present. A fixed
+directory name containing glob metacharacters (e.g. <code>qc[1]</code>) is
+matched literally — a <code>FilePatterns::Dir</code> without <code>pattern</code> is also a literal
+fixed directory and reports a missing source when absent. Malformed filters
+such as <code>[abc</code>, <code>a**b</code>, or classes containing <code>/</code> (<code>ref/[/]</code>, <code>ref/[a/b]</code>)
+match nothing and are treated as unresolvable here and by dry-run/run. Remote
+storage URIs are unknown
 locally (never missing); an unknown remote input also vetoes an
 <code>optional = "any"</code> skip in the shared classification. <code>validate</code> has no <code>--workdir</code> or
 config-override flags and always resolves relative inputs against the
