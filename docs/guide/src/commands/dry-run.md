@@ -155,15 +155,22 @@ Rules are judged per sample:
   concrete output (exact, glob, or directory path; `{config.*}` expanded;
   including `protected_output`) of an earlier rule in the plan that will run
   or preserve outputs (issue #1667). `protected_output` declarations are DAG
-  producer claims, so the producer is ordered before its consumers regardless
-  of rule names or `priority`. Only outputs that still exist on disk count for
+  producer claims, including shell-glob forms (`ref/*.secret`), so the
+  producer is ordered before its consumers regardless of rule names or
+  `priority`, and glob claims satisfy concrete/glob/directory inputs
+  (issue #1668). Only outputs that still exist on disk count for
   up-to-date/preserved or fresh-skipped rules; a preserved rule's deleted
-  `protected_output` does not satisfy a consumer. Rules skipped by `when`,
-  zero scatter fan-out, tombstone deletion, or an optional skip itself — and
-  non-optional rules **blocked** by a skipped optional chain (#1624) — do not
-  satisfy a consumer, so a downstream optional rule fed by a blocked rule is
-  classified `SkippedOptional` too. The executor runs the optional-input gate
-  before freshness, so an optional rule with a fresh output and an absent
+  `protected_output` does not satisfy a consumer. Preserved/tombstone
+  `Skipped` also dominates optional missing inputs unless a recorded
+  non-ancient input went missing (manifest invalidation); `ancient` inputs do
+  not invalidate a preserved rule. Rules skipped by `when`, zero scatter
+  fan-out, tombstone deletion, or an optional skip itself — and non-optional
+  rules **blocked** by a skipped optional chain (#1624) — do not satisfy a
+  consumer, so a downstream optional rule fed by a blocked rule is classified
+  `SkippedOptional` too; blocked non-optional rules appear in the plan as
+  `skip` with reason `blocked by skipped optional upstream '<root>'` (machine
+  tag `skip-blocked-optional-dependency`). The executor runs the optional-input
+  gate before freshness, so an optional rule with a fresh output and an absent
   optional input is also `SkippedOptional`, not `skip-fresh`. Optional rules
   whose inputs are genuinely absent (no planned producer) are classified
   under `optional_skipped` (`[{"rule": "...", "missing": ["..."]}]`) instead
@@ -172,7 +179,10 @@ Rules are judged per sample:
   patterned `input = { path = "...", pattern = "..." }` directory input is
   satisfied only by a directory containing a matching entry (or a planned
   output matching the pattern); an empty or non-matching directory counts as
-  missing in both dry-run and the executor's optional gate. If a genuinely
+  missing in both dry-run and the executor's optional gate. The `pattern`
+  filter is `{config.*}`-expanded, `**` is recursive like `glob::glob`, and a
+  fixed directory path containing glob metacharacters (e.g. `qc[1]`) is
+  matched literally. If a genuinely
   skipped optional rule leaves a **required** non-optional downstream rule
   blocked (directly or transitively), the plan is **not runnable**: the
   required consumer is listed in `blocked` with `code: "OPTIONAL_DEPENDENCY"` /
@@ -699,7 +709,10 @@ for CI scripts and tooling that today grep the colored text:
 `status` ∈ `run | skip | rerun` matches the stderr bracket prefix;
 `reason` carries the status text. Optional rules whose inputs are absent use
 `skip` with reason `optional inputs missing` (machine tag
-`skip-optional-inputs`), and strict-verification failures use `run` with
+`skip-optional-inputs`), non-optional rules blocked by a skipped optional
+chain use `skip` with reason `blocked by skipped optional upstream '<root>'`
+(machine tag `skip-blocked-optional-dependency`), and strict-verification
+failures use `run` with
 reason `strict output verification failed: …` (machine tag
 `run-output-verification-failed`). `environment` names the backend the
 resolver selects on this host for the rule's effective environment —

@@ -3403,8 +3403,9 @@ pub fn rendered_input_patterns(
 pub fn resolve_pattern_files(pattern: &str, base_dir: &Path) -> Vec<PathBuf> {
     let full = base_dir.join(pattern);
     let mut files = Vec::new();
-    if is_glob_pattern(pattern) {
-        if let Ok(paths) = glob::glob(&full.to_string_lossy()) {
+    if is_glob_pattern(pattern) && !pattern.ends_with('/') {
+        let full_glob = glob_pattern_under(base_dir, pattern);
+        if let Ok(paths) = glob::glob(&full_glob) {
             for matched in paths.flatten() {
                 if matched.is_file() {
                     files.push(matched);
@@ -3425,6 +3426,34 @@ pub fn is_glob_pattern(pattern: &str) -> bool {
     pattern.contains('*') || pattern.contains('?') || pattern.contains('[')
 }
 
+/// Build a glob pattern string for a pattern relative to the fixed
+/// `base_dir`, escaping glob metacharacters in `base_dir` so a directory
+/// named e.g. `qc[1]` is matched literally (issue #1668). An absolute pattern
+/// is used as-is.
+#[must_use]
+pub fn glob_pattern_under(base_dir: &Path, pattern: &str) -> String {
+    if Path::new(pattern).is_absolute() {
+        pattern.to_string()
+    } else {
+        let escaped_base = glob::Pattern::escape(&base_dir.to_string_lossy());
+        format!(
+            "{}/{}",
+            escaped_base.trim_end_matches('/'),
+            pattern.trim_start_matches('/')
+        )
+    }
+}
+
+/// Whether `pattern` (a glob relative to the fixed `base_dir`) matches at
+/// least one filesystem entry, escaping the fixed base path (issue #1668).
+#[must_use]
+pub fn glob_matches_under(base_dir: &Path, pattern: &str) -> bool {
+    let full = glob_pattern_under(base_dir, pattern);
+    glob::glob(&full)
+        .map(|mut paths| paths.any(|p| p.is_ok()))
+        .unwrap_or(false)
+}
+
 fn collect_pattern_entries(
     pattern: &str,
     dir_filter: Option<&str>,
@@ -3437,7 +3466,7 @@ fn collect_pattern_entries(
     // A Dir input with a filter globs inside the directory; the directory
     // itself must exist or the rule cannot be verified.
     if let Some(filter) = dir_filter {
-        let glob_pattern = full.join(filter);
+        let glob_pattern = glob_pattern_under(&full, filter);
         if !full.exists() {
             return Err(OxoFlowError::Execution {
                 rule: String::new(),
@@ -3447,12 +3476,10 @@ fn collect_pattern_entries(
                 ),
             });
         }
-        for matched in
-            glob::glob(&glob_pattern.to_string_lossy()).map_err(|e| OxoFlowError::Execution {
-                rule: String::new(),
-                message: format!("invalid glob pattern '{}': {}", glob_pattern.display(), e),
-            })?
-        {
+        for matched in glob::glob(&glob_pattern).map_err(|e| OxoFlowError::Execution {
+            rule: String::new(),
+            message: format!("invalid glob pattern '{}': {glob_pattern}", e),
+        })? {
             let matched = matched.map_err(|e| OxoFlowError::Execution {
                 rule: String::new(),
                 message: format!("glob error: {}", e),
@@ -3462,10 +3489,11 @@ fn collect_pattern_entries(
         return Ok(());
     }
 
-    if is_glob_pattern(pattern) {
-        for matched in glob::glob(&full.to_string_lossy()).map_err(|e| OxoFlowError::Execution {
+    if is_glob_pattern(pattern) && !pattern.ends_with('/') {
+        let full_glob = glob_pattern_under(workdir, pattern);
+        for matched in glob::glob(&full_glob).map_err(|e| OxoFlowError::Execution {
             rule: String::new(),
-            message: format!("invalid glob pattern '{}': {}", full.display(), e),
+            message: format!("invalid glob pattern '{}': {full_glob}", e),
         })? {
             let matched = matched.map_err(|e| OxoFlowError::Execution {
                 rule: String::new(),
@@ -3651,7 +3679,7 @@ pub fn optional_missing_inputs_with_planned(
         return None;
     }
     let any_mode = rule.optional.is_any();
-    let input_kind = crate::dag::InputPathKind::of(rule);
+    let input_kind = crate::dag::InputPathKind::of_with_config(rule, wildcard_values);
     // `FilePatterns::Dir` may carry a filter glob; to_vec() omits it. The
     // DAG/planner only credit outputs matching that filter, so the executor's
     // optional gate must apply the same filter to on-disk entries (issue
@@ -3684,17 +3712,16 @@ pub fn optional_missing_inputs_with_planned(
             }
             continue;
         }
-        let disk_exists = if let Some(filter) = dir_filter.as_deref() {
+        let disk_exists = if matches!(input_kind, crate::dag::InputPathKind::Dir { .. }) {
             let dir = workdir.join(&expanded);
-            dir.is_dir()
-                && glob::glob(&dir.join(filter).to_string_lossy())
-                    .map(|paths| paths.filter_map(|p| p.ok()).next().is_some())
-                    .unwrap_or(false)
-        } else if is_glob_pattern(&expanded) {
-            let pattern = workdir.join(&expanded);
-            glob::glob(&pattern.to_string_lossy())
-                .map(|paths| paths.filter_map(|p| p.ok()).next().is_some())
-                .unwrap_or(false)
+            match dir_filter.as_deref() {
+                Some(filter) => dir.is_dir() && glob_matches_under(&dir, filter),
+                // Fixed directory path: literal metacharacters are part of
+                // the directory name, never a glob pattern.
+                None => dir.exists(),
+            }
+        } else if is_glob_pattern(&expanded) && !expanded.ends_with('/') {
+            glob_matches_under(workdir, &expanded)
         } else {
             workdir.join(&expanded).exists()
         };
@@ -3703,7 +3730,7 @@ pub fn optional_missing_inputs_with_planned(
                 && crate::dag::input_is_produced_excluding(
                     planned_produced,
                     &expanded,
-                    input_kind,
+                    input_kind.clone(),
                     own_outputs,
                 ));
         if any_mode {
@@ -3741,7 +3768,7 @@ pub fn optional_missing_inputs_with_planned(
 /// declaration matches after `{config.*}` expansion; a declaration that
 /// still carries engine wildcards (`ref/{build}/hg38.fa`) matches
 /// structurally via the template matcher.
-fn input_is_ancient(
+pub fn input_is_ancient(
     rule: &Rule,
     expanded_input: &str,
     wildcard_values: &HashMap<String, String>,

@@ -374,7 +374,8 @@ pub(crate) fn compute_staleness_reasons(
             RuleStatus::Skipped
             | RuleStatus::SkippedByWhen
             | RuleStatus::SkippedFresh
-            | RuleStatus::SkippedOptional => {
+            | RuleStatus::SkippedOptional
+            | RuleStatus::BlockedOptionalDependency { .. } => {
                 continue;
             }
             // After adoption a completed rule that survived classification

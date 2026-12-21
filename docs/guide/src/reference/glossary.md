@@ -120,15 +120,19 @@ outputs, so non-optional dependents that need those outputs are blocked
 instead of executing on missing files. Plan-time classification (`dry-run`,
 `validate --json`) credits declared concrete outputs (exact, glob, or
 directory paths; `{config.*}` expanded; including `protected_output`, which is
-a DAG producer claim ordered before its consumers) of earlier rules that will
-run or preserve outputs that still exist on disk, so a clean-tree plan matches
-`run`; producers skipped by a false `when`, zero scatter fan-out, tombstone
-deletion, an optional skip, or a non-optional rule blocked by a skipped
-optional chain do not satisfy a consumer, and the executor's optional-input
-gate runs before freshness (a fresh output with a missing optional input is
-still `SkippedOptional`). A patterned `input = { path, pattern }` optional
-directory input requires a matching entry. `validate` reads the default
-checkpoint read-only for tombstone/preserved parity (issue #1667). A
+a DAG producer claim ordered before its consumers, shell-glob forms included)
+of earlier rules that will run or preserve outputs that still exist on disk, so
+a clean-tree plan matches `run`; producers skipped by a false `when`, zero
+scatter fan-out, tombstone deletion, an optional skip, or a non-optional rule
+blocked by a skipped optional chain do not satisfy a consumer, and the
+executor's optional-input gate runs before freshness (a fresh output with a
+missing optional input is still `SkippedOptional`); preserved/tombstone
+`Skipped` dominates optional missing unless manifest invalidation applies
+(`ancient` inputs do not invalidate). A patterned
+`input = { path, pattern }` optional directory input requires a matching
+entry; the filter is `{config.*}`-expanded, `**` is recursive, and fixed
+directory paths are literal. `validate` reads the default checkpoint read-only
+and silently for tombstone/preserved parity (issues #1667/#1668). A
 skipped optional rule is a successful skip when nothing required depends on
 it; if a required (`required = true`)
 non-optional dependent is blocked directly or transitively (including through

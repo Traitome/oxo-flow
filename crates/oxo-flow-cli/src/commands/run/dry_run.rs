@@ -1322,11 +1322,12 @@ async fn dry_run_command_inner(
         // materialize, so this line agrees with the readiness report printed
         // above. DAG-produced intermediates are skipped (readiness and
         // missing_inputs do not gate them).
-        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(rule, &wildcard_values);
+        let is_dir_input = matches!(input_kind, oxo_flow_core::dag::InputPathKind::Dir { .. });
         for inp in &rule.input {
             let s = inp.to_string();
             if !s.contains('{')
-                && !oxo_flow_core::executor::checkpoint::is_glob_pattern(&s)
+                && (is_dir_input || !oxo_flow_core::executor::checkpoint::is_glob_pattern(&s))
                 && !s.starts_with('/')
             {
                 let expanded = oxo_flow_core::executor::checkpoint::expand_config_in_path(
@@ -1334,9 +1335,14 @@ async fn dry_run_command_inner(
                     &wildcard_values,
                 );
                 let concrete = !expanded.contains('{')
-                    && !oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded);
+                    && (is_dir_input
+                        || !oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded));
                 if concrete
-                    && dag.input_has_producer(&expanded, input_kind, Some(rule.name.as_str()))
+                    && dag.input_has_producer(
+                        &expanded,
+                        input_kind.clone(),
+                        Some(rule.name.as_str()),
+                    )
                 {
                     continue;
                 }

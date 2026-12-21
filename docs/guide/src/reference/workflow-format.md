@@ -2169,24 +2169,34 @@ planned-producer aware (issue #1667): an optional input is satisfiable when it
 exists on disk **or** is a declared concrete output (exact, glob, or directory
 path; `{config.*}` expanded; including `protected_output`) of an earlier rule
 in topological plan order that will run or preserve its outputs.
-`protected_output` declarations are DAG producer claims too, so a consumer
-ordering on a producer's protected side effect always gets a real dependency
-edge and the producer runs first regardless of rule names or `priority`;
-fan-out `protected_output` templates are concretized with the same per-instance
+`protected_output` declarations are DAG producer claims too — including
+shell-glob forms such as `ref/*.secret`, which match concrete/glob/directory
+consumers and satisfy the missing-source gate — so a consumer ordering on a
+producer's protected side effect always gets a real dependency edge and the
+producer runs first regardless of rule names or `priority`; fan-out
+`protected_output` templates are concretized with the same per-instance
 bindings readiness uses. Only outputs that still exist on disk count for
-preserved/up-to-date or fresh-skipped rules. Producers skipped by a false
+preserved/up-to-date or fresh-skipped rules. Preserved/tombstone `Skipped`
+dominates optional missing inputs unless a recorded non-ancient input went
+missing (manifest invalidation); `ancient` inputs never invalidate a preserved
+rule (issue #1668). Producers skipped by a false
 `when`, zero scatter fan-out, tombstone deletion, or an optional skip
 themselves do not satisfy a consumer, and a non-optional rule blocked by a
 skipped optional chain produces nothing (#1624), so a downstream optional rule
 fed by a blocked rule is `SkippedOptional` and the skipped-optional chain
-propagates. The optional-input gate runs before freshness in the executor, so
-an optional rule with an existing fresh output but an absent optional input is
-still `SkippedOptional` rather than `skip-fresh`. A patterned
+propagates; dry-run reports the blocked non-optional rule as `skip`
+(`skip-blocked-optional-dependency`). The optional-input gate runs before
+freshness in the executor, so an optional rule with an existing fresh output
+but an absent optional input is still `SkippedOptional` rather than
+`skip-fresh`. A patterned
 `input = { path = "...", pattern = "..." }` optional directory input is
 satisfied only by a directory containing an entry matching the filter (or a
 planned output matching it); an empty or non-matching directory is missing in
-both planner and executor. `validate --json` reads the default checkpoint
-read-only for tombstone/preserved-output parity with dry-run. A clean-tree
+both planner and executor. The filter is `{config.*}`-expanded, `**` is
+recursive like `glob::glob`, and a fixed directory name with glob
+metacharacters (e.g. `qc[1]`) is matched literally. `validate --json` reads
+the default checkpoint read-only and silently for tombstone/preserved-output
+parity with dry-run. A clean-tree
 preview therefore agrees with `run`: an optional rule whose input an earlier
 planned rule will write is planned to run rather than `skip-optional-inputs`.
 

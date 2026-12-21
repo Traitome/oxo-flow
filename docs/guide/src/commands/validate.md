@@ -143,12 +143,19 @@ consumer. A non-optional rule blocked by a skipped optional chain (#1624)
 provides nothing, so a downstream optional rule fed by it is listed in
 `optional_skipped` like `dry-run --json` reports. Validation reads the default
 `.oxo-flow/checkpoint.json` (same discovery as dry-run/run) read-only and
-silently when present: tombstoned rules whose dependents are complete and
-preserved rules' deleted `protected_output` side effects do not satisfy
-optional consumers, matching dry-run. A patterned
+silently: missing, corrupt, newer-format, or foreign-workflow checkpoints
+degrade to static classification with no stderr narration (dry-run/run print
+their own checkpoint notes). Tombstoned rules whose dependents are complete,
+preserved/tombstone `Skipped` status, and preserved rules' deleted
+`protected_output` side effects do not satisfy optional consumers or get
+reclassified as optional skips; an `ancient` missing input does not invalidate
+a preserved optional rule, while a recorded non-ancient input going missing
+does. A patterned
 `input = { path = "...", pattern = "..." }` optional directory input is
 missing unless the directory contains a matching entry (or a planned output
-matches the pattern). Remote storage URIs are unknown
+matches the pattern); the filter is `{config.*}`-expanded, `**` is recursive
+like `glob::glob`, and a fixed directory name containing glob metacharacters
+(e.g. `qc[1]`) is matched literally. Remote storage URIs are unknown
 locally (never missing); an unknown remote input also vetoes an
 `optional = "any"` skip in the shared classification. `validate` has no `--workdir` or
 config-override flags and always resolves relative inputs against the

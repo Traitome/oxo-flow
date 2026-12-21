@@ -905,7 +905,7 @@ pub(crate) fn missing_source_records_with_view(
         // `FilePatterns::Dir`) are satisfied by any upstream producer writing
         // under the directory — the same shared matcher DAG edge inference
         // uses, excluding this rule's own write-back outputs.
-        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(rule, wildcard_values);
         let own_outputs = excluded_by_rule.get(&rule.name);
         for pattern in missing {
             if reference_outputs.contains(&pattern) {
@@ -914,7 +914,7 @@ pub(crate) fn missing_source_records_with_view(
             }
             // Only external sources gate here — a missing pattern WITH a
             // producer belongs to the manifest/cascade path below.
-            if dag.input_has_producer(&pattern, input_kind, Some(rule.name.as_str())) {
+            if dag.input_has_producer(&pattern, input_kind.clone(), Some(rule.name.as_str())) {
                 continue;
             }
             // Issue #915: a fan-out instance vetoed by its `when` never
@@ -928,7 +928,7 @@ pub(crate) fn missing_source_records_with_view(
             if oxo_flow_core::dag::input_is_produced_excluding(
                 &when_skipped,
                 &pattern,
-                input_kind,
+                input_kind.clone(),
                 own_outputs,
             ) {
                 continue;

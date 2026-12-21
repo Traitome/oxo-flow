@@ -56,6 +56,10 @@ pub enum RuleStatus {
     /// Optional rule whose absent inputs make the executor skip it
     /// (`optional_inputs_missing`, issue #1646 preview parity).
     SkippedOptional,
+    /// Non-optional rule blocked by a genuinely skipped optional upstream
+    /// chain (#1624): the executor never runs it (a required rule fails),
+    /// so the preview reports it as a blocked skip (issue #1668).
+    BlockedOptionalDependency { root: String },
     /// Checkpoint-completed rule whose recorded output manifest failed
     /// strict verification (`--verify-outputs` / `resume` default); the rule
     /// and its completed downstream re-execute.
@@ -74,6 +78,7 @@ impl RuleStatus {
                 | RuleStatus::SkippedByWhen
                 | RuleStatus::SkippedFresh
                 | RuleStatus::SkippedOptional
+                | RuleStatus::BlockedOptionalDependency { .. }
         )
     }
 
@@ -163,6 +168,12 @@ impl RuleStatus {
                 "optional inputs missing".to_string(),
                 None,
             ),
+            RuleStatus::BlockedOptionalDependency { root } => (
+                "skip",
+                "skip-blocked-optional-dependency",
+                format!("blocked by skipped optional upstream '{root}'"),
+                None,
+            ),
             RuleStatus::OutputVerificationFailed { reason } => (
                 "run",
                 "run-output-verification-failed",
@@ -188,7 +199,9 @@ pub struct PreviewRule {
 /// optional-skipped and tombstone skips do not.
 fn status_provides_planned_outputs(status: &RuleStatus, tombstone_keep: bool) -> bool {
     match status {
-        RuleStatus::SkippedByWhen | RuleStatus::SkippedOptional => false,
+        RuleStatus::SkippedByWhen
+        | RuleStatus::SkippedOptional
+        | RuleStatus::BlockedOptionalDependency { .. } => false,
         RuleStatus::Skipped => !tombstone_keep,
         RuleStatus::SkippedFresh => true,
         _ => true,
@@ -573,22 +586,24 @@ pub fn preview_run_plan_with(
                     RuleStatus::Forced
                 }
             };
+            let mut status = status;
             let mut provides_outputs = !status.is_skip();
-            if status.is_skip() {
-                will_skip += 1;
-                if status == RuleStatus::SkippedOptional {
-                    skipped_chain.insert(name.clone(), name.clone());
-                }
+            if status == RuleStatus::SkippedOptional {
+                skipped_chain.insert(name.clone(), name.clone());
             }
             // Non-optional rules downstream of a skipped optional chain are
             // blocked by the executor and provide no outputs (#1624), even
-            // though this rerun plan still labels them forced.
+            // under `--rerun`; represent them as blocked skips.
             if provides_outputs
                 && let Some((_dep, root)) =
                     blocked_skipped_dependency(name, rule, &status, dag, &skipped_chain)
             {
-                skipped_chain.insert(name.clone(), root);
+                skipped_chain.insert(name.clone(), root.clone());
+                status = RuleStatus::BlockedOptionalDependency { root };
                 provides_outputs = false;
+            }
+            if status.is_skip() {
+                will_skip += 1;
             }
             if provides_outputs {
                 optional_scan.record_rule(name);
@@ -873,7 +888,7 @@ pub fn preview_run_plan_with(
         } else {
             None
         };
-        let status = if let Some(missing) = optional_missing {
+        let mut status = if let Some(missing) = optional_missing {
             let unique: std::collections::BTreeSet<String> = missing.into_iter().collect();
             optional_skips.push(oxo_flow_core::readiness::OptionalSkipStatus {
                 rule: name.clone(),
@@ -883,23 +898,25 @@ pub fn preview_run_plan_with(
         } else {
             status
         };
-        if status.is_skip() {
-            will_skip += 1;
-            if status == RuleStatus::SkippedOptional {
-                skipped_chain.insert(name.clone(), name.clone());
-            }
-        }
         let mut provides_outputs =
             status_provides_planned_outputs(&status, tombstone_keep.contains(name));
+        if status == RuleStatus::SkippedOptional {
+            skipped_chain.insert(name.clone(), name.clone());
+        }
         // #1624 propagation: a non-optional rule blocked by a skipped
         // optional chain never executes and provides no outputs, so it must
-        // not satisfy downstream optional inputs (findings 2/3).
+        // not satisfy downstream optional inputs; the plan reports it as a
+        // blocked skip instead of `run`.
         if provides_outputs
             && let Some((_dep, root)) =
                 blocked_skipped_dependency(name, rule, &status, dag, &skipped_chain)
         {
-            skipped_chain.insert(name.clone(), root);
+            skipped_chain.insert(name.clone(), root.clone());
+            status = RuleStatus::BlockedOptionalDependency { root };
             provides_outputs = false;
+        }
+        if status.is_skip() {
+            will_skip += 1;
         }
         if provides_outputs {
             if matches!(status, RuleStatus::Skipped | RuleStatus::SkippedFresh) {
@@ -1195,11 +1212,15 @@ pub fn detect_input_manifest_invalidations(
                     workdir,
                     wildcard_values,
                 );
-                let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+                let input_kind =
+                    oxo_flow_core::dag::InputPathKind::of_with_config(rule, wildcard_values);
                 let explained_by_absent_design = !missing.is_empty()
                     && missing.iter().all(|pattern| {
-                        let producers =
-                            dag.producers_for_input(pattern, input_kind, Some(name.as_str()));
+                        let producers = dag.producers_for_input(
+                            pattern,
+                            input_kind.clone(),
+                            Some(name.as_str()),
+                        );
                         if producers.is_empty() {
                             // No producer in the DAG at all: the pattern's
                             // producer rule was never instantiated (input_groups

@@ -492,10 +492,10 @@ fn source_link_candidates(
     }
 
     for rule in &rules {
-        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(rule, wildcard_values);
         let patterns = linkable_input_patterns(rule, wildcard_values, reference_outputs);
         for pattern in patterns {
-            if dag.input_has_producer(&pattern, input_kind, Some(rule.name.as_str())) {
+            if dag.input_has_producer(&pattern, input_kind.clone(), Some(rule.name.as_str())) {
                 continue; // generated intermediate, owned by the DAG
             }
             for (rel, _) in safe_repo_link_targets(&pattern, workflow_dir) {

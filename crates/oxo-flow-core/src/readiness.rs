@@ -172,10 +172,7 @@ impl<'a> OptionalSkipScanner<'a> {
 
 fn output_path_exists(base_dir: &std::path::Path, path: &str) -> bool {
     if crate::executor::checkpoint::is_glob_pattern(path) {
-        let pattern = base_dir.join(path);
-        glob::glob(&pattern.to_string_lossy())
-            .map(|mut paths| paths.any(|p| p.is_ok()))
-            .unwrap_or(false)
+        crate::executor::checkpoint::glob_matches_under(base_dir, path)
     } else {
         base_dir.join(path).exists()
     }
@@ -261,7 +258,33 @@ pub fn optional_skip_statuses_with_planned_producers_and_state(
                 && crate::executor::checkpoint::rule_outputs_exist(rule, base_dir, &wildcard_values)
         });
         if rule.optional.is_optional() {
-            match scan.missing_for(rule) {
+            let missing = scan.missing_for(rule);
+            let manifest_invalidates = || {
+                missing.as_ref().is_some_and(|paths| {
+                    checkpoint.is_some_and(|ck| ck.input_manifests.contains_key(&name))
+                        && paths.iter().any(|path| {
+                            !crate::executor::checkpoint::input_is_ancient(
+                                rule,
+                                path,
+                                &wildcard_values,
+                            )
+                        })
+                })
+            };
+            if tombstoned || preserved {
+                // Checkpoint-preserved/tombstone `Skipped` dominates the
+                // optional gate like the executor/run pre-skip; the
+                // exception is an input-manifest invalidation (a recorded
+                // non-ancient input went missing), which makes dry-run
+                // resubmit the rule through the optional gate.
+                if !(missing.is_some() && manifest_invalidates()) {
+                    if preserved && !tombstoned {
+                        scan.record_existing_rule(&name);
+                    }
+                    continue;
+                }
+            }
+            match missing {
                 Some(missing) => {
                     let unique: std::collections::BTreeSet<String> = missing.into_iter().collect();
                     statuses.push(OptionalSkipStatus {
@@ -270,10 +293,6 @@ pub fn optional_skip_statuses_with_planned_producers_and_state(
                     });
                     skipped_chain.insert(name.clone(), name);
                 }
-                // A tombstoned rule's outputs were deleted by design; a
-                // preserved rule only keeps outputs that still exist on disk.
-                None if tombstoned => {}
-                None if preserved => scan.record_existing_rule(&name),
                 None => scan.record_rule(&name),
             }
             continue;
@@ -381,12 +400,13 @@ fn rule_protected_paths(
         let concrete = crate::config::expand_rule_shell(pattern, &bindings);
         let concrete =
             crate::executor::checkpoint::expand_config_in_path(&concrete, wildcard_values);
-        if concrete.is_empty()
-            || concrete.contains('{')
-            || crate::executor::checkpoint::is_glob_pattern(&concrete)
-        {
+        if concrete.is_empty() || concrete.contains('{') {
             continue;
         }
+        // Shell-glob declarations (`ref/*.secret`) stay producer claims:
+        // concrete/glob/directory matching treats them as patterns (issue
+        // #1668), so they are kept in the produced set alongside concrete
+        // paths.
         protected.insert(concrete);
     }
     protected
@@ -606,19 +626,22 @@ pub fn compute_readiness_with_probe(
         // treats as a directory) are satisfied by any upstream producer
         // writing under them — the same shared matcher DAG edge inference
         // uses, excluding this rule's own write-back outputs.
-        let input_kind = crate::dag::InputPathKind::of(rule);
+        let input_kind = crate::dag::InputPathKind::of_with_config(rule, &wildcard_values);
+        let is_dir_input = matches!(input_kind, crate::dag::InputPathKind::Dir { .. });
         let own_outputs = excluded_by_rule.get(&rule.name);
         for input in rule.input.iter() {
             let input = crate::executor::checkpoint::expand_config_in_path(input, &wildcard_values);
-            // Skip what cannot be resolved yet (unknown config vars or globs)
-            // and what the workflow itself produces.
+            // Skip what cannot be resolved yet (unknown config vars or plain
+            // globs) and what the workflow itself produces. A declared Dir
+            // path is a literal fixed directory even when its name contains
+            // glob metacharacters (issue #1668).
             if input.is_empty()
                 || input.contains('{')
-                || crate::executor::checkpoint::is_glob_pattern(&input)
+                || (!is_dir_input && crate::executor::checkpoint::is_glob_pattern(&input))
                 || crate::dag::input_is_produced_excluding(
                     &produced,
                     &input,
-                    input_kind,
+                    input_kind.clone(),
                     own_outputs,
                 )
             {

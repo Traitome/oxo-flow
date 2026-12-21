@@ -1297,6 +1297,7 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
         || !cfg.pairs.is_empty()
         || cfg.workflow.sample_pattern.is_some();
     let expand = |path: &str| oxo_flow_core::config::expand_config_vars_in_path(path, &cfg.config);
+    let config_values = cfg.config_placeholder_values();
     // Expansion-domain-aware producer sets: the SAME machinery dry-run/run
     // use (`expand_wildcards` + `readiness::produced_paths_by_template`).
     // Computed once; a domain that cannot be expanded yields `None`, so a
@@ -1338,7 +1339,7 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
         if rule.optional.is_optional() {
             continue;
         }
-        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(rule, &config_values);
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
@@ -1367,7 +1368,7 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
                     oxo_flow_core::dag::input_is_produced_excluding(
                         produced,
                         &expanded,
-                        input_kind,
+                        input_kind.clone(),
                         own_outputs,
                     )
                 });
@@ -1444,12 +1445,15 @@ fn load_validate_checkpoint(
     if !path.exists() {
         return None;
     }
-    let mut ck =
-        oxo_flow_core::executor::checkpoint::CheckpointState::load_from_file(&path).ok()?;
+    let ck = oxo_flow_core::executor::checkpoint::CheckpointState::load_from_file(&path).ok()?;
     if ck.compat() != oxo_flow_core::executor::checkpoint::CheckpointCompat::Compatible {
         return None;
     }
-    crate::commands::run::findings::adopt_checkpoint_for_workflow(&mut ck, workflow, None);
+    // Foreign-workflow checkpoints degrade silently (validate is a read-only
+    // static check; dry-run/run narrate the note themselves).
+    if ck.foreign_workflow(workflow) == Some(true) {
+        return None;
+    }
     Some(ck)
 }
 

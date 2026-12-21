@@ -205,7 +205,10 @@ pub fn validate_pipeline(
         }) {
             continue;
         }
-        let input_kind = oxo_flow_core::dag::InputPathKind::of(rule);
+        let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(
+            rule,
+            &config.config_placeholder_values(),
+        );
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
@@ -215,7 +218,7 @@ pub fn validate_pipeline(
                 || oxo_flow_core::dag::input_is_produced_excluding(
                     &produced,
                     &expanded,
-                    input_kind,
+                    input_kind.clone(),
                     own_outputs,
                 )
             {
