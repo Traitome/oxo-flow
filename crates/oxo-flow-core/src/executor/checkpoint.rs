@@ -3634,12 +3634,47 @@ fn warn_once_by_key(key: String) -> bool {
         .unwrap_or(true)
 }
 
+/// Build an absolute, symlink-resolved-as-deep-as-possible path key for
+/// warning deduplication. `canonicalize` fails for children of a mode-400
+/// directory, so fall back to canonicalizing the deepest existing ancestor
+/// and appending the remaining lexical components; relative and absolute
+/// spellings of the same path then map to one key (issue #1668 thirteenth
+/// review).
+fn normalized_warning_path(path: &Path) -> PathBuf {
+    let absolute = std::path::absolute(path).unwrap_or_else(|_| {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    });
+    if let Ok(canonical) = std::fs::canonicalize(&absolute) {
+        return canonical;
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut prefix = absolute.clone();
+    loop {
+        if let Ok(canonical) = std::fs::canonicalize(&prefix) {
+            let mut key = canonical;
+            for component in tail.iter().rev() {
+                key.push(component);
+            }
+            return key;
+        }
+        let Some(name) = prefix.file_name().map(std::ffi::OsStr::to_os_string) else {
+            return absolute;
+        };
+        tail.push(name);
+        if !prefix.pop() {
+            return absolute;
+        }
+    }
+}
+
 /// Emit an unreadable-directory warning once per canonical path per process,
 /// so repeated internal resolution passes (readiness, validate, dry-run,
 /// snapshot, optional gates) do not duplicate the same line (issue #1668
-/// eleventh/twelfth reviews).
+/// eleventh/twelfth/thirteenth reviews).
 fn warn_unreadable_path_once(dir: &Path, context: &str, error: &dyn std::fmt::Display) {
-    let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let key = normalized_warning_path(dir);
     if warn_once_by_key(format!("unreadable:{key:?}")) {
         tracing::warn!("{context} {}: {error}", dir.display());
     }
@@ -3647,16 +3682,14 @@ fn warn_unreadable_path_once(dir: &Path, context: &str, error: &dyn std::fmt::Di
 
 /// Optional rules tolerate snapshot errors by skipping the input; warn once
 /// per input per process so pre- and post-snapshot passes do not duplicate
-/// the line (issue #1668 twelfth review).
+/// the line (issue #1668 twelfth/thirteenth reviews).
 fn warn_optional_snapshot_absent_once(
     workdir: &Path,
     expanded: &str,
     error: &dyn std::fmt::Display,
 ) {
-    if warn_once_by_key(format!(
-        "optional-snapshot:{}:{expanded}",
-        workdir.display()
-    )) {
+    let workdir_key = normalized_warning_path(workdir);
+    if warn_once_by_key(format!("optional-snapshot:{:?}:{expanded}", workdir_key)) {
         tracing::warn!(
             input = %expanded,
             error = %error,

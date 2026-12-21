@@ -2989,7 +2989,8 @@ const KNOWN_FILE_EXTENSIONS: &[&str] = &[
 /// strings fall back to this check: an explicit trailing slash, a trailing
 /// `/.` directory spelling, or a last path component without a known file
 /// extension (unknown extensions are conservative directory candidates).
-pub(crate) fn looks_like_directory(path: &str) -> bool {
+#[must_use]
+pub fn looks_like_directory(path: &str) -> bool {
     // A raw empty config-optional input contributes nothing — do not turn it
     // into the workdir root (issue #1668 tenth review).
     if path.is_empty() {

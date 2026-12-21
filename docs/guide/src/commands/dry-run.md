@@ -247,8 +247,11 @@ Rules are judged per sample:
   holes such as `[abc` and `a**b`, and classes containing `/` such as
   `ref/[/]` or `ref/[a/b]` that `glob::glob` rejects when splitting path
   components — match nothing and are unresolvable consistently across
-  dry-run, validate, readiness, and the executor. A
-  missing-source refusal for an unmatched directory pattern names the pattern.
+  dry-run, validate, readiness, and the executor. A missing-source refusal for
+  an unmatched directory pattern names the pattern; unfiltered directory-shaped
+  inputs (declared `Dir` without a filter, `Dir` on a regular file, or plain
+  trailing-slash/trailing-`/.`/extensionless paths) use `input directory
+  '<path>' does not exist` wording instead of calling them missing files.
   A fixed directory path containing glob metacharacters
   (e.g. `qc[1]`) is matched literally — including a `FilePatterns::Dir`
   form with no `pattern` (missing such a directory is a missing source and

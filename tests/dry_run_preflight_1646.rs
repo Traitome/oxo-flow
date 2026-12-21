@@ -6697,3 +6697,151 @@ shell = "printf ran > out.txt"
         std::panic::resume_unwind(payload);
     }
 }
+
+// ─── Thirteenth-round review: warning absolute keys and directory wording ──
+
+#[cfg(unix)]
+#[test]
+fn validate_absolute_workflow_dedupes_mode_400_warnings() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("ref/ok")).unwrap();
+    std::fs::create_dir_all(dir.path().join("ref/sub")).unwrap();
+    std::fs::write(dir.path().join("ref/ok/a.txt"), "a").unwrap();
+    std::fs::write(dir.path().join("ref/sub/b.txt"), "b").unwrap();
+    std::fs::set_permissions(
+        dir.path().join("ref"),
+        std::fs::Permissions::from_mode(0o400),
+    )
+    .unwrap();
+    let wf = dir.path().join("mode400_validate.oxoflow");
+    std::fs::write(
+        &wf,
+        r#"
+[workflow]
+name = "mode400-validate"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = { path = "ref", pattern = "*" }
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#,
+    )
+    .unwrap();
+    let output = oxo_flow()
+        .args(["validate", "--json", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let _ = std::fs::set_permissions(
+        dir.path().join("ref"),
+        std::fs::Permissions::from_mode(0o755),
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let warnings: Vec<&str> = stderr
+        .lines()
+        .filter(|line| line.contains("skipping unstat-able glob entry"))
+        .collect();
+    let unique: std::collections::HashSet<&str> = warnings.iter().copied().collect();
+    assert_eq!(
+        warnings.len(),
+        2,
+        "absolute validate must warn once per stat-inaccessible path:\n{stderr}"
+    );
+    assert_eq!(
+        warnings.len(),
+        unique.len(),
+        "warnings must be deduplicated across relative/absolute passes:\n{stderr}"
+    );
+    assert!(
+        warnings.iter().any(|line| line.contains("ref/ok"))
+            && warnings.iter().any(|line| line.contains("ref/sub")),
+        "both children should be named once:\n{stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn run_and_dry_run_use_directory_wording_for_unfiltered_and_file_dir() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("ref")).unwrap();
+    std::fs::write(dir.path().join("ref/a.txt"), "a").unwrap();
+    std::fs::set_permissions(
+        dir.path().join("ref"),
+        std::fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("file.txt"), "file").unwrap();
+    let unreadable_wf = dir.path().join("unreadable_dir_word.oxoflow");
+    std::fs::write(
+        &unreadable_wf,
+        r#"
+[workflow]
+name = "unreadable-dir-word"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = { path = "ref" }
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#,
+    )
+    .unwrap();
+    let file_wf = dir.path().join("file_dir_word.oxoflow");
+    std::fs::write(
+        &file_wf,
+        r#"
+[workflow]
+name = "file-dir-word"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = { path = "file.txt" }
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#,
+    )
+    .unwrap();
+    let result = std::panic::catch_unwind(|| {
+        for (wf, path, expected) in [
+            (
+                &unreadable_wf,
+                "ref",
+                "rule 'u': input directory 'ref' does not exist and no rule produces it",
+            ),
+            (
+                &file_wf,
+                "file.txt",
+                "rule 'u': input directory 'file.txt' does not exist and no rule produces it",
+            ),
+        ] {
+            for args in [
+                vec!["dry-run", wf.to_str().unwrap()],
+                vec!["run", wf.to_str().unwrap(), "-j", "1"],
+            ] {
+                let output = oxo_flow()
+                    .args(&args)
+                    .current_dir(dir.path())
+                    .env("NO_COLOR", "1")
+                    .output()
+                    .unwrap();
+                assert!(!output.status.success(), "args={args:?}");
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                assert!(
+                    stderr.contains(expected),
+                    "path={path} args={args:?}: missing directory wording:\n{stderr}"
+                );
+            }
+        }
+    });
+    let _ = std::fs::set_permissions(
+        dir.path().join("ref"),
+        std::fs::Permissions::from_mode(0o755),
+    );
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}

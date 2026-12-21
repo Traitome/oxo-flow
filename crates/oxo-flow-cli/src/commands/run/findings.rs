@@ -763,6 +763,11 @@ pub(crate) struct MissingSourceFinding {
     /// is a patterned directory (used only for accurate wording; the JSON
     /// `input` field remains the directory path).
     pub dir_pattern: Option<String>,
+    /// Whether the missing input is directory-shaped (declared unfiltered
+    /// `Dir`, Dir-on-file, or a plain trailing-slash/trailing-`/.`/extension
+    /// heuristic path), used to keep `run`/`dry-run` wording aligned with
+    /// W020 (issue #1668 thirteenth review).
+    pub is_directory: bool,
 }
 
 impl MissingSourceFinding {
@@ -772,6 +777,12 @@ impl MissingSourceFinding {
             return format!(
                 "rule '{}': input directory '{}' (pattern '{}') is missing, unreadable, or has no matching entry and no rule produces it",
                 self.rule, self.input, pattern
+            );
+        }
+        if self.is_directory {
+            return format!(
+                "rule '{}': input directory '{}' does not exist and no rule produces it",
+                self.rule, self.input
             );
         }
         format!(
@@ -963,10 +974,19 @@ pub(crate) fn missing_source_records_with_view(
             {
                 continue;
             }
+            let is_directory = match &input_kind {
+                oxo_flow_core::dag::InputPathKind::Dir { .. } => true,
+                oxo_flow_core::dag::InputPathKind::Plain => {
+                    !(oxo_flow_core::executor::checkpoint::is_glob_pattern(&pattern)
+                        && !pattern.ends_with('/'))
+                        && oxo_flow_core::dag::looks_like_directory(&pattern)
+                }
+            };
             findings.push(MissingSourceFinding {
                 rule: name.clone(),
                 input: pattern,
                 dir_pattern: dir_pattern.clone(),
+                is_directory,
             });
         }
     }
@@ -1732,7 +1752,7 @@ shell = "true"
             vec![
                 "rule 'need_file': input 'qc/other.txt' does not exist and no rule produces it"
                     .to_string(),
-                "rule 'need_missing': input 'absent_dir/' does not exist and no rule produces it"
+                "rule 'need_missing': input directory 'absent_dir/' does not exist and no rule produces it"
                     .to_string(),
             ],
             "produced directories pass; absent directories and unproduced files still gate"
@@ -1769,7 +1789,10 @@ shell = "mkdir -p qc && echo report > qc/report.txt"
         );
         assert_eq!(
             findings,
-            vec!["rule 'summary': input 'qc/' does not exist and no rule produces it".to_string()],
+            vec![
+                "rule 'summary': input directory 'qc/' does not exist and no rule produces it"
+                    .to_string()
+            ],
             "self write-back must not satisfy the directory input"
         );
 
@@ -1896,6 +1919,55 @@ shell = "cat data/a.txt > out.txt"
             vec!["rule 'consume': input directory 'data' (pattern '*.bam') is missing, unreadable, or has no matching entry and no rule produces it".to_string()],
             "a filter matching no producer output must still gate"
         );
+    }
+
+    #[test]
+    fn missing_source_gate_uses_directory_wording_for_directory_shapes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("file.txt"), b"file").unwrap();
+        for (input_expr, expected) in [
+            (
+                "{ path = \"missing_dir\" }",
+                "rule 'u': input directory 'missing_dir' does not exist and no rule produces it",
+            ),
+            (
+                "{ path = \"file.txt\" }",
+                "rule 'u': input directory 'file.txt' does not exist and no rule produces it",
+            ),
+            (
+                "[\"plain_missing/\"]",
+                "rule 'u': input directory 'plain_missing/' does not exist and no rule produces it",
+            ),
+            (
+                "[\"missing.txt\"]",
+                "rule 'u': input 'missing.txt' does not exist and no rule produces it",
+            ),
+        ] {
+            let config = config_with_rules(&format!(
+                r#"
+[workflow]
+name = "directory-wording"
+version = "1.0.0"
+[[rules]]
+name = "u"
+input = {input_expr}
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#
+            ));
+            let wildcard_values = config_placeholder_values(&config.config);
+            let dag = WorkflowDag::from_rules_with_config(&config.rules, &wildcard_values).unwrap();
+            let order = dag.execution_order().unwrap();
+            let findings = source_gate_call(
+                &config,
+                &dag,
+                &order,
+                dir.path(),
+                dir.path(),
+                &wildcard_values,
+            );
+            assert_eq!(findings, vec![expected.to_string()], "input={input_expr}");
+        }
     }
 
     #[test]
