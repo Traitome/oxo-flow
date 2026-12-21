@@ -3176,17 +3176,24 @@ impl InputPathKind {
 /// [`InputPathKind::dir_path_matches`] / `glob_matches_under` (issue #1670).
 /// Scope one cache to a single command/pass so filesystem changes between
 /// commands are always observed.
+///
+/// Keys use the exact raw OS path spelling rather than `PathBuf`'s
+/// component-normalized equality/hashing: `link` (a bare symlink resolved
+/// with stat-only directory semantics), `link/`, `link//`, and `link/.`
+/// (trailing-slash/dot spellings that require a listable root) can have
+/// different presence results for the same target and must not share a cache
+/// entry (issue #1670 review).
 #[derive(Debug, Default)]
 pub struct InputPresenceCache {
-    glob_matches: HashMap<(std::path::PathBuf, String), bool>,
-    directory_present: HashMap<std::path::PathBuf, bool>,
+    glob_matches: HashMap<(std::ffi::OsString, String), bool>,
+    directory_present: HashMap<std::ffi::OsString, bool>,
 }
 
 impl InputPresenceCache {
-    /// [`crate::executor::checkpoint::glob_matches_under`] memoized by
-    /// `(base_dir, pattern)`.
+    /// [`crate::executor::checkpoint::glob_matches_under`] memoized by the
+    /// raw `(base_dir, pattern)` spelling.
     pub fn glob_matches_under(&mut self, base_dir: &std::path::Path, pattern: &str) -> bool {
-        let key = (base_dir.to_path_buf(), pattern.to_string());
+        let key = (base_dir.as_os_str().to_os_string(), pattern.to_string());
         if let Some(hit) = self.glob_matches.get(&key) {
             return *hit;
         }
@@ -3196,11 +3203,12 @@ impl InputPresenceCache {
     }
 
     fn directory_present(&mut self, dir: &std::path::Path) -> bool {
-        if let Some(hit) = self.directory_present.get(dir) {
+        let key = dir.as_os_str().to_os_string();
+        if let Some(hit) = self.directory_present.get(&key) {
             return *hit;
         }
         let result = directory_input_present(dir);
-        self.directory_present.insert(dir.to_path_buf(), result);
+        self.directory_present.insert(key, result);
         result
     }
 }
@@ -6403,6 +6411,101 @@ mod tests {
         reset_glob_compile_calls();
         assert_eq!(dag.producers_for_input("data", kind, None), vec!["report"]);
         assert_eq!(glob_compile_call_count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn input_presence_cache_distinguishes_raw_path_spellings() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink("real", &link).unwrap();
+        let link_slash = base.path().join("link/");
+        let link_double_slash = base.path().join("link//");
+        let link_dot = base.path().join("link/.");
+
+        let result = std::panic::catch_unwind(|| {
+            let dir_bare = InputPathKind::Dir { filter: None };
+            // Both orders: a cached bare-symlink (stat-only) true must not
+            // poison trailing-slash/dot spellings (listable-root check), and
+            // a cached false must not poison the bare symlink.
+            for reverse in [false, true] {
+                let mut cache = InputPresenceCache::default();
+                if reverse {
+                    assert_eq!(
+                        dir_bare.dir_path_matches_cached(&link_slash, &mut cache),
+                        Some(false)
+                    );
+                    assert_eq!(
+                        dir_bare.dir_path_matches_cached(&link_double_slash, &mut cache),
+                        Some(false)
+                    );
+                    assert_eq!(
+                        dir_bare.dir_path_matches_cached(&link_dot, &mut cache),
+                        Some(false)
+                    );
+                    assert_eq!(
+                        dir_bare.dir_path_matches_cached(&link, &mut cache),
+                        Some(true)
+                    );
+                } else {
+                    assert_eq!(
+                        dir_bare.dir_path_matches_cached(&link, &mut cache),
+                        Some(true)
+                    );
+                    assert_eq!(
+                        dir_bare.dir_path_matches_cached(&link_slash, &mut cache),
+                        Some(false)
+                    );
+                    assert_eq!(
+                        dir_bare.dir_path_matches_cached(&link_double_slash, &mut cache),
+                        Some(false)
+                    );
+                    assert_eq!(
+                        dir_bare.dir_path_matches_cached(&link_dot, &mut cache),
+                        Some(false)
+                    );
+                }
+                // Plain trailing-slash spellings share the cache map with Dir
+                // rules; each still resolves its own semantics.
+                assert!(!input_path_present_cached(
+                    &InputPathKind::Plain,
+                    "link/",
+                    &link_slash,
+                    &mut cache
+                ));
+                assert!(!input_path_present_cached(
+                    &InputPathKind::Plain,
+                    "link//",
+                    &link_double_slash,
+                    &mut cache
+                ));
+                assert!(!input_path_present_cached(
+                    &InputPathKind::Plain,
+                    "link/.",
+                    &link_dot,
+                    &mut cache
+                ));
+                assert!(input_path_present_cached(
+                    &InputPathKind::Plain,
+                    "link",
+                    &link,
+                    &mut cache
+                ));
+                assert_eq!(cache.directory_present.len(), 4);
+                // Raw base_dir spellings get distinct glob cache entries.
+                assert!(!cache.glob_matches_under(&link, "*.bam"));
+                assert!(!cache.glob_matches_under(&link_slash, "*.bam"));
+                assert_eq!(cache.glob_matches.len(), 2);
+            }
+        });
+        let _ = std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755));
+        if let Err(payload) = result {
+            std::panic::resume_unwind(payload);
+        }
     }
 
     #[test]
