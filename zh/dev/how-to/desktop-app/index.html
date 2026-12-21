@@ -174,29 +174,28 @@
 <div class="md-header__option">
   <div class="md-select">
     
-    <button class="md-header__button md-icon" aria-label="切换语言">
+    <button class="md-header__button md-icon" aria-label="切换语言 / Switch language" title="切换语言 / Switch language">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
     </button>
     <div class="md-select__inner">
       <ul class="md-select__list">
         
         
-          
+        
           
             
           
           <li class="md-select__item">
-            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/how-to/desktop-app" hreflang="en" lang="en">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/how-to/desktop-app/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
           
-          
             
           
           <li class="md-select__item">
-            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/how-to/desktop-app" hreflang="zh" lang="zh">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/how-to/desktop-app/" hreflang="zh" lang="zh">
               简体中文
             </a>
           </li>
@@ -4784,10 +4783,10 @@
 </tbody>
 </table>
 <h3 id="install-from-a-tarball">从压缩包安装<a class="headerlink" href="#install-from-a-tarball" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>curl<span class="w"> </span>-LO<span class="w"> </span>https://github.com/Traitome/oxo-flow/releases/download/v0.37.0/oxo-flow-v0.37.0-x86_64-unknown-linux-gnu.tar.gz
-</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>curl<span class="w"> </span>-LO<span class="w"> </span>https://github.com/Traitome/oxo-flow/releases/download/v0.37.0/SHA256SUMS.txt
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>curl<span class="w"> </span>-LO<span class="w"> </span>https://github.com/Traitome/oxo-flow/releases/download/v0.38.0/oxo-flow-v0.38.0-x86_64-unknown-linux-gnu.tar.gz
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>curl<span class="w"> </span>-LO<span class="w"> </span>https://github.com/Traitome/oxo-flow/releases/download/v0.38.0/SHA256SUMS.txt
 </span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>sha256sum<span class="w"> </span>-c<span class="w"> </span>SHA256SUMS.txt<span class="w"> </span>--ignore-missing<span class="w">   </span><span class="c1"># verify before you run it</span>
-</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>tar<span class="w"> </span>xzf<span class="w"> </span>oxo-flow-v0.37.0-x86_64-unknown-linux-gnu.tar.gz
+</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>tar<span class="w"> </span>xzf<span class="w"> </span>oxo-flow-v0.38.0-x86_64-unknown-linux-gnu.tar.gz
 </span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>sudo<span class="w"> </span>install<span class="w"> </span>-m<span class="w"> </span><span class="m">755</span><span class="w"> </span>oxo-flow<span class="w"> </span>/usr/local/bin/oxo-flow
 </span></code></pre></div>
 <p>选择匹配机器的目标：glibc 发行版用 <code>gnu</code>，Alpine/静态链接用 <code>musl</code>，32 位 ARM 用 <code>armv7</code>。</p>
@@ -4799,7 +4798,7 @@
 <p>AppImage 启动时运行 <code>oxo-flow serve --open</code>；deb/rpm 安装 <code>/usr/bin/oxo-flow</code>，SPA 位于 <code>/usr/share/oxo-flow/static</code>（通过相对于可执行文件的前端查找解析，无需源码检出）。</p>
 <h2 id="notes">说明<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
 <ul>
-<li><strong>版本</strong>：桌面 crate 按值重复工作区版本（<code>0.37.0</code>）—— 它在工作区之外，不继承 <code>[workspace.package]</code>；发布时同步升级。</li>
+<li><strong>版本</strong>：桌面 crate 按值重复工作区版本（<code>0.38.0</code>）—— 它在工作区之外，不继承 <code>[workspace.package]</code>；发布时同步升级。</li>
 <li><strong>数据目录</strong>：桌面应用将所有状态保存在 <code>~/.oxo-flow/desktop</code>（数据库、日志、工作区、单实例锁）—— 见上表。CLI 的 <code>oxo-flow serve</code> 与桌面 shell 刻意不共享数据目录，因此可并排运行（例如比较发布安装与开发构建）。</li>
 <li><strong>图标</strong>：应用图标（macOS 为 <code>assets/oxo-flow.icns</code>）由 <code>logo.svg</code> 渲染并包含在 CI 包中。本地 cargo-bundle 构建时，在 <code>crates/oxo-flow-cli/Cargo.toml</code> 的 <code>[package.metadata.bundle]</code> 下添加 <code>icon = ["../../assets/oxo-flow.icns"]</code>（macOS 用 <code>.icns</code>，其他平台用 <code>.png</code>/<code>.ico</code>）；无图标也能打包。</li>
 <li><strong>签名</strong>：CI 对 macOS 包临时签名（<code>codesign --force --deep

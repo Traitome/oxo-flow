@@ -174,29 +174,28 @@
 <div class="md-header__option">
   <div class="md-select">
     
-    <button class="md-header__button md-icon" aria-label="切换语言">
+    <button class="md-header__button md-icon" aria-label="切换语言 / Switch language" title="切换语言 / Switch language">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
     </button>
     <div class="md-select__inner">
       <ul class="md-select__list">
         
         
-          
+        
           
             
           
           <li class="md-select__item">
-            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/glossary" hreflang="en" lang="en">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/glossary/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
           
-          
             
           
           <li class="md-select__item">
-            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/glossary" hreflang="zh" lang="zh">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/glossary/" hreflang="zh" lang="zh">
               简体中文
             </a>
           </li>
@@ -5872,10 +5871,10 @@
 <p>检查点仍记录为完成、但当前计划不再包含的规则实例，因为产生它的样本文件已从工作流 <a href="../workflow-format/"><code>sample_pattern</code></a> 发现域消失。检查点持久化发现域（<code>sample_pattern_domains</code>，按声明模式取并集，因此记录跨重跑保留）；<code>run</code>、<code>dry-run</code>、<code>status</code> 与当前磁盘扫描比较，并在附加 <code>orphaned_completions</code> JSON 键逐项报告（<code>rule</code>、<code>sample</code>、<code>pattern</code>、<code>outputs</code>）。报告绝不删除——陈旧输出仍在磁盘。恢复样本文件清除报告；内容变化时现有输入清单失效会重跑规则。见<a href="../../commands/status/#orphaned-completions">孤立完成记录</a>。</p>
 <hr />
 <h3 id="optional-rule">可选规则<a class="headerlink" href="#optional-rule" title="Permanent link">#</a></h3>
-<p>声明输入缺失可不失败运行的规则。<code>optional = true</code> 在<strong>任一</strong>声明输入缺失时跳过；<code>optional = "any"</code>（替代输入模式）在<strong>至少一个</strong>声明输入存在时运行，仅全部不存在时跳过。跳过的可选规则无输出，因此需要输出的非可选依赖被阻塞，而非缺文件执行。没有必需规则依赖时，跳过视为成功；若因可选上游缺输入跳过，直接或间接（含经 <code>required = false</code> 的阻塞中间节点）阻塞必需（<code>required = true</code>）非可选依赖，则运行失败（退出 1，<code>--json</code> <code>status: "failed"</code>，每个阻塞必需规则持久化为失败），而非报告 <code>completed</code>。<code>required = false</code> 依赖保持尽力而为，退出 0，但其下游必需规则仍失败。此跳过可选判决<strong>仅本地执行器</strong>：<code>run --profile</code> 不评估 <code>optional_inputs_missing</code>。见<a href="../workflow-format/#optional-and-required-rules">可选与必需规则</a>。</p>
+<p>声明输入缺失可不失败运行的规则。<code>optional = true</code> 在<strong>任一</strong>声明输入缺失时跳过；<code>optional = "any"</code>（替代输入模式）在<strong>至少一个</strong>声明输入存在时运行，仅全部不存在时跳过。跳过的可选规则无输出，因此需要输出的非可选依赖被阻塞，而非缺文件执行。计划期分类（<code>dry-run</code>、<code>validate --json</code>）会计入将运行或保留磁盘上仍存在输出的更早规则所声明的输出（精确路径、glob 输入匹配、目录路径或受保护 shell glob 声明；已展开 <code>{config.*}</code>），因此对于具体计划生产者，干净树计划与 <code>run</code> 一致；<code>protected_output</code> 声明是排在其使用方之前的 DAG 生产者声明，通过乐观模式重叠匹配目录过滤器与 glob 输入（<code>ref/*.secret</code> 与 <code>a*</code> 和 <code>ref/a*.secret</code> 重叠）——如果生产者只写入不匹配的具体文件，重叠使用方在运行时仍可能被跳过，而不相交模式被拒绝。普通 <code>output</code> 条目是字面文件路径（<code>data[1].txt</code> 绝不会声明 <code>data1.txt</code>）；包含 glob 元字符的普通输入是 shell glob 模式（<code>data[1].txt</code> 匹配 <code>data1.txt</code>；转义为 <code>data[[]1].txt</code> 可匹配字面文件名），validate/W020 不会把有效 glob 的模式文本标记为字面缺失路径（格式错误的 glob 会一致报告为缺失），且只有 <code>protected_output</code> 条目选择启用 shell glob 匹配。被结果为 false 的 <code>when</code>、零 scatter 扇出、墓碑删除、可选跳过或被跳过可选链阻塞的非可选规则不满足使用方，且执行器在新鲜度之前运行可选输入门禁（输出新鲜但可选输入缺失仍为 <code>SkippedOptional</code>）；除非发生清单失效，否则保留/墓碑 <code>Skipped</code> 优先于可选缺失（<code>ancient</code> 输入不会使其失效）。保留的 shell glob 声明会展开为具体的现存文件（已删除的同级文件不计入）。带模式的 <code>input = { path, pattern }</code> 目录输入（必需或可选）要求存在匹配条目（匹配的目录条目即使为空子目录也算作存在）；过滤器会展开 <code>{config.*}</code>，在文件系统遍历和生产者/重叠匹配中均支持 glob 字符类/范围与递归 <code>**</code>（任意深度包括零；结尾的 <code>/**</code> 匹配直接和嵌套文件，同时要求至少一个组件；以 <code>/</code> 结尾的模式匹配目录条目）。递归模式会像 <code>glob::glob</code> 一样规范化 <code>./</code>、重复的 <code>/</code> 和 <code>/./</code>，字面前缀（包括方括号转义的字面组件如 <code>qc[[]1]</code>）会将遍历剪枝到其子树；会解析为 <code>..</code> 的方括号转义拼写（<code>[.][.]</code>、<code>[.].</code>、<code>.[.]</code>）不遍历父目录（只有原始的 <code>..</code> 组件才会）。目录输入的路径拼写会为声明路径和字面生产者输出规范化 <code>.</code>/<code>./</code>、重复的 <code>/</code> 和 <code>/./</code>；相对根目录输入只匹配严格位于其下的相对输出，空展开输入（例如 <code>{config.extra}</code> 默认为 <code>""</code>）不贡献边或缺失源要求。遍历会跟随符号链接目录并进行祖先链循环检测（不同别名各自枚举，循环终止；字面根通过循环别名解析到词法祖先的模式会被完全排除），并带警告（按路径去重，范围为进程生命周期；每个 CLI 命令都是独立进程）跳过不可读的子子树以使可读匹配——包括未过滤的 <code>Dir</code> 清单文件——保留；不可读的字面根不产生任何匹配（快照/收集会报告根读取错误），而非递归模式保留 <code>glob::glob</code> 的 stat 语义，因此 <code>*/</code> 可以匹配递归 <code>**/</code> 跳过的不可读子目录。非递归模式中匹配到的不可读子目录会在清单收集时被跳过，而可读匹配仍会被记录。未过滤目录输入遵循快照分支语义：真实目录必须可列举，指向目录且可 stat 的符号链接按单个条目接受，在普通文件上声明的 <code>FilePatterns::Dir</code> 会被一致视为缺失/被跳过；可列举但不可遍历的目录（例如模式 <code>400</code>）仍视为存在，会带警告跳过无法 stat 的子项，并可能记录空清单或不完整清单（尽力而为的变更跟踪）。悬空符号链接和非 UTF-8 名称在所有位置均被排除（包括未过滤的目录扫描和保留的 shell glob 展开），固定目录路径按字面匹配（包括没有 <code>pattern</code> 的 <code>FilePatterns::Dir</code>）；格式错误的过滤器如 <code>[abc</code>、<code>a**b</code>，或包含 <code>/</code> 的字符类（<code>ref/[/]</code>、<code>ref/[a/b]</code>）不匹配任何内容且不可解析；受保护输出模式在每条销毁路径上会规范化相同的路径拼写。<code>validate</code> 会只读且静默地读取默认检查点以实现墓碑/保留一致性（issue #1667/#1668）。没有必需规则依赖时，跳过视为成功；若因可选上游缺输入跳过，直接或间接（含经 <code>required = false</code> 的阻塞中间节点）阻塞必需（<code>required = true</code>）非可选依赖，则运行失败（退出 1，<code>--json</code> <code>status: "failed"</code>，每个阻塞必需规则持久化为失败），而非报告 <code>completed</code>。<code>dry-run</code> 以不可运行计划镜像该判定，在 <code>blocked</code> 中携带 <code>code: "OPTIONAL_DEPENDENCY"</code> / <code>kind: "optional_dependency"</code>。<code>required = false</code> 依赖保持尽力而为，退出 0，但其下游必需规则仍失败。此跳过可选判决<strong>仅本地执行器</strong>：<code>run --profile</code> 不评估 <code>optional_inputs_missing</code>。见<a href="../workflow-format/#optional-and-required-rules">可选与必需规则</a>。</p>
 <hr />
 <h3 id="blocked-rule">阻塞规则<a class="headerlink" href="#blocked-rule" title="Permanent link">#</a></h3>
-<p>因上游依赖失败或因缺失可选输入跳过而未执行的规则。检查点不标记完成；失败/跳过规则的依赖传递阻塞。阻塞规则列于运行失败摘要 <code>Blocked rules (did not run)</code>，并在 <code>--json</code> 的 <code>results.blocked</code> 计数。退出码取决于哪个规则必需及阻塞原因：<code>required = false</code> 规则失败保持退出 0（依赖仍阻塞）；因可选上游跳过而阻塞的必需非可选规则失败（退出 1）；被该跳过阻塞的 <code>required = false</code> 依赖也尽力而为（退出 0）。此判决仅本地执行器——<code>run --profile</code> 不评估 <code>optional_inputs_missing</code>（issue #1624）。</p>
+<p>因上游依赖失败或因缺失可选输入跳过而未执行的规则。检查点不标记完成；失败/跳过规则的依赖传递阻塞。阻塞规则列于运行失败摘要 <code>Blocked rules (did not run)</code>，并在 <code>--json</code> 的 <code>results.blocked</code> 计数。<code>dry-run</code> 将因真正跳过的可选链而被阻塞的必需非可选规则镜像为不可运行计划，其 <code>blocked</code> 条目为 <code>code: "OPTIONAL_DEPENDENCY"</code> / <code>kind: "optional_dependency"</code>（<code>rule</code>、<code>dependency</code>、<code>optional_upstream</code>、<code>missing</code>、<code>message</code>、<code>suggestion</code>）。退出码取决于哪个规则必需及阻塞原因：<code>required = false</code> 规则失败保持退出 0（依赖仍阻塞）；因可选上游跳过而阻塞的必需非可选规则失败（退出 1）；被该跳过阻塞的 <code>required = false</code> 依赖也尽力而为（退出 0）。此判决仅本地执行器——<code>run --profile</code> 不评估 <code>optional_inputs_missing</code>（issue #1624）。</p>
 <hr />
 <h2 id="environments">环境<a class="headerlink" href="#environments" title="Permanent link">#</a></h2>
 <h3 id="environment-backend">环境后端<a class="headerlink" href="#environment-backend" title="Permanent link">#</a></h3>
@@ -6374,7 +6373,7 @@
 </tr>
 <tr>
 <td><code>W020</code>/<code>W021</code>/<code>W022</code></td>
-<td>缺失相对输入文件（<code>W020</code>），或 <code>pre_exec</code>/<code>on_success</code>/<code>on_failure</code> 钩子含危险模式。目录输入（尾 <code>/</code>、无扩展名或声明 <code>{ path, pattern }</code>）在任一上游声明其下输出时不视为缺失；使用方自身写回输出不计，除非上游也声明共享路径。<code>W021</code> 也标记引用其他规则输出却无排序边（<code>depends_on</code>）的 <code>script</code></td>
+<td>缺失相对输入文件（<code>W020</code>），或 <code>pre_exec</code>/<code>on_success</code>/<code>on_failure</code> 钩子含危险模式。目录输入（尾 <code>/</code>、尾 <code>/.</code>、无扩展名路径、末组件为未知文件扩展名的路径，或声明 <code>{ path, pattern }</code>）在任一上游声明其下输出时不视为缺失；使用方自身写回输出不计，除非上游也声明共享路径。没有匹配条目的带模式目录会报告 <code>input directory '&lt;path&gt;' (pattern '&lt;filter&gt;') is missing or has no matching entry</code>，而不是声称文件缺失；缺失的普通目录形状输入（尾 <code>/</code>、尾 <code>/.</code>、无扩展名或未知扩展名）同样使用 <code>input directory '&lt;path&gt;' does not exist</code> 措辞，并且 <code>run</code>/<code>dry-run</code> 缺失源拒绝会对未过滤的 <code>Dir</code>、普通文件上的 <code>Dir</code> 和普通目录形状使用相同的目录措辞。<code>W021</code> 也标记引用其他规则输出却无排序边（<code>depends_on</code>）的 <code>script</code></td>
 </tr>
 <tr>
 <td><code>W023</code></td>

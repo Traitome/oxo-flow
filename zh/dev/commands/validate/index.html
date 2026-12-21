@@ -174,29 +174,28 @@
 <div class="md-header__option">
   <div class="md-select">
     
-    <button class="md-header__button md-icon" aria-label="切换语言">
+    <button class="md-header__button md-icon" aria-label="切换语言 / Switch language" title="切换语言 / Switch language">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
     </button>
     <div class="md-select__inner">
       <ul class="md-select__list">
         
         
-          
+        
           
             
           
           <li class="md-select__item">
-            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/commands/validate" hreflang="en" lang="en">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/commands/validate/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
           
-          
             
           
           <li class="md-select__item">
-            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/commands/validate" hreflang="zh" lang="zh">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/commands/validate/" hreflang="zh" lang="zh">
               简体中文
             </a>
           </li>
@@ -4739,7 +4738,7 @@
 <p>输入缺失的可选规则（<code>optional = true</code> / <code>optional = "any"</code>）<strong>不是</strong>必需缺失输入——执行器会跳过——并在附加 <code>optional_skipped</code> 数组中单独分类（同一有效配置和工作目录下，<code>dry-run --json</code> 报告相同分类，issue #1646）：</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_qc"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"inputs/extra.txt"</span><span class="p">]}]</span>
 </span></code></pre></div>
-<p>因此 <code>missing_inputs</code> 仅含必需规则路径；同一有效配置和工作目录下，<code>validate --json</code> 与 <code>dry-run --json</code> 对两个列表一致。远程存储 URI 在本地为未知（绝非缺失）；未知远程输入也会在共享分类中否决 <code>optional = "any"</code> 跳过。<code>validate</code> 无 <code>--workdir</code> 或配置覆盖标志，始终相对于工作流文件目录解析输入；<code>dry-run --workdir</code>、<code>--profile</code>、<code>--samples</code> 和参数覆盖可有意预览不同基础/配置。</p>
+<p>因此 <code>missing_inputs</code> 仅含必需规则路径；同一有效配置和工作目录下，<code>validate --json</code> 与 <code>dry-run --json</code> 对两个列表一致。分类会感知计划生产者（issue #1667）：如果可选输入由 DAG 中更早、将运行的规则所声明的输出覆盖（精确路径、glob 输入匹配、受保护 shell glob 声明或目录路径；已展开 <code>{config.*}</code>；包括同样属于 DAG 生产者声明的 <code>protected_output</code>），则该输入可满足，因此在干净树上不会列入 <code>optional_skipped</code>。普通 <code>output</code> 条目是字面文件路径（<code>data[1].txt</code> 绝不会声明 <code>data1.txt</code>）；包含 glob 元字符的普通输入是 shell glob 模式（<code>data[1].txt</code> 匹配 <code>data1.txt</code>；转义为 <code>data[[]1].txt</code> 可匹配字面文件名）。语法有效的普通 glob 形状输入（<code>[1]</code>、<code>*</code>、<code>?</code>）不会被 validate/W020 当作字面路径检查：匹配文件计为存在，零匹配 glob 与 dry-run/run 一样是退化情形，因此模式文本绝不会报告为缺失。格式错误的 glob（<code>ref/[abc</code>、<code>ref/a**b</code>，或包含 <code>/</code> 的字符类如 <code>ref/[/]</code>/<code>ref/[a/b]</code>）不可解析，会被 lint/validate/web/dry-run/run 一致报告为缺失。只有 <code>protected_output</code> 声明选择启用 shell glob 匹配；受保护 glob 声明通过模式重叠匹配目录过滤器与 glob 输入（<code>ref/*.secret</code> 与 <code>a*</code> 和 <code>ref/a*.secret</code> 重叠），与优先级无关。该计划期重叠是乐观的（只写入不匹配具体文件的生产者仍可能使 <code>run</code> 跳过重叠的可选使用方）；不相交模式被拒绝。被 <code>when</code> 跳过、零 scatter 扇出、墓碑删除或自身被可选跳过的规则不满足使用方。被跳过可选链阻塞的非可选规则（#1624）不提供任何输出，因此由其供给的下游可选规则会列入 <code>optional_skipped</code>，与 <code>dry-run --json</code> 报告一致。验证会只读且静默地读取默认 <code>.oxo-flow/checkpoint.json</code>（与 dry-run/run 相同的发现方式）：缺失、损坏、更新格式或外工作流检查点会降级为静态分类且不向 stderr 输出说明（dry-run/run 会打印各自的检查点注记）。其使用方已完成的墓碑规则、保留/墓碑 <code>Skipped</code> 状态，以及保留规则已删除的 <code>protected_output</code> 副作用，都不满足可选使用方，也不会被重新归类为可选跳过；<code>ancient</code> 缺失输入不会使保留的可选规则失效，而已记录的非 ancient 输入缺失则会。保留的 shell glob 声明仅展开为其具体的现存文件，因此已删除的同级文件不会被计入。带模式的 <code>input = { path = "...", pattern = "..." }</code> 目录输入（必需或可选）除非目录包含匹配条目（或计划输出匹配该模式），否则视为缺失；匹配目录条目（包括空子目录）的过滤器算作存在。过滤器会展开 <code>{config.*}</code>，在文件系统遍历和生产者匹配中均支持 glob 字符类/范围与递归 <code>**</code>（任意深度包括零；结尾的 <code>/**</code> 既匹配直接文件也匹配嵌套文件，同时要求至少一个组件；以 <code>/</code> 结尾的模式匹配目录条目）。递归模式会像 <code>glob::glob</code> 一样规范化 <code>./</code>、重复的 <code>/</code> 和 <code>/./</code>，字面前缀（包括方括号转义的字面组件如 <code>qc[[]1]</code>）会将遍历剪枝到其子树；会解析为 <code>..</code> 的方括号转义拼写（<code>[.][.]</code>、<code>[.].</code>、<code>.[.]</code>）不遍历父目录（只有原始的 <code>..</code> 组件才会）。目录输入的路径拼写会规范化 <code>.</code>/<code>./</code>、重复的 <code>/</code> 和 <code>/./</code>；相对根目录输入只匹配严格位于其下的相对输出，空展开输入不贡献边或缺失源要求。递归遍历会跟随符号链接目录并进行祖先链循环检测（不同别名各自枚举，循环终止；字面根通过循环别名解析到词法祖先的模式会被完全排除），并带警告（按路径去重，范围为进程生命周期；每个 CLI 命令都是独立进程）跳过不可读的子子树以使可读匹配保留；不可读的字面根不产生任何匹配（快照/收集会报告根读取错误），而非递归模式保留 <code>glob::glob</code> 的 stat 语义，因此 <code>*/</code> 可以匹配递归 <code>**/</code> 跳过的不可读子目录。非递归模式中匹配到的不可读子目录会在清单收集时被跳过，而可读匹配仍会被记录。未过滤目录输入遵循快照分支语义：真实目录必须可列举，指向目录且可 stat 的符号链接按单个条目接受，在普通文件上声明的 <code>FilePatterns::Dir</code> 会在 validate/W020、dry-run、就绪度、SourceView 和 run 中视为缺失/被跳过；可列举但不可遍历的目录（例如模式 <code>400</code>）仍视为存在，会带警告跳过无法 stat 的子项，并可能记录空清单或不完整清单（尽力而为的变更跟踪）。它同时排除悬空符号链接和非 UTF-8 名称，使它们绝不会被计为存在。包含 glob 元字符的固定目录名（如 <code>qc[1]</code>）按字面匹配——没有 <code>pattern</code> 的 <code>FilePatterns::Dir</code> 也是字面固定目录，缺失时报告缺失源。格式错误的过滤器如 <code>[abc</code>、<code>a**b</code>，或包含 <code>/</code> 的字符类（<code>ref/[/]</code>、<code>ref/[a/b]</code>）不匹配任何内容，在此处及 dry-run/run 中视为不可解析。远程存储 URI 在本地为未知（绝非缺失）；未知远程输入也会在共享分类中否决 <code>optional = "any"</code> 跳过。<code>validate</code> 无 <code>--workdir</code> 或配置覆盖标志，始终相对于工作流文件目录解析输入；<code>dry-run --workdir</code>、<code>--profile</code>、<code>--samples</code> 和参数覆盖可有意预览不同基础/配置。</p>
 <h3 id="wildcard-inputs-with-a-declared-sample-domain">已声明样本域的通配符输入<a class="headerlink" href="#wildcard-inputs-with-a-declared-sample-domain" title="Permanent link">#</a></h3>
 <p>声明样本域（<code>[[sample_groups]]</code>、<code>[[pairs]]</code> 或 <code>sample_pattern</code>）时，<code>validate</code> 通过与 <code>dry-run</code>/<code>run</code> 相同的展开和就绪流程绑定每个 <code>{sample}</code> 类输入，再在 <code>missing_inputs</code> 报告每个不存在（且无其他规则生产）的具体路径：</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>✓ wild.oxoflow — 1 rule, 0 dependencies

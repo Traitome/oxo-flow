@@ -174,29 +174,28 @@
 <div class="md-header__option">
   <div class="md-select">
     
-    <button class="md-header__button md-icon" aria-label="切换语言">
+    <button class="md-header__button md-icon" aria-label="切换语言 / Switch language" title="切换语言 / Switch language">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
     </button>
     <div class="md-select__inner">
       <ul class="md-select__list">
         
         
-          
+        
           
             
           
           <li class="md-select__item">
-            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/versioning" hreflang="en" lang="en">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/versioning/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
           
-          
             
           
           <li class="md-select__item">
-            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/versioning" hreflang="zh" lang="zh">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/versioning/" hreflang="zh" lang="zh">
               简体中文
             </a>
           </li>
@@ -4368,7 +4367,7 @@
 <li>HEAD SHA 和原始内容摘要都不能区分同一文件以<strong>不同 <code>--arg KEY=VALUE</code> 覆盖</strong>调用的两次运行——两者按构造都对覆盖盲。因此检查点还记录 <code>workflow_resolved_hash</code>，即原始内容摘要与引擎解析配置快照组合后规范 JSON 的 <code>sha256:&lt;hex&gt;</code>（使用与配置变化失效相同的顺序无关映射：CLI 覆盖、profile 合并和通配符展开后构建；排除引擎注入键；敏感值存为摘要）。同一文件的两次覆盖驱动运行在此指纹上始终不同；它是用于运行间比较的身份标签——验证时重新推导需要完整调用上下文——而非已验证声明。</li>
 <li><code>oxo-flow provenance verify</code> <strong>重新检查原始内容摘要</strong>：重新哈希检查点中命名的工作流文件，并与记录的 <code>workflow_content_hash</code> 比较。运行后编辑工作流会成为验证发现（退出 1；JSON <code>workflow_content_check.status = "changed"</code>）；记录路径上文件缺失或不可读（例如检查点迁移）会报告为 <code>unverifiable</code>，但不会使审计失败。Verify 会与工作流路径一起打印记录的 SHA、内容哈希和 dirty 标记（见<a href="../../commands/provenance/">provenance</a>）；JSON 字段（<code>workflow_git_sha</code>、<code>workflow_content_hash</code>、<code>workflow_resolved_hash</code>、<code>workflow_content_check</code>、<code>workflow_git_dirty</code>）供程序使用。</li>
 <li>版本随每个运行产物传递，闭合审计链：<strong>运行日志</strong>（<code>.oxo-flow/logs/oxo-flow.log</code>，每次运行轮转，见<a href="../../commands/run/#run-logs">run</a>）在头部携带 SHA、内容哈希和 dirty 标记，<strong>报告快照</strong>在 JSON 中嵌入 <code>workflow_git_sha</code>，并在 HTML 来源证明部分显示。</li>
-<li>实用建议：<strong>运行前提交</strong>；为里程碑打标签（<code>git tag v0.37.0</code>），使裸 SHA 在记录中具有人类可读别名。</li>
+<li>实用建议：<strong>运行前提交</strong>；为里程碑打标签（<code>git tag v0.38.0</code>），使裸 SHA 在记录中具有人类可读别名。</li>
 </ul>
 <h2 id="pillar-2-modules-includes-pin-an-exact-commit">支柱 2——模块：include 固定精确提交<a class="headerlink" href="#pillar-2-modules-includes-pin-an-exact-commit" title="Permanent link">#</a></h2>
 <p>由远程模块组合的工作流必须在上游演进时保持可复现。因此 <code>[[include]]</code> 在 <code>path</code> 之外接受 <code>repo</code> + <code>ref</code>（git 仓库 URL 加标签、分支或提交）。固定的 include 只克隆一次到 <code>~/.cache/oxo-flow/modules/&lt;repo&gt;@&lt;ref&gt;@&lt;hash&gt;</code>（<code>&lt;hash&gt;</code> 后缀是 repo+ref 对的 FNV-1a——仅扁平名称有歧义，例如 <code>https://a/b</code> 和 <code>https://a_b</code>）并复用——模块冻结在该 ref，直到工作流作者有意移动。include 语法和接口契约见<a href="../workflow-format/#include-modular-workflow-composition">工作流格式</a>。</p>

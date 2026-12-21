@@ -174,29 +174,28 @@
 <div class="md-header__option">
   <div class="md-select">
     
-    <button class="md-header__button md-icon" aria-label="切换语言">
+    <button class="md-header__button md-icon" aria-label="切换语言 / Switch language" title="切换语言 / Switch language">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
     </button>
     <div class="md-select__inner">
       <ul class="md-select__list">
         
         
-          
+        
           
             
           
           <li class="md-select__item">
-            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/plugin-system" hreflang="en" lang="en">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/plugin-system/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
           
-          
             
           
           <li class="md-select__item">
-            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/plugin-system" hreflang="zh" lang="zh">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/plugin-system/" hreflang="zh" lang="zh">
               简体中文
             </a>
           </li>
@@ -4539,7 +4538,7 @@
 <p>oxo-flow 支持编译时 + 配置驱动的插件架构。插件是实现标准 trait 的 Rust crate，通过 TOML 配置文件注册。插件清单使用带密钥 SHA-256 签名（<code>SHA256(key ‖ message)</code>）进行完整性检查。注意：这不是真正的 HMAC（RFC 2104），不提供密码学身份验证——仅防止意外损坏。</p>
 <h2 id="quick-start">快速开始<a class="headerlink" href="#quick-start" title="Permanent link">#</a></h2>
 <blockquote>
-<p><strong>截至 v0.37.0 尚未激活</strong>：<code>[plugins]</code> 部分、注册表 API 和清单发现会被解析，但尚不会从中执行任何内容——见本页末尾警告。下文 API 是引擎侧接线的编译时契约。</p>
+<p><strong>截至 v0.38.0 尚未激活</strong>：<code>[plugins]</code> 部分、注册表 API 和清单发现会被解析，但尚不会从中执行任何内容——见本页末尾警告。下文 API 是引擎侧接线的编译时契约。</p>
 </blockquote>
 <h3 id="1-implement-a-plugin-trait">1. 实现插件 trait<a class="headerlink" href="#1-implement-a-plugin-trait" title="Permanent link">#</a></h3>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">use</span><span class="w"> </span><span class="n">oxo_flow_core</span><span class="p">::</span><span class="n">plugin</span><span class="p">::</span><span class="n">RulePlugin</span><span class="p">;</span>
@@ -4663,7 +4662,7 @@
 </span></code></pre></div>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">use</span><span class="w"> </span><span class="n">oxo_flow_core</span><span class="p">::</span><span class="n">plugin</span><span class="p">::</span><span class="n">PluginOutput</span><span class="p">;</span>
 </span></code></pre></div>
-<p><code>success</code> 和 <code>command</code> 是引擎将据以行动的字段；<code>errors</code>、<code>logs</code> 和 <code>exit_code</code> 携带诊断。注意截至 v0.37.0，整个插件表面已定义但未激活：工作流 <code>[plugins]</code> 部分会被解析，并记录一次性警告（"parsed but not executed by this version"），尚无引擎侧运行器调用插件可执行文件或消费 <code>command_template</code>——注册表 API 仅限编译时。</p>
+<p><code>success</code> 和 <code>command</code> 是引擎将据以行动的字段；<code>errors</code>、<code>logs</code> 和 <code>exit_code</code> 携带诊断。注意截至 v0.38.0，整个插件表面已定义但未激活：工作流 <code>[plugins]</code> 部分会被解析，并记录一次性警告（"parsed but not executed by this version"），尚无引擎侧运行器调用插件可执行文件或消费 <code>command_template</code>——注册表 API 仅限编译时。</p>
 <h2 id="see-also">另请参阅<a class="headerlink" href="#see-also" title="Permanent link">#</a></h2>
 <ul>
 <li><a href="https://github.com/Traitome/oxo-flow/blob/main/crates/oxo-flow-core/src/plugin.rs">插件模块源码</a></li>
