@@ -1345,7 +1345,6 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
             continue;
         }
         let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(rule, &config_values);
-        let filter_unresolvable = !input_kind.dir_filter_is_valid();
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
@@ -1362,7 +1361,11 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
                 }
                 continue;
             }
-            if filter_unresolvable || !workflow_dir.join(&expanded).exists() {
+            let input_path = workflow_dir.join(&expanded);
+            let input_present = input_kind
+                .dir_path_matches(&input_path)
+                .unwrap_or_else(|| input_path.exists());
+            if !input_present {
                 // Produced only when the EXPANDED workflow declares this
                 // path (the same set dry-run treats as produced), so a
                 // scatter/values/sample domain cannot hide an unbound path

@@ -156,11 +156,16 @@ Rules are judged per sample:
   outputs (exact path, glob-input match, protected shell-glob claim, or
   directory path; `{config.*}` expanded; issue #1667). Ordinary `output`
   entries are literal file paths: `data[1].txt` matches only that exact
-  filename and never claims `data1.txt`, even though plain inputs may be glob
-  patterns. Only `protected_output` declarations opt into shell-glob semantics
-  (`ref/*.secret`), and they are DAG producer claims too, so the producer is
-  ordered before its consumers regardless of rule names or `priority` and
-  protected glob claims satisfy concrete/glob/directory inputs (issue #1668).
+  filename and never claims `data1.txt`. Plain inputs containing glob
+  metacharacters remain shell-glob patterns — `input = ["data[1].txt"]`
+  matches `data1.txt`, not the literal file `data[1].txt` (escape it as
+  `data[[]1].txt` to match the literal name). Only `protected_output`
+  declarations opt into shell-glob semantics (`ref/*.secret`), and they are
+  DAG producer claims too, so the producer is ordered before its consumers
+  regardless of rule names or `priority`; protected glob claims satisfy
+  concrete/glob/directory inputs, matching directory filters and glob inputs
+  by pattern overlap (`ref/*.secret` overlaps `a*` or `ref/a*.secret`), while
+  disjoint spellings do not match (issue #1668).
   Only outputs that still exist on disk count for
   up-to-date/preserved or fresh-skipped rules; preserved shell-glob
   declarations are expanded to their concrete existing files, so a surviving
@@ -184,7 +189,8 @@ Rules are judged per sample:
   patterned `input = { path = "...", pattern = "..." }` directory input is
   satisfied only by a directory containing a matching entry (or a planned
   output matching the pattern); an empty or non-matching directory counts as
-  missing in both dry-run and the executor's optional gate. The `pattern`
+  missing for required and optional rules alike across dry-run, validate/W020,
+  readiness, the run preflight, and the executor's optional gate. The `pattern`
   filter is `{config.*}`-expanded, supports glob character classes/ranges
   (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge cases like
   `glob::glob`, and `**` is recursive; malformed/unclosed classes (for

@@ -138,8 +138,13 @@ path, glob-input match, protected shell-glob claim, or directory path;
 `{config.*}` expanded; including `protected_output`, which is also a DAG
 producer claim) of an earlier rule in the DAG that will run is satisfiable,
 so it is not listed in `optional_skipped` on a clean tree. Ordinary `output`
-entries are literal file paths (`data[1].txt` never claims `data1.txt`); only
-`protected_output` declarations opt into shell-glob semantics. Rules skipped by `when`, zero scatter
+entries are literal file paths (`data[1].txt` never claims `data1.txt`); plain
+inputs with glob metacharacters are shell-glob patterns (`data[1].txt` matches
+`data1.txt`; escape as `data[[]1].txt` to match the literal filename). Only
+`protected_output` declarations opt into shell-glob matching; protected glob
+claims match directory filters and glob inputs by pattern overlap
+(`ref/*.secret` overlaps `a*` and `ref/a*.secret`), independent of priority.
+Rules skipped by `when`, zero scatter
 fan-out, tombstone deletion, or an optional skip itself do not satisfy a
 consumer. A non-optional rule blocked by a skipped optional chain (#1624)
 provides nothing, so a downstream optional rule fed by it is listed in
@@ -154,13 +159,13 @@ reclassified as optional skips; an `ancient` missing input does not invalidate
 a preserved optional rule, while a recorded non-ancient input going missing
 does. Preserved shell-glob declarations expand to their concrete existing
 files only, so a deleted sibling is not credited. A patterned
-`input = { path = "...", pattern = "..." }` optional directory input is
-missing unless the directory contains a matching entry (or a planned output
-matches the pattern); the filter is `{config.*}`-expanded, supports glob
-character classes/ranges and `**` recursively like `glob::glob`, and a fixed
-directory name containing glob metacharacters (e.g. `qc[1]`) is matched
-literally — a `FilePatterns::Dir` without `pattern` is also a literal fixed
-directory and reports a missing source when absent. Malformed filters such
+`input = { path = "...", pattern = "..." }` directory input (required or
+optional) is missing unless the directory contains a matching entry (or a
+planned output matches the pattern); the filter is `{config.*}`-expanded,
+supports glob character classes/ranges and `**` recursively like `glob::glob`,
+and a fixed directory name containing glob metacharacters (e.g. `qc[1]`) is
+matched literally — a `FilePatterns::Dir` without `pattern` is also a literal
+fixed directory and reports a missing source when absent. Malformed filters such
 as `[abc` and `a**b` match nothing and are treated as unresolvable here and
 by dry-run/run. Remote storage URIs are unknown
 locally (never missing); an unknown remote input also vetoes an

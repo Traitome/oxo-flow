@@ -858,7 +858,7 @@ memory = "32G"
 | `temporary` | Boolean | No | Delete the rule's outputs after a fully successful run once every dependent has completed, recording a tombstone so a future run regenerates them on demand (leaf rules keep their outputs) |
 | `scratch` | Boolean | No | Execute in an isolated per-instance scratch directory: inputs render as absolute paths, declared outputs written there move back to the main workdir and are verified, and the scratch is removed on success (preserved with a path note on failure). Use for tools that write fixed filenames or pollute the workdir. The scratch location can be offloaded to a configured `[engine]` scratch tier — see [Scratch tier ladder](#scratch-tier-ladder). Local-executor-only: cluster paths reject workflows whose runnable rules declare `scratch = true` before any submission |
 | `singleton` | Boolean | `false` | Declare a deliberate one-instance rule. A rule without a sample-domain binding in `output` runs exactly once; `singleton = true` silences the `lint` [W041](../reference/glossary.md#diagnostic-codes) warning for an unbound `{meta.<column>}` and opts out of the `{meta.<column>}`-implied sample fan-out. It does **not** soften the execution-time placeholder gate — a `{meta.*}` token that survives rendering (more than one metadata row and no sample-like binding) is still fatal, as are `{sample}`/`{group}`/`{input…}` survivors. A one-row metadata table is the supported constant read; use `{config.<key>}` for a true workflow constant |
-| `protected_output` | Array | No | Outputs the engine must never destroy: failure invalidation skips them (no delete, no move-aside to `<name>.oxo-failed`) and `oxo-flow clean` refuses them with a `(protected — skipped)` diagnostic, even with `--force`. Unlike ordinary `output` paths, entries here are patterns: exact paths, `{wildcard}` patterns (`results/{sample}.bam`), and shell globs (`results/*.bam` — `*` does not cross `/`) are all honored, and glob forms also act as DAG producer claims matching concrete/glob-input/directory consumers. Patterns the glob parser rejects (`***`, `a**b` mid-component forms, unterminated `[a-b` ranges) fail workflow validation — a protection typo is a hard error, never a silently unprotected file. Advisory in the remaining sense that the rule's own command can still overwrite them on a rerun |
+| `protected_output` | Array | No | Outputs the engine must never destroy: failure invalidation skips them (no delete, no move-aside to `<name>.oxo-failed`) and `oxo-flow clean` refuses them with a `(protected — skipped)` diagnostic, even with `--force`. Unlike ordinary `output` paths, entries here are patterns: exact paths, `{wildcard}` patterns (`results/{sample}.bam`), and shell globs (`results/*.bam` — `*` does not cross `/`) are all honored, and glob forms also act as DAG producer claims matching concrete/glob-input/directory consumers, with directory filters and glob inputs matched by pattern overlap (`ref/*.secret` overlaps `a*` and `ref/a*.secret`). Patterns the glob parser rejects (`***`, `a**b` mid-component forms, unterminated `[a-b` ranges) fail workflow validation — a protection typo is a hard error, never a silently unprotected file. Advisory in the remaining sense that the rule's own command can still overwrite them on a rerun |
 | `tags` | Array | No | Categorization tags (e.g., `["qc", "alignment"]`) |
 | `ancient` | Array | No | Inputs excluded from freshness tracking and input manifests — they never trigger re-execution (reference files; an engine wildcard in a declaration matches the expanded input structurally) |
 | `localrule` | Boolean | No | Pin the rule to local execution: cluster paths (`run --profile` with a `[cluster]` block, `oxo-flow cluster submit` real/`--dry-run`, and cluster-routed `dry-run --profile`, which marks the plan non-runnable/non-zero) refuse such rules — they fail before any submission/script write, naming every offender, because skipping them would unblock dependents while their outputs never materialize. Run workflows that use `localrule` on the local path (`oxo-flow run`); mixed local+cluster execution in one run needs a scheduler-side local executor and is not built yet (see [Resource Tuning](../how-to/resource-tuning.md)) |
@@ -2170,15 +2170,18 @@ exists on disk **or** is covered by a declared output of an earlier rule in
 topological plan order (exact path, glob-input match, protected shell-glob
 claim, or directory path; `{config.*}` expanded) that will run or preserve
 its outputs. Ordinary `output` entries are literal file paths: a producer of
-`data[1].txt` or `data?.txt` never claims `data1.txt`; plain inputs may still
-use globs to match literal produced filenames.
+`data[1].txt` or `data?.txt` never claims `data1.txt`. Plain inputs containing
+glob metacharacters are shell-glob patterns: `input = ["data[1].txt"]` matches
+`data1.txt`, not the literal filename `data[1].txt` (escape it as
+`data[[]1].txt` to match the literal file).
 `protected_output` declarations are DAG producer claims too — including
 shell-glob forms such as `ref/*.secret`, which match concrete/glob/directory
-consumers and satisfy the missing-source gate — so a consumer ordering on a
-producer's protected side effect always gets a real dependency edge and the
-producer runs first regardless of rule names or `priority`; fan-out
-`protected_output` templates are concretized with the same per-instance
-bindings readiness uses. Only outputs that still exist on disk count for
+consumers, match overlapping directory filters and glob inputs by pattern
+overlap (`a*`, `ref/a*.secret`), and satisfy the missing-source gate — so a
+consumer ordering on a producer's protected side effect always gets a real
+dependency edge and the producer runs first regardless of rule names or
+`priority`; fan-out `protected_output` templates are concretized with the same
+per-instance bindings readiness uses. Only outputs that still exist on disk count for
 preserved/up-to-date or fresh-skipped rules; preserved shell-glob declarations
 expand to their concrete existing files, so a surviving sibling never proves a
 deleted path. Preserved/tombstone `Skipped`
@@ -2194,10 +2197,11 @@ propagates; dry-run reports the blocked non-optional rule as `skip`
 freshness in the executor, so an optional rule with an existing fresh output
 but an absent optional input is still `SkippedOptional` rather than
 `skip-fresh`. A patterned
-`input = { path = "...", pattern = "..." }` optional directory input is
-satisfied only by a directory containing an entry matching the filter (or a
-planned output matching it); an empty or non-matching directory is missing in
-both planner and executor. The filter is `{config.*}`-expanded, supports glob
+`input = { path = "...", pattern = "..." }` directory input (required or
+optional) is satisfied only by a directory containing an entry matching the
+filter (or a planned output matching it); an empty or non-matching directory
+is missing consistently across readiness, dry-run, validate/W020, and the run
+preflight/executor. The filter is `{config.*}`-expanded, supports glob
 character classes/ranges (`[ab]`, `[0-9]`, `[!a]`) and literal `]`/`-` edge
 cases like `glob::glob`, and `**` is recursive; malformed filters such as
 `[abc` and `a**b` match nothing and are unresolvable consistently across
@@ -2684,6 +2688,17 @@ component without a known file extension, reads as a directory). The
 heuristic cannot know that `results.txt` means a *directory* named
 `results.txt`; when a directory legitimately carries a file-like name,
 use the explicit form above or `depends_on`.
+
+A declared `pattern` restricts what counts as a present directory input: it
+is satisfied only when the directory exists and contains at least one entry
+matching the filter (or an upstream planned output matches the filter). An
+empty or non-matching directory is missing for required and optional rules
+alike across readiness, dry-run, validate/W020, and the run
+preflight/executor. The filter is `{config.*}`-expanded, supports glob
+character classes/ranges (`[ab]`, `[0-9]`, `[!a]`) and `**` recursively like
+`glob::glob`; malformed filters such as `[abc` and `a**b` match nothing.
+The fixed directory path itself is matched literally (a directory named
+`qc[1]` is not a class).
 
 ### Custom Wildcards
 

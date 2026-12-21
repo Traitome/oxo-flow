@@ -617,17 +617,11 @@ pub fn exclusive_outputs_by_producer_sets(
 /// judge existence from the same place or it predicts execution wrong.
 pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) -> ReadinessReport {
     let wildcard_values = config_vars(config);
-    compute_readiness_with_probe(config, base_dir, |rule, input| match &rule.input {
-        crate::rule::FilePatterns::Dir {
-            pattern: Some(filter),
-            ..
-        } => {
-            let dir = base_dir.join(input);
-            let filter =
-                crate::executor::checkpoint::expand_config_in_path(filter, &wildcard_values);
-            dir.is_dir() && crate::executor::checkpoint::glob_matches_under(&dir, &filter)
-        }
-        _ => base_dir.join(input).exists(),
+    compute_readiness_with_probe(config, base_dir, |rule, input| {
+        let dir = base_dir.join(input);
+        crate::dag::InputPathKind::of_with_config(rule, &wildcard_values)
+            .dir_path_matches(&dir)
+            .unwrap_or_else(|| dir.exists())
     })
 }
 
@@ -2010,20 +2004,36 @@ mod planned_optional_tests {
             shell = "true"
 
             [[rules]]
-            name = "b"
+            name = "b_glob"
             optional = true
             input = ["data[1].txt"]
-            output = ["out/b.txt"]
+            output = ["out/b_glob.txt"]
+            shell = "true"
+
+            [[rules]]
+            name = "b_escape"
+            optional = true
+            input = ["data[[]1].txt"]
+            output = ["out/b_escape.txt"]
             shell = "true"
             "#,
         );
         let mut scan = OptionalSkipScanner::new(&config, dir.path());
         scan.record_existing_rule("a");
-        let b = config.get_rule("b").expect("rule b");
+        // Remove the on-disk file so only the recorded planned path can
+        // satisfy either consumer.
+        std::fs::remove_file(dir.path().join("data[1].txt")).unwrap();
+        let b_glob = config.get_rule("b_glob").expect("rule b_glob");
         assert_eq!(
-            scan.missing_for(b),
+            scan.missing_for(b_glob),
+            Some(vec!["data[1].txt".to_string()]),
+            "unescaped glob input must not match the literal output name"
+        );
+        let b_escape = config.get_rule("b_escape").expect("rule b_escape");
+        assert_eq!(
+            scan.missing_for(b_escape),
             None,
-            "preserved literal output must not be glob-expanded away"
+            "preserved literal output must be recorded literally for an escaped glob input"
         );
     }
 

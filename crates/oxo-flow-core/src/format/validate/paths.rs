@@ -179,7 +179,6 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             std::collections::HashSet::new();
         let input_kind =
             crate::dag::InputPathKind::of_with_config(rule, &config.config_placeholder_values());
-        let filter_unresolvable = !input_kind.dir_filter_is_valid();
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
@@ -200,15 +199,15 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             // (filter-aware producer matching below).
             let expanded_input = expand_config_vars_in_path(input, &config.config);
             checked_inputs.insert(expanded_input.clone());
+            let is_dir_input = matches!(input_kind, crate::dag::InputPathKind::Dir { .. });
             let is_concrete = !expanded_input.contains('{')
-                && !expanded_input.contains('*')
-                && !expanded_input.contains('?')
+                && (is_dir_input
+                    || (!expanded_input.contains('*') && !expanded_input.contains('?')))
                 && !expanded_input.contains("..");
-            if is_concrete
-                && !rule_gated_off
-                && !rule_scatter_empty
-                && (filter_unresolvable || !std::path::Path::new(&expanded_input).exists())
-            {
+            let input_present = input_kind
+                .dir_path_matches(std::path::Path::new(&expanded_input))
+                .unwrap_or_else(|| std::path::Path::new(&expanded_input).exists());
+            if is_concrete && !rule_gated_off && !rule_scatter_empty && !input_present {
                 // A concrete input is produced only when the expanded
                 // workflow actually declares that path. Expansion-domain
                 // aware (`out/{sample}.txt` produces `out/A.txt` only when

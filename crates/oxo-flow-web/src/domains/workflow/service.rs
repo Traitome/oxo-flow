@@ -216,7 +216,6 @@ pub fn validate_pipeline(
             rule,
             &config.config_placeholder_values(),
         );
-        let filter_unresolvable = !input_kind.dir_filter_is_valid();
         let own_outputs = excluded_by_template
             .as_ref()
             .and_then(|by_template| by_template.get(&rule.name));
@@ -234,11 +233,15 @@ pub fn validate_pipeline(
             }
             // base_dir comes from the caller; default to the server cwd.
             // Existence is the same check the CLI runs against the
-            // workflow's directory.
-            let exists = !filter_unresolvable
-                && base_dir
-                    .map(|b| b.join(&*expanded).exists())
-                    .unwrap_or(false);
+            // workflow's directory, including patterned directory filters.
+            let exists = base_dir
+                .map(|b| {
+                    let path = b.join(&*expanded);
+                    input_kind
+                        .dir_path_matches(&path)
+                        .unwrap_or_else(|| path.exists())
+                })
+                .unwrap_or(false);
             if !exists {
                 missing_inputs.push(expanded);
             }

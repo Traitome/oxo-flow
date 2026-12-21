@@ -362,16 +362,9 @@ impl SourceView<'_> {
     /// (the workdir existence check follows it, matching direct reads).
     pub(crate) fn input_available(&self, rule: &Rule, input: &str) -> bool {
         match oxo_flow_core::dag::InputPathKind::of_with_config(rule, self.wildcard_values) {
-            oxo_flow_core::dag::InputPathKind::Dir { filter } => {
+            kind @ oxo_flow_core::dag::InputPathKind::Dir { .. } => {
                 let dir = self.workdir.join(input);
-                let available = match filter.as_deref() {
-                    Some(filter) => {
-                        dir.is_dir()
-                            && oxo_flow_core::executor::checkpoint::glob_matches_under(&dir, filter)
-                    }
-                    None => dir.exists(),
-                };
-                if available {
+                if kind.dir_path_matches(&dir).unwrap_or(false) {
                     return true;
                 }
             }

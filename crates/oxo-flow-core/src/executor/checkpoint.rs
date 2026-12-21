@@ -3316,7 +3316,9 @@ fn resolve_remote_stat(
 /// resolve, in declaration order. Mirrors [`snapshot_input_manifest`]'s
 /// per-pattern walk — same expansion, same skip rules — so callers can tell
 /// WHICH inputs are missing: tombstone-aware callers need the exact
-/// producers, not just "cannot verify".
+/// producers, not just "cannot verify". A patterned `FilePatterns::Dir`
+/// with an existing directory but zero matching entries is missing, matching
+/// readiness, validate, and the otherwise-empty-glob contract (issue #1668).
 #[must_use]
 pub fn missing_input_patterns(
     rule: &Rule,
@@ -3336,16 +3338,15 @@ pub fn missing_input_patterns(
     let declared_dir = matches!(rule.input, FilePatterns::Dir { .. });
     for expanded in rendered_input_patterns(rule, wildcard_values) {
         let mut entries = std::collections::BTreeMap::new();
-        if collect_pattern_entries(
+        let collected = collect_pattern_entries(
             &expanded,
             dir_filter.as_deref(),
             declared_dir,
             workdir,
             &mut entries,
             None,
-        )
-        .is_err()
-        {
+        );
+        if collected.is_err() || (declared_dir && dir_filter.is_some() && entries.is_empty()) {
             missing.push(expanded);
         }
     }
@@ -3749,17 +3750,6 @@ fn optional_missing_inputs_with_planned_impl(
     }
     let any_mode = rule.optional.is_any();
     let input_kind = crate::dag::InputPathKind::of_with_config(rule, wildcard_values);
-    // `FilePatterns::Dir` may carry a filter glob; to_vec() omits it. The
-    // DAG/planner only credit outputs matching that filter, so the executor's
-    // optional gate must apply the same filter to on-disk entries (issue
-    // #1667 finding 5) — otherwise an empty/mismatched directory would run
-    // a rule the plan skipped.
-    let dir_filter = match &rule.input {
-        FilePatterns::Dir { pattern, .. } => pattern
-            .as_ref()
-            .map(|p| expand_config_in_path(p, wildcard_values)),
-        _ => None,
-    };
     let mut missing = Vec::new();
     let mut any_unknown = false;
     for input in rule.input.to_vec() {
@@ -3781,19 +3771,14 @@ fn optional_missing_inputs_with_planned_impl(
             }
             continue;
         }
-        let disk_exists = if matches!(input_kind, crate::dag::InputPathKind::Dir { .. }) {
-            let dir = workdir.join(&expanded);
-            match dir_filter.as_deref() {
-                Some(filter) => dir.is_dir() && glob_matches_under(&dir, filter),
-                // Fixed directory path: literal metacharacters are part of
-                // the directory name, never a glob pattern.
-                None => dir.exists(),
-            }
-        } else if is_glob_pattern(&expanded) && !expanded.ends_with('/') {
-            glob_matches_under(workdir, &expanded)
-        } else {
-            workdir.join(&expanded).exists()
-        };
+        let disk_exists =
+            if let Some(present) = input_kind.dir_path_matches(&workdir.join(&expanded)) {
+                present
+            } else if is_glob_pattern(&expanded) && !expanded.ends_with('/') {
+                glob_matches_under(workdir, &expanded)
+            } else {
+                workdir.join(&expanded).exists()
+            };
         let exists = disk_exists
             || (!planned_produced.is_empty()
                 && crate::dag::input_is_produced_excluding_claims(
