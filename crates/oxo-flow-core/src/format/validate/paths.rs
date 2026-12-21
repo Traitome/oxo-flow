@@ -143,6 +143,10 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
         .as_ref()
         .map(materialized_expand_inputs)
         .unwrap_or_default();
+    // One presence cache per validate pass; rules sharing a directory input
+    // (common for aggregator/gather patterns) reuse its resolution instead of
+    // re-walking the tree (issue #1670).
+    let mut presence_cache = crate::dag::InputPresenceCache::default();
     // E009 + W020: Path safety + input existence validation
     for rule in &config.rules {
         // A rule whose `when` evaluates false under the current config can
@@ -224,10 +228,11 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             let input_present = if malformed_plain_glob {
                 false
             } else {
-                crate::dag::input_path_present(
+                crate::dag::input_path_present_cached(
                     &input_kind,
                     &expanded_input,
                     std::path::Path::new(&expanded_input),
+                    &mut presence_cache,
                 )
             };
             if is_concrete && !rule_gated_off && !rule_scatter_empty && !input_present {

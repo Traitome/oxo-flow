@@ -1317,6 +1317,9 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
             produced
         });
     let mut missing = Vec::new();
+    // Reuse one directory/glob presence result across rules sharing an input
+    // (issue #1670).
+    let mut presence_cache = oxo_flow_core::dag::InputPresenceCache::default();
     for rule in &cfg.rules {
         // A `when`-gated-off rule can never run in this configuration —
         // its inputs are not required to exist (issue #493, same stance as
@@ -1381,7 +1384,12 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
             let input_present = if plain_glob_input {
                 false
             } else {
-                oxo_flow_core::dag::input_path_present(&input_kind, &expanded, &input_path)
+                oxo_flow_core::dag::input_path_present_cached(
+                    &input_kind,
+                    &expanded,
+                    &input_path,
+                    &mut presence_cache,
+                )
             };
             if !input_present {
                 // Produced only when the EXPANDED workflow declares this

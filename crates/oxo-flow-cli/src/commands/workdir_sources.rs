@@ -343,9 +343,30 @@ pub(crate) struct SourceView<'a> {
     pub(crate) linked_source_dir: Option<&'a Path>,
     pub(crate) wildcard_values: &'a HashMap<String, String>,
     pub(crate) reference_outputs: &'a HashSet<String>,
+    /// Per-view directory/glob presence memo shared across rules (issue
+    /// #1670).
+    presence: std::cell::RefCell<oxo_flow_core::dag::InputPresenceCache>,
 }
 
-impl SourceView<'_> {
+impl<'a> SourceView<'a> {
+    /// Construct a source view; the per-view presence cache starts empty.
+    pub(crate) fn new(
+        config: &'a WorkflowConfig,
+        workdir: &'a Path,
+        linked_source_dir: Option<&'a Path>,
+        wildcard_values: &'a HashMap<String, String>,
+        reference_outputs: &'a HashSet<String>,
+    ) -> Self {
+        Self {
+            config,
+            workdir,
+            linked_source_dir,
+            wildcard_values,
+            reference_outputs,
+            presence: std::cell::RefCell::new(oxo_flow_core::dag::InputPresenceCache::default()),
+        }
+    }
+
     /// Whether `input` (a config-expanded input path of `rule`) is available
     /// to the run: present in the workdir, or a workflow-repo file the
     /// source-linking pass will materialize.
@@ -364,10 +385,14 @@ impl SourceView<'_> {
         if input.is_empty() {
             return false;
         }
+        let mut presence = self.presence.borrow_mut();
         match oxo_flow_core::dag::InputPathKind::of_with_config(rule, self.wildcard_values) {
             kind @ oxo_flow_core::dag::InputPathKind::Dir { .. } => {
                 let dir = self.workdir.join(input);
-                if kind.dir_path_matches(&dir).unwrap_or(false) {
+                if kind
+                    .dir_path_matches_cached(&dir, &mut presence)
+                    .unwrap_or(false)
+                {
                     return true;
                 }
             }
@@ -379,7 +404,12 @@ impl SourceView<'_> {
                     // `resolve_pattern_files` skips trailing-slash patterns,
                     // which made readiness disagree with validate/run
                     // (issue #1668 eighth review).
-                    if oxo_flow_core::dag::input_path_present(&kind, input, &direct) {
+                    if oxo_flow_core::dag::input_path_present_cached(
+                        &kind,
+                        input,
+                        &direct,
+                        &mut presence,
+                    ) {
                         return true;
                     }
                 } else if is_glob_pattern(input) {
@@ -388,11 +418,17 @@ impl SourceView<'_> {
                     {
                         return true;
                     }
-                } else if oxo_flow_core::dag::input_path_present(&kind, input, &direct) {
+                } else if oxo_flow_core::dag::input_path_present_cached(
+                    &kind,
+                    input,
+                    &direct,
+                    &mut presence,
+                ) {
                     return true;
                 }
             }
         }
+        drop(presence);
         let Some(source_dir) = self.linked_source_dir else {
             return false;
         };
@@ -1067,13 +1103,13 @@ shell = "true"
     ) -> bool {
         let wildcard_values = config.config_placeholder_values();
         let reference_outputs = reference_outputs(config, &wildcard_values);
-        let view = SourceView {
+        let view = SourceView::new(
             config,
             workdir,
-            linked_source_dir: linked,
-            wildcard_values: &wildcard_values,
-            reference_outputs: &reference_outputs,
-        };
+            linked,
+            &wildcard_values,
+            &reference_outputs,
+        );
         let rule = config.get_rule(rule_name).expect("rule exists");
         view.input_available(rule, input)
     }

@@ -19,7 +19,8 @@ fn resolve_output_path(workdir: &Path, output: &str) -> PathBuf {
     }
 }
 
-/// Whether one (config-expanded) `protected_output` pattern covers `path`.
+/// One (config-expanded) `protected_output` pattern precompiled for
+/// `clean`'s repeated pattern × candidate checks.
 ///
 /// The shared core matcher (H-4) is the primary decision: exact literal,
 /// `{wildcard}` and shell-glob forms all match exactly like failure
@@ -28,43 +29,73 @@ fn resolve_output_path(workdir: &Path, output: &str) -> PathBuf {
 /// the filesystem (`glob::glob` walk + canonicalize), which can only ever
 /// ADD protection (symlinked layouts where the strings differ): a candidate
 /// is kept when either path says "protected".
-fn protected_pattern_matches(pattern: &str, workdir: &Path, path: &Path) -> bool {
-    let relative = path
-        .strip_prefix(workdir)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .into_owned();
-    let absolute = path.to_string_lossy().into_owned();
-    if oxo_flow_core::protected::protected_pattern_matches(pattern, &relative)
-        || oxo_flow_core::protected::protected_pattern_matches(pattern, &absolute)
-    {
-        return true;
-    }
-    if pattern.contains('{') && pattern.contains('}')
-        || pattern.contains('*')
-        || pattern.contains('?')
-        || pattern.contains('[')
-    {
-        let glob_pattern = oxo_flow_core::protected::wildcard_to_glob(pattern);
-        let full_glob = if Path::new(&glob_pattern).is_absolute() {
-            glob_pattern.clone()
-        } else {
-            workdir.join(&glob_pattern).to_string_lossy().to_string()
-        };
-        glob::glob(&full_glob)
-            .map(|paths| {
-                paths.flatten().any(|m| {
-                    m.canonicalize().unwrap_or(m)
-                        == path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+///
+/// Both halves are resolved once per pattern rather than once per
+/// `(pattern, candidate)` pair (issue #1670).
+struct CleanProtectedPattern {
+    compiled: oxo_flow_core::protected::CompiledProtectedPattern,
+    fs_match: CleanFsMatch,
+}
+
+enum CleanFsMatch {
+    /// A shell-glob pattern resolved through `glob::glob`.
+    Glob(Vec<PathBuf>),
+    /// A literal pattern resolved relative to the workdir and canonicalized.
+    Literal(PathBuf),
+}
+
+impl CleanProtectedPattern {
+    fn new(pattern: &str, workdir: &Path) -> Self {
+        let compiled = oxo_flow_core::protected::CompiledProtectedPattern::new(pattern);
+        let has_glob = pattern.contains('{') && pattern.contains('}')
+            || pattern.contains('*')
+            || pattern.contains('?')
+            || pattern.contains('[');
+        let fs_match = if has_glob {
+            let glob_pattern = oxo_flow_core::protected::wildcard_to_glob(pattern);
+            let full_glob = if Path::new(&glob_pattern).is_absolute() {
+                glob_pattern.clone()
+            } else {
+                workdir.join(&glob_pattern).to_string_lossy().to_string()
+            };
+            let matches = glob::glob(&full_glob)
+                .map(|paths| {
+                    paths
+                        .flatten()
+                        .map(|m| m.canonicalize().unwrap_or(m))
+                        .collect()
                 })
-            })
-            .unwrap_or(false)
-    } else {
-        resolve_output_path(workdir, pattern)
-            .canonicalize()
-            .unwrap_or_else(|_| resolve_output_path(workdir, pattern))
-            == path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+                .unwrap_or_default();
+            CleanFsMatch::Glob(matches)
+        } else {
+            let resolved = resolve_output_path(workdir, pattern);
+            CleanFsMatch::Literal(resolved.canonicalize().unwrap_or(resolved))
+        };
+        Self { compiled, fs_match }
     }
+
+    fn matches(&self, workdir: &Path, path: &Path) -> bool {
+        let relative = path
+            .strip_prefix(workdir)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .into_owned();
+        let absolute = path.to_string_lossy().into_owned();
+        if self.compiled.matches(&relative) || self.compiled.matches(&absolute) {
+            return true;
+        }
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        match &self.fs_match {
+            CleanFsMatch::Glob(matches) => matches.contains(&canonical),
+            CleanFsMatch::Literal(resolved) => *resolved == canonical,
+        }
+    }
+}
+
+/// Whether one (config-expanded) `protected_output` pattern covers `path`.
+#[cfg(test)]
+fn protected_pattern_matches(pattern: &str, workdir: &Path, path: &Path) -> bool {
+    CleanProtectedPattern::new(pattern, workdir).matches(workdir, path)
 }
 
 pub fn clean_command(
@@ -230,11 +261,16 @@ pub fn clean_command(
     }
 
     // A resolved path is protected when it is the expanded pattern itself,
-    // or when a wildcarded protected pattern globs onto it.
+    // or when a wildcarded protected pattern globs onto it. Compile/resolve
+    // each protected pattern once for the whole command (issue #1670).
+    let protected_matchers: Vec<CleanProtectedPattern> = protected_patterns
+        .iter()
+        .map(|pattern| CleanProtectedPattern::new(pattern, &workdir))
+        .collect();
     let is_protected = |path: &Path| -> bool {
-        protected_patterns
+        protected_matchers
             .iter()
-            .any(|pattern| protected_pattern_matches(pattern, &workdir, path))
+            .any(|pattern| pattern.matches(&workdir, path))
     };
 
     // Resolve wildcard patterns to actual files via glob.

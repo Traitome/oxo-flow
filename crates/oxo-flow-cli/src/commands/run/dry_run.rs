@@ -1052,13 +1052,13 @@ async fn dry_run_command_inner(
     // will actually materialize (shared skip classes, not a path-only check).
     let source_view_reference_outputs =
         crate::commands::workdir_sources::reference_outputs(&config, &wildcard_values);
-    let source_view = crate::commands::workdir_sources::SourceView {
-        config: &config,
-        workdir: base_dir,
+    let source_view = crate::commands::workdir_sources::SourceView::new(
+        &config,
+        base_dir,
         linked_source_dir,
-        wildcard_values: &wildcard_values,
-        reference_outputs: &source_view_reference_outputs,
-    };
+        &wildcard_values,
+        &source_view_reference_outputs,
+    );
 
     // Optional rules whose absent inputs make the executor skip them —
     // shared producer-aware classification with `validate --json` (issues

@@ -718,6 +718,13 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
                 continue;
             }
             let mut deleted = Vec::new();
+            // Compile protection patterns once for every output this sweep
+            // may delete (issue #1670).
+            let protected_patterns =
+                oxo_flow_core::executor::output_invalidation::compiled_protected_patterns(
+                    rule,
+                    ctx.wildcard_values,
+                );
             // Output patterns that still contain `{` after config
             // expansion and resolved to no concrete instance path
             // (issue #844 diagnostic) — collected during the loop below
@@ -745,11 +752,10 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
                     ctx.wildcard_values,
                 );
                 if !expanded.contains('{') {
-                    if oxo_flow_core::executor::output_invalidation::is_protected_path(
-                        rule,
-                        ctx.wildcard_values,
-                        &expanded,
-                    ) {
+                    if protected_patterns
+                        .iter()
+                        .any(|pattern| pattern.matches(&expanded))
+                    {
                         // #843: protected outputs are user-declared
                         // keep-forever files — the same gate reclamation
                         // applies, so the sweep must not delete what the
@@ -772,11 +778,10 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
                         continue;
                     }
                     resolved_any = true;
-                    if oxo_flow_core::executor::output_invalidation::is_protected_path(
-                        rule,
-                        ctx.wildcard_values,
-                        &instance,
-                    ) {
+                    if protected_patterns
+                        .iter()
+                        .any(|pattern| pattern.matches(&instance))
+                    {
                         continue;
                     }
                     if !deleted.contains(&instance) {

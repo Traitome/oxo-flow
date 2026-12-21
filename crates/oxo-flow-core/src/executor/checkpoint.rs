@@ -3040,9 +3040,35 @@ pub fn mtime_nanos(md: &std::fs::Metadata) -> i128 {
 /// error), and for special files — hashing a FIFO would block forever
 /// on open (issue #695), so those entries keep the size+mtime policy.
 pub fn content_hash_if_small(path: &Path, md: &std::fs::Metadata) -> Option<String> {
+    #[cfg(test)]
+    MANIFEST_HASH_CALLS.with(|calls| calls.set(calls.get() + 1));
     (md.is_file() && md.len() <= MANIFEST_HASH_MAX_BYTES)
         .then(|| compute_file_checksum(path).ok())
         .flatten()
+}
+
+// Test-only counters proving the missing-source resolver never hashes file
+// content and walks a filtered directory once (issue #1670).
+#[cfg(test)]
+thread_local! {
+    static MANIFEST_HASH_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static INPUT_GLOB_WALK_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn reset_missing_input_instrumentation() {
+    MANIFEST_HASH_CALLS.with(|calls| calls.set(0));
+    INPUT_GLOB_WALK_CALLS.with(|calls| calls.set(0));
+}
+
+#[cfg(test)]
+fn manifest_hash_call_count() -> usize {
+    MANIFEST_HASH_CALLS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+fn input_glob_walk_call_count() -> usize {
+    INPUT_GLOB_WALK_CALLS.with(std::cell::Cell::get)
 }
 
 /// Same policy as [`content_hash_if_small`], hashed with the caller's
@@ -3141,7 +3167,13 @@ pub fn snapshot_protected_tree(tree: &Path, workdir: &Path) -> Result<Option<Inp
         return Ok(None);
     }
     let mut entries = std::collections::BTreeMap::new();
-    insert_manifest_entry(tree, workdir, &mut entries, None, true)?;
+    {
+        let mut sink = InputEntrySink::Manifest {
+            entries: &mut entries,
+            memo: None,
+        };
+        insert_manifest_entry(tree, workdir, &mut sink, true)?;
+    }
     Ok(Some(entries.into_values().collect()))
 }
 
@@ -3313,12 +3345,20 @@ fn resolve_remote_stat(
 
 /// Input patterns (config-expanded) of `rule` that currently fail to
 /// resolve, in declaration order. Mirrors [`snapshot_input_manifest`]'s
-/// per-pattern walk — same expansion, same skip rules — so callers can tell
-/// WHICH inputs are missing: tombstone-aware callers need the exact
-/// producers, not just "cannot verify". A patterned `FilePatterns::Dir`
-/// with an existing directory but no matching entry is missing; a filter
-/// that matches a directory entry (even an empty subdirectory) counts as
-/// present consistently with readiness/static checks (issue #1668).
+/// per-pattern walk — same expansion, same skip rules, same traversal/error
+/// handling — so callers can tell WHICH inputs are missing: tombstone-aware
+/// callers need the exact producers, not just "cannot verify". A patterned
+/// `FilePatterns::Dir` with an existing directory but no matching entry is
+/// missing; a filter that matches a directory entry (even an empty
+/// subdirectory) counts as present consistently with readiness/static checks
+/// (issue #1668).
+///
+/// Metadata-only (issue #1670): the shared walk runs with a presence-only
+/// sink, so inputs are never opened, read, or content-hashed here. `run`
+/// snapshots the same inputs later in the run, and `dry-run`/validate never
+/// need a content digest merely to decide whether a pattern resolves. The
+/// declared-`Dir` filter check reuses the same walk's match count instead of
+/// walking the directory a second time.
 #[must_use]
 pub fn missing_input_patterns(
     rule: &Rule,
@@ -3337,20 +3377,19 @@ pub fn missing_input_patterns(
     let mut missing = Vec::new();
     let declared_dir = matches!(rule.input, FilePatterns::Dir { .. });
     for expanded in rendered_input_patterns(rule, wildcard_values) {
-        let mut entries = std::collections::BTreeMap::new();
-        let collected = collect_pattern_entries(
+        let mut sink = InputEntrySink::PresenceOnly;
+        let outcome = collect_pattern_entries_into(
             &expanded,
             dir_filter.as_deref(),
             declared_dir,
             workdir,
-            &mut entries,
-            None,
+            &mut sink,
         );
-        let unmatched_filter = declared_dir
-            && dir_filter
-                .as_deref()
-                .is_some_and(|filter| !glob_matches_under(&workdir.join(&expanded), filter));
-        if collected.is_err() || unmatched_filter {
+        let is_missing = match outcome {
+            Err(_) => true,
+            Ok(outcome) => declared_dir && dir_filter.is_some() && !outcome.filter_matched,
+        };
+        if is_missing {
             missing.push(expanded);
         }
     }
@@ -3544,6 +3583,8 @@ fn glob_paths_for_pattern(
     base_dir: &Path,
     pattern: &str,
 ) -> std::result::Result<Vec<PathBuf>, String> {
+    #[cfg(test)]
+    INPUT_GLOB_WALK_CALLS.with(|calls| calls.set(calls.get() + 1));
     if pattern.is_empty() {
         // Empty config-optional inputs contribute nothing (issue #1668 tenth
         // review).
@@ -3810,6 +3851,69 @@ fn walk_recursive_glob(
     Ok(true)
 }
 
+/// Where the shared input-pattern walk sends each resolved path.
+///
+/// `Manifest` records size/mtime/content-hash entries for
+/// [`snapshot_input_manifest`]; `PresenceOnly` runs the exact same traversal,
+/// skipping, and error semantics without opening, reading, or hashing any
+/// file — the metadata-only resolver for [`missing_input_patterns`]
+/// (issue #1670).
+enum InputEntrySink<'a> {
+    Manifest {
+        entries: &'a mut std::collections::BTreeMap<String, InputManifestEntry>,
+        memo: Option<&'a crate::executor::content_hash_memo::ContentHashMemo>,
+    },
+    PresenceOnly,
+}
+
+impl InputEntrySink<'_> {
+    fn record(&mut self, path: &Path, workdir: &Path, md: &std::fs::Metadata, is_symlink: bool) {
+        let Self::Manifest { entries, memo } = self else {
+            return;
+        };
+        // The symlink target is display-only manifest state; the
+        // presence-only walk never needs the extra read_link syscall.
+        let link_target = if is_symlink {
+            symlink_target(path)
+        } else {
+            None
+        };
+        let rel = path
+            .strip_prefix(workdir)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .to_string();
+        let mtime = mtime_nanos(md);
+        // Same small-file policy as before (issue #1520 OPT-04): the memo
+        // only removes the redundant read when THIS run already hashed the
+        // same stat identity — `None` keeps the always-recompute behavior.
+        let hash = match *memo {
+            Some(memo) => memo.manifest_sha256(path, md),
+            None => content_hash_if_small(path, md),
+        };
+        entries.insert(
+            rel.clone(),
+            InputManifestEntry {
+                path: rel,
+                size: md.len(),
+                mtime_nanos: mtime,
+                hash,
+                remote: None,
+                is_symlink: link_target.is_some(),
+                link_target,
+            },
+        );
+    }
+}
+
+/// Outcome of walking one input pattern with [`collect_pattern_entries_into`].
+struct PatternWalkOutcome {
+    /// For a filtered `FilePatterns::Dir`, whether the filter matched at
+    /// least one entry (zero matches is a missing input for the
+    /// missing-source gate). `true` for every other pattern shape.
+    filter_matched: bool,
+}
+
 fn collect_pattern_entries(
     pattern: &str,
     dir_filter: Option<&str>,
@@ -3821,14 +3925,13 @@ fn collect_pattern_entries(
     // Stage one input's entries atomically: an error must not leak a partial
     // manifest for the pattern (issue #1668 twelfth review).
     let mut staged = std::collections::BTreeMap::new();
-    collect_pattern_entries_into(
-        pattern,
-        dir_filter,
-        declared_dir,
-        workdir,
-        &mut staged,
-        memo,
-    )?;
+    {
+        let mut sink = InputEntrySink::Manifest {
+            entries: &mut staged,
+            memo,
+        };
+        collect_pattern_entries_into(pattern, dir_filter, declared_dir, workdir, &mut sink)?;
+    }
     entries.extend(staged);
     Ok(())
 }
@@ -3838,13 +3941,14 @@ fn collect_pattern_entries_into(
     dir_filter: Option<&str>,
     declared_dir: bool,
     workdir: &Path,
-    entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
-    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
-) -> Result<()> {
+    sink: &mut InputEntrySink<'_>,
+) -> Result<PatternWalkOutcome> {
     if pattern.is_empty() {
         // Empty config-optional inputs contribute nothing (issue #1668 tenth
         // review).
-        return Ok(());
+        return Ok(PatternWalkOutcome {
+            filter_matched: true,
+        });
     }
     let full = workdir.join(pattern);
 
@@ -3861,8 +3965,10 @@ fn collect_pattern_entries_into(
                 ),
             });
         }
-        insert_manifest_entry(&full, workdir, entries, memo, true)?;
-        return Ok(());
+        insert_manifest_entry(&full, workdir, sink, true)?;
+        return Ok(PatternWalkOutcome {
+            filter_matched: true,
+        });
     }
 
     // A Dir input with a filter globs inside the directory; the directory
@@ -3877,15 +3983,16 @@ fn collect_pattern_entries_into(
                 ),
             });
         }
-        for matched in
+        let matches =
             glob_paths_for_pattern(&full, filter).map_err(|message| OxoFlowError::Execution {
                 rule: String::new(),
                 message,
-            })?
-        {
-            insert_manifest_entry(&matched, workdir, entries, memo, false)?;
+            })?;
+        let filter_matched = !matches.is_empty();
+        for matched in matches {
+            insert_manifest_entry(&matched, workdir, sink, false)?;
         }
-        return Ok(());
+        return Ok(PatternWalkOutcome { filter_matched });
     }
 
     if is_glob_pattern(pattern) && !pattern.ends_with('/') {
@@ -3895,16 +4002,22 @@ fn collect_pattern_entries_into(
                 message,
             })?
         {
-            insert_manifest_entry(&matched, workdir, entries, memo, false)?;
+            insert_manifest_entry(&matched, workdir, sink, false)?;
         }
         // A glob matching nothing is a legitimate (if degenerate) input set.
-        return Ok(());
+        return Ok(PatternWalkOutcome {
+            filter_matched: true,
+        });
     }
 
-    insert_manifest_entry(&full, workdir, entries, memo, true)
+    insert_manifest_entry(&full, workdir, sink, true)?;
+    Ok(PatternWalkOutcome {
+        filter_matched: true,
+    })
 }
 
-/// Record one path (file or directory) in the manifest.
+/// Record (or merely verify existence of) one path (file or directory) in
+/// the manifest.
 ///
 /// Symlinked files are recorded with their target's size/mtime plus the
 /// symlink fact (`is_symlink`/`link_target`, issue #926 P0); a symlinked
@@ -3915,8 +4028,7 @@ fn collect_pattern_entries_into(
 fn insert_manifest_entry(
     path: &Path,
     workdir: &Path,
-    entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
-    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
+    sink: &mut InputEntrySink<'_>,
     is_root: bool,
 ) -> Result<()> {
     let smd = std::fs::symlink_metadata(path).map_err(|e| OxoFlowError::Execution {
@@ -3924,7 +4036,7 @@ fn insert_manifest_entry(
         message: format!("cannot stat input {}: {}", path.display(), e),
     })?;
     if smd.file_type().is_dir() {
-        return walk_dir(path, workdir, entries, memo, is_root);
+        return walk_dir(path, workdir, sink, is_root);
     }
     if smd.file_type().is_symlink() {
         // Stat the target (size/mtime) without traversing into it.
@@ -3932,10 +4044,10 @@ fn insert_manifest_entry(
             rule: String::new(),
             message: format!("cannot stat symlink target {}: {}", path.display(), e),
         })?;
-        record_manifest_file(path, workdir, &md, entries, symlink_target(path), memo);
+        sink.record(path, workdir, &md, true);
         return Ok(());
     }
-    record_manifest_file(path, workdir, &smd, entries, None, memo);
+    sink.record(path, workdir, &smd, false);
     Ok(())
 }
 
@@ -3947,8 +4059,7 @@ fn insert_manifest_entry(
 fn walk_dir(
     dir: &Path,
     workdir: &Path,
-    entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
-    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
+    sink: &mut InputEntrySink<'_>,
     is_root: bool,
 ) -> Result<()> {
     let rd = match std::fs::read_dir(dir) {
@@ -3997,14 +4108,12 @@ fn walk_dir(
             }
         };
         if ft.is_dir() {
-            walk_dir(&path, workdir, entries, memo, false)?;
+            walk_dir(&path, workdir, &mut *sink, false)?;
         } else if ft.is_symlink() {
             // Dangling symlink targets are excluded silently; permission or
             // other metadata errors skip with a warning (issue #1668).
             match std::fs::metadata(&path) {
-                Ok(md) => {
-                    record_manifest_file(&path, workdir, &md, entries, symlink_target(&path), memo)
-                }
+                Ok(md) => sink.record(&path, workdir, &md, true),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => {
                     warn_unreadable_path_once(&path, "skipping unstat-able symlink input", &error);
@@ -4013,7 +4122,7 @@ fn walk_dir(
             }
         } else {
             match item.metadata() {
-                Ok(md) => record_manifest_file(&path, workdir, &md, entries, None, memo),
+                Ok(md) => sink.record(&path, workdir, &md, false),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => {
                     warn_unreadable_path_once(&path, "skipping unstat-able input entry", &error);
@@ -4032,41 +4141,6 @@ fn symlink_target(path: &Path) -> Option<String> {
     std::fs::read_link(path)
         .ok()
         .map(|t| t.to_string_lossy().into_owned())
-}
-
-fn record_manifest_file(
-    path: &Path,
-    workdir: &Path,
-    md: &std::fs::Metadata,
-    entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
-    link_target: Option<String>,
-    memo: Option<&crate::executor::content_hash_memo::ContentHashMemo>,
-) {
-    let rel = path
-        .strip_prefix(workdir)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .to_string();
-    let mtime = mtime_nanos(md);
-    // Same small-file policy as before (issue #1520 OPT-04): the memo only
-    // removes the redundant read when THIS run already hashed the same stat
-    // identity — `None` keeps the always-recompute behavior.
-    let hash = match memo {
-        Some(memo) => memo.manifest_sha256(path, md),
-        None => content_hash_if_small(path, md),
-    };
-    entries.insert(
-        rel.clone(),
-        InputManifestEntry {
-            path: rel,
-            size: md.len(),
-            mtime_nanos: mtime,
-            hash,
-            remote: None,
-            is_symlink: link_target.is_some(),
-            link_target,
-        },
-    );
 }
 
 /// Returns `true` when a rule declares `optional = true` and at least one of
@@ -4102,6 +4176,7 @@ pub fn optional_missing_inputs(
     workdir: &Path,
     wildcard_values: &HashMap<String, String>,
 ) -> Option<Vec<String>> {
+    let mut presence_cache = crate::dag::InputPresenceCache::default();
     optional_missing_inputs_with_planned_impl(
         rule,
         workdir,
@@ -4109,6 +4184,7 @@ pub fn optional_missing_inputs(
         &HashSet::new(),
         None,
         None,
+        &mut presence_cache,
     )
 }
 
@@ -4129,6 +4205,7 @@ pub fn optional_missing_inputs_with_planned(
     planned_produced: &HashSet<String>,
     own_outputs: Option<&HashSet<String>>,
 ) -> Option<Vec<String>> {
+    let mut presence_cache = crate::dag::InputPresenceCache::default();
     optional_missing_inputs_with_planned_impl(
         rule,
         workdir,
@@ -4136,6 +4213,7 @@ pub fn optional_missing_inputs_with_planned(
         planned_produced,
         None,
         own_outputs,
+        &mut presence_cache,
     )
 }
 
@@ -4150,6 +4228,27 @@ pub fn optional_missing_inputs_with_planned_paths(
     planned_produced: &crate::dag::ProducedPaths,
     own_outputs: Option<&HashSet<String>>,
 ) -> Option<Vec<String>> {
+    let mut presence_cache = crate::dag::InputPresenceCache::default();
+    optional_missing_inputs_with_planned_paths_cached(
+        rule,
+        workdir,
+        wildcard_values,
+        planned_produced,
+        own_outputs,
+        &mut presence_cache,
+    )
+}
+
+/// [`optional_missing_inputs_with_planned_paths`] sharing a per-pass
+/// [`crate::dag::InputPresenceCache`] across rules (issue #1670).
+pub(crate) fn optional_missing_inputs_with_planned_paths_cached(
+    rule: &Rule,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+    planned_produced: &crate::dag::ProducedPaths,
+    own_outputs: Option<&HashSet<String>>,
+    presence_cache: &mut crate::dag::InputPresenceCache,
+) -> Option<Vec<String>> {
     optional_missing_inputs_with_planned_impl(
         rule,
         workdir,
@@ -4157,6 +4256,7 @@ pub fn optional_missing_inputs_with_planned_paths(
         &planned_produced.paths,
         Some(&planned_produced.glob_patterns),
         own_outputs,
+        presence_cache,
     )
 }
 
@@ -4167,6 +4267,7 @@ fn optional_missing_inputs_with_planned_impl(
     planned_produced: &HashSet<String>,
     planned_glob_patterns: Option<&HashSet<String>>,
     own_outputs: Option<&HashSet<String>>,
+    presence_cache: &mut crate::dag::InputPresenceCache,
 ) -> Option<Vec<String>> {
     if !rule.optional.is_optional() || rule.input.is_empty() {
         return None;
@@ -4204,9 +4305,14 @@ fn optional_missing_inputs_with_planned_impl(
             && is_glob_pattern(&expanded)
             && !expanded.ends_with('/')
         {
-            glob_matches_under(workdir, &expanded)
+            presence_cache.glob_matches_under(workdir, &expanded)
         } else {
-            crate::dag::input_path_present(&input_kind, &expanded, &input_path)
+            crate::dag::input_path_present_cached(
+                &input_kind,
+                &expanded,
+                &input_path,
+                presence_cache,
+            )
         };
         let exists = disk_exists
             || (!planned_produced.is_empty()
@@ -7008,6 +7114,80 @@ mod tests {
             missing_input_patterns(&ancient_rule, &wd, &HashMap::new()),
             vec!["data/also-missing.txt".to_string()],
             "an ancient input is exempt from missing-input reporting"
+        );
+        let _ = std::fs::remove_dir_all(&wd);
+    }
+
+    #[test]
+    fn missing_input_patterns_is_metadata_only_and_walks_filtered_dir_once() {
+        let wd = temp_workdir("missing-metadata");
+        write_file(&wd, "data/a.txt", "important-content");
+        write_file(&wd, "data/sub/b.txt", "nested-content");
+        write_file(&wd, "data/c.log", "ignored");
+
+        // Plain directory input: the shared walk must not open/hash files.
+        let plain = list_rule("plain", &["data/"]);
+        reset_missing_input_instrumentation();
+        assert!(missing_input_patterns(&plain, &wd, &HashMap::new()).is_empty());
+        assert_eq!(
+            manifest_hash_call_count(),
+            0,
+            "missing-source check must not hash input content"
+        );
+        assert_eq!(input_glob_walk_call_count(), 0);
+
+        // Declared filtered Dir: one walk answers matches + presence.
+        let dir_rule = Rule {
+            name: "dir".to_string(),
+            input: FilePatterns::Dir {
+                path: "data".to_string(),
+                pattern: Some("*.txt".to_string()),
+            },
+            ..Default::default()
+        };
+        reset_missing_input_instrumentation();
+        assert!(missing_input_patterns(&dir_rule, &wd, &HashMap::new()).is_empty());
+        assert_eq!(manifest_hash_call_count(), 0);
+        assert_eq!(
+            input_glob_walk_call_count(),
+            1,
+            "filtered Dir must be walked once for match + presence"
+        );
+
+        // Zero filter matches is still reported missing, with the single
+        // walk reused for the presence verdict.
+        let no_match = Rule {
+            name: "nomatch".to_string(),
+            input: FilePatterns::Dir {
+                path: "data".to_string(),
+                pattern: Some("*.bam".to_string()),
+            },
+            ..Default::default()
+        };
+        reset_missing_input_instrumentation();
+        assert_eq!(
+            missing_input_patterns(&no_match, &wd, &HashMap::new()),
+            vec!["data".to_string()]
+        );
+        assert_eq!(manifest_hash_call_count(), 0);
+        assert_eq!(input_glob_walk_call_count(), 1);
+
+        // Positive control: the manifest snapshot still hashes small files,
+        // so the instrumentation detects the read/hash path it guards.
+        reset_missing_input_instrumentation();
+        let manifest = snapshot_input_manifest(
+            &plain,
+            &wd,
+            &HashMap::new(),
+            &StorageResolver::with_local(),
+            None,
+        )
+        .unwrap()
+        .expect("directory snapshots");
+        assert_eq!(manifest.len(), 3);
+        assert!(
+            manifest_hash_call_count() >= 3,
+            "snapshot must still hash matched small files"
         );
         let _ = std::fs::remove_dir_all(&wd);
     }

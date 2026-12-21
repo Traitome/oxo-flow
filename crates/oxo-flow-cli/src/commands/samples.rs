@@ -23,13 +23,13 @@ pub(crate) fn compute_run_readiness(
     let wildcard_values = config.config_placeholder_values();
     let reference_outputs =
         crate::commands::workdir_sources::reference_outputs(config, &wildcard_values);
-    let view = crate::commands::workdir_sources::SourceView {
+    let view = crate::commands::workdir_sources::SourceView::new(
         config,
         workdir,
         linked_source_dir,
-        wildcard_values: &wildcard_values,
-        reference_outputs: &reference_outputs,
-    };
+        &wildcard_values,
+        &reference_outputs,
+    );
     oxo_flow_core::readiness::compute_readiness_with_probe(config, workdir, |rule, input| {
         view.input_available(rule, input)
     })

@@ -421,6 +421,11 @@ impl WorkflowDag {
                         //    protected glob claims match by pattern overlap.
                         //    Invalid input globs match nothing.
                         let glob_re = glob_pattern_to_regex(&input);
+                        // Reuse the validated input pattern across protected
+                        // outputs instead of recompiling it per output
+                        // (issue #1670).
+                        let input_shell_glob =
+                            glob_re.as_ref().map(|_| normalize_glob_pattern(&input));
                         for (output, producer_node) in &producer_outputs {
                             let protected_glob = is_protected_glob_claim(
                                 &protected_output_claims,
@@ -428,7 +433,11 @@ impl WorkflowDag {
                                 output,
                             );
                             let matches = if protected_glob {
-                                shell_globs_overlap(output, &input)
+                                input_shell_glob.as_deref().is_some_and(|input_glob| {
+                                    normalized_shell_glob(output).is_some_and(|output_glob| {
+                                        shell_globs_overlap_normalized(&output_glob, input_glob)
+                                    })
+                                })
                             } else {
                                 glob_re.as_ref().is_some_and(|re| re.is_match(output))
                             };
@@ -2082,10 +2091,11 @@ impl WorkflowDag {
         kind: InputPathKind,
         consumer: Option<&str>,
     ) -> Vec<&str> {
-        if !kind.dir_filter_is_valid() {
+        let compiled = CompiledInput::new(input, &kind);
+        if !compiled.filter_valid {
             return Vec::new();
         }
-        let input_is_glob = matches!(&kind, InputPathKind::Plain) && plain_input_is_glob(input);
+        let input_is_glob = compiled.input_is_glob;
         let mut producers: BTreeSet<&str> = BTreeSet::new();
         for (output, nodes) in &self.output_to_node {
             let exact = !input_is_glob && output == input;
@@ -2099,7 +2109,7 @@ impl WorkflowDag {
                 if !exact {
                     let protected_glob =
                         is_protected_glob_claim(&self.protected_output_claims, node, output);
-                    if !output_matches_input(output, input, &kind, protected_glob) {
+                    if !compiled.matches(output, protected_glob) {
                         continue;
                     }
                 }
@@ -2409,9 +2419,30 @@ fn normalize_protected_overlap_pattern(pattern: &str) -> String {
 /// Shared glob validator used by static checks, the walker, and the DAG
 /// matchers (issue #1668 eighth review). Mirrors `glob::glob`'s component
 /// validation and requires the recursive regex compilation to succeed.
+///
+/// Validation and regex compilation are one step (`glob_pattern_to_regex`
+/// already runs [`glob_syntax_is_valid`]); validating first used to compile
+/// the pattern twice (issue #1670).
 #[must_use]
 pub(crate) fn glob_pattern_is_valid(pattern: &str) -> bool {
-    glob_syntax_is_valid(pattern) && glob_pattern_to_regex(pattern).is_some()
+    glob_pattern_to_regex(pattern).is_some()
+}
+
+// Test-only count of [`glob_pattern_to_regex`] invocations on the current
+// thread, used to pin single-compilation producer matching (issue #1670).
+#[cfg(test)]
+thread_local! {
+    static GLOB_COMPILE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_glob_compile_calls() {
+    GLOB_COMPILE_CALLS.with(|calls| calls.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn glob_compile_call_count() -> usize {
+    GLOB_COMPILE_CALLS.with(std::cell::Cell::get)
 }
 
 /// Convert a filesystem glob (`mapped/*.bam`, `reads/S?.fq`, `**/*.bam`) into
@@ -2428,6 +2459,8 @@ pub(crate) fn glob_pattern_is_valid(pattern: &str) -> bool {
 /// which `glob` also rejects) — callers then keep the legacy behavior (no
 /// edge).
 pub(crate) fn glob_pattern_to_regex(pattern: &str) -> Option<Regex> {
+    #[cfg(test)]
+    GLOB_COMPILE_CALLS.with(|calls| calls.set(calls.get() + 1));
     if !glob_syntax_is_valid(pattern) {
         return None;
     }
@@ -2889,18 +2922,32 @@ fn path_consumers_intersect(a: PathConsume<'_>, b: PathConsume<'_>) -> bool {
     }
 }
 
+/// Validate a shell glob and return its normalized spelling, or `None` when
+/// malformed. Lets callers compiling an input pattern once reuse the
+/// validation/normalization across every produced output (issue #1670).
+fn normalized_shell_glob(pattern: &str) -> Option<String> {
+    glob_pattern_to_regex(pattern)?;
+    Some(normalize_glob_pattern(pattern))
+}
+
 /// Whether two shell glob patterns can match at least one common path
 /// (issue #1668). Path components are matched via [`component_patterns_overlap`];
 /// `**` is recursive (`**/` matches zero or more directories, a trailing `/**`
 /// requires at least one component). Invalid patterns never overlap.
 fn shell_globs_overlap(a: &str, b: &str) -> bool {
-    if glob_pattern_to_regex(a).is_none() || glob_pattern_to_regex(b).is_none() {
+    let Some(normalized_a) = normalized_shell_glob(a) else {
         return false;
-    }
-    let normalized_a = normalize_glob_pattern(a);
-    let normalized_b = normalize_glob_pattern(b);
-    let ta = path_tokens(&normalized_a);
-    let tb = path_tokens(&normalized_b);
+    };
+    let Some(normalized_b) = normalized_shell_glob(b) else {
+        return false;
+    };
+    shell_globs_overlap_normalized(&normalized_a, &normalized_b)
+}
+
+/// [`shell_globs_overlap`] over already validated and normalized patterns.
+fn shell_globs_overlap_normalized(normalized_a: &str, normalized_b: &str) -> bool {
+    let ta = path_tokens(normalized_a);
+    let tb = path_tokens(normalized_b);
     let mut seen: HashSet<(usize, bool, usize, bool)> = HashSet::new();
     let mut stack = vec![(PathState::start(), PathState::start())];
     while let Some((sa, sb)) = stack.pop() {
@@ -3100,16 +3147,61 @@ impl InputPathKind {
     /// concern.
     #[must_use]
     pub fn dir_path_matches(&self, dir: &std::path::Path) -> Option<bool> {
+        let mut cache = InputPresenceCache::default();
+        self.dir_path_matches_cached(dir, &mut cache)
+    }
+
+    /// [`Self::dir_path_matches`] using a per-pass [`InputPresenceCache`] so
+    /// rules sharing the same directory/filter do not re-walk it.
+    pub fn dir_path_matches_cached(
+        &self,
+        dir: &std::path::Path,
+        cache: &mut InputPresenceCache,
+    ) -> Option<bool> {
         match self {
             Self::Plain => None,
             Self::Dir {
                 filter: Some(filter),
-            } => Some(
-                directory_input_present(dir)
-                    && crate::executor::checkpoint::glob_matches_under(dir, filter),
-            ),
-            Self::Dir { filter: None } => Some(directory_input_present(dir)),
+            } => Some(cache.directory_present(dir) && cache.glob_matches_under(dir, filter)),
+            Self::Dir { filter: None } => Some(cache.directory_present(dir)),
         }
+    }
+}
+
+/// Per-pass memo of directory-root presence and `(base_dir, pattern)` glob
+/// resolution results.
+///
+/// Validate/readiness/dry-run check the same shared directory input once per
+/// rule; without a cache every rule re-walks the tree through
+/// [`InputPathKind::dir_path_matches`] / `glob_matches_under` (issue #1670).
+/// Scope one cache to a single command/pass so filesystem changes between
+/// commands are always observed.
+#[derive(Debug, Default)]
+pub struct InputPresenceCache {
+    glob_matches: HashMap<(std::path::PathBuf, String), bool>,
+    directory_present: HashMap<std::path::PathBuf, bool>,
+}
+
+impl InputPresenceCache {
+    /// [`crate::executor::checkpoint::glob_matches_under`] memoized by
+    /// `(base_dir, pattern)`.
+    pub fn glob_matches_under(&mut self, base_dir: &std::path::Path, pattern: &str) -> bool {
+        let key = (base_dir.to_path_buf(), pattern.to_string());
+        if let Some(hit) = self.glob_matches.get(&key) {
+            return *hit;
+        }
+        let result = crate::executor::checkpoint::glob_matches_under(base_dir, pattern);
+        self.glob_matches.insert(key, result);
+        result
+    }
+
+    fn directory_present(&mut self, dir: &std::path::Path) -> bool {
+        if let Some(hit) = self.directory_present.get(dir) {
+            return *hit;
+        }
+        let result = directory_input_present(dir);
+        self.directory_present.insert(dir.to_path_buf(), result);
+        result
     }
 }
 
@@ -3139,16 +3231,28 @@ pub(crate) fn directory_input_present(dir: &std::path::Path) -> bool {
 /// extensionless files) keep plain existence (issue #1668 twelfth review).
 #[must_use]
 pub fn input_path_present(kind: &InputPathKind, input: &str, path: &std::path::Path) -> bool {
+    let mut cache = InputPresenceCache::default();
+    input_path_present_cached(kind, input, path, &mut cache)
+}
+
+/// [`input_path_present`] using a per-pass [`InputPresenceCache`].
+#[must_use]
+pub fn input_path_present_cached(
+    kind: &InputPathKind,
+    input: &str,
+    path: &std::path::Path,
+    cache: &mut InputPresenceCache,
+) -> bool {
     if input.is_empty() {
         return false;
     }
     match kind {
-        InputPathKind::Dir { .. } => kind.dir_path_matches(path).unwrap_or(false),
+        InputPathKind::Dir { .. } => kind.dir_path_matches_cached(path, cache).unwrap_or(false),
         InputPathKind::Plain => {
             if looks_like_directory(input) {
                 match std::fs::symlink_metadata(path) {
                     Ok(smd) if smd.file_type().is_symlink() => std::fs::metadata(path).is_ok(),
-                    Ok(smd) if smd.file_type().is_dir() => std::fs::read_dir(path).is_ok(),
+                    Ok(smd) if smd.file_type().is_dir() => cache.directory_present(path),
                     _ => path.exists(),
                 }
             } else {
@@ -3211,15 +3315,15 @@ impl DirectoryInputMatcher {
             format!("{base}/")
         };
         let raw_filter = filter.map(str::to_string);
+        // `glob_pattern_to_regex` performs the shared validation itself —
+        // compile once instead of validating then compiling again (issue
+        // #1670).
         let filter = match filter {
             None => DirectoryFilter::Any,
-            Some(pattern) if glob_pattern_is_valid(pattern) => {
-                match glob_pattern_to_regex(pattern) {
-                    Some(regex) => DirectoryFilter::Pattern(regex),
-                    None => DirectoryFilter::Invalid,
-                }
-            }
-            Some(_) => DirectoryFilter::Invalid,
+            Some(pattern) => match glob_pattern_to_regex(pattern) {
+                Some(regex) => DirectoryFilter::Pattern(regex),
+                None => DirectoryFilter::Invalid,
+            },
         };
         Self {
             dir_path: base,
@@ -3295,64 +3399,153 @@ fn is_protected_glob_claim(
             .is_some_and(|node_claims| node_claims.contains(output))
 }
 
-/// Whether one declared producer output satisfies a consumer input
-/// expression of `kind`.
+/// One consumer input expression `(input, kind)` compiled once for matching
+/// against every produced output.
 ///
-/// `output_is_glob_pattern` is true only for origin-tagged
-/// `protected_output` declarations: ordinary `output` strings are literal
-/// file paths even when they contain glob metacharacters, so they never
-/// match a different concrete input. Plain inputs containing glob
-/// metacharacters are shell-glob patterns: `data[1].txt` matches `data1.txt`
-/// and `data[[]1].txt` matches the literal `data[1].txt` (issue #1668).
-/// Protected-glob claims and directory/glob filters match by pattern overlap.
-fn output_matches_input(
-    output: &str,
-    input: &str,
-    kind: &InputPathKind,
-    output_is_glob_pattern: bool,
-) -> bool {
-    if input.is_empty() || !kind.dir_filter_is_valid() {
-        return false;
-    }
-    let input_is_glob = matches!(kind, InputPathKind::Plain) && plain_input_is_glob(input);
-    if input_is_glob {
-        if output_is_glob_pattern && has_glob_chars(output) {
-            return shell_globs_overlap(output, input);
+/// `output_matches_input` used to compile the directory filter / input glob
+/// regex once per produced output, making producer lookups over N rules × M
+/// outputs O(N·M) regex compilations (issue #1670). The compilation and
+/// semantics are identical to the old per-output function; only the lifetime
+/// of the compiled matcher changed.
+struct CompiledInput<'a> {
+    input: &'a str,
+    kind: &'a InputPathKind,
+    empty: bool,
+    /// Whether a declared `Dir` filter compiles (invalid filters match
+    /// nothing across the DAG).
+    filter_valid: bool,
+    input_is_glob: bool,
+    relative_root_input: bool,
+    /// Regex compiled from `input`, matched against produced outputs
+    /// (`input_is_glob` branch and the plain glob-shaped input branch).
+    input_regex: Option<Regex>,
+    /// Normalized spelling of a valid `input_is_glob` pattern, reused by
+    /// protected-glob overlap checks instead of recompiling `input` per
+    /// output.
+    normalized_shell_glob: Option<String>,
+    /// Trailing-slash concrete directory, `Dir` filter, or directory-shaped
+    /// plain input, compiled once.
+    directory_matcher: Option<DirectoryInputMatcher>,
+}
+
+impl<'a> CompiledInput<'a> {
+    fn new(input: &'a str, kind: &'a InputPathKind) -> Self {
+        let empty = input.is_empty();
+        let input_is_glob = matches!(kind, InputPathKind::Plain) && plain_input_is_glob(input);
+        let (filter_valid, directory_matcher) = match kind {
+            InputPathKind::Dir { filter } => {
+                let matcher = DirectoryInputMatcher::new(input, filter.as_deref());
+                let valid = !matches!(matcher.filter, DirectoryFilter::Invalid);
+                (valid, Some(matcher))
+            }
+            InputPathKind::Plain => {
+                let matcher =
+                    if !input_is_glob && (input.ends_with('/') || looks_like_directory(input)) {
+                        Some(DirectoryInputMatcher::new(input, None))
+                    } else {
+                        None
+                    };
+                (true, matcher)
+            }
+        };
+        let input_regex = if matches!(kind, InputPathKind::Plain)
+            && !input.ends_with('/')
+            && has_glob_chars(input)
+        {
+            glob_pattern_to_regex(input)
+        } else {
+            None
+        };
+        let normalized_shell_glob = if input_is_glob && input_regex.is_some() {
+            Some(normalize_glob_pattern(input))
+        } else {
+            None
+        };
+        let relative_root_input = if input_is_glob {
+            false
+        } else {
+            let normalized_input = normalize_path_spelling(input);
+            (normalized_input == "." || normalized_input == "./")
+                && (matches!(kind, InputPathKind::Dir { .. }) || looks_like_directory(input))
+        };
+        Self {
+            input,
+            kind,
+            empty,
+            filter_valid,
+            input_is_glob,
+            relative_root_input,
+            input_regex,
+            normalized_shell_glob,
+            directory_matcher,
         }
-        return glob_pattern_to_regex(input).is_some_and(|re| re.is_match(output));
     }
-    let normalized_input = normalize_path_spelling(input);
-    let relative_root_input = (normalized_input == "." || normalized_input == "./")
-        && (matches!(kind, InputPathKind::Dir { .. }) || looks_like_directory(input));
-    if output == input && !relative_root_input {
-        return true;
-    }
-    match kind {
-        InputPathKind::Dir { filter } => DirectoryInputMatcher::new(input, filter.as_deref())
-            .matches(output, output_is_glob_pattern),
-        InputPathKind::Plain => {
-            // A trailing-slash input is a literal directory path; do not
-            // interpret metacharacters inside the fixed directory name.
-            if input.ends_with('/') {
-                return DirectoryInputMatcher::new(input, None)
-                    .matches(output, output_is_glob_pattern);
+
+    /// Whether one declared producer output satisfies this input expression.
+    ///
+    /// `output_is_glob_pattern` is true only for origin-tagged
+    /// `protected_output` declarations: ordinary `output` strings are literal
+    /// file paths even when they contain glob metacharacters, so they never
+    /// match a different concrete input. Plain inputs containing glob
+    /// metacharacters are shell-glob patterns: `data[1].txt` matches
+    /// `data1.txt` and `data[[]1].txt` matches the literal `data[1].txt`
+    /// (issue #1668). Protected-glob claims and directory/glob filters match
+    /// by pattern overlap.
+    fn matches(&self, output: &str, output_is_glob_pattern: bool) -> bool {
+        if self.empty || !self.filter_valid {
+            return false;
+        }
+        if self.input_is_glob {
+            if output_is_glob_pattern && has_glob_chars(output) {
+                let Some(normalized_input) = self.normalized_shell_glob.as_deref() else {
+                    return false;
+                };
+                return normalized_shell_glob(output).is_some_and(|normalized_output| {
+                    shell_globs_overlap_normalized(&normalized_output, normalized_input)
+                });
             }
-            if output_is_glob_pattern
-                && has_glob_chars(output)
-                && glob_pattern_to_regex(output).is_some_and(|re| re.is_match(input))
-            {
-                return true;
+            return self
+                .input_regex
+                .as_ref()
+                .is_some_and(|re| re.is_match(output));
+        }
+        if output == self.input && !self.relative_root_input {
+            return true;
+        }
+        match self.kind {
+            InputPathKind::Dir { .. } => self
+                .directory_matcher
+                .as_ref()
+                .is_some_and(|matcher| matcher.matches(output, output_is_glob_pattern)),
+            InputPathKind::Plain => {
+                // A trailing-slash input is a literal directory path; do not
+                // interpret metacharacters inside the fixed directory name.
+                if self.input.ends_with('/') {
+                    return self
+                        .directory_matcher
+                        .as_ref()
+                        .is_some_and(|matcher| matcher.matches(output, output_is_glob_pattern));
+                }
+                if output_is_glob_pattern
+                    && has_glob_chars(output)
+                    && glob_pattern_to_regex(output).is_some_and(|re| re.is_match(self.input))
+                {
+                    return true;
+                }
+                // The input may itself be a glob; match it against the
+                // literal produced path string (ordinary outputs are not
+                // interpreted as patterns here).
+                if self
+                    .input_regex
+                    .as_ref()
+                    .is_some_and(|re| re.is_match(output))
+                {
+                    return true;
+                }
+                self.directory_matcher
+                    .as_ref()
+                    .is_some_and(|matcher| matcher.matches(output, output_is_glob_pattern))
             }
-            // The input may itself be a glob; match it against the literal
-            // produced path string (ordinary outputs are not interpreted as
-            // patterns here).
-            if has_glob_chars(input)
-                && glob_pattern_to_regex(input).is_some_and(|re| re.is_match(output))
-            {
-                return true;
-            }
-            looks_like_directory(input)
-                && DirectoryInputMatcher::new(input, None).matches(output, output_is_glob_pattern)
         }
     }
 }
@@ -3496,22 +3689,17 @@ fn input_is_produced_excluding_impl(
     kind: InputPathKind,
     excluded_outputs: Option<&HashSet<String>>,
 ) -> bool {
-    if input.is_empty() || !kind.dir_filter_is_valid() {
+    let compiled = CompiledInput::new(input, &kind);
+    if compiled.empty || !compiled.filter_valid {
         return false;
     }
-    let input_is_glob = matches!(&kind, InputPathKind::Plain) && plain_input_is_glob(input);
-    let normalized_input = normalize_path_spelling(input);
-    let relative_root_input = (normalized_input == "." || normalized_input == "./")
-        && (matches!(&kind, InputPathKind::Dir { .. }) || looks_like_directory(input));
-    if !input_is_glob && !relative_root_input && produced.contains(input) {
+    if !compiled.input_is_glob && !compiled.relative_root_input && produced.contains(input) {
         return true;
     }
     produced.iter().any(|output| {
         !excluded_outputs.is_some_and(|excluded| excluded.contains(output))
-            && output_matches_input(
+            && compiled.matches(
                 output,
-                input,
-                &kind,
                 glob_patterns.is_some_and(|patterns| patterns.contains(output)),
             )
     })
@@ -6167,6 +6355,54 @@ mod tests {
             dag.producers_for_input("data", InputPathKind::of(&consumer), Some("consume")),
             vec!["prep_bam"]
         );
+    }
+
+    #[test]
+    fn filtered_dir_producer_lookup_compiles_filter_once_for_many_outputs() {
+        use std::collections::HashSet;
+        // Issue #1670: a filtered directory input must compile its filter
+        // once per input check, not once per produced output (which made
+        // 100-rule validate/dry-run O(N^2)).
+        let produced: HashSet<String> = (0..100).map(|i| format!("data/r{i}.bam")).collect();
+        let kind = InputPathKind::Dir {
+            filter: Some("*.txt".to_string()),
+        };
+        reset_glob_compile_calls();
+        assert!(!input_is_produced(&produced, "data", kind.clone()));
+        assert_eq!(
+            glob_compile_call_count(),
+            1,
+            "100 produced outputs must reuse one compiled filter"
+        );
+
+        // Same guarantee for the DAG's producer lookup (missing-source,
+        // readiness, and reconciliation paths).
+        let mut rules: Vec<Rule> = (0..100)
+            .map(|i| {
+                make_rule(
+                    Box::leak(format!("producer{i}").into_boxed_str()),
+                    vec![],
+                    vec![Box::leak(format!("data/r{i}.bam").into_boxed_str())],
+                )
+            })
+            .collect();
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        reset_glob_compile_calls();
+        assert!(
+            dag.producers_for_input("data", kind.clone(), None)
+                .is_empty()
+        );
+        assert_eq!(
+            glob_compile_call_count(),
+            1,
+            "producers_for_input must reuse one compiled filter across outputs"
+        );
+
+        rules.push(make_rule("report", vec![], vec!["data/summary.txt"]));
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        reset_glob_compile_calls();
+        assert_eq!(dag.producers_for_input("data", kind, None), vec!["report"]);
+        assert_eq!(glob_compile_call_count(), 1);
     }
 
     #[test]

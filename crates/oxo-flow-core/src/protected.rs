@@ -70,43 +70,112 @@ pub fn validate_protected_pattern(pattern: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// One `protected_output` declaration compiled once for repeated candidate
+/// checks.
+///
+/// Destroy paths loop over many candidate paths for each declared pattern;
+/// compiling the glob per `(pattern, candidate)` pair made them O(patterns ×
+/// files) glob compilations (issue #1670). Construct once and call
+/// [`Self::matches`] for each candidate.
+#[derive(Debug)]
+pub struct CompiledProtectedPattern {
+    pattern: String,
+    kind: CompiledProtectedKind,
+}
+
+#[derive(Debug)]
+enum CompiledProtectedKind {
+    Valid {
+        normalized_pattern: String,
+        matcher: glob::Pattern,
+    },
+    InvalidSyntax,
+    InvalidGlob(String),
+}
+
+impl CompiledProtectedPattern {
+    /// Compile a (config-expanded) `protected_output` declaration.
+    ///
+    /// Invalid patterns fail closed: [`Self::matches`] reports every
+    /// candidate as protected — the user's intent was to protect, and config
+    /// validation rejects such patterns upstream.
+    #[must_use]
+    pub fn new(pattern: &str) -> Self {
+        let glob = wildcard_to_glob(pattern);
+        let kind = if !crate::dag::glob_pattern_is_valid(&glob) {
+            CompiledProtectedKind::InvalidSyntax
+        } else {
+            let normalized_pattern = crate::dag::normalize_glob_pattern(&glob);
+            match glob::Pattern::new(&normalized_pattern) {
+                Ok(matcher) => CompiledProtectedKind::Valid {
+                    normalized_pattern,
+                    matcher,
+                },
+                Err(error) => CompiledProtectedKind::InvalidGlob(error.to_string()),
+            }
+        };
+        Self {
+            pattern: pattern.to_string(),
+            kind,
+        }
+    }
+
+    /// Whether this pattern covers `candidate` (pure string match — the
+    /// invalidation snapshot must match before any output exists on disk).
+    /// Honored forms: exact literal paths, `{wildcard}` patterns, and
+    /// shell-glob patterns.
+    ///
+    /// Pattern and candidate are normalized with the DAG's shared path
+    /// spelling (`./`, repeated `/`, `/./`) and validated with the shared
+    /// component validator (issue #1668 ninth review), so protection agrees
+    /// with DAG matching. Fail-closed: an unparseable pattern protects the
+    /// candidate.
+    #[must_use]
+    pub fn matches(&self, candidate: &str) -> bool {
+        if self.pattern == candidate {
+            return true;
+        }
+        match &self.kind {
+            CompiledProtectedKind::InvalidSyntax => {
+                tracing::warn!(
+                    "invalid protected_output pattern {:?} — treating candidates as protected",
+                    self.pattern
+                );
+                true
+            }
+            CompiledProtectedKind::InvalidGlob(error) => {
+                tracing::warn!(
+                    "invalid protected_output pattern {:?} ({}) — treating candidates as protected",
+                    self.pattern,
+                    error
+                );
+                true
+            }
+            CompiledProtectedKind::Valid {
+                normalized_pattern,
+                matcher,
+            } => {
+                let normalized_candidate = crate::dag::normalize_glob_pattern(candidate);
+                if normalized_pattern == &normalized_candidate {
+                    return true;
+                }
+                matcher.matches_with(&normalized_candidate, match_options())
+            }
+        }
+    }
+}
+
 /// Whether one protected-output declaration covers a candidate path
 /// (pure string match — the invalidation snapshot must match before any
 /// output exists on disk). Honored forms: exact literal paths, `{wildcard}`
 /// patterns, and shell-glob patterns.
 ///
-/// Pattern and candidate are normalized with the DAG's shared path spelling
-/// (`./`, repeated `/`, `/./`) and validated with the shared component
-/// validator (issue #1668 ninth review), so protection agrees with DAG
-/// matching. Fail-closed: an unparseable pattern protects the candidate — the
-/// user's intent was to protect, and config validation rejects such patterns
-/// upstream.
+/// Single-candidate convenience wrapper over [`CompiledProtectedPattern`];
+/// callers checking many candidates against the same pattern should compile
+/// it once (issue #1670).
 #[must_use]
 pub fn protected_pattern_matches(pattern: &str, candidate: &str) -> bool {
-    if pattern == candidate {
-        return true;
-    }
-    let glob = wildcard_to_glob(pattern);
-    if !crate::dag::glob_pattern_is_valid(&glob) {
-        tracing::warn!(
-            "invalid protected_output pattern {pattern:?} — treating candidates as protected"
-        );
-        return true;
-    }
-    let normalized_pattern = crate::dag::normalize_glob_pattern(&glob);
-    let normalized_candidate = crate::dag::normalize_glob_pattern(candidate);
-    if normalized_pattern == normalized_candidate {
-        return true;
-    }
-    match glob::Pattern::new(&normalized_pattern) {
-        Ok(pat) => pat.matches_with(&normalized_candidate, match_options()),
-        Err(error) => {
-            tracing::warn!(
-                "invalid protected_output pattern {pattern:?} ({error}) — treating candidates as protected"
-            );
-            true
-        }
-    }
+    CompiledProtectedPattern::new(pattern).matches(candidate)
 }
 
 #[cfg(test)]
