@@ -2162,11 +2162,14 @@ input = [
 
 When a rule is skipped because none of its optional inputs exist, non-optional
 dependents are skipped too ("blocked by skipped upstream dependency") instead of
-executing a doomed shell command on missing files. A dependent whose own `when`
-condition evaluates false is exempt: the `when` gate is evaluated before
-blocked-dependency classification (matching `dry-run`), so the rule skips with
-`condition evaluated to false` / `skip-when-condition` and is neither blocked
-nor failed.
+executing a doomed shell command on missing files. In the local executor, a
+dependent whose own `when` condition is decided false at plan time is exempt:
+the gate is evaluated before blocked-dependency classification (matching
+`dry-run`), so the rule skips with `condition evaluated to false` /
+`skip-when-condition` and is neither blocked nor failed. A runtime-reader gate
+that defers at plan time (`reads_count`/`wc_lines`/`file_size`/`regex_extract`
+over missing or pending files) is not decided false and stays subject to
+blocked classification.
 
 Plan-time optional classification (`dry-run`, `validate --json`) is
 planned-producer aware (issue #1667): an optional input is satisfiable when it
@@ -2300,15 +2303,25 @@ that gate before blocked-dependency classification in both `dry-run` and
 `run`); give an `optional = "any"` rule an unconditional fallback input so it
 still produces its output; or consume the optional output only when present.
 
-A dependent whose own `when` condition evaluates false is skipped by that gate
-before blocked-dependency classification: `dry-run` reports it as
-`skip / when condition false` (never as a `BlockedOptionalDependency`), `run`
-counts it only as skipped (never in `results.failed` or `results.blocked`),
-and it neither fails the run nor makes the plan non-runnable — even when the
-optional producer upstream skipped or an intermediate was blocked. This
-precedence applies to required, `required = false`, and optional dependents
-alike, and matches the executor, which evaluates `when` before any
-optional-input or blocked handling.
+In the **local executor**, a dependent whose own `when` condition is decided
+false at plan time is skipped by that gate before blocked-dependency
+classification: `dry-run` reports it as `skip / when condition false` (never
+as a `BlockedOptionalDependency`), `run` counts it only as skipped (never in
+`results.failed` or `results.blocked`), and it neither fails the run nor makes
+the plan non-runnable — even when the optional producer upstream skipped or an
+intermediate was blocked. This precedence applies to required,
+`required = false`, and optional dependents alike, and matches the local
+executor, which evaluates `when` before optional-input and blocked handling
+once the gate is decided. Runtime-reader conditions that defer at plan time
+(`reads_count`/`wc_lines`/`file_size`/`regex_extract` over missing or pending
+files) are not decided false then: preview and local `run` still classify a
+required dependent blocked when an optional upstream skipped, because blocked
+classification precedes the executor's runtime gate. On the `run --profile`
+cluster path, plan-time gated-off rules are pruned from submission and omitted
+from cluster result counts (not counted as skipped), and the driver's blocked
+propagation runs before the dispatch-time runtime `when` gate, so a
+runtime-false rule downstream of a failed upstream can be recorded blocked
+there.
 
 This skipped-optional skip/blocked accounting and required-failure verdict are
 a **local-executor** contract: `run --profile` (the cluster driver) does not

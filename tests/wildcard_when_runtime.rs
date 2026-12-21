@@ -469,3 +469,251 @@ shell = "touch {output[0]}"
     assert!(stderr.contains("W047"), "{stderr}");
     assert!(stderr.contains("pending output path(s)"), "{stderr}");
 }
+
+/// Status of `name` in the checkpoint preview plan (`--json`), if present.
+fn checkpoint_status(doc: &serde_json::Value, name: &str) -> Option<String> {
+    doc["checkpoint_preview"]["plan"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["name"] == name)?
+        .get("status")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Issue #1669: scatter instances resolve `wildcard.<scatter_var>` in
+/// `when` against their own instance bindings on every surface. Scatter
+/// expansion does not bake `when` (unlike pair/group/values), so the
+/// preview/scheduler gate must merge the instance scope exactly like the
+/// executor — otherwise both instances look when-false in preview while the
+/// executor runs the matching one, and `when_gated_off` suppresses its
+/// input-manifest snapshot.
+#[test]
+fn scatter_wildcard_when_parity_manifest_and_validate() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("in_chr1.txt"), "chr1-data").unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "scatter-when-parity"
+version = "1.0.0"
+
+[[rules]]
+name = "sc"
+input = ["in_{chr}.txt"]
+output = ["out/{chr}.txt"]
+scatter = { variable = "chr", values = ["chr1", "chr2"] }
+when = "wildcard.chr == 'chr1'"
+shell = "mkdir -p out; cp in_{chr}.txt out/{chr}.txt"
+"#,
+    )
+    .unwrap();
+
+    // validate: the when-false chr2 instance's absent input must not be
+    // reported as a missing source (the when gate is resolved per instance).
+    let (out, validate) = run_json(dir.path(), &["validate", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "validate must succeed: {stderr}");
+    assert_eq!(
+        validate["missing_inputs"],
+        serde_json::json!([]),
+        "chr2 is when-false; its missing input must not gate: {validate}"
+    );
+
+    // dry-run: chr1 is planned to run, chr2 is skipped by its own gate.
+    let (out, dry) = run_json(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run must succeed: {stderr}");
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert_eq!(
+        checkpoint_status(&dry, "sc_chr1").as_deref(),
+        Some("run-never-completed"),
+        "matching scatter instance must be planned to run: {dry}"
+    );
+    assert_eq!(
+        checkpoint_status(&dry, "sc_chr2").as_deref(),
+        Some("skip-when-condition"),
+        "non-matching scatter instance must be planned skipped: {dry}"
+    );
+
+    // run: only chr1 executes, records its input manifest and when verdict.
+    let (out, run) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run must succeed: {stderr}");
+    assert_eq!(run["status"], "completed", "{run}");
+    assert_eq!(run["results"]["succeeded"], 1, "{run}");
+    assert_eq!(run["results"]["skipped"], 1, "{run}");
+    assert_eq!(run["results"]["failed"], 0, "{run}");
+    assert_eq!(run["results"]["blocked"], 0, "{run}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out/chr1.txt")).unwrap(),
+        "chr1-data"
+    );
+    assert!(!dir.path().join("out/chr2.txt").exists());
+
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join(".oxo-flow/checkpoint.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        checkpoint["when_verdicts"]["sc_chr1"],
+        serde_json::json!(true),
+        "executor must record the true verdict for sc_chr1: {checkpoint}"
+    );
+    assert_eq!(
+        checkpoint["when_verdicts"]["sc_chr2"],
+        serde_json::json!(false),
+        "executor must record the false verdict for sc_chr2: {checkpoint}"
+    );
+    let paths: Vec<&str> = checkpoint["input_manifests"]["sc_chr1"]
+        .as_array()
+        .unwrap_or_else(|| panic!("sc_chr1 must record its input manifest: {checkpoint}"))
+        .iter()
+        .filter_map(|entry| entry["path"].as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        vec!["in_chr1.txt"],
+        "scheduler must not suppress the manifest for an executed scatter instance: {checkpoint}"
+    );
+    assert!(
+        checkpoint["input_manifests"].get("sc_chr2").is_none(),
+        "skipped scatter instance must not record a manifest: {checkpoint}"
+    );
+}
+
+/// Issue #1669 S2: a scatter instance whose `wildcard.<scatter_var>`
+/// condition matches must be treated as active for the blocked-optional
+/// dependency gate (preview blocked/non-runnable and run does not execute
+/// it while the optional input is missing), while the non-matching sibling
+/// skips by its own `when`. Once the optional input appears, the active
+/// instance runs and the sibling stays skipped.
+#[test]
+fn scatter_wildcard_when_optional_skip_blocks_active_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "scatter-when-optional"
+version = "1.0.0"
+
+[[rules]]
+name = "opt"
+optional = true
+input = ["missing.txt"]
+output = ["opt.txt"]
+shell = "cp missing.txt opt.txt"
+
+[[rules]]
+name = "sc"
+input = ["opt.txt"]
+output = ["out/{chr}.txt"]
+scatter = { variable = "chr", values = ["chr1", "chr2"] }
+when = "wildcard.chr != 'chr2'"
+shell = "mkdir -p out; cp opt.txt out/{chr}.txt"
+"#,
+    )
+    .unwrap();
+
+    // validate: opt is optional-skipped; the active scatter instance has a
+    // declared producer for its input, so no missing-source error.
+    let (out, validate) = run_json(dir.path(), &["validate", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "validate must succeed: {stderr}");
+    assert_eq!(
+        validate["optional_skipped"],
+        serde_json::json!([{"rule": "opt", "missing": ["missing.txt"]}]),
+        "{validate}"
+    );
+    assert_eq!(
+        validate["missing_inputs"],
+        serde_json::json!([]),
+        "{validate}"
+    );
+
+    // dry-run: sc_chr1 is blocked by skipped opt (required), sc_chr2 skips
+    // by its own when condition; the plan is not runnable.
+    let (out, dry) = run_json(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "dry-run must refuse the blocked plan: {dry}\n{stderr}"
+    );
+    assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+    let blocked = dry["blocked"].as_array().expect("blocked array");
+    assert_eq!(blocked.len(), 1, "{dry}");
+    assert_eq!(blocked[0]["rule"], "sc_chr1", "{dry}");
+    assert_eq!(blocked[0]["optional_upstream"], "opt", "{dry}");
+    assert_eq!(
+        checkpoint_status(&dry, "opt").as_deref(),
+        Some("skip-optional-inputs"),
+        "{dry}"
+    );
+    assert_eq!(
+        checkpoint_status(&dry, "sc_chr1").as_deref(),
+        Some("skip-blocked-optional-dependency"),
+        "active scatter instance must be blocked, not when-skipped: {dry}"
+    );
+    assert_eq!(
+        checkpoint_status(&dry, "sc_chr2").as_deref(),
+        Some("skip-when-condition"),
+        "{dry}"
+    );
+
+    // run: sc_chr1 must not execute while opt.txt is missing.
+    let (out, run) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "run must fail the blocked required instance: {run}\n{stderr}"
+    );
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(run["results"]["failed"], 1, "{run}");
+    assert_eq!(run["results"]["blocked"], 1, "{run}");
+    assert_eq!(run["results"]["skipped"], 2, "{run}");
+    assert!(
+        !dir.path().join("out/chr1.txt").exists(),
+        "blocked active scatter instance must not run its shell"
+    );
+    assert!(!dir.path().join("out/chr2.txt").exists());
+
+    // Once the optional input exists, opt + the active instance run and the
+    // when-false sibling stays skipped.
+    fs::write(dir.path().join("missing.txt"), "optional-data").unwrap();
+    let (out, rerun) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "rerun must complete: {stderr}");
+    assert_eq!(rerun["status"], "completed", "{rerun}");
+    assert_eq!(rerun["results"]["succeeded"], 2, "{rerun}");
+    assert_eq!(rerun["results"]["skipped"], 1, "{rerun}");
+    assert_eq!(rerun["results"]["failed"], 0, "{rerun}");
+    assert_eq!(rerun["results"]["blocked"], 0, "{rerun}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out/chr1.txt")).unwrap(),
+        "optional-data"
+    );
+    assert!(!dir.path().join("out/chr2.txt").exists());
+
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join(".oxo-flow/checkpoint.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        checkpoint["when_verdicts"]["sc_chr1"],
+        serde_json::json!(true),
+        "{checkpoint}"
+    );
+    assert_eq!(
+        checkpoint["when_verdicts"]["sc_chr2"],
+        serde_json::json!(false),
+        "{checkpoint}"
+    );
+    assert!(
+        checkpoint["input_manifests"].get("sc_chr1").is_some(),
+        "executed active instance must record its manifest: {checkpoint}"
+    );
+    assert!(
+        checkpoint["input_manifests"].get("sc_chr2").is_none(),
+        "when-false sibling must not record a manifest: {checkpoint}"
+    );
+}

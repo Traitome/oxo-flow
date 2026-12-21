@@ -946,7 +946,10 @@ fn preview_status(doc: &serde_json::Value, name: &str) -> Option<String> {
 /// controls must still block/fail as documented.
 #[test]
 fn parity_when_false_downstream_of_skipped_optional() {
-    // The issue's exact literal-condition repro.
+    // The issue's literal-condition repro, with the downstream edge the
+    // original snippet omitted: `req` consumes the skipped optional
+    // producer's output, so pre-fix it fails as blocked while preview shows
+    // `skip-when-condition`.
     {
         let dir = tempfile::tempdir().unwrap();
         let wf = write_workflow(
@@ -966,15 +969,16 @@ shell = "echo opt >> exec_log.txt; cp missing.txt opt.txt"
 [[rules]]
 name = "req"
 when = "false"
-input = ["x.txt"]
-output = ["x.txt"]
-shell = "echo req >> exec_log.txt; touch x.txt"
+input = ["opt.txt"]
+output = ["req.txt"]
+shell = "echo req >> exec_log.txt; cp opt.txt req.txt"
 "#,
         );
         let (ok, dry, stderr) =
             command_json(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
         assert!(ok, "issue repro dry-run must be runnable: {dry}\n{stderr}");
         assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+        assert_eq!(dry["blocked"], serde_json::json!([]), "{dry}");
         assert_eq!(
             preview_status(&dry, "req").as_deref(),
             Some("skip-when-condition"),
@@ -988,6 +992,7 @@ shell = "echo req >> exec_log.txt; touch x.txt"
         assert_eq!(run["results"]["failed"], 0, "{run}");
         assert_eq!(run["results"]["blocked"], 0, "{run}");
         assert!(executed(dir.path()).is_empty());
+        assert!(!dir.path().join("req.txt").exists());
     }
 
     // A dependent of the skipped optional producer: literal `when = "false"`

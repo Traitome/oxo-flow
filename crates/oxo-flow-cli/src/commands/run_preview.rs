@@ -1552,7 +1552,8 @@ pub(crate) fn invalidate_with_downstream(
 
 /// Whether the rule's `when` condition evaluates to false against the
 /// merged config — the same inputs `run` evaluates it with (typed config
-/// values win over string wildcard values; process.rs mirrors this).
+/// values win over string wildcard values; `wildcard.<key>` predicates
+/// resolve against the rule's per-instance scope; process.rs mirrors this).
 /// `file_exists(...)` resolves against the workflow root (issue #241).
 pub(crate) fn when_condition_false(
     rule: &Rule,

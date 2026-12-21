@@ -1160,6 +1160,29 @@ impl WorkflowConfig {
         bindings
     }
 
+    /// Per-rule placeholder scope: the workflow-wide `{config.*}` values plus
+    /// this instance's own fan-out bindings (`[[values]]`, scatter, the
+    /// `[[pairs]]`/`[[sample_groups]]` combo with its metadata columns).
+    ///
+    /// The single merge every per-rule surface uses — executor spawning
+    /// (`execute_rule_with_bindings`), `when` evaluation, rendering, and
+    /// path expansion — so the instance bindings a rule was expanded with
+    /// can never drift between plan and execution. Instance bindings
+    /// override a same-named entry in `wildcard_values`, matching the
+    /// executor's merge order.
+    #[must_use]
+    pub fn rule_placeholder_values(
+        &self,
+        rule_name: &str,
+        wildcard_values: &std::collections::HashMap<String, String>,
+    ) -> std::collections::HashMap<String, String> {
+        let mut scope = wildcard_values.clone();
+        for (key, value) in self.instance_bindings(rule_name) {
+            scope.insert(key, value);
+        }
+        scope
+    }
+
     /// The output_pattern producer (template) that owns the fresh wildcard
     /// a consumer references, or `None` when the rule is not an
     /// output_pattern consumer. Works for both template names and
@@ -1251,11 +1274,13 @@ impl WorkflowConfig {
     }
 
     /// Whether the rule's `when` condition evaluates FALSE against the
-    /// merged config — the plan-time gate `run` applies (the same inputs
-    /// the CLI's `when_condition_false` used before delegating here; typed
-    /// config values win over string wildcard values; process.rs mirrors
-    /// this). `file_exists(...)` resolves against the workflow root
-    /// (issue #241). Rules with no `when` are never gated.
+    /// merged config — the plan-time gate `run` applies (typed config values
+    /// win over string wildcard values; process.rs mirrors this).
+    /// `wildcard.<key>` predicates resolve against the rule's per-instance
+    /// scope (workflow config values overlaid with `instance_bindings`), so
+    /// scatter instances are evaluated against their own binding just like
+    /// the executor's runtime gate. `file_exists(...)` resolves against the
+    /// workflow root (issue #241). Rules with no `when` are never gated.
     pub fn when_condition_false(
         &self,
         rule: &Rule,
@@ -1278,8 +1303,14 @@ impl WorkflowConfig {
         let Some(condition) = rule.when.as_deref() else {
             return false;
         };
+        // Resolve `wildcard.<key>` predicates against this instance's merged
+        // scope, not the workflow-wide config map alone (issue #1669).
+        // Pair/group/values instances bake their bindings into `when`, but
+        // scatter instances carry `wildcard.<scatter_var>` raw, and the
+        // executor resolves it against the merged instance bindings.
+        let scope = self.rule_placeholder_values(&rule.name, wildcard_values);
         let mut config_values: std::collections::HashMap<String, toml::Value> = self.config.clone();
-        for (k, v) in wildcard_values {
+        for (k, v) in &scope {
             if let Some(key) = k.strip_prefix("config.") {
                 config_values
                     .entry(key.to_string())
@@ -1289,12 +1320,11 @@ impl WorkflowConfig {
         // Pending outputs only affect runtime READERS (issue #282 review);
         // a condition with none evaluates identically without building the
         // pending set (issue #1625 review performance).
-        let empty_wildcards = std::collections::HashMap::new();
         if !crate::executor::process::condition_has_runtime_reader_atom(condition) {
             return !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
                 condition,
                 &config_values,
-                &empty_wildcards,
+                &scope,
                 base_dir,
             );
         }
@@ -1308,7 +1338,7 @@ impl WorkflowConfig {
         !crate::executor::process::evaluate_condition_with_wildcards_base_dir_and_pending_outputs(
             condition,
             &config_values,
-            &empty_wildcards,
+            &scope,
             base_dir,
             &pending_outputs,
         )
