@@ -226,10 +226,13 @@ Rules are judged per sample:
   terminate; patterns whose literal root resolves through a loop alias to a
   lexical ancestor (for example `b/loop/**/*.txt` with `b/loop -> ..`) are
   excluded entirely rather than traversed. It skips unreadable child subtrees
-  with a warning so readable matches survive; an unreadable literal root yields
-  no matches (snapshot/collection reports the root read error), and
-  non-recursive patterns keep `glob::glob` stat semantics, so `*/` can match an
-  unreadable child directory that recursive `**/` skips. It also skips entries
+  with a warning (deduplicated per path) so readable matches survive; an
+  unreadable literal root yields no matches (snapshot/collection reports the
+  root read error), and non-recursive patterns keep `glob::glob` stat
+  semantics, so `*/` can match an unreadable child directory that recursive
+  `**/` skips. Unfiltered directory inputs require a readable root too, so an
+  unreadable root is missing/skipped consistently across validate/W020,
+  dry-run, readiness, and run. It also skips entries
   whose target cannot be stat'ed (dangling symlinks) and non-UTF-8 names, so
   they never count as present in readiness, validate/W020, dry-run, optional
   gates, run, or preserved shell-glob expansion (unfiltered directory scans

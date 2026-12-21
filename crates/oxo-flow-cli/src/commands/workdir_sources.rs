@@ -371,14 +371,15 @@ impl SourceView<'_> {
                     return true;
                 }
             }
-            oxo_flow_core::dag::InputPathKind::Plain => {
+            kind @ oxo_flow_core::dag::InputPathKind::Plain => {
+                let direct = self.workdir.join(input);
                 if input.ends_with('/') {
                     // A trailing-slash plain input is a literal directory even
                     // when its name contains glob metacharacters (`qc[1]/`):
                     // `resolve_pattern_files` skips trailing-slash patterns,
                     // which made readiness disagree with validate/run
                     // (issue #1668 eighth review).
-                    if self.workdir.join(input).exists() {
+                    if oxo_flow_core::dag::input_path_present(&kind, input, &direct) {
                         return true;
                     }
                 } else if is_glob_pattern(input) {
@@ -387,7 +388,7 @@ impl SourceView<'_> {
                     {
                         return true;
                     }
-                } else if self.workdir.join(input).exists() {
+                } else if oxo_flow_core::dag::input_path_present(&kind, input, &direct) {
                     return true;
                 }
             }

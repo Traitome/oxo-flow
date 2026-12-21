@@ -617,9 +617,8 @@ pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) ->
     let wildcard_values = config_vars(config);
     compute_readiness_with_probe(config, base_dir, |rule, input| {
         let dir = base_dir.join(input);
-        crate::dag::InputPathKind::of_with_config(rule, &wildcard_values)
-            .dir_path_matches(&dir)
-            .unwrap_or_else(|| dir.exists())
+        let kind = crate::dag::InputPathKind::of_with_config(rule, &wildcard_values);
+        crate::dag::input_path_present(&kind, input, &dir)
     })
 }
 

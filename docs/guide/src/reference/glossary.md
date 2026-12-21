@@ -160,11 +160,14 @@ no edge or missing-source requirement. The walk follows symlinked directories
 with ancestor-chain cycle detection (distinct aliases each enumerated, loops
 terminated; a pattern whose literal root resolves through a loop alias to a
 lexical ancestor is excluded entirely) and skips unreadable child subtrees
-with a warning so readable matches — including unfiltered `Dir` manifest
-files — survive; an unreadable literal root yields no matches
-(snapshot/collection reports the root read error), and non-recursive patterns
-keep `glob::glob` stat semantics, so `*/` can match an unreadable child
-directory that recursive `**/` skips. Dangling symlinks and non-UTF-8 names are
+with a warning (deduplicated per path) so readable matches — including
+unfiltered `Dir` manifest files — survive; an unreadable literal root yields
+no matches (snapshot/collection reports the root read error), and
+non-recursive patterns keep `glob::glob` stat semantics, so `*/` can match an
+unreadable child directory that recursive `**/` skips. Unfiltered directory
+inputs require a readable root too, so an unreadable root is missing/skipped
+consistently across validate/W020, dry-run, readiness, SourceView, and run.
+Dangling symlinks and non-UTF-8 names are
 excluded everywhere (including unfiltered directory scans and preserved
 shell-glob expansion), and fixed directory paths are literal (including
 `FilePatterns::Dir` without `pattern`); malformed filters such as `[abc`,
@@ -714,7 +717,7 @@ for the field semantics.
 | `W017` | Input path is absolute |
 | `W018` | Input path references a home directory |
 | `W019` | Rule executes a command but declares no outputs |
-| `W020`/`W021`/`W022` | A missing relative input file (`W020`), or a `pre_exec`/`on_success`/`on_failure` hook containing a dangerous pattern. A directory input (trailing `/`, extensionless path, or declared `{ path, pattern }`) is not missing when any upstream rule declares an output under it; the consuming rule's own write-back outputs do not count unless an upstream rule also declares that shared path. A patterned directory with no matching entry reports `input directory '<path>' (pattern '<filter>') is missing or has no matching entry` rather than claiming a file is absent; a missing plain trailing-slash or extensionless directory input likewise uses `input directory '<path>' does not exist` wording. `W021` also labels a `script` that references another rule's output without an ordering edge (`depends_on`) |
+| `W020`/`W021`/`W022` | A missing relative input file (`W020`), or a `pre_exec`/`on_success`/`on_failure` hook containing a dangerous pattern. A directory input (trailing `/`, trailing `/.`, extensionless path, a path whose last component has an unknown file extension, or declared `{ path, pattern }`) is not missing when any upstream rule declares an output under it; the consuming rule's own write-back outputs do not count unless an upstream rule also declares that shared path. A patterned directory with no matching entry reports `input directory '<path>' (pattern '<filter>') is missing or has no matching entry` rather than claiming a file is absent; a missing plain directory-shaped input (trailing `/`, trailing `/.`, extensionless, or unknown extension) likewise uses `input directory '<path>' does not exist` wording. `W021` also labels a `script` that references another rule's output without an ordering edge (`depends_on`) |
 | `W023` | Shell command uses flagged idioms (`$()`, backticks, `rm -rf`, `chmod 777`, `eval`, curl-pipe-shell) — aggregated one diagnostic per command; common in bioinformatics scripts, verify intentional |
 | `W024` | A wildcard has no declared source — it will stay literal at run time. Shell `${VAR}` parameter expansion is not a wildcard (the shell surface uses the execution-time gate's shell-aware scan; path surfaces keep the plain scan). Also surfaced by `validate` (as a warning, exit 0), so the first gate in the validate → dry-run → run path is not silent about it |
 | `W025` | Legacy `threads =`/`memory =` keys under the rule body (use `resources.`) |

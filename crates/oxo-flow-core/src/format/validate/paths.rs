@@ -224,9 +224,11 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             let input_present = if malformed_plain_glob {
                 false
             } else {
-                input_kind
-                    .dir_path_matches(std::path::Path::new(&expanded_input))
-                    .unwrap_or_else(|| std::path::Path::new(&expanded_input).exists())
+                crate::dag::input_path_present(
+                    &input_kind,
+                    &expanded_input,
+                    std::path::Path::new(&expanded_input),
+                )
             };
             if is_concrete && !rule_gated_off && !rule_scatter_empty && !input_present {
                 // A concrete input is produced only when the expanded

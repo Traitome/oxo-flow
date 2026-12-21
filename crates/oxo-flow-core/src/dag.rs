@@ -2287,15 +2287,10 @@ pub(crate) fn normalize_glob_pattern(pattern: &str) -> String {
     normalized
 }
 
-/// Return the literal path component a glob component matches when it has no
-/// wildcard semantics, accounting for bracket escapes such as `[[]`, `[*]`,
-/// `[?]`, and `[]]` (issue #1668 ninth review). A component with `*`, `?`, a
-/// negated class, a multi-character class/range, or an invalid class yields
-/// `None` (it is a real glob component and cannot be used as a literal walk
-/// prefix). `glob::Pattern` treats backslashes literally on Unix, so only
-/// bracket escapes are unescaped here, matching the shared validator and
-/// regex compiler.
-pub(crate) fn literal_glob_component(component: &str) -> Option<String> {
+/// Unescape a glob component to its literal string when every token is a
+/// literal character (including single-character bracket classes such as
+/// `[[]`, `[*]`, `[.]`, `[.][.]`), without rejecting `.`/`..`.
+fn literal_glob_component_raw(component: &str) -> Option<String> {
     let chars: Vec<char> = component.chars().collect();
     let mut literal = String::new();
     let mut i = 0;
@@ -2340,6 +2335,19 @@ pub(crate) fn literal_glob_component(component: &str) -> Option<String> {
             }
         }
     }
+    Some(literal)
+}
+
+/// Return the literal path component a glob component matches when it has no
+/// wildcard semantics, accounting for bracket escapes such as `[[]`, `[*]`,
+/// `[?]`, and `[]]` (issue #1668 ninth review). A component with `*`, `?`, a
+/// negated class, a multi-character class/range, or an invalid class yields
+/// `None` (it is a real glob component and cannot be used as a literal walk
+/// prefix). `glob::Pattern` treats backslashes literally on Unix, so only
+/// bracket escapes are unescaped here, matching the shared validator and
+/// regex compiler.
+pub(crate) fn literal_glob_component(component: &str) -> Option<String> {
+    let literal = literal_glob_component_raw(component)?;
     if literal.is_empty() || literal == "." {
         return None;
     }
@@ -2350,6 +2358,18 @@ pub(crate) fn literal_glob_component(component: &str) -> Option<String> {
         return None;
     }
     Some(literal)
+}
+
+/// Whether a glob path component resolves exclusively to the current/root
+/// component (`.`) or parent component (`..`), including bracket-escaped
+/// spellings such as `[.]`, `[.][.]`, `[.].`, and `.[.]` (issue #1668
+/// eleventh review). Broad wildcard components (`*`, `**`, `[ab]`) and
+/// ordinary names such as `..foo` return false.
+pub(crate) fn glob_component_is_dot_or_parent(component: &str) -> bool {
+    if component == "." || component == ".." {
+        return true;
+    }
+    literal_glob_component_raw(component).is_some_and(|literal| literal == "." || literal == "..")
 }
 
 /// Shared glob validator used by static checks, the walker, and the DAG
@@ -2888,20 +2908,19 @@ fn protected_glob_matches_directory(
     if !has_glob_chars(output_pattern) {
         return false;
     }
-    let base = dir_path.trim_end_matches('/');
-    if base.is_empty() && !dir_path.starts_with('/') {
-        let normalized_pattern = normalize_glob_pattern(output_pattern);
-        let trimmed = normalized_pattern.trim_end_matches('/');
-        if normalized_pattern.starts_with('/')
-            || normalized_pattern
-                .split('/')
-                .any(|component| component == "..")
-            || trimmed.is_empty()
-            || trimmed == "."
-        {
-            return false;
-        }
+    let normalized_pattern = normalize_glob_pattern(output_pattern);
+    let trimmed = normalized_pattern.trim_end_matches('/');
+    if trimmed.is_empty()
+        || trimmed == "."
+        || normalized_pattern
+            .split('/')
+            .any(glob_component_is_dot_or_parent)
+    {
+        // Parent/root components (raw or bracket-escaped) cannot satisfy a
+        // directory containment claim (issue #1668 eleventh review).
+        return false;
     }
+    let base = dir_path.trim_end_matches('/');
     let relative_filter = filter.unwrap_or("**");
     let target = if base.is_empty() {
         if dir_path.starts_with('/') {
@@ -2913,7 +2932,12 @@ fn protected_glob_matches_directory(
         let escaped = glob::Pattern::escape(base);
         format!("{escaped}/{relative_filter}")
     };
-    shell_globs_overlap(output_pattern, &target)
+    if normalized_pattern.starts_with('/') != target.starts_with('/') {
+        // Containment is relative to the target directory: absolute and
+        // relative spellings cannot overlap.
+        return false;
+    }
+    shell_globs_overlap(&normalized_pattern, &target)
 }
 
 /// File extensions that mark a concrete input path as a file, not a
@@ -2930,8 +2954,9 @@ const KNOWN_FILE_EXTENSIONS: &[&str] = &[
 /// Heuristic: does this concrete input path refer to a directory?
 ///
 /// A declared [`FilePatterns::Dir`] input is always a directory; plain
-/// strings fall back to this check: an explicit trailing slash, or a last
-/// path component without a known file extension.
+/// strings fall back to this check: an explicit trailing slash, a trailing
+/// `/.` directory spelling, or a last path component without a known file
+/// extension (unknown extensions are conservative directory candidates).
 pub(crate) fn looks_like_directory(path: &str) -> bool {
     // A raw empty config-optional input contributes nothing — do not turn it
     // into the workdir root (issue #1668 tenth review).
@@ -2939,6 +2964,12 @@ pub(crate) fn looks_like_directory(path: &str) -> bool {
         return false;
     }
     if path.ends_with('/') {
+        return true;
+    }
+    // `file.txt/.` can only denote a directory even though the `.txt`
+    // component would otherwise look like a known file extension (issue
+    // #1668 eleventh review).
+    if path.trim_end_matches('/').ends_with("/.") {
         return true;
     }
     // Normalize path spelling first (`./ref`, `ref/.`, `./.`) so directory
@@ -3028,19 +3059,53 @@ impl InputPathKind {
     }
 
     /// Whether a declared directory input's path exists with a matching entry
-    /// under `dir`: a filter-less directory requires `dir.exists()`, while a
-    /// patterned directory requires `dir` to be a directory containing at
-    /// least one entry matching the filter (a valid filter with zero matches
-    /// or an invalid filter is missing). `None` for plain inputs, whose
-    /// existence is the caller's concern.
+    /// under `dir`: a filter-less directory requires a readable directory,
+    /// while a patterned directory requires a readable directory containing
+    /// at least one entry matching the filter (a valid filter with zero
+    /// matches or an invalid filter is missing). `None` for plain inputs,
+    /// whose existence is the caller's concern.
     #[must_use]
     pub fn dir_path_matches(&self, dir: &std::path::Path) -> Option<bool> {
         match self {
             Self::Plain => None,
             Self::Dir {
                 filter: Some(filter),
-            } => Some(dir.is_dir() && crate::executor::checkpoint::glob_matches_under(dir, filter)),
-            Self::Dir { filter: None } => Some(dir.exists()),
+            } => Some(
+                directory_input_is_readable(dir)
+                    && crate::executor::checkpoint::glob_matches_under(dir, filter),
+            ),
+            Self::Dir { filter: None } => Some(directory_input_is_readable(dir)),
+        }
+    }
+}
+
+/// Shared directory-root readability check: a directory input counts as
+/// present only when it is a directory and its root can actually be listed,
+/// matching the snapshot walk's root-read requirement (issue #1668 eleventh
+/// review).
+pub(crate) fn directory_input_is_readable(dir: &std::path::Path) -> bool {
+    dir.is_dir() && std::fs::read_dir(dir).is_ok()
+}
+
+/// Shared concrete-input existence probe used by validate/W020, readiness,
+/// SourceView, and optional gates. Declared directory inputs use
+/// [`InputPathKind::dir_path_matches`]; plain inputs keep file existence,
+/// except a directory-shaped plain path whose directory is unreadable (the
+/// snapshot walk refuses it, so dry-run/validate must agree) (issue #1668
+/// eleventh review).
+#[must_use]
+pub fn input_path_present(kind: &InputPathKind, input: &str, path: &std::path::Path) -> bool {
+    if input.is_empty() {
+        return false;
+    }
+    match kind {
+        InputPathKind::Dir { .. } => kind.dir_path_matches(path).unwrap_or(false),
+        InputPathKind::Plain => {
+            if looks_like_directory(input) && path.is_dir() {
+                directory_input_is_readable(path)
+            } else {
+                path.exists()
+            }
         }
     }
 }
@@ -3136,16 +3201,18 @@ impl DirectoryInputMatcher {
             return false;
         }
         let normalized_output = normalize_path_spelling(output);
-        if !self.dir_path.starts_with('/') {
-            // Relative directory inputs only match outputs that stay relative
-            // and cannot escape through `..` (issue #1668 tenth review).
-            if normalized_output.starts_with('/')
-                || normalized_output
-                    .split('/')
-                    .any(|component| component == "..")
-            {
-                return false;
-            }
+        if normalized_output
+            .split('/')
+            .any(|component| component == "..")
+        {
+            // Literal outputs may never escape through a parent component,
+            // including for absolute bases (issue #1668 eleventh review).
+            return false;
+        }
+        if !self.dir_path.starts_with('/') && normalized_output.starts_with('/') {
+            // Relative directory inputs only match relative outputs (issue
+            // #1668 tenth review).
+            return false;
         }
         if self.dir_path.is_empty() {
             // Relative root must still match a real path strictly below it;
@@ -5396,6 +5463,62 @@ mod tests {
         }
         assert!(!input_is_produced(&absolute, ".", InputPathKind::Plain));
         assert!(!input_is_produced(&parent, ".", InputPathKind::Plain));
+    }
+
+    #[test]
+    fn protected_glob_parent_components_do_not_satisfy_directory_inputs() {
+        let dir_filtered = InputPathKind::Dir {
+            filter: Some("**/*.txt".to_string()),
+        };
+        for (pattern, dir_path, kind) in [
+            ("ref/../*.txt", "ref", dir_filtered.clone()),
+            ("ref/[.][.]/*.txt", "ref", dir_filtered.clone()),
+            ("ref/[.]/*.txt", "ref", dir_filtered.clone()),
+            ("[.][.]/*.txt", ".", dir_filtered.clone()),
+            ("[.]/*.txt", ".", dir_filtered.clone()),
+            ("/tmp/ref/../*.txt", "/tmp/ref", dir_filtered.clone()),
+            ("ref/../*.txt", "ref", InputPathKind::Dir { filter: None }),
+            ("/tmp/ref/*.txt", "ref", dir_filtered.clone()),
+            ("ref/*.txt", "/tmp/ref", dir_filtered.clone()),
+        ] {
+            let mut produced = ProducedPaths::default();
+            produced.insert_protected(pattern.to_string());
+            assert!(
+                !input_is_produced_paths(&produced, dir_path, kind.clone()),
+                "pattern {pattern} must not satisfy dir {dir_path} ({kind:?})"
+            );
+        }
+
+        for (pattern, dir_path, kind) in [
+            ("*", ".", InputPathKind::Dir { filter: None }),
+            ("..foo/*.txt", ".", dir_filtered.clone()),
+            ("./ref/*.txt", "ref", dir_filtered.clone()),
+            ("ref/./*.txt", "ref", dir_filtered.clone()),
+            ("/tmp/ref/*.txt", "/tmp/ref", dir_filtered),
+        ] {
+            let mut produced = ProducedPaths::default();
+            produced.insert_protected(pattern.to_string());
+            assert!(
+                input_is_produced_paths(&produced, dir_path, kind.clone()),
+                "legitimate pattern {pattern} must satisfy dir {dir_path} ({kind:?})"
+            );
+        }
+        // Absolute literal outputs cannot escape their absolute directory.
+        let escaped: HashSet<String> = ["/tmp/ref/../other.txt".to_string()].into_iter().collect();
+        assert!(!input_is_produced(
+            &escaped,
+            "/tmp/ref",
+            InputPathKind::Dir { filter: None }
+        ));
+    }
+
+    #[test]
+    fn directory_heuristic_handles_trailing_dot_and_unknown_extension() {
+        assert!(looks_like_directory("missing_file.txt/."));
+        assert!(looks_like_directory("missing_file.txt/.//"));
+        assert!(!looks_like_directory("missing_file.txt"));
+        assert!(looks_like_directory("missing.custom"));
+        assert!(looks_like_directory("plain_dir"));
     }
 
     #[test]

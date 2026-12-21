@@ -2235,14 +2235,17 @@ symlinked directories with ancestor-chain cycle detection — distinct aliases
 are each enumerated while loops terminate; patterns whose literal root
 resolves through a loop alias to a lexical ancestor (for example
 `b/loop/**/*.txt` with `b/loop -> ..`) are excluded entirely rather than
-traversed. It skips unreadable child subtrees with a warning so readable
-matches survive; an unreadable literal root yields no matches
+traversed. It skips unreadable child subtrees with a warning (deduplicated per
+path) so readable matches survive; an unreadable literal root yields no matches
 (snapshot/collection reports the root read error), and non-recursive patterns
 keep `glob::glob` stat semantics, so `*/` can match an unreadable child
-directory that recursive `**/` skips. It excludes dangling symlinks and
-non-UTF-8 names so they never count as present, including in unfiltered
-directory scans (unfiltered `FilePatterns::Dir` manifests also track readable
-files under unreadable children); malformed filters such as `[abc`, `a**b`,
+directory that recursive `**/` skips. Unfiltered directory inputs require a
+readable root too, so an unreadable root is missing/skipped consistently
+across validate/W020, dry-run, readiness, SourceView, and run. It excludes
+dangling symlinks and non-UTF-8 names so they never count as present,
+including in unfiltered directory scans (unfiltered `FilePatterns::Dir`
+manifests also track readable files under unreadable children); malformed
+filters such as `[abc`, `a**b`,
 or classes containing `/` (`ref/[/]`, `ref/[a/b]`) match nothing and are
 unresolvable consistently across dry-run, validate, readiness, and run. A
 fixed directory name with glob
@@ -2727,11 +2730,15 @@ shell = "multiqc {input.path}"
 `pattern` is optional (omit it to track the whole directory). The explicit
 form always creates dependency edges to every producer writing under that
 directory — optionally filtered by the glob — while a bare-string input
-goes through a directory-vs-file heuristic (a trailing `/`, or a last
-component without a known file extension, reads as a directory). The
+goes through a directory-vs-file heuristic (a trailing `/`, a trailing `/.`,
+or a last component without a known file extension — unknown extensions are
+conservative directory candidates — reads as a directory). The
 heuristic cannot know that `results.txt` means a *directory* named
 `results.txt`; when a directory legitimately carries a file-like name,
-use the explicit form above or `depends_on`.
+use the explicit form above or `depends_on`. A directory input counts
+present only when the directory root is readable; an unreadable root is
+missing/skipped consistently across validate/W020, dry-run, readiness,
+SourceView, and run.
 
 A declared `pattern` restricts what counts as a present directory input: it
 is satisfied only when the directory exists and contains at least one entry

@@ -252,9 +252,7 @@ pub fn validate_pipeline(
                 base_dir
                     .map(|b| {
                         let path = b.join(&*expanded);
-                        input_kind
-                            .dir_path_matches(&path)
-                            .unwrap_or_else(|| path.exists())
+                        oxo_flow_core::dag::input_path_present(&input_kind, &expanded, &path)
                     })
                     .unwrap_or(false)
             };

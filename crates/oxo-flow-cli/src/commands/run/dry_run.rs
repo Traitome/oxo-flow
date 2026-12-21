@@ -1334,6 +1334,9 @@ async fn dry_run_command_inner(
                     &s,
                     &wildcard_values,
                 );
+                if expanded.is_empty() {
+                    continue;
+                }
                 let concrete = !expanded.contains('{')
                     && (is_dir_input
                         || !oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded));

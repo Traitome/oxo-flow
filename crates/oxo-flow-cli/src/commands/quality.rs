@@ -1381,9 +1381,7 @@ fn collect_missing_inputs(cfg: &WorkflowConfig, workflow_dir: &std::path::Path) 
             let input_present = if plain_glob_input {
                 false
             } else {
-                input_kind
-                    .dir_path_matches(&input_path)
-                    .unwrap_or_else(|| input_path.exists())
+                oxo_flow_core::dag::input_path_present(&input_kind, &expanded, &input_path)
             };
             if !input_present {
                 // Produced only when the EXPANDED workflow declares this

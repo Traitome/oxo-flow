@@ -3621,6 +3621,24 @@ fn glob_paths_for_pattern(
     Ok(matches)
 }
 
+/// Emit an unreadable-directory warning once per canonical path per process,
+/// so repeated internal resolution passes (readiness, validate, dry-run,
+/// snapshot, optional gates) do not duplicate the same line (issue #1668
+/// eleventh review).
+fn warn_unreadable_path_once(dir: &Path, context: &str, error: &dyn std::fmt::Display) {
+    static WARNED: std::sync::OnceLock<std::sync::Mutex<HashSet<PathBuf>>> =
+        std::sync::OnceLock::new();
+    let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let first = WARNED
+        .get_or_init(|| std::sync::Mutex::new(HashSet::new()))
+        .lock()
+        .map(|mut warned| warned.insert(key))
+        .unwrap_or(true);
+    if first {
+        tracing::warn!("{context} {}: {error}", dir.display());
+    }
+}
+
 /// Returns `Ok(false)` for an unreadable child directory (skipped, including
 /// its own match if it had matched) and `Ok(true)` for a readable directory;
 /// an unreadable root is an explicit `Err`.
@@ -3640,17 +3658,11 @@ fn walk_recursive_glob(
     let read_dir = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if !is_root => {
-            tracing::warn!(
-                "skipping unreadable recursive glob subtree {}: {error}",
-                dir.display()
-            );
+            warn_unreadable_path_once(dir, "skipping unreadable recursive glob subtree", &error);
             return Ok(false);
         }
         Err(error) => {
-            tracing::warn!(
-                "cannot read recursive glob directory {}: {error}",
-                dir.display()
-            );
+            warn_unreadable_path_once(dir, "cannot read recursive glob directory", &error);
             return Err(format!(
                 "glob error: cannot read directory {}: {error}",
                 dir.display()
@@ -3662,19 +3674,17 @@ fn walk_recursive_glob(
         match entry {
             Ok(entry) => entries.push(entry),
             Err(error) if is_root => {
-                tracing::warn!(
-                    "cannot read recursive glob directory {}: {error}",
-                    dir.display()
-                );
+                warn_unreadable_path_once(dir, "cannot read recursive glob directory", &error);
                 return Err(format!(
                     "glob error: cannot read directory {}: {error}",
                     dir.display()
                 ));
             }
             Err(error) => {
-                tracing::warn!(
-                    "skipping unreadable recursive glob entry in {}: {error}",
-                    dir.display()
+                warn_unreadable_path_once(
+                    dir,
+                    "skipping unreadable recursive glob entry in",
+                    &error,
                 );
             }
         }
@@ -3852,14 +3862,11 @@ fn walk_dir(
     let rd = match std::fs::read_dir(dir) {
         Ok(rd) => rd,
         Err(error) if !is_root => {
-            tracing::warn!(
-                "skipping unreadable input subdirectory {}: {error}",
-                dir.display()
-            );
+            warn_unreadable_path_once(dir, "skipping unreadable input subdirectory", &error);
             return Ok(());
         }
         Err(e) => {
-            tracing::warn!("cannot list input directory {}: {e}", dir.display());
+            warn_unreadable_path_once(dir, "cannot list input directory", &e);
             return Err(OxoFlowError::Execution {
                 rule: String::new(),
                 message: format!("cannot list input directory {}: {}", dir.display(), e),
@@ -3870,13 +3877,14 @@ fn walk_dir(
         let item = match item {
             Ok(item) => item,
             Err(e) if is_root => {
+                warn_unreadable_path_once(dir, "cannot list input directory", &e);
                 return Err(OxoFlowError::Execution {
                     rule: String::new(),
                     message: format!("cannot read directory {}: {}", dir.display(), e),
                 });
             }
             Err(e) => {
-                tracing::warn!("skipping unreadable entry in {}: {e}", dir.display());
+                warn_unreadable_path_once(dir, "skipping unreadable entry in", &e);
                 continue;
             }
         };
@@ -4084,14 +4092,15 @@ fn optional_missing_inputs_with_planned_impl(
             }
             continue;
         }
-        let disk_exists =
-            if let Some(present) = input_kind.dir_path_matches(&workdir.join(&expanded)) {
-                present
-            } else if is_glob_pattern(&expanded) && !expanded.ends_with('/') {
-                glob_matches_under(workdir, &expanded)
-            } else {
-                workdir.join(&expanded).exists()
-            };
+        let input_path = workdir.join(&expanded);
+        let disk_exists = if matches!(&input_kind, crate::dag::InputPathKind::Plain)
+            && is_glob_pattern(&expanded)
+            && !expanded.ends_with('/')
+        {
+            glob_matches_under(workdir, &expanded)
+        } else {
+            crate::dag::input_path_present(&input_kind, &expanded, &input_path)
+        };
         let exists = disk_exists
             || (!planned_produced.is_empty()
                 && crate::dag::input_is_produced_excluding_claims(
