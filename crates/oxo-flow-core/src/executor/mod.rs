@@ -93,7 +93,8 @@ pub use rule_logs::{
     tail_excerpt_bytes_from_env,
 };
 pub use security::{
-    sanitize_shell_command, validate_shell_safety, validate_shell_safety_in_workdir,
+    declared_output_root, sanitize_shell_command, validate_shell_safety,
+    validate_shell_safety_in_workdir, validate_shell_safety_in_workdir_with_declared,
     validate_wildcard_injection,
 };
 pub use workdir_lock::WorkdirLock;

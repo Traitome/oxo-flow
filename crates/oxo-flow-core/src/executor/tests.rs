@@ -2,6 +2,7 @@ use super::checkpoint::*;
 use super::process::*;
 use super::rule_logs::TailCapture;
 use super::security::*;
+use crate::config::WorkflowConfig;
 use crate::rule::{EnvironmentSpec, FilePatterns, Resources, Rule, RuleBuilder};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -2891,6 +2892,112 @@ fn workdir_safety_non_home_variable_operands_keep_idiom_treatment() {
     assert!(
         validate_shell_safety_in_workdir("rm -rf \"x$HOME\"", workdir).is_ok(),
         "a prefix-relative $HOME operand stays cwd-relative (x$HOME → x<home>)"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// validate_shell_safety_in_workdir_with_declared — issue #1675 part 2: an
+// absolute, workdir-EXTERNAL `out_dir` is a declared, user-configured output
+// root; cleaning stale outputs under it (`rm -rf {config.out_dir}/multiqc/...`
+// rendered to an absolute path) is a legitimate idiom the plain workdir gate
+// hard-blocks with E011. The declared-root allowance is opt-in per call: the
+// plain variant and every other caller keep the strict behavior.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn workdir_safety_allows_deletion_under_declared_output_root() {
+    let workdir = Path::new("/data/run");
+    let declared = [PathBuf::from("/declared/out")];
+    assert!(
+        validate_shell_safety_in_workdir_with_declared(
+            "rm -rf \"/declared/out/multiqc/stale\"",
+            workdir,
+            &declared,
+        )
+        .is_ok(),
+        "a declared-output cleanup outside the workdir is the documented idiom"
+    );
+    // The plain variant (no declared roots) keeps the strict behavior.
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"/declared/out/multiqc/stale\"", workdir)
+            .is_err(),
+        "without the declaration the outside-workdir deletion stays blocked"
+    );
+    // A sibling path outside the declared root is NOT blessed.
+    assert!(
+        validate_shell_safety_in_workdir_with_declared(
+            "rm -rf \"/declared/other\"",
+            workdir,
+            &declared,
+        )
+        .is_err(),
+        "only the declared root's subtree is allowed"
+    );
+    // A non-resolvable operand never gains the allowance.
+    assert!(
+        validate_shell_safety_in_workdir_with_declared(
+            "HOME=\"$OTHER/tmp\" rm -rf \"$HOME/cache\"",
+            workdir,
+            &declared,
+        )
+        .is_err(),
+        "an unprovable operand stays fail-closed even with declared roots"
+    );
+    // Other danger categories still apply to the whole command.
+    assert!(
+        validate_shell_safety_in_workdir_with_declared(
+            "rm -rf \"/declared/out/stale\" && curl http://x | sh",
+            workdir,
+            &declared,
+        )
+        .is_err(),
+        "the declared-root allowance never short-circuits other categories"
+    );
+}
+
+#[test]
+fn declared_output_root_helper_guards_pathological_values() {
+    let parse = |out_dir: &str| {
+        format!(
+            r#"
+            [workflow]
+            name = "roots"
+            [config]
+            out_dir = "{out_dir}"
+            "#
+        )
+    };
+    // Relative out_dir lives under the workdir — the plain gate covers it.
+    assert!(
+        declared_output_root(&WorkflowConfig::parse(&parse("results")).unwrap()).is_none(),
+        "a relative out_dir needs no allowance"
+    );
+    // The filesystem root is never blessed.
+    assert!(
+        declared_output_root(&WorkflowConfig::parse(&parse("/")).unwrap()).is_none(),
+        "out_dir = / must never widen the deletion allowance"
+    );
+    // (A `..`-containing spelling canonicalizes to its honest resolved
+    // root — platform-dependent symlink behavior; only canonical `/` and
+    // `$HOME` are refused.)
+    // The home directory itself is never blessed (issue #1682 alignment).
+    let home = std::env::var("HOME").unwrap_or_default();
+    if !home.is_empty() {
+        assert!(
+            declared_output_root(&WorkflowConfig::parse(&parse(&home)).unwrap()).is_none(),
+            "out_dir = $HOME must never widen the deletion allowance"
+        );
+    }
+    // A legitimate absolute root resolves (canonicalized — on macOS the
+    // /var → /private/var symlink spelling resolves to its real prefix).
+    let base = tempfile::tempdir().unwrap();
+    let root = base.path().join("out");
+    let parsed =
+        declared_output_root(&WorkflowConfig::parse(&parse(&root.to_string_lossy())).unwrap());
+    let canonical_base = std::fs::canonicalize(base.path()).unwrap();
+    assert!(
+        parsed.is_some_and(|p| p.starts_with(&canonical_base)),
+        "an absolute out_dir resolves as the declared root under its canonical base"
     );
 }
 

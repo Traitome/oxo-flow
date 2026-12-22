@@ -273,6 +273,12 @@ pub(crate) fn build_local_executor_setup(
         // usable base. A raw relative value would only resolve from the
         // invocation directory.
         workdir: effective_workdir(workdir, workdir_default)?,
+        // Issue #1675 part 2: the declared (absolute, possibly external)
+        // out_dir as the sole shell-safety cleanup allowance — stale-output
+        // cleanup under it outside the workdir is the documented idiom.
+        declared_output_roots: oxo_flow_core::executor::declared_output_root(config)
+            .into_iter()
+            .collect(),
         sensitive_values: sensitive_values.to_vec(),
         shell_prelude: config.defaults.shell_prelude.clone(),
         keep_going,

@@ -30,7 +30,7 @@ pub fn rule_report_caption(rule: &Rule, workdir: &Path) -> Option<String> {
 use super::checkpoint::{cleanup_temp_outputs, validate_outputs};
 use super::security::{
     sanitize_shell_command, sanitize_shell_command_detailed, validate_path_safety,
-    validate_shell_safety_in_workdir, validate_wildcard_injection,
+    validate_shell_safety_in_workdir_with_declared, validate_wildcard_injection,
 };
 
 /// Default interpreter mapping for script file extensions.
@@ -414,6 +414,14 @@ pub struct ExecutorConfig {
     pub max_jobs: usize,
     pub dry_run: bool,
     pub workdir: PathBuf,
+    /// Declared output roots for the shell-safety cleanup allowance
+    /// (issue #1675 part 2): a recursive deletion outside `workdir` but
+    /// under a declared root is the pipeline cleaning its own declared
+    /// (absolute, external) `out_dir` and is allowed with a warning.
+    /// Populated from `[config] out_dir` via
+    /// [`crate::executor::security::declared_output_root`]; empty keeps
+    /// the strict outside-workdir behavior.
+    pub declared_output_roots: Vec<PathBuf>,
     pub keep_going: bool,
     pub retry_count: u32,
     pub timeout: Option<std::time::Duration>,
@@ -547,6 +555,7 @@ impl Default for ExecutorConfig {
             max_jobs: 1,
             dry_run: false,
             workdir: std::env::current_dir().unwrap_or_default(),
+            declared_output_roots: Vec::new(),
             keep_going: false,
             retry_count: 0,
             timeout: None,
@@ -3004,6 +3013,7 @@ impl LocalExecutor {
                 &base_cmd,
                 wildcard_values,
                 &self.config.workdir,
+                &self.config.declared_output_roots,
             )?;
         }
 
@@ -3325,6 +3335,7 @@ impl LocalExecutor {
                     &base_cmd,
                     wildcard_values,
                     &self.config.workdir,
+                    &self.config.declared_output_roots,
                 )?;
             }
         }
@@ -3406,7 +3417,11 @@ impl LocalExecutor {
                     memory_mb: self.system_memory_mb,
                 },
             );
-            if let Err(e) = validate_shell_safety_in_workdir(&rendered, &self.config.workdir) {
+            if let Err(e) = validate_shell_safety_in_workdir_with_declared(
+                &rendered,
+                &self.config.workdir,
+                &self.config.declared_output_roots,
+            ) {
                 // Nothing ran yet — drop the empty scratch dir rather than
                 // leaking one per attempt (the lifecycle contract: no
                 // leftover dirs on paths where the shell never started).
@@ -4152,9 +4167,11 @@ impl LocalExecutor {
                 // shell (issue #1603): the environment wrapper is engine text,
                 // and scanning it false-warned on conda/pixi quote escaping.
                 if let Some(ref cmd) = command {
-                    if let Err(e) =
-                        validate_shell_safety_in_workdir(cmd, &self.config.workdir)
-                    {
+                    if let Err(e) = validate_shell_safety_in_workdir_with_declared(
+                        cmd,
+                        &self.config.workdir,
+                        &self.config.declared_output_roots,
+                    ) {
                         tracing::warn!(rule = %rule.name, error = %e, "dry-run: dangerous shell command detected");
                     }
                     // L2: warn about USER idioms only — the wrapper's own
@@ -5292,12 +5309,15 @@ fn validate_rendered_command(
     user_cmd: &str,
     wildcard_values: &HashMap<String, String>,
     workdir: &Path,
+    declared_output_roots: &[PathBuf],
 ) -> Result<()> {
     validate_instance_bindings(user_cmd, wildcard_values)?;
     // Workdir-aware check (issue #428): `rm -rf <workdir>/...` with an
     // absolute {config.out_dir} is a legitimate output cleanup idiom;
-    // deletions outside the workdir stay hard errors.
-    validate_shell_safety_in_workdir(user_cmd, workdir)?;
+    // deletions outside the workdir stay hard errors — except under a
+    // DECLARED output root (issue #1675 part 2: an absolute external
+    // out_dir's stale-output cleanup).
+    validate_shell_safety_in_workdir_with_declared(user_cmd, workdir, declared_output_roots)?;
     // #890 string batch: every wildcard instance of the same rule shares
     // the template's idioms, so the identical warning would re-print once
     // per instance (hundreds of lines for a fan-out rule). Emit each
@@ -9112,18 +9132,18 @@ mod tests {
             single_wrapped.contains("'\\''"),
             "precondition: conda escapes the trap apostrophes as '\\'': {single_wrapped}"
         );
-        validate_rendered_command(&rule, &single_wrapped, single, &values, workdir)
+        validate_rendered_command(&rule, &single_wrapped, single, &values, workdir, &[])
             .expect("the wrapper's quote escaping must not block the trap cleanup");
 
         let double = "trap \"rm -rf $SCRATCH\" EXIT";
         let double_wrapped = crate::environment::conda_wrap_named_env("conda", double, "e");
         assert!(double_wrapped.contains("conda run"), "{double_wrapped}");
-        validate_rendered_command(&rule, &double_wrapped, double, &values, workdir)
+        validate_rendered_command(&rule, &double_wrapped, double, &values, workdir, &[])
             .expect("double-quoted trap cleanup must pass with the wrapper");
 
         let evil = "rm -rf /";
         let evil_wrapped = crate::environment::conda_wrap_named_env("conda", evil, "e");
-        let err = validate_rendered_command(&rule, &evil_wrapped, evil, &values, workdir)
+        let err = validate_rendered_command(&rule, &evil_wrapped, evil, &values, workdir, &[])
             .expect_err("a conda-wrapped `rm -rf /` must still be rejected");
         assert!(
             err.to_string().contains("recursive deletion"),
@@ -9142,11 +9162,15 @@ mod tests {
             "precondition: conda escaping hides the value from the wrapper: {hostile_wrapped}"
         );
         let bindings = HashMap::from([("sample".to_string(), hostile.to_string())]);
-        let err =
-            validate_rendered_command(&rule, &hostile_wrapped, &hostile_user, &bindings, workdir)
-                .expect_err(
-                    "an apostrophe-bearing wildcard `$(` must be rejected under a conda wrapper",
-                );
+        let err = validate_rendered_command(
+            &rule,
+            &hostile_wrapped,
+            &hostile_user,
+            &bindings,
+            workdir,
+            &[],
+        )
+        .expect_err("an apostrophe-bearing wildcard `$(` must be rejected under a conda wrapper");
         assert!(
             err.to_string().contains("Wildcard injection detected"),
             "expected the wildcard-injection verdict, got: {err}"

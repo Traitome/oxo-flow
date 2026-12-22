@@ -68,6 +68,16 @@ safety gate is a heuristic that blocks known-dangerous targets, not a
 sandbox — move destructive steps into a script file or spell explicit
 workdir-scoped paths when in doubt.
 
+The cleanup allowance extends to a DECLARED output root (issue #1675):
+an absolute `[config] out_dir` outside the run workdir is the pipeline's
+own output tree, so a stale-output cleanup under it
+(`rm -rf {config.out_dir}/multiqc/...` rendered to an absolute path) is
+allowed with a warning naming the target. The root is refused when it
+resolves to `/` or the home directory (either would defeat the `$HOME`
+guarantee above), the allowance never covers an unresolvable operand,
+and the local `run`/`dry-run` gates are the only carriers — cluster
+`submit`/`--profile` job scripts keep the strict outside-workdir gate.
+
 Two unbalanced trap shapes are repaired rather than rejected. In the
 single-quoted trap idiom `trap 'rm -rf "$D"' EXIT`, the closing apostrophe
 rides along inside the captured operand (`"..." ' — five quote characters,
