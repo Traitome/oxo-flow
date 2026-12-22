@@ -20,9 +20,9 @@
       
       
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/dev/reference/web-api/" hreflang="en">
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/dev/reference/web-api/" hreflang="zh">
         
       
       
@@ -171,6 +171,7 @@
     
     
       
+
 <div class="md-header__option">
   <div class="md-select">
     
@@ -180,20 +181,12 @@
     <div class="md-select__inner">
       <ul class="md-select__list">
         
-        
-        
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/web-api/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/web-api/" hreflang="zh" lang="zh">
               简体中文
@@ -6923,69 +6916,124 @@ Returns structured pipeline: <code>pipeline_id</code>, <code>name</code>, <code>
 </span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>
 </span><span id="__span-20-4"><a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>{"toml_content": "&lt;TOML&gt;", "base_dir": "inputs"}
 </span></code></pre></div>
-Returns <code>{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }</code>.
 The endpoint reads <code>toml_content</code> (required) and <code>base_dir</code>; a <code>pipeline_id</code>
 is not resolved here — send the stored TOML itself. <code>base_dir</code> (optional,
-for missing-input and relative input-existence diagnostics) must be relative
-(no <code>..</code>) and resolves inside the acting user's workspace.</p>
+for missing-input, relative input-existence diagnostics, and symlink-output
+checks) must be a workspace-relative path: empty, <code>.</code>/<code>./</code>, trailing <code>/</code>,
+absolute paths, <code>..</code> components, and NUL bytes are rejected with
+<code>400 INVALID_BASE_DIR</code> (the directory need not exist); it resolves inside the
+acting user's workspace. When supplied, <code>base_dir</code> is installed on the parsed
+workflow before format validation (issue #1671), so W020 input-existence
+diagnostics, this endpoint's <code>missing_inputs</code> list, and <code>W046</code> symlink-output
+inspection all resolve relative to it. Without <code>base_dir</code>, <code>missing_inputs</code>
+and <code>W046</code> perform no filesystem probe (every unresolved concrete input is
+listed in <code>missing_inputs</code>), while the shared validator's W020 falls back to
+the server process working directory.</p>
+<p>Returns the CLI-shaped validation envelope (issue #81). In this example a
+rule declares <code>input = ["reads.fastq"]</code> and the request sets
+<code>base_dir: "inputs"</code>:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="p">{</span>
+</span><span id="__span-21-2"><a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="w">  </span><span class="nt">"valid"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-21-3"><a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="w">  </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-21-4"><a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-21-5"><a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="w">      </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"W020"</span><span class="p">,</span>
+</span><span id="__span-21-6"><a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a><span class="w">      </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"input file 'reads.fastq' does not exist"</span><span class="p">,</span>
+</span><span id="__span-21-7"><a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="w">      </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"align"</span><span class="p">,</span>
+</span><span id="__span-21-8"><a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a><span class="w">      </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"verify the file path relative to the workflow directory or ensure it is generated upstream"</span>
+</span><span id="__span-21-9"><a id="__codelineno-21-9" name="__codelineno-21-9" href="#__codelineno-21-9"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-21-10"><a id="__codelineno-21-10" name="__codelineno-21-10" href="#__codelineno-21-10"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-21-11"><a id="__codelineno-21-11" name="__codelineno-21-11" href="#__codelineno-21-11"></a><span class="w">  </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span>
+</span><span id="__span-21-12"><a id="__codelineno-21-12" name="__codelineno-21-12" href="#__codelineno-21-12"></a><span class="w">  </span><span class="nt">"dependencies"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+</span><span id="__span-21-13"><a id="__codelineno-21-13" name="__codelineno-21-13" href="#__codelineno-21-13"></a><span class="w">  </span><span class="nt">"missing_inputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"reads.fastq"</span><span class="p">],</span>
+</span><span id="__span-21-14"><a id="__codelineno-21-14" name="__codelineno-21-14" href="#__codelineno-21-14"></a><span class="w">  </span><span class="nt">"warnings"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-21-15"><a id="__codelineno-21-15" name="__codelineno-21-15" href="#__codelineno-21-15"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-21-16"><a id="__codelineno-21-16" name="__codelineno-21-16" href="#__codelineno-21-16"></a><span class="w">      </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"W001"</span><span class="p">,</span>
+</span><span id="__span-21-17"><a id="__codelineno-21-17" name="__codelineno-21-17" href="#__codelineno-21-17"></a><span class="w">      </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"workflow has no description"</span><span class="p">,</span>
+</span><span id="__span-21-18"><a id="__codelineno-21-18" name="__codelineno-21-18" href="#__codelineno-21-18"></a><span class="w">      </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+</span><span id="__span-21-19"><a id="__codelineno-21-19" name="__codelineno-21-19" href="#__codelineno-21-19"></a><span class="w">      </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"add description = \"...\" to the [workflow] section"</span>
+</span><span id="__span-21-20"><a id="__codelineno-21-20" name="__codelineno-21-20" href="#__codelineno-21-20"></a><span class="w">    </span><span class="p">},</span>
+</span><span id="__span-21-21"><a id="__codelineno-21-21" name="__codelineno-21-21" href="#__codelineno-21-21"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-21-22"><a id="__codelineno-21-22" name="__codelineno-21-22" href="#__codelineno-21-22"></a><span class="w">      </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"W046"</span><span class="p">,</span>
+</span><span id="__span-21-23"><a id="__codelineno-21-23" name="__codelineno-21-23" href="#__codelineno-21-23"></a><span class="w">      </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"declared output 'refs/reference.fa' of rule 'stage_ref' is a symlink with absolute target '/data/genome/ref.fa' — ..."</span><span class="p">,</span>
+</span><span id="__span-21-24"><a id="__codelineno-21-24" name="__codelineno-21-24" href="#__codelineno-21-24"></a><span class="w">      </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"stage_ref"</span><span class="p">,</span>
+</span><span id="__span-21-25"><a id="__codelineno-21-25" name="__codelineno-21-25" href="#__codelineno-21-25"></a><span class="w">      </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"replace the symlink output with a regular file (copy or reflink the target); ..."</span>
+</span><span id="__span-21-26"><a id="__codelineno-21-26" name="__codelineno-21-26" href="#__codelineno-21-26"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-21-27"><a id="__codelineno-21-27" name="__codelineno-21-27" href="#__codelineno-21-27"></a><span class="w">  </span><span class="p">]</span>
+</span><span id="__span-21-28"><a id="__codelineno-21-28" name="__codelineno-21-28" href="#__codelineno-21-28"></a><span class="p">}</span>
+</span></code></pre></div>
+<ul>
+<li><code>valid</code> — <code>true</code> when no error-severity diagnostic was reported.</li>
+<li><code>errors</code> — <code>ValidationError</code> array from the shared format-validation pass: blocking <code>E*</code> diagnostics, and also the warning-severity diagnostics that pass emits (for example absolute-path <code>W017</code>/<code>W018</code> and missing-input <code>W020</code>). W020 comes from the shared validator rather than this endpoint's <code>missing_inputs</code> pass, so the same path can appear in both; it follows the request <code>base_dir</code> when supplied (issue #1671) and falls back to the server working directory otherwise. A warning-severity entry does not make <code>valid</code> false. TOML syntax failures answer <code>valid: false</code> with a single <code>PARSE_ERROR</code> entry and its 1-based <code>line</code>.</li>
+<li><code>rules</code> — count of declared <code>[[rules]]</code>.</li>
+<li><code>dependencies</code> — sum of declared <code>depends_on</code> entries across rules.</li>
+<li><code>missing_inputs</code> — <code>{config.*}</code>-expanded declared input strings that no rule produces and that were not found relative to <code>base_dir</code>; values are not prefixed with <code>base_dir</code>. Inputs still containing a <code>{...}</code> wildcard template, <code>when</code>-gated-off rules, and syntactically valid shell-glob inputs are skipped; malformed globs stay listed. This endpoint's list is not full CLI parity yet: it does not materialize wildcard-bound paths, skip scatter-empty rules, separate optional rules (there is no <code>optional_skipped</code> field), or deduplicate entries (issue #1677 tracks alignment); producer matching uses the shared expanded producer sets — see <a href="../../commands/validate/">validate</a>.</li>
+<li><code>warnings</code> — non-blocking <code>ValidationError</code> entries from the shared lint pass (<code>W*</code> best-practice findings such as <code>W001</code>), plus <code>W046</code> symlink-output warnings from this endpoint's inspection relative to <code>base_dir</code> when supplied (an existing declared output that is an absolute or <code>..</code> symlink). Warnings never affect <code>valid</code>.</li>
+</ul>
+<p>Each <code>ValidationError</code> serializes <code>code</code>, <code>message</code>, <code>rule</code> (<code>string | null</code>),
+and <code>suggestion</code> (<code>string | null</code>), plus two optional fields omitted when
+absent: <code>coercion_rule</code> (synthesized conversion command for a fixable
+BioTypes violation, issue #1322) and <code>line</code> (1-based TOML line, set only on
+<code>PARSE_ERROR</code>).</p>
 <h3 id="prepare">Prepare<a class="headerlink" href="#prepare" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>POST /api/pipelines/prepare
-</span><span id="__span-21-2"><a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>Content-Type: application/json
-</span><span id="__span-21-3"><a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>
-</span><span id="__span-21-4"><a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>{"toml_content": "&lt;TOML&gt;", "resolve_wildcards": true, "apply_defaults": true}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>POST /api/pipelines/prepare
+</span><span id="__span-22-2"><a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>Content-Type: application/json
+</span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>
+</span><span id="__span-22-4"><a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>{"toml_content": "&lt;TOML&gt;", "resolve_wildcards": true, "apply_defaults": true}
 </span></code></pre></div>
 Expands wildcards, resolves environments. Returns <code>expanded_rules_count</code>, <code>wildcard_combinations</code>, <code>environment_setup_cmds</code>.</p>
 <h3 id="build-dag">Build DAG<a class="headerlink" href="#build-dag" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>POST /api/pipelines/dag
-</span><span id="__span-22-2"><a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>Content-Type: application/json
-</span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>
-</span><span id="__span-22-4"><a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>{"toml_content": "&lt;TOML&gt;"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>POST /api/pipelines/dag
+</span><span id="__span-23-2"><a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>Content-Type: application/json
+</span><span id="__span-23-3"><a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>
+</span><span id="__span-23-4"><a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a>{"toml_content": "&lt;TOML&gt;"}
 </span></code></pre></div>
 Returns <code>{ nodes, edges, parallel_groups, critical_path, metrics }</code> as structured JSON.
 The endpoint reads the inline <code>toml_content</code>; a <code>pipeline_id</code> is not
 resolved here (unlike <code>POST /api/ai/optimize</code>, <code>diff</code>, and <code>export</code>).</p>
 <h3 id="format">Format<a class="headerlink" href="#format" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>POST /api/pipelines/format
-</span><span id="__span-23-2"><a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>Content-Type: application/json
-</span><span id="__span-23-3"><a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>
-</span><span id="__span-23-4"><a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a>{"toml_content": "&lt;TOML&gt;"}
-</span></code></pre></div>
-Returns canonical TOML formatting.</p>
-<h3 id="lint">Lint<a class="headerlink" href="#lint" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>POST /api/pipelines/lint
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>POST /api/pipelines/format
 </span><span id="__span-24-2"><a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>Content-Type: application/json
 </span><span id="__span-24-3"><a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>
 </span><span id="__span-24-4"><a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>{"toml_content": "&lt;TOML&gt;"}
 </span></code></pre></div>
-Returns <code>{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }</code> — validation errors plus lint-level findings (e.g. missing description).</p>
-<h3 id="stats">Stats<a class="headerlink" href="#stats" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-25-1"><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>POST /api/pipelines/stats
+Returns canonical TOML formatting.</p>
+<h3 id="lint">Lint<a class="headerlink" href="#lint" title="Permanent link">#</a></h3>
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-25-1"><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>POST /api/pipelines/lint
 </span><span id="__span-25-2"><a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>Content-Type: application/json
 </span><span id="__span-25-3"><a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>
 </span><span id="__span-25-4"><a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>{"toml_content": "&lt;TOML&gt;"}
 </span></code></pre></div>
-Returns aggregate pipeline statistics.</p>
-<h3 id="diff">Diff<a class="headerlink" href="#diff" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-26-1"><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>POST /api/pipelines/diff
+Returns the same <code>ValidateResponse</code> envelope as Validate with <code>valid: true</code>,
+empty <code>errors</code>, and lint-level findings (e.g. missing description) in
+<code>warnings</code>; <code>rules</code> and <code>dependencies</code> are <code>0</code> and <code>missing_inputs</code> is empty.</p>
+<h3 id="stats">Stats<a class="headerlink" href="#stats" title="Permanent link">#</a></h3>
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-26-1"><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>POST /api/pipelines/stats
 </span><span id="__span-26-2"><a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>Content-Type: application/json
 </span><span id="__span-26-3"><a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>
-</span><span id="__span-26-4"><a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a>{"toml_a": "&lt;TOML A&gt;", "toml_b": "&lt;TOML B&gt;"}
+</span><span id="__span-26-4"><a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a>{"toml_content": "&lt;TOML&gt;"}
+</span></code></pre></div>
+Returns aggregate pipeline statistics.</p>
+<h3 id="diff">Diff<a class="headerlink" href="#diff" title="Permanent link">#</a></h3>
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-27-1"><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>POST /api/pipelines/diff
+</span><span id="__span-27-2"><a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>Content-Type: application/json
+</span><span id="__span-27-3"><a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>
+</span><span id="__span-27-4"><a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>{"toml_a": "&lt;TOML A&gt;", "toml_b": "&lt;TOML B&gt;"}
 </span></code></pre></div>
 Returns structured diffs: <code>{ diffs: [{ path, category, description, severity }] }</code>.</p>
 <h3 id="export">Export<a class="headerlink" href="#export" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-27-1"><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>POST /api/pipelines/export
-</span><span id="__span-27-2"><a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>Content-Type: application/json
-</span><span id="__span-27-3"><a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>
-</span><span id="__span-27-4"><a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>{"toml_content": "&lt;TOML&gt;", "format": "docker|singularity"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-28-1"><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>POST /api/pipelines/export
+</span><span id="__span-28-2"><a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>Content-Type: application/json
+</span><span id="__span-28-3"><a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>
+</span><span id="__span-28-4"><a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>{"toml_content": "&lt;TOML&gt;", "format": "docker|singularity"}
 </span></code></pre></div>
 Generates Dockerfile or Singularity definition. <code>format</code> must be <code>docker</code> or <code>singularity</code> (omitted defaults to <code>docker</code>); any other value answers <code>400 INVALID_FORMAT</code> — never a silent Dockerfile fallback.</p>
 <h3 id="list-save-get-update-delete">List / Save / Get / Update / Delete<a class="headerlink" href="#list-save-get-update-delete" title="Permanent link">#</a></h3>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-28-1"><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>GET    /api/pipelines              # List pipelines (most recent first, up to 100)
-</span><span id="__span-28-2"><a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>POST   /api/pipelines              # Save new pipeline
-</span><span id="__span-28-3"><a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>GET    /api/pipelines/{id}         # Get pipeline with TOML content
-</span><span id="__span-28-4"><a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>PUT    /api/pipelines/{id}         # Update pipeline
-</span><span id="__span-28-5"><a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a>DELETE /api/pipelines/{id}         # Delete pipeline
-</span><span id="__span-28-6"><a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a>POST   /api/pipelines/search       # Search by name, tags, content
+<div class="language-text highlight"><pre><span></span><code><span id="__span-29-1"><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>GET    /api/pipelines              # List pipelines (most recent first, up to 100)
+</span><span id="__span-29-2"><a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>POST   /api/pipelines              # Save new pipeline
+</span><span id="__span-29-3"><a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a>GET    /api/pipelines/{id}         # Get pipeline with TOML content
+</span><span id="__span-29-4"><a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a>PUT    /api/pipelines/{id}         # Update pipeline
+</span><span id="__span-29-5"><a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a>DELETE /api/pipelines/{id}         # Delete pipeline
+</span><span id="__span-29-6"><a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a>POST   /api/pipelines/search       # Search by name, tags, content
 </span></code></pre></div>
 <h4 id="visibility-policy">Visibility policy<a class="headerlink" href="#visibility-policy" title="Permanent link">#</a></h4>
 <p>Every list, read, and write route evaluates ONE exported predicate —
@@ -7045,22 +7093,22 @@ stays backward compatible:</p>
   answer with <code>ETag: "&lt;revision&gt;"</code> (e.g. <code>ETag: "7"</code>).</li>
 <li>To make a write conditional, echo that value in <code>If-Match</code>:</li>
 </ul>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-29-1"><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>PUT /api/pipelines/{id}
-</span><span id="__span-29-2"><a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>If-Match: "7"
-</span><span id="__span-29-3"><a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a>Content-Type: application/json
-</span><span id="__span-29-4"><a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a>
-</span><span id="__span-29-5"><a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a>{"toml_content": "&lt;TOML&gt;"}
+<div class="language-text highlight"><pre><span></span><code><span id="__span-30-1"><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>PUT /api/pipelines/{id}
+</span><span id="__span-30-2"><a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>If-Match: "7"
+</span><span id="__span-30-3"><a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>Content-Type: application/json
+</span><span id="__span-30-4"><a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a>
+</span><span id="__span-30-5"><a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a>{"toml_content": "&lt;TOML&gt;"}
 </span></code></pre></div>
 <p>The compare-and-swap is atomic in the storage backend — a single
 <code>UPDATE ... WHERE id = ? AND revision = ?</code> guarded by the rows-affected
 count, implemented in both the SQLite and PostgreSQL <code>StorageBackend</code> — not
 a read-then-write race. A stale validator changes nothing and answers:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-30-1"><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>HTTP/1.1 409 Conflict
-</span><span id="__span-30-2"><a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>
-</span><span id="__span-30-3"><a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>{"code": "PIPELINE_VERSION_CONFLICT",
-</span><span id="__span-30-4"><a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a> "message": "Pipeline &lt;id&gt; was modified by another writer",
-</span><span id="__span-30-5"><a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a> "detail": "expected revision 7 but the stored revision is 9",
-</span><span id="__span-30-6"><a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a> "suggestion": "Re-read GET /api/pipelines/&lt;id&gt; for its current ETag and retry with If-Match: \"9\"."}
+<div class="language-text highlight"><pre><span></span><code><span id="__span-31-1"><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>HTTP/1.1 409 Conflict
+</span><span id="__span-31-2"><a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>
+</span><span id="__span-31-3"><a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a>{"code": "PIPELINE_VERSION_CONFLICT",
+</span><span id="__span-31-4"><a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a> "message": "Pipeline &lt;id&gt; was modified by another writer",
+</span><span id="__span-31-5"><a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a> "detail": "expected revision 7 but the stored revision is 9",
+</span><span id="__span-31-6"><a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a> "suggestion": "Re-read GET /api/pipelines/&lt;id&gt; for its current ETag and retry with If-Match: \"9\"."}
 </span></code></pre></div>
 <p>A successful PUT answers <code>200</code> with the body and the NEW <code>ETag</code>. Omitting
 <code>If-Match</code> keeps the historical unconditional update for backward
@@ -7114,10 +7162,10 @@ residual matrix in <a href="#tenant-isolation-and-the-run-sandbox">Tenant isolat
 sandbox</a> says exactly what remains
 unenforced. Treat the boundary as real but conditional, not complete.</p>
 </blockquote>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-31-1"><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>POST /api/runs
-</span><span id="__span-31-2"><a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>Content-Type: application/json
-</span><span id="__span-31-3"><a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a>
-</span><span id="__span-31-4"><a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a>{"toml_content": "&lt;workflow TOML&gt;", "max_jobs": 4, "dry_run": false, "keep_going": false, "pipeline_id": "&lt;uuid&gt;", "cluster_id": "&lt;cluster-id&gt;", "samples": ["S1", "S2"], "targets": ["rule_name"], "include_files": {"envs/clinical/pixi.toml": "[env] ..."}, "config_overrides": ["min_quality=30"], "allow_protected_drift": false}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-32-1"><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>POST /api/runs
+</span><span id="__span-32-2"><a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a>Content-Type: application/json
+</span><span id="__span-32-3"><a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a>
+</span><span id="__span-32-4"><a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a>{"toml_content": "&lt;workflow TOML&gt;", "max_jobs": 4, "dry_run": false, "keep_going": false, "pipeline_id": "&lt;uuid&gt;", "cluster_id": "&lt;cluster-id&gt;", "samples": ["S1", "S2"], "targets": ["rule_name"], "include_files": {"envs/clinical/pixi.toml": "[env] ..."}, "config_overrides": ["min_quality=30"], "allow_protected_drift": false}
 </span></code></pre></div>
 <code>toml_content</code> is the workflow source (required — the run is created from
 it, not from a saved pipeline); <code>max_jobs</code>, <code>dry_run</code>, <code>keep_going</code>,
@@ -7431,7 +7479,7 @@ assets are ignored.</p>
   <a href="#cluster-connections-remote-execution">Cluster Connections</a>).</li>
 </ul>
 <h3 id="list-runs">List Runs<a class="headerlink" href="#list-runs" title="Permanent link">#</a></h3>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-32-1"><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>GET /api/runs?limit=100&amp;cursor=&lt;created_at&gt;&amp;status=&lt;status&gt;&amp;q=&lt;search&gt;
+<div class="language-text highlight"><pre><span></span><code><span id="__span-33-1"><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>GET /api/runs?limit=100&amp;cursor=&lt;created_at&gt;&amp;status=&lt;status&gt;&amp;q=&lt;search&gt;
 </span></code></pre></div>
 <p>Cursor pagination, not page numbers: pass the <code>created_at</code> of the last row
 of the previous page as <code>cursor</code> (<code>created_at &lt; cursor</code>). <code>limit</code> defaults
@@ -7439,38 +7487,38 @@ to 100 and is capped at 500. The response is the envelope
 <code>{ items, next_cursor, total }</code>, where <code>next_cursor: null</code> means the last
 page. Each item carries <code>dry_run</code> — see <a href="#run-detail">Run Detail</a>.</p>
 <h3 id="run-status">Run Status<a class="headerlink" href="#run-status" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-33-1"><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>GET /api/runs/{id}/status
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-34-1"><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a>GET /api/runs/{id}/status
 </span></code></pre></div>
 Real-time status: <code>{ status, phase, nodes: [{ rule, status, started_at, duration_ms, exit_code }], timeline, resources }</code>. A rule that did not run — when-gated off (<code>when_verdicts == false</code>) or abort-cancelled (<code>rule_runs</code> status <code>cancelled</code>, which records no set membership) — is surfaced as <code>skipped</code>, never as a forever-<code>pending</code> node. An existing-but-unreadable checkpoint answers <code>400 INVALID_CHECKPOINT</code> — see <a href="#checkpoint-read-gates">Checkpoint read gates</a>.</p>
 <p><strong>Continuation runs and status sources.</strong> <code>retry</code>, <code>apply-repair</code>, and <code>resume-checkpoint</code> spawn a NEW run row that continues in the PREDECESSOR's workdir and therefore shares its checkpoint. <code>status</code> follows the executor-owned run row: while the row is <code>queued</code>, <code>running</code>, or <code>paused</code> the endpoint reports that active status even when the shared checkpoint still carries the predecessor's failed node — this closes the first-poll window after spawn that used to answer <code>status: failed, phase: executing</code> while the new CLI was still parsing. <code>phase</code> comes from the same row, so status and phase agree. A terminal status (<code>completed</code>/<code>failed</code>/<code>cancelled</code>) is the executor's outcome for THIS run. The <code>nodes</code> table always reflects the workdir's latest checkpoint: after a successor rewrites it, a predecessor's node table can show the successor's final node states while the predecessor's own terminal <code>status</code> stays its historical outcome — predecessor rows are never rewritten, and their <code>failed_rules</code> view is likewise read from the shared checkpoint. Since issue #1520 OPT-07 the default payload carries NO <code>stdout_tail</code>/<code>stderr_tail</code> on failed nodes (a 1000-failed-node cohort measured at 110 KB default vs 4.3 MB with excerpts for every poller, and no SPA component reads them here); pass <code>?include=tails</code> to add the bounded excerpts, and read the full recorded tail per node from <a href="#per-node-tail">Per-node tail</a>.</p>
 <p>Timing guarantees for <code>nodes[]</code>: a terminal node that actually executed (<code>success</code>, <code>failed</code>, or run-level <code>cancelled</code>) reports <code>started_at</code> (RFC 3339 UTC) and <code>duration_ms</code> from the checkpoint's <code>rule_runs</code> start/end pair — completed rules pair the recorded start with their benchmark wall time; failed and cancelled rules derive the duration from the pair. Both fields are <code>null</code> when the underlying data genuinely does not exist: <code>pending</code>, <code>running</code>, <code>skipped</code>, synthetic "outputs up-to-date" completions (the rule did not execute in this run), and checkpoints written by engines predating the timestamp fields. The one legacy exception is a <code>success</code> node from an old checkpoint that recorded a benchmark but no start: it keeps the real <code>duration_ms</code> with <code>started_at: null</code> rather than fabricating a start.</p>
 <h3 id="dag-status">DAG Status<a class="headerlink" href="#dag-status" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-34-1"><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a>GET /api/runs/{id}/dag-status
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-35-1"><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a>GET /api/runs/{id}/dag-status
 </span></code></pre></div>
 DAG JSON with per-node live status. Color-coded: green=completed, blue=running, red=failed, gray=skipped or cancelled. Each node also carries the same <code>started_at</code>/<code>duration_ms</code> timing contract as <a href="#run-status">Run Status</a> (<code>started_at</code> is an RFC 3339 UTC timestamp, not a duration substitute). Like <code>/status</code>, the default payload omits <code>stdout_tail</code>/<code>stderr_tail</code>; pass <code>?include=tails</code> to add the bounded excerpts on failed nodes (issue #1520 OPT-07). Each node's <code>environment</code> is the backend kind the rule runs in (<code>conda</code>, <code>mamba</code>, <code>pixi</code>, <code>docker</code>, <code>singularity</code>, <code>venv</code>, <code>modules</code>, or <code>system</code>), resolved from the run's own pipeline snapshot the way the run resolves it — the same <code>WorkflowConfig::apply_defaults</code> call <code>run</code>/<code>dry-run</code> make, which folds the documented precedence onto each rule: <code>env_group</code> → the rule's inline environment → <code>[defaults] environment</code>. Because the monitor runs the same fold as execution, the label can never claim a wrapping the run does not perform. It is <code>null</code> only for a node that no longer maps to a snapshot rule (an orphaned instance of a workflow edited since the run), never a fabricated <code>system</code>. A rule killed because the <em>run</em> was cancelled reports <code>status: "cancelled"</code> — never <code>failed</code> — while a rule with its own recorded exit code stays <code>failed</code> even if the run was later cancelled. <code>metrics</code> partitions the node set exactly: <code>completed_nodes</code> counts successful rules only, and <code>skipped_nodes</code> (when-gated off or abort-cancelled siblings of a failed run) plus <code>cancelled_nodes</code> (run-level cancellations) keep <code>completed + failed + cancelled + running + pending + skipped == total_nodes</code> true at every instant. The ETA average is computed over successful nodes' durations — failures, skips, and cancellations never inflate it.</p>
 <h3 id="diagnostics">Diagnostics<a class="headerlink" href="#diagnostics" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-35-1"><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a>GET /api/runs/{id}/diagnostics
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-36-1"><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a>GET /api/runs/{id}/diagnostics
 </span></code></pre></div>
 Deterministic error analysis: <code>{ failed_nodes: [{ rule, error_pattern, likely_cause, suggestions, auto_fixable, fix_action, relevant_log_lines }], warnings, resource_bottlenecks }</code>. Uses 31 deterministic error patterns — zero AI in this endpoint. Diagnosis reads only the newest 256 KiB of <code>execution.log</code> (seek-based tail, torn first line dropped), never the whole file. The run report and the AI explain path (<code>POST /api/ai/explain</code>) share that exact <code>DIAGNOSTICS_LOG_TAIL_BYTES</code> window — the three surfaces cannot diverge.</p>
 <h3 id="run-detail">Run Detail<a class="headerlink" href="#run-detail" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-36-1"><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a>GET /api/runs/{id}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-37-1"><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>GET /api/runs/{id}
 </span></code></pre></div>
 The full run row: <code>{ id, user_id, pipeline_id, workflow_name, pipeline_snapshot, duration_secs, status, phase, dry_run, workdir, artifacts_incomplete, cluster_id, started_at, finished_at, created_at }</code> — the identity other run endpoints key off. <code>workflow_name</code> and <code>duration_secs</code> are the same values list items carry (<code>duration_secs</code> is the elapsed time between <code>started_at</code> and <code>finished_at</code>, <code>null</code> until the run finishes). (<code>pipeline_id</code>/<code>pipeline_snapshot</code> may be <code>null</code> for legacy rows; no <code>pid</code> — the host process id stays engine-internal.) <code>dry_run</code> mirrors the creation request (<code>true</code> for preview runs spawned by <code>dry_run: true</code>) and appears in both the list and detail responses — legacy rows created before the column existed read as <code>false</code>.</p>
 <p><code>artifacts_incomplete</code> (also on list items) is non-null only when a cluster run's result pull failed: the remote execution finished but its outputs could not be transferred back, so the local workdir — the source for the run's logs, preview and report — is missing or stale. It carries the pull error text (including the remote exit code and, for a rejected member such as an absolute/<code>..</code> symlink output, the offending member, target, policy, and remediation). Such a run is <strong>never</strong> reported as <code>completed</code>: it is failed through the same non-success path a non-zero remote exit uses, so <code>status</code> reads <code>failed</code> with <code>phase</code> <code>failed</code> and the reason is both logged and persisted here for the UI.</p>
 <p><code>cluster_id</code> (also on list items) records the cluster a run was routed to, persisted at dispatch. It is <code>null</code> for local runs and for runs that carry no web cluster-domain routing fact — retry re-executes locally, and a resume row also carries <code>null</code> even though the spawned CLI <code>resume</code> may re-attach through the checkpoint's recorded cluster profile. It is the durable source of truth for cancellation (see Cancel below): it survives a server restart, which the in-memory routing registry does not.</p>
 <h3 id="run-preview">Run Preview<a class="headerlink" href="#run-preview" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-37-1"><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>GET /api/runs/{id}/preview
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-38-1"><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a>GET /api/runs/{id}/preview
 </span></code></pre></div>
 The instance-level dry-run plan (<code>checkpoint_preview</code> + execution order), persisted by the executor as <code>dry-run-preview.json</code> when a dry-run completes. The preview is written atomically <strong>before</strong> a completed dry-run's terminal state is committed, so a client that observes such a run as terminal can read the preview immediately (the reverse order raced under load: a completed dry-run briefly answered <code>404 NO_PREVIEW</code>). The guarantee covers a dry-run finalized through the normal completion path: a run cancelled or failed before finalization never produces a preview, a preview outside the 16 MiB log-head window or behind an unreadable log head cannot be extracted, and a timed-out log-head read or a failed/timed-out preview write (each logged as a warning) leaves the run without one. Returns <code>404 NO_PREVIEW</code> for runs that never produced one, when the preview write failed, or when the workdir path is not a regular file (a rule-writable workdir may contain special files). A server-written preview file above 16 MiB returns <code>413 PREVIEW_TOO_LARGE</code>, and a preview document that cannot be parsed returns <code>500 PREVIEW_PARSE_ERROR</code>.</p>
 <h3 id="protected-tree-drift-preview">Protected-Tree Drift Preview<a class="headerlink" href="#protected-tree-drift-preview" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-38-1"><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a>GET /api/runs/{id}/protected-drift
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-39-1"><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a>GET /api/runs/{id}/protected-drift
 </span></code></pre></div>
 Read-only drift audit of the run's <code>[engine] protected_data_trees</code>. The response mirrors the CLI dry-run's <code>protected_tree_drift</code> object:</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-39-1"><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a><span class="p">{</span>
-</span><span id="__span-39-2"><a id="__codelineno-39-2" name="__codelineno-39-2" href="#__codelineno-39-2"></a><span class="w">  </span><span class="nt">"drifted_files"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"raw/S1.fq: 1024 B @&lt;baseline-time&gt; → 0 B @&lt;current-time&gt; (TRUNCATED)"</span><span class="p">],</span>
-</span><span id="__span-39-3"><a id="__codelineno-39-3" name="__codelineno-39-3" href="#__codelineno-39-3"></a><span class="w">  </span><span class="nt">"new_trees"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
-</span><span id="__span-39-4"><a id="__codelineno-39-4" name="__codelineno-39-4" href="#__codelineno-39-4"></a><span class="w">  </span><span class="nt">"warnings"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
-</span><span id="__span-39-5"><a id="__codelineno-39-5" name="__codelineno-39-5" href="#__codelineno-39-5"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-40-1"><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="p">{</span>
+</span><span id="__span-40-2"><a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a><span class="w">  </span><span class="nt">"drifted_files"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"raw/S1.fq: 1024 B @&lt;baseline-time&gt; → 0 B @&lt;current-time&gt; (TRUNCATED)"</span><span class="p">],</span>
+</span><span id="__span-40-3"><a id="__codelineno-40-3" name="__codelineno-40-3" href="#__codelineno-40-3"></a><span class="w">  </span><span class="nt">"new_trees"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+</span><span id="__span-40-4"><a id="__codelineno-40-4" name="__codelineno-40-4" href="#__codelineno-40-4"></a><span class="w">  </span><span class="nt">"warnings"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
+</span><span id="__span-40-5"><a id="__codelineno-40-5" name="__codelineno-40-5" href="#__codelineno-40-5"></a><span class="p">}</span>
 </span></code></pre></div>
 <ul>
 <li><code>drifted_files</code> — one human-readable line per drifted file (removed / added / changed, with <code>(TRUNCATED)</code> and <code>sha256:</code> labels — the same <code>ManifestChange::describe</code> rendering as the CLI dry-run and the run-gate refusal).</li>
@@ -7479,22 +7527,22 @@ Read-only drift audit of the run's <code>[engine] protected_data_trees</code>. T
 </ul>
 <p>The preview is <strong>read-only</strong>: unlike <code>oxo-flow run</code>, which persists new baselines into the checkpoint, nothing is recorded here — repeated calls are stable, and the checkpoint file is never created or modified. A run that is clean but not yet baselined reports empty <code>drifted_files</code> with a non-zero <code>new_trees</code>. The audit reads the tree as it exists <strong>now</strong>: files can still change between this call and the next run, which is exactly the window <code>allow_protected_drift</code> on Create Run covers. The declared trees come from the workflow the run executed (the persisted resolved snapshot / the run workdir sources, with the host document as fallback for single-document runs). It <strong>fails closed</strong>: if no workflow source can be loaded, the endpoint answers <code>500 {"code": "WORKFLOW_UNREADABLE", …}</code> instead of reporting a clean empty result — "could not read the declaration" is never presented as "no drift". Returns <code>404</code> for unknown or foreign runs; <code>503</code> when runs are not available on this backend.</p>
 <h3 id="provenance-verify">Provenance Verify<a class="headerlink" href="#provenance-verify" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-40-1"><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>GET /api/runs/{id}/provenance-verify
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-41-1"><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a>GET /api/runs/{id}/provenance-verify
 </span></code></pre></div>
 Audit the output-file checksums a run recorded into its checkpoint (CLI→web parity, <code>oxo-flow --json provenance verify &lt;checkpoint&gt;</code>). The endpoint shells out to the CLI binary against the run's <code>workdir/.oxo-flow/checkpoint.json</code> and forwards the verdict:</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-41-1"><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a><span class="p">{</span>
-</span><span id="__span-41-2"><a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a><span class="w">  </span><span class="nt">"checkpoint"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/abs/workdir/.oxo-flow/checkpoint.json"</span><span class="p">,</span>
-</span><span id="__span-41-3"><a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a><span class="w">  </span><span class="nt">"matched"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-</span><span id="__span-41-4"><a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a><span class="w">  </span><span class="nt">"mismatched"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
-</span><span id="__span-41-5"><a id="__codelineno-41-5" name="__codelineno-41-5" href="#__codelineno-41-5"></a><span class="w">  </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-</span><span id="__span-41-6"><a id="__codelineno-41-6" name="__codelineno-41-6" href="#__codelineno-41-6"></a><span class="w">  </span><span class="nt">"cleaned"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
-</span><span id="__span-41-7"><a id="__codelineno-41-7" name="__codelineno-41-7" href="#__codelineno-41-7"></a><span class="w">  </span><span class="nt">"ok"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-</span><span id="__span-41-8"><a id="__codelineno-41-8" name="__codelineno-41-8" href="#__codelineno-41-8"></a><span class="w">  </span><span class="nt">"entries"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-41-9"><a id="__codelineno-41-9" name="__codelineno-41-9" href="#__codelineno-41-9"></a><span class="w">    </span><span class="p">{</span><span class="nt">"file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gone.txt"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"missing"</span><span class="p">},</span>
-</span><span id="__span-41-10"><a id="__codelineno-41-10" name="__codelineno-41-10" href="#__codelineno-41-10"></a><span class="w">    </span><span class="p">{</span><span class="nt">"file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"out.txt"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"matched"</span><span class="p">,</span><span class="w"> </span><span class="nt">"expected"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"actual"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">}</span>
-</span><span id="__span-41-11"><a id="__codelineno-41-11" name="__codelineno-41-11" href="#__codelineno-41-11"></a><span class="w">  </span><span class="p">],</span>
-</span><span id="__span-41-12"><a id="__codelineno-41-12" name="__codelineno-41-12" href="#__codelineno-41-12"></a><span class="w">  </span><span class="nt">"workflow_content_check"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"matched"</span><span class="p">,</span><span class="w"> </span><span class="nt">"recorded"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"actual"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">}</span>
-</span><span id="__span-41-13"><a id="__codelineno-41-13" name="__codelineno-41-13" href="#__codelineno-41-13"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-42-1"><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a><span class="p">{</span>
+</span><span id="__span-42-2"><a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a><span class="w">  </span><span class="nt">"checkpoint"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/abs/workdir/.oxo-flow/checkpoint.json"</span><span class="p">,</span>
+</span><span id="__span-42-3"><a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a><span class="w">  </span><span class="nt">"matched"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+</span><span id="__span-42-4"><a id="__codelineno-42-4" name="__codelineno-42-4" href="#__codelineno-42-4"></a><span class="w">  </span><span class="nt">"mismatched"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+</span><span id="__span-42-5"><a id="__codelineno-42-5" name="__codelineno-42-5" href="#__codelineno-42-5"></a><span class="w">  </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+</span><span id="__span-42-6"><a id="__codelineno-42-6" name="__codelineno-42-6" href="#__codelineno-42-6"></a><span class="w">  </span><span class="nt">"cleaned"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+</span><span id="__span-42-7"><a id="__codelineno-42-7" name="__codelineno-42-7" href="#__codelineno-42-7"></a><span class="w">  </span><span class="nt">"ok"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-42-8"><a id="__codelineno-42-8" name="__codelineno-42-8" href="#__codelineno-42-8"></a><span class="w">  </span><span class="nt">"entries"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-42-9"><a id="__codelineno-42-9" name="__codelineno-42-9" href="#__codelineno-42-9"></a><span class="w">    </span><span class="p">{</span><span class="nt">"file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gone.txt"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"missing"</span><span class="p">},</span>
+</span><span id="__span-42-10"><a id="__codelineno-42-10" name="__codelineno-42-10" href="#__codelineno-42-10"></a><span class="w">    </span><span class="p">{</span><span class="nt">"file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"out.txt"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"matched"</span><span class="p">,</span><span class="w"> </span><span class="nt">"expected"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"actual"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">}</span>
+</span><span id="__span-42-11"><a id="__codelineno-42-11" name="__codelineno-42-11" href="#__codelineno-42-11"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-42-12"><a id="__codelineno-42-12" name="__codelineno-42-12" href="#__codelineno-42-12"></a><span class="w">  </span><span class="nt">"workflow_content_check"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"matched"</span><span class="p">,</span><span class="w"> </span><span class="nt">"recorded"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"actual"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">}</span>
+</span><span id="__span-42-13"><a id="__codelineno-42-13" name="__codelineno-42-13" href="#__codelineno-42-13"></a><span class="p">}</span>
 </span></code></pre></div>
 <ul>
 <li><code>entries</code> — one per audited file, flat (the CLI nests them under <code>verify</code> in its <code>--json</code> document); <code>status</code> is <code>matched</code>, <code>mismatched</code>, <code>missing</code> (vanished output), or <code>cleaned</code> (temporary output swept by the end-of-run gate). Checksums use the CLI's <code>sha256:&lt;hex&gt;</code> form.</li>
@@ -7504,19 +7552,19 @@ Audit the output-file checksums a run recorded into its checkpoint (CLI→web pa
 </ul>
 <p>Checksum tracking is opt-in: pass <code>"provenance": true</code> on Create Run (forwarded as the CLI's <code>--provenance</code>) so the run records <code>sha256</code> checksums of its outputs into the checkpoint. The endpoint is <strong>read-only</strong> — verification never mutates the checkpoint. The checkpoint lives in the run's own workdir (<code>runs/&lt;run_id&gt;/.oxo-flow/checkpoint.json</code>), which no later run writes to, so a run's recorded checksums stay auditable for the life of the run tree; only <code>retry</code> and <code>resume-checkpoint</code> continue in that directory, by design. Errors: <code>404 NOT_FOUND</code> (unknown/foreign run), <code>404 NO_WORKDIR</code> (run has no workdir), <code>404 NO_CHECKPOINT</code> (no checkpoint under the workdir), <code>400 INVALID_CHECKPOINT</code> (the CLI rejected the checkpoint as malformed), <code>500 PROVENANCE_VERIFY_ERROR</code> (CLI output unparseable — usually a stale binary; set <code>OXO_FLOW_BIN</code> to the current one), <code>503</code> when runs are not available on this backend.</p>
 <h3 id="ai-status">AI Status<a class="headerlink" href="#ai-status" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-42-1"><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>GET /api/runs/{id}/ai-status
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>GET /api/runs/{id}/ai-status
 </span></code></pre></div>
 Node-level execution statuses pulled from the run's checkpoint — the input the AI endpoints (explain/interpret) consume.</p>
 <h3 id="run-report">Run Report<a class="headerlink" href="#run-report" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>GET /api/runs/{id}/report
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>GET /api/runs/{id}/report
 </span></code></pre></div>
 The deterministic report object the report page renders: run identity, node statuses with timings, output file tree. Zero AI — the same object answers <code>report/ask</code> and feeds <code>report/visualize</code>. Like the diagnostics endpoint, the report summarizes only the newest 256 KiB of <code>execution.log</code>; the full log stays on <code>GET /api/runs/{id}/logs</code>. The report is <strong>failure-aware</strong>: a failed run's narrative headline names the failed rules and exit codes, and carries <code>run_status</code> + <code>failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]</code> from the checkpoint's structured failure data. <code>key_findings</code> are classified from the diagnostics engine's structured pattern ids — an OOM finding requires the engine's <code>oom_killed</code> pattern, which is emitted for exit 137/SIGKILL or for an OOM-killer log pattern matched <strong>together with</strong> an OOM exit code (137/9); an exit-3 rule that merely logs "out of memory" is not classified as OOM. Rule names and free text are never substring-matched, so a rule called <code>boom</code> that exits 3 is not a memory issue. <code>qc_summary.total_files</code> counts FILES (directories are reported separately in <code>qc_summary.directories</code>), matching the "Output Files" stat the report page renders.</p>
 <p>The normalized resource/cost ledger (<code>oxo-flow.resource-ledger/v1</code>) is a <strong>CLI surface</strong>: <code>oxo-flow report --run &lt;DIR&gt; --resource-ledger -f json|csv</code> (reconciliation against <code>--acct &lt;sacct.csv&gt;</code> is JSON-only — CSV + <code>--acct</code> fails closed as a usage error, because CSV cannot carry scheduler totals, reconciliation, or conflicts). This endpoint answers the SPA's report object and does not stream the ledger document; there is no ledger route. See <a href="../../commands/report/#resource-ledger-resource-ledger"><code>report</code></a> for the schema and unknown-vs-zero semantics, and <a href="../../how-to/run-on-cluster/#resource-ledger-and-scheduler-limits"><code>run-on-cluster</code></a> for the per-scheduler coverage matrix.</p>
 <h3 id="report-qa">Report Q&amp;A<a class="headerlink" href="#report-qa" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>POST /api/runs/{id}/report/ask
-</span><span id="__span-44-2"><a id="__codelineno-44-2" name="__codelineno-44-2" href="#__codelineno-44-2"></a>Content-Type: application/json
-</span><span id="__span-44-3"><a id="__codelineno-44-3" name="__codelineno-44-3" href="#__codelineno-44-3"></a>
-</span><span id="__span-44-4"><a id="__codelineno-44-4" name="__codelineno-44-4" href="#__codelineno-44-4"></a>{"question": "which rules failed and why"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>POST /api/runs/{id}/report/ask
+</span><span id="__span-45-2"><a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>Content-Type: application/json
+</span><span id="__span-45-3"><a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>
+</span><span id="__span-45-4"><a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a>{"question": "which rules failed and why"}
 </span></code></pre></div>
 Answers from the deterministic report (pattern matching over failed nodes, durations, file tree) — not an LLM call. Returns the answer string. On a failed run, EVERY question answers from the failure data (rule, exit code, bounded stderr excerpt — falling back to the stdout tail when stderr is empty) — never a completion claim.</p>
 <h3 id="run-status-exit-codes-and-failure-tails">Run Status exit codes and failure tails<a class="headerlink" href="#run-status-exit-codes-and-failure-tails" title="Permanent link">#</a></h3>
@@ -7575,17 +7623,17 @@ checkpoint answers from memory instead of re-parsing on every request
 <p>Cancel/retry/resume are unaffected: they re-read through the same
 stat-keyed readers, and the checkpoint they just wrote has a new identity.</p>
 <h3 id="report-visualization">Report Visualization<a class="headerlink" href="#report-visualization" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>POST /api/runs/{id}/report/visualize
-</span><span id="__span-45-2"><a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>Content-Type: application/json
-</span><span id="__span-45-3"><a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>
-</span><span id="__span-45-4"><a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a>{"type": "files" | "durations" | "volcano"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>POST /api/runs/{id}/report/visualize
+</span><span id="__span-46-2"><a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>Content-Type: application/json
+</span><span id="__span-46-3"><a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a>
+</span><span id="__span-46-4"><a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a>{"type": "files" | "durations" | "volcano"}
 </span></code></pre></div>
 Chart data built from real sources: <code>files</code> maps the run's file tree (<code>{name, size_bytes}</code>), everything else maps per-rule durations from the checkpoint — no canned rows. Accepted types are <code>files</code>, <code>durations</code>, <code>volcano</code>, <code>heatmap</code>, <code>coverage</code>, <code>pathway</code>, <code>bar</code>, and <code>line</code>; the type selects the dataset and is echoed in <code>chart_type</code>. Any other value answers <code>400 INVALID_CHART_TYPE</code> with the supported list — it is never echoed into a 200 spec.</p>
 <h3 id="smart-retry">Smart Retry<a class="headerlink" href="#smart-retry" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>POST /api/runs/{id}/retry
-</span><span id="__span-46-2"><a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>Content-Type: application/json
-</span><span id="__span-46-3"><a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a>
-</span><span id="__span-46-4"><a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a>{"skip_succeeded": true}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-47-1"><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>POST /api/runs/{id}/retry
+</span><span id="__span-47-2"><a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a>Content-Type: application/json
+</span><span id="__span-47-3"><a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a>
+</span><span id="__span-47-4"><a id="__codelineno-47-4" name="__codelineno-47-4" href="#__codelineno-47-4"></a>{"skip_succeeded": true}
 </span></code></pre></div>
 The retry spawns a real run, so it pays the same runs-per-minute
 limiter and the same atomic quota admission as run creation — a retry that
@@ -7675,10 +7723,10 @@ remaining completed rules — the pre-verification reuse estimate; strict
 manifest verification can still re-run one of them (and its completed
 downstream).</p>
 <h3 id="apply-reviewed-repair">Apply Reviewed Repair<a class="headerlink" href="#apply-reviewed-repair" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-47-1"><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>POST /api/runs/{id}/apply-repair
-</span><span id="__span-47-2"><a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a>Content-Type: application/json
-</span><span id="__span-47-3"><a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a>
-</span><span id="__span-47-4"><a id="__codelineno-47-4" name="__codelineno-47-4" href="#__codelineno-47-4"></a>{"patch": "&lt;complete repaired .oxoflow workflow TOML&gt;"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-48-1"><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>POST /api/runs/{id}/apply-repair
+</span><span id="__span-48-2"><a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>Content-Type: application/json
+</span><span id="__span-48-3"><a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a>
+</span><span id="__span-48-4"><a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a>{"patch": "&lt;complete repaired .oxoflow workflow TOML&gt;"}
 </span></code></pre></div>
 Applies a <strong>reviewed</strong> repair patch to a terminal FAILED run's workflow
 . The <code>patch</code> is a whole
@@ -7708,12 +7756,12 @@ to do so, alongside retry and resume-checkpoint — because the CLI apply path's
 verification rerun is checkpoint-driven. The audit middleware records the
 mutation with <strong>required</strong> durability (same class as retry/cancel).</p>
 <p>Returns:</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-48-1"><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a><span class="p">{</span>
-</span><span id="__span-48-2"><a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a><span class="w">  </span><span class="nt">"run_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;new run id&gt;"</span><span class="p">,</span>
-</span><span id="__span-48-3"><a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a><span class="w">  </span><span class="nt">"repair_source_run"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;the failed run&gt;"</span><span class="p">,</span>
-</span><span id="__span-48-4"><a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a><span class="w">  </span><span class="nt">"patch_path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;workdir&gt;/.oxo-flow/reviewed-repair-&lt;run_id&gt;.oxoflow"</span><span class="p">,</span>
-</span><span id="__span-48-5"><a id="__codelineno-48-5" name="__codelineno-48-5" href="#__codelineno-48-5"></a><span class="w">  </span><span class="nt">"note"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Run &lt;new run id&gt; re-attempts the failed workflow with the reviewed patch..."</span>
-</span><span id="__span-48-6"><a id="__codelineno-48-6" name="__codelineno-48-6" href="#__codelineno-48-6"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-49-1"><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a><span class="p">{</span>
+</span><span id="__span-49-2"><a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a><span class="w">  </span><span class="nt">"run_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;new run id&gt;"</span><span class="p">,</span>
+</span><span id="__span-49-3"><a id="__codelineno-49-3" name="__codelineno-49-3" href="#__codelineno-49-3"></a><span class="w">  </span><span class="nt">"repair_source_run"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;the failed run&gt;"</span><span class="p">,</span>
+</span><span id="__span-49-4"><a id="__codelineno-49-4" name="__codelineno-49-4" href="#__codelineno-49-4"></a><span class="w">  </span><span class="nt">"patch_path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;workdir&gt;/.oxo-flow/reviewed-repair-&lt;run_id&gt;.oxoflow"</span><span class="p">,</span>
+</span><span id="__span-49-5"><a id="__codelineno-49-5" name="__codelineno-49-5" href="#__codelineno-49-5"></a><span class="w">  </span><span class="nt">"note"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Run &lt;new run id&gt; re-attempts the failed workflow with the reviewed patch..."</span>
+</span><span id="__span-49-6"><a id="__codelineno-49-6" name="__codelineno-49-6" href="#__codelineno-49-6"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>The <code>REPAIR_APPLIED</code> / <code>REPAIR_RERUN_*</code> outcome is produced <strong>during</strong> the
 spawned run (the verification rerun executes real rules), so this endpoint
@@ -7727,23 +7775,23 @@ without a workdir), <code>404 NO_CHECKPOINT</code> (no checkpoint under the work
 <code>400 INVALID_PATCH</code> (the patch is not a parseable workflow document), <code>503</code>
 when runs are not available on this backend.</p>
 <h3 id="repair-record">Repair Record<a class="headerlink" href="#repair-record" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-49-1"><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>GET /api/runs/{id}/repair
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-50-1"><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>GET /api/runs/{id}/repair
 </span></code></pre></div>
 Reads the checkpoint's <code>repair_record</code> — the same
 <code>REPAIR_APPLIED</code> / <code>REPAIR_RERUN_*</code> contract the CLI narrates and persists,
 served verbatim through the engine's own checkpoint loader:</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-50-1"><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="p">{</span>
-</span><span id="__span-50-2"><a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a><span class="w">  </span><span class="nt">"run_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;id&gt;"</span><span class="p">,</span>
-</span><span id="__span-50-3"><a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a><span class="w">  </span><span class="nt">"checkpoint_present"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-</span><span id="__span-50-4"><a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a><span class="w">  </span><span class="nt">"repair_record"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-50-5"><a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a><span class="w">    </span><span class="nt">"applied"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-</span><span id="__span-50-6"><a id="__codelineno-50-6" name="__codelineno-50-6" href="#__codelineno-50-6"></a><span class="w">    </span><span class="nt">"session_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"reviewed-patch"</span><span class="p">,</span>
-</span><span id="__span-50-7"><a id="__codelineno-50-7" name="__codelineno-50-7" href="#__codelineno-50-7"></a><span class="w">    </span><span class="nt">"rerun_attempted"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-</span><span id="__span-50-8"><a id="__codelineno-50-8" name="__codelineno-50-8" href="#__codelineno-50-8"></a><span class="w">    </span><span class="nt">"rerun_succeeded"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-</span><span id="__span-50-9"><a id="__codelineno-50-9" name="__codelineno-50-9" href="#__codelineno-50-9"></a><span class="w">    </span><span class="nt">"detail"</span><span class="p">:</span><span class="w"> </span><span class="s2">"verification rerun completed the workflow"</span><span class="p">,</span>
-</span><span id="__span-50-10"><a id="__codelineno-50-10" name="__codelineno-50-10" href="#__codelineno-50-10"></a><span class="w">    </span><span class="nt">"timestamp"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;rfc3339&gt;"</span>
-</span><span id="__span-50-11"><a id="__codelineno-50-11" name="__codelineno-50-11" href="#__codelineno-50-11"></a><span class="w">  </span><span class="p">}</span>
-</span><span id="__span-50-12"><a id="__codelineno-50-12" name="__codelineno-50-12" href="#__codelineno-50-12"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-51-1"><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="p">{</span>
+</span><span id="__span-51-2"><a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a><span class="w">  </span><span class="nt">"run_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;id&gt;"</span><span class="p">,</span>
+</span><span id="__span-51-3"><a id="__codelineno-51-3" name="__codelineno-51-3" href="#__codelineno-51-3"></a><span class="w">  </span><span class="nt">"checkpoint_present"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-51-4"><a id="__codelineno-51-4" name="__codelineno-51-4" href="#__codelineno-51-4"></a><span class="w">  </span><span class="nt">"repair_record"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-51-5"><a id="__codelineno-51-5" name="__codelineno-51-5" href="#__codelineno-51-5"></a><span class="w">    </span><span class="nt">"applied"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-51-6"><a id="__codelineno-51-6" name="__codelineno-51-6" href="#__codelineno-51-6"></a><span class="w">    </span><span class="nt">"session_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"reviewed-patch"</span><span class="p">,</span>
+</span><span id="__span-51-7"><a id="__codelineno-51-7" name="__codelineno-51-7" href="#__codelineno-51-7"></a><span class="w">    </span><span class="nt">"rerun_attempted"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-51-8"><a id="__codelineno-51-8" name="__codelineno-51-8" href="#__codelineno-51-8"></a><span class="w">    </span><span class="nt">"rerun_succeeded"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-51-9"><a id="__codelineno-51-9" name="__codelineno-51-9" href="#__codelineno-51-9"></a><span class="w">    </span><span class="nt">"detail"</span><span class="p">:</span><span class="w"> </span><span class="s2">"verification rerun completed the workflow"</span><span class="p">,</span>
+</span><span id="__span-51-10"><a id="__codelineno-51-10" name="__codelineno-51-10" href="#__codelineno-51-10"></a><span class="w">    </span><span class="nt">"timestamp"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;rfc3339&gt;"</span>
+</span><span id="__span-51-11"><a id="__codelineno-51-11" name="__codelineno-51-11" href="#__codelineno-51-11"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-51-12"><a id="__codelineno-51-12" name="__codelineno-51-12" href="#__codelineno-51-12"></a><span class="p">}</span>
 </span></code></pre></div>
 <p><code>repair_record</code> is <code>null</code> when no repair was ever applied (legacy
 checkpoints load with <code>None</code>); <code>checkpoint_present: false</code> distinguishes "no
@@ -7753,7 +7801,7 @@ lands in the same field, so the web client can verify and audit a repair
 that happened anywhere. Errors: <code>404 NOT_FOUND</code> (unknown/foreign run), <code>503</code>
 when runs are not available on this backend.</p>
 <h3 id="cancel">Cancel<a class="headerlink" href="#cancel" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-51-1"><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a>POST /api/runs/{id}/cancel
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-52-1"><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>POST /api/runs/{id}/cancel
 </span></code></pre></div>
 Cancels a running/pending run. The response is
 <code>{run_id, status, cancelled_at, unresolved_jobs}</code>.</p>
@@ -7770,8 +7818,8 @@ whose configuration was deleted out from under the run, and a DB error
 resolving the cluster. Treat a non-empty <code>unresolved_jobs</code> as "the kill was
 attempted but not verified" and follow up on the named job.</p>
 <h3 id="pause-resume">Pause / Resume<a class="headerlink" href="#pause-resume" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-52-1"><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>POST /api/runs/{id}/pause
-</span><span id="__span-52-2"><a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a>POST /api/runs/{id}/resume
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-53-1"><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a>POST /api/runs/{id}/pause
+</span><span id="__span-53-2"><a id="__codelineno-53-2" name="__codelineno-53-2" href="#__codelineno-53-2"></a>POST /api/runs/{id}/resume
 </span></code></pre></div>
 Pauses a running run (<code>{"reason": "..."}</code> optional; other body fields are
 ignored) and resumes it. On <strong>resume</strong>, a <code>from_rule</code> field is rejected with
@@ -7802,12 +7850,12 @@ handlers are therefore idempotent under concurrent same-target requests and neve
 leave a terminal row whose process is frozen (or a paused row whose process is
 running).</p>
 <h3 id="logs">Logs<a class="headerlink" href="#logs" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-53-1"><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a>GET /api/runs/{id}/logs
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-54-1"><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a>GET /api/runs/{id}/logs
 </span></code></pre></div>
 Returns the execution log text — bounded to the newest 8 MiB with an explicit <code>[log truncated …]</code> marker line when the log is larger (buffering a multi-GB log per request was a memory-amplification surface). Read the full file from the run workdir when the marker appears.</p>
 <h3 id="per-node-tail">Per-node tail<a class="headerlink" href="#per-node-tail" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-54-1"><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a>GET /api/runs/{id}/nodes/{rule}/tail
-</span><span id="__span-54-2"><a id="__codelineno-54-2" name="__codelineno-54-2" href="#__codelineno-54-2"></a>GET /api/runs/{id}/nodes/{rule}/tail?stream=stdout
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-55-1"><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a>GET /api/runs/{id}/nodes/{rule}/tail
+</span><span id="__span-55-2"><a id="__codelineno-55-2" name="__codelineno-55-2" href="#__codelineno-55-2"></a>GET /api/runs/{id}/nodes/{rule}/tail?stream=stdout
 </span></code></pre></div>
 The full recorded stdout/stderr tail of ONE rule instance (issue #1520 OPT-07) — the read surface for the evidence the polled status/DAG/instance responses omit by default. <code>{rule}</code> is the checkpoint's expanded instance name (<code>align_S1</code>); <code>stream</code> is <code>stderr</code> (default) or <code>stdout</code>, and any other value answers <code>400 INVALID_TAIL_STREAM</code>. The response is <code>{rule, stream, source, tail, note?}</code>:</p>
 <ul>
@@ -7818,12 +7866,12 @@ The full recorded stdout/stderr tail of ONE rule instance (issue #1520 OPT-07) �
 </ul>
 <p>Errors: <code>404 NODE_NOT_FOUND</code> (no execution record for that rule/instance in the checkpoint), <code>404 NO_WORKDIR</code>, <code>404 NO_CHECKPOINT</code>, <code>400 INVALID_CHECKPOINT</code> (see <a href="#checkpoint-read-gates">Checkpoint read gates</a>), <code>400 INVALID_TAIL_STREAM</code>, <code>404</code> for unknown or foreign runs.</p>
 <h3 id="results">Results<a class="headerlink" href="#results" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-55-1"><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a>GET /api/runs/{id}/results
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-56-1"><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>GET /api/runs/{id}/results
 </span></code></pre></div>
 Returns output file tree with sizes and types.</p>
 <h3 id="files-download-preview-zip">Files — download / preview / zip<a class="headerlink" href="#files-download-preview-zip" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-56-1"><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>GET /api/runs/{id}/files?path=&lt;relative-path&gt;
-</span><span id="__span-56-2"><a id="__codelineno-56-2" name="__codelineno-56-2" href="#__codelineno-56-2"></a>GET /api/runs/{id}/files?path=&lt;relative-path&gt;&amp;preview=true
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-57-1"><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>GET /api/runs/{id}/files?path=&lt;relative-path&gt;
+</span><span id="__span-57-2"><a id="__codelineno-57-2" name="__codelineno-57-2" href="#__codelineno-57-2"></a>GET /api/runs/{id}/files?path=&lt;relative-path&gt;&amp;preview=true
 </span></code></pre></div>
 The read-only result-delivery layer:</p>
 <ul>
@@ -7849,7 +7897,7 @@ The read-only result-delivery layer:</p>
   instead of saving an empty file</li>
 </ul>
 <h3 id="instances">Instances<a class="headerlink" href="#instances" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-57-1"><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>GET /api/runs/{id}/instances
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-58-1"><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a>GET /api/runs/{id}/instances
 </span></code></pre></div>
 The sample×rule instance table: every expanded instance the checkpoint
 knows about (<code>qc_auto-discovered_S1</code> → rule <code>qc</code>, group <code>auto-discovered</code>,
@@ -7858,8 +7906,8 @@ under which rule failed". Like <code>/status</code>, the default rows omit
 <code>stderr_tail</code>/<code>stdout_tail</code>; pass <code>?include=tails</code> to add the bounded
 excerpts (issue #1520 OPT-07).</p>
 <h3 id="upload-list-user-inputs">Upload &amp; list user inputs<a class="headerlink" href="#upload-list-user-inputs" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-58-1"><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a>POST /api/files        # multipart: field "path" (optional subdir) + file parts
-</span><span id="__span-58-2"><a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a>GET  /api/files        # list the acting user's uploaded inputs (recursive, ≤ 1000 entries)
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-59-1"><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a>POST /api/files        # multipart: field "path" (optional subdir) + file parts
+</span><span id="__span-59-2"><a id="__codelineno-59-2" name="__codelineno-59-2" href="#__codelineno-59-2"></a>GET  /api/files        # list the acting user's uploaded inputs (recursive, ≤ 1000 entries)
 </span></code></pre></div>
 Uploads land in <code>workspace/users/&lt;user&gt;/inputs/</code> (chunked to disk, 8 GiB
 per-file cap). A request whose body is not a readable
@@ -7873,103 +7921,103 @@ removed and never silently reported as complete.</p>
 <hr />
 <h2 id="data-discovery">Data Discovery<a class="headerlink" href="#data-discovery" title="Permanent link">#</a></h2>
 <h3 id="analyze-data">Analyze Data<a class="headerlink" href="#analyze-data" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-59-1"><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a>POST /api/data/analyze
-</span><span id="__span-59-2"><a id="__codelineno-59-2" name="__codelineno-59-2" href="#__codelineno-59-2"></a>Content-Type: application/json
-</span><span id="__span-59-3"><a id="__codelineno-59-3" name="__codelineno-59-3" href="#__codelineno-59-3"></a>
-</span><span id="__span-59-4"><a id="__codelineno-59-4" name="__codelineno-59-4" href="#__codelineno-59-4"></a>{"paths": ["data/*.fastq.gz", "data/bams"], "max_depth": 2}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-60-1"><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a>POST /api/data/analyze
+</span><span id="__span-60-2"><a id="__codelineno-60-2" name="__codelineno-60-2" href="#__codelineno-60-2"></a>Content-Type: application/json
+</span><span id="__span-60-3"><a id="__codelineno-60-3" name="__codelineno-60-3" href="#__codelineno-60-3"></a>
+</span><span id="__span-60-4"><a id="__codelineno-60-4" name="__codelineno-60-4" href="#__codelineno-60-4"></a>{"paths": ["data/*.fastq.gz", "data/bams"], "max_depth": 2}
 </span></code></pre></div>
 Deterministic file scanning + format inference + pipeline recommendation. Returns <code>{ files: [{ path, size, format, format_confidence, paired_with?, sample_name? }], summary, suggested_workflow }</code>.</p>
 <p>Each <code>paths</code> entry is a workspace-relative file, directory, or glob (absolute paths and <code>..</code> are rejected; a trailing <code>/</code> is accepted for a directory). Globs expand against real files; a named directory is walked recursively, descending at most <code>max_depth</code> levels below it (<code>0</code> = only its direct files; omitted = 2). Entries reached through a glob or directory walk are echoed as workspace-relative paths; a directly named file echoes the client's own text.</p>
 <p><strong>The scanner never follows symlinks.</strong> An explicitly named file or directory that is, or runs through, a symlink is rejected with <code>400 DATA_ERROR</code> — the message names only the client-supplied path, never the link target. During a directory walk or a glob expansion, symlink entries are skipped and never descended (a glob whose literal prefix is a symlink is rejected outright), so an outside tree is neither read nor named. A path that does not exist, a glob that matches nothing, or an unreadable directory also answers a structured <code>400 DATA_ERROR</code> — the endpoint never returns a fabricated row for pattern text. Format detection uses the REAL file's extension (<code>filename extension matching</code>, <strong>not AI</strong>). <code>sample_name</code> is the real name with a paired-end marker (<code>_R1</code>/<code>_R2</code>, <code>_1.</code>/<code>_2.</code>) or else its recognized extension (<code>.fastq.gz</code>, <code>.fq.gz</code>, <code>.bam</code>, <code>.txt</code>, …) stripped. When there is NO paired-end marker and the extension is not in the format table, <code>sample_name</code> is <code>null</code> rather than a made-up stem — <code>mystery.xyz</code> reports <code>null</code>, while <code>mystery_R1.xyz</code> still reports <code>mystery</code> because the marker wins. <code>paired_with</code> echoes the mate's path when the scanned set contains a mutual pair and both files share a detected, non-unknown format; it is <code>null</code> otherwise. A scan finding more than 10 000 UNIQUE files — including a long explicit <code>paths</code> list, not just directory walks and globs; a file reached through several patterns or a directory matched by several <code>**</code> levels counts once — is a <code>400</code>, never a silently truncated list. A scan VISITING more than 10 000 unique directories — even directories that contain no files — is likewise a <code>400</code>: that bound limits the scan's work, so a pathological tree cannot make the endpoint arbitrarily slow before the file cap is reachable.</p>
 <h3 id="reference-discovery">Reference Discovery<a class="headerlink" href="#reference-discovery" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-60-1"><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a>POST /api/data/reference
-</span><span id="__span-60-2"><a id="__codelineno-60-2" name="__codelineno-60-2" href="#__codelineno-60-2"></a>Content-Type: application/json
-</span><span id="__span-60-3"><a id="__codelineno-60-3" name="__codelineno-60-3" href="#__codelineno-60-3"></a>
-</span><span id="__span-60-4"><a id="__codelineno-60-4" name="__codelineno-60-4" href="#__codelineno-60-4"></a>{"genome": "hg38", "components": ["fasta", "gtf", "star_index"]}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-61-1"><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a>POST /api/data/reference
+</span><span id="__span-61-2"><a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a>Content-Type: application/json
+</span><span id="__span-61-3"><a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a>
+</span><span id="__span-61-4"><a id="__codelineno-61-4" name="__codelineno-61-4" href="#__codelineno-61-4"></a>{"genome": "hg38", "components": ["fasta", "gtf", "star_index"]}
 </span></code></pre></div>
 Finds installed reference genome components and reports missing ones with download commands.</p>
 <h3 id="reference-status">Reference Status<a class="headerlink" href="#reference-status" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-61-1"><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a>GET /api/data/reference/status
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-62-1"><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a>GET /api/data/reference/status
 </span></code></pre></div>
 Which common reference genomes have their expected components present at the standard <code>/data/references/</code> locations — the deterministic counterpart to the POST discovery above. Probed components per genome: <code>hg38</code> and <code>mm10</code> check <code>genome.fa</code>, <code>star</code> (STAR index directory) and <code>genes.gtf</code>; <code>mm39</code> checks only <code>genome.fa</code> and <code>star</code> (the <code>[[references]]</code> auto-build needs no annotation to construct an index). A genome counts as <code>installed</code> only when at least one probed component exists; builds with nothing on disk are reported under <code>missing_genomes</code>. Response shape (<code>components</code> is a legacy alias of <code>found</code> — both carry the absolute paths that exist on disk):</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-62-1"><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a>{
-</span><span id="__span-62-2"><a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a>  "installed": [
-</span><span id="__span-62-3"><a id="__codelineno-62-3" name="__codelineno-62-3" href="#__codelineno-62-3"></a>    { "genome": "hg38", "components": ["/data/references/hg38/genome.fa", "..."],
-</span><span id="__span-62-4"><a id="__codelineno-62-4" name="__codelineno-62-4" href="#__codelineno-62-4"></a>      "found": ["..."], "missing_components": ["..."] }
-</span><span id="__span-62-5"><a id="__codelineno-62-5" name="__codelineno-62-5" href="#__codelineno-62-5"></a>  ],
-</span><span id="__span-62-6"><a id="__codelineno-62-6" name="__codelineno-62-6" href="#__codelineno-62-6"></a>  "missing_genomes": ["mm39"],
-</span><span id="__span-62-7"><a id="__codelineno-62-7" name="__codelineno-62-7" href="#__codelineno-62-7"></a>  "missing": ["/data/references/mm39/genome.fa"],
-</span><span id="__span-62-8"><a id="__codelineno-62-8" name="__codelineno-62-8" href="#__codelineno-62-8"></a>  "download_commands": ["# mm39: stage the expected files under /data/references/mm39 (genome.fa, STAR index) ..."]
-</span><span id="__span-62-9"><a id="__codelineno-62-9" name="__codelineno-62-9" href="#__codelineno-62-9"></a>}
+<div class="language-text highlight"><pre><span></span><code><span id="__span-63-1"><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a>{
+</span><span id="__span-63-2"><a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a>  "installed": [
+</span><span id="__span-63-3"><a id="__codelineno-63-3" name="__codelineno-63-3" href="#__codelineno-63-3"></a>    { "genome": "hg38", "components": ["/data/references/hg38/genome.fa", "..."],
+</span><span id="__span-63-4"><a id="__codelineno-63-4" name="__codelineno-63-4" href="#__codelineno-63-4"></a>      "found": ["..."], "missing_components": ["..."] }
+</span><span id="__span-63-5"><a id="__codelineno-63-5" name="__codelineno-63-5" href="#__codelineno-63-5"></a>  ],
+</span><span id="__span-63-6"><a id="__codelineno-63-6" name="__codelineno-63-6" href="#__codelineno-63-6"></a>  "missing_genomes": ["mm39"],
+</span><span id="__span-63-7"><a id="__codelineno-63-7" name="__codelineno-63-7" href="#__codelineno-63-7"></a>  "missing": ["/data/references/mm39/genome.fa"],
+</span><span id="__span-63-8"><a id="__codelineno-63-8" name="__codelineno-63-8" href="#__codelineno-63-8"></a>  "download_commands": ["# mm39: stage the expected files under /data/references/mm39 (genome.fa, STAR index) ..."]
+</span><span id="__span-63-9"><a id="__codelineno-63-9" name="__codelineno-63-9" href="#__codelineno-63-9"></a>}
 </span></code></pre></div>
 <p><code>download_commands</code> carries staging <em>guidance</em>, not fetchable URLs: oxo-flow hosts no reference mirror. Point users at <code>reference_dir</code> + <code>[[references]]</code> auto-build in the workflow format for index construction.</p>
 <h3 id="data-perception">Data Perception<a class="headerlink" href="#data-perception" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-63-1"><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a>POST /api/data/perceive
-</span><span id="__span-63-2"><a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a>Content-Type: application/json
-</span><span id="__span-63-3"><a id="__codelineno-63-3" name="__codelineno-63-3" href="#__codelineno-63-3"></a>
-</span><span id="__span-63-4"><a id="__codelineno-63-4" name="__codelineno-63-4" href="#__codelineno-63-4"></a>{"paths": ["data/"], "description": "RNA-seq paired-end human samples"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-64-1"><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a>POST /api/data/perceive
+</span><span id="__span-64-2"><a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a>Content-Type: application/json
+</span><span id="__span-64-3"><a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>
+</span><span id="__span-64-4"><a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a>{"paths": ["data/"], "description": "RNA-seq paired-end human samples"}
 </span></code></pre></div>
 Data-profiling report built from paths (the SAME scanner as <code>/api/data/analyze</code>, with its glob/directory/max_depth semantics) or from a natural-language description. Powers the "what data do I have" panel. Path input fails closed exactly like Analyze Data: a nonexistent/unreadable path or a glob matching nothing is a structured <code>400 DATA_ERROR</code>, never a level-3 report with a fabricated "Scanned N files" claim. An existing path containing zero files is reported honestly (level 3, <code>Scanned 0 files</code>, a warning) with no format/<code>paired_end</code>/adapter claims. The old Level-1 "inferred from filenames" fallback is gone: it claimed files that never existed.</p>
 <h3 id="samplesheet-parsing">Samplesheet Parsing<a class="headerlink" href="#samplesheet-parsing" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-64-1"><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a>POST /api/data/samplesheet/parse
-</span><span id="__span-64-2"><a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a>Content-Type: application/json
-</span><span id="__span-64-3"><a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>
-</span><span id="__span-64-4"><a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a>{"content": "sample,fastq_r1,fastq_r2,condition\nS1,a_R1.fastq.gz,a_R2.fastq.gz,ctrl"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-65-1"><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a>POST /api/data/samplesheet/parse
+</span><span id="__span-65-2"><a id="__codelineno-65-2" name="__codelineno-65-2" href="#__codelineno-65-2"></a>Content-Type: application/json
+</span><span id="__span-65-3"><a id="__codelineno-65-3" name="__codelineno-65-3" href="#__codelineno-65-3"></a>
+</span><span id="__span-65-4"><a id="__codelineno-65-4" name="__codelineno-65-4" href="#__codelineno-65-4"></a>{"content": "sample,fastq_r1,fastq_r2,condition\nS1,a_R1.fastq.gz,a_R2.fastq.gz,ctrl"}
 </span></code></pre></div>
 Parses pasted CSV/TSV samplesheet content into the standard column structure (<code>sample</code>, <code>fastq_r1</code>, <code>fastq_r2</code>, <code>condition</code>). The delimiter is detected from the header line — a tab makes it a TSV, otherwise a comma (semicolon-separated sheets are not supported and are rejected, not silently split on commas). Columns are mapped by header NAME, so a reordered standard sheet parses correctly; unknown columns are echoed in <code>detected_headers</code>. Returns <code>{ format: "standard", samples: [...], samples_count, detected_headers }</code> — the bridge from a spreadsheet to <code>[[sample_groups]]</code>. Malformed content is a structured <code>400 INVALID_SAMPLESHEET</code>, never a silent misparse: empty content, a header without a <code>sample</code>/<code>sample_name</code> column, a ragged row, an empty sample id, or a field that <strong>begins</strong> with a quote (the message names the row — the header is row 1). RFC 4180 quoting is deliberately not supported — a header or value that begins with <code>"</code> is rejected rather than silently keeping the quotes or splitting an embedded comma (re-export the sheet unquoted). A quote or backslash <strong>inside</strong> an unquoted field is literal data and is kept (sample ids such as <code>S"quote</code> parse; the TOML insertion step escapes them). A leading UTF-8 BOM is stripped, and a header-only sheet parses as zero samples.</p>
 <h3 id="verify-data">Verify Data<a class="headerlink" href="#verify-data" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-65-1"><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a>POST /api/data/verify
-</span><span id="__span-65-2"><a id="__codelineno-65-2" name="__codelineno-65-2" href="#__codelineno-65-2"></a>Content-Type: application/json
-</span><span id="__span-65-3"><a id="__codelineno-65-3" name="__codelineno-65-3" href="#__codelineno-65-3"></a>
-</span><span id="__span-65-4"><a id="__codelineno-65-4" name="__codelineno-65-4" href="#__codelineno-65-4"></a>{"tree": "inputs/delivery-2026-10", "md5_content": "d41d8cd98f00b204e9800998ecf8427e  raw/S1.fq\nd41d8cd98f00b204e9800998ecf8427e  raw/S2.fq\n"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-66-1"><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a>POST /api/data/verify
+</span><span id="__span-66-2"><a id="__codelineno-66-2" name="__codelineno-66-2" href="#__codelineno-66-2"></a>Content-Type: application/json
+</span><span id="__span-66-3"><a id="__codelineno-66-3" name="__codelineno-66-3" href="#__codelineno-66-3"></a>
+</span><span id="__span-66-4"><a id="__codelineno-66-4" name="__codelineno-66-4" href="#__codelineno-66-4"></a>{"tree": "inputs/delivery-2026-10", "md5_content": "d41d8cd98f00b204e9800998ecf8427e  raw/S1.fq\nd41d8cd98f00b204e9800998ecf8427e  raw/S2.fq\n"}
 </span></code></pre></div>
 Audits a delivered data tree against a vendor md5 sidecar — the web slice of the CLI's <code>oxo-flow verify-data</code> command. <code>tree</code> is workspace-relative (uploads live under <code>inputs/</code>, run workdirs under <code>runs/&lt;id&gt;/</code>; absolute paths and <code>..</code> are rejected). The sidecar arrives inline in the standard <code>md5sum</code> text format and is staged server-side; the CLI subprocess streams an md5 over every file.</p>
 <p>Response is HTTP 200 even when drift is found — the counts ARE the finding:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-66-1"><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a>{
-</span><span id="__span-66-2"><a id="__codelineno-66-2" name="__codelineno-66-2" href="#__codelineno-66-2"></a>  "tree": "inputs/delivery-2026-10",
-</span><span id="__span-66-3"><a id="__codelineno-66-3" name="__codelineno-66-3" href="#__codelineno-66-3"></a>  "matched": 12, "mismatched": 1, "missing": 0, "extra": 1,
-</span><span id="__span-66-4"><a id="__codelineno-66-4" name="__codelineno-66-4" href="#__codelineno-66-4"></a>  "entries": [
-</span><span id="__span-66-5"><a id="__codelineno-66-5" name="__codelineno-66-5" href="#__codelineno-66-5"></a>    {"file": "raw/S1.fq", "status": "matched", "expected": "d41d...", "actual": "d41d..."},
-</span><span id="__span-66-6"><a id="__codelineno-66-6" name="__codelineno-66-6" href="#__codelineno-66-6"></a>    {"file": "raw/S2.fq", "status": "mismatched", "expected": "aa...", "actual": "bb..."},
-</span><span id="__span-66-7"><a id="__codelineno-66-7" name="__codelineno-66-7" href="#__codelineno-66-7"></a>    {"file": "raw/unlisted.txt", "status": "extra", "actual": "cc..."}
-</span><span id="__span-66-8"><a id="__codelineno-66-8" name="__codelineno-66-8" href="#__codelineno-66-8"></a>  ]
-</span><span id="__span-66-9"><a id="__codelineno-66-9" name="__codelineno-66-9" href="#__codelineno-66-9"></a>}
+<div class="language-text highlight"><pre><span></span><code><span id="__span-67-1"><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a>{
+</span><span id="__span-67-2"><a id="__codelineno-67-2" name="__codelineno-67-2" href="#__codelineno-67-2"></a>  "tree": "inputs/delivery-2026-10",
+</span><span id="__span-67-3"><a id="__codelineno-67-3" name="__codelineno-67-3" href="#__codelineno-67-3"></a>  "matched": 12, "mismatched": 1, "missing": 0, "extra": 1,
+</span><span id="__span-67-4"><a id="__codelineno-67-4" name="__codelineno-67-4" href="#__codelineno-67-4"></a>  "entries": [
+</span><span id="__span-67-5"><a id="__codelineno-67-5" name="__codelineno-67-5" href="#__codelineno-67-5"></a>    {"file": "raw/S1.fq", "status": "matched", "expected": "d41d...", "actual": "d41d..."},
+</span><span id="__span-67-6"><a id="__codelineno-67-6" name="__codelineno-67-6" href="#__codelineno-67-6"></a>    {"file": "raw/S2.fq", "status": "mismatched", "expected": "aa...", "actual": "bb..."},
+</span><span id="__span-67-7"><a id="__codelineno-67-7" name="__codelineno-67-7" href="#__codelineno-67-7"></a>    {"file": "raw/unlisted.txt", "status": "extra", "actual": "cc..."}
+</span><span id="__span-67-8"><a id="__codelineno-67-8" name="__codelineno-67-8" href="#__codelineno-67-8"></a>  ]
+</span><span id="__span-67-9"><a id="__codelineno-67-9" name="__codelineno-67-9" href="#__codelineno-67-9"></a>}
 </span></code></pre></div>
 <p><code>status</code> vocabulary: <code>matched</code>, <code>mismatched</code> (includes unreadable files, with a <code>note</code>), <code>missing</code>, <code>extra</code> (present but unlisted — always non-compliant). An <code>extra</code> entry may carry a <code>note</code> instead of an <code>actual</code> checksum in two cases: the file could not be read for checksumming, or a subdirectory of the tree could not be traversed at all (<code>tree walk failed</code> note — the audit is incomplete, the named path may be a directory, and the verdict has already failed with exit-equivalent <code>extra &gt; 0</code>). An empty <code>md5_content</code> is rejected up front with <code>400 INVALID_SIDECAR</code> (<code>md5_content is empty — provide the vendor sidecar text</code>) — the web endpoint never fabricates an all-zero audit for an empty sidecar. A sidecar the CLI hard-rejects (malformed line, duplicate path, traversal) yields <code>400 INVALID_SIDECAR</code> with the CLI's stderr as detail. HTTP errors are otherwise reserved for infrastructure problems: <code>400 INVALID_TREE</code> (unknown path or traversal), <code>500 VERIFY_ERROR</code> (spawn failure or unparseable CLI output). Errors use the structured <code>{code, message, detail, suggestion}</code> shape. The inline sidecar counts against the server's default ~2 MiB JSON body limit (~50k entries); larger sidecars should be split by directory.</p>
 <hr />
 <h2 id="templates">Templates<a class="headerlink" href="#templates" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-67-1"><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a>GET    /api/templates
-</span><span id="__span-67-2"><a id="__codelineno-67-2" name="__codelineno-67-2" href="#__codelineno-67-2"></a>POST   /api/templates
-</span><span id="__span-67-3"><a id="__codelineno-67-3" name="__codelineno-67-3" href="#__codelineno-67-3"></a>GET    /api/templates/{id}
-</span><span id="__span-67-4"><a id="__codelineno-67-4" name="__codelineno-67-4" href="#__codelineno-67-4"></a>DELETE /api/templates/{id}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-68-1"><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a>GET    /api/templates
+</span><span id="__span-68-2"><a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a>POST   /api/templates
+</span><span id="__span-68-3"><a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a>GET    /api/templates/{id}
+</span><span id="__span-68-4"><a id="__codelineno-68-4" name="__codelineno-68-4" href="#__codelineno-68-4"></a>DELETE /api/templates/{id}
 </span></code></pre></div>
 Built-in and user-created pipeline templates. System templates are read-only. The list endpoint does not accept filter query parameters.</p>
 <hr />
 <h2 id="plugins">Plugins<a class="headerlink" href="#plugins" title="Permanent link">#</a></h2>
 <h3 id="validate-plugin">Validate Plugin<a class="headerlink" href="#validate-plugin" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-68-1"><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a>POST /api/plugins/validate
-</span><span id="__span-68-2"><a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a>Content-Type: application/json
-</span><span id="__span-68-3"><a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a>
-</span><span id="__span-68-4"><a id="__codelineno-68-4" name="__codelineno-68-4" href="#__codelineno-68-4"></a>{"manifest": {"name": "...", "version": "1.0", "plugin_type": "rule"}, "trusted_keys": {"key1": "hex..."}}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-69-1"><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>POST /api/plugins/validate
+</span><span id="__span-69-2"><a id="__codelineno-69-2" name="__codelineno-69-2" href="#__codelineno-69-2"></a>Content-Type: application/json
+</span><span id="__span-69-3"><a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>
+</span><span id="__span-69-4"><a id="__codelineno-69-4" name="__codelineno-69-4" href="#__codelineno-69-4"></a>{"manifest": {"name": "...", "version": "1.0", "plugin_type": "rule"}, "trusted_keys": {"key1": "hex..."}}
 </span></code></pre></div>
 Validates a plugin manifest and optionally verifies its HMAC signature against trusted keys. Returns <code>{ valid, name, version, plugin_type, signature_valid, errors }</code>.</p>
 <hr />
 <h2 id="ai-phase-2-calls-deterministic-apis-above">AI (Phase 2 — calls deterministic APIs above)<a class="headerlink" href="#ai-phase-2-calls-deterministic-apis-above" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-69-1"><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>POST /api/ai/translate          # NL intent → validated .oxoflow (JSON response)
-</span><span id="__span-69-2"><a id="__codelineno-69-2" name="__codelineno-69-2" href="#__codelineno-69-2"></a>POST /api/ai/translate/stream   # Same, streamed over SSE (progress → done events)
-</span><span id="__span-69-3"><a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>POST /api/ai/explain            # Explain run failure + suggest fix (run owner or admin)
-</span><span id="__span-69-4"><a id="__codelineno-69-4" name="__codelineno-69-4" href="#__codelineno-69-4"></a>POST /api/ai/interpret          # Interpret results with caveats (run owner or admin)
-</span><span id="__span-69-5"><a id="__codelineno-69-5" name="__codelineno-69-5" href="#__codelineno-69-5"></a>POST /api/ai/optimize           # Optimize pipeline parameters (pipeline reader via id; owner-supplied TOML unaffected)
-</span><span id="__span-69-6"><a id="__codelineno-69-6" name="__codelineno-69-6" href="#__codelineno-69-6"></a>GET  /api/ai/config             # Get AI provider configuration (public; authenticated admins see provider/model)
-</span><span id="__span-69-7"><a id="__codelineno-69-7" name="__codelineno-69-7" href="#__codelineno-69-7"></a>POST /api/ai/config             # Update the shared provider (admin-only outside personal mode)
-</span><span id="__span-69-8"><a id="__codelineno-69-8" name="__codelineno-69-8" href="#__codelineno-69-8"></a>POST /api/ai/test               # Test the provider (admin-only outside personal mode)
-</span><span id="__span-69-9"><a id="__codelineno-69-9" name="__codelineno-69-9" href="#__codelineno-69-9"></a>GET  /api/ai/config/user        # The acting user's private provider config
-</span><span id="__span-69-10"><a id="__codelineno-69-10" name="__codelineno-69-10" href="#__codelineno-69-10"></a>PUT  /api/ai/config/user        # Set the acting user's private provider config
-</span><span id="__span-69-11"><a id="__codelineno-69-11" name="__codelineno-69-11" href="#__codelineno-69-11"></a>GET  /api/ai/config/server      # Server-level provider config (admin-only outside personal mode)
-</span><span id="__span-69-12"><a id="__codelineno-69-12" name="__codelineno-69-12" href="#__codelineno-69-12"></a>PUT  /api/ai/config/server      # Set the server-level provider config
-</span><span id="__span-69-13"><a id="__codelineno-69-13" name="__codelineno-69-13" href="#__codelineno-69-13"></a>GET  /api/ai/config/effective   # Shared runtime + per-tier provenance (a caller's private row overrides it for that caller; endpoint/model redacted for non-admins)
-</span><span id="__span-69-14"><a id="__codelineno-69-14" name="__codelineno-69-14" href="#__codelineno-69-14"></a>GET  /api/knowledge/tools       # Tool catalog the AI can call
-</span><span id="__span-69-15"><a id="__codelineno-69-15" name="__codelineno-69-15" href="#__codelineno-69-15"></a>GET  /api/knowledge/skills      # Skill catalog the AI can follow
+<div class="language-text highlight"><pre><span></span><code><span id="__span-70-1"><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>POST /api/ai/translate          # NL intent → validated .oxoflow (JSON response)
+</span><span id="__span-70-2"><a id="__codelineno-70-2" name="__codelineno-70-2" href="#__codelineno-70-2"></a>POST /api/ai/translate/stream   # Same, streamed over SSE (progress → done events)
+</span><span id="__span-70-3"><a id="__codelineno-70-3" name="__codelineno-70-3" href="#__codelineno-70-3"></a>POST /api/ai/explain            # Explain run failure + suggest fix (run owner or admin)
+</span><span id="__span-70-4"><a id="__codelineno-70-4" name="__codelineno-70-4" href="#__codelineno-70-4"></a>POST /api/ai/interpret          # Interpret results with caveats (run owner or admin)
+</span><span id="__span-70-5"><a id="__codelineno-70-5" name="__codelineno-70-5" href="#__codelineno-70-5"></a>POST /api/ai/optimize           # Optimize pipeline parameters (pipeline reader via id; owner-supplied TOML unaffected)
+</span><span id="__span-70-6"><a id="__codelineno-70-6" name="__codelineno-70-6" href="#__codelineno-70-6"></a>GET  /api/ai/config             # Get AI provider configuration (public; authenticated admins see provider/model)
+</span><span id="__span-70-7"><a id="__codelineno-70-7" name="__codelineno-70-7" href="#__codelineno-70-7"></a>POST /api/ai/config             # Update the shared provider (admin-only outside personal mode)
+</span><span id="__span-70-8"><a id="__codelineno-70-8" name="__codelineno-70-8" href="#__codelineno-70-8"></a>POST /api/ai/test               # Test the provider (admin-only outside personal mode)
+</span><span id="__span-70-9"><a id="__codelineno-70-9" name="__codelineno-70-9" href="#__codelineno-70-9"></a>GET  /api/ai/config/user        # The acting user's private provider config
+</span><span id="__span-70-10"><a id="__codelineno-70-10" name="__codelineno-70-10" href="#__codelineno-70-10"></a>PUT  /api/ai/config/user        # Set the acting user's private provider config
+</span><span id="__span-70-11"><a id="__codelineno-70-11" name="__codelineno-70-11" href="#__codelineno-70-11"></a>GET  /api/ai/config/server      # Server-level provider config (admin-only outside personal mode)
+</span><span id="__span-70-12"><a id="__codelineno-70-12" name="__codelineno-70-12" href="#__codelineno-70-12"></a>PUT  /api/ai/config/server      # Set the server-level provider config
+</span><span id="__span-70-13"><a id="__codelineno-70-13" name="__codelineno-70-13" href="#__codelineno-70-13"></a>GET  /api/ai/config/effective   # Shared runtime + per-tier provenance (a caller's private row overrides it for that caller; endpoint/model redacted for non-admins)
+</span><span id="__span-70-14"><a id="__codelineno-70-14" name="__codelineno-70-14" href="#__codelineno-70-14"></a>GET  /api/knowledge/tools       # Tool catalog the AI can call
+</span><span id="__span-70-15"><a id="__codelineno-70-15" name="__codelineno-70-15" href="#__codelineno-70-15"></a>GET  /api/knowledge/skills      # Skill catalog the AI can follow
 </span></code></pre></div>
 <p>Both knowledge endpoints accept <code>?q=&lt;query&gt;&amp;limit=&lt;1-50&gt;</code> (default 20).
 <code>/api/knowledge/tools</code> treats an empty <code>q</code> as a browse: it returns the
@@ -8010,16 +8058,16 @@ fallback chain (chat resolves the acting user's provider once). By default
 provider → env-discovered Claude/OpenAI/Ollama. Every successful response
 (JSON body, and the SSE <code>done</code> payload) carries additive attribution
 fields next to the existing payload:</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-70-1"><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a><span class="p">{</span>
-</span><span id="__span-70-2"><a id="__codelineno-70-2" name="__codelineno-70-2" href="#__codelineno-70-2"></a><span class="w">  </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span>
-</span><span id="__span-70-3"><a id="__codelineno-70-3" name="__codelineno-70-3" href="#__codelineno-70-3"></a><span class="w">  </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qwen3.8-flash-next-nothink"</span><span class="p">,</span>
-</span><span id="__span-70-4"><a id="__codelineno-70-4" name="__codelineno-70-4" href="#__codelineno-70-4"></a><span class="w">  </span><span class="nt">"fallback_used"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-</span><span id="__span-70-5"><a id="__codelineno-70-5" name="__codelineno-70-5" href="#__codelineno-70-5"></a><span class="w">  </span><span class="nt">"attempts"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-70-6"><a id="__codelineno-70-6" name="__codelineno-70-6" href="#__codelineno-70-6"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qwen3.8-flash-next-nothink"</span><span class="p">,</span><span class="w"> </span><span class="nt">"success"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-</span><span id="__span-70-7"><a id="__codelineno-70-7" name="__codelineno-70-7" href="#__codelineno-70-7"></a><span class="w">      </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"provider error (HTTP 502)"</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-70-8"><a id="__codelineno-70-8" name="__codelineno-70-8" href="#__codelineno-70-8"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deepseek-flash[1m]"</span><span class="p">,</span><span class="w"> </span><span class="nt">"success"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="w"> </span><span class="p">}</span>
-</span><span id="__span-70-9"><a id="__codelineno-70-9" name="__codelineno-70-9" href="#__codelineno-70-9"></a><span class="w">  </span><span class="p">]</span>
-</span><span id="__span-70-10"><a id="__codelineno-70-10" name="__codelineno-70-10" href="#__codelineno-70-10"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-71-1"><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a><span class="p">{</span>
+</span><span id="__span-71-2"><a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a><span class="w">  </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span>
+</span><span id="__span-71-3"><a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a><span class="w">  </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qwen3.8-flash-next-nothink"</span><span class="p">,</span>
+</span><span id="__span-71-4"><a id="__codelineno-71-4" name="__codelineno-71-4" href="#__codelineno-71-4"></a><span class="w">  </span><span class="nt">"fallback_used"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-71-5"><a id="__codelineno-71-5" name="__codelineno-71-5" href="#__codelineno-71-5"></a><span class="w">  </span><span class="nt">"attempts"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-71-6"><a id="__codelineno-71-6" name="__codelineno-71-6" href="#__codelineno-71-6"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qwen3.8-flash-next-nothink"</span><span class="p">,</span><span class="w"> </span><span class="nt">"success"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-71-7"><a id="__codelineno-71-7" name="__codelineno-71-7" href="#__codelineno-71-7"></a><span class="w">      </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"provider error (HTTP 502)"</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-71-8"><a id="__codelineno-71-8" name="__codelineno-71-8" href="#__codelineno-71-8"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deepseek-flash[1m]"</span><span class="p">,</span><span class="w"> </span><span class="nt">"success"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="w"> </span><span class="p">}</span>
+</span><span id="__span-71-9"><a id="__codelineno-71-9" name="__codelineno-71-9" href="#__codelineno-71-9"></a><span class="w">  </span><span class="p">]</span>
+</span><span id="__span-71-10"><a id="__codelineno-71-10" name="__codelineno-71-10" href="#__codelineno-71-10"></a><span class="p">}</span>
 </span></code></pre></div>
 <p><code>provider</code>/<code>model</code> name the backend that actually produced the returned
 pipeline, <code>fallback_used</code> is true only when an earlier provider failed, and
@@ -8213,9 +8261,9 @@ with a provider name); runtime-only configuration saves (<code>POST
 <p>See <a href="../ai-translation/">AI Translation Layer</a> for details.</p>
 <hr />
 <h2 id="chat-v08-ai-companion">Chat (v0.8 AI Companion)<a class="headerlink" href="#chat-v08-ai-companion" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-71-1"><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a>POST /api/chat/send        # Streamed chat over SSE
-</span><span id="__span-71-2"><a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a>POST /api/chat/send/json   # Same, single JSON response
-</span><span id="__span-71-3"><a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a>GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
+<div class="language-text highlight"><pre><span></span><code><span id="__span-72-1"><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a>POST /api/chat/send        # Streamed chat over SSE
+</span><span id="__span-72-2"><a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a>POST /api/chat/send/json   # Same, single JSON response
+</span><span id="__span-72-3"><a id="__codelineno-72-3" name="__codelineno-72-3" href="#__codelineno-72-3"></a>GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 </span></code></pre></div>
 <p><strong>Chat session persistence is best-effort</strong>: a
 completed reply is persisted to the chat session store and the endpoint
@@ -8283,19 +8331,19 @@ fail?") is checked before the interrogative override, because it needs the
 tool loop.</p>
 <h3 id="post-apichatsendjson-response-shapes"><code>POST /api/chat/send/json</code> — response shapes<a class="headerlink" href="#post-apichatsendjson-response-shapes" title="Permanent link">#</a></h3>
 <p>Chat intent (one provider completion, no workflow):</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-72-1"><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"chat"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-73-1"><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"chat"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span><span class="p">}</span>
 </span></code></pre></div>
 <p>Pipeline intent (the existing fields are unchanged; <code>mode</code> is added):</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-73-1"><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="p">{</span>
-</span><span id="__span-73-2"><a id="__codelineno-73-2" name="__codelineno-73-2" href="#__codelineno-73-2"></a><span class="w">  </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pipeline"</span><span class="p">,</span>
-</span><span id="__span-73-3"><a id="__codelineno-73-3" name="__codelineno-73-3" href="#__codelineno-73-3"></a><span class="w">  </span><span class="nt">"pipeline_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span>
-</span><span id="__span-73-4"><a id="__codelineno-73-4" name="__codelineno-73-4" href="#__codelineno-73-4"></a><span class="w">  </span><span class="nt">"toml_content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"[workflow]\n…"</span><span class="p">,</span>
-</span><span id="__span-73-5"><a id="__codelineno-73-5" name="__codelineno-73-5" href="#__codelineno-73-5"></a><span class="w">  </span><span class="nt">"intent"</span><span class="p">:</span><span class="w"> </span><span class="s2">"RNA-seq analysis"</span><span class="p">,</span>
-</span><span id="__span-73-6"><a id="__codelineno-73-6" name="__codelineno-73-6" href="#__codelineno-73-6"></a><span class="w">  </span><span class="nt">"data_report"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
-</span><span id="__span-73-7"><a id="__codelineno-73-7" name="__codelineno-73-7" href="#__codelineno-73-7"></a><span class="w">  </span><span class="nt">"validation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"valid"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-73-8"><a id="__codelineno-73-8" name="__codelineno-73-8" href="#__codelineno-73-8"></a><span class="w">  </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span>
-</span><span id="__span-73-9"><a id="__codelineno-73-9" name="__codelineno-73-9" href="#__codelineno-73-9"></a><span class="w">  </span><span class="nt">"dag"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span><span class="w"> </span><span class="nt">"edges"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span><span class="w"> </span><span class="nt">"parallel_groups"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
-</span><span id="__span-73-10"><a id="__codelineno-73-10" name="__codelineno-73-10" href="#__codelineno-73-10"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-74-1"><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a><span class="p">{</span>
+</span><span id="__span-74-2"><a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a><span class="w">  </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pipeline"</span><span class="p">,</span>
+</span><span id="__span-74-3"><a id="__codelineno-74-3" name="__codelineno-74-3" href="#__codelineno-74-3"></a><span class="w">  </span><span class="nt">"pipeline_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span>
+</span><span id="__span-74-4"><a id="__codelineno-74-4" name="__codelineno-74-4" href="#__codelineno-74-4"></a><span class="w">  </span><span class="nt">"toml_content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"[workflow]\n…"</span><span class="p">,</span>
+</span><span id="__span-74-5"><a id="__codelineno-74-5" name="__codelineno-74-5" href="#__codelineno-74-5"></a><span class="w">  </span><span class="nt">"intent"</span><span class="p">:</span><span class="w"> </span><span class="s2">"RNA-seq analysis"</span><span class="p">,</span>
+</span><span id="__span-74-6"><a id="__codelineno-74-6" name="__codelineno-74-6" href="#__codelineno-74-6"></a><span class="w">  </span><span class="nt">"data_report"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+</span><span id="__span-74-7"><a id="__codelineno-74-7" name="__codelineno-74-7" href="#__codelineno-74-7"></a><span class="w">  </span><span class="nt">"validation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"valid"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-74-8"><a id="__codelineno-74-8" name="__codelineno-74-8" href="#__codelineno-74-8"></a><span class="w">  </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span>
+</span><span id="__span-74-9"><a id="__codelineno-74-9" name="__codelineno-74-9" href="#__codelineno-74-9"></a><span class="w">  </span><span class="nt">"dag"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span><span class="w"> </span><span class="nt">"edges"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span><span class="w"> </span><span class="nt">"parallel_groups"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+</span><span id="__span-74-10"><a id="__codelineno-74-10" name="__codelineno-74-10" href="#__codelineno-74-10"></a><span class="p">}</span>
 </span></code></pre></div>
 <h3 id="post-apichatsend-sse-event-contract"><code>POST /api/chat/send</code> — SSE event contract<a class="headerlink" href="#post-apichatsend-sse-event-contract" title="Permanent link">#</a></h3>
 <p>The stream opens with a <code>ready</code> handshake, then forwards the real agent
@@ -8405,8 +8453,8 @@ never writes an <code>ai_sessions</code> archive, so repeated settings checks ca
 pollute the audit trail or trip the provider's rate limiter.</p>
 <hr />
 <h2 id="oauth">OAuth<a class="headerlink" href="#oauth" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-74-1"><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a>POST /api/auth/oauth/authorize   # Begin the OAuth flow → provider authorize URL
-</span><span id="__span-74-2"><a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a>POST /api/auth/oauth/callback    # Provider callback → session token
+<div class="language-text highlight"><pre><span></span><code><span id="__span-75-1"><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a>POST /api/auth/oauth/authorize   # Begin the OAuth flow → provider authorize URL
+</span><span id="__span-75-2"><a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a>POST /api/auth/oauth/callback    # Provider callback → session token
 </span></code></pre></div>
 <p>The redirect URI is <code>OXO_FLOW_OAUTH_REDIRECT_URI</code> when set, with a fixed
 fallback of <code>http://localhost:3000/api/auth/oauth/callback</code> (see the
@@ -8497,10 +8545,10 @@ When no storage backend is initialized the callback answers
 closed on every subsequent request (see <a href="#database-errors">Database errors</a>).</p>
 <hr />
 <h2 id="collaboration-phase-3">Collaboration (Phase 3)<a class="headerlink" href="#collaboration-phase-3" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-75-1"><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a>POST /api/pipelines/{id}/fork    # Fork into workspace (owner = session user)
-</span><span id="__span-75-2"><a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a>POST /api/pipelines/{id}/share   # Share (link/public only; URL follows the actual transport)
-</span><span id="__span-75-3"><a id="__codelineno-75-3" name="__codelineno-75-3" href="#__codelineno-75-3"></a>POST /api/pipelines/import       # Import from oxo+http(s):// share URL
-</span><span id="__span-75-4"><a id="__codelineno-75-4" name="__codelineno-75-4" href="#__codelineno-75-4"></a>GET  /api/share/{token}          # PUBLIC landing payload (no session required)
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-76-1"><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a>POST /api/pipelines/{id}/fork    # Fork into workspace (owner = session user)
+</span><span id="__span-76-2"><a id="__codelineno-76-2" name="__codelineno-76-2" href="#__codelineno-76-2"></a>POST /api/pipelines/{id}/share   # Share (link/public only; URL follows the actual transport)
+</span><span id="__span-76-3"><a id="__codelineno-76-3" name="__codelineno-76-3" href="#__codelineno-76-3"></a>POST /api/pipelines/import       # Import from oxo+http(s):// share URL
+</span><span id="__span-76-4"><a id="__codelineno-76-4" name="__codelineno-76-4" href="#__codelineno-76-4"></a>GET  /api/share/{token}          # PUBLIC landing payload (no session required)
 </span></code></pre></div>
 <code>GET /api/share/{token}</code> powers the share landing page: pipeline identity,
 DAG rule order, TOML, owner, expiry, and the most recent terminal run —
@@ -8513,9 +8561,9 @@ An override that carries its own mount path (e.g.
 local <code>--base-path</code> prefix instead of being appended to it.</p>
 <p>See <a href="../../how-to/collaboration/">Collaboration</a> for details.</p>
 <h3 id="version-history">Version History<a class="headerlink" href="#version-history" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-76-1"><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a>GET  /api/pipelines/{id}/revisions        # Snapshot list (newest first, ≤ 50)
-</span><span id="__span-76-2"><a id="__codelineno-76-2" name="__codelineno-76-2" href="#__codelineno-76-2"></a>GET  /api/pipelines/{id}/revisions/{rev}  # One snapshot's full TOML
-</span><span id="__span-76-3"><a id="__codelineno-76-3" name="__codelineno-76-3" href="#__codelineno-76-3"></a>POST /api/pipelines/{id}/rollback         # {"revision_id": ...} — restore
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-77-1"><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>GET  /api/pipelines/{id}/revisions        # Snapshot list (newest first, ≤ 50)
+</span><span id="__span-77-2"><a id="__codelineno-77-2" name="__codelineno-77-2" href="#__codelineno-77-2"></a>GET  /api/pipelines/{id}/revisions/{rev}  # One snapshot's full TOML
+</span><span id="__span-77-3"><a id="__codelineno-77-3" name="__codelineno-77-3" href="#__codelineno-77-3"></a>POST /api/pipelines/{id}/rollback         # {"revision_id": ...} — restore
 </span></code></pre></div>
 <code>{rev}</code> is the snapshot's <strong>UUID</strong> (<code>id</code> in the revisions list), not an
 ordinal — <code>GET /api/pipelines/{id}/revisions/1</code> is a <code>404</code>, not the first
@@ -8532,8 +8580,8 @@ run on SQLite and PostgreSQL. (The pre-existing <code>save_pipeline</code> upser
 used by fork/import does not write revision rows; fork/import copies carry
 <code>revision = 1</code> and no history.)</p>
 <h2 id="run-administration">Run Administration<a class="headerlink" href="#run-administration" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-77-1"><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>POST /api/runs/{id}/clean              # CLI clean on the run's workdir
-</span><span id="__span-77-2"><a id="__codelineno-77-2" name="__codelineno-77-2" href="#__codelineno-77-2"></a>POST /api/runs/{id}/resume-checkpoint  # CLI resume from .oxo-flow/checkpoint.json
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-78-1"><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a>POST /api/runs/{id}/clean              # CLI clean on the run's workdir
+</span><span id="__span-78-2"><a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a>POST /api/runs/{id}/resume-checkpoint  # CLI resume from .oxo-flow/checkpoint.json
 </span></code></pre></div>
 <code>resume-checkpoint</code> continues an unfinished run in place as a NEW run row
 (<code>{"max_jobs": 2}</code> optional). It spawns the CLI's <code>resume</code>, which re-attaches
@@ -8545,8 +8593,8 @@ recorded and no usable profile exists, the spawned resume fails closed (the
 row ends <code>failed</code>) rather than duplicating the work. Both are ownership-checked
 like every other run endpoint.</p>
 <h2 id="webhooks">Webhooks<a class="headerlink" href="#webhooks" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-78-1"><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a>GET /api/webhook   # admin-only outside personal mode — { enabled, url, secret_set, events, signature_scheme }, secret never echoed
-</span><span id="__span-78-2"><a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a>PUT /api/webhook   # admin-only outside personal mode — {"enabled": true, "url": "https://...", "secret": "...", "events": [...], "signature_scheme": "..."}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-79-1"><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a>GET /api/webhook   # admin-only outside personal mode — { enabled, url, secret_set, events, signature_scheme }, secret never echoed
+</span><span id="__span-79-2"><a id="__codelineno-79-2" name="__codelineno-79-2" href="#__codelineno-79-2"></a>PUT /api/webhook   # admin-only outside personal mode — {"enabled": true, "url": "https://...", "secret": "...", "events": [...], "signature_scheme": "..."}
 </span></code></pre></div>
 Runs POST a signed payload to the configured URL on terminal states. The
 signature scheme is configurable:</p>
@@ -8580,9 +8628,9 @@ supplied — silently signing with an empty key would
 produce forgeable deliveries.</p>
 <p>Admin-only outside personal mode — the endpoint is shared infrastructure.</p>
 <h2 id="api-keys">API Keys<a class="headerlink" href="#api-keys" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-79-1"><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a>POST   /api/auth/keys       # {"name": "ci-bot"} → { id, name, key } (shown once)
-</span><span id="__span-79-2"><a id="__codelineno-79-2" name="__codelineno-79-2" href="#__codelineno-79-2"></a>GET    /api/auth/keys       # The acting user's key metadata: id, name, created_at, last_used_at (never the key or its hash)
-</span><span id="__span-79-3"><a id="__codelineno-79-3" name="__codelineno-79-3" href="#__codelineno-79-3"></a>DELETE /api/auth/keys/{id}  # Revoke immediately
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-80-1"><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a>POST   /api/auth/keys       # {"name": "ci-bot"} → { id, name, key } (shown once)
+</span><span id="__span-80-2"><a id="__codelineno-80-2" name="__codelineno-80-2" href="#__codelineno-80-2"></a>GET    /api/auth/keys       # The acting user's key metadata: id, name, created_at, last_used_at (never the key or its hash)
+</span><span id="__span-80-3"><a id="__codelineno-80-3" name="__codelineno-80-3" href="#__codelineno-80-3"></a>DELETE /api/auth/keys/{id}  # Revoke immediately
 </span></code></pre></div>
 Machine credentials: send <code>X-API-Key: oxo_...</code> instead of a Bearer session.
 Keys resolve to the same ownership context (a key's requests see exactly
@@ -8595,8 +8643,8 @@ backend (SQLite/PostgreSQL), so two concurrent <code>POST /api/runs</code> can n
 both pass a limit of one; counters survive server restart, and every server
 instance pointed at the same database enforces the same numbers. Over-limit requests get <code>429 QUOTA_EXCEEDED</code> with the
 violation list, and a rejected request never inserts a run row.</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-80-1"><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a>GET  /api/quota           # current limits and usage
-</span><span id="__span-80-2"><a id="__codelineno-80-2" name="__codelineno-80-2" href="#__codelineno-80-2"></a>PUT  /api/quota           # update limits (admin-only; personal mode bypasses admin checks)
+<div class="language-text highlight"><pre><span></span><code><span id="__span-81-1"><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>GET  /api/quota           # current limits and usage
+</span><span id="__span-81-2"><a id="__codelineno-81-2" name="__codelineno-81-2" href="#__codelineno-81-2"></a>PUT  /api/quota           # update limits (admin-only; personal mode bypasses admin checks)
 </span></code></pre></div>
 <p><code>PUT /api/quota</code> accepts <code>{ max_concurrent_runs, max_total_threads, max_total_memory_mb, max_runs_per_day }</code> — all four fields are required (no defaults applied server-side). The limits are persisted through the storage backend (one singleton row), so they survive restart and apply to every instance; on a server running without storage the update stays process-local.
 Usage is visible at <code>GET /api/quota</code> (<code>{ enabled, limits: {…}, usage: { active_runs, used_threads, used_memory_mb, runs_today } }</code>) and is read from the durable counters. <code>runs_today</code> is a rolling 24-hour window that restarts lazily on the next admission (a restart does not reset it). Every terminal path (completed/failed/cancelled) releases the run's reservation idempotently; reservations whose run row is terminal or missing are reclaimed at server startup.</p>
@@ -8919,7 +8967,7 @@ controllers, chowns the run workdir to the run uid with mode <code>0700</code>, 
 creates per-run <code>HOME</code> (<code>&lt;workdir&gt;/.run-home</code>) and scratch
 (<code>&lt;workdir&gt;/.run-tmp</code>, exported as <code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code>) inside it. The
 spawn wraps the CLI in</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-81-1"><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>setpriv --reuid &lt;uid&gt; --regid &lt;gid&gt; --clear-groups -- &lt;oxo-bin&gt; &lt;args…&gt;
+<div class="language-text highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>setpriv --reuid &lt;uid&gt; --regid &lt;gid&gt; --clear-groups -- &lt;oxo-bin&gt; &lt;args…&gt;
 </span></code></pre></div>
 <p>plus a <code>pre_exec</code> hook: the child — still the privileged server uid at that
 point, before <code>setpriv</code> transitions it — writes its own pid into
@@ -9057,10 +9105,10 @@ the remote host's controls.</p>
   the host lets the tenant create.</li>
 </ul>
 <h2 id="cluster-connections-remote-execution">Cluster Connections &amp; Remote Execution<a class="headerlink" href="#cluster-connections-remote-execution" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>GET    /api/clusters                  # configured SSH connections
-</span><span id="__span-82-2"><a id="__codelineno-82-2" name="__codelineno-82-2" href="#__codelineno-82-2"></a>POST   /api/clusters                  # upsert (admin-only outside personal mode)
-</span><span id="__span-82-3"><a id="__codelineno-82-3" name="__codelineno-82-3" href="#__codelineno-82-3"></a>DELETE /api/clusters/{id}
-</span><span id="__span-82-4"><a id="__codelineno-82-4" name="__codelineno-82-4" href="#__codelineno-82-4"></a>POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (admin-only outside personal mode)
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>GET    /api/clusters                  # configured SSH connections
+</span><span id="__span-83-2"><a id="__codelineno-83-2" name="__codelineno-83-2" href="#__codelineno-83-2"></a>POST   /api/clusters                  # upsert (admin-only outside personal mode)
+</span><span id="__span-83-3"><a id="__codelineno-83-3" name="__codelineno-83-3" href="#__codelineno-83-3"></a>DELETE /api/clusters/{id}
+</span><span id="__span-83-4"><a id="__codelineno-83-4" name="__codelineno-83-4" href="#__codelineno-83-4"></a>POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (admin-only outside personal mode)
 </span></code></pre></div>
 The stored <code>ssh_key</code> is a secret: it is never returned by any
 response (including the upsert echo) — clients see <code>ssh_key_set: true |
@@ -9101,14 +9149,14 @@ rather than being orphaned. See
 <a href="../../how-to/run-on-cluster/">Run on a cluster</a>.</p>
 <hr />
 <h2 id="hpc">HPC<a class="headerlink" href="#hpc" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>GET /api/hpc
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-84-1"><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>GET /api/hpc
 </span></code></pre></div>
 Returns scheduler status (SLURM, PBS/Torque, LSF, SGE), available queues, and node count. Nodes are deduplicated by name (SLURM lists a node once per partition it belongs to). This route is only mounted when the server runs in <code>hpc</code> mode, and the generated OpenAPI document only advertises it in that mode.</p>
 <hr />
 <h2 id="dag-editing">DAG Editing<a class="headerlink" href="#dag-editing" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-84-1"><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>POST /api/pipeline/{id}/command   # Apply an edit command (add/remove rule, connect, ...)
-</span><span id="__span-84-2"><a id="__codelineno-84-2" name="__codelineno-84-2" href="#__codelineno-84-2"></a>POST /api/pipeline/{id}/undo      # Revert the last edit (JSON body: {"toml_content": ...})
-</span><span id="__span-84-3"><a id="__codelineno-84-3" name="__codelineno-84-3" href="#__codelineno-84-3"></a>POST /api/pipeline/{id}/redo      # Re-apply the last undone edit (JSON body: {"toml_content": ...})
+<div class="language-text highlight"><pre><span></span><code><span id="__span-85-1"><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a>POST /api/pipeline/{id}/command   # Apply an edit command (add/remove rule, connect, ...)
+</span><span id="__span-85-2"><a id="__codelineno-85-2" name="__codelineno-85-2" href="#__codelineno-85-2"></a>POST /api/pipeline/{id}/undo      # Revert the last edit (JSON body: {"toml_content": ...})
+</span><span id="__span-85-3"><a id="__codelineno-85-3" name="__codelineno-85-3" href="#__codelineno-85-3"></a>POST /api/pipeline/{id}/redo      # Re-apply the last undone edit (JSON body: {"toml_content": ...})
 </span></code></pre></div>
 <p><code>undo</code>/<code>redo</code> require a JSON body carrying the caller's current TOML; a
 recorded transition is applied only when it matches that state exactly.</p>
