@@ -20,9 +20,9 @@
       
       
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/dev/reference/diagnostics-engine/" hreflang="en">
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/dev/reference/diagnostics-engine/" hreflang="zh">
         
       
       
@@ -171,6 +171,7 @@
     
     
       
+
 <div class="md-header__option">
   <div class="md-select">
     
@@ -180,20 +181,12 @@
     <div class="md-select__inner">
       <ul class="md-select__list">
         
-        
-        
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/diagnostics-engine/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/diagnostics-engine/" hreflang="zh" lang="zh">
               简体中文
@@ -4607,6 +4600,17 @@
               <article class="md-content__inner md-typeset">
                 
                   
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src-zh/reference/diagnostics-engine.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
 <h1 id="diagnostics-engine">诊断引擎<a class="headerlink" href="#diagnostics-engine" title="Permanent link">#</a></h1>
 <div class="admonition info">
 <p class="admonition-title">中文翻译说明</p>
@@ -5091,6 +5095,18 @@ without the manual-fix caption</code>）断言展示载荷为建议性、告警�
 <p>2026-11 溯源审计固定 51 条规则；对抗样本表现已覆盖全部 55 条规则（四项 #1471 数据检查建议使用提交的合成样本和所引格式规范），其逐规则溯源审计待定。样本表：<code>crates/oxo-flow-core/tests/scientific_preflight_adversarial.rs</code>；历史审计：<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/scientific-preflight-2026-11.md"><code>docs/superpowers/audits/scientific-preflight-2026-11.md</code></a>。</p>
 <h4 id="8-cohort-replication-guidance-informational-no-code">8. 队列复现指导（信息性，无代码）<a class="headerlink" href="#8-cohort-replication-guidance-informational-no-code" title="Permanent link">#</a></h4>
 <p>小队列——包括每组一个样本——常是有意的探索性、先导或案例研究设计，因此引擎<strong>不</strong>对队列规模发出科学检查发现（<code>SCI-REPLICATES</code> 被有意降级为文档，issue #1471 范围界定）。复现是否充分取决于检测、生物学问题和声明设计；应由作者检查（并在工作流或 README 记录预期设计），而非依赖自动判决。<code>SCI-DESEQ2-MIN-REPLICATES</code> 是唯一狭窄例外：它标记工作流声明总样本少于三个的差异表达规则——检测器统计声明工作流样本，而非每条件生物重复——此时负二项离散估计不可靠；这是工具参数发现，而非一般队列规模判断。</p>
+
+
+
+
+
+
+
+
+
+
+
+
                 
               </article>
             </div>

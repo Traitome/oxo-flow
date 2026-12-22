@@ -20,9 +20,9 @@
       
       
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/dev/commands/graph/" hreflang="en">
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/dev/commands/graph/" hreflang="zh">
         
       
       
@@ -171,6 +171,7 @@
     
     
       
+
 <div class="md-header__option">
   <div class="md-select">
     
@@ -180,20 +181,12 @@
     <div class="md-select__inner">
       <ul class="md-select__list">
         
-        
-        
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/commands/graph/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/commands/graph/" hreflang="zh" lang="zh">
               简体中文
@@ -4717,6 +4710,17 @@
               <article class="md-content__inner md-typeset">
                 
                   
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src-zh/commands/graph.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
 <h1 id="oxo-flow-graph"><code>oxo-flow graph</code><a class="headerlink" href="#oxo-flow-graph" title="Permanent link">#</a></h1>
 <div class="admonition info">
 <p class="admonition-title">中文翻译说明</p>
@@ -5087,6 +5091,18 @@
 </table>
 <p><strong>依赖计数：</strong> DAG 中的边总数。当一条规则有来自不同上游规则的多个输入文件时，每个输入文件都会创建一条单独的边。例如，合并来自 3 个并行分支输出的合并规则会贡献 3 个依赖。</p>
 <p><strong>边匹配：</strong> 输入通过逐步放宽的匹配过程连接到生产者输出：精确路径匹配、已声明目录前缀、glob、具体路径到模板的正则表达式，最后是按位置的通配符统一——像 <code>bqsr/{experiment}/{experiment}.bqsr.bam</code> 这样带通配符的输入会匹配像 <code>bqsr/{sample}/{sample}.bqsr.bam</code> 这样的生产者输出，前提是模板除相同位置的通配符<em>名称</em>外完全一致（比较前每个 <code>{...}</code> 占位符都会替换为 <code>{}</code>，这与 <code>lint</code> 用于输出冲突检查的规范化相同）。形状不同或任何字面段不同的模板永远不会连接。</p>
+
+
+
+
+
+
+
+
+
+
+
+
                 
               </article>
             </div>

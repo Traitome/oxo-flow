@@ -20,9 +20,9 @@
       
       
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/dev/commands/env/" hreflang="en">
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/dev/commands/env/" hreflang="zh">
         
       
       
@@ -171,6 +171,7 @@
     
     
       
+
 <div class="md-header__option">
   <div class="md-select">
     
@@ -180,20 +181,12 @@
     <div class="md-select__inner">
       <ul class="md-select__list">
         
-        
-        
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/commands/env/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/commands/env/" hreflang="zh" lang="zh">
               简体中文
@@ -4451,6 +4444,17 @@
               <article class="md-content__inner md-typeset">
                 
                   
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src-zh/commands/env.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
 <h1 id="oxo-flow-env"><code>oxo-flow env</code><a class="headerlink" href="#oxo-flow-env" title="Permanent link">#</a></h1>
 <div class="admonition info">
 <p class="admonition-title">中文翻译说明</p>
@@ -4785,6 +4789,18 @@ shell 环境策略下运行（<code>env_clear</code> + <code>PATH</code>/<code>H
 <li><a href="../test/#deep-checks-deep"><code>oxo-flow test --deep</code></a> 还会为每个环境定义候选报告警告 <a href="../../reference/glossary/#diagnostic-codes">D002</a>，包括 venv 目录和 <code>venv_requirements</code> 文件（它们在运行时缺失是警告而非失败——设置步骤会跳过 <code>pip install</code>）</li>
 <li>只有 <strong>pixi</strong> 和 <strong>venv</strong> 环境参与共享存储——这是设计使然，而非遗漏。基于名称的 Conda/mamba 环境已经位于共享中央前缀中（引擎的存储无法进一步去重它们），conda 前缀环境不可重定位（绝对路径已固化到环境中，因此移动会破坏激活），Docker 和 Singularity 会将镜像拉取到各自的注册表，而 HPC 模块由集群提供。有关存储维护，请参见 <a href="#env-gc"><code>env gc</code></a></li>
 </ul>
+
+
+
+
+
+
+
+
+
+
+
+
                 
               </article>
             </div>

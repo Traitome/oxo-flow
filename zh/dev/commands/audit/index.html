@@ -20,9 +20,9 @@
       
       
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/dev/commands/audit/" hreflang="en">
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/dev/commands/audit/" hreflang="zh">
         
       
       
@@ -171,6 +171,7 @@
     
     
       
+
 <div class="md-header__option">
   <div class="md-select">
     
@@ -180,20 +181,12 @@
     <div class="md-select__inner">
       <ul class="md-select__list">
         
-        
-        
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/commands/audit/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/commands/audit/" hreflang="zh" lang="zh">
               简体中文
@@ -4417,6 +4410,17 @@
               <article class="md-content__inner md-typeset">
                 
                   
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src-zh/commands/audit.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
 <h1 id="oxo-flow-audit">oxo-flow 审计<a class="headerlink" href="#oxo-flow-audit" title="Permanent link">#</a></h1>
 <div class="admonition info">
 <p class="admonition-title">中文翻译说明</p>
@@ -4592,6 +4596,18 @@ Web 服务器维护其审计轨迹的仅追加、SHA-256 哈希链副本。每�
 <p>验证器只能检查带有 head 的文档。服务器端缺失或删除 <code>audit_chain_head</code> 行属于结构性故障，而不是离线发现项：Web 验证端点会以失败关闭方式返回 <code>500 DB_ERROR</code>（经审计的写入也会失败），而缺少 <code>head</code> 字段的导出文档属于格式错误的输入（<code>AUDIT_EXPORT_INVALID</code>，退出码 4）。</p>
 <p>当用户账户被删除时，审计行也会被删除（<code>ON DELETE
 CASCADE</code>），而链事件不可变。此时验证会针对这些行报告 <code>MISSING_LOG_ROW</code>——这是一个有意为之、可供审查的信号，表明可变轨迹缩小了；应将其与账户删除审计记录关联起来。</p>
+
+
+
+
+
+
+
+
+
+
+
+
                 
               </article>
             </div>

@@ -20,9 +20,9 @@
       
       
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/dev/commands/wait/" hreflang="en">
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/dev/commands/wait/" hreflang="zh">
         
       
       
@@ -171,6 +171,7 @@
     
     
       
+
 <div class="md-header__option">
   <div class="md-select">
     
@@ -180,20 +181,12 @@
     <div class="md-select__inner">
       <ul class="md-select__list">
         
-        
-        
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/commands/wait/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/commands/wait/" hreflang="zh" lang="zh">
               简体中文
@@ -4373,6 +4366,17 @@
               <article class="md-content__inner md-typeset">
                 
                   
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src-zh/commands/wait.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
 <h1 id="wait">wait<a class="headerlink" href="#wait" title="Permanent link">#</a></h1>
 <div class="admonition info">
 <p class="admonition-title">中文翻译说明</p>
@@ -4489,6 +4493,18 @@
 <li>轮询节奏有意保持粗粒度（5 秒）。完成的运行会在下次轮询检测到；实时每规则进度请使用 <a href="../status/"><code>oxo-flow status</code></a> 或运行日志。</li>
 <li>如果只给出 <code>--checkpoint</code>，且运行尚未写入首个检查点，<code>wait</code> 会轮询该检查点（受 <code>--timeout</code> 限制）以了解运行目录；它绝不探测调用方 cwd，因此那里的无关运行不能代替此运行回答。需要立即等待时传入 <code>--workdir</code>（后台启动器会打印可复制的确切参数组合）。</li>
 </ul>
+
+
+
+
+
+
+
+
+
+
+
+
                 
               </article>
             </div>

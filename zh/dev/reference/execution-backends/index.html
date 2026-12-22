@@ -20,9 +20,9 @@
       
       
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/dev/reference/execution-backends/" hreflang="en">
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/dev/reference/execution-backends/" hreflang="zh">
         
       
       
@@ -171,6 +171,7 @@
     
     
       
+
 <div class="md-header__option">
   <div class="md-select">
     
@@ -180,20 +181,12 @@
     <div class="md-select__inner">
       <ul class="md-select__list">
         
-        
-        
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/execution-backends/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/execution-backends/" hreflang="zh" lang="zh">
               简体中文
@@ -4451,6 +4444,17 @@
               <article class="md-content__inner md-typeset">
                 
                   
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src-zh/reference/execution-backends.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
 <h1 id="execution-backends">执行后端<a class="headerlink" href="#execution-backends" title="Permanent link">#</a></h1>
 <div class="admonition info">
 <p class="admonition-title">中文翻译说明</p>
@@ -4830,6 +4834,18 @@
 </ul>
 <h2 id="checkpoint-re-entry">检查点重入<a class="headerlink" href="#checkpoint-re-entry" title="Permanent link">#</a></h2>
 <p>配置界面见<a href="../workflow-format/#checkpoint-re-entry">工作流格式</a>。<code>checkpoint = true</code> 规则在运行时写重入清单；完成后引擎合并新值、重新展开规则模板，并在同一运行执行新实例。本地路径（<code>oxo-flow run</code>）支持；集群提交在计划期拒绝 <code>checkpoint = true</code> 规则，而非静默跳过动态发现实例。每轮仍为静态计划，因此预览保持确定，恢复可重建相同计划。</p>
+
+
+
+
+
+
+
+
+
+
+
+
                 
               </article>
             </div>

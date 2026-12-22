@@ -20,9 +20,9 @@
       
       
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/dev/how-to/migrate-from-nextflow-snakemake/" hreflang="en">
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/dev/how-to/migrate-from-nextflow-snakemake/" hreflang="zh">
         
       
       
@@ -171,6 +171,7 @@
     
     
       
+
 <div class="md-header__option">
   <div class="md-select">
     
@@ -180,20 +181,12 @@
     <div class="md-select__inner">
       <ul class="md-select__list">
         
-        
-        
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/how-to/migrate-from-nextflow-snakemake/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/how-to/migrate-from-nextflow-snakemake/" hreflang="zh" lang="zh">
               简体中文
@@ -4517,6 +4510,17 @@
               <article class="md-content__inner md-typeset">
                 
                   
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src-zh/how-to/migrate-from-nextflow-snakemake.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
 <h1 id="migrating-from-nextflow-or-snakemake">从 Nextflow 或 Snakemake 迁移<a class="headerlink" href="#migrating-from-nextflow-or-snakemake" title="Permanent link">#</a></h1>
 <div class="admonition info">
 <p class="admonition-title">中文翻译说明</p>
@@ -4674,6 +4678,18 @@
 <li>成功导入只是结构起点；科学正确性仍需审阅以及 validate → lint → dry-run → 试验流程。</li>
 <li>反向通道同样存在：<code>oxo-flow export-dsl</code> 将解析后的工作流导出回 Nextflow DSL2，范围与导入器接受的子集相同（参见 <a href="../../commands/export-dsl/">export-dsl</a>）；子集之外的构造为硬错误，绝不会静默丢失。具体工作流还可归档导出 CWL v1.2（<a href="../../commands/export-cwl/">export-cwl</a>）—— 它是声明记录，不是迁移通道。</li>
 </ul>
+
+
+
+
+
+
+
+
+
+
+
+
                 
               </article>
             </div>

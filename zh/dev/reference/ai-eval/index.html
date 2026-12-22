@@ -20,9 +20,9 @@
       
       
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/dev/reference/ai-eval/" hreflang="en">
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/dev/reference/ai-eval/" hreflang="zh">
         
       
       
@@ -171,6 +171,7 @@
     
     
       
+
 <div class="md-header__option">
   <div class="md-select">
     
@@ -180,20 +181,12 @@
     <div class="md-select__inner">
       <ul class="md-select__list">
         
-        
-        
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/ai-eval/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/ai-eval/" hreflang="zh" lang="zh">
               简体中文
@@ -4419,6 +4412,17 @@
               <article class="md-content__inner md-typeset">
                 
                   
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src-zh/reference/ai-eval.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
 <h1 id="evaluate-the-ai-features">评估 AI 功能<a class="headerlink" href="#evaluate-the-ai-features" title="Permanent link">#</a></h1>
 <div class="admonition info">
 <p class="admonition-title">中文翻译说明</p>
@@ -4545,6 +4549,18 @@
 <p><strong>历史反例已修复，不应再作为当前案例引用。</strong> 2026-11-28 审计中通过门禁的 <code>wgbs-bismark</code> 产物（BWA-mem 比对读段送入亚硫酸氢盐甲基化提取器）是针对 <strong>v1</strong> 意图集的发现，该版本未声明 <code>forbids</code>。v2 意图已重写，加入 <code>forbids: ["bwa"]</code> 和更丰富的 <code>requires</code> 列表，v3 留出集完全不含 WGBS 意图。v2/v3 裁判拒绝无效形态（由<a href="https://github.com/Traitome/oxo-flow/blob/main/eval/frontier/negative_controls/">阴性对照语料</a>固定），因此将其作为现存反例引用会误述当前裁判。</p>
 <p><strong>真正固定保证结果的是精选契约对照。</strong> 上述各层判定生成产物；产品实际保证的结果更窄且完全确定——工作流可解析、通过 <code>validate</code>（结构加阻断性 BioType 检查），并通过计划期准入（未定义 <code>{config.&lt;key&gt;}</code> 引用和引擎保留占位符）。<code>eval/frontier/contract_controls/</code> 包含一个已知良好样本及每个具体失败类别各一个已知不良样本（语法 <code>PARSE</code>、类型 <code>TYPE-001</code>、计划准入 <code>E005</code>），判决从真实引擎二进制记录并提交；<code>test_contract_controls.py</code> 在有二进制时重跑两个界面，并在不可区分或漂移时失败，无需提供商调用。</p>
 <p><strong>执行验证次要结果：已预注册，尚未执行。</strong> 计划的下一层运行一个小型固定样本子集（微型合成输入、摘要固定的工具容器），判定生成工作流是否真正执行，以及声明产物是否以预期内容类别生成。其设计、成本上限、通过/失败标准和 ITT 处理已冻结在 <a href="https://github.com/Traitome/oxo-flow/blob/main/eval/frontier/EXECUTION_LAYER_PREREGISTRATION.md"><code>eval/frontier/EXECUTION_LAYER_PREREGISTRATION.md</code></a>；将在下次活动执行（绝不逐 PR），不会改写冻结的 v1/v2/v3 证据。</p>
+
+
+
+
+
+
+
+
+
+
+
+
                 
               </article>
             </div>

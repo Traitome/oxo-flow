@@ -20,9 +20,9 @@
       
       
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/latest/" hreflang="en">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/dev/reference/web-api/" hreflang="en">
         
-          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/latest/" hreflang="zh">
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/dev/reference/web-api/" hreflang="zh">
         
       
       
@@ -171,6 +171,7 @@
     
     
       
+
 <div class="md-header__option">
   <div class="md-select">
     
@@ -180,20 +181,12 @@
     <div class="md-select__inner">
       <ul class="md-select__list">
         
-        
-        
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/dev/reference/web-api/" hreflang="en" lang="en">
               English
             </a>
           </li>
         
-          
-            
-          
           <li class="md-select__item">
             <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/dev/reference/web-api/" hreflang="zh" lang="zh">
               简体中文
@@ -6453,6 +6446,17 @@
               <article class="md-content__inner md-typeset">
                 
                   
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src-zh/reference/web-api.md" title="编辑此页" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
 <h1 id="web-api">Web API<a class="headerlink" href="#web-api" title="Permanent link">#</a></h1>
 <div class="admonition info">
 <p class="admonition-title">中文翻译说明</p>
@@ -6684,63 +6688,102 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 </span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>
 </span><span id="__span-20-4"><a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>{"toml_content": "&lt;TOML&gt;", "base_dir": "inputs"}
 </span></code></pre></div>
-返回 <code>{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }</code>。端点读取 <code>toml_content</code>（必填）和 <code>base_dir</code>；此处不解析 <code>pipeline_id</code>——请发送已存 TOML 本身。<code>base_dir</code>（可选，用于缺失输入及相对输入存在性诊断）必须为相对路径（不得含 <code>..</code>），并在当前用户工作区内解析。</p>
+端点读取 <code>toml_content</code>（必填）和 <code>base_dir</code>；此处不解析 <code>pipeline_id</code>——请发送已存 TOML 本身。<code>base_dir</code>（可选，用于缺失输入、相对输入存在性诊断和符号链接输出检查）必须是相对于工作区的路径：空字符串、<code>.</code>/<code>./</code>、末尾 <code>/</code>、绝对路径、包含 <code>..</code> 的路径分量和 NUL 字节都会被 <code>400 INVALID_BASE_DIR</code> 拒绝（目录不必存在）；它在当前用户工作区内解析。提供 <code>base_dir</code> 时，它会在格式验证之前安装到解析后的工作流上（issue #1671），因此 W020 输入存在性诊断、本端点的 <code>missing_inputs</code> 列表与 <code>W046</code> 符号链接输出检查都相对于它解析。不提供 <code>base_dir</code> 时，<code>missing_inputs</code> 与 <code>W046</code> 不进行文件系统探测（每个未解析的具体输入都会列在 <code>missing_inputs</code> 中），而共享验证器的 W020 回退到服务器进程工作目录。</p>
+<p>返回与 CLI 形状一致的验证封装（issue #81）。本例中某规则声明 <code>input = ["reads.fastq"]</code>，请求设置 <code>base_dir: "inputs"</code>：</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="p">{</span>
+</span><span id="__span-21-2"><a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="w">  </span><span class="nt">"valid"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-21-3"><a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="w">  </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-21-4"><a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-21-5"><a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="w">      </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"W020"</span><span class="p">,</span>
+</span><span id="__span-21-6"><a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a><span class="w">      </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"input file 'reads.fastq' does not exist"</span><span class="p">,</span>
+</span><span id="__span-21-7"><a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="w">      </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"align"</span><span class="p">,</span>
+</span><span id="__span-21-8"><a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a><span class="w">      </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"verify the file path relative to the workflow directory or ensure it is generated upstream"</span>
+</span><span id="__span-21-9"><a id="__codelineno-21-9" name="__codelineno-21-9" href="#__codelineno-21-9"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-21-10"><a id="__codelineno-21-10" name="__codelineno-21-10" href="#__codelineno-21-10"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-21-11"><a id="__codelineno-21-11" name="__codelineno-21-11" href="#__codelineno-21-11"></a><span class="w">  </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span>
+</span><span id="__span-21-12"><a id="__codelineno-21-12" name="__codelineno-21-12" href="#__codelineno-21-12"></a><span class="w">  </span><span class="nt">"dependencies"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+</span><span id="__span-21-13"><a id="__codelineno-21-13" name="__codelineno-21-13" href="#__codelineno-21-13"></a><span class="w">  </span><span class="nt">"missing_inputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"reads.fastq"</span><span class="p">],</span>
+</span><span id="__span-21-14"><a id="__codelineno-21-14" name="__codelineno-21-14" href="#__codelineno-21-14"></a><span class="w">  </span><span class="nt">"warnings"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-21-15"><a id="__codelineno-21-15" name="__codelineno-21-15" href="#__codelineno-21-15"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-21-16"><a id="__codelineno-21-16" name="__codelineno-21-16" href="#__codelineno-21-16"></a><span class="w">      </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"W001"</span><span class="p">,</span>
+</span><span id="__span-21-17"><a id="__codelineno-21-17" name="__codelineno-21-17" href="#__codelineno-21-17"></a><span class="w">      </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"workflow has no description"</span><span class="p">,</span>
+</span><span id="__span-21-18"><a id="__codelineno-21-18" name="__codelineno-21-18" href="#__codelineno-21-18"></a><span class="w">      </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+</span><span id="__span-21-19"><a id="__codelineno-21-19" name="__codelineno-21-19" href="#__codelineno-21-19"></a><span class="w">      </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"add description = \"...\" to the [workflow] section"</span>
+</span><span id="__span-21-20"><a id="__codelineno-21-20" name="__codelineno-21-20" href="#__codelineno-21-20"></a><span class="w">    </span><span class="p">},</span>
+</span><span id="__span-21-21"><a id="__codelineno-21-21" name="__codelineno-21-21" href="#__codelineno-21-21"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-21-22"><a id="__codelineno-21-22" name="__codelineno-21-22" href="#__codelineno-21-22"></a><span class="w">      </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"W046"</span><span class="p">,</span>
+</span><span id="__span-21-23"><a id="__codelineno-21-23" name="__codelineno-21-23" href="#__codelineno-21-23"></a><span class="w">      </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"declared output 'refs/reference.fa' of rule 'stage_ref' is a symlink with absolute target '/data/genome/ref.fa' — ..."</span><span class="p">,</span>
+</span><span id="__span-21-24"><a id="__codelineno-21-24" name="__codelineno-21-24" href="#__codelineno-21-24"></a><span class="w">      </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"stage_ref"</span><span class="p">,</span>
+</span><span id="__span-21-25"><a id="__codelineno-21-25" name="__codelineno-21-25" href="#__codelineno-21-25"></a><span class="w">      </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"replace the symlink output with a regular file (copy or reflink the target); ..."</span>
+</span><span id="__span-21-26"><a id="__codelineno-21-26" name="__codelineno-21-26" href="#__codelineno-21-26"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-21-27"><a id="__codelineno-21-27" name="__codelineno-21-27" href="#__codelineno-21-27"></a><span class="w">  </span><span class="p">]</span>
+</span><span id="__span-21-28"><a id="__codelineno-21-28" name="__codelineno-21-28" href="#__codelineno-21-28"></a><span class="p">}</span>
+</span></code></pre></div>
+<ul>
+<li><code>valid</code> —— 未报告错误级诊断时为 <code>true</code>。</li>
+<li><code>errors</code> —— 来自共享格式验证通道的 <code>ValidationError</code> 数组：阻塞性 <code>E*</code> 诊断，以及该通道发出的警告级诊断（例如绝对路径 <code>W017</code>/<code>W018</code> 与缺失输入 <code>W020</code>）。W020 来自共享验证器，而不是本端点的 <code>missing_inputs</code> 通道，因此同一路径可能同时出现在两者中；提供 <code>base_dir</code> 时它遵循请求的 <code>base_dir</code>（issue #1671），否则回退到服务器工作目录。警告级条目不会使 <code>valid</code> 变为 false。TOML 语法错误会返回 <code>valid: false</code>，并带单个 <code>PARSE_ERROR</code> 条目及其从 1 开始的 <code>line</code>。</li>
+<li><code>rules</code> —— 声明的 <code>[[rules]]</code> 数量。</li>
+<li><code>dependencies</code> —— 各规则声明的 <code>depends_on</code> 条目总数。</li>
+<li><code>missing_inputs</code> —— 经 <code>{config.*}</code> 展开的声明输入字符串，没有任何规则生产且相对于 <code>base_dir</code> 未找到；这些值不会加上 <code>base_dir</code> 前缀。仍包含 <code>{...}</code> 通配符模板的输入、被 <code>when</code> 关闭的规则以及语法有效的 shell glob 输入会被跳过；格式错误的 glob 仍会列出。此端点的列表尚未完全对齐 CLI：它不会物化通配符绑定的路径、不会跳过 scatter 为空的规则、不会单独拆分可选规则（没有 <code>optional_skipped</code> 字段），也不会去重条目（issue #1677 跟踪对齐）；生产者匹配使用共享的展开生产者集合——见 <a href="../../commands/validate/">validate</a>。</li>
+<li><code>warnings</code> —— 来自共享 lint 通道的非阻塞 <code>ValidationError</code> 条目（<code>W*</code> 最佳实践发现，例如 <code>W001</code>），以及当提供 <code>base_dir</code> 时本端点相对于它检查出的 <code>W046</code> 符号链接输出警告（已存在的声明输出是绝对或 <code>..</code> 符号链接）。警告绝不影响 <code>valid</code>。</li>
+</ul>
+<p>每个 <code>ValidationError</code> 序列化 <code>code</code>、<code>message</code>、<code>rule</code>（<code>string | null</code>）和 <code>suggestion</code>（<code>string | null</code>），另有两个缺席时省略的可选字段：<code>coercion_rule</code>（可修复 BioTypes 违规的合成转换命令，issue #1322）和 <code>line</code>（从 1 开始的 TOML 行号，仅在 <code>PARSE_ERROR</code> 时设置）。</p>
 <h3 id="prepare">准备<a class="headerlink" href="#prepare" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>POST /api/pipelines/prepare
-</span><span id="__span-21-2"><a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>Content-Type: application/json
-</span><span id="__span-21-3"><a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a>
-</span><span id="__span-21-4"><a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a>{"toml_content": "&lt;TOML&gt;", "resolve_wildcards": true, "apply_defaults": true}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>POST /api/pipelines/prepare
+</span><span id="__span-22-2"><a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>Content-Type: application/json
+</span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>
+</span><span id="__span-22-4"><a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>{"toml_content": "&lt;TOML&gt;", "resolve_wildcards": true, "apply_defaults": true}
 </span></code></pre></div>
 展开通配符、解析环境。返回 <code>expanded_rules_count</code>、<code>wildcard_combinations</code>、<code>environment_setup_cmds</code>。</p>
 <h3 id="build-dag">构建 DAG<a class="headerlink" href="#build-dag" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a>POST /api/pipelines/dag
-</span><span id="__span-22-2"><a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>Content-Type: application/json
-</span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>
-</span><span id="__span-22-4"><a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>{"toml_content": "&lt;TOML&gt;"}
-</span></code></pre></div>
-以结构化 JSON 返回 <code>{ nodes, edges, parallel_groups, critical_path, metrics }</code>。端点读取内联 <code>toml_content</code>；此处不解析 <code>pipeline_id</code>（不同于 <code>POST /api/ai/optimize</code>、<code>diff</code> 和 <code>export</code>）。</p>
-<h3 id="format">格式化<a class="headerlink" href="#format" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>POST /api/pipelines/format
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>POST /api/pipelines/dag
 </span><span id="__span-23-2"><a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>Content-Type: application/json
 </span><span id="__span-23-3"><a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>
 </span><span id="__span-23-4"><a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a>{"toml_content": "&lt;TOML&gt;"}
 </span></code></pre></div>
-返回规范 TOML 格式。</p>
-<h3 id="lint">Lint<a class="headerlink" href="#lint" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>POST /api/pipelines/lint
+以结构化 JSON 返回 <code>{ nodes, edges, parallel_groups, critical_path, metrics }</code>。端点读取内联 <code>toml_content</code>；此处不解析 <code>pipeline_id</code>（不同于 <code>POST /api/ai/optimize</code>、<code>diff</code> 和 <code>export</code>）。</p>
+<h3 id="format">格式化<a class="headerlink" href="#format" title="Permanent link">#</a></h3>
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a>POST /api/pipelines/format
 </span><span id="__span-24-2"><a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>Content-Type: application/json
 </span><span id="__span-24-3"><a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>
 </span><span id="__span-24-4"><a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a>{"toml_content": "&lt;TOML&gt;"}
 </span></code></pre></div>
-返回 <code>{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }</code>——验证错误加上 lint 级发现（例如缺少描述）。</p>
-<h3 id="stats">统计<a class="headerlink" href="#stats" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-25-1"><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>POST /api/pipelines/stats
+返回规范 TOML 格式。</p>
+<h3 id="lint">Lint<a class="headerlink" href="#lint" title="Permanent link">#</a></h3>
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-25-1"><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>POST /api/pipelines/lint
 </span><span id="__span-25-2"><a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>Content-Type: application/json
 </span><span id="__span-25-3"><a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>
 </span><span id="__span-25-4"><a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>{"toml_content": "&lt;TOML&gt;"}
 </span></code></pre></div>
-返回流水线汇总统计。</p>
-<h3 id="diff">差异<a class="headerlink" href="#diff" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-26-1"><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>POST /api/pipelines/diff
+返回与验证（Validate）相同的 <code>ValidateResponse</code> 封装，其中 <code>valid: true</code>、<code>errors</code> 为空，lint 级发现（例如缺少描述）位于 <code>warnings</code>；<code>rules</code> 和 <code>dependencies</code> 为 <code>0</code>，<code>missing_inputs</code> 为空。</p>
+<h3 id="stats">统计<a class="headerlink" href="#stats" title="Permanent link">#</a></h3>
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-26-1"><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a>POST /api/pipelines/stats
 </span><span id="__span-26-2"><a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>Content-Type: application/json
 </span><span id="__span-26-3"><a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>
-</span><span id="__span-26-4"><a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a>{"toml_a": "&lt;TOML A&gt;", "toml_b": "&lt;TOML B&gt;"}
+</span><span id="__span-26-4"><a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a>{"toml_content": "&lt;TOML&gt;"}
+</span></code></pre></div>
+返回流水线汇总统计。</p>
+<h3 id="diff">差异<a class="headerlink" href="#diff" title="Permanent link">#</a></h3>
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-27-1"><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>POST /api/pipelines/diff
+</span><span id="__span-27-2"><a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>Content-Type: application/json
+</span><span id="__span-27-3"><a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>
+</span><span id="__span-27-4"><a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>{"toml_a": "&lt;TOML A&gt;", "toml_b": "&lt;TOML B&gt;"}
 </span></code></pre></div>
 返回结构化差异：<code>{ diffs: [{ path, category, description, severity }] }</code>。</p>
 <h3 id="export">导出<a class="headerlink" href="#export" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-27-1"><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>POST /api/pipelines/export
-</span><span id="__span-27-2"><a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>Content-Type: application/json
-</span><span id="__span-27-3"><a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>
-</span><span id="__span-27-4"><a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a>{"toml_content": "&lt;TOML&gt;", "format": "docker|singularity"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-28-1"><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>POST /api/pipelines/export
+</span><span id="__span-28-2"><a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>Content-Type: application/json
+</span><span id="__span-28-3"><a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>
+</span><span id="__span-28-4"><a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>{"toml_content": "&lt;TOML&gt;", "format": "docker|singularity"}
 </span></code></pre></div>
 生成 Dockerfile 或 Singularity 定义。<code>format</code> 必须为 <code>docker</code> 或 <code>singularity</code>（省略时默认 <code>docker</code>）；其他值返回 <code>400 INVALID_FORMAT</code>——绝不会静默回退为 Dockerfile。</p>
 <h3 id="list-save-get-update-delete">列出/保存/获取/更新/删除<a class="headerlink" href="#list-save-get-update-delete" title="Permanent link">#</a></h3>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-28-1"><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a>GET    /api/pipelines              # List pipelines (most recent first, up to 100)
-</span><span id="__span-28-2"><a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>POST   /api/pipelines              # Save new pipeline
-</span><span id="__span-28-3"><a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>GET    /api/pipelines/{id}         # Get pipeline with TOML content
-</span><span id="__span-28-4"><a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>PUT    /api/pipelines/{id}         # Update pipeline
-</span><span id="__span-28-5"><a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a>DELETE /api/pipelines/{id}         # Delete pipeline
-</span><span id="__span-28-6"><a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a>POST   /api/pipelines/search       # Search by name, tags, content
+<div class="language-text highlight"><pre><span></span><code><span id="__span-29-1"><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>GET    /api/pipelines              # List pipelines (most recent first, up to 100)
+</span><span id="__span-29-2"><a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>POST   /api/pipelines              # Save new pipeline
+</span><span id="__span-29-3"><a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a>GET    /api/pipelines/{id}         # Get pipeline with TOML content
+</span><span id="__span-29-4"><a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a>PUT    /api/pipelines/{id}         # Update pipeline
+</span><span id="__span-29-5"><a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a>DELETE /api/pipelines/{id}         # Delete pipeline
+</span><span id="__span-29-6"><a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a>POST   /api/pipelines/search       # Search by name, tags, content
 </span></code></pre></div>
 <h4 id="visibility-policy">可见性策略<a class="headerlink" href="#visibility-policy" title="Permanent link">#</a></h4>
 <p>每个列表、读取和写入路由都调用一个导出的谓词——<code>domains::workflow::visibility::can_read_pipeline</code>（在工作流领域根重新导出）处理读取，并用 <code>can_write_pipeline</code> 处理变更。策略明确且经过测试：</p>
@@ -6761,19 +6804,19 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 <li><code>GET /api/pipelines/{id}</code>、<code>POST /api/pipelines</code>（创建）、<code>PUT /api/pipelines/{id}</code> 和 <code>POST /api/pipelines/{id}/rollback</code> 返回 <code>ETag: "&lt;revision&gt;"</code>（例如 <code>ETag: "7"</code>）。</li>
 <li>要进行条件写入，在 <code>If-Match</code> 中回显该值：</li>
 </ul>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-29-1"><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>PUT /api/pipelines/{id}
-</span><span id="__span-29-2"><a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>If-Match: "7"
-</span><span id="__span-29-3"><a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a>Content-Type: application/json
-</span><span id="__span-29-4"><a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a>
-</span><span id="__span-29-5"><a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a>{"toml_content": "&lt;TOML&gt;"}
+<div class="language-text highlight"><pre><span></span><code><span id="__span-30-1"><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>PUT /api/pipelines/{id}
+</span><span id="__span-30-2"><a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>If-Match: "7"
+</span><span id="__span-30-3"><a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>Content-Type: application/json
+</span><span id="__span-30-4"><a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a>
+</span><span id="__span-30-5"><a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a>{"toml_content": "&lt;TOML&gt;"}
 </span></code></pre></div>
 <p>compare-and-swap 在存储后端中是原子的——单条 <code>UPDATE ... WHERE id = ? AND revision = ?</code> 并通过受影响行数保护，SQLite 和 PostgreSQL 的 <code>StorageBackend</code> 均如此实现——而不是先读后写的竞态。过期验证器不改变任何内容，并返回：</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-30-1"><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>HTTP/1.1 409 Conflict
-</span><span id="__span-30-2"><a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>
-</span><span id="__span-30-3"><a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>{"code": "PIPELINE_VERSION_CONFLICT",
-</span><span id="__span-30-4"><a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a> "message": "Pipeline &lt;id&gt; was modified by another writer",
-</span><span id="__span-30-5"><a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a> "detail": "expected revision 7 but the stored revision is 9",
-</span><span id="__span-30-6"><a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a> "suggestion": "Re-read GET /api/pipelines/&lt;id&gt; for its current ETag and retry with If-Match: \"9\"."}
+<div class="language-text highlight"><pre><span></span><code><span id="__span-31-1"><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>HTTP/1.1 409 Conflict
+</span><span id="__span-31-2"><a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>
+</span><span id="__span-31-3"><a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a>{"code": "PIPELINE_VERSION_CONFLICT",
+</span><span id="__span-31-4"><a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a> "message": "Pipeline &lt;id&gt; was modified by another writer",
+</span><span id="__span-31-5"><a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a> "detail": "expected revision 7 but the stored revision is 9",
+</span><span id="__span-31-6"><a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a> "suggestion": "Re-read GET /api/pipelines/&lt;id&gt; for its current ETag and retry with If-Match: \"9\"."}
 </span></code></pre></div>
 <p>成功的 PUT 返回 <code>200</code>，带有响应体和<strong>新</strong> <code>ETag</code>。省略 <code>If-Match</code> 会保留历史上的无条件更新以向后兼容（已存 revision 仍推进，因此后续条件写入者能检测到中间写入）；关心丢失更新的客户端应始终发送它。<code>POST /api/pipelines/{id}/rollback</code> 遵循同一契约。格式错误的验证器——非整数、零、负数、弱 <code>W/"7"</code> 形式、多令牌列表或 <code>*</code>——返回 <code>400 INVALID_IF_MATCH</code>，不会被静默忽略。</p>
 <hr />
@@ -6783,10 +6826,10 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 <p><strong>数据库后端：</strong> 运行记录持久化和生命周期路由使用统一的 <code>StorageBackend</code>，提供 SQLite 和 feature-gated PostgreSQL 实现。CI 通过对真实 PostgreSQL 容器冒烟验证 schema 引导和核心 CRUD；2026-11-05 的一次历史运行还通过了完整契约往返和 554 个 Web 测试（不是当前 CI 证据）。<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/postgres-two-instance-2026-11-26.md">2026-11-26 测试活动</a>在单主机上测量了两个实例、分区、连接耗尽、正常/崩溃重启和按用户配额；独立物理主机、生产规模、逐查询超时和介质损坏仍未验证。运行门禁与后端无关：如果完全未初始化存储后端，这些端点返回 <code>503 {"code": "RUNS_REQUIRE_STORAGE_BACKEND", "message", "detail", "suggestion"}</code>。</p>
 <p>若没有下文租户边界，不得将 Team/HPC 执行暴露给不可信工作流作者。每次运行的执行边界沿四个维度加固 Web 启动路径：子进程环境使用允许列表，因此服务端密钥（<code>DATABASE_URL</code>、<code>OXO_FLOW_MASTER_KEY</code>、提供商/MCP 凭据）绝不会进入租户编写的规则 shell；Linux 上操作者全局的 <code>RLIMIT_CPU</code>/<code>RLIMIT_NPROC</code> 上限与现有 <code>RLIMIT_DATA</code> 一起生效；可选 <code>OXO_FLOW_WEB_SANDBOX=landlock</code> 模式安装内核 Landlock 规则，使启动的进程树只能访问本次运行自己的工作目录和显式授权集合（其他租户工作区、服务器数据库、操作者 <code>$HOME</code>、<code>/proc</code>、<code>/etc</code> 均被内核拒绝；内核 6.7+ 还拒绝 TCP bind/connect）；可选 <code>OXO_FLOW_WEB_ISOLATION=userns</code> 模式在每次运行的用户+PID 命名空间中运行 CLI（内部为 root，外部为服务器 uid；私有 <code>/proc</code>；运行无法看到或向主机/同级租户进程发送信号——主机侧信号仍可送达，这正是取消的工作方式）；可选 <code>OXO_FLOW_WEB_ISOLATION=cgroupv2-uid</code> 原型组合每次运行的 cgroup、保留池中专用 uid 和工作目录/tmpdir 限制，使租户的内存峰值在其自己的 cgroup 内计费并被 OOM 杀死，其他租户的工作目录不可达（需要 root 服务器——见组合章节）。这些强制措施<strong>均为可选且仅限 Linux</strong>——所有模式关闭时，猜测其他租户绝对路径的工作流仍可读写它，<a href="#tenant-isolation-and-the-run-sandbox">租户隔离与运行沙箱</a>中的残余矩阵准确列出仍未强制的事项。应将该边界视为真实但有条件，而非完整。</p>
 </blockquote>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-31-1"><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>POST /api/runs
-</span><span id="__span-31-2"><a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>Content-Type: application/json
-</span><span id="__span-31-3"><a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a>
-</span><span id="__span-31-4"><a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a>{"toml_content": "&lt;workflow TOML&gt;", "max_jobs": 4, "dry_run": false, "keep_going": false, "pipeline_id": "&lt;uuid&gt;", "cluster_id": "&lt;cluster-id&gt;", "samples": ["S1", "S2"], "targets": ["rule_name"], "include_files": {"envs/clinical/pixi.toml": "[env] ..."}, "config_overrides": ["min_quality=30"], "allow_protected_drift": false}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-32-1"><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>POST /api/runs
+</span><span id="__span-32-2"><a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a>Content-Type: application/json
+</span><span id="__span-32-3"><a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a>
+</span><span id="__span-32-4"><a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a>{"toml_content": "&lt;workflow TOML&gt;", "max_jobs": 4, "dry_run": false, "keep_going": false, "pipeline_id": "&lt;uuid&gt;", "cluster_id": "&lt;cluster-id&gt;", "samples": ["S1", "S2"], "targets": ["rule_name"], "include_files": {"envs/clinical/pixi.toml": "[env] ..."}, "config_overrides": ["min_quality=30"], "allow_protected_drift": false}
 </span></code></pre></div>
 <code>toml_content</code> 是工作流源（必填——运行由它创建，而不是由已保存流水线创建）；<code>max_jobs</code>、<code>dry_run</code>、<code>keep_going</code>、<code>pipeline_id</code>、<code>cluster_id</code>、<code>samples</code>、<code>targets</code>、<code>include_files</code>、<code>config_overrides</code> 和 <code>allow_protected_drift</code> 都是顶层字段（不嵌套在 <code>config</code> 对象中）。在 <code>personal</code> 模式之外，<code>viewer</code> 角色对持久化工作流和运行资源只读（运行变更、包括回滚/派生/共享/导入在内的流水线和模板 CRUD、multipart 文件上传以及计费 AI/聊天端点返回 <code>403 ACCESS_DENIED</code>；viewer 仍可管理自己的 API 密钥、SSE 票据，并通过 <code>PUT /api/ai/config/user</code> 设置个人 AI 偏好），且 <code>pipeline_id</code> 必须能被当前发起请求的用户读取。这种扁平形状就是类型化 <code>CreateRunRequest</code> schema——OpenAPI 规范将它声明为端点的 <code>requestBody</code>，处理器精确解析该类型，因此规范、服务器和 TypeScript 客户端保持同步。返回 <code>{ run_id, status: "queued", estimated_resources, execution_plan }</code>。</p>
 <p><code>execution_plan</code> 和 <code>estimated_resources</code> 从<strong>解析后的</strong>工作流派生，而非仅从 <code>toml_content</code> 派生：提供 <code>include_files</code> 时，源文件写入 <code>workflow.oxoflow</code> 旁，并通过执行器使用的同一 <code>from_file</code> 路径加载，然后构建计划。因此 <code>[[include]]</code> 贡献的规则——以及基线位于 include 中的规则级 <code>extends</code>——会出现在报告的计划和资源估算中。没有暂存源文件时，与以前一样使用单文件解析。暂存 include 贡献的 BioType 违规仍保留稳定的 <code>400 TYPE_CONTRACT_VIOLATION</code> 代码。</p>
@@ -6820,42 +6863,42 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 <li><code>cluster_id</code>（可选）指定已配置的 SSH 集群连接：工作目录暂存到该主机并在那里执行（见<a href="#cluster-connections-remote-execution">集群连接</a>）。</li>
 </ul>
 <h3 id="list-runs">列出运行<a class="headerlink" href="#list-runs" title="Permanent link">#</a></h3>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-32-1"><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>GET /api/runs?limit=100&amp;cursor=&lt;created_at&gt;&amp;status=&lt;status&gt;&amp;q=&lt;search&gt;
+<div class="language-text highlight"><pre><span></span><code><span id="__span-33-1"><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>GET /api/runs?limit=100&amp;cursor=&lt;created_at&gt;&amp;status=&lt;status&gt;&amp;q=&lt;search&gt;
 </span></code></pre></div>
 <p>使用游标分页而非页码：将上一页最后一行的 <code>created_at</code> 作为 <code>cursor</code> 传入（<code>created_at &lt; cursor</code>）。<code>limit</code> 默认 100，上限 500。响应为 <code>{ items, next_cursor, total }</code>，<code>next_cursor: null</code> 表示最后一页。每项携带 <code>dry_run</code>——见<a href="#run-detail">运行详情</a>。</p>
 <h3 id="run-status">运行状态<a class="headerlink" href="#run-status" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-33-1"><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>GET /api/runs/{id}/status
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-34-1"><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a>GET /api/runs/{id}/status
 </span></code></pre></div>
 实时状态：<code>{ status, phase, nodes: [{ rule, status, started_at, duration_ms, exit_code }], timeline, resources }</code>。未运行的规则——被 <code>when</code> 门禁关闭（<code>when_verdicts == false</code>）或因中止取消（<code>rule_runs</code> 状态为 <code>cancelled</code>，没有记录集合成员关系）——显示为 <code>skipped</code>，绝不会成为永远 <code>pending</code> 的节点。检查点存在但不可读时返回 <code>400 INVALID_CHECKPOINT</code>——见<a href="#checkpoint-read-gates">检查点读取门禁</a>。</p>
 <p><strong>延续运行与状态来源。</strong> <code>retry</code>、<code>apply-repair</code> 和 <code>resume-checkpoint</code> 启动一个<strong>新</strong>运行行，并在<strong>前驱</strong>工作目录中继续，因此共享检查点。<code>status</code> 跟随执行器拥有的运行行：当该行为 <code>queued</code>、<code>running</code> 或 <code>paused</code> 时，即使共享检查点仍保留前驱的失败节点，端点也报告该活跃状态——这关闭了启动后第一次轮询曾出现 <code>status: failed, phase: executing</code>、而新 CLI 仍在解析的窗口。<code>phase</code> 来自同一行，因此状态和阶段一致。终态（<code>completed</code>/<code>failed</code>/<code>cancelled</code>）是执行器对<strong>本次</strong>运行的结果。<code>nodes</code> 表始终反映工作目录的最新检查点：后继运行重写它后，前驱运行的节点表可能显示后继的最终节点状态，而前驱自己的终态 <code>status</code> 仍保留历史结果——前驱行绝不重写，其 <code>failed_rules</code> 视图同样读取共享检查点。自 issue #1520 OPT-07 起，默认载荷不再在失败节点上携带 <code>stdout_tail</code>/<code>stderr_tail</code>（对 1000 个失败节点的测量显示，默认约 110 KB，而每个轮询者都带摘录时约 4.3 MB，且没有 SPA 组件在此读取它们）；传入 <code>?include=tails</code> 可添加有界摘录，每个节点的完整记录尾部见<a href="#per-node-tail">逐节点尾部</a>。</p>
 <p><code>nodes[]</code> 的时间保证：实际执行的终态节点（<code>success</code>、<code>failed</code> 或运行级 <code>cancelled</code>）根据检查点 <code>rule_runs</code> 中的开始/结束时间对报告 <code>started_at</code>（RFC 3339 UTC）和 <code>duration_ms</code>——完成规则将记录的开始时间与 benchmark wall time 配对；失败和取消规则从时间对计算时长。底层数据确实不存在时，两个字段均为 <code>null</code>：<code>pending</code>、<code>running</code>、<code>skipped</code>、合成的“outputs up-to-date”完成（规则未在本次运行执行），以及时间字段引入前引擎写出的检查点。唯一旧版例外是旧检查点中记录了 benchmark 但没有开始时间的 <code>success</code> 节点：它保留真实 <code>duration_ms</code>，<code>started_at: null</code>，而不是捏造开始时间。</p>
 <h3 id="dag-status">DAG 状态<a class="headerlink" href="#dag-status" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-34-1"><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a>GET /api/runs/{id}/dag-status
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-35-1"><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a>GET /api/runs/{id}/dag-status
 </span></code></pre></div>
 带逐节点实时状态的 DAG JSON。颜色约定：绿=完成，蓝=运行中，红=失败，灰=跳过或取消。每个节点还遵循与<a href="#run-status">运行状态</a>相同的 <code>started_at</code>/<code>duration_ms</code> 时间契约（<code>started_at</code> 是 RFC 3339 UTC 时间戳，不是时长的替代）。与 <code>/status</code> 一样，默认载荷省略 <code>stdout_tail</code>/<code>stderr_tail</code>；传入 <code>?include=tails</code> 可在失败节点上添加有界摘录（issue #1520 OPT-07）。每个节点的 <code>environment</code> 是规则运行所使用的后端类型（<code>conda</code>、<code>mamba</code>、<code>pixi</code>、<code>docker</code>、<code>singularity</code>、<code>venv</code>、<code>modules</code> 或 <code>system</code>），从运行自己的流水线快照按运行解析方式得出——即 <code>run</code>/<code>dry-run</code> 使用的同一 <code>WorkflowConfig::apply_defaults</code> 调用，将已记录的优先级折叠到每条规则：<code>env_group</code> → 规则内联环境 → <code>[defaults] environment</code>。因为监控器与执行使用相同折叠逻辑，标签绝不会声称运行未进行的包装。只有不再对应快照规则的节点（工作流编辑后留下的孤立实例）才为 <code>null</code>，绝不会捏造 <code>system</code>。因<strong>运行</strong>被取消而杀死的规则报告 <code>status: "cancelled"</code>——绝非 <code>failed</code>——而有自己记录退出码的规则即使运行后来被取消也保持 <code>failed</code>。<code>metrics</code> 精确划分节点集合：<code>completed_nodes</code> 只统计成功规则，<code>skipped_nodes</code>（被 <code>when</code> 关闭或失败运行中被中止取消的同级规则）加 <code>cancelled_nodes</code>（运行级取消）使 <code>completed + failed + cancelled + running + pending + skipped == total_nodes</code> 在任何时刻成立。ETA 平均值仅基于成功节点的时长计算——失败、跳过和取消绝不会抬高它。</p>
 <h3 id="diagnostics">诊断<a class="headerlink" href="#diagnostics" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-35-1"><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a>GET /api/runs/{id}/diagnostics
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-36-1"><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a>GET /api/runs/{id}/diagnostics
 </span></code></pre></div>
 确定性错误分析：<code>{ failed_nodes: [{ rule, error_pattern, likely_cause, suggestions, auto_fixable, fix_action, relevant_log_lines }], warnings, resource_bottlenecks }</code>。使用 31 种确定性错误模式——本端点零 AI。诊断只读取 <code>execution.log</code> 最新 256 KiB（基于 seek 的尾部，丢弃不完整首行），绝不读取整个文件。运行报告和 AI explain 路径（<code>POST /api/ai/explain</code>）共享完全相同的 <code>DIAGNOSTICS_LOG_TAIL_BYTES</code> 窗口——三个界面不会分叉。</p>
 <h3 id="run-detail">运行详情<a class="headerlink" href="#run-detail" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-36-1"><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a>GET /api/runs/{id}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-37-1"><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>GET /api/runs/{id}
 </span></code></pre></div>
 完整运行行：<code>{ id, user_id, pipeline_id, workflow_name, pipeline_snapshot, duration_secs, status, phase, dry_run, workdir, artifacts_incomplete, cluster_id, started_at, finished_at, created_at }</code>——其他运行端点以其身份为键。<code>workflow_name</code> 和 <code>duration_secs</code> 与列表项携带的值相同（<code>duration_secs</code> 是 <code>started_at</code> 到 <code>finished_at</code> 的耗时，运行结束前为 <code>null</code>）。（旧行的 <code>pipeline_id</code>/<code>pipeline_snapshot</code> 可能为 <code>null</code>；没有 <code>pid</code>——主机进程 id 仍为引擎内部信息。）<code>dry_run</code> 反映创建请求（<code>dry_run: true</code> 启动的预览运行为 <code>true</code>），并同时出现在列表和详情响应中——该列引入前创建的旧行读取为 <code>false</code>。</p>
 <p><code>artifacts_incomplete</code>（也出现在列表项中）仅在集群运行的结果拉取失败时非 <code>null</code>：远程执行已完成，但输出无法传回，因此本地工作目录——运行日志、预览和报告的数据源——缺失或陈旧。它携带拉取错误文本（包括远程退出码；对于绝对路径/<code>..</code> 符号链接输出等被拒绝成员，还包括问题成员、目标、策略和补救措施）。此类运行<strong>绝不会</strong>报告为 <code>completed</code>：它通过与非零远程退出相同的非成功路径标记为失败，因此 <code>status</code> 为 <code>failed</code>、<code>phase</code> 为 <code>failed</code>，原因同时记录到日志并持久化于此，供 UI 使用。</p>
 <p><code>cluster_id</code>（也出现在列表项中）记录运行被路由到的集群，在派发时持久化。本地运行以及没有 Web 集群领域路由事实的运行为 <code>null</code>——重试在本地重新执行，恢复行也携带 <code>null</code>，即使启动的 CLI <code>resume</code> 可能通过检查点记录的集群 profile 重新连接。它是取消的持久事实来源（见下文取消）：能在服务器重启后存活，而内存路由注册表不能。</p>
 <h3 id="run-preview">运行预览<a class="headerlink" href="#run-preview" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-37-1"><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>GET /api/runs/{id}/preview
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-38-1"><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a>GET /api/runs/{id}/preview
 </span></code></pre></div>
 实例级 dry-run 计划（<code>checkpoint_preview</code> + 执行顺序），dry-run 完成时由执行器持久化为 <code>dry-run-preview.json</code>。预览在已完成的 dry-run 终态提交<strong>之前</strong>原子写入，因此观察到该运行为终态的客户端可以立即读取预览（反向顺序曾在负载下竞态：已完成的 dry-run 短暂返回 <code>404 NO_PREVIEW</code>）。保证覆盖通过正常完成路径终结的 dry-run：在终结前被取消或失败的运行绝不生成预览；16 MiB 日志头窗口之外或位于不可读日志头之后的预览无法提取；日志头读取超时或预览写入失败/超时（各记录为警告）会使运行没有预览。从未生成预览、预览写入失败或工作目录路径不是常规文件时返回 <code>404 NO_PREVIEW</code>（规则可写的工作目录可能包含特殊文件）。服务器写入的大于 16 MiB 的预览文件返回 <code>413 PREVIEW_TOO_LARGE</code>，无法解析的预览文档返回 <code>500 PREVIEW_PARSE_ERROR</code>。</p>
 <h3 id="protected-tree-drift-preview">受保护树漂移预览<a class="headerlink" href="#protected-tree-drift-preview" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-38-1"><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a>GET /api/runs/{id}/protected-drift
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-39-1"><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a>GET /api/runs/{id}/protected-drift
 </span></code></pre></div>
 对运行的 <code>[engine] protected_data_trees</code> 进行只读漂移审计。响应镜像 CLI dry-run 的 <code>protected_tree_drift</code> 对象：</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-39-1"><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a><span class="p">{</span>
-</span><span id="__span-39-2"><a id="__codelineno-39-2" name="__codelineno-39-2" href="#__codelineno-39-2"></a><span class="w">  </span><span class="nt">"drifted_files"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"raw/S1.fq: 1024 B @&lt;baseline-time&gt; → 0 B @&lt;current-time&gt; (TRUNCATED)"</span><span class="p">],</span>
-</span><span id="__span-39-3"><a id="__codelineno-39-3" name="__codelineno-39-3" href="#__codelineno-39-3"></a><span class="w">  </span><span class="nt">"new_trees"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
-</span><span id="__span-39-4"><a id="__codelineno-39-4" name="__codelineno-39-4" href="#__codelineno-39-4"></a><span class="w">  </span><span class="nt">"warnings"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
-</span><span id="__span-39-5"><a id="__codelineno-39-5" name="__codelineno-39-5" href="#__codelineno-39-5"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-40-1"><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="p">{</span>
+</span><span id="__span-40-2"><a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a><span class="w">  </span><span class="nt">"drifted_files"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"raw/S1.fq: 1024 B @&lt;baseline-time&gt; → 0 B @&lt;current-time&gt; (TRUNCATED)"</span><span class="p">],</span>
+</span><span id="__span-40-3"><a id="__codelineno-40-3" name="__codelineno-40-3" href="#__codelineno-40-3"></a><span class="w">  </span><span class="nt">"new_trees"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+</span><span id="__span-40-4"><a id="__codelineno-40-4" name="__codelineno-40-4" href="#__codelineno-40-4"></a><span class="w">  </span><span class="nt">"warnings"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
+</span><span id="__span-40-5"><a id="__codelineno-40-5" name="__codelineno-40-5" href="#__codelineno-40-5"></a><span class="p">}</span>
 </span></code></pre></div>
 <ul>
 <li><code>drifted_files</code>——每个漂移文件一行人类可读说明（移除/新增/变更，带 <code>(TRUNCATED)</code> 和 <code>sha256:</code> 标签——与 CLI dry-run 和运行门禁拒绝使用相同的 <code>ManifestChange::describe</code> 渲染）。</li>
@@ -6864,22 +6907,22 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 </ul>
 <p>预览<strong>只读</strong>：不同于 <code>oxo-flow run</code> 会将新基线持久化到检查点，此处不记录任何内容——重复调用结果稳定，绝不创建或修改检查点文件。干净但尚未建立基线的运行报告空 <code>drifted_files</code> 和非零 <code>new_trees</code>。审计读取树<strong>当前</strong>状态：文件仍可能在此调用与下次运行之间变化，创建运行上的 <code>allow_protected_drift</code> 覆盖的正是这个窗口。声明的树来自运行执行的工作流（持久化的解析快照/运行工作目录源文件；单文档运行回退到宿主文档）。它<strong>失败关闭</strong>：无法加载任何工作流源时，端点返回 <code>500 {"code": "WORKFLOW_UNREADABLE", …}</code>，而不是报告干净的空结果——“无法读取声明”绝不呈现为“没有漂移”。未知或非当前用户运行返回 <code>404</code>；后端不提供运行服务时返回 <code>503</code>。</p>
 <h3 id="provenance-verify">Provenance 验证<a class="headerlink" href="#provenance-verify" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-40-1"><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>GET /api/runs/{id}/provenance-verify
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-41-1"><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a>GET /api/runs/{id}/provenance-verify
 </span></code></pre></div>
 审计运行记录到检查点的输出文件校验和（CLI→Web 对等，<code>oxo-flow --json provenance verify &lt;checkpoint&gt;</code>）。端点针对运行的 <code>workdir/.oxo-flow/checkpoint.json</code> 调用 CLI 二进制，并转发判定：</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-41-1"><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a><span class="p">{</span>
-</span><span id="__span-41-2"><a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a><span class="w">  </span><span class="nt">"checkpoint"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/abs/workdir/.oxo-flow/checkpoint.json"</span><span class="p">,</span>
-</span><span id="__span-41-3"><a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a><span class="w">  </span><span class="nt">"matched"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-</span><span id="__span-41-4"><a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a><span class="w">  </span><span class="nt">"mismatched"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
-</span><span id="__span-41-5"><a id="__codelineno-41-5" name="__codelineno-41-5" href="#__codelineno-41-5"></a><span class="w">  </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-</span><span id="__span-41-6"><a id="__codelineno-41-6" name="__codelineno-41-6" href="#__codelineno-41-6"></a><span class="w">  </span><span class="nt">"cleaned"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
-</span><span id="__span-41-7"><a id="__codelineno-41-7" name="__codelineno-41-7" href="#__codelineno-41-7"></a><span class="w">  </span><span class="nt">"ok"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-</span><span id="__span-41-8"><a id="__codelineno-41-8" name="__codelineno-41-8" href="#__codelineno-41-8"></a><span class="w">  </span><span class="nt">"entries"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-41-9"><a id="__codelineno-41-9" name="__codelineno-41-9" href="#__codelineno-41-9"></a><span class="w">    </span><span class="p">{</span><span class="nt">"file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gone.txt"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"missing"</span><span class="p">},</span>
-</span><span id="__span-41-10"><a id="__codelineno-41-10" name="__codelineno-41-10" href="#__codelineno-41-10"></a><span class="w">    </span><span class="p">{</span><span class="nt">"file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"out.txt"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"matched"</span><span class="p">,</span><span class="w"> </span><span class="nt">"expected"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"actual"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">}</span>
-</span><span id="__span-41-11"><a id="__codelineno-41-11" name="__codelineno-41-11" href="#__codelineno-41-11"></a><span class="w">  </span><span class="p">],</span>
-</span><span id="__span-41-12"><a id="__codelineno-41-12" name="__codelineno-41-12" href="#__codelineno-41-12"></a><span class="w">  </span><span class="nt">"workflow_content_check"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"matched"</span><span class="p">,</span><span class="w"> </span><span class="nt">"recorded"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"actual"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">}</span>
-</span><span id="__span-41-13"><a id="__codelineno-41-13" name="__codelineno-41-13" href="#__codelineno-41-13"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-42-1"><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a><span class="p">{</span>
+</span><span id="__span-42-2"><a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a><span class="w">  </span><span class="nt">"checkpoint"</span><span class="p">:</span><span class="w"> </span><span class="s2">"/abs/workdir/.oxo-flow/checkpoint.json"</span><span class="p">,</span>
+</span><span id="__span-42-3"><a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a><span class="w">  </span><span class="nt">"matched"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+</span><span id="__span-42-4"><a id="__codelineno-42-4" name="__codelineno-42-4" href="#__codelineno-42-4"></a><span class="w">  </span><span class="nt">"mismatched"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+</span><span id="__span-42-5"><a id="__codelineno-42-5" name="__codelineno-42-5" href="#__codelineno-42-5"></a><span class="w">  </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+</span><span id="__span-42-6"><a id="__codelineno-42-6" name="__codelineno-42-6" href="#__codelineno-42-6"></a><span class="w">  </span><span class="nt">"cleaned"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+</span><span id="__span-42-7"><a id="__codelineno-42-7" name="__codelineno-42-7" href="#__codelineno-42-7"></a><span class="w">  </span><span class="nt">"ok"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-42-8"><a id="__codelineno-42-8" name="__codelineno-42-8" href="#__codelineno-42-8"></a><span class="w">  </span><span class="nt">"entries"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-42-9"><a id="__codelineno-42-9" name="__codelineno-42-9" href="#__codelineno-42-9"></a><span class="w">    </span><span class="p">{</span><span class="nt">"file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"gone.txt"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"missing"</span><span class="p">},</span>
+</span><span id="__span-42-10"><a id="__codelineno-42-10" name="__codelineno-42-10" href="#__codelineno-42-10"></a><span class="w">    </span><span class="p">{</span><span class="nt">"file"</span><span class="p">:</span><span class="w"> </span><span class="s2">"out.txt"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"matched"</span><span class="p">,</span><span class="w"> </span><span class="nt">"expected"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"actual"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">}</span>
+</span><span id="__span-42-11"><a id="__codelineno-42-11" name="__codelineno-42-11" href="#__codelineno-42-11"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-42-12"><a id="__codelineno-42-12" name="__codelineno-42-12" href="#__codelineno-42-12"></a><span class="w">  </span><span class="nt">"workflow_content_check"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"matched"</span><span class="p">,</span><span class="w"> </span><span class="nt">"recorded"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"actual"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sha256:…"</span><span class="p">}</span>
+</span><span id="__span-42-13"><a id="__codelineno-42-13" name="__codelineno-42-13" href="#__codelineno-42-13"></a><span class="p">}</span>
 </span></code></pre></div>
 <ul>
 <li><code>entries</code>——每个被审计文件一项，扁平结构（CLI 在 <code>--json</code> 文档中嵌套于 <code>verify</code> 下）；<code>status</code> 为 <code>matched</code>、<code>mismatched</code>、<code>missing</code>（输出消失）或 <code>cleaned</code>（运行结束门禁清扫的临时输出）。校验和使用 CLI 的 <code>sha256:&lt;hex&gt;</code> 形式。</li>
@@ -6889,19 +6932,19 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 </ul>
 <p>校验和跟踪为可选：创建运行时传入 <code>"provenance": true</code>（转发为 CLI 的 <code>--provenance</code>），运行会将输出 <code>sha256</code> 校验和记录到检查点。端点<strong>只读</strong>——验证绝不修改检查点。检查点位于运行自己的工作目录（<code>runs/&lt;run_id&gt;/.oxo-flow/checkpoint.json</code>），后续运行不会写入，因此运行记录的校验和在工作目录树存续期间始终可审计；按设计只有 <code>retry</code> 和 <code>resume-checkpoint</code> 在该目录中继续。错误：<code>404 NOT_FOUND</code>（未知/非当前用户运行）、<code>404 NO_WORKDIR</code>（运行无工作目录）、<code>404 NO_CHECKPOINT</code>（工作目录下无检查点）、<code>400 INVALID_CHECKPOINT</code>（CLI 判定检查点格式错误）、<code>500 PROVENANCE_VERIFY_ERROR</code>（CLI 输出无法解析——通常是旧二进制；请设置 <code>OXO_FLOW_BIN</code> 指向当前版本）、后端不提供运行服务时 <code>503</code>。</p>
 <h3 id="ai-status">AI 状态<a class="headerlink" href="#ai-status" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-42-1"><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>GET /api/runs/{id}/ai-status
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>GET /api/runs/{id}/ai-status
 </span></code></pre></div>
 从运行检查点提取的节点级执行状态——AI 端点（explain/interpret）消费的输入。</p>
 <h3 id="run-report">运行报告<a class="headerlink" href="#run-report" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>GET /api/runs/{id}/report
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>GET /api/runs/{id}/report
 </span></code></pre></div>
 报告页面渲染的确定性报告对象：运行身份、带时间的节点状态、输出文件树。零 AI——同一对象也用于回答 <code>report/ask</code> 并为 <code>report/visualize</code> 提供数据。与诊断端点一样，报告只汇总 <code>execution.log</code> 最新 256 KiB；完整日志仍在 <code>GET /api/runs/{id}/logs</code>。报告<strong>能感知失败</strong>：失败运行的叙述标题指出失败规则和退出码，并携带来自检查点结构化失败数据的 <code>run_status</code> + <code>failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]</code>。<code>key_findings</code> 根据诊断引擎的结构化模式 id 分类——OOM 发现要求引擎的 <code>oom_killed</code> 模式，该模式在退出码 137/SIGKILL 或 OOM-killer 日志模式与 OOM 退出码（137/9）<strong>同时</strong>匹配时发出；仅记录“out of memory”后以退出码 3 结束的规则不会分类为 OOM。规则名称和自由文本绝不进行子串匹配，因此名为 <code>boom</code> 但退出码为 3 的规则不会被当作内存问题。<code>qc_summary.total_files</code> 统计<strong>文件</strong>（目录单独在 <code>qc_summary.directories</code> 报告），与报告页面渲染的“Output Files”统计一致。</p>
 <p>规范化资源/成本账本（<code>oxo-flow.resource-ledger/v1</code>）是 <strong>CLI 界面</strong>：<code>oxo-flow report --run &lt;DIR&gt; --resource-ledger -f json|csv</code>（与 <code>--acct &lt;sacct.csv&gt;</code> 对账仅支持 JSON——CSV + <code>--acct</code> 作为用法错误失败关闭，因为 CSV 无法携带调度器总计、对账或冲突）。本端点返回 SPA 的报告对象，不流式传输账本文档；没有账本路由。schema 和“未知不等于零”语义见 <a href="../../commands/report/#resource-ledger-resource-ledger"><code>report</code></a>，逐调度器覆盖矩阵见 <a href="../../how-to/run-on-cluster/#resource-ledger-and-scheduler-limits"><code>run-on-cluster</code></a>。</p>
 <h3 id="report-qa">报告问答<a class="headerlink" href="#report-qa" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>POST /api/runs/{id}/report/ask
-</span><span id="__span-44-2"><a id="__codelineno-44-2" name="__codelineno-44-2" href="#__codelineno-44-2"></a>Content-Type: application/json
-</span><span id="__span-44-3"><a id="__codelineno-44-3" name="__codelineno-44-3" href="#__codelineno-44-3"></a>
-</span><span id="__span-44-4"><a id="__codelineno-44-4" name="__codelineno-44-4" href="#__codelineno-44-4"></a>{"question": "which rules failed and why"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>POST /api/runs/{id}/report/ask
+</span><span id="__span-45-2"><a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>Content-Type: application/json
+</span><span id="__span-45-3"><a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>
+</span><span id="__span-45-4"><a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a>{"question": "which rules failed and why"}
 </span></code></pre></div>
 从确定性报告回答（对失败节点、时长、文件树进行模式匹配）——不是 LLM 调用。返回答案字符串。失败运行时，<strong>每个</strong>问题都从失败数据回答（规则、退出码、有界 stderr 摘录——stderr 为空时回退到 stdout 尾部）——绝不会声称运行成功。</p>
 <h3 id="run-status-exit-codes-and-failure-tails">运行状态退出码与失败尾部<a class="headerlink" href="#run-status-exit-codes-and-failure-tails" title="Permanent link">#</a></h3>
@@ -6918,17 +6961,17 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 </ul>
 <p>取消/重试/恢复不受影响：它们通过相同的 stat 键读取器重新读取，且刚写出的检查点具有新身份。</p>
 <h3 id="report-visualization">报告可视化<a class="headerlink" href="#report-visualization" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>POST /api/runs/{id}/report/visualize
-</span><span id="__span-45-2"><a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>Content-Type: application/json
-</span><span id="__span-45-3"><a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>
-</span><span id="__span-45-4"><a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a>{"type": "files" | "durations" | "volcano"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>POST /api/runs/{id}/report/visualize
+</span><span id="__span-46-2"><a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>Content-Type: application/json
+</span><span id="__span-46-3"><a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a>
+</span><span id="__span-46-4"><a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a>{"type": "files" | "durations" | "volcano"}
 </span></code></pre></div>
 图表数据来自真实来源：<code>files</code> 映射运行文件树（<code>{name, size_bytes}</code>），其他类型映射检查点中的逐规则时长——没有预置行。接受类型为 <code>files</code>、<code>durations</code>、<code>volcano</code>、<code>heatmap</code>、<code>coverage</code>、<code>pathway</code>、<code>bar</code> 和 <code>line</code>；类型选择数据集并在 <code>chart_type</code> 中回显。其他值返回 <code>400 INVALID_CHART_TYPE</code> 和支持列表——绝不会回显到 200 spec 中。</p>
 <h3 id="smart-retry">智能重试<a class="headerlink" href="#smart-retry" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>POST /api/runs/{id}/retry
-</span><span id="__span-46-2"><a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>Content-Type: application/json
-</span><span id="__span-46-3"><a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a>
-</span><span id="__span-46-4"><a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a>{"skip_succeeded": true}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-47-1"><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>POST /api/runs/{id}/retry
+</span><span id="__span-47-2"><a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a>Content-Type: application/json
+</span><span id="__span-47-3"><a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a>
+</span><span id="__span-47-4"><a id="__codelineno-47-4" name="__codelineno-47-4" href="#__codelineno-47-4"></a>{"skip_succeeded": true}
 </span></code></pre></div>
 重试会启动真实运行，因此消耗相同的每分钟运行限流器和相同的原子配额准入——超预算的重试返回 <code>429 RUN_RATE_LIMITED</code> / <code>QUOTA_EXCEEDED</code>。它在<strong>前驱运行的工作目录</strong>中执行（与 <code>resume-checkpoint</code> 一样）：重试是同一运行谱系的显式延续，而不是新的运行历史条目，因此它是按设计唯一写入现有运行目录树的路径。新的 <code>POST /api/runs</code> 绝不如此——它总是获得自己的工作目录。端点<strong>不接受修复载荷</strong>：监控器显示的诊断 <code>fix_action</code> 仅供参考（占位值，没有任何东西应用它），因此 Web UI 将其操作标记为“Retry unchanged”，而不是声称已应用修复。见<a href="../diagnostics-engine/#failure-panel-actions-in-the-web-monitor">诊断引擎 → Web 监控器失败面板操作</a>。与所有 <code>ApiResult</code> 错误一样，429 不带 <code>Retry-After</code> 头（类型化元组无法携带头）——倒计时在错误 <code>message</code> 中（<code>retry in {wait_secs}s</code>）。</p>
 <p><code>skip_succeeded</code>（默认 <code>true</code>）选择哪些规则重新执行。返回的计划和启动的 CLI flags 来自同一决策（<code>retry_spawn_flags</code>）：flags 决定 CLI 可以复用哪些检查点记录。计划是<strong>验证前</strong>的，仅供参考——重试启动还携带 <code>--verify-outputs</code>，因此严格清单验证只能<strong>扩大</strong>执行集合（列在 <code>will_skip</code> 中但输出验证失败的规则会与其已完成下游一起重新执行）；绝不会跳过输出验证失败的规则。<code>will_rerun</code> 同样是估算：它加入失败/取消规则及其直接下游，而引擎的运行时失效可能传递级联：</p>
@@ -6940,60 +6983,60 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 <p>启动的 CLI 还携带 <code>--verify-outputs</code>：重试是前驱运行的延续，因此计划复用的每条完成规则都必须通过记录的输出清单检查（大小 + 有上限的 <code>sha256</code>），而不是历史上的大小+mtime 门禁。输出缺失、大小变化、内容变化或无哈希的规则——及其已完成下游——会在运行报告已是最新之前重新执行。上述三种重试形式都会发送该 flag；使用 <code>--rerun</code> 时所有规则都执行，因此检查为 no-op。本地 Web 启动环境允许列表还转发 <code>OXO_FLOW_MANIFEST_HASH_MAX_BYTES</code>，因此重试按操作者的上限哈希，而不是 64 MiB 默认值。普通创建不受影响：它是新的 <code>run</code>，按设计保留历史门禁。</p>
 <p>重试<strong>确实执行</strong>：返回的 <code>new_run_id</code> 是数据库中的真实运行（相同工作目录、相同所有者），以上述 flag 对启动，使 <code>will_rerun</code> 列出的规则无视现有输出重新执行，检查点级联失效重跑其下游。重试<strong>重放原运行的 <code>config_overrides</code></strong>：新行携带已存覆盖，启动的 CLI 接收相同的 <code>--arg=KEY=VALUE</code> 条目，因此重试按其声称重做的配置执行，而不是静默回退默认值。返回 <code>{ new_run_id, will_rerun: [...], will_skip: [...] }</code>——之前在失败运行上计划为空时（例如在生成时因配置错误、尚未执行任何规则而死亡），还附带可选 <code>note</code>；除非修复错误，否则重试会以相同方式再次失败。设置 <code>from_rule</code> 时，计划的 <code>will_rerun</code> 列表包含指定规则、每个传递依赖（下游闭包）以及其上游目标集合中的任何失败/取消规则（它们也重新执行，因为没有成功检查点记录），<code>will_skip</code> 包含剩余完成规则——这是验证前的复用估算；严格清单验证仍可能重跑其中一条（及其已完成下游）。</p>
 <h3 id="apply-reviewed-repair">应用已审查修复<a class="headerlink" href="#apply-reviewed-repair" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-47-1"><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>POST /api/runs/{id}/apply-repair
-</span><span id="__span-47-2"><a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a>Content-Type: application/json
-</span><span id="__span-47-3"><a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a>
-</span><span id="__span-47-4"><a id="__codelineno-47-4" name="__codelineno-47-4" href="#__codelineno-47-4"></a>{"patch": "&lt;complete repaired .oxoflow workflow TOML&gt;"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-48-1"><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>POST /api/runs/{id}/apply-repair
+</span><span id="__span-48-2"><a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>Content-Type: application/json
+</span><span id="__span-48-3"><a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a>
+</span><span id="__span-48-4"><a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a>{"patch": "&lt;complete repaired .oxoflow workflow TOML&gt;"}
 </span></code></pre></div>
 将<strong>已审查</strong>修复补丁应用于终态 FAILED 运行的工作流。<code>patch</code> 是完整 <code>.oxoflow</code> 工作流文档——与 CLI 验证修复路径写入的形状完全相同（<code>run --apply-patch</code>，见<a href="../../commands/run/#reviewed-patch-repair-apply-patch">已审查补丁修复</a>）；没有 diff 语法。Web 层通过共享核心解析器验证补丁可解析为工作流（否则 <code>400 INVALID_PATCH</code>），但<strong>绝不自行写入工作流</strong>：补丁暂存到运行工作目录的 <code>.oxo-flow/reviewed-repair-&lt;run_id&gt;.oxoflow</code>，启动的 CLI apply 路径（形状验证 → 归档 → 原子写入）是唯一的工作流修改者，因此会删除规则或章节的补丁会被与 CLI 界面相同的门禁拒绝——绝不会盲目写入。</p>
 <p>端点调用<strong>与扩展命令和跨界面对等测试框架相同的 CLI 调用</strong>（<code>tests/remediation_continuity.rs</code>）——<code>run &lt;workflow&gt; --workdir &lt;workdir&gt; --apply-patch &lt;patch&gt;</code>，通过 Web 执行器的启动机制执行（与其他 Web 启动运行相同的环境允许列表、退出码包装器和日志捕获）。只有规则在重新尝试期间失败时补丁才应用；随后进行一次有界的 <code>--resume-failed</code> 重跑以验证。原运行的 <code>config_overrides</code> 会重放，使重新尝试推导相同配置（相同规则指纹），与重试一致。</p>
 <p>请求是<strong>真实</strong>运行，消耗与创建/重试相同的预算：运行限流器、持久配额准入，以及原子工作目录/流水线认领（同一工作目录上第二个活跃运行返回 <code>409 RUN_NOT_TERMINAL</code>）。它延续前驱运行的工作目录——这是允许这样做的第三条也是最后一条路径，与重试和恢复检查点并列——因为 CLI apply 路径的验证重跑由检查点驱动。审计中间件以 <strong>required</strong> 持久性记录变更（与重试/取消同类）。</p>
 <p>返回：</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-48-1"><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a><span class="p">{</span>
-</span><span id="__span-48-2"><a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a><span class="w">  </span><span class="nt">"run_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;new run id&gt;"</span><span class="p">,</span>
-</span><span id="__span-48-3"><a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a><span class="w">  </span><span class="nt">"repair_source_run"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;the failed run&gt;"</span><span class="p">,</span>
-</span><span id="__span-48-4"><a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a><span class="w">  </span><span class="nt">"patch_path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;workdir&gt;/.oxo-flow/reviewed-repair-&lt;run_id&gt;.oxoflow"</span><span class="p">,</span>
-</span><span id="__span-48-5"><a id="__codelineno-48-5" name="__codelineno-48-5" href="#__codelineno-48-5"></a><span class="w">  </span><span class="nt">"note"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Run &lt;new run id&gt; re-attempts the failed workflow with the reviewed patch..."</span>
-</span><span id="__span-48-6"><a id="__codelineno-48-6" name="__codelineno-48-6" href="#__codelineno-48-6"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-49-1"><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a><span class="p">{</span>
+</span><span id="__span-49-2"><a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a><span class="w">  </span><span class="nt">"run_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;new run id&gt;"</span><span class="p">,</span>
+</span><span id="__span-49-3"><a id="__codelineno-49-3" name="__codelineno-49-3" href="#__codelineno-49-3"></a><span class="w">  </span><span class="nt">"repair_source_run"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;the failed run&gt;"</span><span class="p">,</span>
+</span><span id="__span-49-4"><a id="__codelineno-49-4" name="__codelineno-49-4" href="#__codelineno-49-4"></a><span class="w">  </span><span class="nt">"patch_path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;workdir&gt;/.oxo-flow/reviewed-repair-&lt;run_id&gt;.oxoflow"</span><span class="p">,</span>
+</span><span id="__span-49-5"><a id="__codelineno-49-5" name="__codelineno-49-5" href="#__codelineno-49-5"></a><span class="w">  </span><span class="nt">"note"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Run &lt;new run id&gt; re-attempts the failed workflow with the reviewed patch..."</span>
+</span><span id="__span-49-6"><a id="__codelineno-49-6" name="__codelineno-49-6" href="#__codelineno-49-6"></a><span class="p">}</span>
 </span></code></pre></div>
 <p><code>REPAIR_APPLIED</code> / <code>REPAIR_RERUN_*</code> 结果在启动的运行<strong>期间</strong>产生（验证重跑执行真实规则），因此本端点返回新运行句柄；运行进入终态后通过下面的 GET 读取记录。错误：<code>404 NOT_FOUND</code>（未知/非当前用户运行）、<code>409 RUN_NOT_TERMINAL</code>（运行仍活跃，或其工作目录/流水线上有另一活跃运行）、<code>409 RUN_NOT_FAILED</code>（完成/取消的运行没有可修复内容——补丁只应用于失败的重新尝试；确实需要修复时先重试运行）、<code>404 NO_WORKDIR</code>（旧行无工作目录）、<code>404 NO_CHECKPOINT</code>（工作目录下无检查点）、<code>400 INVALID_PATCH</code>（补丁不是可解析工作流文档）、后端不提供运行服务时 <code>503</code>。</p>
 <h3 id="repair-record">修复记录<a class="headerlink" href="#repair-record" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-49-1"><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>GET /api/runs/{id}/repair
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-50-1"><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>GET /api/runs/{id}/repair
 </span></code></pre></div>
 读取检查点的 <code>repair_record</code>——与 CLI 叙述并持久化的 <code>REPAIR_APPLIED</code> / <code>REPAIR_RERUN_*</code> 契约相同，通过引擎自己的检查点加载器原样提供：</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-50-1"><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="p">{</span>
-</span><span id="__span-50-2"><a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a><span class="w">  </span><span class="nt">"run_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;id&gt;"</span><span class="p">,</span>
-</span><span id="__span-50-3"><a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a><span class="w">  </span><span class="nt">"checkpoint_present"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-</span><span id="__span-50-4"><a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a><span class="w">  </span><span class="nt">"repair_record"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-50-5"><a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a><span class="w">    </span><span class="nt">"applied"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-</span><span id="__span-50-6"><a id="__codelineno-50-6" name="__codelineno-50-6" href="#__codelineno-50-6"></a><span class="w">    </span><span class="nt">"session_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"reviewed-patch"</span><span class="p">,</span>
-</span><span id="__span-50-7"><a id="__codelineno-50-7" name="__codelineno-50-7" href="#__codelineno-50-7"></a><span class="w">    </span><span class="nt">"rerun_attempted"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-</span><span id="__span-50-8"><a id="__codelineno-50-8" name="__codelineno-50-8" href="#__codelineno-50-8"></a><span class="w">    </span><span class="nt">"rerun_succeeded"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-</span><span id="__span-50-9"><a id="__codelineno-50-9" name="__codelineno-50-9" href="#__codelineno-50-9"></a><span class="w">    </span><span class="nt">"detail"</span><span class="p">:</span><span class="w"> </span><span class="s2">"verification rerun completed the workflow"</span><span class="p">,</span>
-</span><span id="__span-50-10"><a id="__codelineno-50-10" name="__codelineno-50-10" href="#__codelineno-50-10"></a><span class="w">    </span><span class="nt">"timestamp"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;rfc3339&gt;"</span>
-</span><span id="__span-50-11"><a id="__codelineno-50-11" name="__codelineno-50-11" href="#__codelineno-50-11"></a><span class="w">  </span><span class="p">}</span>
-</span><span id="__span-50-12"><a id="__codelineno-50-12" name="__codelineno-50-12" href="#__codelineno-50-12"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-51-1"><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="p">{</span>
+</span><span id="__span-51-2"><a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a><span class="w">  </span><span class="nt">"run_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;id&gt;"</span><span class="p">,</span>
+</span><span id="__span-51-3"><a id="__codelineno-51-3" name="__codelineno-51-3" href="#__codelineno-51-3"></a><span class="w">  </span><span class="nt">"checkpoint_present"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-51-4"><a id="__codelineno-51-4" name="__codelineno-51-4" href="#__codelineno-51-4"></a><span class="w">  </span><span class="nt">"repair_record"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-51-5"><a id="__codelineno-51-5" name="__codelineno-51-5" href="#__codelineno-51-5"></a><span class="w">    </span><span class="nt">"applied"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-51-6"><a id="__codelineno-51-6" name="__codelineno-51-6" href="#__codelineno-51-6"></a><span class="w">    </span><span class="nt">"session_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"reviewed-patch"</span><span class="p">,</span>
+</span><span id="__span-51-7"><a id="__codelineno-51-7" name="__codelineno-51-7" href="#__codelineno-51-7"></a><span class="w">    </span><span class="nt">"rerun_attempted"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-51-8"><a id="__codelineno-51-8" name="__codelineno-51-8" href="#__codelineno-51-8"></a><span class="w">    </span><span class="nt">"rerun_succeeded"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-51-9"><a id="__codelineno-51-9" name="__codelineno-51-9" href="#__codelineno-51-9"></a><span class="w">    </span><span class="nt">"detail"</span><span class="p">:</span><span class="w"> </span><span class="s2">"verification rerun completed the workflow"</span><span class="p">,</span>
+</span><span id="__span-51-10"><a id="__codelineno-51-10" name="__codelineno-51-10" href="#__codelineno-51-10"></a><span class="w">    </span><span class="nt">"timestamp"</span><span class="p">:</span><span class="w"> </span><span class="s2">"&lt;rfc3339&gt;"</span>
+</span><span id="__span-51-11"><a id="__codelineno-51-11" name="__codelineno-51-11" href="#__codelineno-51-11"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-51-12"><a id="__codelineno-51-12" name="__codelineno-51-12" href="#__codelineno-51-12"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>从未应用修复时 <code>repair_record</code> 为 <code>null</code>（旧检查点以 <code>None</code> 加载）；<code>checkpoint_present: false</code> 用于区分“没有检查点可读”和“尚未修复”。只读端点适用于所有界面的修复——CLI 应用的 <code>--apply-patch</code> 或 AI 恢复修复都写入同一字段，因此 Web 客户端可以验证和审计在任何地方发生的修复。错误：<code>404 NOT_FOUND</code>（未知/非当前用户运行）、后端不提供运行服务时 <code>503</code>。</p>
 <h3 id="cancel">取消<a class="headerlink" href="#cancel" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-51-1"><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a>POST /api/runs/{id}/cancel
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-52-1"><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>POST /api/runs/{id}/cancel
 </span></code></pre></div>
 取消运行中/等待中的运行。响应为 <code>{run_id, status, cancelled_at, unresolved_jobs}</code>。</p>
 <p><strong>远程</strong>运行根据持久化 <code>runs.cluster_id</code> 列中记录的集群取消，因此取消能在服务器重启后存活——内存路由注册表只作为快速路径查阅，而不是事实来源。由于被路由的作业可能比启动它的包装器活得更久，端点不再把 best-effort 信号当作无条件成功：取消路径已发送信号但无法<strong>确认</strong>其死亡的每个作业都出现在 <code>unresolved_jobs</code> 中，这是一个 <code>{run_id, cluster_id, reason}</code> 数组（所有目标确认消失时为空）。这涵盖在 <code>SIGTERM</code>/<code>SIGKILL</code> 后仍存活的远程进程、运行期间配置被删除的集群，以及解析集群时的数据库错误。非空 <code>unresolved_jobs</code> 应视为“已尝试杀死但未验证”，并继续跟进指定作业。</p>
 <h3 id="pause-resume">暂停/恢复<a class="headerlink" href="#pause-resume" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-52-1"><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>POST /api/runs/{id}/pause
-</span><span id="__span-52-2"><a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a>POST /api/runs/{id}/resume
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-53-1"><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a>POST /api/runs/{id}/pause
+</span><span id="__span-53-2"><a id="__codelineno-53-2" name="__codelineno-53-2" href="#__codelineno-53-2"></a>POST /api/runs/{id}/resume
 </span></code></pre></div>
 暂停运行中的运行（<code>{"reason": "..."}</code> 可选；其他请求体字段被忽略）并恢复它。<strong>恢复</strong>时，<code>from_rule</code> 字段会被拒绝，返回 <code>400 UNSUPPORTED_FIELD</code>——暂停的运行原地继续，因此从特定规则重跑没有意义（见上文智能重试：应取消运行后重试）。对终态运行执行<strong>暂停</strong>返回 <code>409 RUN_NOT_ACTIVE</code>；对任何非 <code>paused</code> 状态（包括终态）运行执行<strong>恢复</strong>返回 <code>409 RUN_NOT_PAUSED</code>。</p>
 <p>两个端点都向运行的活跃进程组发送信号，因此没有注册进程组的行会被拒绝并返回 <code>409</code>，而不会在数据库中翻转状态：<strong>暂停</strong>返回 <code>409 NO_PROCESS_GROUP</code>（排队运行没有可冻结的进程），<strong>恢复</strong>返回 <code>409 RUN_NOT_RESUMABLE</code>（进程已退出的暂停运行没有可解冻的进程——写入 <code>running</code> 会显示它正在执行但背后空无一物）。两种情况下已存状态均保持不变。</p>
 <p>状态翻转本身是 compare-and-set：<strong>暂停</strong>只将仍为 <code>running</code> 的行移走，<strong>恢复</strong>只将仍为 <code>paused</code> 的行移走。如果行在处理器读取与受保护写入之间离开该状态，转换输掉竞态，端点返回 <code>409 RUN_STATE_CHANGED</code> 且不重写该行。失败的请求会重新读取该行，并按所见状态协调进程组，使行与进程不会分歧。只有当运行不再为 <code>paused</code> 时才解冻进程组（<code>SIGCONT</code>）——即它已进入终态；如果观察到 <code>paused</code>，冻结来自并发的<strong>同目标暂停</strong>且对方获胜，失败方保持冻结。只有当运行不再为 <code>running</code> 时才重新冻结进程组（<code>SIGSTOP</code>）——即它已进入终态；如果观察到 <code>running</code>，解冻来自并发的<strong>同目标恢复</strong>且对方获胜，失败方保持运行。因此两个处理器在并发同目标请求下幂等，绝不会留下进程被冻结的终态行（或进程仍在运行的暂停行）。</p>
 <h3 id="logs">日志<a class="headerlink" href="#logs" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-53-1"><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a>GET /api/runs/{id}/logs
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-54-1"><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a>GET /api/runs/{id}/logs
 </span></code></pre></div>
 返回执行日志文本——最多保留最新 8 MiB；日志更大时带明确的 <code>[log truncated …]</code> 标记行（每次请求缓冲数 GB 日志会成为内存放大面）。出现标记时请从运行工作目录读取完整文件。</p>
 <h3 id="per-node-tail">逐节点尾部<a class="headerlink" href="#per-node-tail" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-54-1"><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a>GET /api/runs/{id}/nodes/{rule}/tail
-</span><span id="__span-54-2"><a id="__codelineno-54-2" name="__codelineno-54-2" href="#__codelineno-54-2"></a>GET /api/runs/{id}/nodes/{rule}/tail?stream=stdout
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-55-1"><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a>GET /api/runs/{id}/nodes/{rule}/tail
+</span><span id="__span-55-2"><a id="__codelineno-55-2" name="__codelineno-55-2" href="#__codelineno-55-2"></a>GET /api/runs/{id}/nodes/{rule}/tail?stream=stdout
 </span></code></pre></div>
 <strong>一条</strong>规则实例的完整记录 stdout/stderr 尾部（issue #1520 OPT-07）——这是轮询状态/DAG/实例响应默认省略的证据的读取界面。<code>{rule}</code> 是检查点中的展开实例名（<code>align_S1</code>）；<code>stream</code> 为 <code>stderr</code>（默认）或 <code>stdout</code>，其他值返回 <code>400 INVALID_TAIL_STREAM</code>。响应为 <code>{rule, stream, source, tail, note?}</code>：</p>
 <ul>
@@ -7004,12 +7047,12 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 </ul>
 <p>错误：<code>404 NODE_NOT_FOUND</code>（检查点中没有该规则/实例的执行记录）、<code>404 NO_WORKDIR</code>、<code>404 NO_CHECKPOINT</code>、<code>400 INVALID_CHECKPOINT</code>（见<a href="#checkpoint-read-gates">检查点读取门禁</a>）、<code>400 INVALID_TAIL_STREAM</code>，未知或非当前用户运行返回 <code>404</code>。</p>
 <h3 id="results">结果<a class="headerlink" href="#results" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-55-1"><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a>GET /api/runs/{id}/results
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-56-1"><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>GET /api/runs/{id}/results
 </span></code></pre></div>
 返回带大小和类型的输出文件树。</p>
 <h3 id="files-download-preview-zip">文件——下载/预览/zip<a class="headerlink" href="#files-download-preview-zip" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-56-1"><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>GET /api/runs/{id}/files?path=&lt;relative-path&gt;
-</span><span id="__span-56-2"><a id="__codelineno-56-2" name="__codelineno-56-2" href="#__codelineno-56-2"></a>GET /api/runs/{id}/files?path=&lt;relative-path&gt;&amp;preview=true
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-57-1"><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>GET /api/runs/{id}/files?path=&lt;relative-path&gt;
+</span><span id="__span-57-2"><a id="__codelineno-57-2" name="__codelineno-57-2" href="#__codelineno-57-2"></a>GET /api/runs/{id}/files?path=&lt;relative-path&gt;&amp;preview=true
 </span></code></pre></div>
 只读结果交付层：</p>
 <ul>
@@ -7021,114 +7064,114 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 <li>浏览器下载使用 SPA 的认证 <code>fetch</code> 路径（<code>Authorization: Bearer</code> 头 → Blob → object URL）；令牌不放在下载 URL 查询字符串中，未认证的 <code>401</code> 会将 SPA 重定向到登录页，而不是保存空文件</li>
 </ul>
 <h3 id="instances">实例<a class="headerlink" href="#instances" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-57-1"><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>GET /api/runs/{id}/instances
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-58-1"><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a>GET /api/runs/{id}/instances
 </span></code></pre></div>
 sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-discovered_S1</code> → 规则 <code>qc</code>、组 <code>auto-discovered</code>、样本 <code>S1</code>），带状态、时长和退出码——回答“哪个样本在哪条规则下失败”。与 <code>/status</code> 一样，默认行省略 <code>stderr_tail</code>/<code>stdout_tail</code>；传入 <code>?include=tails</code> 可添加有界摘录（issue #1520 OPT-07）。</p>
 <h3 id="upload-list-user-inputs">上传与列出用户输入<a class="headerlink" href="#upload-list-user-inputs" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-58-1"><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a>POST /api/files        # multipart: field "path" (optional subdir) + file parts
-</span><span id="__span-58-2"><a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a>GET  /api/files        # list the acting user's uploaded inputs (recursive, ≤ 1000 entries)
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-59-1"><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a>POST /api/files        # multipart: field "path" (optional subdir) + file parts
+</span><span id="__span-59-2"><a id="__codelineno-59-2" name="__codelineno-59-2" href="#__codelineno-59-2"></a>GET  /api/files        # list the acting user's uploaded inputs (recursive, ≤ 1000 entries)
 </span></code></pre></div>
 上传保存在 <code>workspace/users/&lt;user&gt;/inputs/</code>（分块写入磁盘，单文件上限 8 GiB）。请求体不是可读 <code>multipart/form-data</code> 表单（无 boundary、content type 错误）时，以结构化 <code>{code, message, detail, suggestion}</code> 封装返回 <code>400 INVALID_MULTIPART</code>——绝不是 axum 纯文本提取器拒绝。成功解析有效 boundary 后，格式错误或中断的流改为 <code>413 UPLOAD_READ_ERROR</code>（读取普通字段值失败为 <code>400 UPLOAD_READ_ERROR</code>）；两种情况都会移除部分上传，绝不会静默报告为完整。</p>
 <hr />
 <h2 id="data-discovery">数据发现<a class="headerlink" href="#data-discovery" title="Permanent link">#</a></h2>
 <h3 id="analyze-data">分析数据<a class="headerlink" href="#analyze-data" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-59-1"><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a>POST /api/data/analyze
-</span><span id="__span-59-2"><a id="__codelineno-59-2" name="__codelineno-59-2" href="#__codelineno-59-2"></a>Content-Type: application/json
-</span><span id="__span-59-3"><a id="__codelineno-59-3" name="__codelineno-59-3" href="#__codelineno-59-3"></a>
-</span><span id="__span-59-4"><a id="__codelineno-59-4" name="__codelineno-59-4" href="#__codelineno-59-4"></a>{"paths": ["data/*.fastq.gz", "data/bams"], "max_depth": 2}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-60-1"><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a>POST /api/data/analyze
+</span><span id="__span-60-2"><a id="__codelineno-60-2" name="__codelineno-60-2" href="#__codelineno-60-2"></a>Content-Type: application/json
+</span><span id="__span-60-3"><a id="__codelineno-60-3" name="__codelineno-60-3" href="#__codelineno-60-3"></a>
+</span><span id="__span-60-4"><a id="__codelineno-60-4" name="__codelineno-60-4" href="#__codelineno-60-4"></a>{"paths": ["data/*.fastq.gz", "data/bams"], "max_depth": 2}
 </span></code></pre></div>
 确定性文件扫描 + 格式推断 + 流水线推荐。返回 <code>{ files: [{ path, size, format, format_confidence, paired_with?, sample_name? }], summary, suggested_workflow }</code>。</p>
 <p>每个 <code>paths</code> 条目都是工作区相对文件、目录或 glob（拒绝绝对路径和 <code>..</code>；目录允许末尾 <code>/</code>）。glob 针对真实文件展开；指定目录时递归遍历，最多深入该目录以下 <code>max_depth</code> 层（<code>0</code> = 仅直接文件；省略 = 2）。通过 glob 或目录遍历到达的条目回显为工作区相对路径；直接指定的文件回显客户端自己的文本。</p>
 <p><strong>扫描器绝不跟随符号链接。</strong> 显式指定的文件或目录本身是符号链接或经过符号链接时，返回 <code>400 DATA_ERROR</code>——消息只指出客户端提供的路径，绝不透露链接目标。目录遍历或 glob 展开期间，符号链接条目被跳过且绝不深入（literal prefix 为符号链接的 glob 直接被拒绝），因此外部树既不会被读取，也不会被指出。路径不存在、glob 无匹配或目录不可读也返回结构化 <code>400 DATA_ERROR</code>——端点绝不会为模式文本返回捏造行。格式检测使用<strong>真实</strong>文件的扩展名（<code>filename extension matching</code>，<strong>不是 AI</strong>）。<code>sample_name</code> 是去除双端标记（<code>_R1</code>/<code>_R2</code>、<code>_1.</code>/<code>_2.</code>）或已识别扩展名（<code>.fastq.gz</code>、<code>.fq.gz</code>、<code>.bam</code>、<code>.txt</code> 等）后的真实名称。没有双端标记且扩展名不在格式表中时，<code>sample_name</code> 为 <code>null</code>，而不是捏造 stem——<code>mystery.xyz</code> 报告 <code>null</code>，而 <code>mystery_R1.xyz</code> 仍报告 <code>mystery</code>，因为标记优先。<code>paired_with</code> 在扫描集合包含互为配对的一对文件且两者具有已检测、非 unknown 格式时回显配对路径；否则为 <code>null</code>。扫描<strong>发现</strong>超过 10 000 个<strong>唯一</strong>文件——包括很长的显式 <code>paths</code> 列表，而不仅是目录遍历和 glob；通过多个模式到达的文件或匹配多个 <code>**</code> 层的目录只计一次——会返回 <code>400</code>，绝不会静默截断列表。扫描<strong>访问</strong>超过 10 000 个唯一目录——即使目录中没有文件——同样返回 <code>400</code>：该上限限制扫描工作量，防止病态树在触及文件上限前使端点无限变慢。</p>
 <h3 id="reference-discovery">参考基因组发现<a class="headerlink" href="#reference-discovery" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-60-1"><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a>POST /api/data/reference
-</span><span id="__span-60-2"><a id="__codelineno-60-2" name="__codelineno-60-2" href="#__codelineno-60-2"></a>Content-Type: application/json
-</span><span id="__span-60-3"><a id="__codelineno-60-3" name="__codelineno-60-3" href="#__codelineno-60-3"></a>
-</span><span id="__span-60-4"><a id="__codelineno-60-4" name="__codelineno-60-4" href="#__codelineno-60-4"></a>{"genome": "hg38", "components": ["fasta", "gtf", "star_index"]}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-61-1"><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a>POST /api/data/reference
+</span><span id="__span-61-2"><a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a>Content-Type: application/json
+</span><span id="__span-61-3"><a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a>
+</span><span id="__span-61-4"><a id="__codelineno-61-4" name="__codelineno-61-4" href="#__codelineno-61-4"></a>{"genome": "hg38", "components": ["fasta", "gtf", "star_index"]}
 </span></code></pre></div>
 查找已安装的参考基因组组件，并报告缺失组件及下载命令。</p>
 <h3 id="reference-status">参考基因组状态<a class="headerlink" href="#reference-status" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-61-1"><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a>GET /api/data/reference/status
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-62-1"><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a>GET /api/data/reference/status
 </span></code></pre></div>
 报告常见参考基因组的预期组件是否存在于标准 <code>/data/references/</code> 位置——它是上述 POST 发现的确定性对应界面。每种基因组的探测组件：<code>hg38</code> 和 <code>mm10</code> 检查 <code>genome.fa</code>、<code>star</code>（STAR 索引目录）和 <code>genes.gtf</code>；<code>mm39</code> 只检查 <code>genome.fa</code> 和 <code>star</code>（<code>[[references]]</code> 自动构建索引不需要注释）。至少一个探测组件存在时，基因组才计为 <code>installed</code>；磁盘上什么都没有的构建列在 <code>missing_genomes</code> 下。响应形状（<code>components</code> 是 <code>found</code> 的旧版别名——两者都携带磁盘上存在的绝对路径）：</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-62-1"><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a>{
-</span><span id="__span-62-2"><a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a>  "installed": [
-</span><span id="__span-62-3"><a id="__codelineno-62-3" name="__codelineno-62-3" href="#__codelineno-62-3"></a>    { "genome": "hg38", "components": ["/data/references/hg38/genome.fa", "..."],
-</span><span id="__span-62-4"><a id="__codelineno-62-4" name="__codelineno-62-4" href="#__codelineno-62-4"></a>      "found": ["..."], "missing_components": ["..."] }
-</span><span id="__span-62-5"><a id="__codelineno-62-5" name="__codelineno-62-5" href="#__codelineno-62-5"></a>  ],
-</span><span id="__span-62-6"><a id="__codelineno-62-6" name="__codelineno-62-6" href="#__codelineno-62-6"></a>  "missing_genomes": ["mm39"],
-</span><span id="__span-62-7"><a id="__codelineno-62-7" name="__codelineno-62-7" href="#__codelineno-62-7"></a>  "missing": ["/data/references/mm39/genome.fa"],
-</span><span id="__span-62-8"><a id="__codelineno-62-8" name="__codelineno-62-8" href="#__codelineno-62-8"></a>  "download_commands": ["# mm39: stage the expected files under /data/references/mm39 (genome.fa, STAR index) ..."]
-</span><span id="__span-62-9"><a id="__codelineno-62-9" name="__codelineno-62-9" href="#__codelineno-62-9"></a>}
+<div class="language-text highlight"><pre><span></span><code><span id="__span-63-1"><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a>{
+</span><span id="__span-63-2"><a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a>  "installed": [
+</span><span id="__span-63-3"><a id="__codelineno-63-3" name="__codelineno-63-3" href="#__codelineno-63-3"></a>    { "genome": "hg38", "components": ["/data/references/hg38/genome.fa", "..."],
+</span><span id="__span-63-4"><a id="__codelineno-63-4" name="__codelineno-63-4" href="#__codelineno-63-4"></a>      "found": ["..."], "missing_components": ["..."] }
+</span><span id="__span-63-5"><a id="__codelineno-63-5" name="__codelineno-63-5" href="#__codelineno-63-5"></a>  ],
+</span><span id="__span-63-6"><a id="__codelineno-63-6" name="__codelineno-63-6" href="#__codelineno-63-6"></a>  "missing_genomes": ["mm39"],
+</span><span id="__span-63-7"><a id="__codelineno-63-7" name="__codelineno-63-7" href="#__codelineno-63-7"></a>  "missing": ["/data/references/mm39/genome.fa"],
+</span><span id="__span-63-8"><a id="__codelineno-63-8" name="__codelineno-63-8" href="#__codelineno-63-8"></a>  "download_commands": ["# mm39: stage the expected files under /data/references/mm39 (genome.fa, STAR index) ..."]
+</span><span id="__span-63-9"><a id="__codelineno-63-9" name="__codelineno-63-9" href="#__codelineno-63-9"></a>}
 </span></code></pre></div>
 <p><code>download_commands</code> 提供的是暂存<em>指导</em>，不是可获取 URL：oxo-flow 不托管参考数据镜像。索引构建请引导用户使用工作流格式中的 <code>reference_dir</code> + <code>[[references]]</code> 自动构建。</p>
 <h3 id="data-perception">数据感知<a class="headerlink" href="#data-perception" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-63-1"><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a>POST /api/data/perceive
-</span><span id="__span-63-2"><a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a>Content-Type: application/json
-</span><span id="__span-63-3"><a id="__codelineno-63-3" name="__codelineno-63-3" href="#__codelineno-63-3"></a>
-</span><span id="__span-63-4"><a id="__codelineno-63-4" name="__codelineno-63-4" href="#__codelineno-63-4"></a>{"paths": ["data/"], "description": "RNA-seq paired-end human samples"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-64-1"><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a>POST /api/data/perceive
+</span><span id="__span-64-2"><a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a>Content-Type: application/json
+</span><span id="__span-64-3"><a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>
+</span><span id="__span-64-4"><a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a>{"paths": ["data/"], "description": "RNA-seq paired-end human samples"}
 </span></code></pre></div>
 数据画像报告，可基于路径（与 <code>/api/data/analyze</code> <strong>相同</strong>的扫描器，具有相同 glob/目录/max_depth 语义）或自然语言描述构建。为“我有什么数据”面板提供支持。路径输入的失败关闭行为与分析数据完全一致：不存在/不可读路径或无匹配 glob 返回结构化 <code>400 DATA_ERROR</code>，绝不会返回带有捏造“Scanned N files”声明的 level-3 报告。存在但包含零文件的路径会诚实报告（level 3、<code>Scanned 0 files</code>、一条警告），不作任何格式/<code>paired_end</code>/adapter 声明。旧版 Level-1“从文件名推断”的回退已移除：它曾声称不存在的文件。</p>
 <h3 id="samplesheet-parsing">Samplesheet 解析<a class="headerlink" href="#samplesheet-parsing" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-64-1"><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a>POST /api/data/samplesheet/parse
-</span><span id="__span-64-2"><a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a>Content-Type: application/json
-</span><span id="__span-64-3"><a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>
-</span><span id="__span-64-4"><a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a>{"content": "sample,fastq_r1,fastq_r2,condition\nS1,a_R1.fastq.gz,a_R2.fastq.gz,ctrl"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-65-1"><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a>POST /api/data/samplesheet/parse
+</span><span id="__span-65-2"><a id="__codelineno-65-2" name="__codelineno-65-2" href="#__codelineno-65-2"></a>Content-Type: application/json
+</span><span id="__span-65-3"><a id="__codelineno-65-3" name="__codelineno-65-3" href="#__codelineno-65-3"></a>
+</span><span id="__span-65-4"><a id="__codelineno-65-4" name="__codelineno-65-4" href="#__codelineno-65-4"></a>{"content": "sample,fastq_r1,fastq_r2,condition\nS1,a_R1.fastq.gz,a_R2.fastq.gz,ctrl"}
 </span></code></pre></div>
 将粘贴的 CSV/TSV samplesheet 内容解析为标准列结构（<code>sample</code>、<code>fastq_r1</code>、<code>fastq_r2</code>、<code>condition</code>）。分隔符从表头行检测——制表符表示 TSV，否则为逗号（不支持分号分隔表，会拒绝而不是静默按逗号拆分）。列按表头<strong>名称</strong>映射，因此重排后的标准表能正确解析；未知列在 <code>detected_headers</code> 中回显。返回 <code>{ format: "standard", samples: [...], samples_count, detected_headers }</code>——这是从电子表格到 <code>[[sample_groups]]</code> 的桥梁。格式错误内容返回结构化 <code>400 INVALID_SAMPLESHEET</code>，绝不静默误解析：空内容、没有 <code>sample</code>/<code>sample_name</code> 列的表头、列数不齐的行、空样本 id，或<strong>以引号开头</strong>的字段（消息指出行号——表头为第 1 行）。有意不支持 RFC 4180 引号规则——以 <code>"</code> 开头的表头或值会被拒绝，而不是静默保留引号或拆分内嵌逗号（请以无引号形式重新导出表格）。未加引号字段<strong>内部</strong>的引号或反斜杠是字面数据并保留（如 <code>S"quote</code> 的样本 id 可解析；TOML 插入步骤会转义）。开头的 UTF-8 BOM 会被去除，只有表头的表解析为零个样本。</p>
 <h3 id="verify-data">验证数据<a class="headerlink" href="#verify-data" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-65-1"><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a>POST /api/data/verify
-</span><span id="__span-65-2"><a id="__codelineno-65-2" name="__codelineno-65-2" href="#__codelineno-65-2"></a>Content-Type: application/json
-</span><span id="__span-65-3"><a id="__codelineno-65-3" name="__codelineno-65-3" href="#__codelineno-65-3"></a>
-</span><span id="__span-65-4"><a id="__codelineno-65-4" name="__codelineno-65-4" href="#__codelineno-65-4"></a>{"tree": "inputs/delivery-2026-10", "md5_content": "d41d8cd98f00b204e9800998ecf8427e  raw/S1.fq\nd41d8cd98f00b204e9800998ecf8427e  raw/S2.fq\n"}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-66-1"><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a>POST /api/data/verify
+</span><span id="__span-66-2"><a id="__codelineno-66-2" name="__codelineno-66-2" href="#__codelineno-66-2"></a>Content-Type: application/json
+</span><span id="__span-66-3"><a id="__codelineno-66-3" name="__codelineno-66-3" href="#__codelineno-66-3"></a>
+</span><span id="__span-66-4"><a id="__codelineno-66-4" name="__codelineno-66-4" href="#__codelineno-66-4"></a>{"tree": "inputs/delivery-2026-10", "md5_content": "d41d8cd98f00b204e9800998ecf8427e  raw/S1.fq\nd41d8cd98f00b204e9800998ecf8427e  raw/S2.fq\n"}
 </span></code></pre></div>
 根据供应商 md5 sidecar 审计交付的数据树——这是 CLI <code>oxo-flow verify-data</code> 命令的 Web 部分。<code>tree</code> 为工作区相对路径（上传位于 <code>inputs/</code> 下，运行工作目录位于 <code>runs/&lt;id&gt;/</code> 下；拒绝绝对路径和 <code>..</code>）。sidecar 以标准 <code>md5sum</code> 文本格式内联提交，并由服务端暂存；CLI 子进程对每个文件流式计算 md5。</p>
 <p>即使发现漂移也返回 HTTP 200——计数<strong>就是</strong>发现：</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-66-1"><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a>{
-</span><span id="__span-66-2"><a id="__codelineno-66-2" name="__codelineno-66-2" href="#__codelineno-66-2"></a>  "tree": "inputs/delivery-2026-10",
-</span><span id="__span-66-3"><a id="__codelineno-66-3" name="__codelineno-66-3" href="#__codelineno-66-3"></a>  "matched": 12, "mismatched": 1, "missing": 0, "extra": 1,
-</span><span id="__span-66-4"><a id="__codelineno-66-4" name="__codelineno-66-4" href="#__codelineno-66-4"></a>  "entries": [
-</span><span id="__span-66-5"><a id="__codelineno-66-5" name="__codelineno-66-5" href="#__codelineno-66-5"></a>    {"file": "raw/S1.fq", "status": "matched", "expected": "d41d...", "actual": "d41d..."},
-</span><span id="__span-66-6"><a id="__codelineno-66-6" name="__codelineno-66-6" href="#__codelineno-66-6"></a>    {"file": "raw/S2.fq", "status": "mismatched", "expected": "aa...", "actual": "bb..."},
-</span><span id="__span-66-7"><a id="__codelineno-66-7" name="__codelineno-66-7" href="#__codelineno-66-7"></a>    {"file": "raw/unlisted.txt", "status": "extra", "actual": "cc..."}
-</span><span id="__span-66-8"><a id="__codelineno-66-8" name="__codelineno-66-8" href="#__codelineno-66-8"></a>  ]
-</span><span id="__span-66-9"><a id="__codelineno-66-9" name="__codelineno-66-9" href="#__codelineno-66-9"></a>}
+<div class="language-text highlight"><pre><span></span><code><span id="__span-67-1"><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a>{
+</span><span id="__span-67-2"><a id="__codelineno-67-2" name="__codelineno-67-2" href="#__codelineno-67-2"></a>  "tree": "inputs/delivery-2026-10",
+</span><span id="__span-67-3"><a id="__codelineno-67-3" name="__codelineno-67-3" href="#__codelineno-67-3"></a>  "matched": 12, "mismatched": 1, "missing": 0, "extra": 1,
+</span><span id="__span-67-4"><a id="__codelineno-67-4" name="__codelineno-67-4" href="#__codelineno-67-4"></a>  "entries": [
+</span><span id="__span-67-5"><a id="__codelineno-67-5" name="__codelineno-67-5" href="#__codelineno-67-5"></a>    {"file": "raw/S1.fq", "status": "matched", "expected": "d41d...", "actual": "d41d..."},
+</span><span id="__span-67-6"><a id="__codelineno-67-6" name="__codelineno-67-6" href="#__codelineno-67-6"></a>    {"file": "raw/S2.fq", "status": "mismatched", "expected": "aa...", "actual": "bb..."},
+</span><span id="__span-67-7"><a id="__codelineno-67-7" name="__codelineno-67-7" href="#__codelineno-67-7"></a>    {"file": "raw/unlisted.txt", "status": "extra", "actual": "cc..."}
+</span><span id="__span-67-8"><a id="__codelineno-67-8" name="__codelineno-67-8" href="#__codelineno-67-8"></a>  ]
+</span><span id="__span-67-9"><a id="__codelineno-67-9" name="__codelineno-67-9" href="#__codelineno-67-9"></a>}
 </span></code></pre></div>
 <p><code>status</code> 词汇：<code>matched</code>、<code>mismatched</code>（包括不可读文件，带 <code>note</code>）、<code>missing</code>、<code>extra</code>（存在但未列出——始终不合规）。<code>extra</code> 条目在两种情况下可能携带 <code>note</code> 而不是 <code>actual</code> 校验和：无法读取文件计算校验和，或完全无法遍历树的子目录（<code>tree walk failed</code> 说明——审计不完整，指定路径可能是目录，判定已按等效退出条件 <code>extra &gt; 0</code> 失败）。空 <code>md5_content</code> 会提前被拒绝，返回 <code>400 INVALID_SIDECAR</code>（<code>md5_content is empty — provide the vendor sidecar text</code>）——Web 端点绝不会为空 sidecar 捏造全零审计。CLI 硬拒绝的 sidecar（格式错误行、重复路径、目录穿越）产生 <code>400 INVALID_SIDECAR</code>，以 CLI stderr 作为 <code>detail</code>。其他 HTTP 错误仅用于基础设施问题：<code>400 INVALID_TREE</code>（未知路径或目录穿越）、<code>500 VERIFY_ERROR</code>（进程启动失败或 CLI 输出无法解析）。错误使用结构化 <code>{code, message, detail, suggestion}</code> 形状。内联 sidecar 计入服务器默认约 2 MiB JSON 请求体上限（约 50k 条目）；更大的 sidecar 应按目录拆分。</p>
 <hr />
 <h2 id="templates">模板<a class="headerlink" href="#templates" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-67-1"><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a>GET    /api/templates
-</span><span id="__span-67-2"><a id="__codelineno-67-2" name="__codelineno-67-2" href="#__codelineno-67-2"></a>POST   /api/templates
-</span><span id="__span-67-3"><a id="__codelineno-67-3" name="__codelineno-67-3" href="#__codelineno-67-3"></a>GET    /api/templates/{id}
-</span><span id="__span-67-4"><a id="__codelineno-67-4" name="__codelineno-67-4" href="#__codelineno-67-4"></a>DELETE /api/templates/{id}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-68-1"><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a>GET    /api/templates
+</span><span id="__span-68-2"><a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a>POST   /api/templates
+</span><span id="__span-68-3"><a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a>GET    /api/templates/{id}
+</span><span id="__span-68-4"><a id="__codelineno-68-4" name="__codelineno-68-4" href="#__codelineno-68-4"></a>DELETE /api/templates/{id}
 </span></code></pre></div>
 内置和用户创建的流水线模板。系统模板只读。列表端点不接受过滤查询参数。</p>
 <hr />
 <h2 id="plugins">插件<a class="headerlink" href="#plugins" title="Permanent link">#</a></h2>
 <h3 id="validate-plugin">验证插件<a class="headerlink" href="#validate-plugin" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-68-1"><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a>POST /api/plugins/validate
-</span><span id="__span-68-2"><a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a>Content-Type: application/json
-</span><span id="__span-68-3"><a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a>
-</span><span id="__span-68-4"><a id="__codelineno-68-4" name="__codelineno-68-4" href="#__codelineno-68-4"></a>{"manifest": {"name": "...", "version": "1.0", "plugin_type": "rule"}, "trusted_keys": {"key1": "hex..."}}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-69-1"><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>POST /api/plugins/validate
+</span><span id="__span-69-2"><a id="__codelineno-69-2" name="__codelineno-69-2" href="#__codelineno-69-2"></a>Content-Type: application/json
+</span><span id="__span-69-3"><a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>
+</span><span id="__span-69-4"><a id="__codelineno-69-4" name="__codelineno-69-4" href="#__codelineno-69-4"></a>{"manifest": {"name": "...", "version": "1.0", "plugin_type": "rule"}, "trusted_keys": {"key1": "hex..."}}
 </span></code></pre></div>
 验证插件 manifest，并可选择针对受信密钥验证 HMAC 签名。返回 <code>{ valid, name, version, plugin_type, signature_valid, errors }</code>。</p>
 <hr />
 <h2 id="ai-phase-2-calls-deterministic-apis-above">AI（阶段 2——调用上述确定性 API）<a class="headerlink" href="#ai-phase-2-calls-deterministic-apis-above" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-69-1"><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>POST /api/ai/translate          # NL intent → validated .oxoflow (JSON response)
-</span><span id="__span-69-2"><a id="__codelineno-69-2" name="__codelineno-69-2" href="#__codelineno-69-2"></a>POST /api/ai/translate/stream   # Same, streamed over SSE (progress → done events)
-</span><span id="__span-69-3"><a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>POST /api/ai/explain            # Explain run failure + suggest fix (run owner or admin)
-</span><span id="__span-69-4"><a id="__codelineno-69-4" name="__codelineno-69-4" href="#__codelineno-69-4"></a>POST /api/ai/interpret          # Interpret results with caveats (run owner or admin)
-</span><span id="__span-69-5"><a id="__codelineno-69-5" name="__codelineno-69-5" href="#__codelineno-69-5"></a>POST /api/ai/optimize           # Optimize pipeline parameters (pipeline reader via id; owner-supplied TOML unaffected)
-</span><span id="__span-69-6"><a id="__codelineno-69-6" name="__codelineno-69-6" href="#__codelineno-69-6"></a>GET  /api/ai/config             # Get AI provider configuration (public; authenticated admins see provider/model)
-</span><span id="__span-69-7"><a id="__codelineno-69-7" name="__codelineno-69-7" href="#__codelineno-69-7"></a>POST /api/ai/config             # Update the shared provider (admin-only outside personal mode)
-</span><span id="__span-69-8"><a id="__codelineno-69-8" name="__codelineno-69-8" href="#__codelineno-69-8"></a>POST /api/ai/test               # Test the provider (admin-only outside personal mode)
-</span><span id="__span-69-9"><a id="__codelineno-69-9" name="__codelineno-69-9" href="#__codelineno-69-9"></a>GET  /api/ai/config/user        # The acting user's private provider config
-</span><span id="__span-69-10"><a id="__codelineno-69-10" name="__codelineno-69-10" href="#__codelineno-69-10"></a>PUT  /api/ai/config/user        # Set the acting user's private provider config
-</span><span id="__span-69-11"><a id="__codelineno-69-11" name="__codelineno-69-11" href="#__codelineno-69-11"></a>GET  /api/ai/config/server      # Server-level provider config (admin-only outside personal mode)
-</span><span id="__span-69-12"><a id="__codelineno-69-12" name="__codelineno-69-12" href="#__codelineno-69-12"></a>PUT  /api/ai/config/server      # Set the server-level provider config
-</span><span id="__span-69-13"><a id="__codelineno-69-13" name="__codelineno-69-13" href="#__codelineno-69-13"></a>GET  /api/ai/config/effective   # Shared runtime + per-tier provenance (a caller's private row overrides it for that caller; endpoint/model redacted for non-admins)
-</span><span id="__span-69-14"><a id="__codelineno-69-14" name="__codelineno-69-14" href="#__codelineno-69-14"></a>GET  /api/knowledge/tools       # Tool catalog the AI can call
-</span><span id="__span-69-15"><a id="__codelineno-69-15" name="__codelineno-69-15" href="#__codelineno-69-15"></a>GET  /api/knowledge/skills      # Skill catalog the AI can follow
+<div class="language-text highlight"><pre><span></span><code><span id="__span-70-1"><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>POST /api/ai/translate          # NL intent → validated .oxoflow (JSON response)
+</span><span id="__span-70-2"><a id="__codelineno-70-2" name="__codelineno-70-2" href="#__codelineno-70-2"></a>POST /api/ai/translate/stream   # Same, streamed over SSE (progress → done events)
+</span><span id="__span-70-3"><a id="__codelineno-70-3" name="__codelineno-70-3" href="#__codelineno-70-3"></a>POST /api/ai/explain            # Explain run failure + suggest fix (run owner or admin)
+</span><span id="__span-70-4"><a id="__codelineno-70-4" name="__codelineno-70-4" href="#__codelineno-70-4"></a>POST /api/ai/interpret          # Interpret results with caveats (run owner or admin)
+</span><span id="__span-70-5"><a id="__codelineno-70-5" name="__codelineno-70-5" href="#__codelineno-70-5"></a>POST /api/ai/optimize           # Optimize pipeline parameters (pipeline reader via id; owner-supplied TOML unaffected)
+</span><span id="__span-70-6"><a id="__codelineno-70-6" name="__codelineno-70-6" href="#__codelineno-70-6"></a>GET  /api/ai/config             # Get AI provider configuration (public; authenticated admins see provider/model)
+</span><span id="__span-70-7"><a id="__codelineno-70-7" name="__codelineno-70-7" href="#__codelineno-70-7"></a>POST /api/ai/config             # Update the shared provider (admin-only outside personal mode)
+</span><span id="__span-70-8"><a id="__codelineno-70-8" name="__codelineno-70-8" href="#__codelineno-70-8"></a>POST /api/ai/test               # Test the provider (admin-only outside personal mode)
+</span><span id="__span-70-9"><a id="__codelineno-70-9" name="__codelineno-70-9" href="#__codelineno-70-9"></a>GET  /api/ai/config/user        # The acting user's private provider config
+</span><span id="__span-70-10"><a id="__codelineno-70-10" name="__codelineno-70-10" href="#__codelineno-70-10"></a>PUT  /api/ai/config/user        # Set the acting user's private provider config
+</span><span id="__span-70-11"><a id="__codelineno-70-11" name="__codelineno-70-11" href="#__codelineno-70-11"></a>GET  /api/ai/config/server      # Server-level provider config (admin-only outside personal mode)
+</span><span id="__span-70-12"><a id="__codelineno-70-12" name="__codelineno-70-12" href="#__codelineno-70-12"></a>PUT  /api/ai/config/server      # Set the server-level provider config
+</span><span id="__span-70-13"><a id="__codelineno-70-13" name="__codelineno-70-13" href="#__codelineno-70-13"></a>GET  /api/ai/config/effective   # Shared runtime + per-tier provenance (a caller's private row overrides it for that caller; endpoint/model redacted for non-admins)
+</span><span id="__span-70-14"><a id="__codelineno-70-14" name="__codelineno-70-14" href="#__codelineno-70-14"></a>GET  /api/knowledge/tools       # Tool catalog the AI can call
+</span><span id="__span-70-15"><a id="__codelineno-70-15" name="__codelineno-70-15" href="#__codelineno-70-15"></a>GET  /api/knowledge/skills      # Skill catalog the AI can follow
 </span></code></pre></div>
 <p>两个知识端点都接受 <code>?q=&lt;query&gt;&amp;limit=&lt;1-50&gt;</code>（默认 20）。<code>/api/knowledge/tools</code> 将空 <code>q</code> 视为浏览：返回前 <code>limit</code> 个 Bioconda 条目。<code>/api/knowledge/skills</code> 对查询分词并按相关性排序（稀有词优先）；空或无匹配的 <code>q</code> 返回空 <code>skills</code> 数组——<code>total</code> 始终是完整目录大小，而不是命中数。</p>
 <p>翻译端点接收 <code>{ "intent": "&lt;natural-language description&gt;", "context": { "data_analysis_id": "&lt;uuid&gt;" } }</code>——<code>intent</code> <strong>必填</strong>（只发送 <code>prompt</code> 字段会反序列化失败）；<code>context</code> 可选。</p>
@@ -7137,16 +7180,16 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <p><code>POST /api/ai/translate</code>（非流式变体）为<strong>整个</strong>生成过程——每一轮工具和验证——设置 <code>OXO_FLOW_AI_TIMEOUT_SECS</code> 预算（默认 300 秒）。路由预算比提供商客户端的逐请求超时提前 1 秒触发，超时类提供商错误也分类为同一响应，因此无论哪个计时器先到期，都遵循已记录的响应。预算到期时返回 <code>504 {code: "AI_TIMEOUT"}</code> 和标准 <code>{code, message, detail, suggestion}</code> 响应体，<code>suggestion</code> 指出对应配置项。预期耗时更长的生成请使用 <code>POST /api/ai/translate/stream</code>：SSE 路由不受此总预算限制。</p>
 <h3 id="translate-provider-attribution-and-fallback">翻译提供商归因与回退<a class="headerlink" href="#translate-provider-attribution-and-fallback" title="Permanent link">#</a></h3>
 <p>翻译端点是唯一具有跨提供商回退链的 Web AI 界面（聊天只解析一次当前用户的提供商）。默认（<code>auto</code>）链为：当前用户的提供商 → 配置的运行时提供商 → 环境发现的 Claude/OpenAI/Ollama。每个成功响应（JSON 请求体和 SSE <code>done</code> 载荷）都在现有载荷旁携带附加归因字段：</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-70-1"><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a><span class="p">{</span>
-</span><span id="__span-70-2"><a id="__codelineno-70-2" name="__codelineno-70-2" href="#__codelineno-70-2"></a><span class="w">  </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span>
-</span><span id="__span-70-3"><a id="__codelineno-70-3" name="__codelineno-70-3" href="#__codelineno-70-3"></a><span class="w">  </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qwen3.8-flash-next-nothink"</span><span class="p">,</span>
-</span><span id="__span-70-4"><a id="__codelineno-70-4" name="__codelineno-70-4" href="#__codelineno-70-4"></a><span class="w">  </span><span class="nt">"fallback_used"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-</span><span id="__span-70-5"><a id="__codelineno-70-5" name="__codelineno-70-5" href="#__codelineno-70-5"></a><span class="w">  </span><span class="nt">"attempts"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-70-6"><a id="__codelineno-70-6" name="__codelineno-70-6" href="#__codelineno-70-6"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qwen3.8-flash-next-nothink"</span><span class="p">,</span><span class="w"> </span><span class="nt">"success"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
-</span><span id="__span-70-7"><a id="__codelineno-70-7" name="__codelineno-70-7" href="#__codelineno-70-7"></a><span class="w">      </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"provider error (HTTP 502)"</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-70-8"><a id="__codelineno-70-8" name="__codelineno-70-8" href="#__codelineno-70-8"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deepseek-flash[1m]"</span><span class="p">,</span><span class="w"> </span><span class="nt">"success"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="w"> </span><span class="p">}</span>
-</span><span id="__span-70-9"><a id="__codelineno-70-9" name="__codelineno-70-9" href="#__codelineno-70-9"></a><span class="w">  </span><span class="p">]</span>
-</span><span id="__span-70-10"><a id="__codelineno-70-10" name="__codelineno-70-10" href="#__codelineno-70-10"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-71-1"><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a><span class="p">{</span>
+</span><span id="__span-71-2"><a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a><span class="w">  </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span>
+</span><span id="__span-71-3"><a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a><span class="w">  </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qwen3.8-flash-next-nothink"</span><span class="p">,</span>
+</span><span id="__span-71-4"><a id="__codelineno-71-4" name="__codelineno-71-4" href="#__codelineno-71-4"></a><span class="w">  </span><span class="nt">"fallback_used"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-71-5"><a id="__codelineno-71-5" name="__codelineno-71-5" href="#__codelineno-71-5"></a><span class="w">  </span><span class="nt">"attempts"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-71-6"><a id="__codelineno-71-6" name="__codelineno-71-6" href="#__codelineno-71-6"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"openai"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qwen3.8-flash-next-nothink"</span><span class="p">,</span><span class="w"> </span><span class="nt">"success"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-71-7"><a id="__codelineno-71-7" name="__codelineno-71-7" href="#__codelineno-71-7"></a><span class="w">      </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"provider error (HTTP 502)"</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-71-8"><a id="__codelineno-71-8" name="__codelineno-71-8" href="#__codelineno-71-8"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"claude"</span><span class="p">,</span><span class="w"> </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deepseek-flash[1m]"</span><span class="p">,</span><span class="w"> </span><span class="nt">"success"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="w"> </span><span class="p">}</span>
+</span><span id="__span-71-9"><a id="__codelineno-71-9" name="__codelineno-71-9" href="#__codelineno-71-9"></a><span class="w">  </span><span class="p">]</span>
+</span><span id="__span-71-10"><a id="__codelineno-71-10" name="__codelineno-71-10" href="#__codelineno-71-10"></a><span class="p">}</span>
 </span></code></pre></div>
 <p><code>provider</code>/<code>model</code> 指出实际生成返回流水线的后端，<code>fallback_used</code> 仅在前一个提供商失败时为 true，<code>attempts</code> 保留顺序和每个失败原因。缓存命中返回原生成的归因。每次回退都记录 WARN，指出源/目标提供商、模型和先前失败。所有尝试失败时，<code>400 AI_TRANSLATE_ERROR</code> 消息指出最后一个提供商/模型和编排器原因（例如 <code>Agent exceeded max rounds (10)</code>）。提供商侧超时的 <code>504 AI_TIMEOUT</code> <code>detail</code> 指出最后尝试的提供商；整个路由预算到期时返回通用 504 详情（在知道最后尝试之前链 future 已被丢弃）。</p>
 <p><strong>已计费尝试是终态。</strong> 可能已经向提供商计费的失败——超过最大轮次、空或无效响应、工具错误（<code>AiError::may_have_billed</code>）——会停止链，而不是尝试下一个候选，从而第二个凭据不会为一次生成重复付费。只有没有完成证据的失败才会继续：网络错误、认证失败、限流、HTTP 5xx 和超时。这就是上例使用 502 的原因：<code>Agent exceeded max rounds</code> 尝试之后不能接成功回退，请求以链耗尽的 <code>400</code> 结束。</p>
@@ -7184,9 +7227,9 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <p>详情见 <a href="../ai-translation/">AI 翻译层</a>。</p>
 <hr />
 <h2 id="chat-v08-ai-companion">聊天（v0.8 AI Companion）<a class="headerlink" href="#chat-v08-ai-companion" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-71-1"><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a>POST /api/chat/send        # Streamed chat over SSE
-</span><span id="__span-71-2"><a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a>POST /api/chat/send/json   # Same, single JSON response
-</span><span id="__span-71-3"><a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a>GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
+<div class="language-text highlight"><pre><span></span><code><span id="__span-72-1"><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a>POST /api/chat/send        # Streamed chat over SSE
+</span><span id="__span-72-2"><a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a>POST /api/chat/send/json   # Same, single JSON response
+</span><span id="__span-72-3"><a id="__codelineno-72-3" name="__codelineno-72-3" href="#__codelineno-72-3"></a>GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 </span></code></pre></div>
 <p><strong>聊天会话持久化为 best-effort</strong>：完整回复会持久化到聊天会话存储，即使该写入失败端点仍成功——失败记录为警告。会话存储不可用或读取失败时，<code>GET /api/chat/sessions</code> 返回空列表，因此空历史不能证明没有发生对话。SSE/JSON 响应仍是当前轮次的事实来源；<code>done</code> 事件的 <code>message</code> 重复聊天模式回复，因此丢失流帧不会留下空气泡。</p>
 <h3 id="intent-routing">意图路由<a class="headerlink" href="#intent-routing" title="Permanent link">#</a></h3>
@@ -7222,19 +7265,19 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <p><code>context.data_paths</code> / <code>context.samplesheet</code> 和请求级 <code>run_id</code> 始终强制生成（数据分析和运行诊断需要工具循环）。<code>context.intent</code> 只是流水线标签提示——绝不改变路由，因此 SPA 页面名称不能把对话轮次变成流水线。运行诊断措辞（“why did my run fail?”）在疑问覆盖之前检查，因为它需要工具循环。</p>
 <h3 id="post-apichatsendjson-response-shapes"><code>POST /api/chat/send/json</code>——响应形状<a class="headerlink" href="#post-apichatsendjson-response-shapes" title="Permanent link">#</a></h3>
 <p>聊天意图（一次提供商补全，无工作流）：</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-72-1"><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"chat"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-73-1"><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="p">{</span><span class="w"> </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"chat"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"OK"</span><span class="w"> </span><span class="p">}</span>
 </span></code></pre></div>
 <p>流水线意图（现有字段不变；新增 <code>mode</code>）：</p>
-<div class="language-json highlight"><pre><span></span><code><span id="__span-73-1"><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="p">{</span>
-</span><span id="__span-73-2"><a id="__codelineno-73-2" name="__codelineno-73-2" href="#__codelineno-73-2"></a><span class="w">  </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pipeline"</span><span class="p">,</span>
-</span><span id="__span-73-3"><a id="__codelineno-73-3" name="__codelineno-73-3" href="#__codelineno-73-3"></a><span class="w">  </span><span class="nt">"pipeline_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span>
-</span><span id="__span-73-4"><a id="__codelineno-73-4" name="__codelineno-73-4" href="#__codelineno-73-4"></a><span class="w">  </span><span class="nt">"toml_content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"[workflow]\n…"</span><span class="p">,</span>
-</span><span id="__span-73-5"><a id="__codelineno-73-5" name="__codelineno-73-5" href="#__codelineno-73-5"></a><span class="w">  </span><span class="nt">"intent"</span><span class="p">:</span><span class="w"> </span><span class="s2">"RNA-seq analysis"</span><span class="p">,</span>
-</span><span id="__span-73-6"><a id="__codelineno-73-6" name="__codelineno-73-6" href="#__codelineno-73-6"></a><span class="w">  </span><span class="nt">"data_report"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
-</span><span id="__span-73-7"><a id="__codelineno-73-7" name="__codelineno-73-7" href="#__codelineno-73-7"></a><span class="w">  </span><span class="nt">"validation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"valid"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-73-8"><a id="__codelineno-73-8" name="__codelineno-73-8" href="#__codelineno-73-8"></a><span class="w">  </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span>
-</span><span id="__span-73-9"><a id="__codelineno-73-9" name="__codelineno-73-9" href="#__codelineno-73-9"></a><span class="w">  </span><span class="nt">"dag"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span><span class="w"> </span><span class="nt">"edges"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span><span class="w"> </span><span class="nt">"parallel_groups"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
-</span><span id="__span-73-10"><a id="__codelineno-73-10" name="__codelineno-73-10" href="#__codelineno-73-10"></a><span class="p">}</span>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-74-1"><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a><span class="p">{</span>
+</span><span id="__span-74-2"><a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a><span class="w">  </span><span class="nt">"mode"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pipeline"</span><span class="p">,</span>
+</span><span id="__span-74-3"><a id="__codelineno-74-3" name="__codelineno-74-3" href="#__codelineno-74-3"></a><span class="w">  </span><span class="nt">"pipeline_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span>
+</span><span id="__span-74-4"><a id="__codelineno-74-4" name="__codelineno-74-4" href="#__codelineno-74-4"></a><span class="w">  </span><span class="nt">"toml_content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"[workflow]\n…"</span><span class="p">,</span>
+</span><span id="__span-74-5"><a id="__codelineno-74-5" name="__codelineno-74-5" href="#__codelineno-74-5"></a><span class="w">  </span><span class="nt">"intent"</span><span class="p">:</span><span class="w"> </span><span class="s2">"RNA-seq analysis"</span><span class="p">,</span>
+</span><span id="__span-74-6"><a id="__codelineno-74-6" name="__codelineno-74-6" href="#__codelineno-74-6"></a><span class="w">  </span><span class="nt">"data_report"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span>
+</span><span id="__span-74-7"><a id="__codelineno-74-7" name="__codelineno-74-7" href="#__codelineno-74-7"></a><span class="w">  </span><span class="nt">"validation"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"valid"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span><span class="w"> </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-74-8"><a id="__codelineno-74-8" name="__codelineno-74-8" href="#__codelineno-74-8"></a><span class="w">  </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span>
+</span><span id="__span-74-9"><a id="__codelineno-74-9" name="__codelineno-74-9" href="#__codelineno-74-9"></a><span class="w">  </span><span class="nt">"dag"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span><span class="w"> </span><span class="nt">"edges"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span><span class="w"> </span><span class="nt">"parallel_groups"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+</span><span id="__span-74-10"><a id="__codelineno-74-10" name="__codelineno-74-10" href="#__codelineno-74-10"></a><span class="p">}</span>
 </span></code></pre></div>
 <h3 id="post-apichatsend-sse-event-contract"><code>POST /api/chat/send</code>——SSE 事件契约<a class="headerlink" href="#post-apichatsend-sse-event-contract" title="Permanent link">#</a></h3>
 <p>流以 <code>ready</code> 握手开始，然后将真实 agent 循环（工具轮次、验证轮次）作为类型化事件转发：</p>
@@ -7308,8 +7351,8 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <p><code>POST /api/ai/test</code> 是 <strong>single-flight</strong>：并发调用方共享一次出站提供商往返（排在异步互斥锁后），10 秒内的结果被复用。探测直接调用提供商，绝不写入 <code>ai_sessions</code> 归档，因此重复设置检查不会污染审计轨迹或触发提供商限流器。</p>
 <hr />
 <h2 id="oauth">OAuth<a class="headerlink" href="#oauth" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-74-1"><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a>POST /api/auth/oauth/authorize   # Begin the OAuth flow → provider authorize URL
-</span><span id="__span-74-2"><a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a>POST /api/auth/oauth/callback    # Provider callback → session token
+<div class="language-text highlight"><pre><span></span><code><span id="__span-75-1"><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a>POST /api/auth/oauth/authorize   # Begin the OAuth flow → provider authorize URL
+</span><span id="__span-75-2"><a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a>POST /api/auth/oauth/callback    # Provider callback → session token
 </span></code></pre></div>
 <p>重定向 URI 优先使用设置后的 <code>OXO_FLOW_OAUTH_REDIRECT_URI</code>，否则固定回退为 <code>http://localhost:3000/api/auth/oauth/callback</code>（见 <code>AGENTS.md</code> 环境变量表）。两个端点使用相同优先级解析它——显式请求值、环境变量、回退值——回调可将其回显为 <code>redirect_uri</code>；回调呈现的值必须与签发 state 时使用的值相等。</p>
 <h3 id="state-binding-and-single-use">State 绑定与一次性使用<a class="headerlink" href="#state-binding-and-single-use" title="Permanent link">#</a></h3>
@@ -7340,30 +7383,30 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <p>本地用户记录按提供商身份幂等：规范用户行以命名空间 id <code>oauth:{provider}:{provider_user_id}</code>（例如 ORCID iD）为键，因此再次登录复用同一行。显示名称在提供商账户间<strong>不</strong>唯一——两个 ORCID 账户可以同名——因此显示名称已被占用时，行以从唯一提供商 id 派生的回退用户名（<code>{provider}:{provider_user_id}</code>）持久化；登录仍成功，会话始终解析到真实用户行。未初始化存储后端时回调返回 <code>503 {code:"DB_ERROR"}</code>；用户行或会话写入失败时返回 <code>500 {code:"DB_ERROR"}</code>。两种情况下都绝不会签发一个会在后续每个请求上失败关闭的会话（见<a href="#database-errors">数据库错误</a>）。</p>
 <hr />
 <h2 id="collaboration-phase-3">协作（阶段 3）<a class="headerlink" href="#collaboration-phase-3" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-75-1"><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a>POST /api/pipelines/{id}/fork    # Fork into workspace (owner = session user)
-</span><span id="__span-75-2"><a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a>POST /api/pipelines/{id}/share   # Share (link/public only; URL follows the actual transport)
-</span><span id="__span-75-3"><a id="__codelineno-75-3" name="__codelineno-75-3" href="#__codelineno-75-3"></a>POST /api/pipelines/import       # Import from oxo+http(s):// share URL
-</span><span id="__span-75-4"><a id="__codelineno-75-4" name="__codelineno-75-4" href="#__codelineno-75-4"></a>GET  /api/share/{token}          # PUBLIC landing payload (no session required)
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-76-1"><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a>POST /api/pipelines/{id}/fork    # Fork into workspace (owner = session user)
+</span><span id="__span-76-2"><a id="__codelineno-76-2" name="__codelineno-76-2" href="#__codelineno-76-2"></a>POST /api/pipelines/{id}/share   # Share (link/public only; URL follows the actual transport)
+</span><span id="__span-76-3"><a id="__codelineno-76-3" name="__codelineno-76-3" href="#__codelineno-76-3"></a>POST /api/pipelines/import       # Import from oxo+http(s):// share URL
+</span><span id="__span-76-4"><a id="__codelineno-76-4" name="__codelineno-76-4" href="#__codelineno-76-4"></a>GET  /api/share/{token}          # PUBLIC landing payload (no session required)
 </span></code></pre></div>
 <code>GET /api/share/{token}</code> 为共享落地页提供数据：流水线身份、DAG 规则顺序、TOML、所有者、过期时间和最近终态运行——令牌本身就是授权。过期链接返回 <code>410</code>。</p>
 <p><code>POST .../share</code> 签发的共享 URL 默认使用 <code>oxo+http://</code>（服务器没有原生 TLS），只有 <code>OXO_FLOW_PUBLIC_URL</code> 声明公开 HTTPS origin 时才使用 <code>oxo+https://</code>；导入端点接受两种方案。覆盖值若自带挂载路径（例如子路径代理后的 <code>https://flows.example.com/oxo-flow</code>），会替换本地 <code>--base-path</code> 前缀，而不是追加到它后面。</p>
 <p>详情见<a href="../../how-to/collaboration/">协作</a>。</p>
 <h3 id="version-history">版本历史<a class="headerlink" href="#version-history" title="Permanent link">#</a></h3>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-76-1"><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a>GET  /api/pipelines/{id}/revisions        # Snapshot list (newest first, ≤ 50)
-</span><span id="__span-76-2"><a id="__codelineno-76-2" name="__codelineno-76-2" href="#__codelineno-76-2"></a>GET  /api/pipelines/{id}/revisions/{rev}  # One snapshot's full TOML
-</span><span id="__span-76-3"><a id="__codelineno-76-3" name="__codelineno-76-3" href="#__codelineno-76-3"></a>POST /api/pipelines/{id}/rollback         # {"revision_id": ...} — restore
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-77-1"><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>GET  /api/pipelines/{id}/revisions        # Snapshot list (newest first, ≤ 50)
+</span><span id="__span-77-2"><a id="__codelineno-77-2" name="__codelineno-77-2" href="#__codelineno-77-2"></a>GET  /api/pipelines/{id}/revisions/{rev}  # One snapshot's full TOML
+</span><span id="__span-77-3"><a id="__codelineno-77-3" name="__codelineno-77-3" href="#__codelineno-77-3"></a>POST /api/pipelines/{id}/rollback         # {"revision_id": ...} — restore
 </span></code></pre></div>
 <code>{rev}</code> 是快照的 <strong>UUID</strong>（修订列表中的 <code>id</code>），不是序号——<code>GET /api/pipelines/{id}/revisions/1</code> 返回 <code>404</code>，而不是第一个快照。回滚的 <code>revision_id</code> 使用同一 UUID。</p>
 <p>每次保存/更新都会快照先前内容；回滚也会把当前版本保留为新修订（不丢失任何内容）。</p>
 <p>快照插入与流水线写入在同一事务中完成：创建时写入行及初始快照，更新/回滚时写入行及写前快照（加 50 行保留清理），并在一个存储事务中提交。如果快照插入失败，流水线写入回滚，请求失败——成功响应绝不会缺少对应修订行。快照和 compare-and-swap 在 SQLite 与 PostgreSQL 上均运行。（fork/import 使用的既有 <code>save_pipeline</code> upsert 不写修订行；fork/import 副本携带 <code>revision = 1</code> 且无历史。）</p>
 <h2 id="run-administration">运行管理<a class="headerlink" href="#run-administration" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-77-1"><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>POST /api/runs/{id}/clean              # CLI clean on the run's workdir
-</span><span id="__span-77-2"><a id="__codelineno-77-2" name="__codelineno-77-2" href="#__codelineno-77-2"></a>POST /api/runs/{id}/resume-checkpoint  # CLI resume from .oxo-flow/checkpoint.json
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-78-1"><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a>POST /api/runs/{id}/clean              # CLI clean on the run's workdir
+</span><span id="__span-78-2"><a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a>POST /api/runs/{id}/resume-checkpoint  # CLI resume from .oxo-flow/checkpoint.json
 </span></code></pre></div>
 <code>resume-checkpoint</code> 通过一个<strong>新</strong>运行行原地继续未完成的运行（可选 <code>{"max_jobs": 2}</code>）。它启动 CLI 的 <code>resume</code>，通过原集群运行记录的 profile，重新连接检查点中记录的调度器作业：等待活跃作业并采纳已验证成功。端点有意不传 <code>--abandon-jobs</code>，因此 Web 界面绝不会取消记录的作业；如果记录了未结算作业且没有可用 profile，启动的恢复会失败关闭（该行以 <code>failed</code> 结束），而不是重复工作。两者都像其他运行端点一样检查所有权。</p>
 <h2 id="webhooks">Webhooks<a class="headerlink" href="#webhooks" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-78-1"><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a>GET /api/webhook   # admin-only outside personal mode — { enabled, url, secret_set, events, signature_scheme }, secret never echoed
-</span><span id="__span-78-2"><a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a>PUT /api/webhook   # admin-only outside personal mode — {"enabled": true, "url": "https://...", "secret": "...", "events": [...], "signature_scheme": "..."}
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-79-1"><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a>GET /api/webhook   # admin-only outside personal mode — { enabled, url, secret_set, events, signature_scheme }, secret never echoed
+</span><span id="__span-79-2"><a id="__codelineno-79-2" name="__codelineno-79-2" href="#__codelineno-79-2"></a>PUT /api/webhook   # admin-only outside personal mode — {"enabled": true, "url": "https://...", "secret": "...", "events": [...], "signature_scheme": "..."}
 </span></code></pre></div>
 运行在终态时向配置的 URL POST 签名载荷。签名方案可配置：</p>
 <ul>
@@ -7375,15 +7418,15 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <p>PUT 验证：<code>url</code> 必须可解析为带 host 的绝对 <code>http://</code> 或 <code>https://</code> URL，否则返回 <code>400 INVALID_URL</code>——仅有 <code>https://</code> 前缀不再通过。启用投递需要可用的签名密钥：请求中提供 <code>secret</code>，或保留先前已存密钥，否则返回 <code>400 WEBHOOK_SECRET_REQUIRED</code>——webhook URL 是 Bearer 凭据，未签名投递会让任何知道 URL 的人伪造事件。禁用（<code>enabled: false</code>）绝不要求密钥。已存密钥解密失败（例如主密钥已轮换）视为缺失：必须提供新的 <code>secret</code> 才允许启用——静默使用空密钥签名会产生可伪造投递。</p>
 <p>personal 模式外仅管理员可用——该端点是共享基础设施。</p>
 <h2 id="api-keys">API 密钥<a class="headerlink" href="#api-keys" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-79-1"><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a>POST   /api/auth/keys       # {"name": "ci-bot"} → { id, name, key } (shown once)
-</span><span id="__span-79-2"><a id="__codelineno-79-2" name="__codelineno-79-2" href="#__codelineno-79-2"></a>GET    /api/auth/keys       # The acting user's key metadata: id, name, created_at, last_used_at (never the key or its hash)
-</span><span id="__span-79-3"><a id="__codelineno-79-3" name="__codelineno-79-3" href="#__codelineno-79-3"></a>DELETE /api/auth/keys/{id}  # Revoke immediately
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-80-1"><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a>POST   /api/auth/keys       # {"name": "ci-bot"} → { id, name, key } (shown once)
+</span><span id="__span-80-2"><a id="__codelineno-80-2" name="__codelineno-80-2" href="#__codelineno-80-2"></a>GET    /api/auth/keys       # The acting user's key metadata: id, name, created_at, last_used_at (never the key or its hash)
+</span><span id="__span-80-3"><a id="__codelineno-80-3" name="__codelineno-80-3" href="#__codelineno-80-3"></a>DELETE /api/auth/keys/{id}  # Revoke immediately
 </span></code></pre></div>
 机器凭据：使用 <code>X-API-Key: oxo_...</code> 代替 Bearer 会话。密钥解析到相同的所有权上下文（密钥请求看到的所有内容与其所有者完全相同），以 SHA-256 哈希存储，撤销立即生效。</p>
 <h2 id="quota">配额<a class="headerlink" href="#quota" title="Permanent link">#</a></h2>
 <p>运行按<strong>持久、原子</strong>的逐用户配额准入。限制检查和运行资源预留在存储后端（SQLite/PostgreSQL）中一同提交，因此两个并发 <code>POST /api/runs</code> 绝不可能同时通过上限 1；计数器在服务器重启后存活，指向同一数据库的每个服务器实例执行相同数值。超限请求返回 <code>429 QUOTA_EXCEEDED</code> 并带违规列表，被拒绝请求绝不插入运行行。</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-80-1"><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a>GET  /api/quota           # current limits and usage
-</span><span id="__span-80-2"><a id="__codelineno-80-2" name="__codelineno-80-2" href="#__codelineno-80-2"></a>PUT  /api/quota           # update limits (admin-only; personal mode bypasses admin checks)
+<div class="language-text highlight"><pre><span></span><code><span id="__span-81-1"><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>GET  /api/quota           # current limits and usage
+</span><span id="__span-81-2"><a id="__codelineno-81-2" name="__codelineno-81-2" href="#__codelineno-81-2"></a>PUT  /api/quota           # update limits (admin-only; personal mode bypasses admin checks)
 </span></code></pre></div>
 <p><code>PUT /api/quota</code> 接受 <code>{ max_concurrent_runs, max_total_threads, max_total_memory_mb, max_runs_per_day }</code>——四个字段均必填（服务端不应用默认值）。限制通过存储后端持久化（单例行），因此重启后存活并适用于每个实例；无存储运行的服务器上，更新仅在进程内生效。用量在 <code>GET /api/quota</code> 可见（<code>{ enabled, limits: {…}, usage: { active_runs, used_threads, used_memory_mb, runs_today } }</code>），读取自持久计数器。<code>runs_today</code> 是滚动 24 小时窗口，在下次准入时惰性重启（重启不会重置它）。每条终态路径（completed/failed/cancelled）都幂等释放运行预留；运行行已终态或缺失的预留在服务器启动时回收。</p>
 <h3 id="declared-resource-enforcement">声明资源强制<a class="headerlink" href="#declared-resource-enforcement" title="Permanent link">#</a></h3>
@@ -7532,7 +7575,7 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <h3 id="per-run-cgroup-uid-composition-prototype">逐运行 cgroup + uid 组合（原型）<a class="headerlink" href="#per-run-cgroup-uid-composition-prototype" title="Permanent link">#</a></h3>
 <p><code>OXO_FLOW_WEB_ISOLATION=cgroupv2-uid</code> 是第三种模式（issue #1520 OPT-20，<strong>原型</strong>，等待安全审查）：不使用命名空间，而是组合<strong>逐运行 cgroup v2</strong>、<strong>逐运行专用 uid</strong>和<strong>工作目录/tmpdir 限制</strong>。它在明确的特权契约下封堵上述两种模式留下的维度——内存计费分区、逐运行进程预算和跨租户 WORKDIR 分离。</p>
 <p><strong>运行如何隔离。</strong> 服务器（以 root 运行）从 <code>OXO_FLOW_RUN_UID_POOL</code> 租赁数字 uid（如 <code>24000-24015</code>），创建 cgroup <code>&lt;OXO_FLOW_CGROUP_ROOT&gt;/&lt;run-id&gt;</code>，在主机提供控制器时设置 <code>memory.max</code>（运行声明内存，否则 <code>OXO_FLOW_CGROUP_MEMORY_MAX</code>，否则无限）、<code>pids.max</code>（<code>OXO_FLOW_CGROUP_PIDS_MAX</code>，否则 <code>OXO_FLOW_WEB_RLIMIT_NPROC</code> 的值）和 <code>cpu.max</code>（<code>OXO_FLOW_CGROUP_CPU_MAX</code>），将运行工作目录 chown 给运行 uid 并设为 <code>0700</code>，并在其中创建逐运行 <code>HOME</code>（<code>&lt;workdir&gt;/.run-home</code>）和临时目录（<code>&lt;workdir&gt;/.run-tmp</code>，导出为 <code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code>）。启动时用以下命令包装 CLI：</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-81-1"><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>setpriv --reuid &lt;uid&gt; --regid &lt;gid&gt; --clear-groups -- &lt;oxo-bin&gt; &lt;args…&gt;
+<div class="language-text highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>setpriv --reuid &lt;uid&gt; --regid &lt;gid&gt; --clear-groups -- &lt;oxo-bin&gt; &lt;args…&gt;
 </span></code></pre></div>
 <p>并增加 <code>pre_exec</code> hook：子进程此时仍为有特权的服务器 uid，在 <code>setpriv</code> 切换之前、首次 exec 之前将自己的 pid 写入 <code>&lt;cgroup&gt;/cgroup.procs</code>，使 CLI 和每个后代都诞生在 cgroup 内（此处非 root 自迁移<strong>不可能</strong>：验证主机实测显示，内核检查迁出时源 cgroup 的文件权限，从 systemd session scope 启动的运行会得到 EACCES；hook 形式也无竞态——没有 fork 能落在 cgroup 外——并且失败关闭：迁移失败会拒绝启动）。<code>.exit-code</code> 包装器、环境允许列表和 rlimits 不变（<code>setpriv</code> exec CLI，保持 pid 链）。</p>
 <p><strong>所声称的内容</strong>（每个维度均由双租户对抗测试套件 <code>crates/oxo-flow-web/tests/rb01_cgroup_uid_adversarial.rs</code> 通过真实启动路径证明，并以关闭隔离的控制运行证明每个探测都会泄露）：</p>
@@ -7565,10 +7608,10 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <li><strong>主机假设：</strong> 需要 <code>fs.protected_hardlinks=1</code>（主流发行版默认），防止租户在工作目录内创建指向其不拥有文件的硬链接；引擎拒绝符号链接的读写不覆盖主机允许租户创建的硬链接受害者。</li>
 </ul>
 <h2 id="cluster-connections-remote-execution">集群连接与远程执行<a class="headerlink" href="#cluster-connections-remote-execution" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>GET    /api/clusters                  # configured SSH connections
-</span><span id="__span-82-2"><a id="__codelineno-82-2" name="__codelineno-82-2" href="#__codelineno-82-2"></a>POST   /api/clusters                  # upsert (admin-only outside personal mode)
-</span><span id="__span-82-3"><a id="__codelineno-82-3" name="__codelineno-82-3" href="#__codelineno-82-3"></a>DELETE /api/clusters/{id}
-</span><span id="__span-82-4"><a id="__codelineno-82-4" name="__codelineno-82-4" href="#__codelineno-82-4"></a>POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (admin-only outside personal mode)
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>GET    /api/clusters                  # configured SSH connections
+</span><span id="__span-83-2"><a id="__codelineno-83-2" name="__codelineno-83-2" href="#__codelineno-83-2"></a>POST   /api/clusters                  # upsert (admin-only outside personal mode)
+</span><span id="__span-83-3"><a id="__codelineno-83-3" name="__codelineno-83-3" href="#__codelineno-83-3"></a>DELETE /api/clusters/{id}
+</span><span id="__span-83-4"><a id="__codelineno-83-4" name="__codelineno-83-4" href="#__codelineno-83-4"></a>POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (admin-only outside personal mode)
 </span></code></pre></div>
 已存 <code>ssh_key</code> 是密钥：任何响应都绝不返回它（包括 upsert 回显）——客户端只看到 <code>ssh_key_set: true | false</code>。设置 <code>OXO_FLOW_MASTER_KEY</code> 时，密钥在静态存储中用与 AI 提供商密钥相同的 AES-256-GCM 方案封装；没有它时，数据库保存明文兼容模式行。</p>
 <p><code>ssh_key</code> 接受<strong>路径或密钥内容</strong>：内容会写入私有 <code>0600</code> 临时文件供 SSH 调用，因此两种形式都可用。</p>
@@ -7577,14 +7620,14 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <p>工作流或检查点无法解析时，会跳过重新检查，而不是使合法运行失败。取消会杀死包装器记录的进程组，因此远程 CLI 和规则子进程会停止，而不是成为孤儿。见<a href="../../how-to/run-on-cluster/">在集群上运行</a>。</p>
 <hr />
 <h2 id="hpc">HPC<a class="headerlink" href="#hpc" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>GET /api/hpc
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-84-1"><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>GET /api/hpc
 </span></code></pre></div>
 返回调度器状态（SLURM、PBS/Torque、LSF、SGE）、可用队列和节点数。节点按名称去重（SLURM 对节点所属的每个分区各列一次）。只有服务器以 <code>hpc</code> 模式运行时才挂载此路由，生成的 OpenAPI 文档也只在该模式下宣传它。</p>
 <hr />
 <h2 id="dag-editing">DAG 编辑<a class="headerlink" href="#dag-editing" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-84-1"><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>POST /api/pipeline/{id}/command   # Apply an edit command (add/remove rule, connect, ...)
-</span><span id="__span-84-2"><a id="__codelineno-84-2" name="__codelineno-84-2" href="#__codelineno-84-2"></a>POST /api/pipeline/{id}/undo      # Revert the last edit (JSON body: {"toml_content": ...})
-</span><span id="__span-84-3"><a id="__codelineno-84-3" name="__codelineno-84-3" href="#__codelineno-84-3"></a>POST /api/pipeline/{id}/redo      # Re-apply the last undone edit (JSON body: {"toml_content": ...})
+<div class="language-text highlight"><pre><span></span><code><span id="__span-85-1"><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a>POST /api/pipeline/{id}/command   # Apply an edit command (add/remove rule, connect, ...)
+</span><span id="__span-85-2"><a id="__codelineno-85-2" name="__codelineno-85-2" href="#__codelineno-85-2"></a>POST /api/pipeline/{id}/undo      # Revert the last edit (JSON body: {"toml_content": ...})
+</span><span id="__span-85-3"><a id="__codelineno-85-3" name="__codelineno-85-3" href="#__codelineno-85-3"></a>POST /api/pipeline/{id}/redo      # Re-apply the last undone edit (JSON body: {"toml_content": ...})
 </span></code></pre></div>
 <p><code>undo</code>/<code>redo</code> 需要携带调用方当前 TOML 的 JSON 请求体；只有记录的转换与该状态精确匹配时才应用。</p>
 <p><strong>范围、上限和生命周期。</strong></p>
@@ -7606,6 +7649,18 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <li><a href="../diagnostics-engine/">诊断引擎</a>——错误模式库</li>
 <li><a href="../../how-to/deploy-modes/">部署模式</a>——Personal/Team/HPC</li>
 </ul>
+
+
+
+
+
+
+
+
+
+
+
+
                 
               </article>
             </div>
