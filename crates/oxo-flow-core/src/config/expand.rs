@@ -2980,27 +2980,27 @@ impl WorkflowConfig {
         // rule shells run with cwd = workdir (issue #427), so an absolute
         // path is the one representation valid from the execution cwd
         // regardless of --workdir.
-        let (base, pattern, absolute_emit) =
-            if std::path::Path::new(&expanded_pattern).is_absolute() {
-                let (root, tail) = Self::split_absolute_pattern(&expanded_pattern);
-                (root, tail, true)
-            } else if self
-                .runtime_workdir
-                .as_deref()
-                .is_some_and(|wd| Some(wd) != self.base_dir.as_deref())
-            {
-                // Issue #427: with a run workdir distinct from the workflow
-                // directory, rule shells execute with cwd = workdir, so a
-                // workflow-relative disk-scan path emitted raw would not
-                // resolve from there. Scan the workflow directory as usual
-                // but EMIT workflow-absolute paths — the one representation
-                // valid from the execution cwd, mirroring #425's absolute
-                // emission. Producer outputs (Source 2 below) stay raw:
-                // they are workdir-relative artifacts of this run.
-                (workflow_base.clone(), expanded_pattern, true)
-            } else {
-                (workflow_base.clone(), expanded_pattern, false)
-            };
+        let pattern_is_absolute = std::path::Path::new(&expanded_pattern).is_absolute();
+        let (base, pattern, absolute_emit) = if pattern_is_absolute {
+            let (root, tail) = Self::split_absolute_pattern(&expanded_pattern);
+            (root, tail, true)
+        } else if self
+            .runtime_workdir
+            .as_deref()
+            .is_some_and(|wd| Some(wd) != self.base_dir.as_deref())
+        {
+            // Issue #427: with a run workdir distinct from the workflow
+            // directory, rule shells execute with cwd = workdir, so a
+            // workflow-relative disk-scan path emitted raw would not
+            // resolve from there. Scan the workflow directory as usual
+            // but EMIT workflow-absolute paths — the one representation
+            // valid from the execution cwd, mirroring #425's absolute
+            // emission. Producer outputs (Source 2 below) stay raw:
+            // they are workdir-relative artifacts of this run.
+            (workflow_base.clone(), expanded_pattern, true)
+        } else {
+            (workflow_base.clone(), expanded_pattern, false)
+        };
         // Literal scan-root string, for probing producer outputs (#425).
         let root_prefix = base.to_string_lossy().to_string();
         // Glob face (issue #246): a bare `*` outside `{wildcard}` spans
@@ -3082,18 +3082,38 @@ impl WorkflowConfig {
         // Source 2: literal outputs of producers already materialized —
         // the files this workflow itself will create. Matching the
         // config-expanded output string against the pattern regex
-        // extracts the same wildcard values a disk scan would. A
-        // producer output can be workflow-relative (the common case)
-        // while an absolute pattern (#425) matches absolute strings —
-        // probe both the raw output and its scan-root-joined form.
+        // extracts the same wildcard values a disk scan would. The match
+        // runs in the REGEX's own frame: for an absolute pattern (#425)
+        // that frame is relative to the split scan root, so an absolute
+        // producer output sharing the root prefix (the common shape —
+        // both sides config-expand the same absolute `out_dir`, issue
+        // #1675) is probed after stripping it, and a workflow-relative
+        // output is probed directly; the emitted candidate stays the
+        // absolute form Source 1 produces. For a relative pattern the
+        // frame is the raw output string, exactly as before.
         for output in producer_outputs {
-            // The candidate path as the pattern sees it: for an absolute
-            // pattern (#425) a workflow-relative producer output is probed
-            // in its scan-root-joined form, which is also the emitted path.
-            let matched_output = if absolute_emit && !output.starts_with('/') {
-                format!("{}/{}", root_prefix, output)
+            let (matched_output, emitted) = if pattern_is_absolute {
+                if let Some(tail) = output.strip_prefix(&format!("{}/", root_prefix)) {
+                    (tail.to_string(), output.clone())
+                } else if !output.starts_with('/') {
+                    // A workflow-relative producer output under the same
+                    // scan root: probe the relative tail, emit absolute.
+                    (output.clone(), format!("{}/{}", root_prefix, output))
+                } else {
+                    // An absolute output outside the pattern's scan root
+                    // can never be this pattern's input.
+                    continue;
+                }
             } else {
-                output.clone()
+                // The candidate path as the pattern sees it (#427): a
+                // workflow-relative producer output is probed in its
+                // scan-root-joined form, which is also the emitted path.
+                let matched = if absolute_emit && !output.starts_with('/') {
+                    format!("{}/{}", root_prefix, output)
+                } else {
+                    output.clone()
+                };
+                (matched.clone(), matched)
             };
             let Some(captures) = pattern_re.captures(&matched_output) else {
                 continue;
@@ -3117,7 +3137,7 @@ impl WorkflowConfig {
             if !round_trip_ok(&captures, &combo, &matched_output) {
                 continue;
             }
-            candidates.push((matched_output, combo));
+            candidates.push((emitted, combo));
         }
 
         if candidates.is_empty() {
