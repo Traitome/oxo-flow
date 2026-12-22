@@ -25,6 +25,7 @@ ALTERNATE_TEMPLATES = (
     GUIDE / "overrides/partials/alternate.html",
     GUIDE / "overrides-zh/partials/alternate.html",
 )
+CONTENT_TEMPLATE = GUIDE / "overrides-zh/partials/content.html"
 PRODUCTION_ALTERNATES = [
     {
         "name": "English",
@@ -149,6 +150,12 @@ class AlternateTemplateTests(unittest.TestCase):
                 self.assertIn("item.link", text)
                 self.assertNotIn("traitome.github.io", text)
 
+    def test_content_template_derives_base_from_configured_alternates(self):
+        text = CONTENT_TEMPLATE.read_text(encoding="utf-8")
+        self.assertIn("config.extra.alternate", text)
+        self.assertIn("page.content", text)
+        self.assertNotIn("traitome.github.io", text)
+
 
 @unittest.skipUnless(jinja2 is not None, "jinja2 is not installed")
 class AlternateTemplateRenderTests(unittest.TestCase):
@@ -237,6 +244,98 @@ class AlternateTemplateRenderTests(unittest.TestCase):
                     ],
                 )
                 self.assertTrue(all("traitome.github.io" not in link for link in links))
+
+
+@unittest.skipUnless(jinja2 is not None, "jinja2 is not installed")
+class ContentTemplateRenderTests(unittest.TestCase):
+    def render_content(self, version, content, alternate=None):
+        alternate = PRODUCTION_ALTERNATES if alternate is None else alternate
+        loader = jinja2.FileSystemLoader(str(CONTENT_TEMPLATE.parent.parent))
+        environment = jinja2.Environment(loader=loader)
+        template = environment.get_template("partials/content.html")
+        config = {
+            "extra": {
+                "alternate": alternate,
+                "source": {"version": version},
+            }
+        }
+        page = SimpleNamespace(content=content, url="reference/web-api/")
+        return template.render(config=config, page=page)
+
+    def test_production_links_follow_build_version(self):
+        content = (
+            '<a href="https://traitome.github.io/oxo-flow/latest/reference/web-api/">'
+            "阅读英文原文</a>\n"
+            '<a href="https://traitome.github.io/oxo-flow/latest/reference/ai-cli/">'
+            "AI CLI</a>\n"
+            '<a href="https://traitome.github.io/oxo-flow/">home</a>\n'
+            '<a href="https://example.com/other/">other</a>\n'
+        )
+        rendered = self.render_content("0.39.0", content)
+        self.assertIn(
+            'href="https://traitome.github.io/oxo-flow/0.39.0/reference/web-api/"',
+            rendered,
+        )
+        self.assertIn(
+            'href="https://traitome.github.io/oxo-flow/0.39.0/reference/ai-cli/"',
+            rendered,
+        )
+        self.assertIn('href="https://traitome.github.io/oxo-flow/"', rendered)
+        self.assertIn('href="https://example.com/other/"', rendered)
+        self.assertNotIn("/latest/", rendered)
+
+    def test_latest_build_keeps_links_unchanged(self):
+        content = (
+            '<a href="https://traitome.github.io/oxo-flow/latest/reference/web-api/">'
+            "阅读英文原文</a>"
+        )
+        rendered = self.render_content("", content)
+        self.assertEqual(rendered.strip(), content)
+
+    def test_configured_host_and_prefix_are_used(self):
+        custom = [
+            {
+                "name": "English",
+                "link": "https://docs.example.org/guide/latest/",
+                "lang": "en",
+            },
+            {
+                "name": "简体中文",
+                "link": "https://docs.example.org/guide/zh/latest",
+                "lang": "zh",
+            },
+        ]
+        content = (
+            '<a href="https://docs.example.org/guide/latest/how-to/run/">'
+            "阅读英文原文</a>\n"
+            '<a href="https://docs.example.org/guide/latest/reference/web-api/">'
+            "Web API</a>\n"
+        )
+        rendered = self.render_content("dev", content, custom)
+        self.assertIn(
+            'href="https://docs.example.org/guide/dev/how-to/run/"', rendered
+        )
+        self.assertIn(
+            'href="https://docs.example.org/guide/dev/reference/web-api/"',
+            rendered,
+        )
+        self.assertNotIn("traitome.github.io", rendered)
+        self.assertNotIn("/latest/", rendered)
+
+    def test_missing_english_alternate_passes_content_through(self):
+        content = '<a href="https://example.com/">home</a>'
+        rendered = self.render_content(
+            "dev",
+            content,
+            [
+                {
+                    "name": "简体中文",
+                    "link": "https://example.com/zh/latest/",
+                    "lang": "zh",
+                }
+            ],
+        )
+        self.assertEqual(rendered.strip(), content)
 
 
 if __name__ == "__main__":

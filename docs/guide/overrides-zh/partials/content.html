@@ -1,2 +1,14 @@
-{% set original_prefix = "https://traitome.github.io/oxo-flow/" ~ (config.extra.source.version or "latest") ~ "/" %}
-{{ page.content | replace("href=\"https://traitome.github.io/oxo-flow/latest/", "href=\"" ~ original_prefix) }}
+{% set version = config.extra.source.version or "latest" %}
+{% set english = (config.extra.alternate or []) | selectattr("lang", "equalto", "en") | first %}
+{% if english and english.link %}
+  {# Translated page content carries links under the English alternate's
+     version root (for example .../latest/), including the "read English
+     original" notice. Rewrite that root to this build's mike version while
+     keeping the host/prefix from extra.alternate, so forks, custom domains,
+     and local previews do not hardcode the production host. #}
+  {% set english_root = english.link.rstrip("/") ~ "/" %}
+  {% set original_prefix = english.link.rstrip("/").rsplit("/", 1)[0] ~ "/" ~ version ~ "/" %}
+  {{ page.content | replace("href=\"" ~ english_root, "href=\"" ~ original_prefix) }}
+{% else %}
+  {{ page.content }}
+{% endif %}
