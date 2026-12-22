@@ -16,11 +16,13 @@ environment does not autoescape.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 
 PORTABLE_DOCS_BASE = "https://oxo-flow-docs.invalid"
 PORTABLE_VERSION_PREFIX = PORTABLE_DOCS_BASE + "/latest/"
 PORTABLE_ROOT_PREFIX = PORTABLE_DOCS_BASE + "/"
+_URL_BOUNDARY = r"(?![A-Za-z0-9._~%-])"
 
 
 def _extra(config):
@@ -151,12 +153,32 @@ def _source_docs_base(config) -> str:
 
 
 def _rewrite_docs_links(html: str, source_base: str, version_root: str, site_root: str) -> str:
-    """Rewrite docs-site URLs rooted at ``source_base`` to the build roots."""
-    if not source_base:
+    """Rewrite portable and canonical docs-site URLs in one pass.
+
+    A single regex pass over the original HTML prevents replacements from
+    being rewritten again when the target base overlaps the source base (for
+    example the no-English fallback under the production host or a same-host
+    fork prefix), and the explicit boundary stops a base from matching a
+    longer sibling prefix such as ``oxo-flow-fork``.
+    """
+    bases = [base for base in (source_base, PORTABLE_DOCS_BASE) if base]
+    if not bases:
         return html
-    html = html.replace(source_base + "/latest/", version_root)
-    html = html.replace(source_base + "/", site_root)
-    return html.replace(source_base, site_root.rstrip("/"))
+    bases.sort(key=len, reverse=True)
+    base_pattern = "|".join(re.escape(base) for base in bases)
+    pattern = re.compile(
+        rf"(?P<base>{base_pattern})(?P<kind>/latest/|/|{_URL_BOUNDARY})"
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        kind = match.group("kind")
+        if kind == "/latest/":
+            return version_root
+        if kind == "/":
+            return site_root
+        return site_root.rstrip("/")
+
+    return pattern.sub(replace, html)
 
 
 def on_config(config):
@@ -164,8 +186,10 @@ def on_config(config):
     if extra is None:
         extra = {}
         config["extra"] = extra
-    raw = [dict(item) for item in (extra.get("alternate") or [])]
-    extra["alternate_raw"] = raw
+    raw = extra.get("alternate_raw")
+    if raw is None:
+        raw = [dict(item) for item in (extra.get("alternate") or [])]
+        extra["alternate_raw"] = raw
     version = _version(config)
     extra["alternate"] = [_resolved_entry(item, version, "") for item in raw]
     return config
@@ -173,13 +197,10 @@ def on_config(config):
 
 def on_page_content(html, *, page, config, files):
     source_base = _source_docs_base(config)
-    has_portable = PORTABLE_ROOT_PREFIX in html
+    has_portable = PORTABLE_DOCS_BASE in html
     if not has_portable and not source_base:
         return html
     version_root, site_root = _content_roots(config)
-    if has_portable:
-        html = html.replace(PORTABLE_VERSION_PREFIX, version_root)
-        html = html.replace(PORTABLE_ROOT_PREFIX, site_root)
     return _rewrite_docs_links(html, source_base, version_root, site_root)
 
 

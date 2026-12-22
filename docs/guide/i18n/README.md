@@ -69,10 +69,30 @@ python3 -I ../../scripts/check_docs_zh_site.py --version latest
 
 `extra.alternate`、`OXO_FLOW_DOCS_SOURCE_VERSION` 等构建配置以及译文
 Markdown 被视为可信输入：MkDocs 的 Jinja 环境不启用自动转义。默认的
-`extra.alternate` 指向已部署的 mike 站点；`mkdocs serve` 在站点根路径提供
-页面（没有 `/latest/` 版本段），本地预览语言切换时请在本地配置中将
-`extra.alternate` 覆盖为 `{page}` 形式（例如英文站点
-`http://127.0.0.1:8000/{page}`、中文站点 `http://127.0.0.1:8001/{page}`）。
+`extra.alternate` 指向已部署的 mike 站点。`mkdocs serve` 按 `site_url` 的
+路径前缀挂载站点（默认分别是 `/oxo-flow/` 与 `/oxo-flow/zh/`），只改
+`{page}` 链接会使页面链接指向 `/reference/...` 而 404；本地预览请在本地
+配置中同时把 `site_url` 覆盖为回环根，并把 `extra.alternate` 改为
+`{page}` 链接，例如英文本地配置（中文构建同理继承 `mkdocs.zh.yml`，使用
+`site_url: http://127.0.0.1:8001/` 并在 `:8001` 端口服务）：
+
+```yaml
+INHERIT: mkdocs.yml
+site_url: http://127.0.0.1:8000/
+extra:
+  alternate:
+    - name: English
+      link: http://127.0.0.1:8000/{page}
+      lang: en
+    - name: 简体中文
+      link: http://127.0.0.1:8001/{page}
+      lang: zh
+```
+
+在 `docs/guide/` 下分别以两个端口运行 `mkdocs serve --config-file <英文本地配置>`
+和 `mkdocs serve --config-file <中文本地配置>`。未版本化的本地构建可用
+`python3 -I scripts/check_docs_zh_site.py --unversioned --english-base http://127.0.0.1:8000 --chinese-base http://127.0.0.1:8001 --forbid-host traitome.github.io/oxo-flow`
+验证。
 
 英文规范源文档（`SKILL.md`、`commands/ai.md`、`reference/workflow-format.md`
 等）保留生产文档站点 URL，以保证 `make sync-skill` 同步到 CLI 资源的内容

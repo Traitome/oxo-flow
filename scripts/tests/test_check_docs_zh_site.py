@@ -158,6 +158,68 @@ class SiteTests(unittest.TestCase):
             )
 
 
+class UnversionedSiteTests(unittest.TestCase):
+    def test_local_pages_validate_unversioned(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            english = root / "en"
+            chinese = root / "zh"
+            source = root / "docs/guide/src"
+            source.mkdir(parents=True)
+            (source / "index.md").write_text("# Home\n", encoding="utf-8")
+            (source / "run.md").write_text("# Run\n", encoding="utf-8")
+            for site in (english, chinese):
+                (site / "search").mkdir(parents=True)
+                (site / "search" / "search_index.json").write_text(
+                    "{}", encoding="utf-8"
+                )
+                (site / "404.html").write_text('<html lang="zh">', encoding="utf-8")
+            en_base = "http://127.0.0.1:8000"
+            zh_base = "http://127.0.0.1:8001"
+            (english / "index.html").write_text(
+                '<html lang="en"><a class="md-nav__link" href="#usage">Usage</a> '
+                f"{zh_base}/",
+                encoding="utf-8",
+            )
+            (english / "run").mkdir(parents=True)
+            (english / "run" / "index.html").write_text(
+                f'<html lang="en">{zh_base}/run/', encoding="utf-8"
+            )
+            (chinese / "index.html").write_text(
+                '<html lang="zh"><h2 id="usage">用法</h2>中文翻译说明 '
+                f'<a href="{en_base}/">阅读英文原文</a> '
+                f"{en_base}/ {zh_base}/",
+                encoding="utf-8",
+            )
+            (chinese / "run").mkdir(parents=True)
+            run_page = chinese / "run" / "index.html"
+            run_page.write_text(
+                '<html lang="zh">中文翻译说明 '
+                f'<a href="{en_base}/run/">阅读英文原文</a> '
+                f"{en_base}/run/ {zh_base}/run/",
+                encoding="utf-8",
+            )
+            kwargs = {
+                "english_base": en_base,
+                "chinese_base": zh_base,
+                "forbidden_hosts": ("traitome.github.io/oxo-flow",),
+                "unversioned": True,
+            }
+            self.assertEqual(
+                MODULE.check_site(english, chinese, "latest", source, **kwargs), []
+            )
+            run_page.write_text(
+                run_page.read_text(encoding="utf-8").replace(
+                    f'href="{en_base}/run/"', f'href="{en_base}/latest/run/"'
+                ),
+                encoding="utf-8",
+            )
+            self.assertIn(
+                "wrong versioned original-document link: run/index.html",
+                MODULE.check_site(english, chinese, "latest", source, **kwargs),
+            )
+
+
 class SiteScanTests(unittest.TestCase):
     def test_built_site_scan_flags_placeholder_tokens_and_forbidden_hosts(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -655,6 +717,122 @@ class DocsLinksHookTests(unittest.TestCase):
         self.assertEqual(
             self.resolve_content("dev", "<p>plain</p>", zh_only, site_url=""),
             "<p>plain</p>",
+        )
+
+    def test_no_english_fallback_under_source_base_does_not_double_rewrite(self):
+        zh_only = [
+            {
+                "name": "简体中文",
+                "link": "https://traitome.github.io/oxo-flow/zh/latest/",
+                "lang": "zh",
+            }
+        ]
+        content = (
+            '<a href="https://oxo-flow-docs.invalid/latest/reference/web-api/">'
+            "notice</a>\n"
+            '<a href="https://oxo-flow-docs.invalid/latest/reference/ai-cli/">'
+            "AI CLI</a>\n"
+            '<a href="https://oxo-flow-docs.invalid/">home</a>\n'
+            '<a href="https://oxo-flow-docs.invalid/schema/oxoflow-v1.schema.json">'
+            "schema</a>\n"
+        )
+        rendered = self.resolve_content(
+            "dev",
+            content,
+            zh_only,
+            site_url="https://traitome.github.io/oxo-flow/zh/",
+            source_docs_base="https://traitome.github.io/oxo-flow",
+        )
+        self.assertIn(
+            'href="https://traitome.github.io/oxo-flow/zh/dev/reference/web-api/"',
+            rendered,
+        )
+        self.assertIn(
+            'href="https://traitome.github.io/oxo-flow/zh/dev/reference/ai-cli/"',
+            rendered,
+        )
+        self.assertIn('href="https://traitome.github.io/oxo-flow/zh/"', rendered)
+        self.assertIn(
+            'href="https://traitome.github.io/oxo-flow/zh/schema/oxoflow-v1.schema.json"',
+            rendered,
+        )
+        self.assertNotIn("zh/zh", rendered)
+        self.assertNotIn("oxo-flow-docs.invalid", rendered)
+
+    def test_same_host_prefix_fork_does_not_corrupt_urls(self):
+        fork = [
+            {
+                "name": "English",
+                "link": "https://traitome.github.io/oxo-flow-fork/latest/",
+                "lang": "en",
+            },
+            {
+                "name": "简体中文",
+                "link": "https://traitome.github.io/oxo-flow-fork/zh/latest/",
+                "lang": "zh",
+            },
+        ]
+        content = (
+            '<a href="https://traitome.github.io/oxo-flow/latest/reference/ai-cli/">'
+            "AI CLI</a>\n"
+            '<a href="https://traitome.github.io/oxo-flow/">home</a>\n'
+            '<a href="https://traitome.github.io/oxo-flow-fork/latest/already/">'
+            "already</a>\n"
+            '<a href="https://oxo-flow-docs.invalid/latest/reference/web-api/">'
+            "notice</a>\n"
+        )
+        rendered = self.resolve_content(
+            "dev",
+            content,
+            fork,
+            site_url="https://traitome.github.io/oxo-flow-fork/",
+            source_docs_base="https://traitome.github.io/oxo-flow",
+        )
+        self.assertIn(
+            'href="https://traitome.github.io/oxo-flow-fork/dev/reference/ai-cli/"',
+            rendered,
+        )
+        self.assertIn('href="https://traitome.github.io/oxo-flow-fork/"', rendered)
+        self.assertIn(
+            'href="https://traitome.github.io/oxo-flow-fork/latest/already/"',
+            rendered,
+        )
+        self.assertIn(
+            'href="https://traitome.github.io/oxo-flow-fork/dev/reference/web-api/"',
+            rendered,
+        )
+        self.assertNotIn("fork-fork", rendered)
+
+    def test_on_config_is_idempotent_for_page_placeholders(self):
+        local = [
+            {
+                "name": "English",
+                "link": "http://127.0.0.1:8000/{page}",
+                "lang": "en",
+            },
+            {
+                "name": "简体中文",
+                "link": "http://127.0.0.1:8001/{page}",
+                "lang": "zh",
+            },
+        ]
+        config = make_config(local, "dev")
+        HOOK.on_config(config)
+        first = [item["link"] for item in config["extra"]["alternate"]]
+        raw_first = [item["link"] for item in config["extra"]["alternate_raw"]]
+        self.assertEqual(
+            first, ["http://127.0.0.1:8000/", "http://127.0.0.1:8001/"]
+        )
+        self.assertEqual(
+            raw_first,
+            ["http://127.0.0.1:8000/{page}", "http://127.0.0.1:8001/{page}"],
+        )
+        HOOK.on_config(config)
+        self.assertEqual(
+            [item["link"] for item in config["extra"]["alternate"]], first
+        )
+        self.assertEqual(
+            [item["link"] for item in config["extra"]["alternate_raw"]], raw_first
         )
 
     def test_mkdocs_non_dict_mapping_config_is_supported(self):

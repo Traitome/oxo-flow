@@ -61,6 +61,7 @@ def check_site(
     english_base: str = DEFAULT_ENGLISH_BASE,
     chinese_base: str = DEFAULT_CHINESE_BASE,
     forbidden_hosts: tuple[str, ...] = (),
+    unversioned: bool = False,
 ) -> list[str]:
     errors = []
     english_pages = html_pages(english)
@@ -69,8 +70,9 @@ def check_site(
         errors.append(f"missing Chinese page: {relative}")
     for relative in sorted(chinese_pages - english_pages):
         errors.append(f"unexpected Chinese page: {relative}")
-    original_prefix = f"{english_base.rstrip('/')}/{version}/"
-    chinese_prefix = f"{chinese_base.rstrip('/')}/{version}/"
+    suffix = "/" if unversioned else f"/{version}/"
+    original_prefix = f"{english_base.rstrip('/')}{suffix}"
+    chinese_prefix = f"{chinese_base.rstrip('/')}{suffix}"
 
     def original_relative(relative: str) -> str:
         page = relative.removesuffix("index.html")
@@ -144,6 +146,11 @@ def main() -> int:
         default=[],
         help="substring that must not appear anywhere in either built site (repeatable)",
     )
+    parser.add_argument(
+        "--unversioned",
+        action="store_true",
+        help="validate unversioned base-root links (local {page} previews)",
+    )
     args = parser.parse_args()
     errors = check_site(
         args.english,
@@ -152,6 +159,7 @@ def main() -> int:
         english_base=args.english_base,
         chinese_base=args.chinese_base,
         forbidden_hosts=tuple(args.forbid_host),
+        unversioned=args.unversioned,
     )
     for error in errors:
         print(f"ERROR: {error}", file=sys.stderr)
