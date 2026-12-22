@@ -10,11 +10,14 @@
         {% set version = config.extra.source.version or "latest" %}
         {% set rel = "" if not page or page.url.endswith(".html") else page.url %}
         {% for item in config.extra.alternate %}
-          {% if item.lang == "en" %}
-            {% set link = "https://traitome.github.io/oxo-flow/" ~ version ~ "/" ~ rel %}
-          {% else %}
-            {% set link = "https://traitome.github.io/oxo-flow/zh/" ~ version ~ "/" ~ rel %}
-          {% endif %}
+          {# `item.link` is the alternate site's version root (for example
+             .../latest/ or .../zh/latest/). Replace its trailing version
+             segment with this build's mike version and append the current
+             page path so both language sites stay in lockstep, while the
+             configured link supplies the host/prefix for forks, custom
+             domains, and local previews. #}
+          {% set base = item.link.rstrip("/").rsplit("/", 1)[0] %}
+          {% set link = base ~ "/" ~ version ~ "/" ~ rel %}
           <li class="md-select__item">
             <a class="md-select__link" href="{{ link }}" hreflang="{{ item.lang }}" lang="{{ item.lang }}">
               {{ item.name }}

@@ -1,8 +1,15 @@
 import importlib.util
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+
+try:
+    import jinja2
+except ImportError:
+    jinja2 = None
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -12,6 +19,24 @@ SPEC = importlib.util.spec_from_file_location(
 MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
+
+GUIDE = ROOT / "docs/guide"
+ALTERNATE_TEMPLATES = (
+    GUIDE / "overrides/partials/alternate.html",
+    GUIDE / "overrides-zh/partials/alternate.html",
+)
+PRODUCTION_ALTERNATES = [
+    {
+        "name": "English",
+        "link": "https://traitome.github.io/oxo-flow/latest/",
+        "lang": "en",
+    },
+    {
+        "name": "简体中文",
+        "link": "https://traitome.github.io/oxo-flow/zh/latest/",
+        "lang": "zh",
+    },
+]
 
 
 class SiteTests(unittest.TestCase):
@@ -114,6 +139,104 @@ class SiteTests(unittest.TestCase):
                 "missing Chinese language switcher on English page: index.html",
                 MODULE.check_site(english, chinese, "latest", source),
             )
+
+
+class AlternateTemplateTests(unittest.TestCase):
+    def test_templates_do_not_hardcode_production_host(self):
+        for path in ALTERNATE_TEMPLATES:
+            with self.subTest(template=path.relative_to(ROOT).as_posix()):
+                text = path.read_text(encoding="utf-8")
+                self.assertIn("item.link", text)
+                self.assertNotIn("traitome.github.io", text)
+
+
+@unittest.skipUnless(jinja2 is not None, "jinja2 is not installed")
+class AlternateTemplateRenderTests(unittest.TestCase):
+    def render_links(self, template_path, version, page_url, alternate=None):
+        alternate = PRODUCTION_ALTERNATES if alternate is None else alternate
+        loader = jinja2.ChoiceLoader(
+            [
+                jinja2.DictLoader({".icons/material/translate.svg": ""}),
+                jinja2.FileSystemLoader(str(template_path.parent.parent)),
+            ]
+        )
+        environment = jinja2.Environment(loader=loader, autoescape=True)
+        template = environment.get_template("partials/alternate.html")
+        config = {
+            "extra": {
+                "alternate": alternate,
+                "source": {"version": version},
+            },
+            "theme": {"icon": {"alternate": "material/translate"}},
+        }
+        page = None if page_url is None else SimpleNamespace(url=page_url)
+        rendered = template.render(config=config, page=page)
+        return re.findall(r'href="([^"]+)"', rendered)
+
+    def test_production_links_for_latest_root(self):
+        for template_path in ALTERNATE_TEMPLATES:
+            with self.subTest(template=template_path.parent.parent.name):
+                self.assertEqual(
+                    self.render_links(template_path, "", ""),
+                    [
+                        "https://traitome.github.io/oxo-flow/latest/",
+                        "https://traitome.github.io/oxo-flow/zh/latest/",
+                    ],
+                )
+
+    def test_production_links_keep_version_and_page_path(self):
+        for template_path in ALTERNATE_TEMPLATES:
+            with self.subTest(template=template_path.parent.parent.name):
+                self.assertEqual(
+                    self.render_links(
+                        template_path, "0.39.0", "reference/web-api/"
+                    ),
+                    [
+                        "https://traitome.github.io/oxo-flow/0.39.0/reference/web-api/",
+                        "https://traitome.github.io/oxo-flow/zh/0.39.0/reference/web-api/",
+                    ],
+                )
+                self.assertEqual(
+                    self.render_links(template_path, "dev", "404.html"),
+                    [
+                        "https://traitome.github.io/oxo-flow/dev/",
+                        "https://traitome.github.io/oxo-flow/zh/dev/",
+                    ],
+                )
+                self.assertEqual(
+                    self.render_links(template_path, "latest", None),
+                    [
+                        "https://traitome.github.io/oxo-flow/latest/",
+                        "https://traitome.github.io/oxo-flow/zh/latest/",
+                    ],
+                )
+
+    def test_configured_host_and_prefix_are_used(self):
+        custom = [
+            {
+                "name": "English",
+                "link": "https://docs.example.org/guide/latest/",
+                "lang": "en",
+            },
+            {
+                "name": "简体中文",
+                "link": "https://docs.example.org/guide/zh/latest",
+                "lang": "zh",
+            },
+        ]
+        for template_path in ALTERNATE_TEMPLATES:
+            with self.subTest(template=template_path.parent.parent.name):
+                links = self.render_links(
+                    template_path, "1.2.3", "how-to/run/", custom
+                )
+                self.assertEqual(
+                    links,
+                    [
+                        "https://docs.example.org/guide/1.2.3/how-to/run/",
+                        "https://docs.example.org/guide/zh/1.2.3/how-to/run/",
+                    ],
+                )
+                self.assertTrue(all("traitome.github.io" not in link for link in links))
 
 
 if __name__ == "__main__":

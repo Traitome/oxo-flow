@@ -121,9 +121,13 @@ extra:
     # frozen version, `latest` aliases the newest release, main pushes
     # update `dev`. The Material theme renders the version selector.
     provider: mike
-  # Language selector rendered by overrides/partials/alternate.html. The
-  # template rewrites each target to the same version and page path, so the
-  # English and Chinese sites stay in lockstep across mike versions.
+  # Language selector rendered by overrides/partials/alternate.html (and
+  # overrides-zh/partials/alternate.html for the Chinese build). Each `link`
+  # is the alternate site's version root: the template replaces its trailing
+  # version segment with the build's mike version and appends the current
+  # page path, so the English and Chinese sites stay in lockstep across mike
+  # versions. Point these links at another base URL for forks, custom
+  # domains, or local previews.
   alternate:
     - name: English
       link: https://traitome.github.io/oxo-flow/latest/
