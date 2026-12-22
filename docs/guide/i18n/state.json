@@ -1347,8 +1347,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "74616254cffb949339f8ff703174166ca33dfba14eb73c25a0cc5b778aa4886d",
-      "target_sha256": "4db1a001e242cca980edb1fd525f9c463a550044af68f0509202337d84ad322b",
+      "source_sha256": "02c6738eb665f774ed94baee02036d350ce8526b069b9c36a2fc73c40250e776",
+      "target_sha256": "3de125369ef933a31d8f19d4053117fdc9ee565e48f5e929b12cbb75040a27cf",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

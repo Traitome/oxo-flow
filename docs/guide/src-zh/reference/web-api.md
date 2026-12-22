@@ -316,7 +316,7 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>", "base_dir": "inputs"}
 ```
-端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入、相对输入存在性诊断和符号链接输出检查）必须是相对于工作区的路径：空字符串、`.`/`./`、末尾 `/`、绝对路径、包含 `..` 的路径分量和 NUL 字节都会被 `400 INVALID_BASE_DIR` 拒绝（目录不必存在）；它在当前用户工作区内解析。输入存在性相对于它检查；不提供 `base_dir` 时不运行文件系统探测，因此每个未解析的具体输入都会列在 `missing_inputs` 中。
+端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入、相对输入存在性诊断和符号链接输出检查）必须是相对于工作区的路径：空字符串、`.`/`./`、末尾 `/`、绝对路径、包含 `..` 的路径分量和 NUL 字节都会被 `400 INVALID_BASE_DIR` 拒绝（目录不必存在）；它在当前用户工作区内解析。本端点的 `missing_inputs` 列表与 `W046` 符号链接输出检查相对于 `base_dir` 解析；不提供 `base_dir` 时它们不进行文件系统探测，因此每个未解析的具体输入都会列在 `missing_inputs` 中。W020 由共享格式验证器单独发出，其输入解析根目前为服务器进程工作目录，直到 issue #1671 / PR #1676 将其与 `base_dir` 对齐。
 
 返回与 CLI 形状一致的验证封装（issue #81）。本例中某规则声明 `input = ["reads.fastq"]`，请求设置 `base_dir: "inputs"`：
 
@@ -352,7 +352,7 @@ Content-Type: application/json
 ```
 
 - `valid` —— 未报告错误级诊断时为 `true`。
-- `errors` —— 来自共享格式验证通道的 `ValidationError` 数组：阻塞性 `E*` 诊断，以及该通道发出的警告级诊断（例如绝对路径 `W017`/`W018` 与缺失输入 `W020`）。W020 来自共享验证器，而不是本端点的 `missing_inputs` 通道，因此同一路径可能同时出现在两者中；警告级条目不会使 `valid` 变为 false。TOML 语法错误会返回 `valid: false`，并带单个 `PARSE_ERROR` 条目及其从 1 开始的 `line`。
+- `errors` —— 来自共享格式验证通道的 `ValidationError` 数组：阻塞性 `E*` 诊断，以及该通道发出的警告级诊断（例如绝对路径 `W017`/`W018` 与缺失输入 `W020`）。W020 来自共享验证器，而不是本端点的 `missing_inputs` 通道，因此同一路径可能同时出现在两者中；在 #1676/#1671 落地前其目录根为服务器工作目录（之后跟随请求的 `base_dir`），警告级条目不会使 `valid` 变为 false。TOML 语法错误会返回 `valid: false`，并带单个 `PARSE_ERROR` 条目及其从 1 开始的 `line`。
 - `rules` —— 声明的 `[[rules]]` 数量。
 - `dependencies` —— 各规则声明的 `depends_on` 条目总数。
 - `missing_inputs` —— 经 `{config.*}` 展开的声明输入字符串，没有任何规则生产且相对于 `base_dir` 未找到；这些值不会加上 `base_dir` 前缀。仍包含 `{...}` 通配符模板的输入、被 `when` 关闭的规则以及语法有效的 shell glob 输入会被跳过；格式错误的 glob 仍会列出。此端点的列表尚未完全对齐 CLI：它不会物化通配符绑定的路径、不会跳过 scatter 为空的规则、不会单独拆分可选规则（没有 `optional_skipped` 字段），也不会去重条目（issue #1677 跟踪对齐）；生产者匹配使用共享的展开生产者集合——见 [validate](../commands/validate.md)。
