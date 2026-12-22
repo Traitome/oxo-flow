@@ -2006,8 +2006,10 @@ impl ExperimentControlPair {
                 message: format!("glob error: {}", e),
             })?;
 
-            // Get relative path from base_dir for extraction
-            let rel_path = path.strip_prefix(base_dir).unwrap_or(&path);
+            // Get relative path from base_dir for extraction; normalize `.`
+            // on both sides because glob drops a leading `./` from matches
+            // (issue #1671).
+            let rel_path = crate::strip_prefix_normalized(&path, base_dir).unwrap_or(path);
             let path_str = rel_path.to_string_lossy();
 
             // Extract wildcard values from the path using regex

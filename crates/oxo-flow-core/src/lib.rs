@@ -139,3 +139,99 @@ pub fn plural(count: usize, singular: &str, plural_form: &str) -> String {
         format!("{count} {plural_form}")
     }
 }
+
+/// Drop `.` components (including a leading `./`) from `path` lexically,
+/// without touching the filesystem. `..` is preserved.
+fn strip_cur_dir_components(path: &std::path::Path) -> std::path::PathBuf {
+    let mut normalized = std::path::PathBuf::with_capacity(path.as_os_str().len());
+    for component in path.components() {
+        if !matches!(component, std::path::Component::CurDir) {
+            normalized.push(component.as_os_str());
+        }
+    }
+    normalized
+}
+
+/// Lexically strip the component prefix `base` from `path` after dropping `.`
+/// components from both sides (issue #1671). Glob expansion normalizes a
+/// leading `./` away, while `Path::strip_prefix` treats it as a distinct
+/// `CurDir` component, so a `./sub`-spelled base failed to strip a
+/// `sub/data/a.txt` match and produced inconsistent manifest/source keys.
+///
+/// This is a component-prefix operation, not a containment or safety check:
+/// a base that normalizes to an empty path (`.`, `./`, or empty) matches
+/// every path, and `..` is preserved verbatim both in the base and in the
+/// returned remainder (so `("sub/../data/S1.fq", "sub")` returns
+/// `Some("../data/S1.fq")`). Callers that must reject escaping targets check
+/// the remainder themselves (as workdir source linking does). Returns `None`
+/// only when the normalized `base` component sequence is not a prefix of the
+/// normalized `path` sequence.
+///
+/// # Examples
+///
+/// ```
+/// use std::path::Path;
+/// assert_eq!(
+///     oxo_flow_core::strip_prefix_normalized(Path::new("sub/data/a.txt"), Path::new("./sub")),
+///     Some(Path::new("data/a.txt").to_path_buf())
+/// );
+/// assert_eq!(
+///     oxo_flow_core::strip_prefix_normalized(Path::new("data/a.txt"), Path::new(".")),
+///     Some(Path::new("data/a.txt").to_path_buf())
+/// );
+/// assert_eq!(
+///     oxo_flow_core::strip_prefix_normalized(Path::new("/abs/x"), Path::new(".")),
+///     Some(Path::new("/abs/x").to_path_buf())
+/// );
+/// assert_eq!(
+///     oxo_flow_core::strip_prefix_normalized(Path::new("sub/../data/S1.fq"), Path::new("sub")),
+///     Some(Path::new("../data/S1.fq").to_path_buf())
+/// );
+/// ```
+#[must_use]
+pub fn strip_prefix_normalized(
+    path: &std::path::Path,
+    base: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    let path = strip_cur_dir_components(path);
+    let base = strip_cur_dir_components(base);
+    path.strip_prefix(&base).ok().map(|rel| rel.to_path_buf())
+}
+
+#[cfg(test)]
+mod path_spelling_tests {
+    use super::strip_prefix_normalized;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn strip_prefix_normalized_ignores_curdir_spellings() {
+        let cases: &[(&str, &str, Option<&str>)] = &[
+            ("sub/data/a.txt", "./sub", Some("data/a.txt")),
+            ("./sub/plain.txt", "./sub/", Some("plain.txt")),
+            ("./sub/data/a.txt", "sub/.", Some("data/a.txt")),
+            ("sub/data/a.txt", "sub", Some("data/a.txt")),
+            ("data/a.txt", ".", Some("data/a.txt")),
+            ("./data/a.txt", "./", Some("data/a.txt")),
+            ("data/a.txt", "", Some("data/a.txt")),
+            ("/abs/sub/data/a.txt", "/abs/sub", Some("data/a.txt")),
+            ("/abs/other/a.txt", "/abs/sub", None),
+            // A `.` base normalizes to an empty component sequence and
+            // matches every path; this is lexical prefix stripping, not a
+            // containment check.
+            ("/abs/x", ".", Some("/abs/x")),
+            ("../x", ".", Some("../x")),
+            // `..` stays verbatim in the remainder rather than being
+            // normalized or rejected.
+            ("sub/../data/S1.fq", "sub", Some("../data/S1.fq")),
+            ("sub/../data/S1.fq", "./sub/..", Some("data/S1.fq")),
+        ];
+        for (path, base, expected) in cases {
+            let actual = strip_prefix_normalized(Path::new(path), Path::new(base));
+            assert_eq!(
+                actual,
+                expected.map(PathBuf::from),
+                "path={path:?} base={base:?}"
+            );
+        }
+    }
+}

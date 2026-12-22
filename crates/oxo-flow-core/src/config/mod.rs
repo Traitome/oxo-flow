@@ -166,6 +166,15 @@ impl WorkflowConfig {
         self.base_dir.as_deref()
     }
 
+    /// Anchor relative-path resolution (`when` file checks, `input_groups`,
+    /// W020 existence checks) to `base_dir`. In-memory callers such as the
+    /// web validator receive the workflow content and its base directory
+    /// separately, so they install it after [`WorkflowConfig::parse`]
+    /// (issue #1671).
+    pub fn set_base_dir(&mut self, base_dir: Option<&std::path::Path>) {
+        self.base_dir = base_dir.map(std::path::Path::to_path_buf);
+    }
+
     /// The `config.{key}` → stringified-value map template analysis
     /// resolves `{config.*}` against — the same map `run` feeds
     /// `WorkflowDag::from_rules_with_config`, so validate/lint edge

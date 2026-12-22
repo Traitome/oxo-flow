@@ -120,6 +120,13 @@ fn materialized_expand_inputs(
 }
 
 pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<Diagnostic>) {
+    // Relative input paths resolve against the workflow file's directory (the
+    // same base validate/readiness/run use, issue #1671) rather than the
+    // process cwd; in-memory configs without one keep the historical cwd
+    // fallback.
+    let base_dir = config
+        .base_dir()
+        .unwrap_or_else(|| std::path::Path::new("."));
     // Plan-expand once: the producible-output set and the concrete
     // `expand_inputs` entries must come from the SAME clone dry-run/run use.
     // `None` means the domain cannot be expanded, in which case no concrete
@@ -225,13 +232,14 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
             let is_concrete = !expanded_input.contains('{')
                 && !valid_plain_glob
                 && !expanded_input.contains("..");
+            let input_path = base_dir.join(&expanded_input);
             let input_present = if malformed_plain_glob {
                 false
             } else {
                 crate::dag::input_path_present_cached(
                     &input_kind,
                     &expanded_input,
-                    std::path::Path::new(&expanded_input),
+                    &input_path,
                     &mut presence_cache,
                 )
             };
@@ -339,10 +347,7 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
                     && !path.contains('*')
                     && !path.contains('?')
                     && !path.contains("..");
-                if !is_concrete
-                    || checked_inputs.contains(path)
-                    || std::path::Path::new(path).exists()
-                {
+                if !is_concrete || checked_inputs.contains(path) || base_dir.join(path).exists() {
                     continue;
                 }
                 let generated_by_upstream = producible.as_ref().is_some_and(|produced| {

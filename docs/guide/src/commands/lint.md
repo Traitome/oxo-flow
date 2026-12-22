@@ -350,6 +350,10 @@ directory stays silent, and `lint --json` carries the warning in its
   secret scanning — running `validate` separately after `lint` adds nothing
 - Linting checks for common mistakes, missing metadata, and potential performance issues
 - Rules are checked for valid input/output patterns and environment declarations
+- Input existence (W020) and other relative-path checks resolve against the
+  workflow file's directory, not the invoking CWD, so running
+  `oxo-flow lint sub/pipeline.oxoflow` from a parent directory reports the
+  same findings as running it inside `sub/`
 - Use `--strict` to ensure high-quality workflow definitions in production environments
 
 Every finding carries a stable code (`E0xx` = validation error, `W0xx` =
