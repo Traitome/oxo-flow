@@ -297,15 +297,6 @@ pub(crate) fn compute_staleness_reasons(
     if !workflow.exists() {
         return WorkflowPlanView::unavailable();
     }
-    // Same discovery roots the original `run` used (issue #751): a bundle
-    // extracted the workflow under the temp dir, so relative `sample_pattern`
-    // scans must fall back to the recorded run workdir.
-    let discovery_fallback = discovery_fallback_for(state, &workflow);
-    let Ok(config) =
-        WorkflowConfig::from_file_with_discovery_fallback(&workflow, discovery_fallback.as_deref())
-    else {
-        return WorkflowPlanView::unavailable();
-    };
     // Classify against the workdir the RUN actually used — the checkpoint
     // records it (state.workdir, written absolute by `run`). Falling back to
     // the workflow file's directory made every staleness verdict wrong for
@@ -318,6 +309,19 @@ pub(crate) fn compute_staleness_reasons(
         .as_deref()
         .map(|dir| normalize_dots(std::path::PathBuf::from(dir)))
         .unwrap_or_else(|| oxo_flow_core::parent_dir(&workflow).to_path_buf());
+    // Same discovery roots the original `run` used (issue #751): a bundle
+    // extracted the workflow under the temp dir, so relative `sample_pattern`
+    // scans must fall back to the recorded run workdir. Pass the recorded
+    // workdir so the duplicate-owner warning evaluates runtime-reader
+    // `when` paths like the original run (issue #1678).
+    let discovery_fallback = discovery_fallback_for(state, &workflow);
+    let Ok(config) = WorkflowConfig::from_file_with_discovery_fallback_and_workdir(
+        &workflow,
+        discovery_fallback.as_deref(),
+        Some(plan_workdir.as_path()),
+    ) else {
+        return WorkflowPlanView::unavailable();
+    };
     let plan = compute_current_plan(&config, &plan_workdir);
     let Ok(dag) = WorkflowDag::from_config(&config) else {
         return WorkflowPlanView { reasons, plan };

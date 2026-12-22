@@ -737,15 +737,30 @@ fn rebuild_and_clear(
     samples_filter: &[String],
     samples_base_dir: &Path,
 ) -> Result<(WorkflowConfig, WorkflowDag, Vec<String>)> {
-    let mut config =
-        WorkflowConfig::from_file_with_discovery_fallback(workflow, discovery_fallback)
-            .with_context(|| format!("failed to parse patched {}", workflow.display()))?;
-    apply_cli_override_phase(&mut config, workflow, config_args, "run")?;
     let workflow_dir = normalize_dots(absolutize(oxo_flow_core::parent_dir(workflow))?);
+    // Issue #1679: resolve the effective run workdir with the same lexical
+    // normalization as ExecutorConfig.workdir so symlink+`..` spellings keep
+    // one path across expansion, readiness, and execution.
+    let effective_samples_base_dir =
+        super::effective_workdir(Some(samples_base_dir), &workflow_dir)?;
+    // Secondary parse inside the same command that already raised the
+    // duplicate-owner warning in setup (issue #1678): suppress the duplicate
+    // while still evaluating runtime-reader `when` paths against the run
+    // workdir.
+    let mut config = WorkflowConfig::from_file_with_options(
+        workflow,
+        oxo_flow_core::config::FileLoadOptions {
+            discovery_fallback,
+            when_workdir: Some(&effective_samples_base_dir),
+            emit_duplicate_owner_warning: false,
+        },
+    )
+    .with_context(|| format!("failed to parse patched {}", workflow.display()))?;
+    apply_cli_override_phase(&mut config, workflow, config_args, "run")?;
     // Issue #1669 third review: mirror prepare_config — expansion-time
     // `when` runtime-reader paths resolve against the run workdir BEFORE
     // `--samples ready` clones and expands the config.
-    config.when_workdir = Some(normalize_dots(absolutize(samples_base_dir)?));
+    config.when_workdir = Some(effective_samples_base_dir.clone());
     // Mirror mod.rs: apply the `--samples` selection BEFORE expansion so the
     // rebuilt plan fans out the SAME subset the user asked for. Dropping this
     // would silently run the full cohort after a repair (issue #1265 review P2,
@@ -755,13 +770,15 @@ fn rebuild_and_clear(
     // #1644): a fresh workdir counts workflow-repo files that source linking
     // will materialize before execution.
     if !samples_filter.is_empty() {
-        let linked_source_dir =
-            crate::commands::workdir_sources::linked_source_dir(&workflow_dir, samples_base_dir);
+        let linked_source_dir = crate::commands::workdir_sources::linked_source_dir(
+            &workflow_dir,
+            &effective_samples_base_dir,
+        );
         let _ = crate::commands::samples::apply_samples_filter(
             &mut config,
             samples_filter,
             true,
-            samples_base_dir,
+            &effective_samples_base_dir,
             linked_source_dir,
         )?;
     }
@@ -771,8 +788,8 @@ fn rebuild_and_clear(
     config.apply_defaults();
     // Mirror mod.rs: leaf shells run with cwd = workdir, so an explicit
     // --workdir makes expansion emit workflow-absolute input paths.
-    if let Some(effective_workdir) = workdir_flag {
-        config.runtime_workdir = Some(normalize_dots(absolutize(effective_workdir)?));
+    if let Some(flag_workdir) = workdir_flag {
+        config.runtime_workdir = Some(super::effective_workdir(Some(flag_workdir), &workflow_dir)?);
     }
     config
         .expand_wildcards()

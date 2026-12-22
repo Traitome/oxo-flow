@@ -536,8 +536,6 @@ pub(crate) async fn local_preflight(
 /// passed.
 pub(crate) struct LocalRunContext<'a> {
     pub jobs: usize,
-    pub workdir: Option<&'a Path>,
-    pub workdir_default: &'a Path,
     pub workflow_dir: &'a Path,
     pub config: &'a mut WorkflowConfig,
     pub dag: &'a mut WorkflowDag,
@@ -583,8 +581,6 @@ pub(crate) struct LocalRunContext<'a> {
 pub(crate) async fn execute_local(ctx: LocalRunContext<'_>) -> Result<()> {
     let LocalRunContext {
         jobs,
-        workdir,
-        workdir_default,
         workflow_dir,
         config,
         dag,
@@ -655,7 +651,7 @@ pub(crate) async fn execute_local(ctx: LocalRunContext<'_>) -> Result<()> {
         dag,
         checkpoint,
         checkpoint_path,
-        workdir.unwrap_or(workdir_default),
+        workdir_actual.as_ref(),
         workflow_dir,
         wildcard_values,
         sensitive_values,

@@ -123,27 +123,29 @@ async fn dry_run_command_inner(
     // Issue #1644: readiness (and `--samples ready`) must judge external
     // inputs against the same source view a `run` in this workdir uses.
     // Normalize the workflow directory exactly as `resolve_run_setup` does
-    // and pass the same raw-or-default workdir form `link_workflow_sources`
-    // receives, so the #837 activation gate (workdir source linking) agrees;
-    // it is `None` in single-directory mode or when the workdir sits inside
-    // the workflow repo, where a run would not link.
+    // and pass the effective workdir form so the #837 activation gate
+    // (workdir source linking) agrees; it is `None` in single-directory
+    // mode or when the workdir sits inside the workflow repo, where a run
+    // would not link.
     let readiness_workflow_dir = normalize_dots(absolutize(oxo_flow_core::parent_dir(&workflow))?);
-    let readiness_workdir = workdir.as_deref().unwrap_or(&readiness_workflow_dir);
-    let linked_source_dir = crate::commands::workdir_sources::linked_source_dir(
-        &readiness_workflow_dir,
-        readiness_workdir,
-    );
     // Path resolution base: --workdir wins, default is the workflow file's
     // directory — the same base the executor uses for run (issue #68).
     // Normalize it once (absolutize + lexical dot/`..` cleanup) exactly as
     // run's effective workdir (issue #1671), so snapshot manifest keys,
     // checkpoint lookup, and glob expansion agree for `./sub`, `sub/`,
-    // `sub/.`, and absolute spellings. The same value is the effective
-    // workdir `ExecutorConfig.workdir` receives (issue #1646 review
-    // MUST-FIX 1): shell-safety validation and command preparation judge
-    // paths from the executor's real base.
+    // `sub/.`, and absolute spellings.
+    // The same value is the effective workdir `ExecutorConfig.workdir`
+    // receives (issue #1646 review MUST-FIX 1): shell-safety validation and
+    // command preparation judge paths from the executor's real base.
+    // Issue #1679: this is also the path-resolution base for the preview
+    // (checkpoint lookup/metadata, manifests, output checks), matching
+    // `run`'s effective workdir instead of the raw invocation spelling —
+    // a symlink followed by `..` must not resolve to a different directory.
+    // The raw spelling is retained only for display fields.
     let executor_workdir = super::effective_workdir(workdir.as_deref(), &readiness_workflow_dir)?;
     let base_dir = executor_workdir.as_path();
+    let linked_source_dir =
+        crate::commands::workdir_sources::linked_source_dir(&readiness_workflow_dir, base_dir);
     let command_workflow_root =
         (executor_workdir != readiness_workflow_dir).then_some(readiness_workflow_dir.as_path());
 
@@ -157,11 +159,16 @@ async fn dry_run_command_inner(
     } else {
         None
     };
-    let mut config =
-        WorkflowConfig::from_file_with_discovery_fallback(&workflow, discovery_fallback)
-            .with_context(|| format!("failed to parse {}", workflow.display()))?;
+    let mut config = WorkflowConfig::from_file_with_discovery_fallback_and_workdir(
+        &workflow,
+        discovery_fallback,
+        Some(base_dir),
+    )
+    .with_context(|| format!("failed to parse {}", workflow.display()))?;
     // Issue #1669 review: expansion-time and plan-time `when` runtime-reader
-    // paths resolve against the same effective workdir the executor uses.
+    // paths resolve against the same effective workdir the executor uses
+    // (also passed into parsing above for the duplicate-owner warning,
+    // issue #1678).
     config.when_workdir = Some(executor_workdir.clone());
 
     // ── sample_pattern discovery domain (issue #1486 A2) ────────────────
@@ -562,13 +569,13 @@ async fn dry_run_command_inner(
     // Read-only: the preview classifies every rule in the execution set
     // exactly as `run` would — invalidation sources, downstream cascade,
     // and the protected remainder — without touching the checkpoint on disk.
-    // Keep the invocation-relative contract for the checkpoint path spelling
-    // (issue #1671 review): derive it from the raw `--workdir` / workflow
-    // directory as before, while `base_dir` stays normalized for I/O and the
-    // snapshot helper normalizes manifest keys independently. Both spellings
-    // resolve to the same file from the process cwd.
-    let checkpoint_path =
+    // Keep the invocation-relative contract for the displayed checkpoint
+    // path spelling (issue #1671 review), while existence/load/metadata use
+    // the normalized effective base (`checkpoint_path`, matching `run`'s
+    // workdir; issue #1679).
+    let checkpoint_display_path =
         CheckpointState::default_path(workdir.as_deref().unwrap_or(&workflow_dir));
+    let checkpoint_path = CheckpointState::default_path(base_dir);
     // The preview is ALWAYS computed — with an empty state when no
     // checkpoint exists. `when` conditions can skip rules even on a fresh
     // run, so "every rule will execute" would be wrong without it.
@@ -577,8 +584,9 @@ async fn dry_run_command_inner(
     // old catch-all "no checkpoint" message mislabeled it) and the plan
     // degrades to empty — dry-run stays usable as the recovery tool while
     // run refuses to start. Nothing is persisted.
-    let (mut checkpoint_state, _stale_running) = load_checkpoint_for_command(
+    let (mut checkpoint_state, _stale_running) = load_checkpoint_for_command_with_display(
         &checkpoint_path,
+        &checkpoint_display_path,
         &workflow,
         CheckpointLoadMode::ReadOnlyPreview,
         None,
@@ -957,6 +965,9 @@ async fn dry_run_command_inner(
             }
             issues
         };
+    // Issue #1679: all preview computations above used the normalized
+    // effective checkpoint path; display fields keep the invocation spelling.
+    preview.checkpoint_path = checkpoint_display_path;
     {
         let p = &preview;
         if let Some(t) = p.checkpoint_modified {
@@ -1025,14 +1036,14 @@ async fn dry_run_command_inner(
     } else {
         let reference_workflow_dir =
             normalize_dots(absolutize(oxo_flow_core::parent_dir(&workflow))?);
-        let reference_workdir = workdir
-            .clone()
-            .unwrap_or_else(|| reference_workflow_dir.clone());
-        let reference_workdir_effective = normalize_dots(absolutize(&reference_workdir)?);
+        // Issue #1679: use the same effective workdir `run` resolves its
+        // outputs and reference builds against (lexical-clean absolute).
+        let reference_workdir_effective =
+            super::effective_workdir(workdir.as_deref(), &reference_workflow_dir)?;
         let reference_checkpoint_path = CheckpointState::default_path(&reference_workdir_effective);
         references_needing_build(
             &config,
-            &reference_workdir,
+            &reference_workdir_effective,
             &reference_workflow_dir,
             &wildcard_values,
             &reference_checkpoint_path,

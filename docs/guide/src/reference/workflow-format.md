@@ -3183,12 +3183,15 @@ expand independently — and usually silent: each rule belongs to exactly one
 domain (pair wildcards win if a rule mentions `{experiment}`/`{control}`/
 `{tumor}`/`{normal}`/`{pair_id}`/…, otherwise group wildcards), so a group
 instance never instantiates the same rule as a pair instance. The engine
-warns at parse time only when ownership overlap is **real**: after
-expansion, two differently-owned instances of the duplicated sample id
-resolve some rule to the **same concrete output path** — then one is
-skipped as up-to-date while consuming the other's data. The warning names
-the duplicated sample, both owners, the colliding rules, and the exact
-path:
+emits the warning once per command when the workflow is loaded (issue #1678)
+and only when ownership overlap is **real**: after expansion, two
+differently-owned instances of the duplicated sample id resolve some rule
+to the **same concrete output path** — then one is skipped as up-to-date
+while consuming the other's data. Runtime-reader `when` paths are evaluated
+against the effective run workdir (`--workdir` when given, else the workflow
+directory), so a `-d` run sees collisions gated on files under that workdir.
+The warning names the duplicated sample, both owners, the colliding rules,
+and the exact path:
 
 ```text
 WARN oxo_flow_core::config::parse: 1 colliding output path from samples declared by more than one owner (cross-owner instance overlap):

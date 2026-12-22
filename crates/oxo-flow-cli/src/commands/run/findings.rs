@@ -135,6 +135,26 @@ pub(crate) fn load_checkpoint_for_command(
     mode: CheckpointLoadMode,
     run_log: Option<&SharedRunLog>,
 ) -> anyhow::Result<(CheckpointState, Vec<String>)> {
+    load_checkpoint_for_command_with_display(
+        checkpoint_path,
+        checkpoint_path,
+        workflow,
+        mode,
+        run_log,
+    )
+}
+
+/// [`load_checkpoint_for_command`] with a separate display path for
+/// user-facing narration (issue #1679): the effective normalized path is
+/// used for existence/load/persistence, while the raw invocation spelling
+/// is kept for messages.
+pub(crate) fn load_checkpoint_for_command_with_display(
+    checkpoint_path: &Path,
+    display_path: &Path,
+    workflow: &Path,
+    mode: CheckpointLoadMode,
+    run_log: Option<&SharedRunLog>,
+) -> anyhow::Result<(CheckpointState, Vec<String>)> {
     let mut state = if checkpoint_path.exists() {
         match CheckpointState::load_from_file(checkpoint_path) {
             Ok(ck) => gate_checkpoint_format(ck, checkpoint_path, mode)?,
@@ -144,7 +164,7 @@ pub(crate) fn load_checkpoint_for_command(
                         "checkpoint at {} is corrupt and cannot be loaded ({}); \
                          refusing to start — every completed rule would silently re-run. \
                          Fix or remove the file, then retry.",
-                        checkpoint_path.display(),
+                        display_path.display(),
                         e
                     ));
                 }
@@ -154,7 +174,7 @@ pub(crate) fn load_checkpoint_for_command(
                          planning as if every rule never completed; fix or remove the \
                          file for an accurate plan",
                         "⚠".yellow(),
-                        checkpoint_path.display(),
+                        display_path.display(),
                         e
                     );
                     CheckpointState::default()
@@ -166,7 +186,7 @@ pub(crate) fn load_checkpoint_for_command(
             eprintln!(
                 "{} no checkpoint at {} — treating every rule as never completed",
                 "⚠".yellow(),
-                checkpoint_path.display()
+                display_path.display()
             );
         }
         CheckpointState::default()

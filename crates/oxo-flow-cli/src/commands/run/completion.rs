@@ -915,7 +915,9 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
     // enabled, append a plain-language interpretation.
     if !ctx.samples_filter.is_empty() {
         let pilot_count = oxo_flow_core::scientific_preflight::count_samples(ctx.config);
-        let total_count = WorkflowConfig::from_file(ctx.workflow)
+        // Secondary parse for the pilot projection: the run already emitted
+        // the duplicate-owner warning at setup (issue #1678).
+        let total_count = WorkflowConfig::from_file_without_duplicate_owner_warning(ctx.workflow)
             .map(|c| oxo_flow_core::scientific_preflight::count_samples(&c))
             .unwrap_or(pilot_count);
         let elapsed = ctx.run_started.elapsed();

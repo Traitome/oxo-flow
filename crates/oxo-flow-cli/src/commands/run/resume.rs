@@ -251,7 +251,9 @@ async fn resume_command_inner(
     // here, `run_command` reports that error with full context a moment
     // later and the failed count is the fallback. The old arithmetic
     // reduced to `failed` (audit finding).
-    let remaining = WorkflowConfig::from_file(&workflow_path)
+    // Secondary parse for a rule count: suppression avoids a duplicate
+    // duplicate-owner warning before the delegated run warns once (#1678).
+    let remaining = WorkflowConfig::from_file_without_duplicate_owner_warning(&workflow_path)
         .map(|cfg| cfg.rules.len().saturating_sub(completed))
         .unwrap_or(failed);
     eprintln!("  State: {completed} completed, {failed} failed, {remaining} remaining");

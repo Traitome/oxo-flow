@@ -14,6 +14,32 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// Options for [`WorkflowConfig::from_file_with_options`].
+#[derive(Debug, Clone, Copy)]
+pub struct FileLoadOptions<'a> {
+    /// Fallback root for relative `sample_pattern` / `pairs_pattern`
+    /// discovery (issue #751).
+    pub discovery_fallback: Option<&'a Path>,
+    /// Effective run workdir for relative runtime-reader `when` paths in
+    /// the duplicate-owner collision analysis (issue #1678); `None` falls
+    /// back to the workflow file's directory.
+    pub when_workdir: Option<&'a Path>,
+    /// Emit the cross-owner output-collision warning for this load
+    /// (default `true`). Secondary re-parses inside a command that already
+    /// warned pass `false` so each command warns once (issue #1678).
+    pub emit_duplicate_owner_warning: bool,
+}
+
+impl Default for FileLoadOptions<'_> {
+    fn default() -> Self {
+        Self {
+            discovery_fallback: None,
+            when_workdir: None,
+            emit_duplicate_owner_warning: true,
+        }
+    }
+}
+
 impl WorkflowConfig {
     /// Parse a workflow configuration from a TOML string.
     ///
@@ -81,7 +107,7 @@ impl WorkflowConfig {
     /// Parse a workflow configuration from a `.oxoflow` file.
     #[must_use = "parsing a config file returns a Result that must be used"]
     pub fn from_file(path: &Path) -> Result<Self> {
-        Self::from_file_with_discovery_fallback(path, None)
+        Self::from_file_with_options(path, FileLoadOptions::default())
     }
 
     /// [`Self::from_file`] with a fallback root for filesystem discovery
@@ -97,6 +123,50 @@ impl WorkflowConfig {
         path: &Path,
         discovery_fallback: Option<&Path>,
     ) -> Result<Self> {
+        Self::from_file_with_options(
+            path,
+            FileLoadOptions {
+                discovery_fallback,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// [`Self::from_file`] with both the discovery fallback (issue #751)
+    /// and the effective run workdir used to evaluate runtime-reader `when`
+    /// paths in the duplicate-owner collision warning (issue #1678).
+    pub fn from_file_with_discovery_fallback_and_workdir(
+        path: &Path,
+        discovery_fallback: Option<&Path>,
+        when_workdir: Option<&Path>,
+    ) -> Result<Self> {
+        Self::from_file_with_options(
+            path,
+            FileLoadOptions {
+                discovery_fallback,
+                when_workdir,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// [`Self::from_file`] with the duplicate-owner collision warning
+    /// suppressed — for secondary re-parses inside a command that already
+    /// emitted it (issue #1678: warn once per command).
+    pub fn from_file_without_duplicate_owner_warning(path: &Path) -> Result<Self> {
+        Self::from_file_with_options(
+            path,
+            FileLoadOptions {
+                emit_duplicate_owner_warning: false,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// [`Self::from_file`] with explicit load options.
+    pub fn from_file_with_options(path: &Path, options: FileLoadOptions<'_>) -> Result<Self> {
+        let discovery_fallback = options.discovery_fallback;
+        let when_workdir = options.when_workdir;
         // Stat-first regular-file gate (issue #714, pattern from #695/#706):
         // read_to_string on a writer-less FIFO blocks the caller forever.
         if let Ok(meta) = std::fs::metadata(path)
@@ -138,6 +208,11 @@ impl WorkflowConfig {
         // input_groups patterns resolve against the workflow root — the
         // workflow file's parent, the same root sample_pattern scans.
         config.base_dir = Some(crate::parent_dir(path).to_path_buf());
+        // Issue #1678: callers that know the effective run workdir pass it
+        // here so the duplicate-owner collision analysis (and the later
+        // expansion passes) evaluate runtime-reader `when` paths against
+        // the run directory rather than the workflow directory.
+        config.when_workdir = when_workdir.map(Path::to_path_buf);
 
         // Format Versioning check (S5)
         const SUPPORTED_FORMAT_VERSION: &str = "1.0";
@@ -433,9 +508,13 @@ impl WorkflowConfig {
         // two differently-owned instances of the duplicated id expand some
         // rule to the SAME concrete path; standard cohort shapes where every
         // rule path distinguishes the instances (e.g. a {group} or full
-        // {sample} name component) stay silent. Rendered once per parse,
-        // naming the rule and exact colliding path per line.
-        if let Some(warning) = config.duplicate_owner_warning() {
+        // {sample} name component) stay silent. Emitted at load time for
+        // primary parses and suppressed on secondary re-parses so each
+        // command warns once (issue #1678), naming the rule and exact
+        // colliding path per line.
+        if options.emit_duplicate_owner_warning
+            && let Some(warning) = config.duplicate_owner_warning()
+        {
             tracing::warn!("{warning}");
         }
 

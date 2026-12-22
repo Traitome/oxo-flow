@@ -435,7 +435,7 @@ async fn run_command_inner(
     } = start_run_diagnostics(
         &workflow,
         &config,
-        workdir.as_ref().unwrap_or(&workdir_default),
+        &workdir_effective,
         log_file.as_deref(),
         data_scientific,
     )?;
@@ -450,7 +450,7 @@ async fn run_command_inner(
         &dag,
         target,
         from_rule.as_deref(),
-        workdir.as_ref().unwrap_or(&workdir_default),
+        &workdir_effective,
         &run_log,
         &mut json_summary,
     )?;
@@ -460,7 +460,7 @@ async fn run_command_inner(
         &dag,
         &order,
         &workflow_dir,
-        workdir.as_ref().unwrap_or(&workdir_default),
+        &workdir_effective,
         &run_log,
         &mut json_summary,
     )
@@ -472,7 +472,7 @@ async fn run_command_inner(
         &dag,
         &order,
         sample_discovery.as_ref(),
-        workdir.as_ref().unwrap_or(&workdir_default),
+        &workdir_effective,
         &run_log,
     )
     .await?;
@@ -494,7 +494,7 @@ async fn run_command_inner(
         workflow_git_dirty,
         sample_discovery.as_ref(),
         verified_lock.as_ref(),
-        workdir.as_deref(),
+        Some(workdir_effective.as_path()),
         &workdir_default,
         &run_log,
     )
@@ -527,7 +527,7 @@ async fn run_command_inner(
     } = prepare_plan_inputs(
         &config,
         &workflow_dir,
-        workdir.as_deref(),
+        Some(workdir_effective.as_path()),
         &workdir_default,
         &dag,
         &order,
@@ -661,8 +661,6 @@ async fn run_command_inner(
 
     execute_local(LocalRunContext {
         jobs,
-        workdir: workdir.as_deref(),
-        workdir_default: &workdir_default,
         workflow_dir: &workflow_dir,
         config: &mut config,
         dag: &mut dag,

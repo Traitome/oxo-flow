@@ -174,24 +174,29 @@ pub(super) fn submit_command(
     // must not cost a parse, let alone reach a queue.
     let cluster_backend = resolve_backend(backend.as_deref())?;
 
-    let mut config = WorkflowConfig::from_file(&workflow)
-        .with_context(|| format!("failed to parse {}", workflow.display()))?;
+    // The scripts run in the workflow's own directory: that is where their
+    // `logs/` directory is created below, and a relative `cd` would
+    // otherwise make the job run in whatever directory the submitter
+    // happened to use (audit finding). Resolved before parsing so the
+    // duplicate-owner collision warning (issue #1678) and the `when`
+    // runtime-reader workdir both use it.
+    let cluster_workdir = workflow
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut config = WorkflowConfig::from_file_with_discovery_fallback_and_workdir(
+        &workflow,
+        None,
+        Some(cluster_workdir.as_path()),
+    )
+    .with_context(|| format!("failed to parse {}", workflow.display()))?;
 
     // Expand wildcards before the DAG is built, exactly as `run`
     // does (issue #74 phase 1). Without this a scatter rule stays a
     // single template and the generated script submits a literal
     // `{sample}` to the scheduler.
     config.apply_defaults();
-    // The scripts run in the workflow's own directory: that is where their
-    // `logs/` directory is created below, and a relative `cd` would
-    // otherwise make the job run in whatever directory the submitter
-    // happened to use (audit finding). Resolved before expansion so the
-    // `when` runtime-reader workdir and command rendering both use it.
-    let cluster_workdir = workflow
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
     config.when_workdir = Some(cluster_workdir.clone());
     config
         .expand_wildcards()
