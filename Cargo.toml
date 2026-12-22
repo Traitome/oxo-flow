@@ -103,6 +103,17 @@ hex = "0.4"
 # Template
 tera = "2"
 
+# Dev-profile debug info is deliberately line-tables-only: full DWARF across
+# ~193 integration-test binaries + a heavy dependency graph ballooned target/
+# past 200 GB between cargo cleans (measured during the v0.38.1 release
+# campaign, 2026-12-22).
+# Backtraces keep function names (symbol table) and file:line (line tables);
+# only lldb variable pretty-printing is lost. Per-invocation escape hatch:
+# CARGO_PROFILE_DEV_DEBUG=2 cargo build. [profile.test] and [profile.bench]
+# inherit this automatically.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 opt-level = 3
 lto = true
