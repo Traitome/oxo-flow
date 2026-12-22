@@ -4243,9 +4243,8 @@ impl WorkflowConfig {
                     if !glob_path.is_absolute()
                         && let Some(base_dir) = self.base_dir.as_deref()
                     {
-                        return p
-                            .strip_prefix(base_dir)
-                            .unwrap_or(&p)
+                        return crate::strip_prefix_normalized(&p, base_dir)
+                            .unwrap_or(p)
                             .to_string_lossy()
                             .to_string();
                     }

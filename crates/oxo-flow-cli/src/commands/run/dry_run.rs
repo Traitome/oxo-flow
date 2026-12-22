@@ -120,10 +120,6 @@ async fn dry_run_command_inner(
         ),
         None,
     );
-    // Path resolution base: --workdir wins, default is the workflow file's
-    // directory — the same base the executor uses for run (issue #68).
-    let base_dir = workdir.as_deref().unwrap_or(&workflow_dir);
-
     // Issue #1644: readiness (and `--samples ready`) must judge external
     // inputs against the same source view a `run` in this workdir uses.
     // Normalize the workflow directory exactly as `resolve_run_setup` does
@@ -137,22 +133,30 @@ async fn dry_run_command_inner(
         &readiness_workflow_dir,
         readiness_workdir,
     );
-    // Same effective workdir as `ExecutorConfig.workdir` (issue #1646 review
-    // MUST-FIX 1): normalized/absolutized so shell-safety validation and
-    // command preparation judge paths from the executor's real base.
+    // Path resolution base: --workdir wins, default is the workflow file's
+    // directory — the same base the executor uses for run (issue #68).
+    // Normalize it once (absolutize + lexical dot/`..` cleanup) exactly as
+    // run's effective workdir (issue #1671), so snapshot manifest keys,
+    // checkpoint lookup, and glob expansion agree for `./sub`, `sub/`,
+    // `sub/.`, and absolute spellings. The same value is the effective
+    // workdir `ExecutorConfig.workdir` receives (issue #1646 review
+    // MUST-FIX 1): shell-safety validation and command preparation judge
+    // paths from the executor's real base.
     let executor_workdir = super::effective_workdir(workdir.as_deref(), &readiness_workflow_dir)?;
+    let base_dir = executor_workdir.as_path();
     let command_workflow_root =
         (executor_workdir != readiness_workflow_dir).then_some(readiness_workflow_dir.as_path());
 
     // Issue #751: same discovery fallback as run — bundle extractions live
     // under the temp dir, and --workdir may hold the data. The fallback is
     // a no-op unless the two roots differ.
-    let discovery_fallback =
-        if workflow.starts_with(std::env::temp_dir()) && base_dir != workflow_dir {
-            Some(base_dir)
-        } else {
-            None
-        };
+    let discovery_fallback = if workflow.starts_with(std::env::temp_dir())
+        && base_dir != readiness_workflow_dir.as_path()
+    {
+        Some(base_dir)
+    } else {
+        None
+    };
     let mut config =
         WorkflowConfig::from_file_with_discovery_fallback(&workflow, discovery_fallback)
             .with_context(|| format!("failed to parse {}", workflow.display()))?;

@@ -672,8 +672,8 @@ fn is_path_like_token(token: &str) -> bool {
 }
 
 fn rel_under(file: &Path, workflow_dir: &Path) -> Option<String> {
-    let relative = file.strip_prefix(workflow_dir).ok()?;
-    safe_relative_target(relative)
+    let relative = oxo_flow_core::strip_prefix_normalized(file, workflow_dir)?;
+    safe_relative_target(&relative)
 }
 
 /// Repo-relative link targets `pattern` resolves to under `workflow_dir`.
@@ -836,6 +836,29 @@ shell = "python {config.tools}/tool.py --in notes/source.txt > out.txt"
         assert!(sidecars.is_empty());
         // `--in notes/source.txt` is declared, so it is not an undeclared ref.
         assert!(undeclared.is_empty());
+    }
+
+    /// Issue #1671: `rel_under` must tolerate `./`-spelled bases (glob
+    /// matches drop the leading `.`), while still rejecting `..` targets
+    /// instead of normalizing them into a link the run never reads.
+    #[test]
+    fn rel_under_normalizes_dot_spellings_and_preserves_parent_segments() {
+        assert_eq!(
+            rel_under(Path::new("sub/data/a.txt"), Path::new("./sub")),
+            Some("data/a.txt".to_string())
+        );
+        assert_eq!(
+            rel_under(Path::new("./sub/data/a.txt"), Path::new("sub")),
+            Some("data/a.txt".to_string())
+        );
+        assert_eq!(
+            rel_under(Path::new("sub/data/a.txt"), Path::new("sub/.")),
+            Some("data/a.txt".to_string())
+        );
+        assert_eq!(
+            rel_under(Path::new("sub/../data/S1.fq"), Path::new("sub")),
+            None
+        );
     }
 
     #[test]

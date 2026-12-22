@@ -210,11 +210,10 @@ fn existing_output_paths(
         crate::executor::checkpoint::resolve_pattern_paths(base_dir, path)
             .into_iter()
             .map(|matched| {
-                matched
-                    .strip_prefix(base_dir)
-                    .ok()
-                    .map(|rel| rel.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| matched.to_string_lossy().into_owned())
+                crate::strip_prefix_normalized(&matched, base_dir)
+                    .unwrap_or_else(|| matched.clone())
+                    .to_string_lossy()
+                    .into_owned()
             })
             .collect()
     } else if base_dir.join(path).exists() {

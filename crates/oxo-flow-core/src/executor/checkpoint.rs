@@ -3878,9 +3878,11 @@ impl InputEntrySink<'_> {
         } else {
             None
         };
-        let rel = path
-            .strip_prefix(workdir)
-            .unwrap_or(path)
+        // Relative keys normalize `.` segments on both sides (issue #1671):
+        // glob expansion drops a leading `./` from matched paths, so a raw
+        // `./sub` base must strip that spelling consistently.
+        let rel = crate::strip_prefix_normalized(path, workdir)
+            .unwrap_or_else(|| path.to_path_buf())
             .to_string_lossy()
             .to_string();
         let mtime = mtime_nanos(md);

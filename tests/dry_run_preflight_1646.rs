@@ -7022,3 +7022,92 @@ fn optional_symlink_spelling_skips_match_between_dry_run_and_run() {
         std::panic::resume_unwind(payload);
     }
 }
+
+/// Issue #1671: a `./`-prefixed workflow or `--workdir` spelling must not
+/// change glob manifest keys and falsely invalidate a completed rule. The
+/// checkpoint was written via `run ./sub/wf.oxoflow`; every spelling of the
+/// workflow/workdir then previews the same up-to-date skip.
+#[test]
+fn dry_run_path_spellings_keep_checkpoint_manifest_keys_identical() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir_all(sub.join("data")).unwrap();
+    std::fs::write(sub.join("plain.txt"), "hello\n").unwrap();
+    std::fs::write(sub.join("data/a.txt"), "a\n").unwrap();
+    std::fs::write(
+        sub.join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "path-spellings-1671"
+version = "1.0.0"
+
+[[rules]]
+name = "combine"
+input = ["data/*.txt", "plain.txt"]
+output = ["out.txt"]
+shell = "cat data/*.txt plain.txt > out.txt"
+"#,
+    )
+    .unwrap();
+
+    let run = oxo_flow()
+        .args(["run", "./sub/wf.oxoflow", "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "run ./sub/wf.oxoflow failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let raw =
+        std::fs::read_to_string(sub.join(".oxo-flow/checkpoint.json")).expect("checkpoint written");
+    let checkpoint: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    let manifest_paths: Vec<&str> = checkpoint["input_manifests"]["combine"]
+        .as_array()
+        .expect("combine input manifest")
+        .iter()
+        .filter_map(|entry| entry["path"].as_str())
+        .collect();
+    assert_eq!(
+        manifest_paths,
+        ["data/a.txt", "plain.txt"],
+        "manifest keys must be workdir-relative: {checkpoint}"
+    );
+
+    let abs_wf = sub.join("wf.oxoflow").to_string_lossy().into_owned();
+    let abs_workdir = sub.to_string_lossy().into_owned();
+    let invocations: Vec<Vec<&str>> = vec![
+        vec!["dry-run", "--json", "sub/wf.oxoflow"],
+        vec!["dry-run", "--json", "./sub/wf.oxoflow"],
+        vec!["dry-run", "--json", "sub/./wf.oxoflow"],
+        vec!["dry-run", "--json", &abs_wf],
+        vec!["dry-run", "--json", "--workdir", "./sub", "sub/wf.oxoflow"],
+        vec!["dry-run", "--json", "--workdir", "sub/", "sub/wf.oxoflow"],
+        vec!["dry-run", "--json", "--workdir", "sub/.", "sub/wf.oxoflow"],
+        vec![
+            "dry-run",
+            "--json",
+            "--workdir",
+            &abs_workdir,
+            "sub/wf.oxoflow",
+        ],
+        vec![
+            "dry-run",
+            "--json",
+            "--workdir",
+            "./sub",
+            "./sub/wf.oxoflow",
+        ],
+    ];
+    for args in invocations {
+        let doc = json_stdout(dir.path(), &args);
+        assert_eq!(
+            doc["checkpoint_preview"]["plan"][0]["status"], "skip",
+            "args={args:?}: path spelling must not invalidate the completed rule: {doc}"
+        );
+        assert_eq!(doc["summary"]["would_execute"], 0, "args={args:?}: {doc}");
+        assert_eq!(doc["summary"]["will_skip"], 1, "args={args:?}: {doc}");
+    }
+}

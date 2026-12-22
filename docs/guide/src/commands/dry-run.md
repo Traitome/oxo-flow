@@ -295,6 +295,10 @@ Rules are judged per sample:
   (issue #1644). Trailing-slash plain inputs are literal directories even when
   their names contain glob metacharacters (`qc[1]/S1/`), so readiness checks
   `workdir.join(input)` directly instead of treating them as absent patterns.
+  Equivalent spellings of the workflow path or `--workdir` (`./sub`, `sub/`,
+  `sub/.`, or an absolute path) normalize to the same base before checkpoint
+  lookup and input-manifest keying, so they produce identical previews and do
+  not falsely report changed inputs (issue #1671).
 - `--samples ready` previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.
 - When **zero** samples are ready the preview is an empty no-op: the command
