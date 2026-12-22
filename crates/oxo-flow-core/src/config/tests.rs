@@ -5993,6 +5993,101 @@ fn input_groups_absolute_reads_dir_override_discovers_files() {
 }
 
 #[test]
+fn input_groups_absolute_outdir_matches_producer_outputs() {
+    // Issue #1675: with an ABSOLUTE `out_dir`, an input_groups rule whose
+    // pattern is `{config.out_dir}/...` silently dropped even though its
+    // producer (the same absolute `out_dir` in its output template)
+    // materialized the matching paths. Source 2 (producer outputs) matched
+    // the absolute output strings against a `^`-anchored regex built from
+    // the SPLIT RELATIVE TAIL of the absolute pattern — never a match — so
+    // every input_groups rule vanished from the plan while dry-run still
+    // reported `runnable: true`. Parity: the absolute spelling must plan
+    // the same DAG as the relative one.
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["raw/S1_R1.fastq", "raw/S2_R1.fastq"] {
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "x").unwrap();
+    }
+    let workflow_path = dir.path().join("peaks.oxoflow");
+    std::fs::write(
+        &workflow_path,
+        r#"
+        [workflow]
+        name = "peaks_abs_outdir"
+        sample_pattern = "raw/{sample}_R1.fastq"
+
+        [config]
+        out_dir = "results"
+
+        [[rules]]
+        name = "call_peaks"
+        input = ["raw/{sample}_R1.fastq"]
+        output = ["{config.out_dir}/peaks/{sample}.narrowPeak"]
+        shell = "touch {output}"
+
+        [[rules]]
+        name = "group_peaks"
+        input_groups = [
+            { pattern = "{config.out_dir}/peaks/{sample}.narrowPeak", group_by = "sample" }
+        ]
+        output = ["{config.out_dir}/grouped/{sample}.txt"]
+        shell = "cat {input} > {output}"
+        "#,
+    )
+    .unwrap();
+
+    // Relative out_dir: the parity baseline (works today).
+    let mut config = WorkflowConfig::from_file(&workflow_path).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    assert!(
+        config.rules.iter().any(|r| r.name == "group_peaks_S1"),
+        "relative out_dir keeps instantiating the input_groups consumer"
+    );
+
+    // Absolute out_dir override: the exact #1675 repro shape.
+    let out_base = tempfile::tempdir().unwrap();
+    let out_abs = out_base.path().join("out");
+    let mut config = WorkflowConfig::from_file(&workflow_path).unwrap();
+    config.apply_defaults();
+    config.config.insert(
+        "out_dir".to_string(),
+        toml::Value::String(out_abs.to_string_lossy().to_string()),
+    );
+    config.expand_wildcards().unwrap();
+
+    for sample in ["S1", "S2"] {
+        let name = format!("group_peaks_{sample}");
+        let instance = config
+            .rules
+            .iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| {
+                panic!("absolute out_dir must still instantiate {name} (producer outputs matched)")
+            });
+        let expected = format!("{}/peaks/{sample}.narrowPeak", out_abs.display());
+        assert_eq!(
+            instance.input.to_vec(),
+            vec![expected],
+            "the grouped input must be the producer's absolute output path"
+        );
+    }
+    // The producer still fans out over the auto-discovered sample domain
+    // (its `rule.output` keeps the `{config.out_dir}` placeholder by
+    // design — config expansion happens at render; the expansion POOL is
+    // what the consumer matched against, asserted above via the absolute
+    // grouped inputs).
+    assert!(
+        config
+            .rules
+            .iter()
+            .any(|r| r.name == "call_peaks_auto-discovered_S1"),
+        "the producer still fans out with the absolute out_dir override"
+    );
+}
+
+#[test]
 fn input_groups_regular_input_appends_after_group_files() {
     // `input` and `input_groups` coexist: the group files come first in
     // the instance's input list, the declared inputs append after them.
