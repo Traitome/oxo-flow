@@ -4564,6 +4564,7 @@
 <li><code>lint</code> 是 <a href="../validate/"><code>validate</code></a> 的严格超集：运行全部 <code>validate</code> 检查（解析、DAG、输入存在性）加风格 <code>lint</code> 和秘密扫描——<code>lint</code> 后再运行 <code>validate</code> 不会增加信息</li>
 <li>Lint 检查常见错误、缺失元数据和潜在性能问题</li>
 <li>检查规则输入/输出模式和环境声明有效性</li>
+<li>输入存在性（W020）及其他相对路径检查相对于工作流文件所在目录解析，而非调用时的当前工作目录，因此从父目录运行 <code>oxo-flow lint sub/pipeline.oxoflow</code> 与在 <code>sub/</code> 内运行会报告相同的发现结果</li>
 <li>生产环境使用 <code>--strict</code> 确保高质量工作流定义</li>
 </ul>
 <p>每条发现均带稳定代码（<code>E0xx</code> = 验证错误，<code>W0xx</code> = lint 警告）。完整代码索引及一行释义见<a href="../../reference/glossary/#diagnostic-codes">术语表 → 诊断代码</a>。</p>
