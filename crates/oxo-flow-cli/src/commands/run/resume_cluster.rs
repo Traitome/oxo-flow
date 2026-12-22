@@ -214,7 +214,7 @@ pub(crate) async fn prepare_cluster_resume(
             "Note:".yellow()
         );
     }
-    let config = load_expanded_config(workflow, run_profile.as_deref())?;
+    let config = load_expanded_config(workflow, run_profile.as_deref(), workdir)?;
 
     // Group the remaining jobs by the scheduler that owns them. Polling or
     // cancelling an id through the wrong scheduler could touch an unrelated
@@ -344,7 +344,11 @@ fn route_for_backend(
 /// expanded — the form `rule_outputs_exist` needs to check a rule instance's
 /// declared outputs. Mirrors `run`'s preprocessing minus CLI overrides
 /// (`resume` carries none).
-fn load_expanded_config(workflow: &Path, profile: Option<&str>) -> Result<WorkflowConfig> {
+fn load_expanded_config(
+    workflow: &Path,
+    profile: Option<&str>,
+    workdir: &Path,
+) -> Result<WorkflowConfig> {
     let workflow_dir = oxo_flow_core::parent_dir(workflow);
     let mut config = WorkflowConfig::from_file(workflow).with_context(|| {
         format!(
@@ -358,6 +362,9 @@ fn load_expanded_config(workflow: &Path, profile: Option<&str>) -> Result<Workfl
         super::super::run_preview::merge_profile_silent(&mut config, name, workflow_dir)?;
     }
     config.apply_defaults();
+    // Issue #1669 third review: expansion resolves relative runtime-reader
+    // `when` paths against the run workdir the resume actually uses.
+    config.when_workdir = Some(super::effective_workdir(Some(workdir), workflow_dir)?);
     config
         .expand_wildcards()
         .context("failed to expand wildcard rules")?;

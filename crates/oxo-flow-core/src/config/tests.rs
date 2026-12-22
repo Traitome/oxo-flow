@@ -2346,6 +2346,51 @@ fn resolve_split_values_rejects_invalid_n_instead_of_single_chunk_fallback() {
     assert!(message.contains("test_rule"), "{message}");
 }
 
+/// Issue #1669: scatter instances carry `wildcard.<scatter_var>` raw in
+/// `when` (the scatter expansion does not bake/filter it like the
+/// pair/group/values branches), so `when_condition_false` must resolve the
+/// predicate against the instance's merged bindings — the same scope the
+/// executor uses at runtime.
+#[test]
+fn scatter_wildcard_when_evaluates_against_instance_bindings() {
+    let toml = r#"
+        [workflow]
+        name = "scatter_when"
+
+        [[rules]]
+        name = "per_chr"
+        input = ["in.txt"]
+        output = ["out/{chr}.txt"]
+        when = "wildcard.chr == 'chr1'"
+        shell = "touch {output}"
+
+        [rules.scatter]
+        variable = "chr"
+        values = ["chr1", "chr2"]
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let wildcard_values = config.config_placeholder_values();
+    let chr1 = config.get_rule("per_chr_chr1").expect("chr1 instance");
+    let chr2 = config.get_rule("per_chr_chr2").expect("chr2 instance");
+    assert!(
+        !config.when_condition_false(chr1, &wildcard_values),
+        "chr1 matches the wildcard predicate and must not be when-false"
+    );
+    assert!(
+        config.when_condition_false(chr2, &wildcard_values),
+        "chr2 does not match the wildcard predicate and must be when-false"
+    );
+    assert_eq!(
+        config
+            .instance_bindings("per_chr_chr1")
+            .get("chr")
+            .map(String::as_str),
+        Some("chr1")
+    );
+}
+
 #[test]
 fn expand_scatter_rejects_empty_value_domain() {
     let toml = r#"

@@ -3316,6 +3316,13 @@ pub struct WorkflowConfig {
     #[serde(skip)]
     pub runtime_workdir: Option<std::path::PathBuf>,
 
+    /// Engine-internal: run workdir used to resolve relative runtime-reader
+    /// `when` paths during wildcard expansion (issue #1669 review). Falls
+    /// back to [`Self::base_dir`] when unset. Never serialized — user TOML
+    /// cannot set it.
+    #[serde(skip)]
+    pub when_workdir: Option<std::path::PathBuf>,
+
     /// Engine-internal: runtime-discovered output fan-out (issue #227
     /// item 5). Fresh wildcard name → producer rule template, registered
     /// at plan time by [`WorkflowConfig::expand_wildcards`]. One producer

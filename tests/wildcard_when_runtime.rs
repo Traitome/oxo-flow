@@ -469,3 +469,696 @@ shell = "touch {output[0]}"
     assert!(stderr.contains("W047"), "{stderr}");
     assert!(stderr.contains("pending output path(s)"), "{stderr}");
 }
+
+/// Status of `name` in the checkpoint preview plan (`--json`), if present.
+fn checkpoint_status(doc: &serde_json::Value, name: &str) -> Option<String> {
+    doc["checkpoint_preview"]["plan"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["name"] == name)?
+        .get("status")?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// Issue #1669: scatter instances resolve `wildcard.<scatter_var>` in
+/// `when` against their own instance bindings on every surface. Scatter
+/// expansion does not bake `when` (unlike pair/group/values), so the
+/// preview/scheduler gate must merge the instance scope exactly like the
+/// executor — otherwise both instances look when-false in preview while the
+/// executor runs the matching one, and `when_gated_off` suppresses its
+/// input-manifest snapshot.
+#[test]
+fn scatter_wildcard_when_parity_manifest_and_validate() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("in_chr1.txt"), "chr1-data").unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "scatter-when-parity"
+version = "1.0.0"
+
+[[rules]]
+name = "sc"
+input = ["in_{chr}.txt"]
+output = ["out/{chr}.txt"]
+scatter = { variable = "chr", values = ["chr1", "chr2"] }
+when = "wildcard.chr == 'chr1'"
+shell = "mkdir -p out; cp in_{chr}.txt out/{chr}.txt"
+"#,
+    )
+    .unwrap();
+
+    // validate: the when-false chr2 instance's absent input must not be
+    // reported as a missing source (the when gate is resolved per instance).
+    let (out, validate) = run_json(dir.path(), &["validate", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "validate must succeed: {stderr}");
+    assert_eq!(
+        validate["missing_inputs"],
+        serde_json::json!([]),
+        "chr2 is when-false; its missing input must not gate: {validate}"
+    );
+
+    // dry-run: chr1 is planned to run, chr2 is skipped by its own gate.
+    let (out, dry) = run_json(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run must succeed: {stderr}");
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert_eq!(
+        checkpoint_status(&dry, "sc_chr1").as_deref(),
+        Some("run-never-completed"),
+        "matching scatter instance must be planned to run: {dry}"
+    );
+    assert_eq!(
+        checkpoint_status(&dry, "sc_chr2").as_deref(),
+        Some("skip-when-condition"),
+        "non-matching scatter instance must be planned skipped: {dry}"
+    );
+
+    // run: only chr1 executes, records its input manifest and when verdict.
+    let (out, run) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run must succeed: {stderr}");
+    assert_eq!(run["status"], "completed", "{run}");
+    assert_eq!(run["results"]["succeeded"], 1, "{run}");
+    assert_eq!(run["results"]["skipped"], 1, "{run}");
+    assert_eq!(run["results"]["failed"], 0, "{run}");
+    assert_eq!(run["results"]["blocked"], 0, "{run}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out/chr1.txt")).unwrap(),
+        "chr1-data"
+    );
+    assert!(!dir.path().join("out/chr2.txt").exists());
+
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join(".oxo-flow/checkpoint.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        checkpoint["when_verdicts"]["sc_chr1"],
+        serde_json::json!(true),
+        "executor must record the true verdict for sc_chr1: {checkpoint}"
+    );
+    assert_eq!(
+        checkpoint["when_verdicts"]["sc_chr2"],
+        serde_json::json!(false),
+        "executor must record the false verdict for sc_chr2: {checkpoint}"
+    );
+    let paths: Vec<&str> = checkpoint["input_manifests"]["sc_chr1"]
+        .as_array()
+        .unwrap_or_else(|| panic!("sc_chr1 must record its input manifest: {checkpoint}"))
+        .iter()
+        .filter_map(|entry| entry["path"].as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        vec!["in_chr1.txt"],
+        "scheduler must not suppress the manifest for an executed scatter instance: {checkpoint}"
+    );
+    assert!(
+        checkpoint["input_manifests"].get("sc_chr2").is_none(),
+        "skipped scatter instance must not record a manifest: {checkpoint}"
+    );
+}
+
+/// Issue #1669 S2: a scatter instance whose `wildcard.<scatter_var>`
+/// condition matches must be treated as active for the blocked-optional
+/// dependency gate (preview blocked/non-runnable and run does not execute
+/// it while the optional input is missing), while the non-matching sibling
+/// skips by its own `when`. Once the optional input appears, the active
+/// instance runs and the sibling stays skipped.
+#[test]
+fn scatter_wildcard_when_optional_skip_blocks_active_instance() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "scatter-when-optional"
+version = "1.0.0"
+
+[[rules]]
+name = "opt"
+optional = true
+input = ["missing.txt"]
+output = ["opt.txt"]
+shell = "cp missing.txt opt.txt"
+
+[[rules]]
+name = "sc"
+input = ["opt.txt"]
+output = ["out/{chr}.txt"]
+scatter = { variable = "chr", values = ["chr1", "chr2"] }
+when = "wildcard.chr != 'chr2'"
+shell = "mkdir -p out; cp opt.txt out/{chr}.txt"
+"#,
+    )
+    .unwrap();
+
+    // validate: opt is optional-skipped; the active scatter instance has a
+    // declared producer for its input, so no missing-source error.
+    let (out, validate) = run_json(dir.path(), &["validate", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "validate must succeed: {stderr}");
+    assert_eq!(
+        validate["optional_skipped"],
+        serde_json::json!([{"rule": "opt", "missing": ["missing.txt"]}]),
+        "{validate}"
+    );
+    assert_eq!(
+        validate["missing_inputs"],
+        serde_json::json!([]),
+        "{validate}"
+    );
+
+    // dry-run: sc_chr1 is blocked by skipped opt (required), sc_chr2 skips
+    // by its own when condition; the plan is not runnable.
+    let (out, dry) = run_json(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "dry-run must refuse the blocked plan: {dry}\n{stderr}"
+    );
+    assert_eq!(dry["runnable"], serde_json::json!(false), "{dry}");
+    let blocked = dry["blocked"].as_array().expect("blocked array");
+    assert_eq!(blocked.len(), 1, "{dry}");
+    assert_eq!(blocked[0]["rule"], "sc_chr1", "{dry}");
+    assert_eq!(blocked[0]["optional_upstream"], "opt", "{dry}");
+    assert_eq!(
+        checkpoint_status(&dry, "opt").as_deref(),
+        Some("skip-optional-inputs"),
+        "{dry}"
+    );
+    assert_eq!(
+        checkpoint_status(&dry, "sc_chr1").as_deref(),
+        Some("skip-blocked-optional-dependency"),
+        "active scatter instance must be blocked, not when-skipped: {dry}"
+    );
+    assert_eq!(
+        checkpoint_status(&dry, "sc_chr2").as_deref(),
+        Some("skip-when-condition"),
+        "{dry}"
+    );
+
+    // run: sc_chr1 must not execute while opt.txt is missing.
+    let (out, run) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "run must fail the blocked required instance: {run}\n{stderr}"
+    );
+    assert_eq!(run["status"], "failed", "{run}");
+    assert_eq!(run["results"]["failed"], 1, "{run}");
+    assert_eq!(run["results"]["blocked"], 1, "{run}");
+    assert_eq!(run["results"]["skipped"], 2, "{run}");
+    assert!(
+        !dir.path().join("out/chr1.txt").exists(),
+        "blocked active scatter instance must not run its shell"
+    );
+    assert!(!dir.path().join("out/chr2.txt").exists());
+
+    // Once the optional input exists, opt + the active instance run and the
+    // when-false sibling stays skipped.
+    fs::write(dir.path().join("missing.txt"), "optional-data").unwrap();
+    let (out, rerun) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "rerun must complete: {stderr}");
+    assert_eq!(rerun["status"], "completed", "{rerun}");
+    assert_eq!(rerun["results"]["succeeded"], 2, "{rerun}");
+    assert_eq!(rerun["results"]["skipped"], 1, "{rerun}");
+    assert_eq!(rerun["results"]["failed"], 0, "{rerun}");
+    assert_eq!(rerun["results"]["blocked"], 0, "{rerun}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out/chr1.txt")).unwrap(),
+        "optional-data"
+    );
+    assert!(!dir.path().join("out/chr2.txt").exists());
+
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join(".oxo-flow/checkpoint.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        checkpoint["when_verdicts"]["sc_chr1"],
+        serde_json::json!(true),
+        "{checkpoint}"
+    );
+    assert_eq!(
+        checkpoint["when_verdicts"]["sc_chr2"],
+        serde_json::json!(false),
+        "{checkpoint}"
+    );
+    assert!(
+        checkpoint["input_manifests"].get("sc_chr1").is_some(),
+        "executed active instance must record its manifest: {checkpoint}"
+    );
+    assert!(
+        checkpoint["input_manifests"].get("sc_chr2").is_none(),
+        "when-false sibling must not record a manifest: {checkpoint}"
+    );
+}
+
+/// Issue #1669 review: plan-time runtime-reader `when` paths resolve against
+/// the run workdir (`-d`), not the process cwd. The workflow directory (the
+/// command's cwd) holds an empty count file while the selected workdir holds
+/// three lines, so a cwd-resolved plan would skip the rule, while the
+/// executor runs it and must record its input manifest.
+#[test]
+fn runtime_reader_when_resolves_against_run_workdir_not_process_cwd() {
+    let wf_dir = tempfile::tempdir().unwrap();
+    let wd = tempfile::tempdir().unwrap();
+    fs::write(
+        wf_dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "workdir-reader"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "grp"
+samples = ["S1"]
+
+[[rules]]
+name = "chk"
+input = ["data/{sample}.txt"]
+output = ["out/{sample}.txt"]
+when = "wc_lines('counts/{sample}.txt') > 0"
+shell = "mkdir -p out && cp {input[0]} {output[0]}"
+"#,
+    )
+    .unwrap();
+    // Process-cwd (workflow dir) decoy: zero lines closes the gate.
+    fs::create_dir_all(wf_dir.path().join("counts")).unwrap();
+    fs::write(wf_dir.path().join("counts/S1.txt"), b"").unwrap();
+    fs::create_dir_all(wf_dir.path().join("data")).unwrap();
+    fs::write(wf_dir.path().join("data/S1.txt"), "cwd-decoy").unwrap();
+    // Run workdir: three lines opens the gate; input lives here too.
+    fs::create_dir_all(wd.path().join("counts")).unwrap();
+    fs::write(wd.path().join("counts/S1.txt"), "a\nb\nc\n").unwrap();
+    fs::create_dir_all(wd.path().join("data")).unwrap();
+    fs::write(wd.path().join("data/S1.txt"), "workdir-data").unwrap();
+    let wd_arg = wd.path().to_string_lossy().into_owned();
+
+    let (out, dry) = run_json(
+        wf_dir.path(),
+        &["dry-run", "--json", "wf.oxoflow", "-d", &wd_arg],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run must succeed: {stderr}");
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert_eq!(
+        checkpoint_status(&dry, "chk_grp_S1").as_deref(),
+        Some("run-never-completed"),
+        "plan-time runtime reader must read counts under -d, not process cwd: {dry}"
+    );
+
+    let (out, run) = run_json(
+        wf_dir.path(),
+        &["run", "--json", "wf.oxoflow", "-d", &wd_arg],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run must succeed: {stderr}");
+    assert_eq!(run["status"], "completed", "{run}");
+    assert_eq!(run["results"]["succeeded"], 1, "{run}");
+    assert_eq!(run["results"]["skipped"], 0, "{run}");
+    assert_eq!(
+        fs::read_to_string(wd.path().join("out/S1.txt")).unwrap(),
+        "workdir-data"
+    );
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(wd.path().join(".oxo-flow/checkpoint.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        checkpoint["when_verdicts"]["chk_grp_S1"],
+        serde_json::json!(true),
+        "{checkpoint}"
+    );
+    let paths: Vec<&str> = checkpoint["input_manifests"]["chk_grp_S1"]
+        .as_array()
+        .unwrap_or_else(|| panic!("executed rule must record its manifest: {checkpoint}"))
+        .iter()
+        .filter_map(|entry| entry["path"].as_str())
+        .collect();
+    assert_eq!(paths, vec!["data/S1.txt"], "{checkpoint}");
+
+    // Missing in the run workdir: the decoy in process cwd must NOT decide;
+    // the plan-time verdict defers (rule stays planned) and never reads cwd.
+    let empty_wd = tempfile::tempdir().unwrap();
+    fs::create_dir_all(empty_wd.path().join("data")).unwrap();
+    fs::write(empty_wd.path().join("data/S1.txt"), "x").unwrap();
+    let empty_arg = empty_wd.path().to_string_lossy().into_owned();
+    let (out, dry_missing) = run_json(
+        wf_dir.path(),
+        &["dry-run", "--json", "wf.oxoflow", "-d", &empty_arg],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run must succeed: {stderr}");
+    assert_eq!(
+        checkpoint_status(&dry_missing, "chk_grp_S1").as_deref(),
+        Some("run-never-completed"),
+        "missing workdir file must defer, not read the process-cwd decoy: {dry_missing}"
+    );
+}
+
+/// Issue #1669 review: a literal (non-placeholder) runtime-reader path also
+/// resolves against the run workdir at plan time, not the process cwd.
+#[test]
+fn literal_runtime_reader_when_resolves_against_run_workdir() {
+    let wf_dir = tempfile::tempdir().unwrap();
+    let wd = tempfile::tempdir().unwrap();
+    fs::write(
+        wf_dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "literal-reader"
+version = "1.0.0"
+
+[[rules]]
+name = "lit"
+input = ["data.txt"]
+output = ["out.txt"]
+when = "wc_lines('counts.txt') > 0"
+shell = "cp data.txt out.txt"
+"#,
+    )
+    .unwrap();
+    fs::write(wf_dir.path().join("counts.txt"), b"").unwrap();
+    fs::write(wf_dir.path().join("data.txt"), "cwd-decoy").unwrap();
+    fs::write(wd.path().join("counts.txt"), "a\nb\nc\n").unwrap();
+    fs::write(wd.path().join("data.txt"), "workdir-data").unwrap();
+    let wd_arg = wd.path().to_string_lossy().into_owned();
+
+    let (out, dry) = run_json(
+        wf_dir.path(),
+        &["dry-run", "--json", "wf.oxoflow", "-d", &wd_arg],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run must succeed: {stderr}");
+    assert_eq!(
+        checkpoint_status(&dry, "lit").as_deref(),
+        Some("run-never-completed"),
+        "literal runtime path must use -d workdir: {dry}"
+    );
+
+    let (out, run) = run_json(
+        wf_dir.path(),
+        &["run", "--json", "wf.oxoflow", "-d", &wd_arg],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run must succeed: {stderr}");
+    assert_eq!(run["status"], "completed", "{run}");
+    assert_eq!(run["results"]["succeeded"], 1, "{run}");
+    assert_eq!(run["results"]["skipped"], 0, "{run}");
+    assert_eq!(
+        fs::read_to_string(wd.path().join("out.txt")).unwrap(),
+        "workdir-data"
+    );
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(wd.path().join(".oxo-flow/checkpoint.json")).unwrap())
+            .unwrap();
+    assert!(
+        checkpoint["input_manifests"].get("lit").is_some(),
+        "executed literal rule must record its manifest: {checkpoint}"
+    );
+}
+
+/// Issue #1669 review (NICE): pair/group/value fan-out filtering defers a
+/// rule's own scatter variable instead of pruning every pre-scatter combo
+/// with an unbound `wildcard.<scatter_var>` predicate.
+#[test]
+fn sample_group_plus_scatter_wildcard_when_keeps_matching_instances() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("in.txt"), "data").unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "group-scatter-when"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "grp"
+samples = ["S1"]
+
+[[rules]]
+name = "sc"
+input = ["in.txt"]
+output = ["out/{sample}_{chr}.txt"]
+scatter = { variable = "chr", values = ["chr1", "chr2"] }
+when = "wildcard.chr == 'chr1'"
+shell = "mkdir -p out && cp in.txt out/{sample}_{chr}.txt"
+"#,
+    )
+    .unwrap();
+
+    let (out, validate) = run_json(dir.path(), &["validate", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "validate must succeed: {stderr}");
+    assert_eq!(
+        validate["missing_inputs"],
+        serde_json::json!([]),
+        "{validate}"
+    );
+
+    let (out, dry) = run_json(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run must succeed: {stderr}");
+    assert_eq!(
+        checkpoint_status(&dry, "sc_grp_S1_chr1").as_deref(),
+        Some("run-never-completed"),
+        "scatter instance matching the gate must survive pre-scatter filtering: {dry}"
+    );
+    assert_eq!(
+        checkpoint_status(&dry, "sc_grp_S1_chr2").as_deref(),
+        Some("skip-when-condition"),
+        "non-matching scatter instance must be skipped, not dropped: {dry}"
+    );
+
+    let (out, run) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run must succeed: {stderr}");
+    assert_eq!(run["status"], "completed", "{run}");
+    assert_eq!(run["results"]["succeeded"], 1, "{run}");
+    assert_eq!(run["results"]["skipped"], 1, "{run}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("out/S1_chr1.txt")).unwrap(),
+        "data"
+    );
+    assert!(!dir.path().join("out/S1_chr2.txt").exists());
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.path().join(".oxo-flow/checkpoint.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        checkpoint["when_verdicts"]["sc_grp_S1_chr1"],
+        serde_json::json!(true),
+        "{checkpoint}"
+    );
+    assert_eq!(
+        checkpoint["when_verdicts"]["sc_grp_S1_chr2"],
+        serde_json::json!(false),
+        "{checkpoint}"
+    );
+    assert!(
+        checkpoint["input_manifests"]
+            .get("sc_grp_S1_chr1")
+            .is_some(),
+        "{checkpoint}"
+    );
+}
+
+/// Issue #1669 third review: `run --samples ready -d <wd>` previously expanded
+/// the readiness scratch clone with `when_workdir = None` (falling back to the
+/// workflow dir / cwd) while dry-run resolved against `-d`. With differing
+/// count files the two surfaces selected different samples and `run` failed on
+/// a missing source. Both must select S2 and agree; when S2's gate is open in
+/// the workdir, both plan and execute it.
+#[test]
+fn samples_ready_on_run_resolves_when_reader_against_workdir_not_cwd() {
+    let wf_dir = tempfile::tempdir().unwrap();
+    fs::write(
+        wf_dir.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "samples-ready-wd"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "grp"
+samples = ["S1", "S2"]
+[sample_groups.metadata]
+input_type = "bam"
+
+[[rules]]
+name = "chk"
+input = ["data/{sample}.txt"]
+output = ["out/{sample}.txt"]
+when = "wildcard.input_type == 'bam' && wc_lines('counts/{sample}.txt') > 0"
+shell = "mkdir -p out && cp {input[0]} {output[0]}"
+"#,
+    )
+    .unwrap();
+    // Process-cwd (workflow dir) decoys: both counts are empty, which would
+    // make every chk instance when-false during readiness expansion.
+    fs::create_dir_all(wf_dir.path().join("counts")).unwrap();
+    fs::write(wf_dir.path().join("counts/S1.txt"), b"").unwrap();
+    fs::write(wf_dir.path().join("counts/S2.txt"), b"").unwrap();
+
+    // Reviewer repro: under -d, S1's gate is open but its input is missing
+    // (waiting); S2 has its input but an empty count (when-false → ready).
+    let wd = tempfile::tempdir().unwrap();
+    fs::create_dir_all(wd.path().join("counts")).unwrap();
+    fs::write(wd.path().join("counts/S1.txt"), "a\nb\nc\n").unwrap();
+    fs::write(wd.path().join("counts/S2.txt"), b"").unwrap();
+    fs::create_dir_all(wd.path().join("data")).unwrap();
+    fs::write(wd.path().join("data/S2.txt"), "workdir-data").unwrap();
+    let wd_arg = wd.path().to_string_lossy().into_owned();
+
+    let (out, dry) = run_json(
+        wf_dir.path(),
+        &[
+            "dry-run",
+            "--json",
+            "--samples",
+            "ready",
+            "-d",
+            &wd_arg,
+            "wf.oxoflow",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run ready must succeed: {stderr}");
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert!(plan_names(&dry).is_empty(), "plan must be empty: {dry}");
+    assert_eq!(
+        dry["samples"]["ready_names"],
+        serde_json::json!(["S2"]),
+        "ready resolution must read counts under -d, not process cwd: {dry}"
+    );
+
+    let (out, run) = run_json(
+        wf_dir.path(),
+        &[
+            "run",
+            "--json",
+            "--samples",
+            "ready",
+            "-d",
+            &wd_arg,
+            "wf.oxoflow",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run ready must succeed: {stderr}");
+    assert_eq!(run["status"], "completed", "{run}");
+    assert_eq!(run["results"]["succeeded"], 0, "{run}");
+    assert_eq!(run["results"]["failed"], 0, "{run}");
+    assert!(
+        !stderr.contains("missing required source"),
+        "run must not select S1 from the cwd decoy: {stderr}"
+    );
+
+    // With S2's gate also open under -d, dry-run plans the same surviving
+    // sample that run executes, and the output comes from the workdir.
+    let wd_open = tempfile::tempdir().unwrap();
+    fs::create_dir_all(wd_open.path().join("counts")).unwrap();
+    fs::write(wd_open.path().join("counts/S1.txt"), "a\nb\nc\n").unwrap();
+    fs::write(wd_open.path().join("counts/S2.txt"), "a\nb\nc\n").unwrap();
+    fs::create_dir_all(wd_open.path().join("data")).unwrap();
+    fs::write(wd_open.path().join("data/S2.txt"), "workdir-data").unwrap();
+    let open_arg = wd_open.path().to_string_lossy().into_owned();
+
+    let (out, dry_open) = run_json(
+        wf_dir.path(),
+        &[
+            "dry-run",
+            "--json",
+            "--samples",
+            "ready",
+            "-d",
+            &open_arg,
+            "wf.oxoflow",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run ready must succeed: {stderr}");
+    assert_eq!(plan_names(&dry_open), vec!["chk_grp_S2"], "{dry_open}");
+
+    let (out, run_open) = run_json(
+        wf_dir.path(),
+        &[
+            "run",
+            "--json",
+            "--samples",
+            "ready",
+            "-d",
+            &open_arg,
+            "wf.oxoflow",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run ready must succeed: {stderr}");
+    assert_eq!(run_open["status"], "completed", "{run_open}");
+    assert_eq!(run_open["results"]["succeeded"], 1, "{run_open}");
+    assert_eq!(
+        fs::read_to_string(wd_open.path().join("out/S2.txt")).unwrap(),
+        "workdir-data"
+    );
+    assert!(!wd_open.path().join("out/S1.txt").exists());
+}
+
+/// Issue #1669 third review: a malformed `regex_extract` inside a
+/// wildcard-scoped `when` must fail fast with the authoring diagnostic instead
+/// of being silently pruned during expansion now that plan-time evaluation has
+/// a workdir.
+#[test]
+fn malformed_regex_extract_in_wildcard_when_fails_fast() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "malformed-regex"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "grp"
+samples = ["S1"]
+[sample_groups.metadata]
+input_type = "bam"
+
+[[rules]]
+name = "chk"
+input = []
+output = ["out/{sample}.txt"]
+when = "wildcard.input_type == 'bam' && regex_extract('f.txt', '([', 1) > 0"
+shell = "mkdir -p out && echo ok > {output[0]}"
+"#,
+    )
+    .unwrap();
+
+    for args in [
+        &["dry-run", "--json", "wf.oxoflow"][..],
+        &["run", "--json", "wf.oxoflow"][..],
+    ] {
+        let out = oxo_flow_cmd()
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "{args:?} must fail fast on a malformed regex_extract, stderr: {stderr}"
+        );
+        assert!(
+            stderr.contains("malformed regex_extract call"),
+            "{args:?} must report the malformed call: {stderr}"
+        );
+        assert!(
+            stderr.contains("pattern does not compile"),
+            "{args:?} must identify the uncompilable pattern: {stderr}"
+        );
+    }
+    assert!(
+        !dir.path().join("out/S1.txt").exists(),
+        "malformed gate must never execute the rule"
+    );
+}

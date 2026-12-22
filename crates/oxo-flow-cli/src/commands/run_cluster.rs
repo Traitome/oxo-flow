@@ -1615,6 +1615,7 @@ async fn plan_submissions(
                         dep_rule,
                         config,
                         wildcard_values,
+                        Some(workdir),
                     ) || ck.tombstones.contains_key(&dep)
                     {
                         // Not regenerated this run — stop the cascade here.
@@ -1660,7 +1661,7 @@ async fn plan_submissions(
         for (key, value) in config.instance_bindings(name) {
             scope.insert(key, value);
         }
-        if crate::commands::run_preview::when_condition_false(rule, config, &scope) {
+        if crate::commands::run_preview::when_condition_false(rule, config, &scope, Some(workdir)) {
             gated_off.push(name.clone());
             false
         } else {

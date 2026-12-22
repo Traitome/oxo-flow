@@ -307,9 +307,10 @@ fn rule_source_linkable(
     config: &WorkflowConfig,
     wildcard_values: &HashMap<String, String>,
     when_base_dir: Option<&Path>,
+    workdir: Option<&Path>,
 ) -> bool {
     !rule.optional.is_optional()
-        && !config.when_condition_false_with_base_dir(rule, wildcard_values, when_base_dir)
+        && !config.when_condition_false_with_paths(rule, wildcard_values, when_base_dir, workdir)
         && !config.scatter_fan_out_is_empty(rule)
 }
 
@@ -433,7 +434,13 @@ impl<'a> SourceView<'a> {
             return false;
         };
         let when_base_dir = self.config.base_dir().unwrap_or(self.workdir);
-        if !rule_source_linkable(rule, self.config, self.wildcard_values, Some(when_base_dir)) {
+        if !rule_source_linkable(
+            rule,
+            self.config,
+            self.wildcard_values,
+            Some(when_base_dir),
+            Some(self.workdir),
+        ) {
             return false;
         }
         let patterns = linkable_input_patterns(rule, self.wildcard_values, self.reference_outputs);
@@ -501,6 +508,7 @@ pub(crate) fn link_workflow_sources(
         dag,
         order,
         workflow_dir,
+        workdir,
         wildcard_values,
         &reference_outputs,
     );
@@ -535,6 +543,7 @@ fn source_link_candidates(
     dag: &WorkflowDag,
     order: &[String],
     workflow_dir: &Path,
+    workdir: &Path,
     wildcard_values: &HashMap<String, String>,
     reference_outputs: &HashSet<String>,
 ) -> (BTreeSet<String>, BTreeSet<String>, Vec<String>) {
@@ -546,7 +555,13 @@ fn source_link_candidates(
         let Some(rule) = config.get_rule(name) else {
             continue;
         };
-        if !rule_source_linkable(rule, config, wildcard_values, config.base_dir()) {
+        if !rule_source_linkable(
+            rule,
+            config,
+            wildcard_values,
+            config.base_dir(),
+            Some(workdir),
+        ) {
             continue;
         }
         rules.push(rule);
@@ -810,6 +825,7 @@ shell = "python {config.tools}/tool.py --in notes/source.txt > out.txt"
             &dag,
             &order,
             tmp.path(),
+            tmp.path(),
             &HashMap::new(),
             &HashSet::new(),
         );
@@ -840,6 +856,7 @@ shell = "python {config.tools}/tool.py --in notes/source.txt > out.txt"
             &config,
             &dag,
             &order,
+            repo.path(),
             repo.path(),
             &HashMap::new(),
             &HashSet::new(),
@@ -971,6 +988,7 @@ shell = "true"
             &config,
             &dag,
             &order,
+            repo.path(),
             repo.path(),
             &HashMap::new(),
             &HashSet::new(),

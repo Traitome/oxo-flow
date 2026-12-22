@@ -3745,3 +3745,108 @@ shell = "sleep 5 && echo sib > sib.txt"
         );
     }
 }
+
+/// Issue #1669 review: the cluster plan-time `when` evaluation must resolve
+/// relative runtime-reader paths against the run workdir (`-d`), not the
+/// process cwd. The workflow dir (cwd) holds an empty count file; the
+/// selected workdir holds three lines. A cwd-resolved plan would prune the
+/// rule as `skip-when-condition` and submit nothing; the correct plan submits
+/// `chk_grp_S1`, runs it in the workdir, and records its input manifest.
+#[test]
+fn runtime_reader_when_plan_uses_cluster_workdir_not_process_cwd() {
+    let root = tempfile::tempdir().unwrap();
+    let wd = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "cluster-cwd-when"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "grp"
+samples = ["S1"]
+
+[[rules]]
+name = "chk"
+input = ["data/{sample}.txt"]
+output = ["out/{sample}.txt"]
+when = "wc_lines('counts/{sample}.txt') > 0"
+shell = "mkdir -p out && cp {input[0]} {output[0]}"
+"#,
+    )
+    .unwrap();
+    let profiles = root.path().join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(profiles.join("slurm.toml"), CLUSTER_PROFILE).unwrap();
+    std::fs::create_dir_all(root.path().join("sched")).unwrap();
+    // Process-cwd decoy: zero lines closes the gate.
+    std::fs::create_dir_all(root.path().join("counts")).unwrap();
+    std::fs::write(root.path().join("counts/S1.txt"), b"").unwrap();
+    std::fs::create_dir_all(root.path().join("data")).unwrap();
+    std::fs::write(root.path().join("data/S1.txt"), "cwd-decoy").unwrap();
+    // Selected run workdir: three lines opens the gate and holds the input.
+    std::fs::create_dir_all(wd.path().join("counts")).unwrap();
+    std::fs::write(wd.path().join("counts/S1.txt"), "a\nb\nc\n").unwrap();
+    std::fs::create_dir_all(wd.path().join("data")).unwrap();
+    std::fs::write(wd.path().join("data/S1.txt"), "workdir-data").unwrap();
+    let wd_arg = wd.path().to_string_lossy().into_owned();
+
+    // Dry-run with the profile: the rule is planned to run based on the
+    // workdir count file (not the empty cwd decoy).
+    let dry = StdCommand::new(workspace_bin("oxo-flow"))
+        .args([
+            "dry-run",
+            "wf.oxoflow",
+            "--profile",
+            "slurm",
+            "-d",
+            &wd_arg,
+            "--json",
+        ])
+        .current_dir(root.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        dry.status.success(),
+        "dry-run failed:\n{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let dry_doc: serde_json::Value =
+        serde_json::from_slice(&dry.stdout).expect("dry-run stdout must be JSON");
+    let entry = dry_doc["plan"]
+        .as_array()
+        .and_then(|plan| plan.iter().find(|e| e["name"] == "chk_grp_S1"))
+        .unwrap_or_else(|| panic!("chk_grp_S1 missing from dry-run plan: {dry_doc}"));
+    assert_eq!(
+        entry["status"], "run",
+        "plan-time runtime reader must use the -d workdir, not process cwd: {dry_doc}"
+    );
+
+    // Cluster run: the rule is submitted, runs, and records its manifest.
+    let out = run(root.path(), &["--profile", "slurm", "-d", &wd_arg]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "cluster run failed:\n{stderr}");
+    assert_eq!(
+        submitted_rules(wd.path()),
+        vec!["chk_grp_S1".to_string()],
+        "runtime when must stay true under the -d workdir and submit the rule:\n{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(wd.path().join("out/S1.txt")).unwrap(),
+        "workdir-data"
+    );
+    let ck: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(wd.path().join(".oxo-flow/checkpoint.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        ck["when_verdicts"]["chk_grp_S1"],
+        serde_json::json!(true),
+        "{ck}"
+    );
+    assert!(
+        ck["input_manifests"].get("chk_grp_S1").is_some(),
+        "cluster run must record the executed rule's input manifest: {ck}"
+    );
+}

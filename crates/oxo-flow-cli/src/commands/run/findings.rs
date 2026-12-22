@@ -898,7 +898,12 @@ pub(crate) fn missing_source_records_with_view(
         };
         // A `when`-gated-off rule never runs in this configuration — its
         // inputs are not required to exist (issue #493 stance).
-        if crate::commands::run_preview::when_condition_false(rule, config, wildcard_values) {
+        if crate::commands::run_preview::when_condition_false(
+            rule,
+            config,
+            wildcard_values,
+            Some(workdir),
+        ) {
             continue;
         }
         // A scatter rule with zero fan-out never instantiates (issue #616).

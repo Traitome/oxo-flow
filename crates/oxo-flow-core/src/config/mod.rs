@@ -603,6 +603,19 @@ impl WorkflowConfig {
         for table in &self.values {
             declared.insert(table.name.clone());
         }
+        // Scatter variables are per-rule bindings: `wildcard.<scatter_var>`
+        // resolves against each scattered instance's binding at plan and
+        // execution time (issue #1669 review). Including them in the
+        // declared vocabulary keeps W027 and the placeholder checks from
+        // treating a valid scatter predicate as an unbound key.
+        for rule in &self.rules {
+            if let Some(scatter) = &rule.scatter {
+                let variable = scatter.variable.trim();
+                if !variable.is_empty() {
+                    declared.insert(variable.to_string());
+                }
+            }
+        }
         declared
     }
 
@@ -1160,6 +1173,29 @@ impl WorkflowConfig {
         bindings
     }
 
+    /// Per-rule placeholder scope: the workflow-wide `{config.*}` values plus
+    /// this instance's own fan-out bindings (`[[values]]`, scatter, the
+    /// `[[pairs]]`/`[[sample_groups]]` combo with its metadata columns).
+    ///
+    /// The single merge every per-rule surface uses — executor spawning
+    /// (`execute_rule_with_bindings`), `when` evaluation, rendering, and
+    /// path expansion — so the instance bindings a rule was expanded with
+    /// can never drift between plan and execution. Instance bindings
+    /// override a same-named entry in `wildcard_values`, matching the
+    /// executor's merge order.
+    #[must_use]
+    pub fn rule_placeholder_values(
+        &self,
+        rule_name: &str,
+        wildcard_values: &std::collections::HashMap<String, String>,
+    ) -> std::collections::HashMap<String, String> {
+        let mut scope = wildcard_values.clone();
+        for (key, value) in self.instance_bindings(rule_name) {
+            scope.insert(key, value);
+        }
+        scope
+    }
+
     /// The output_pattern producer (template) that owns the fresh wildcard
     /// a consumer references, or `None` when the rule is not an
     /// output_pattern consumer. Works for both template names and
@@ -1251,35 +1287,76 @@ impl WorkflowConfig {
     }
 
     /// Whether the rule's `when` condition evaluates FALSE against the
-    /// merged config — the plan-time gate `run` applies (the same inputs
-    /// the CLI's `when_condition_false` used before delegating here; typed
-    /// config values win over string wildcard values; process.rs mirrors
-    /// this). `file_exists(...)` resolves against the workflow root
-    /// (issue #241). Rules with no `when` are never gated.
+    /// merged config — the plan-time gate `run` applies (typed config values
+    /// win over string wildcard values; process.rs mirrors this).
+    /// `wildcard.<key>` predicates resolve against the rule's per-instance
+    /// scope (workflow config values overlaid with `instance_bindings`), so
+    /// scatter instances are evaluated against their own binding just like
+    /// the executor's runtime gate. `file_exists(...)` resolves against the
+    /// workflow root (issue #241). Runtime-reader paths (`reads_count` /
+    /// `wc_lines` / `file_size` / `regex_extract`) require a run workdir to
+    /// resolve relative paths; without one they defer (matching
+    /// [`Self::when_condition_false_with_workdir`] with `None`) instead of
+    /// reading the process cwd. Rules with no `when` are never gated.
     pub fn when_condition_false(
         &self,
         rule: &Rule,
         wildcard_values: &std::collections::HashMap<String, String>,
     ) -> bool {
-        self.when_condition_false_with_base_dir(rule, wildcard_values, self.base_dir())
+        self.when_condition_false_with_paths(rule, wildcard_values, self.base_dir(), None)
     }
 
     /// [`Self::when_condition_false`] with an explicit `file_exists(...)`
     /// base directory. Callers sharing the `when` verdict with another
     /// surface (sample readiness, issue #1644) pass the workflow root here
     /// when the config was loaded from a file; in-memory configs can supply a
-    /// caller-chosen fallback root.
+    /// caller-chosen fallback root. Runtime-reader paths still defer when no
+    /// run workdir is supplied.
     pub fn when_condition_false_with_base_dir(
         &self,
         rule: &Rule,
         wildcard_values: &std::collections::HashMap<String, String>,
         base_dir: Option<&std::path::Path>,
     ) -> bool {
+        self.when_condition_false_with_paths(rule, wildcard_values, base_dir, None)
+    }
+
+    /// [`Self::when_condition_false`] with the run's workdir (issue #1669
+    /// review). Relative runtime-reader paths resolve under `workdir` — the
+    /// same root the executor evaluates them against — instead of the
+    /// process cwd. Missing files and pending outputs still defer at plan
+    /// time; `None` defers relative runtime-reader atoms rather than reading
+    /// the process cwd. `file_exists(...)` keeps resolving against the
+    /// workflow root.
+    pub fn when_condition_false_with_workdir(
+        &self,
+        rule: &Rule,
+        wildcard_values: &std::collections::HashMap<String, String>,
+        workdir: Option<&std::path::Path>,
+    ) -> bool {
+        self.when_condition_false_with_paths(rule, wildcard_values, self.base_dir(), workdir)
+    }
+
+    /// [`Self::when_condition_false`] with explicit `file_exists(...)` and
+    /// runtime-reader path roots.
+    pub fn when_condition_false_with_paths(
+        &self,
+        rule: &Rule,
+        wildcard_values: &std::collections::HashMap<String, String>,
+        base_dir: Option<&std::path::Path>,
+        workdir: Option<&std::path::Path>,
+    ) -> bool {
         let Some(condition) = rule.when.as_deref() else {
             return false;
         };
+        // Resolve `wildcard.<key>` predicates against this instance's merged
+        // scope, not the workflow-wide config map alone (issue #1669).
+        // Pair/group/values instances bake their bindings into `when`, but
+        // scatter instances carry `wildcard.<scatter_var>` raw, and the
+        // executor resolves it against the merged instance bindings.
+        let scope = self.rule_placeholder_values(&rule.name, wildcard_values);
         let mut config_values: std::collections::HashMap<String, toml::Value> = self.config.clone();
-        for (k, v) in wildcard_values {
+        for (k, v) in &scope {
             if let Some(key) = k.strip_prefix("config.") {
                 config_values
                     .entry(key.to_string())
@@ -1289,12 +1366,11 @@ impl WorkflowConfig {
         // Pending outputs only affect runtime READERS (issue #282 review);
         // a condition with none evaluates identically without building the
         // pending set (issue #1625 review performance).
-        let empty_wildcards = std::collections::HashMap::new();
         if !crate::executor::process::condition_has_runtime_reader_atom(condition) {
             return !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
                 condition,
                 &config_values,
-                &empty_wildcards,
+                &scope,
                 base_dir,
             );
         }
@@ -1305,10 +1381,11 @@ impl WorkflowConfig {
         // deliberately not included (issue #1625 review). The verdict is
         // deferred (true) and re-checked at execution time.
         let pending_outputs = self.pending_when_outputs();
-        !crate::executor::process::evaluate_condition_with_wildcards_base_dir_and_pending_outputs(
+        !crate::executor::process::evaluate_condition_with_workdir_base_dir_and_pending_outputs(
             condition,
             &config_values,
-            &empty_wildcards,
+            &scope,
+            workdir,
             base_dir,
             &pending_outputs,
         )

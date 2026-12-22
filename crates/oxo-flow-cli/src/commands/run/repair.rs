@@ -702,8 +702,9 @@ pub(crate) async fn repair_admission_abort(
 }
 
 /// Re-derive the plan from a just-patched workflow (issue #1265), mirroring
-/// the pre-seam prep block in `mod.rs` (the parse → CLI overrides → samples
-/// filter → profile → defaults → runtime_workdir → expansion → DAG sequence).
+/// the pre-seam prep block in `mod.rs` (the parse → CLI overrides →
+/// when_workdir → samples filter → profile → defaults → runtime_workdir →
+/// expansion → DAG sequence).
 /// Every STEP calls the shared helper `mod.rs` calls — the helpers are
 /// borrowed, never retyped; the ORDER is the one deliberate second copy, and
 /// this doc comment is its divergence ledger (issue #1352 F3):
@@ -741,6 +742,10 @@ fn rebuild_and_clear(
             .with_context(|| format!("failed to parse patched {}", workflow.display()))?;
     apply_cli_override_phase(&mut config, workflow, config_args, "run")?;
     let workflow_dir = normalize_dots(absolutize(oxo_flow_core::parent_dir(workflow))?);
+    // Issue #1669 third review: mirror prepare_config — expansion-time
+    // `when` runtime-reader paths resolve against the run workdir BEFORE
+    // `--samples ready` clones and expands the config.
+    config.when_workdir = Some(normalize_dots(absolutize(samples_base_dir)?));
     // Mirror mod.rs: apply the `--samples` selection BEFORE expansion so the
     // rebuilt plan fans out the SAME subset the user asked for. Dropping this
     // would silently run the full cohort after a repair (issue #1265 review P2,

@@ -62,6 +62,12 @@ pub(crate) fn resolve_ready_spec(
                 if report.is_none() {
                     let mut scratch = config.clone();
                     scratch.apply_defaults();
+                    // Defensive fallback for callers that have not set the
+                    // expansion workdir yet: keep expansion anchored to the
+                    // supplied base rather than the process cwd.
+                    if scratch.when_workdir.is_none() {
+                        scratch.when_workdir = Some(base_dir.to_path_buf());
+                    }
                     scratch
                         .expand_wildcards()
                         .context("failed to expand wildcard rules")?;

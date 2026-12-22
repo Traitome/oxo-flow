@@ -225,6 +225,14 @@ pub(crate) fn prepare_config(
     // linking pass's activation gate instead of reordering linking ahead of
     // planning (which needs the filtered, expanded DAG).
     let readiness_base_dir = workdir.unwrap_or(workdir_default);
+    // Issue #1669 review: expansion-time and plan-time `when` filtering
+    // resolves relative runtime-reader paths against the run workdir (or
+    // the workflow root when `-d` is absent — the default executor workdir),
+    // never process cwd. Set BEFORE `--samples ready` resolves, because its
+    // scratch clone expands wildcards and must read the same workdir the
+    // executor will use.
+    let effective_when_workdir = normalize_dots(absolutize(readiness_base_dir)?);
+    config.when_workdir = Some(effective_when_workdir.clone());
     let readiness_linked_source_dir =
         crate::commands::workdir_sources::linked_source_dir(workflow_dir, readiness_base_dir);
     if !samples_filter.is_empty()
@@ -272,6 +280,7 @@ pub(crate) fn prepare_config(
     if let Some(effective_workdir) = workdir {
         config.runtime_workdir = Some(normalize_dots(absolutize(effective_workdir)?));
     }
+    config.when_workdir = Some(effective_when_workdir);
     config
         .expand_wildcards()
         .context("failed to expand wildcard rules")?;
@@ -535,7 +544,8 @@ pub(crate) fn build_execution_plan(
     // not expand through them. Full runs apply the same seeds so consumers
     // of when-skipped producers get pruned instead of failing at runtime.
     let wildcard_values: HashMap<String, String> = config_placeholder_values(&config.config);
-    let when_false_rules = crate::commands::run_preview::when_false_rules(config, &wildcard_values);
+    let when_false_rules =
+        crate::commands::run_preview::when_false_rules(config, &wildcard_values, Some(workdir));
     // Default targets (issue #469): `target = true` rules seed the build
     // when nothing explicit was selected. Explicit -t/--module wins.
     let target = resolve_default_targets(config, &target);

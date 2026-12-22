@@ -182,6 +182,17 @@ pub(super) fn submit_command(
     // single template and the generated script submits a literal
     // `{sample}` to the scheduler.
     config.apply_defaults();
+    // The scripts run in the workflow's own directory: that is where their
+    // `logs/` directory is created below, and a relative `cd` would
+    // otherwise make the job run in whatever directory the submitter
+    // happened to use (audit finding). Resolved before expansion so the
+    // `when` runtime-reader workdir and command rendering both use it.
+    let cluster_workdir = workflow
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    config.when_workdir = Some(cluster_workdir.clone());
     config
         .expand_wildcards()
         .context("failed to expand wildcard rules")?;
@@ -230,8 +241,11 @@ pub(super) fn submit_command(
     // executor — it must prune them exactly as `run --profile` / `dry-run`
     // do, or a `when = "false"` rule carrying `scratch`/`localrule`/
     // `checkpoint` would be rejected while the runnable surfaces accept it.
-    let when_false_rules =
-        crate::commands::run_preview::when_false_rules(&config, &wildcard_values);
+    let when_false_rules = crate::commands::run_preview::when_false_rules(
+        &config,
+        &wildcard_values,
+        Some(&cluster_workdir),
+    );
     let order = if target.is_empty() {
         // When-aware closure (#882/#883), same as the `run` command:
         // raw `execution_order` would send consumers of when-gated
@@ -394,16 +408,6 @@ pub(super) fn submit_command(
             order.len()
         );
     }
-
-    // The scripts run in the workflow's own directory: that is where
-    // their `logs/` directory is created below, and a relative `cd`
-    // would otherwise make the job run in whatever directory the
-    // submitter happened to use (audit finding).
-    let cluster_workdir = workflow
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| PathBuf::from("."));
 
     // Environment resolver and submit-host SIF cache share the local
     // executor's default cache directory (issue #136 tier-2 audit; #1600).

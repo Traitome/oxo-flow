@@ -257,6 +257,7 @@ pub(crate) async fn replay_and_verify_completions(
                         config,
                         wildcard_values,
                         workdir,
+                        Some(workdir),
                     )
                 })
                 .cloned()
@@ -306,6 +307,7 @@ fn manifest_candidates(
     ck: &CheckpointState,
     config: &WorkflowConfig,
     order: &[String],
+    workdir: &Path,
     wildcard_values: &HashMap<String, String>,
     tombstone_keep: &HashSet<String>,
 ) -> Vec<ManifestCandidate> {
@@ -316,7 +318,12 @@ fn manifest_candidates(
                 return None;
             }
             let rule = config.get_rule(name)?.clone();
-            if crate::commands::run_preview::when_condition_false(&rule, config, wildcard_values) {
+            if crate::commands::run_preview::when_condition_false(
+                &rule,
+                config,
+                wildcard_values,
+                Some(workdir),
+            ) {
                 return None;
             }
             let mut scope = wildcard_values.clone();
@@ -369,7 +376,8 @@ pub(crate) async fn verify_completed_output_manifests(
     wildcard_values: &HashMap<String, String>,
     tombstone_keep: &HashSet<String>,
 ) -> Vec<ManifestVerificationFailure> {
-    let candidates = manifest_candidates(ck, config, order, wildcard_values, tombstone_keep);
+    let candidates =
+        manifest_candidates(ck, config, order, workdir, wildcard_values, tombstone_keep);
     verify_manifest_candidates(candidates, workdir).await
 }
 
@@ -391,7 +399,7 @@ async fn manifest_failure_seeds(
 ) -> Vec<String> {
     let candidates: Vec<ManifestCandidate> = {
         let ck = checkpoint.lock().await;
-        manifest_candidates(&ck, config, order, wildcard_values, tombstone_keep)
+        manifest_candidates(&ck, config, order, workdir, wildcard_values, tombstone_keep)
     };
     let failures = verify_manifest_candidates(candidates, workdir).await;
     for failure in &failures {

@@ -99,6 +99,9 @@ pub fn optional_skip_statuses(
 pub struct OptionalSkipScanner<'a> {
     config: &'a WorkflowConfig,
     base_dir: &'a std::path::Path,
+    /// Run workdir for relative runtime-reader paths in `when` (issue #1669
+    /// review); `None` defers them instead of reading the process cwd.
+    when_workdir: Option<&'a std::path::Path>,
     wildcard_values: std::collections::HashMap<String, String>,
     produced_by_rule: std::collections::HashMap<String, crate::dag::ProducedPaths>,
     exclusive_by_rule: std::collections::HashMap<String, std::collections::HashSet<String>>,
@@ -110,14 +113,30 @@ pub struct OptionalSkipScanner<'a> {
 
 impl<'a> OptionalSkipScanner<'a> {
     /// Build the scanner for an expanded config. Recording starts empty: no
-    /// planned producer has run yet.
+    /// planned producer has run yet. `base_dir` serves both as the input
+    /// existence root and the `when` runtime-reader workdir.
     #[must_use]
     pub fn new(config: &'a WorkflowConfig, base_dir: &'a std::path::Path) -> Self {
+        Self::with_workdir(config, base_dir, Some(base_dir))
+    }
+
+    /// [`Self::new`] with an explicit run workdir for relative
+    /// runtime-reader paths in `when` (issue #1669 review). Dry-run passes
+    /// its effective executor workdir here when the preview path base differs
+    /// (for example a relative `--workdir` spelling); `None` defers relative
+    /// runtime-reader atoms rather than reading the process cwd.
+    #[must_use]
+    pub fn with_workdir(
+        config: &'a WorkflowConfig,
+        base_dir: &'a std::path::Path,
+        when_workdir: Option<&'a std::path::Path>,
+    ) -> Self {
         let produced_by_rule = produced_paths_by_rule_set(config);
         let exclusive_by_rule = exclusive_outputs_by_producer_sets(&produced_by_rule);
         Self {
             config,
             base_dir,
+            when_workdir,
             wildcard_values: config_vars(config),
             produced_by_rule,
             exclusive_by_rule,
@@ -133,10 +152,11 @@ impl<'a> OptionalSkipScanner<'a> {
         if !rule.optional.is_optional() || rule.input.is_empty() {
             return None;
         }
-        if self
-            .config
-            .when_condition_false(rule, &self.wildcard_values)
-        {
+        if self.config.when_condition_false_with_workdir(
+            rule,
+            &self.wildcard_values,
+            self.when_workdir,
+        ) {
             return None;
         }
         if self.config.scatter_fan_out_is_empty(rule) {
@@ -244,6 +264,24 @@ pub fn optional_skip_statuses_with_planned_producers(
     optional_skip_statuses_with_planned_producers_and_state(config, base_dir, None)
 }
 
+/// [`optional_skip_statuses_with_planned_producers`] with an explicit run
+/// workdir for relative runtime-reader `when` paths (issue #1669 review).
+/// `None` defers relative runtime-reader atoms instead of reading the
+/// process cwd.
+#[must_use]
+pub fn optional_skip_statuses_with_planned_producers_using_workdir(
+    config: &WorkflowConfig,
+    base_dir: &std::path::Path,
+    when_workdir: Option<&std::path::Path>,
+) -> Vec<OptionalSkipStatus> {
+    optional_skip_statuses_with_planned_producers_and_state_using_workdir(
+        config,
+        base_dir,
+        None,
+        when_workdir,
+    )
+}
+
 /// [`optional_skip_statuses_with_planned_producers`] with an optional
 /// read-only checkpoint view (issue #1667 finding 4): tombstoned rules whose
 /// dependents are complete contribute no outputs, and checkpoint-preserved
@@ -255,6 +293,24 @@ pub fn optional_skip_statuses_with_planned_producers_and_state(
     base_dir: &std::path::Path,
     checkpoint: Option<&crate::executor::checkpoint::CheckpointState>,
 ) -> Vec<OptionalSkipStatus> {
+    optional_skip_statuses_with_planned_producers_and_state_using_workdir(
+        config,
+        base_dir,
+        checkpoint,
+        Some(base_dir),
+    )
+}
+
+/// [`optional_skip_statuses_with_planned_producers_and_state`] with an
+/// explicit run workdir for relative runtime-reader `when` paths (issue
+/// #1669 review).
+#[must_use]
+pub fn optional_skip_statuses_with_planned_producers_and_state_using_workdir(
+    config: &WorkflowConfig,
+    base_dir: &std::path::Path,
+    checkpoint: Option<&crate::executor::checkpoint::CheckpointState>,
+    when_workdir: Option<&std::path::Path>,
+) -> Vec<OptionalSkipStatus> {
     let wildcard_values = config_vars(config);
     let dag = crate::dag::WorkflowDag::from_config(config).ok();
     let order = dag
@@ -265,7 +321,7 @@ pub fn optional_skip_statuses_with_planned_producers_and_state(
         (Some(ck), Some(dag)) => tombstone_keep_set(ck, dag),
         _ => std::collections::HashSet::new(),
     };
-    let mut scan = OptionalSkipScanner::new(config, base_dir);
+    let mut scan = OptionalSkipScanner::with_workdir(config, base_dir, when_workdir);
     let mut statuses = Vec::new();
     let mut skipped_chain: std::collections::BTreeMap<String, String> =
         std::collections::BTreeMap::new();
@@ -273,7 +329,7 @@ pub fn optional_skip_statuses_with_planned_producers_and_state(
         let Some(rule) = config.get_rule(&name) else {
             continue;
         };
-        if config.when_condition_false(rule, &wildcard_values)
+        if config.when_condition_false_with_workdir(rule, &wildcard_values, when_workdir)
             || config.scatter_fan_out_is_empty(rule)
         {
             continue;
@@ -706,7 +762,12 @@ pub fn compute_readiness_with_probe(
         // pending-output runtime-reader semantics (issue #1644). In-memory
         // configs without a workflow root keep the legacy base_dir fallback.
         let when_base_dir = config.base_dir().unwrap_or(base_dir);
-        if config.when_condition_false_with_base_dir(rule, &wildcard_values, Some(when_base_dir)) {
+        if config.when_condition_false_with_paths(
+            rule,
+            &wildcard_values,
+            Some(when_base_dir),
+            Some(base_dir),
+        ) {
             continue;
         }
         let scoped: &[String] = config

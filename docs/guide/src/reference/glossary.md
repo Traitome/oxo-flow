@@ -193,8 +193,16 @@ reporting `completed`. `dry-run` mirrors that verdict with a non-runnable
 plan carrying `code: "OPTIONAL_DEPENDENCY"` / `kind: "optional_dependency"`
 in `blocked`. A `required = false` dependent stays best-effort and
 leaves the exit code at 0, but a required rule downstream of it still fails.
-This skipped-optional verdict is **local-executor-only**: `run --profile` does
-not evaluate `optional_inputs_missing`. See
+In the local executor, a dependent whose own `when` condition is decided false
+at plan time skips by that gate before blocked-dependency classification — it
+is a when-condition skip (`skipped` only, never `blocked` or failed), not an
+`OPTIONAL_DEPENDENCY` blocker; a runtime-reader gate that defers at plan time
+is not decided false and remains subject to blocked classification. This
+skipped-optional verdict is **local-executor-only**: `run --profile` does not
+evaluate `optional_inputs_missing`; its driver prunes plan-time gated-off
+rules before submission (omitted from cluster result counts rather than
+skipped) and propagates failed-upstream blocks before its dispatch-time
+runtime `when` gate. See
 [Optional and Required Rules](workflow-format.md#optional-and-required-rules).
 
 ---
@@ -214,8 +222,14 @@ on which rule is required and why it was blocked: a `required = false` rule
 failure leaves the run exit code at 0 (its dependents stay blocked), while a
 required non-optional rule blocked by a skipped optional upstream fails the run
 (exit code 1); a `required = false` dependent blocked by that skip also stays
-best-effort (exit 0). The skipped-optional verdict is local-executor-only —
-`run --profile` does not evaluate `optional_inputs_missing` (issue #1624).
+best-effort (exit 0). In the local executor, a rule whose own `when` condition
+is decided false at plan time is skipped by that gate before blocked
+classification, so it is a when-condition skip rather than a blocked rule; a
+runtime-reader gate that defers at plan time remains subject to blocked
+classification. The skipped-optional verdict is local-executor-only —
+`run --profile` does not evaluate `optional_inputs_missing` (issue #1624); its
+driver prunes plan-time gated-off rules before submission and propagates
+failed-upstream blocks before its dispatch-time runtime `when` gate.
 
 ---
 
