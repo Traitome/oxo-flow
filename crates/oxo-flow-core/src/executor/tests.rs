@@ -2792,6 +2792,109 @@ fn workdir_safety_blocks_tilde_user_targets() {
 }
 
 // ---------------------------------------------------------------------------
+// validate_shell_safety_in_workdir — issue #1682: `$HOME`/`${HOME}` operands
+// expand AT EXECUTION to an absolute path that is almost never the run
+// workdir, but the literal string classifies as a relative in-workdir path.
+// The validator must resolve the reference (an in-command `HOME=` binding
+// wins over the execution environment, mirroring shell precedence) and
+// classify the substituted path; anything it cannot resolve proves fails
+// closed. Non-HOME variables keep their documented cleanup-idiom treatment.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn workdir_safety_blocks_home_variable_deletion() {
+    let workdir = Path::new("/data/run");
+    // The issue's exact repro. The validator process's HOME (always set for
+    // rule shells; the execution env policy injects it) is never the run
+    // workdir, and if it is somehow unset the resolver fails closed — the
+    // assertion holds under every environment.
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"$HOME\"", workdir).is_err(),
+        "quoted $HOME operand must not classify as a relative in-workdir path"
+    );
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf $HOME", workdir).is_err(),
+        "bare $HOME operand must block"
+    );
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf ${HOME}", workdir).is_err(),
+        "braced ${{HOME}} operand must block"
+    );
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"$HOME/cache\"", workdir).is_err(),
+        "a $HOME-prefixed operand expands outside the workdir and must block"
+    );
+}
+
+#[test]
+fn workdir_safety_home_binding_precedence_and_fallbacks() {
+    let workdir = Path::new("/data/run");
+    // An in-command binding wins over the environment (shell precedence):
+    // bound to a literal path outside the workdir — blocked.
+    assert!(
+        validate_shell_safety_in_workdir("HOME=/etc rm -rf \"$HOME\"", workdir).is_err(),
+        "command-scoped HOME bound outside the workdir must block"
+    );
+    // Bound INSIDE the workdir — the same provable in-workdir cleanup any
+    // literal path gets.
+    assert!(
+        validate_shell_safety_in_workdir("HOME=/data/run/sandbox-home rm -rf \"$HOME\"", workdir)
+            .is_ok(),
+        "command-scoped HOME bound inside the workdir stays allowed"
+    );
+    // A binding value that itself expands (or substitutes) cannot be proven
+    // to land inside the workdir — fail closed.
+    assert!(
+        validate_shell_safety_in_workdir("HOME=\"$OTHER/tmp\" rm -rf \"$HOME\"", workdir).is_err(),
+        "a variable-valued HOME binding must fail closed"
+    );
+    assert!(
+        validate_shell_safety_in_workdir("HOME=$(mktemp -d) rm -rf \"$HOME\"", workdir).is_err(),
+        "a substitution-valued HOME binding must fail closed"
+    );
+}
+
+#[test]
+fn workdir_safety_non_home_variable_operands_keep_idiom_treatment() {
+    let workdir = Path::new("/data/run");
+    // The documented cleanup idioms (#637/#1603) must keep working: variables
+    // assigned in the same shell expand to workdir-relative paths there.
+    assert!(
+        validate_shell_safety_in_workdir("scratch=$(mktemp -d); rm -rf \"$scratch\"", workdir)
+            .is_ok(),
+        "the mktemp cleanup idiom stays allowed"
+    );
+    assert!(
+        validate_shell_safety_in_workdir(
+            "D=results/tmp; trap 'rm -rf \"$D\"' EXIT; mkdir -p $D",
+            workdir
+        )
+        .is_ok(),
+        "the trap cleanup idiom stays allowed"
+    );
+    // A variable merely CONTAINING the letters HOME is not a home reference —
+    // the lookahead must not swallow `$HOMEDIR`.
+    assert!(
+        validate_shell_safety_in_workdir("HOMEDIR=results/home_ref; rm -rf \"$HOMEDIR\"", workdir)
+            .is_ok(),
+        "$HOMEDIR is a distinct variable and keeps the relative treatment"
+    );
+    // `$USER` expands to a bare name — a cwd-relative operand, contained by
+    // the shell's workdir cwd. Allowed (the residual is documented: envvars-
+    // sourced operand variables are not resolved by this heuristic).
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"$USER\"", workdir).is_ok(),
+        "a bare-name variable operand stays cwd-relative and allowed"
+    );
+    // A home reference glued AFTER a relative prefix stays relative to the
+    // shell cwd — exactly what `rm` will delete at execution.
+    assert!(
+        validate_shell_safety_in_workdir("rm -rf \"x$HOME\"", workdir).is_ok(),
+        "a prefix-relative $HOME operand stays cwd-relative (x$HOME → x<home>)"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // validate_shell_safety_in_workdir — issue #637: the `trap 'rm -rf "$dir"'
 // EXIT` cleanup idiom leaves the trap string's closing apostrophe at the end
 // of the captured segment, tripping the quote-parity reject even though the

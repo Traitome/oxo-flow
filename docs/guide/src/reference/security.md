@@ -26,7 +26,7 @@ These patterns **halt execution** — the workflow will not run:
 
 | Category | Patterns Blocked | Error Code |
 |----------|-----------------|------------|
-| Recursive deletion | `rm -rf /`, `rm -rf ~`, `rm -r /` — and any `rm -rf`/`rm -r` target resolving **outside** the run workdir | E011 |
+| Recursive deletion | `rm -rf /`, `rm -rf ~`, `rm -rf "$HOME"`, `rm -r /` — and any `rm -rf`/`rm -r` target resolving **outside** the run workdir | E011 |
 | Filesystem destruction | `mkfs`, `mkswap`, `dd` to `/dev/sd*` | E011 |
 | Permission escalation | `chmod 777 /`, `chmod -R 777` | E011 |
 | Block device writes | `> /dev/sd*`, `>> /dev/sd*` | E011 |
@@ -47,6 +47,26 @@ standard defensive spelling in shell loops), and the quotes are stripped
 before the in-workdir check. Command substitution (`$(...)`, backticks),
 unbalanced quotes, and quote pairs spanning multiple operands
 (`rm -rf "a b" c`) still fail closed as unparseable.
+
+Variable references in operands are resolved, not trusted as relative
+paths (issue #1682). A `$HOME`/`${HOME}` reference expands at execution to
+an absolute path that is almost never the run workdir, so the validator
+resolves it — a command-scoped binding (`HOME=/data/run/sandbox rm -rf "$HOME"`
+wins over the environment, mirroring shell precedence) or the execution
+environment's `HOME` (rule shells always inherit it) — and classifies the
+substituted path: bound inside the workdir it passes, anything else fails
+with E011. A binding whose value itself expands (`$...`, backticks, `~`)
+or an unset `HOME` cannot be proven and fails closed. Other variables keep
+the documented relative-operand treatment (`scratch=$(mktemp -d); rm -rf
+"$scratch"` stays allowed): a variable assigned in the same shell expands
+to a workdir-relative path there, and a name that is neither bound in the
+command nor resolvable from the environment (envvars/passthrough supply,
+or a typo) is allowed but logged as a loud warning naming the variable —
+its expansion target was never verified to lie inside the workdir. Rule
+shells inherit the real `HOME` ([engine] environment policy); the shell
+safety gate is a heuristic that blocks known-dangerous targets, not a
+sandbox — move destructive steps into a script file or spell explicit
+workdir-scoped paths when in doubt.
 
 Two unbalanced trap shapes are repaired rather than rejected. In the
 single-quoted trap idiom `trap 'rm -rf "$D"' EXIT`, the closing apostrophe
