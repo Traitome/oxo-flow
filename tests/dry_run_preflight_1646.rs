@@ -7111,3 +7111,92 @@ shell = "cat data/*.txt plain.txt > out.txt"
         assert_eq!(doc["summary"]["will_skip"], 1, "args={args:?}: {doc}");
     }
 }
+
+/// Issue #1671 review: normalizing `base_dir` for snapshot keys must not
+/// change the invocation-relative `checkpoint_preview.path` / warning
+/// spelling contract that existed before #1671.
+#[test]
+fn dry_run_preserves_invocation_relative_checkpoint_path_display() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let workflow = r#"
+[workflow]
+name = "checkpoint-path-display-1671"
+version = "1.0.0"
+
+[[rules]]
+name = "step"
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#;
+    std::fs::write(dir.path().join("wf.oxoflow"), workflow).unwrap();
+    std::fs::write(sub.join("wf.oxoflow"), workflow).unwrap();
+    let abs_wf = sub.join("wf.oxoflow").to_string_lossy().into_owned();
+    let abs_checkpoint = sub
+        .join(".oxo-flow/checkpoint.json")
+        .to_string_lossy()
+        .into_owned();
+
+    let cases: Vec<(&std::path::Path, Vec<&str>, &str)> = vec![
+        (
+            dir.path(),
+            vec!["dry-run", "--json", "wf.oxoflow"],
+            "./.oxo-flow/checkpoint.json",
+        ),
+        (
+            sub.as_path(),
+            vec!["dry-run", "--json", "wf.oxoflow"],
+            "./.oxo-flow/checkpoint.json",
+        ),
+        (
+            dir.path(),
+            vec!["dry-run", "--json", "sub/wf.oxoflow"],
+            "sub/.oxo-flow/checkpoint.json",
+        ),
+        (
+            dir.path(),
+            vec!["dry-run", "--json", "./sub/wf.oxoflow"],
+            "./sub/.oxo-flow/checkpoint.json",
+        ),
+        (
+            dir.path(),
+            vec!["dry-run", "--json", "--workdir", "./sub", "sub/wf.oxoflow"],
+            "./sub/.oxo-flow/checkpoint.json",
+        ),
+        (
+            dir.path(),
+            vec!["dry-run", "--json", "--workdir", "sub/", "sub/wf.oxoflow"],
+            "sub/.oxo-flow/checkpoint.json",
+        ),
+        (
+            dir.path(),
+            vec!["dry-run", "--json", &abs_wf],
+            &abs_checkpoint,
+        ),
+    ];
+    for (cwd, args, expected) in cases {
+        let out = oxo_flow()
+            .args(&args)
+            .current_dir(cwd)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "args={args:?} failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            doc["checkpoint_preview"]["path"], expected,
+            "args={args:?}: checkpoint_preview.path must keep its invocation-relative spelling"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let warning = format!("no checkpoint at {expected}");
+        assert!(
+            stderr.contains(&warning),
+            "args={args:?}: expected {warning:?} in stderr: {stderr}"
+        );
+    }
+}

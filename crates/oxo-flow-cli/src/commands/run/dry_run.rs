@@ -562,7 +562,13 @@ async fn dry_run_command_inner(
     // Read-only: the preview classifies every rule in the execution set
     // exactly as `run` would — invalidation sources, downstream cascade,
     // and the protected remainder — without touching the checkpoint on disk.
-    let checkpoint_path = CheckpointState::default_path(base_dir);
+    // Keep the invocation-relative contract for the checkpoint path spelling
+    // (issue #1671 review): derive it from the raw `--workdir` / workflow
+    // directory as before, while `base_dir` stays normalized for I/O and the
+    // snapshot helper normalizes manifest keys independently. Both spellings
+    // resolve to the same file from the process cwd.
+    let checkpoint_path =
+        CheckpointState::default_path(workdir.as_deref().unwrap_or(&workflow_dir));
     // The preview is ALWAYS computed — with an empty state when no
     // checkpoint exists. `when` conditions can skip rules even on a fresh
     // run, so "every rule will execute" would be wrong without it.

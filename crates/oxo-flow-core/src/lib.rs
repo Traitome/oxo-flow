@@ -152,13 +152,20 @@ fn strip_cur_dir_components(path: &std::path::Path) -> std::path::PathBuf {
     normalized
 }
 
-/// Compute `path` relative to `base` after dropping `.` components from both
-/// sides (issue #1671). Glob expansion normalizes a leading `./` away, while
-/// `Path::strip_prefix` treats it as a distinct `CurDir` component, so a
-/// `./sub`-spelled base failed to strip a `sub/data/a.txt` match and produced
-/// inconsistent manifest/source keys. `..` is deliberately kept verbatim so
-/// callers that reject escaping targets (workdir source linking) still see
-/// it. Returns `None` when `path` is not under `base`.
+/// Lexically strip the component prefix `base` from `path` after dropping `.`
+/// components from both sides (issue #1671). Glob expansion normalizes a
+/// leading `./` away, while `Path::strip_prefix` treats it as a distinct
+/// `CurDir` component, so a `./sub`-spelled base failed to strip a
+/// `sub/data/a.txt` match and produced inconsistent manifest/source keys.
+///
+/// This is a component-prefix operation, not a containment or safety check:
+/// a base that normalizes to an empty path (`.`, `./`, or empty) matches
+/// every path, and `..` is preserved verbatim both in the base and in the
+/// returned remainder (so `("sub/../data/S1.fq", "sub")` returns
+/// `Some("../data/S1.fq")`). Callers that must reject escaping targets check
+/// the remainder themselves (as workdir source linking does). Returns `None`
+/// only when the normalized `base` component sequence is not a prefix of the
+/// normalized `path` sequence.
 ///
 /// # Examples
 ///
@@ -171,6 +178,14 @@ fn strip_cur_dir_components(path: &std::path::Path) -> std::path::PathBuf {
 /// assert_eq!(
 ///     oxo_flow_core::strip_prefix_normalized(Path::new("data/a.txt"), Path::new(".")),
 ///     Some(Path::new("data/a.txt").to_path_buf())
+/// );
+/// assert_eq!(
+///     oxo_flow_core::strip_prefix_normalized(Path::new("/abs/x"), Path::new(".")),
+///     Some(Path::new("/abs/x").to_path_buf())
+/// );
+/// assert_eq!(
+///     oxo_flow_core::strip_prefix_normalized(Path::new("sub/../data/S1.fq"), Path::new("sub")),
+///     Some(Path::new("../data/S1.fq").to_path_buf())
 /// );
 /// ```
 #[must_use]
@@ -197,8 +212,16 @@ mod path_spelling_tests {
             ("sub/data/a.txt", "sub", Some("data/a.txt")),
             ("data/a.txt", ".", Some("data/a.txt")),
             ("./data/a.txt", "./", Some("data/a.txt")),
+            ("data/a.txt", "", Some("data/a.txt")),
             ("/abs/sub/data/a.txt", "/abs/sub", Some("data/a.txt")),
             ("/abs/other/a.txt", "/abs/sub", None),
+            // A `.` base normalizes to an empty component sequence and
+            // matches every path; this is lexical prefix stripping, not a
+            // containment check.
+            ("/abs/x", ".", Some("/abs/x")),
+            ("../x", ".", Some("../x")),
+            // `..` stays verbatim in the remainder rather than being
+            // normalized or rejected.
             ("sub/../data/S1.fq", "sub", Some("../data/S1.fq")),
             ("sub/../data/S1.fq", "./sub/..", Some("data/S1.fq")),
         ];
