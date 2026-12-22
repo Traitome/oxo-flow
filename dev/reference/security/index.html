@@ -4658,7 +4658,7 @@ command execution.</p>
 <tbody>
 <tr>
 <td>Recursive deletion</td>
-<td><code>rm -rf /</code>, <code>rm -rf ~</code>, <code>rm -r /</code> — and any <code>rm -rf</code>/<code>rm -r</code> target resolving <strong>outside</strong> the run workdir</td>
+<td><code>rm -rf /</code>, <code>rm -rf ~</code>, <code>rm -rf "$HOME"</code>, <code>rm -r /</code> — and any <code>rm -rf</code>/<code>rm -r</code> target resolving <strong>outside</strong> the run workdir</td>
 <td>E011</td>
 </tr>
 <tr>
@@ -4705,6 +4705,25 @@ standard defensive spelling in shell loops), and the quotes are stripped
 before the in-workdir check. Command substitution (<code>$(...)</code>, backticks),
 unbalanced quotes, and quote pairs spanning multiple operands
 (<code>rm -rf "a b" c</code>) still fail closed as unparseable.</p>
+<p>Variable references in operands are resolved, not trusted as relative
+paths (issue #1682). A <code>$HOME</code>/<code>${HOME}</code> reference expands at execution to
+an absolute path that is almost never the run workdir, so the validator
+resolves it — a command-scoped binding (<code>HOME=/data/run/sandbox rm -rf "$HOME"</code>
+wins over the environment, mirroring shell precedence) or the execution
+environment's <code>HOME</code> (rule shells always inherit it) — and classifies the
+substituted path: bound inside the workdir it passes, anything else fails
+with E011. A binding whose value itself expands (<code>$...</code>, backticks, <code>~</code>)
+or an unset <code>HOME</code> cannot be proven and fails closed. Other variables keep
+the documented relative-operand treatment (<code>scratch=$(mktemp -d); rm -rf
+"$scratch"</code> stays allowed): a variable assigned in the same shell expands
+to a workdir-relative path there, and a name that is neither bound in the
+command nor resolvable from the environment (envvars/passthrough supply,
+or a typo) is allowed but logged as a loud warning naming the variable —
+its expansion target was never verified to lie inside the workdir. Rule
+shells inherit the real <code>HOME</code> ([engine] environment policy); the shell
+safety gate is a heuristic that blocks known-dangerous targets, not a
+sandbox — move destructive steps into a script file or spell explicit
+workdir-scoped paths when in doubt.</p>
 <p>Two unbalanced trap shapes are repaired rather than rejected. In the
 single-quoted trap idiom <code>trap 'rm -rf "$D"' EXIT</code>, the closing apostrophe
 rides along inside the captured operand (<code>"..." ' — five quote characters,

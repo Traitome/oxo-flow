@@ -6418,7 +6418,7 @@ below list every code the engine currently emits.</p>
 </tr>
 <tr>
 <td><code>E011</code></td>
-<td>A rule command matches a dangerous shell pattern (destructive command class). Recursive deletions (<code>rm -rf</code>/<code>rm -r</code>) are only blocked when the target resolves OUTSIDE the run workdir — pipelines may delete their own outputs (see Security model)</td>
+<td>A rule command matches a dangerous shell pattern (destructive command class). Recursive deletions (<code>rm -rf</code>/<code>rm -r</code>) are only blocked when the target resolves OUTSIDE the run workdir — pipelines may delete their own outputs. <code>$HOME</code>/<code>${HOME}</code> operand references are resolved (command-scoped binding first, then the execution environment) and blocked unless the substituted path lies inside the workdir; unresolvable variable targets fail closed or are warned loudly (see Security model)</td>
 </tr>
 <tr>
 <td><code>E013</code></td>

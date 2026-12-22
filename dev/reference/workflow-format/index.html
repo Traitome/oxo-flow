@@ -10161,7 +10161,12 @@ against the workflow config. A producer whose output is a directory
 pattern (e.g. <code>results/star/{sample}/</code>) contributes only the directory
 path itself to the candidate pool — files inside it do not match
 <code>input_groups</code> patterns (declare the producer's files as outputs to
-group them).</p>
+group them). An <strong>absolute</strong> pattern (a <code>{config.x}</code> override making
+the expanded pattern absolute, issue #425) matches producer outputs
+that share its literal directory prefix — the common shape where the
+producer's output template expands from the same absolute <code>out_dir</code>
+(issue #1675) — and emits absolute paths into <code>{input}</code>; producer
+outputs outside that prefix never match.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-46-1"><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a><span class="c1"># A multiqc-style aggregator over grouped files: one instance per</span>
 </span><span id="__span-46-2"><a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a><span class="c1"># sample, receiving every fastQC zip of that sample.</span>
 </span><span id="__span-46-3"><a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a><span class="k">[[rules]]</span>
