@@ -1102,7 +1102,9 @@ pub fn snapshot_report(
     workdir: &Path,
     checkpoint: &CheckpointState,
 ) -> Result<PathBuf> {
-    let config = WorkflowConfig::from_file(workflow_path)
+    // Secondary parse after a run that already emitted the duplicate-owner
+    // warning at setup (issue #1678).
+    let config = WorkflowConfig::from_file_without_duplicate_owner_warning(workflow_path)
         .with_context(|| format!("failed to parse {}", workflow_path.display()))?;
     let checkpoint_path = workdir.join(".oxo-flow").join("checkpoint.json");
     let generated_at = Utc::now();

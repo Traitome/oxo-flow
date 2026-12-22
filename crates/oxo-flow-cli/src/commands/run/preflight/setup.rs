@@ -144,8 +144,12 @@ pub(crate) async fn resolve_run_setup(
         } else {
             None
         };
-    let config = WorkflowConfig::from_file_with_discovery_fallback(&workflow, discovery_fallback)
-        .with_context(|| format!("failed to parse {}", workflow.display()))?;
+    let config = WorkflowConfig::from_file_with_discovery_fallback_and_workdir(
+        &workflow,
+        discovery_fallback,
+        Some(workdir_effective.as_path()),
+    )
+    .with_context(|| format!("failed to parse {}", workflow.display()))?;
 
     // ── sample_pattern discovery domain (issue #1486 A2) ────────────────
     // Captured BEFORE `--samples` filtering, which prunes `sample_groups`:
@@ -224,23 +228,25 @@ pub(crate) fn prepare_config(
     // source-linking pass will materialize there later in the run. Share the
     // linking pass's activation gate instead of reordering linking ahead of
     // planning (which needs the filtered, expanded DAG).
-    let readiness_base_dir = workdir.unwrap_or(workdir_default);
+    // Issue #1679: the effective workdir is lexical-clean absolute, matching
+    // ExecutorConfig.workdir, so symlink+`..` spellings cannot split paths.
+    let readiness_base_dir = effective_workdir(workdir, workdir_default)?;
     // Issue #1669 review: expansion-time and plan-time `when` filtering
     // resolves relative runtime-reader paths against the run workdir (or
     // the workflow root when `-d` is absent — the default executor workdir),
     // never process cwd. Set BEFORE `--samples ready` resolves, because its
     // scratch clone expands wildcards and must read the same workdir the
     // executor will use.
-    let effective_when_workdir = normalize_dots(absolutize(readiness_base_dir)?);
+    let effective_when_workdir = readiness_base_dir.clone();
     config.when_workdir = Some(effective_when_workdir.clone());
     let readiness_linked_source_dir =
-        crate::commands::workdir_sources::linked_source_dir(workflow_dir, readiness_base_dir);
+        crate::commands::workdir_sources::linked_source_dir(workflow_dir, &readiness_base_dir);
     if !samples_filter.is_empty()
         && let Some(readiness) = samples::apply_samples_filter(
             config,
             samples_filter,
             true,
-            readiness_base_dir,
+            &readiness_base_dir,
             readiness_linked_source_dir,
         )?
     {
@@ -277,8 +283,8 @@ pub(crate) fn prepare_config(
     // other expand caller (preview, validate, cluster, web) leaves this
     // unset and keeps raw emission. Absolutized so the expand.rs comparison
     // `runtime_workdir != base_dir` sees canonical forms on both sides.
-    if let Some(effective_workdir) = workdir {
-        config.runtime_workdir = Some(normalize_dots(absolutize(effective_workdir)?));
+    if let Some(explicit_workdir) = workdir {
+        config.runtime_workdir = Some(effective_workdir(Some(explicit_workdir), workdir_default)?);
     }
     config.when_workdir = Some(effective_when_workdir);
     config
@@ -366,6 +372,7 @@ pub(crate) async fn build_plan_with_repair(
     // repair path (issue #1265) re-derives them in-process after a patch.
     let target_for_repair = target.clone();
     let module_for_repair = module.to_vec();
+    let repair_samples_base_dir = effective_workdir(workdir, workdir_default)?;
     let (dag, target) = match build_dag_and_targets(config, target, module) {
         Ok(pair) => pair,
         // Pre-execution abort: nothing ran, but the summary contract still
@@ -383,7 +390,7 @@ pub(crate) async fn build_plan_with_repair(
             profile,
             checkpoint_path,
             samples_filter,
-            workdir.unwrap_or(workdir_default),
+            &repair_samples_base_dir,
             ai_recover,
             no_ai_recover,
         )

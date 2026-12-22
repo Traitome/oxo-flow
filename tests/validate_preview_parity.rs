@@ -727,3 +727,42 @@ shell = "cat plain.txt > out.txt"
         );
     }
 }
+
+/// Issue #1677: Web `validate_pipeline` and CLI `validate --json` share one
+/// missing-input classification. An optional rule with an existing and an
+/// absent input must not report the absent one as a required missing input
+/// on either surface.
+#[test]
+fn web_validate_missing_inputs_matches_cli_for_optional_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("exists.txt"), "present\n").unwrap();
+    let workflow = r#"
+[workflow]
+name = "optional-missing-parity-1677"
+version = "1.0.0"
+
+[[rules]]
+name = "opt"
+optional = true
+input = ["exists.txt", "absent.txt"]
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#;
+    std::fs::write(dir.path().join("wf.oxoflow"), workflow).unwrap();
+
+    let cli = json_stdout(dir.path(), &["validate", "--json", "wf.oxoflow"]);
+    let web =
+        oxo_flow_web::domains::workflow::service::validate_pipeline(workflow, Some(dir.path()))
+            .expect("web validate");
+
+    assert_eq!(
+        sorted_strings(&cli["missing_inputs"]),
+        Vec::<String>::new(),
+        "CLI validate excludes optional-rule missing inputs: {cli}"
+    );
+    assert_eq!(
+        web.missing_inputs,
+        sorted_strings(&cli["missing_inputs"]),
+        "web validate must match CLI validate --json missing_inputs"
+    );
+}

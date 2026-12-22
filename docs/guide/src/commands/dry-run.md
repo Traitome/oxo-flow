@@ -296,9 +296,14 @@ Rules are judged per sample:
   their names contain glob metacharacters (`qc[1]/S1/`), so readiness checks
   `workdir.join(input)` directly instead of treating them as absent patterns.
   Equivalent spellings of the workflow path or `--workdir` (`./sub`, `sub/`,
-  `sub/.`, or an absolute path) normalize to the same base before checkpoint
-  lookup and input-manifest keying, so they produce identical previews and do
-  not falsely report changed inputs (issue #1671).
+  `sub/.`, or an absolute path) normalize to the same effective base before
+  checkpoint lookup, input-manifest keying, and output checks, so they
+  produce identical plan results and do not falsely report changed inputs;
+  display fields such as `checkpoint_preview.path` and the suggested command
+  keep the invocation spelling (issues #1671, #1679). A symlink followed by
+  `..` uses the same lexical normalization as `run`'s effective workdir and
+  sidecars, so `run --workdir link/../target` and the matching `dry-run`
+  reach the same checkpoint and outputs.
 - `--samples ready` previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.
 - When **zero** samples are ready the preview is an empty no-op: the command

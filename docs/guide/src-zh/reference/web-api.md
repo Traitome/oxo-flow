@@ -316,7 +316,7 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>", "base_dir": "inputs"}
 ```
-端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入、相对输入存在性诊断和符号链接输出检查）必须是相对于工作区的路径：空字符串、`.`/`./`、末尾 `/`、绝对路径、包含 `..` 的路径分量和 NUL 字节都会被 `400 INVALID_BASE_DIR` 拒绝（目录不必存在）；它在当前用户工作区内解析。提供 `base_dir` 时，它会在格式验证之前安装到解析后的工作流上（issue #1671），因此 W020 输入存在性诊断、本端点的 `missing_inputs` 列表与 `W046` 符号链接输出检查都相对于它解析。不提供 `base_dir` 时，`missing_inputs` 与 `W046` 不进行文件系统探测（每个未解析的具体输入都会列在 `missing_inputs` 中），而共享验证器的 W020 回退到服务器进程工作目录。
+端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入、相对输入存在性诊断和符号链接输出检查）必须是相对于工作区的路径：空字符串、`.`/`./`、末尾 `/`、绝对路径、包含 `..` 的路径分量和 NUL 字节都会被 `400 INVALID_BASE_DIR` 拒绝（目录不必存在）；它在当前用户工作区内解析。提供 `base_dir` 时，它会在格式验证之前安装到解析后的工作流上（issue #1671），因此 W020 输入存在性诊断、本端点的 `missing_inputs` 列表与 `W046` 符号链接输出检查都相对于它解析。不提供 `base_dir` 时，`missing_inputs` 与 `W046` 不进行文件系统探测（每个未解析的具体输入都会列在 `missing_inputs` 中），而共享验证器的 W020 回退到服务器进程工作目录。`missing_inputs` 使用与 CLI `validate --json` 相同的核心分类（issue #1677）：可选规则、零 scatter 扇出规则、有效普通 glob、计划生产的输入和已绑定通配符实例遵循 CLI 语义，因此两个表面在相同有效基础目录下结果一致。
 
 返回与 CLI 形状一致的验证封装（issue #81）。本例中某规则声明 `input = ["reads.fastq"]`，请求设置 `base_dir: "inputs"`：
 
@@ -355,7 +355,7 @@ Content-Type: application/json
 - `errors` —— 来自共享格式验证通道的 `ValidationError` 数组：阻塞性 `E*` 诊断，以及该通道发出的警告级诊断（例如绝对路径 `W017`/`W018` 与缺失输入 `W020`）。W020 来自共享验证器，而不是本端点的 `missing_inputs` 通道，因此同一路径可能同时出现在两者中；提供 `base_dir` 时它遵循请求的 `base_dir`（issue #1671），否则回退到服务器工作目录。警告级条目不会使 `valid` 变为 false。TOML 语法错误会返回 `valid: false`，并带单个 `PARSE_ERROR` 条目及其从 1 开始的 `line`。
 - `rules` —— 声明的 `[[rules]]` 数量。
 - `dependencies` —— 各规则声明的 `depends_on` 条目总数。
-- `missing_inputs` —— 经 `{config.*}` 展开的声明输入字符串，没有任何规则生产且相对于 `base_dir` 未找到；这些值不会加上 `base_dir` 前缀。仍包含 `{...}` 通配符模板的输入、被 `when` 关闭的规则以及语法有效的 shell glob 输入会被跳过；格式错误的 glob 仍会列出。此端点的列表尚未完全对齐 CLI：它不会物化通配符绑定的路径、不会跳过 scatter 为空的规则、不会单独拆分可选规则（没有 `optional_skipped` 字段），也不会去重条目（issue #1677 跟踪对齐）；生产者匹配使用共享的展开生产者集合——见 [validate](../commands/validate.md)。
+- `missing_inputs` —— 经 `{config.*}` 展开的声明输入字符串，没有任何规则生产且相对于 `base_dir` 未找到；这些值不会加上 `base_dir` 前缀。分类与 CLI `validate --json` 共享（issue #1677）：被 `when` 关闭的规则、零 scatter 扇出规则和可选规则会被跳过；语法有效的 shell glob 输入会被跳过，而格式错误的 glob 仍会列出；仅当声明的样本域永远无法绑定时才会列出通配符模板，且已声明样本域时，具体实例通过与 dry-run 相同的展开/就绪通道物化；生产者匹配使用共享的展开生产者集合；条目按首次出现顺序去重——见 [validate](../commands/validate.md)。
 - `warnings` —— 来自共享 lint 通道的非阻塞 `ValidationError` 条目（`W*` 最佳实践发现，例如 `W001`），以及当提供 `base_dir` 时本端点相对于它检查出的 `W046` 符号链接输出警告（已存在的声明输出是绝对或 `..` 符号链接）。警告绝不影响 `valid`。
 
 每个 `ValidationError` 序列化 `code`、`message`、`rule`（`string | null`）和 `suggestion`（`string | null`），另有两个缺席时省略的可选字段：`coercion_rule`（可修复 BioTypes 违规的合成转换命令，issue #1322）和 `line`（从 1 开始的 TOML 行号，仅在 `PARSE_ERROR` 时设置）。

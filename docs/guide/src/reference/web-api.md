@@ -537,7 +537,11 @@ diagnostics, this endpoint's `missing_inputs` list, and `W046` symlink-output
 inspection all resolve relative to it. Without `base_dir`, `missing_inputs`
 and `W046` perform no filesystem probe (every unresolved concrete input is
 listed in `missing_inputs`), while the shared validator's W020 falls back to
-the server process working directory.
+the server process working directory. `missing_inputs` uses the same core
+classification as CLI `validate --json` (issue #1677): optional rules,
+zero-fan-out scatter rules, valid plain globs, produced inputs, and bound
+wildcard instances follow the CLI semantics, so the two surfaces agree for
+the same effective base directory.
 
 Returns the CLI-shaped validation envelope (issue #81). In this example a
 rule declares `input = ["reads.fastq"]` and the request sets
@@ -578,7 +582,15 @@ rule declares `input = ["reads.fastq"]` and the request sets
 - `errors` — `ValidationError` array from the shared format-validation pass: blocking `E*` diagnostics, and also the warning-severity diagnostics that pass emits (for example absolute-path `W017`/`W018` and missing-input `W020`). W020 comes from the shared validator rather than this endpoint's `missing_inputs` pass, so the same path can appear in both; it follows the request `base_dir` when supplied (issue #1671) and falls back to the server working directory otherwise. A warning-severity entry does not make `valid` false. TOML syntax failures answer `valid: false` with a single `PARSE_ERROR` entry and its 1-based `line`.
 - `rules` — count of declared `[[rules]]`.
 - `dependencies` — sum of declared `depends_on` entries across rules.
-- `missing_inputs` — `{config.*}`-expanded declared input strings that no rule produces and that were not found relative to `base_dir`; values are not prefixed with `base_dir`. Inputs still containing a `{...}` wildcard template, `when`-gated-off rules, and syntactically valid shell-glob inputs are skipped; malformed globs stay listed. This endpoint's list is not full CLI parity yet: it does not materialize wildcard-bound paths, skip scatter-empty rules, separate optional rules (there is no `optional_skipped` field), or deduplicate entries (issue #1677 tracks alignment); producer matching uses the shared expanded producer sets — see [validate](../commands/validate.md).
+- `missing_inputs` — `{config.*}`-expanded declared input strings that no rule produces and that were not found relative to `base_dir`; values are not prefixed with `base_dir`. The classification is shared with CLI `validate --json` (issue #1677):
+`when`-gated-off rules, zero-fan-out scatter rules, and optional rules are
+skipped; syntactically valid shell-glob inputs are skipped while malformed
+globs stay listed; a wildcard template is listed only when no declared
+sample domain could ever bind it, and with a declared domain the concrete
+instances are materialized through the same expansion/readiness pass
+dry-run uses; producer matching uses the shared expanded producer sets;
+entries are deduplicated in first-occurrence order — see
+[validate](../commands/validate.md).
 - `warnings` — non-blocking `ValidationError` entries from the shared lint pass (`W*` best-practice findings such as `W001`), plus `W046` symlink-output warnings from this endpoint's inspection relative to `base_dir` when supplied (an existing declared output that is an absolute or `..` symlink). Warnings never affect `valid`.
 
 Each `ValidationError` serializes `code`, `message`, `rule` (`string | null`),

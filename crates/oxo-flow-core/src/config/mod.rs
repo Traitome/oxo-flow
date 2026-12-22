@@ -30,7 +30,7 @@ pub use overrides::{
     apply_config_overrides, canonicalize_override_key, parse_config_override_pairs,
     validate_config_value,
 };
-pub use parse::resolve_rule_templates;
+pub use parse::{FileLoadOptions, resolve_rule_templates};
 
 use crate::error::{OxoFlowError, Result};
 use crate::rule::{EnvironmentSpec, Rule};

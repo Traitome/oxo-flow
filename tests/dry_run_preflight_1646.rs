@@ -7200,3 +7200,172 @@ shell = "printf ok > out.txt"
         );
     }
 }
+
+/// Issue #1679: a `--workdir` spelling containing a symlink followed by
+/// `..` must resolve checkpoints/metadata/outputs through the normalized
+/// effective workdir (the same lexical-clean path `run` uses), while the
+/// JSON `checkpoint_preview.path` keeps the invocation spelling.
+#[cfg(unix)]
+#[test]
+fn dry_run_symlink_dotdot_workdir_reaches_run_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let repo = root.join("repo");
+    let other_real = root.join("other/real");
+    let target = root.join("target");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&other_real).unwrap();
+    std::fs::create_dir_all(&target).unwrap();
+    std::os::unix::fs::symlink(&other_real, root.join("link")).unwrap();
+    std::fs::write(
+        repo.join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "symlink-dotdot-1679"
+version = "1.0.0"
+
+[[rules]]
+name = "step"
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#,
+    )
+    .unwrap();
+
+    let run = oxo_flow()
+        .args([
+            "run",
+            "--workdir",
+            "link/../target",
+            "repo/wf.oxoflow",
+            "-j",
+            "1",
+        ])
+        .current_dir(root)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let run_stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(run.status.success(), "run failed:\n{run_stderr}");
+    assert!(
+        !run_stderr.contains("output file were not found")
+            && !run_stderr.contains("output files were not found"),
+        "run must verify outputs under the same effective workdir the shell wrote:\n{run_stderr}"
+    );
+    assert!(
+        target.join("out.txt").exists(),
+        "shell must write into the lexically normalized target workdir"
+    );
+    assert!(
+        target.join(".oxo-flow/checkpoint.json").exists(),
+        "run checkpoint must live under the normalized effective workdir"
+    );
+    assert!(
+        !root.join("other/target").exists(),
+        "run sidecars/output checks must not land through the symlink+.. OS path"
+    );
+
+    let (ok, dry, dry_stderr) = json_any(
+        root,
+        &[
+            "dry-run",
+            "--json",
+            "--workdir",
+            "link/../target",
+            "repo/wf.oxoflow",
+        ],
+    );
+    assert!(ok, "dry-run failed:\n{dry_stderr}");
+    assert!(
+        !dry_stderr.contains("no checkpoint at"),
+        "dry-run must find the run checkpoint through the normalized base:\n{dry_stderr}"
+    );
+    assert_eq!(
+        dry["checkpoint_preview"]["path"], "link/../target/.oxo-flow/checkpoint.json",
+        "display path keeps the invocation spelling: {dry}"
+    );
+    assert!(
+        dry["checkpoint_preview"]["modified"].is_string(),
+        "checkpoint metadata must be read from the normalized path: {dry}"
+    );
+    assert_eq!(
+        dry["checkpoint_preview"]["plan"][0]["status"], "skip",
+        "completed rule must be recognized through the run checkpoint: {dry}"
+    );
+    assert_eq!(dry["summary"]["would_execute"], 0, "{dry}");
+}
+
+/// Issue #1679: ordinary relative spellings keep their invocation-relative
+/// checkpoint display path while lookup/metadata use the normalized path.
+#[test]
+fn dry_run_ordinary_workdir_spellings_keep_checkpoint_display() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "ordinary-spelling-1679"
+version = "1.0.0"
+
+[[rules]]
+name = "step"
+output = ["out.txt"]
+shell = "printf ok > out.txt"
+"#,
+    )
+    .unwrap();
+
+    let run = oxo_flow()
+        .args(["run", "wf.oxoflow", "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "run failed:\n{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let dry = json_stdout(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    assert_eq!(
+        dry["checkpoint_preview"]["path"], "./.oxo-flow/checkpoint.json",
+        "default spelling display: {dry}"
+    );
+    assert!(
+        dry["checkpoint_preview"]["modified"].is_string(),
+        "default spelling metadata: {dry}"
+    );
+    assert_eq!(
+        dry["checkpoint_preview"]["plan"][0]["status"], "skip",
+        "{dry}"
+    );
+
+    let run_sub = oxo_flow()
+        .args(["run", "--workdir", "./sub", "wf.oxoflow", "-j", "1"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        run_sub.status.success(),
+        "run --workdir ./sub failed:\n{}",
+        String::from_utf8_lossy(&run_sub.stderr)
+    );
+    let dry_sub = json_stdout(
+        dir.path(),
+        &["dry-run", "--json", "--workdir", "./sub", "wf.oxoflow"],
+    );
+    assert_eq!(
+        dry_sub["checkpoint_preview"]["path"], "./sub/.oxo-flow/checkpoint.json",
+        "workdir spelling display: {dry_sub}"
+    );
+    assert!(
+        dry_sub["checkpoint_preview"]["modified"].is_string(),
+        "workdir spelling metadata: {dry_sub}"
+    );
+    assert_eq!(
+        dry_sub["checkpoint_preview"]["plan"][0]["status"], "skip",
+        "{dry_sub}"
+    );
+}

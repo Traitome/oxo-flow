@@ -350,7 +350,19 @@ fn load_expanded_config(
     workdir: &Path,
 ) -> Result<WorkflowConfig> {
     let workflow_dir = oxo_flow_core::parent_dir(workflow);
-    let mut config = WorkflowConfig::from_file(workflow).with_context(|| {
+    let effective_workdir = super::effective_workdir(Some(workdir), workflow_dir)?;
+    // Secondary parse: the delegated run emits the duplicate-owner warning
+    // once (issue #1678), while expansion still evaluates runtime-reader
+    // `when` paths against the run workdir the resume uses (issue #1669).
+    let mut config = WorkflowConfig::from_file_with_options(
+        workflow,
+        oxo_flow_core::config::FileLoadOptions {
+            when_workdir: Some(&effective_workdir),
+            emit_duplicate_owner_warning: false,
+            ..Default::default()
+        },
+    )
+    .with_context(|| {
         format!(
             "failed to load workflow '{}' while reconciling recorded cluster jobs",
             workflow.display()
@@ -364,7 +376,7 @@ fn load_expanded_config(
     config.apply_defaults();
     // Issue #1669 third review: expansion resolves relative runtime-reader
     // `when` paths against the run workdir the resume actually uses.
-    config.when_workdir = Some(super::effective_workdir(Some(workdir), workflow_dir)?);
+    config.when_workdir = Some(effective_workdir);
     config
         .expand_wildcards()
         .context("failed to expand wildcard rules")?;
