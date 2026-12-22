@@ -316,7 +316,42 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>", "base_dir": "inputs"}
 ```
-返回 `{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }`。端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入及相对输入存在性诊断）必须为相对路径（不得含 `..`），并在当前用户工作区内解析。
+端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入及相对输入存在性诊断）必须为相对路径（不得含 `..`），并在当前用户工作区内解析。输入存在性相对于它检查；不提供 `base_dir` 时不运行文件系统探测，因此每个未解析的具体输入都会列在 `missing_inputs` 中。
+
+返回与 CLI 对齐的响应封装（issue #81）：
+
+```json
+{
+  "valid": true,
+  "errors": [],
+  "rules": 2,
+  "dependencies": 1,
+  "missing_inputs": ["inputs/reads.fastq"],
+  "warnings": [
+    {
+      "code": "W001",
+      "message": "workflow has no description",
+      "rule": null,
+      "suggestion": "add description = \"...\" to the [workflow] section"
+    },
+    {
+      "code": "W046",
+      "message": "declared output 'refs/reference.fa' of rule 'stage_ref' is a symlink with absolute target '/data/genome/ref.fa' — ...",
+      "rule": "stage_ref",
+      "suggestion": "replace the symlink output with a regular file (copy or reflink the target); ..."
+    }
+  ]
+}
+```
+
+- `valid` —— 未报告错误级诊断时为 `true`。
+- `errors` —— 来自共享格式验证通道的 `ValidationError` 数组：阻塞性 `E*` 诊断，以及该通道发出的警告级诊断（例如绝对路径 `W017`/`W018` 与缺失输入 `W020`）。此处的警告级条目不会使 `valid` 变为 false。TOML 语法错误会返回 `valid: false`，并带单个 `PARSE_ERROR` 条目及其从 1 开始的 `line`。
+- `rules` —— 声明的 `[[rules]]` 数量。
+- `dependencies` —— 各规则声明的 `depends_on` 条目总数。
+- `missing_inputs` —— 经 `{config.*}` 展开、没有任何规则生产且相对于 `base_dir` 未找到的输入。仍包含 `{...}` 通配符模板的输入、被 `when` 关闭的规则以及语法有效的 shell glob 输入会被跳过；格式错误的 glob 仍会列出。可选规则不会单独拆分（此端点没有 `optional_skipped` 字段）。与 CLI 共享的生产者和展开规则见 [validate](../commands/validate.md)。
+- `warnings` —— 来自共享 lint 通道的非阻塞 `ValidationError` 条目（`W*` 最佳实践发现，例如 `W001`），以及当 `base_dir` 识别出某个已存在的声明输出为绝对或 `..` 符号链接时的 `W046` 符号链接输出警告。警告绝不影响 `valid`。
+
+每个 `ValidationError` 序列化 `code`、`message`、`rule`（`string | null`）和 `suggestion`（`string | null`），另有两个缺席时省略的可选字段：`coercion_rule`（可修复 BioTypes 违规的合成转换命令，issue #1322）和 `line`（从 1 开始的 TOML 行号，仅在 `PARSE_ERROR` 时设置）。
 
 ### 准备 {#prepare}
 ```
@@ -352,7 +387,7 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>"}
 ```
-返回 `{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }`——验证错误加上 lint 级发现（例如缺少描述）。
+返回与验证（Validate）相同的 `ValidateResponse` 封装，其中 `valid: true`、`errors` 为空，lint 级发现（例如缺少描述）位于 `warnings`；`rules` 和 `dependencies` 为 `0`，`missing_inputs` 为空。
 
 ### 统计 {#stats}
 ```
