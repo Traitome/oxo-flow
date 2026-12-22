@@ -383,13 +383,30 @@ impl WorkflowConfig {
             return InstanceWhenDecision::Keep { baked: None };
         }
         let combo_values = Self::expansion_when_context(combo);
+        // A rule's own scatter variable is bound later by the scatter pass,
+        // after pair/group/value filtering (issue #1669 review). Treat
+        // `wildcard.<scatter_var>` as undecided here so a condition that
+        // depends on it cannot prune the pre-scatter instance; the verdict
+        // is re-evaluated per scatter instance at plan and execution time.
+        let deferred_scatter: Option<std::collections::HashSet<String>> = rule
+            .scatter
+            .as_ref()
+            .map(|scatter| scatter.variable.trim())
+            .filter(|variable| !variable.is_empty())
+            .map(|variable| std::collections::HashSet::from([variable.to_string()]));
         let baked = Self::bake_wildcard_when(when, combo);
         let baked = Self::bake_meta_when(&baked, &self.metadata, combo);
-        if crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+        // Resolve relative runtime-reader paths against the run workdir
+        // when the caller supplied one, falling back to the workflow root
+        // (never the process cwd) for plan-only callers.
+        let eval_workdir = self.when_workdir.as_deref().or(self.base_dir.as_deref());
+        if crate::executor::process::evaluate_condition_with_wildcards_and_base_dir_deferring(
             &baked,
             config_values,
             &combo_values,
+            eval_workdir,
             self.base_dir.as_deref(),
+            deferred_scatter.as_ref(),
         ) {
             return InstanceWhenDecision::Keep { baked: Some(baked) };
         }
@@ -397,8 +414,10 @@ impl WorkflowConfig {
             &baked,
             config_values,
             &combo_values,
+            eval_workdir,
             self.base_dir.as_deref(),
             pending_outputs,
+            deferred_scatter.as_ref(),
         )
         .unwrap_or_default();
         InstanceWhenDecision::Drop { runtime_paths }

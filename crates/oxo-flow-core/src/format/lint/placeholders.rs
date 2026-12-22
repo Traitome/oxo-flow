@@ -304,9 +304,10 @@ pub(super) fn check_unbound_when_wildcard(
     // comparison used to evaluate TRUE, running `download_sra` against
     // a literal `{accession}`). Unbound comparisons now evaluate
     // false, so a key outside the bindable vocabulary (standard
-    // pair/group keys, declared metadata, [[values]] names) makes the
-    // rule never run — worth a warning, never an error: metadata can
-    // arrive at run time via a pairs/sample_groups file.
+    // pair/group keys, declared metadata, [[values]] names, scatter
+    // variables) makes the rule never run — worth a warning, never an
+    // error: metadata can arrive at run time via a pairs/sample_groups
+    // file.
     if let Some(ref when) = rule.when
         && WHEN_WILDCARD_REF_RE.is_match(when)
     {
@@ -319,12 +320,12 @@ pub(super) fn check_unbound_when_wildcard(
             diagnostics.push(Diagnostic {
                 severity: Severity::Warning,
                 message: format!(
-                    "when references 'wildcard.{key}' but no [[pairs]]/[[sample_groups]]/[[values]] can bind it — the condition evaluates false and the rule never runs"
+                    "when references 'wildcard.{key}' but no [[pairs]]/[[sample_groups]]/[[values]]/scatter can bind it — the condition evaluates false and the rule never runs"
                 ),
                 rule: Some(rule.name.clone()),
                 code: "W027".to_string(),
                 suggestion: Some(
-                    "declare the key in a [[pairs]]/[[sample_groups]] metadata table or a [[values]] table, or check the spelling".to_string(),
+                    "declare the key in a [[pairs]]/[[sample_groups]] metadata table, a [[values]] table, or a scatter variable, or check the spelling".to_string(),
                 ),
                 coercion_rule: None,
             });

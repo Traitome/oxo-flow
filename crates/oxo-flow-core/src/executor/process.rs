@@ -6566,7 +6566,43 @@ pub fn evaluate_condition_with_wildcards_and_base_dir(
     wildcard_values: &HashMap<String, String>,
     base_dir: Option<&std::path::Path>,
 ) -> bool {
-    let mut eval = ConditionEval::new(config_values, wildcard_values, base_dir, None, None, false);
+    evaluate_condition_with_wildcards_and_base_dir_deferring(
+        condition,
+        config_values,
+        wildcard_values,
+        None,
+        base_dir,
+        None,
+    )
+}
+
+/// [`evaluate_condition_with_wildcards_and_base_dir`] with an optional run
+/// `workdir` for relative runtime-reader paths and a set of `wildcard.<key>`
+/// names treated as **undecided** (issue #1669 review). Pre-scatter
+/// pair/group/value filtering uses this for the rule's own scatter variable:
+/// the variable is bound later by scatter expansion, so a condition
+/// mentioning it must not prune the pre-scatter instance (Kleene
+/// composition keeps `&& false` / `|| true` decisions intact; the verdict
+/// is re-evaluated per scatter instance at plan and execution time).
+/// Plan-time semantics apply: missing files and pending outputs defer.
+pub fn evaluate_condition_with_wildcards_and_base_dir_deferring(
+    condition: &str,
+    config_values: &HashMap<String, toml::Value>,
+    wildcard_values: &HashMap<String, String>,
+    workdir: Option<&std::path::Path>,
+    base_dir: Option<&std::path::Path>,
+    deferred_wildcards: Option<&std::collections::HashSet<String>>,
+) -> bool {
+    let mut eval = ConditionEval::new(
+        config_values,
+        wildcard_values,
+        base_dir,
+        workdir,
+        None,
+        false,
+    )
+    .with_plan_time(true)
+    .with_deferred_wildcards(deferred_wildcards);
     evaluate_condition_inner(condition.trim(), &mut eval, false).into_bool()
 }
 
@@ -6607,7 +6643,8 @@ pub fn evaluate_condition_decided_false(
     wildcard_values: &HashMap<String, String>,
     base_dir: Option<&std::path::Path>,
 ) -> bool {
-    let mut eval = ConditionEval::new(config_values, wildcard_values, base_dir, None, None, false);
+    let mut eval = ConditionEval::new(config_values, wildcard_values, base_dir, None, None, false)
+        .with_plan_time(true);
     evaluate_condition_inner(condition.trim(), &mut eval, false) == ConditionVerdict::No
 }
 
@@ -6639,6 +6676,12 @@ pub fn condition_statically_disabled(
 /// overwrite — so the stale value cannot decide the gate at plan time. The
 /// caller decides the run-root for relative pending paths the way they
 /// appear in the config; atom paths expand the same way.
+///
+/// This legacy no-workdir form defers relative runtime-reader atoms instead
+/// of resolving them against the process cwd; prefer
+/// [`evaluate_condition_with_workdir_base_dir_and_pending_outputs`] with the
+/// run's workdir so existing files can be read under the run root. Missing
+/// files still defer at plan time.
 pub fn evaluate_condition_with_wildcards_base_dir_and_pending_outputs(
     condition: &str,
     config_values: &HashMap<String, toml::Value>,
@@ -6646,14 +6689,39 @@ pub fn evaluate_condition_with_wildcards_base_dir_and_pending_outputs(
     base_dir: Option<&std::path::Path>,
     pending_outputs: &[String],
 ) -> bool {
+    evaluate_condition_with_workdir_base_dir_and_pending_outputs(
+        condition,
+        config_values,
+        wildcard_values,
+        None,
+        base_dir,
+        pending_outputs,
+    )
+}
+
+/// [`evaluate_condition_with_wildcards_base_dir_and_pending_outputs`] with
+/// the run's **workdir** for relative runtime-reader paths (issue #1669
+/// review). A missing file (or a pending output) still defers at plan time;
+/// when `workdir` is `None`, relative runtime-reader atoms defer instead of
+/// falling back to the engine process's cwd. Absolute paths evaluate
+/// directly as before.
+pub fn evaluate_condition_with_workdir_base_dir_and_pending_outputs(
+    condition: &str,
+    config_values: &HashMap<String, toml::Value>,
+    wildcard_values: &HashMap<String, String>,
+    workdir: Option<&std::path::Path>,
+    base_dir: Option<&std::path::Path>,
+    pending_outputs: &[String],
+) -> bool {
     let mut eval = ConditionEval::new(
         config_values,
         wildcard_values,
         base_dir,
-        None,
+        workdir,
         Some(pending_outputs),
         false,
-    );
+    )
+    .with_plan_time(true);
     evaluate_condition_inner(condition.trim(), &mut eval, false).into_bool()
 }
 
@@ -6667,8 +6735,9 @@ pub fn evaluate_condition_with_wildcards_base_dir_and_pending_outputs(
 /// means the gate's precondition is not met). Callers without a workdir
 /// (plan contexts) get the deferred semantics of
 /// [`evaluate_condition_with_wildcards_and_base_dir`] instead: a missing
-/// file leaves the atom **true** so instances survive expansion and the
-/// verdict is made at execution time.
+/// file — and any relative path, which has no run root without a workdir —
+/// leaves the atom **true** (deferred) so instances survive expansion and
+/// the verdict is made at execution time.
 pub fn evaluate_condition_with_workdir_and_base_dir(
     condition: &str,
     config_values: &HashMap<String, toml::Value>,
@@ -6683,7 +6752,8 @@ pub fn evaluate_condition_with_workdir_and_base_dir(
         workdir,
         None,
         false,
-    );
+    )
+    .with_plan_time(workdir.is_none());
     evaluate_condition_inner(condition.trim(), &mut eval, false).into_bool()
 }
 
@@ -6720,8 +6790,10 @@ pub fn plan_time_runtime_file_dependencies(
         condition,
         config_values,
         wildcard_values,
+        None,
         base_dir,
         pending_outputs,
+        None,
     )
     .map(|paths| paths.into_iter().map(|entry| entry.path).collect())
 }
@@ -6746,8 +6818,10 @@ pub(crate) fn plan_time_runtime_file_dependencies_detailed(
     condition: &str,
     config_values: &HashMap<String, toml::Value>,
     wildcard_values: &HashMap<String, String>,
+    workdir: Option<&std::path::Path>,
     base_dir: Option<&std::path::Path>,
     pending_outputs: &[String],
+    deferred_wildcards: Option<&std::collections::HashSet<String>>,
 ) -> Option<Vec<DeferredRuntimePath>> {
     let condition = condition.trim();
     // Fast path: a condition with no runtime file atom cannot defer.
@@ -6755,8 +6829,16 @@ pub(crate) fn plan_time_runtime_file_dependencies_detailed(
         return None;
     }
     // Only a decided-false plan-time verdict was dropped.
-    let mut normal =
-        ConditionEval::new(config_values, wildcard_values, base_dir, None, None, false);
+    let mut normal = ConditionEval::new(
+        config_values,
+        wildcard_values,
+        base_dir,
+        workdir,
+        None,
+        false,
+    )
+    .with_plan_time(true)
+    .with_deferred_wildcards(deferred_wildcards);
     if evaluate_condition_inner(condition, &mut normal, false) != ConditionVerdict::No {
         return None;
     }
@@ -6767,10 +6849,12 @@ pub(crate) fn plan_time_runtime_file_dependencies_detailed(
         config_values,
         wildcard_values,
         base_dir,
-        None,
+        workdir,
         Some(pending_outputs),
         true,
-    );
+    )
+    .with_plan_time(true)
+    .with_deferred_wildcards(deferred_wildcards);
     if evaluate_condition_inner(condition, &mut probe, false) == ConditionVerdict::No {
         return None;
     }
@@ -6807,6 +6891,13 @@ struct ConditionEval<'a> {
     workdir: Option<&'a std::path::Path>,
     pending_outputs: Option<&'a [String]>,
     defer_missing_file_exists: bool,
+    /// Plan-time phase: missing runtime-reader files (and pending outputs)
+    /// defer instead of failing closed, even when a workdir is known.
+    plan_time: bool,
+    /// `wildcard.<key>` names whose truth value is not decided in the
+    /// current phase (the rule's scatter variable during pre-scatter
+    /// filtering). References to them evaluate `Deferred`.
+    deferred_wildcards: Option<&'a std::collections::HashSet<String>>,
     deferred_paths: Vec<DeferredRuntimePath>,
 }
 
@@ -6826,8 +6917,28 @@ impl<'a> ConditionEval<'a> {
             workdir,
             pending_outputs,
             defer_missing_file_exists,
+            plan_time: false,
+            deferred_wildcards: None,
             deferred_paths: Vec::new(),
         }
+    }
+
+    fn with_plan_time(mut self, plan_time: bool) -> Self {
+        self.plan_time = plan_time;
+        self
+    }
+
+    fn with_deferred_wildcards(
+        mut self,
+        deferred_wildcards: Option<&'a std::collections::HashSet<String>>,
+    ) -> Self {
+        self.deferred_wildcards = deferred_wildcards;
+        self
+    }
+
+    fn wildcard_is_deferred(&self, key: &str) -> bool {
+        self.deferred_wildcards
+            .is_some_and(|deferred| deferred.contains(key.trim()))
     }
 
     fn record_deferred_path(&mut self, path: &str) {
@@ -6962,6 +7073,9 @@ fn evaluate_condition_inner(
                 None => Some(0),
             }
         } else if let Some(key) = inner.strip_prefix("wildcard.") {
+            if eval.wildcard_is_deferred(key) {
+                return ConditionVerdict::Deferred;
+            }
             eval.wildcard_values
                 .get(key.trim())
                 .map(|v| v.chars().count() as i64)
@@ -7076,6 +7190,7 @@ fn evaluate_condition_inner(
             eval.wildcard_values,
             eval.workdir,
             eval.pending_outputs,
+            eval.plan_time,
         ) {
             Ok(candidate) => candidate,
             Err(deferral) => {
@@ -7134,6 +7249,7 @@ fn evaluate_condition_inner(
             eval.wildcard_values,
             eval.workdir,
             eval.pending_outputs,
+            eval.plan_time,
         ) {
             Ok(candidate) => candidate,
             Err(deferral) => {
@@ -7166,6 +7282,9 @@ fn evaluate_condition_inner(
                 ));
             }
             if let Some(key) = lhs.strip_prefix("wildcard.") {
+                if eval.wildcard_is_deferred(key) {
+                    return ConditionVerdict::Deferred;
+                }
                 return ConditionVerdict::decided(compare_wildcard_value(
                     eval.wildcard_values.get(key),
                     op,
@@ -7200,6 +7319,9 @@ fn evaluate_condition_inner(
         // expansion kept are baked with their per-instance values, so this
         // strict rule only vetoes rules whose wildcard reference is
         // genuinely unresolvable.
+        if eval.wildcard_is_deferred(key) {
+            return ConditionVerdict::Deferred;
+        }
         return ConditionVerdict::decided(match eval.wildcard_values.get(key) {
             Some(v) => !v.is_empty() && v != "false" && v != "0",
             None => false,
@@ -7478,19 +7600,24 @@ struct RuntimePathDeferral {
 /// this run's producer will overwrite). `Err(RuntimePathDeferral)` carries
 /// the deferred verdict plus the pending/stale classification; otherwise
 /// the candidate path is returned.
+///
+/// Relative paths never fall back to the engine process's cwd: without a
+/// workdir they defer as unresolvable (issue #1669 review), because a
+/// run-relative file belongs under the run workdir (what the executor
+/// uses), not wherever the CLI happened to start. A file that is missing
+/// (or matches `pending_outputs`) also defers while evaluating at plan
+/// time (`workdir.is_none() || pending_outputs.is_some()`); execution-time
+/// callers pass a workdir with no pending set and fail closed on missing
+/// files instead.
 fn resolve_runtime_path(
     raw_path: &str,
     wildcard_values: &HashMap<String, String>,
     workdir: Option<&std::path::Path>,
     pending_outputs: Option<&[String]>,
+    plan_time: bool,
 ) -> std::result::Result<PathBuf, RuntimePathDeferral> {
     let expanded = crate::wildcard::expand_pattern(raw_path, wildcard_values)
         .unwrap_or_else(|_| raw_path.to_string());
-    let candidate = if Path::new(&expanded).is_absolute() {
-        PathBuf::from(&expanded)
-    } else {
-        workdir.map_or_else(|| PathBuf::from(&expanded), |root| root.join(&expanded))
-    };
     // Plan-time deferral: the referenced output cannot exist yet, or it
     // exists only as a previous run's leftover that this run's producer
     // will overwrite (`pending_outputs`). Pending outputs are concrete
@@ -7500,10 +7627,23 @@ fn resolve_runtime_path(
     // the Deferred verdict so W047 names the concrete target, attributes
     // its producer, and does not tell the user to pre-create a pending
     // output.
-    let exists = candidate.exists();
     let pending = pending_outputs
         .is_some_and(|pending| pending.iter().any(|p| path_matches_output(&expanded, p)));
-    if workdir.is_none() && (!exists || pending) {
+    let candidate = if Path::new(&expanded).is_absolute() {
+        Some(PathBuf::from(&expanded))
+    } else {
+        workdir.map(|root| root.join(&expanded))
+    };
+    let Some(candidate) = candidate else {
+        return Err(RuntimePathDeferral {
+            verdict: ConditionVerdict::Deferred,
+            path: expanded,
+            pending,
+            stale: false,
+        });
+    };
+    let exists = candidate.exists();
+    if pending || (plan_time && !exists) {
         return Err(RuntimePathDeferral {
             verdict: ConditionVerdict::Deferred,
             path: expanded,

@@ -2771,6 +2771,32 @@ fn lint_when_bindable_wildcard_keys_are_silent() {
     );
 }
 
+/// Issue #1669 review: a rule's own `scatter.variable` is a valid
+/// `wildcard.<key>` binding (evaluated per scatter instance at plan and
+/// execution time), so W027 must not claim the rule never runs.
+#[test]
+fn lint_scatter_wildcard_when_is_silent() {
+    let toml = r#"
+        [workflow]
+        name = "test"
+
+        [[rules]]
+        name = "sc"
+        input = ["in.txt"]
+        output = ["out/{chr}.txt"]
+        scatter = { variable = "chr", values = ["chr1", "chr2"] }
+        when = "wildcard.chr == 'chr1'"
+        shell = "echo hi"
+    "#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let diagnostics = lint_format(&config, None);
+    let w027: Vec<&Diagnostic> = diagnostics.iter().filter(|d| d.code == "W027").collect();
+    assert!(
+        w027.is_empty(),
+        "a rule's own scatter variable must satisfy W027: {diagnostics:?}"
+    );
+}
+
 #[test]
 fn lint_declared_sample_sources_are_silent() {
     // sample_pattern, sample groups, pairs, values tables, and engine

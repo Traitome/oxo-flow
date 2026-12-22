@@ -479,6 +479,10 @@ pub struct PreviewOptions<'a> {
     pub optional_skip_gate: bool,
     /// Precomputed strict output verification preview.
     pub strict_verification: Option<&'a StrictVerificationPreview>,
+    /// Run workdir for relative runtime-reader paths in `when` (issue #1669
+    /// review). `None` falls back to the preview's `workdir` argument; dry-run
+    /// passes its normalized `executor_workdir` explicitly.
+    pub when_workdir: Option<&'a Path>,
 }
 
 /// Tombstone-aware skip set: tombstoned rules whose dependents are all still
@@ -542,6 +546,7 @@ pub fn preview_run_plan_with(
     resume_failed: bool,
     options: PreviewOptions<'_>,
 ) -> RunPreview {
+    let when_workdir = options.when_workdir.or(Some(workdir));
     let completed_original: std::collections::BTreeSet<String> = ck.completed_rules.clone();
     let mut clone = ck.clone();
     // `--resume-failed` re-executes failed rules: `run` clears the failed
@@ -558,15 +563,19 @@ pub fn preview_run_plan_with(
     if rerun {
         let mut plan = Vec::with_capacity(order.len());
         let mut will_skip = 0usize;
-        let mut optional_scan = oxo_flow_core::readiness::OptionalSkipScanner::new(config, workdir);
+        let mut optional_scan = oxo_flow_core::readiness::OptionalSkipScanner::with_workdir(
+            config,
+            workdir,
+            when_workdir,
+        );
         let mut optional_skips: Vec<oxo_flow_core::readiness::OptionalSkipStatus> = Vec::new();
         let mut skipped_chain: std::collections::BTreeMap<String, String> =
             std::collections::BTreeMap::new();
         for name in order {
             let rule = config.get_rule(name);
-            let status = if rule
-                .is_some_and(|rule| when_condition_false(rule, config, wildcard_values))
-            {
+            let status = if rule.is_some_and(|rule| {
+                when_condition_false(rule, config, wildcard_values, when_workdir)
+            }) {
                 RuleStatus::SkippedByWhen
             } else {
                 // The executor evaluates the optional-input gate before
@@ -651,7 +660,7 @@ pub fn preview_run_plan_with(
     //    remain in the order (pre-built input file exists) are NOT excluded —
     //    they stay seeds and cascade into completed downstream (issue #1630
     //    re-review parity with reconcile).
-    let (_, when_skipped) = when_skipped_rules(config, dag, wildcard_values, workdir);
+    let (_, when_skipped) = when_skipped_rules(config, dag, wildcard_values, workdir, when_workdir);
     let interrupted_seeds: HashSet<String> = ck
         .stale_interrupted_rule_names()
         .into_iter()
@@ -775,6 +784,7 @@ pub fn preview_run_plan_with(
                 config,
                 wildcard_values,
                 workdir,
+                when_workdir,
             )
         })
         .cloned()
@@ -791,13 +801,15 @@ pub fn preview_run_plan_with(
     let order_set: HashSet<&str> = order.iter().map(String::as_str).collect();
     let mut plan = Vec::with_capacity(order.len());
     let mut will_skip = 0usize;
-    let mut optional_scan = oxo_flow_core::readiness::OptionalSkipScanner::new(config, workdir);
+    let mut optional_scan =
+        oxo_flow_core::readiness::OptionalSkipScanner::with_workdir(config, workdir, when_workdir);
     let mut optional_skips: Vec<oxo_flow_core::readiness::OptionalSkipStatus> = Vec::new();
     let mut skipped_chain: std::collections::BTreeMap<String, String> =
         std::collections::BTreeMap::new();
     for name in order {
         let rule = config.get_rule(name);
-        let status = if rule.is_some_and(|rule| when_condition_false(rule, config, wildcard_values))
+        let status = if rule
+            .is_some_and(|rule| when_condition_false(rule, config, wildcard_values, when_workdir))
         {
             // Evaluated exactly like run does (typed config values win over
             // string wildcard values); a false condition dominates every
@@ -1056,6 +1068,7 @@ pub(crate) fn will_run_seed(
     config: &WorkflowConfig,
     wildcard_values: &HashMap<String, String>,
     workdir: &Path,
+    when_workdir: Option<&Path>,
 ) -> bool {
     if !completed_rules.contains(name) {
         return true;
@@ -1063,7 +1076,7 @@ pub(crate) fn will_run_seed(
     !tombstone_keep.contains(name)
         && !config
             .get_rule(name)
-            .is_some_and(|rule| when_condition_false(rule, config, wildcard_values))
+            .is_some_and(|rule| when_condition_false(rule, config, wildcard_values, when_workdir))
         && config
             .get_rule(name)
             .is_some_and(|rule| !rule_outputs_exist(rule, workdir, wildcard_values))
@@ -1559,21 +1572,24 @@ pub(crate) fn when_condition_false(
     rule: &Rule,
     config: &WorkflowConfig,
     wildcard_values: &HashMap<String, String>,
+    workdir: Option<&Path>,
 ) -> bool {
-    config.when_condition_false(rule, wildcard_values)
+    config.when_condition_false_with_workdir(rule, wildcard_values, workdir)
 }
 
 /// Every rule whose template `when` evaluates false under the merged
 /// config — the seed set both `run` and `dry-run` prune their plans with
-/// (#882/#883, issue #247).
+/// (#882/#883, issue #247). `workdir` is the run workdir used for relative
+/// runtime-reader `when` paths (issue #1669 review).
 pub(crate) fn when_false_rules(
     config: &WorkflowConfig,
     wildcard_values: &HashMap<String, String>,
+    workdir: Option<&Path>,
 ) -> std::collections::HashSet<String> {
     config
         .rules
         .iter()
-        .filter(|rule| when_condition_false(rule, config, wildcard_values))
+        .filter(|rule| when_condition_false(rule, config, wildcard_values, workdir))
         .map(|rule| rule.name.clone())
         .collect()
 }
@@ -1590,8 +1606,9 @@ pub(crate) fn when_skipped_rules(
     dag: &WorkflowDag,
     wildcard_values: &HashMap<String, String>,
     workdir: &Path,
+    when_workdir: Option<&Path>,
 ) -> (HashSet<String>, HashSet<String>) {
-    let direct = when_false_rules(config, wildcard_values);
+    let direct = when_false_rules(config, wildcard_values, when_workdir);
     // The DAG-level full-order predicate is the same source-aware one
     // `run`/`dry-run` use (`run_workdir_check`); its second element is the
     // set of newly-pruned dependents (the direct seeds stay in order).
@@ -1780,7 +1797,7 @@ shell = "echo hi > {output[0]}"
         // Gate is true regardless of process cwd (this test process's cwd is
         // the repo root, which has no panel.bed).
         assert!(
-            !when_condition_false(rule, &config, &wildcard_values),
+            !when_condition_false(rule, &config, &wildcard_values, Some(dir.path())),
             "gate must resolve panel.bed against the workflow root, not cwd"
         );
 
@@ -1797,7 +1814,7 @@ shell = "echo hi > {output[0]}"
         let prev = std::env::current_dir().unwrap();
         std::env::set_current_dir(elsewhere.path()).unwrap();
         let _restore = crate::commands::RestoreCwd(prev);
-        let verdict = when_condition_false(rule, &config, &wildcard_values);
+        let verdict = when_condition_false(rule, &config, &wildcard_values, Some(dir.path()));
         drop(_restore);
         drop(_cwd);
         assert!(!verdict, "changing the process cwd must not flip the gate");

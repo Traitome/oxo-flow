@@ -2298,10 +2298,13 @@ the optional producer. To keep a dependent best-effort, declare
 `required = false` on it (the block is reported but the run exits 0 — note
 that a required rule downstream of that best-effort rule is still blocked and
 fails); make the dependent optional (or gate it with a `when` condition so the
-rule evaluates its own gate first — a `when`-false dependent is skipped by
-that gate before blocked-dependency classification in both `dry-run` and
-`run`); give an `optional = "any"` rule an unconditional fallback input so it
-still produces its output; or consume the optional output only when present.
+rule evaluates its own gate first — in the local executor a dependent whose
+gate is decided false at plan time is skipped by that gate before
+blocked-dependency classification in both `dry-run` and `run`; runtime-reader
+conditions that defer at plan time remain subject to the blocked check, and
+`run --profile` prunes plan-time gated-off rules from submission); give an
+`optional = "any"` rule an unconditional fallback input so it still produces
+its output; or consume the optional output only when present.
 
 In the **local executor**, a dependent whose own `when` condition is decided
 false at plan time is skipped by that gate before blocked-dependency
@@ -3598,7 +3601,7 @@ shell = "fastqc {input[0]} -o qc/"
 | `file_exists("path")` | `file_exists("panel.bed")` | File existence test. Relative paths resolve against the **workflow root** (the workflow file's directory), not the process working directory, and every evaluation site (plan time, execution re-check, config-change analysis) resolves the same way. In per-instance predicates (`wildcard.<key>` / `{meta.<column>}`) it is evaluated at **plan time** — the instance set is fixed when the DAG is built, so files produced mid-run cannot gate instances. Dropping a per-instance rule because its `file_exists` target is missing (or a runtime reader sees only a stale pending output) emits warning `W047` naming the rule, `wildcard.*`/`{meta.*}` context, condition, expanded concrete missing path(s), and producer attribution — only positive, non-pending missing targets are offered for pre-creation (a missing target under `!` is already satisfied and omitted); pending outputs match concrete instantiated instance paths (not raw templates), and stale pending reads — including under `!` — warn with pending-output (non-pre-create) wording; runtime `output_pattern` consumers warn with runtime-phase wording, and `dry-run --json`/`run --json` expose `plan_warnings`. A non-wildcard rule-level `when` is not filtered at plan time and does not emit W047. Workarounds: pre-create only positive missing paths before planning, arrange inputs so they exist when the gate is evaluated, or express the gate with plan-time values (`{meta.*}`/`config.*`) or an execution-time `config` gate instead |
 | `reads_count("path")` / `wc_lines("path")` / `file_size("path")` | `reads_count('trimmed/{sample}.fq.gz') > config.min_reads` | Data-dependent gates — count FASTQ records (4-line records, plain or `.gz`), text lines of the decompressed content (plain or `.gz`), or file bytes in the **run workdir** at execution time. See [Data-Dependent `when` Gates](#data-dependent-when-gates) |
 | `regex_extract("path", "pattern", group?)` | `regex_extract('alignment/{sample}.flagstat', '(\\d+) \\+ \\d+ mapped', 1) > config.min_mapped_reads` | Data-dependent gate — parse an integer out of a text report's first regex match. `group` defaults to 0 (the whole match — the pattern must then match a bare number); use group 1+ to extract a number embedded in surrounding text (samtools flagstat's mapped count, bcftools-stats record counts). The captured text must parse as an integer; missing file / no match / non-numeric capture fail closed at execution time. Malformed calls (wrong arity, non-numeric group, uncompilable pattern) are flagged as W030 |
-| `wildcard.<key> == "value"` | `wildcard.control != ""` | Per-instance pair/group wildcard comparison (`pair_id`, `experiment`, `control`, `tumor`, `normal`, `experiment_type`, `tumor_type`, `group`, `sample`, plus any `metadata` keys declared on `[[pairs]]` / `[[sample_groups]]` and `[[values]]` table names) — evaluated per expansion combo at DAG build time; non-matching instances never enter the DAG (snakemake-style morphing) |
+| `wildcard.<key> == "value"` | `wildcard.control != ""` | Per-instance wildcard comparison (`pair_id`, `experiment`, `control`, `tumor`, `normal`, `experiment_type`, `tumor_type`, `group`, `sample`, plus any `metadata` keys declared on `[[pairs]]` / `[[sample_groups]]`, `[[values]]` table names, and a rule's own `scatter.variable`) — pair/group/value instances are filtered per expansion combo at DAG build time (non-matching instances never enter the DAG, snakemake-style morphing); a rule's own `scatter.variable` is bound after that filtering, so non-matching scatter instances stay in the DAG and are reported `skip-when-condition` / skipped at plan and execution instead of being dropped at expansion (including rules that also fan out by pairs/groups/values). Runtime-reader paths resolve under the run workdir at plan and execution time, or defer when no workdir is known |
 | `{meta.<column>} == "value"` | `{meta.endedness} == 'SE'` | Per-instance sample-metadata comparison (see [Sample Metadata](#sample-metadata-metadata_file)) — baked and evaluated per instance at plan time; instances whose gate evaluates false never enter the DAG. A missing row or column renders `''` in a comparison (a closed gate) |
 | `!<expr>` | `!config.skip` | Logical NOT |
 | `<expr> && <expr>` | `config.run_qc && config.min_cov >= 20` | Logical AND |
@@ -3628,8 +3631,12 @@ shell = "caller --input {input[0]} --output {output[0]}"
 
 - **Path resolution** — relative paths join against the run **workdir**;
   absolute paths pass through. `{sample}` and other wildcards expand from
-  the instance context before the read. When `--workdir` differs from the
-  workflow directory, workflow-shipped files are anchored automatically:
+  the instance context before the read. Plan-time preview/submission gates
+  resolve these relative paths against the same run **workdir** (or defer
+  when no workdir is known), never the engine process's current working
+  directory; a missing file still defers at plan time. When `--workdir`
+  differs from the workflow directory, workflow-shipped files are anchored
+  automatically:
   relative env file specs (`conda`/`mamba`/`pixi`/`venv_requirements`),
   rule scripts, `input_groups` scan patterns, and `[[references]].source`
   resolve against the workflow directory. `{input}` / `{log}` in rule
@@ -3715,13 +3722,19 @@ other cohorts omit the key entirely.
 > **Note:** this is a behavioral contract, not an oversight. An unbound
 > comparison historically evaluated `true`, which ran SRA-download rules
 > against literal `{accession}` placeholders for FASTQ cohorts (live
-> incident). `oxo-flow lint` flags `when` references to keys no pair/group
-> can ever bind as a **W027** warning — such rules never run.
+> incident). `oxo-flow lint` flags `when` references to keys no pair/group,
+> `[[values]]`, or scatter variable can ever bind as a **W027** warning —
+> such rules never run.
 
-Per-instance wildcard and `{meta.<column>}` bindings are baked into a kept
-rule's `when` at expansion time, so the execution-time re-check
-re-evaluates the exact same per-instance verdict; config-only predicates
-continue to gate at execution as before.
+Per-instance pair/group `wildcard.<key>` and `{meta.<column>}` bindings are
+baked into a kept rule's `when` at expansion time, so the execution-time
+re-check re-evaluates the exact same per-instance verdict; config-only
+predicates continue to gate at execution as before. A rule's own
+`scatter.variable` is not baked: each scatter instance resolves
+`wildcard.<scatter_var>` against its own merged binding at plan time and
+execution, so non-matching scatter instances stay in the DAG and are reported
+`skip-when-condition` / skipped rather than dropped at expansion — including
+when the rule also fans out by pairs, sample groups, or `[[values]]`.
 
 ### When-skipped instances and downstream consumers
 

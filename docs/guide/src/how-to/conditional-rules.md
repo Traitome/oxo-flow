@@ -128,22 +128,33 @@ and `output` still cannot read the filesystem at plan time.
 
 ### Wildcard-scoped conditions (`wildcard.<key>`)
 
-Conditions can reference the pair/group expansion context through the
+Conditions can reference the per-instance expansion context through the
 `wildcard.` prefix — the same values that drive `{pair_id}`, `{experiment}`,
-`{control}` and `{sample}` fan-out:
+`{control}`, `{sample}`, `{group}`, `[[values]]` table names, and a rule's
+own `scatter.variable` fan-out:
 
 ```toml
 when = "wildcard.control != ''"     # only pairs with a control sample
 when = "wildcard.control == ''"     # tumor-only pairs
 when = "wildcard.group == 'case' && config.min_coverage >= 20"
+when = "wildcard.chr == 'chr1'"     # scatter variable (scatter.variable = "chr")
 ```
 
-Unlike `config.` conditions, `wildcard.` conditions are evaluated **per
-expansion instance at DAG build time** — a non-matching instance never
-enters the DAG (snakemake-style per-sample morphing), rather than being
-planned and skipped at execution. A rule whose pair/group scope is
-expressed only in `when` (no `{pair_id}`/`{sample}` in its paths) still
-fans out per combo.
+How non-matching instances are handled depends on the fan-out kind:
+
+- **Pairs / sample groups / `[[values]]`** — evaluated per expansion combo at
+  DAG build time; a non-matching instance never enters the DAG
+  (snakemake-style per-sample morphing), rather than being planned and
+  skipped at execution. A rule whose pair/group scope is expressed only in
+  `when` (no `{pair_id}`/`{sample}` in its paths) still fans out per combo.
+- **Scatter (`scatter.variable`)** — the scatter variable is bound after the
+  pair/group/value pass, so a `wildcard.<scatter_var>` predicate is deferred
+  during that filtering and evaluated once per scatter instance at plan time
+  and execution. Non-matching scatter instances stay in the DAG and report
+  `skip-when-condition` / are skipped at execution instead of being dropped at
+  expansion. This applies to pure-scatter rules and to rules that also fan
+  out by pairs, sample groups, or `[[values]]`. Use the dotted
+  `wildcard.<scatter_var>` form in `when` (not `{<scatter_var>}`).
 
 Notes:
 
@@ -156,12 +167,16 @@ Notes:
   when false); the two scopes compose with `&&`.
 - `{key}` placeholders inside `when` are not substituted — use the
   `wildcard.<key>` form.
+- Unbound wildcard comparisons evaluate false; `oxo-flow lint` flags a
+  `when` referencing a key no pair/group, `[[values]]`, or scatter variable
+  can bind as **W027**.
 
 **Runtime file probes and runtime readers in per-instance conditions (`W047`).** A per-instance
 condition that mixes a `wildcard.<key>` (or `{meta.<column>}`) predicate with
 a runtime file atom such as `file_exists('results/reference/.long_contig.flag')`
 or a runtime reader (`wc_lines`, `reads_count`, `file_size`, `regex_extract`)
-is still decided at DAG build time (the `wildcard.`/`{meta.}` rule). On a
+is still decided at DAG build time for pair/group/`[[values]]` fan-out (the
+`wildcard.`/`{meta.}` rule). On a
 fresh workdir the flag a producer rule writes during the run does not exist
 yet, so the plan-time verdict is false and that instance never enters the
 plan. A later producer cannot re-admit a dropped instance — the
@@ -177,7 +192,10 @@ arrange inputs so it exists when the plan is built, or replace the runtime
 file term with a plan-time predicate (`config.*`, `wildcard.*`, `{meta.*}`).
 Ordinary plan-time pruning for a non-matching wildcard or config flag stays
 silent — W047 fires only when an undecidable runtime file atom actually
-caused the drop.
+caused the drop. A rule's own `scatter.variable` is bound after that
+filtering, so scatter instances are evaluated at plan time and execution
+instead: non-matching instances skip rather than drop, and a missing runtime
+file defers at plan time.
 
 Polarity and attribution shape the remediation: only positively-polarity,
 non-pending missing targets are offered for pre-creation. A missing target

@@ -603,6 +603,19 @@ impl WorkflowConfig {
         for table in &self.values {
             declared.insert(table.name.clone());
         }
+        // Scatter variables are per-rule bindings: `wildcard.<scatter_var>`
+        // resolves against each scattered instance's binding at plan and
+        // execution time (issue #1669 review). Including them in the
+        // declared vocabulary keeps W027 and the placeholder checks from
+        // treating a valid scatter predicate as an unbound key.
+        for rule in &self.rules {
+            if let Some(scatter) = &rule.scatter {
+                let variable = scatter.variable.trim();
+                if !variable.is_empty() {
+                    declared.insert(variable.to_string());
+                }
+            }
+        }
         declared
     }
 
@@ -1280,25 +1293,58 @@ impl WorkflowConfig {
     /// scope (workflow config values overlaid with `instance_bindings`), so
     /// scatter instances are evaluated against their own binding just like
     /// the executor's runtime gate. `file_exists(...)` resolves against the
-    /// workflow root (issue #241). Rules with no `when` are never gated.
+    /// workflow root (issue #241). Runtime-reader paths (`reads_count` /
+    /// `wc_lines` / `file_size` / `regex_extract`) require a run workdir to
+    /// resolve relative paths; without one they defer (matching
+    /// [`Self::when_condition_false_with_workdir`] with `None`) instead of
+    /// reading the process cwd. Rules with no `when` are never gated.
     pub fn when_condition_false(
         &self,
         rule: &Rule,
         wildcard_values: &std::collections::HashMap<String, String>,
     ) -> bool {
-        self.when_condition_false_with_base_dir(rule, wildcard_values, self.base_dir())
+        self.when_condition_false_with_paths(rule, wildcard_values, self.base_dir(), None)
     }
 
     /// [`Self::when_condition_false`] with an explicit `file_exists(...)`
     /// base directory. Callers sharing the `when` verdict with another
     /// surface (sample readiness, issue #1644) pass the workflow root here
     /// when the config was loaded from a file; in-memory configs can supply a
-    /// caller-chosen fallback root.
+    /// caller-chosen fallback root. Runtime-reader paths still defer when no
+    /// run workdir is supplied.
     pub fn when_condition_false_with_base_dir(
         &self,
         rule: &Rule,
         wildcard_values: &std::collections::HashMap<String, String>,
         base_dir: Option<&std::path::Path>,
+    ) -> bool {
+        self.when_condition_false_with_paths(rule, wildcard_values, base_dir, None)
+    }
+
+    /// [`Self::when_condition_false`] with the run's workdir (issue #1669
+    /// review). Relative runtime-reader paths resolve under `workdir` — the
+    /// same root the executor evaluates them against — instead of the
+    /// process cwd. Missing files and pending outputs still defer at plan
+    /// time; `None` defers relative runtime-reader atoms rather than reading
+    /// the process cwd. `file_exists(...)` keeps resolving against the
+    /// workflow root.
+    pub fn when_condition_false_with_workdir(
+        &self,
+        rule: &Rule,
+        wildcard_values: &std::collections::HashMap<String, String>,
+        workdir: Option<&std::path::Path>,
+    ) -> bool {
+        self.when_condition_false_with_paths(rule, wildcard_values, self.base_dir(), workdir)
+    }
+
+    /// [`Self::when_condition_false`] with explicit `file_exists(...)` and
+    /// runtime-reader path roots.
+    pub fn when_condition_false_with_paths(
+        &self,
+        rule: &Rule,
+        wildcard_values: &std::collections::HashMap<String, String>,
+        base_dir: Option<&std::path::Path>,
+        workdir: Option<&std::path::Path>,
     ) -> bool {
         let Some(condition) = rule.when.as_deref() else {
             return false;
@@ -1335,10 +1381,11 @@ impl WorkflowConfig {
         // deliberately not included (issue #1625 review). The verdict is
         // deferred (true) and re-checked at execution time.
         let pending_outputs = self.pending_when_outputs();
-        !crate::executor::process::evaluate_condition_with_wildcards_base_dir_and_pending_outputs(
+        !crate::executor::process::evaluate_condition_with_workdir_base_dir_and_pending_outputs(
             condition,
             &config_values,
             &scope,
+            workdir,
             base_dir,
             &pending_outputs,
         )

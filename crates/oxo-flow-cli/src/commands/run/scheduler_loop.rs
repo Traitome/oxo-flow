@@ -876,7 +876,12 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             // skips by its own condition instead of failing as blocked. The
             // shared predicate keeps preview, local run, and cluster aligned.
             let when_gated_off = rule.as_ref().is_some_and(|rule| {
-                crate::commands::run_preview::when_condition_false(rule, config, wildcard_values)
+                crate::commands::run_preview::when_condition_false(
+                    rule,
+                    config,
+                    wildcard_values,
+                    Some(workdir_actual.as_ref().as_path()),
+                )
             });
             // Skip rules blocked by a failed — or no-output-skipped — upstream
             // dependency. Optional rules are exempt: they evaluate their own

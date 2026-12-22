@@ -839,6 +839,7 @@ pub(crate) async fn propagate_transitive_failures(
                 rule,
                 ctx.config,
                 ctx.wildcard_values,
+                Some(ctx.workdir_actual),
             )
         });
         if when_gated_off {

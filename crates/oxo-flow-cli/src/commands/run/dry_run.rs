@@ -156,6 +156,9 @@ async fn dry_run_command_inner(
     let mut config =
         WorkflowConfig::from_file_with_discovery_fallback(&workflow, discovery_fallback)
             .with_context(|| format!("failed to parse {}", workflow.display()))?;
+    // Issue #1669 review: expansion-time and plan-time `when` runtime-reader
+    // paths resolve against the same effective workdir the executor uses.
+    config.when_workdir = Some(executor_workdir.clone());
 
     // ── sample_pattern discovery domain (issue #1486 A2) ────────────────
     // Captured BEFORE `--samples` filtering prunes `sample_groups`: the
@@ -376,8 +379,10 @@ async fn dry_run_command_inner(
                     defaults_only.apply_defaults();
                     defaults_only
                 };
-                oxo_flow_core::readiness::optional_skip_statuses_with_planned_producers(
-                    &scan, base_dir,
+                oxo_flow_core::readiness::optional_skip_statuses_with_planned_producers_using_workdir(
+                    &scan,
+                    base_dir,
+                    Some(executor_workdir.as_path()),
                 )
             } else {
                 Vec::new()
@@ -498,8 +503,11 @@ async fn dry_run_command_inner(
     // the same when-gate filter `run` applies, so the preview cannot list
     // instances that would never execute.
     let dry_wildcard_values: HashMap<String, String> = config_placeholder_values(&config.config);
-    let when_false_rules =
-        crate::commands::run_preview::when_false_rules(&config, &dry_wildcard_values);
+    let when_false_rules = crate::commands::run_preview::when_false_rules(
+        &config,
+        &dry_wildcard_values,
+        Some(executor_workdir.as_path()),
+    );
 
     // Compute the execution set (respects --target), then display it in
     // parallel-group order — the same grouping `run` uses for scheduling.
@@ -588,6 +596,7 @@ async fn dry_run_command_inner(
     let preview_options = crate::commands::run_preview::PreviewOptions {
         optional_skip_gate,
         strict_verification: None,
+        when_workdir: Some(executor_workdir.as_path()),
     };
     let mut preview = crate::commands::run_preview::preview_run_plan_with(
         &checkpoint_state,
@@ -714,8 +723,11 @@ async fn dry_run_command_inner(
                 failures.iter().map(|f| f.rule.clone()).collect();
             let completed_before = pre_strict_checkpoint.completed_rules.clone();
             let order_set: std::collections::HashSet<String> = order.iter().cloned().collect();
-            let post_replay_when_false =
-                crate::commands::run_preview::when_false_rules(&config, &wildcard_values);
+            let post_replay_when_false = crate::commands::run_preview::when_false_rules(
+                &config,
+                &wildcard_values,
+                Some(executor_workdir.as_path()),
+            );
             let mut invalidation_state = pre_strict_checkpoint.clone();
             let all_invalidated = crate::commands::run_preview::invalidate_with_downstream(
                 &mut invalidation_state,
@@ -764,6 +776,7 @@ async fn dry_run_command_inner(
                 crate::commands::run_preview::PreviewOptions {
                     optional_skip_gate,
                     strict_verification: strict_verification.as_ref(),
+                    when_workdir: Some(executor_workdir.as_path()),
                 },
             );
         }

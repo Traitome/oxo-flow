@@ -276,7 +276,7 @@ pub fn output_symlink_diagnostics(
     let mut diagnostics = Vec::new();
     for rule in &config.rules {
         if config.scatter_fan_out_is_empty(rule)
-            || config.when_condition_false(rule, &config_values)
+            || config.when_condition_false_with_workdir(rule, &config_values, Some(base_dir))
         {
             continue;
         }

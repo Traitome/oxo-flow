@@ -205,6 +205,7 @@ pub(crate) async fn reconcile_checkpoint(
             dag,
             &wildcard_values,
             &run_workdir,
+            Some(&run_workdir),
         )
     };
     let interrupted_invalidated = {
