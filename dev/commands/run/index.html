@@ -7112,7 +7112,18 @@ compares them against the current workflow:</p>
 config-change reuse view) — a gated-off rule is a skip, never a failure
 (see <a href="../status/#when-gated-off-rules">status</a> for the checkpoint-side
 display, including legacy checkpoints that carry stale <code>failed_rules</code>
-entries).</p>
+entries). In the local executor, the <code>when</code> gate dominates
+blocked-dependency classification for plan-time-decided false conditions: a
+<code>when</code>-false rule downstream of a skipped optional producer or a failed
+upstream skips by its own condition and is never counted in <code>failed</code> or
+<code>blocked</code>, matching the <code>dry-run</code> <code>skip-when-condition</code> verdict. Runtime-reader
+conditions that defer at plan time (<code>reads_count</code>/<code>wc_lines</code>/<code>file_size</code>/
+<code>regex_extract</code> over missing or pending files) are not decided false and
+cannot bypass blocked classification. On <code>run --profile</code>, plan-time
+gated-off rules are pruned from submission (omitted from cluster result counts
+rather than skipped), and blocked propagation runs before the dispatch-time
+runtime <code>when</code> gate, so a runtime-false rule downstream of a failed upstream
+can be recorded blocked.</p>
 <p>Rules changed by a transformed split set (<code>transform.split.values_from</code>)
 are detected through their baked input lists, so chunked rules re-combine
 correctly when the split values change.</p>
@@ -7838,10 +7849,19 @@ and <a href="../test/#exit-codes"><code>test</code></a>.</p>
   <code>results.failed</code> and <code>results.blocked</code>, and a failure summary naming the
   blocked rule and the skipped optional upstream). A <code>required = false</code>
   dependent stays best-effort and leaves the exit code at 0, but a required
-  rule downstream of it still fails. The skipped-optional verdict is a
-  <strong>local-executor</strong> contract: <code>run --profile</code> (cluster driver) does not
-  evaluate the local <code>optional_inputs_missing</code> gate, so this skip/blocked
-  accounting and required-failure verdict do not apply there. See
+  rule downstream of it still fails. In the local executor, a dependent whose
+  own <code>when</code> condition is decided false at plan time is skipped by that gate
+  before blocked-dependency classification — it counts only as skipped, is
+  never <code>blocked</code> or failed, and keeps the run exit code at 0, matching
+  <code>dry-run</code>'s <code>skip-when-condition</code>; a runtime-reader condition that defers at
+  plan time is not decided false and remains subject to blocked
+  classification. The skipped-optional verdict is a <strong>local-executor</strong>
+  contract: <code>run --profile</code> (cluster driver) does not evaluate the local
+  <code>optional_inputs_missing</code> gate, prunes plan-time gated-off rules from
+  submission (omitted from cluster result counts rather than skipped), and
+  propagates failed-upstream blocks before its dispatch-time runtime <code>when</code>
+  gate, so this skip/blocked accounting and required-failure verdict do not
+  apply there. See
   <a href="../../reference/workflow-format/#optional-and-required-rules">Optional and Required Rules</a>.</li>
 <li>The <code>--retry</code> flag re-runs failed jobs up to N times before marking them as failed</li>
 <li>A timeout of <code>0</code> means no timeout</li>

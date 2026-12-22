@@ -5229,7 +5229,16 @@ as <code>SkippedOptional</code> / <code>skip-optional-inputs</code> (<code>optio
 and the rest of the plan stays runnable. The exception is a genuinely skipped
 optional rule blocking a <strong>required</strong> non-optional downstream rule (directly
 or transitively): <code>run</code> fails that rule under the #1624 contract, so the plan
-adds an <code>OPTIONAL_DEPENDENCY</code> blocker and is not runnable.</p>
+adds an <code>OPTIONAL_DEPENDENCY</code> blocker and is not runnable. A downstream rule
+whose own <code>when</code> condition is decided false at plan time is not a blocker for
+the local executor: <code>when</code> dominates blocked-dependency classification (both
+here and in local <code>run</code>), so the rule is reported as
+<code>skip / when condition false</code> (<code>skip-when-condition</code>) and the plan stays
+runnable even when an optional upstream skipped or an intermediate was blocked.
+A runtime-reader condition that defers at plan time (<code>reads_count</code>/<code>wc_lines</code>/
+<code>file_size</code>/<code>regex_extract</code> over missing or pending files) is not decided
+false and remains subject to blocked classification; <code>run --profile</code> prunes
+plan-time gated-off rules from submission rather than counting them skipped.</p>
 <p><code>--json</code> adds these top-level fields:</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nt">"runnable"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
 </span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nt">"blocked"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>

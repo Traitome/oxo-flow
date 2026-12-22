@@ -4723,19 +4723,31 @@ scope for now — it needs a BGZF parser, not line arithmetic). Only
 <code>when</code> strings may call them; <code>shell</code>, <code>input</code>,
 and <code>output</code> still cannot read the filesystem at plan time.</p>
 <h3 id="wildcard-scoped-conditions-wildcardkey">Wildcard-scoped conditions (<code>wildcard.&lt;key&gt;</code>)<a class="headerlink" href="#wildcard-scoped-conditions-wildcardkey" title="Permanent link">#</a></h3>
-<p>Conditions can reference the pair/group expansion context through the
+<p>Conditions can reference the per-instance expansion context through the
 <code>wildcard.</code> prefix — the same values that drive <code>{pair_id}</code>, <code>{experiment}</code>,
-<code>{control}</code> and <code>{sample}</code> fan-out:</p>
+<code>{control}</code>, <code>{sample}</code>, <code>{group}</code>, <code>[[values]]</code> table names, and a rule's
+own <code>scatter.variable</code> fan-out:</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"wildcard.control != ''"</span><span class="w">     </span><span class="c1"># only pairs with a control sample</span>
 </span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"wildcard.control == ''"</span><span class="w">     </span><span class="c1"># tumor-only pairs</span>
 </span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"wildcard.group == 'case' &amp;&amp; config.min_coverage &gt;= 20"</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"wildcard.chr == 'chr1'"</span><span class="w">     </span><span class="c1"># scatter variable (scatter.variable = "chr")</span>
 </span></code></pre></div>
-<p>Unlike <code>config.</code> conditions, <code>wildcard.</code> conditions are evaluated <strong>per
-expansion instance at DAG build time</strong> — a non-matching instance never
-enters the DAG (snakemake-style per-sample morphing), rather than being
-planned and skipped at execution. A rule whose pair/group scope is
-expressed only in <code>when</code> (no <code>{pair_id}</code>/<code>{sample}</code> in its paths) still
-fans out per combo.</p>
+<p>How non-matching instances are handled depends on the fan-out kind:</p>
+<ul>
+<li><strong>Pairs / sample groups / <code>[[values]]</code></strong> — evaluated per expansion combo at
+  DAG build time; a non-matching instance never enters the DAG
+  (snakemake-style per-sample morphing), rather than being planned and
+  skipped at execution. A rule whose pair/group scope is expressed only in
+  <code>when</code> (no <code>{pair_id}</code>/<code>{sample}</code> in its paths) still fans out per combo.</li>
+<li><strong>Scatter (<code>scatter.variable</code>)</strong> — the scatter variable is bound after the
+  pair/group/value pass, so a <code>wildcard.&lt;scatter_var&gt;</code> predicate is deferred
+  during that filtering and evaluated once per scatter instance at plan time
+  and execution. Non-matching scatter instances stay in the DAG and report
+  <code>skip-when-condition</code> / are skipped at execution instead of being dropped at
+  expansion. This applies to pure-scatter rules and to rules that also fan
+  out by pairs, sample groups, or <code>[[values]]</code>. Use the dotted
+  <code>wildcard.&lt;scatter_var&gt;</code> form in <code>when</code> (not <code>{&lt;scatter_var&gt;}</code>).</li>
+</ul>
 <p>Notes:</p>
 <ul>
 <li><code>control</code>/<code>normal</code>/<code>tumor</code> are always present — a pair without a control
@@ -4747,12 +4759,16 @@ fans out per combo.</p>
   when false); the two scopes compose with <code>&amp;&amp;</code>.</li>
 <li><code>{key}</code> placeholders inside <code>when</code> are not substituted — use the
   <code>wildcard.&lt;key&gt;</code> form.</li>
+<li>Unbound wildcard comparisons evaluate false; <code>oxo-flow lint</code> flags a
+  <code>when</code> referencing a key no pair/group, <code>[[values]]</code>, or scatter variable
+  can bind as <strong>W027</strong>.</li>
 </ul>
 <p><strong>Runtime file probes and runtime readers in per-instance conditions (<code>W047</code>).</strong> A per-instance
 condition that mixes a <code>wildcard.&lt;key&gt;</code> (or <code>{meta.&lt;column&gt;}</code>) predicate with
 a runtime file atom such as <code>file_exists('results/reference/.long_contig.flag')</code>
 or a runtime reader (<code>wc_lines</code>, <code>reads_count</code>, <code>file_size</code>, <code>regex_extract</code>)
-is still decided at DAG build time (the <code>wildcard.</code>/<code>{meta.}</code> rule). On a
+is still decided at DAG build time for pair/group/<code>[[values]]</code> fan-out (the
+<code>wildcard.</code>/<code>{meta.}</code> rule). On a
 fresh workdir the flag a producer rule writes during the run does not exist
 yet, so the plan-time verdict is false and that instance never enters the
 plan. A later producer cannot re-admit a dropped instance — the
@@ -4768,7 +4784,10 @@ arrange inputs so it exists when the plan is built, or replace the runtime
 file term with a plan-time predicate (<code>config.*</code>, <code>wildcard.*</code>, <code>{meta.*}</code>).
 Ordinary plan-time pruning for a non-matching wildcard or config flag stays
 silent — W047 fires only when an undecidable runtime file atom actually
-caused the drop.</p>
+caused the drop. A rule's own <code>scatter.variable</code> is bound after that
+filtering, so scatter instances are evaluated at plan time and execution
+instead: non-matching instances skip rather than drop, and a missing runtime
+file defers at plan time.</p>
 <p>Polarity and attribution shape the remediation: only positively-polarity,
 non-pending missing targets are offered for pre-creation. A missing target
 under <code>!file_exists(...)</code> is already satisfied by its absence and is never

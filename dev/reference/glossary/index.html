@@ -5994,8 +5994,16 @@ reporting <code>completed</code>. <code>dry-run</code> mirrors that verdict with
 plan carrying <code>code: "OPTIONAL_DEPENDENCY"</code> / <code>kind: "optional_dependency"</code>
 in <code>blocked</code>. A <code>required = false</code> dependent stays best-effort and
 leaves the exit code at 0, but a required rule downstream of it still fails.
-This skipped-optional verdict is <strong>local-executor-only</strong>: <code>run --profile</code> does
-not evaluate <code>optional_inputs_missing</code>. See
+In the local executor, a dependent whose own <code>when</code> condition is decided false
+at plan time skips by that gate before blocked-dependency classification — it
+is a when-condition skip (<code>skipped</code> only, never <code>blocked</code> or failed), not an
+<code>OPTIONAL_DEPENDENCY</code> blocker; a runtime-reader gate that defers at plan time
+is not decided false and remains subject to blocked classification. This
+skipped-optional verdict is <strong>local-executor-only</strong>: <code>run --profile</code> does not
+evaluate <code>optional_inputs_missing</code>; its driver prunes plan-time gated-off
+rules before submission (omitted from cluster result counts rather than
+skipped) and propagates failed-upstream blocks before its dispatch-time
+runtime <code>when</code> gate. See
 <a href="../workflow-format/#optional-and-required-rules">Optional and Required Rules</a>.</p>
 <hr />
 <h3 id="blocked-rule">Blocked rule<a class="headerlink" href="#blocked-rule" title="Permanent link">#</a></h3>
@@ -6012,8 +6020,14 @@ on which rule is required and why it was blocked: a <code>required = false</code
 failure leaves the run exit code at 0 (its dependents stay blocked), while a
 required non-optional rule blocked by a skipped optional upstream fails the run
 (exit code 1); a <code>required = false</code> dependent blocked by that skip also stays
-best-effort (exit 0). The skipped-optional verdict is local-executor-only —
-<code>run --profile</code> does not evaluate <code>optional_inputs_missing</code> (issue #1624).</p>
+best-effort (exit 0). In the local executor, a rule whose own <code>when</code> condition
+is decided false at plan time is skipped by that gate before blocked
+classification, so it is a when-condition skip rather than a blocked rule; a
+runtime-reader gate that defers at plan time remains subject to blocked
+classification. The skipped-optional verdict is local-executor-only —
+<code>run --profile</code> does not evaluate <code>optional_inputs_missing</code> (issue #1624); its
+driver prunes plan-time gated-off rules before submission and propagates
+failed-upstream blocks before its dispatch-time runtime <code>when</code> gate.</p>
 <hr />
 <h2 id="environments">Environments<a class="headerlink" href="#environments" title="Permanent link">#</a></h2>
 <h3 id="environment-backend">Environment Backend<a class="headerlink" href="#environment-backend" title="Permanent link">#</a></h3>

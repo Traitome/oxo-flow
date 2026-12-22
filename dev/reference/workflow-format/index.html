@@ -10398,7 +10398,14 @@ error, never a silently missing rule.</p>
 </span></code></pre></div>
 <p>When a rule is skipped because none of its optional inputs exist, non-optional
 dependents are skipped too ("blocked by skipped upstream dependency") instead of
-executing a doomed shell command on missing files.</p>
+executing a doomed shell command on missing files. In the local executor, a
+dependent whose own <code>when</code> condition is decided false at plan time is exempt:
+the gate is evaluated before blocked-dependency classification (matching
+<code>dry-run</code>), so the rule skips with <code>condition evaluated to false</code> /
+<code>skip-when-condition</code> and is neither blocked nor failed. A runtime-reader gate
+that defers at plan time (<code>reads_count</code>/<code>wc_lines</code>/<code>file_size</code>/<code>regex_extract</code>
+over missing or pending files) is not decided false and stays subject to
+blocked classification.</p>
 <p>Plan-time optional classification (<code>dry-run</code>, <code>validate --json</code>) is
 planned-producer aware (issue #1667): an optional input is satisfiable when it
 exists on disk <strong>or</strong> is covered by a declared output of an earlier rule in
@@ -10524,10 +10531,33 @@ the incomplete state; a later run proceeds normally once an input satisfies
 the optional producer. To keep a dependent best-effort, declare
 <code>required = false</code> on it (the block is reported but the run exits 0 — note
 that a required rule downstream of that best-effort rule is still blocked and
-fails); make the dependent optional (or gate it with a <code>when</code> condition) so it
-evaluates its own inputs or is pruned; give an <code>optional = "any"</code> rule an
-unconditional fallback input so it still produces its output; or consume the
-optional output only when present.</p>
+fails); make the dependent optional (or gate it with a <code>when</code> condition so the
+rule evaluates its own gate first — in the local executor a dependent whose
+gate is decided false at plan time is skipped by that gate before
+blocked-dependency classification in both <code>dry-run</code> and <code>run</code>; runtime-reader
+conditions that defer at plan time remain subject to the blocked check, and
+<code>run --profile</code> prunes plan-time gated-off rules from submission); give an
+<code>optional = "any"</code> rule an unconditional fallback input so it still produces
+its output; or consume the optional output only when present.</p>
+<p>In the <strong>local executor</strong>, a dependent whose own <code>when</code> condition is decided
+false at plan time is skipped by that gate before blocked-dependency
+classification: <code>dry-run</code> reports it as <code>skip / when condition false</code> (never
+as a <code>BlockedOptionalDependency</code>), <code>run</code> counts it only as skipped (never in
+<code>results.failed</code> or <code>results.blocked</code>), and it neither fails the run nor makes
+the plan non-runnable — even when the optional producer upstream skipped or an
+intermediate was blocked. This precedence applies to required,
+<code>required = false</code>, and optional dependents alike, and matches the local
+executor, which evaluates <code>when</code> before optional-input and blocked handling
+once the gate is decided. Runtime-reader conditions that defer at plan time
+(<code>reads_count</code>/<code>wc_lines</code>/<code>file_size</code>/<code>regex_extract</code> over missing or pending
+files) are not decided false then: preview and local <code>run</code> still classify a
+required dependent blocked when an optional upstream skipped, because blocked
+classification precedes the executor's runtime gate. On the <code>run --profile</code>
+cluster path, plan-time gated-off rules are pruned from submission and omitted
+from cluster result counts (not counted as skipped), and the driver's blocked
+propagation runs before the dispatch-time runtime <code>when</code> gate, so a
+runtime-false rule downstream of a failed upstream can be recorded blocked
+there.</p>
 <p>This skipped-optional skip/blocked accounting and required-failure verdict are
 a <strong>local-executor</strong> contract: <code>run --profile</code> (the cluster driver) does not
 run the local <code>optional_inputs_missing</code> gate, so cluster jobs follow the
@@ -12065,7 +12095,7 @@ Use shell conditionals or declarative <code>[config]</code> entries to handle th
 <tr>
 <td><code>wildcard.&lt;key&gt; == "value"</code></td>
 <td><code>wildcard.control != ""</code></td>
-<td>Per-instance pair/group wildcard comparison (<code>pair_id</code>, <code>experiment</code>, <code>control</code>, <code>tumor</code>, <code>normal</code>, <code>experiment_type</code>, <code>tumor_type</code>, <code>group</code>, <code>sample</code>, plus any <code>metadata</code> keys declared on <code>[[pairs]]</code> / <code>[[sample_groups]]</code> and <code>[[values]]</code> table names) — evaluated per expansion combo at DAG build time; non-matching instances never enter the DAG (snakemake-style morphing)</td>
+<td>Per-instance wildcard comparison (<code>pair_id</code>, <code>experiment</code>, <code>control</code>, <code>tumor</code>, <code>normal</code>, <code>experiment_type</code>, <code>tumor_type</code>, <code>group</code>, <code>sample</code>, plus any <code>metadata</code> keys declared on <code>[[pairs]]</code> / <code>[[sample_groups]]</code>, <code>[[values]]</code> table names, and a rule's own <code>scatter.variable</code>) — pair/group/value instances are filtered per expansion combo at DAG build time (non-matching instances never enter the DAG, snakemake-style morphing); a rule's own <code>scatter.variable</code> is bound after that filtering, so non-matching scatter instances stay in the DAG and are reported <code>skip-when-condition</code> / skipped at plan and execution instead of being dropped at expansion (including rules that also fan out by pairs/groups/values). Runtime-reader paths resolve under the run workdir at plan and execution time, or defer when no workdir is known</td>
 </tr>
 <tr>
 <td><code>{meta.&lt;column&gt;} == "value"</code></td>
@@ -12112,8 +12142,12 @@ records:</p>
 <ul>
 <li><strong>Path resolution</strong> — relative paths join against the run <strong>workdir</strong>;
   absolute paths pass through. <code>{sample}</code> and other wildcards expand from
-  the instance context before the read. When <code>--workdir</code> differs from the
-  workflow directory, workflow-shipped files are anchored automatically:
+  the instance context before the read. Plan-time preview/submission gates
+  resolve these relative paths against the same run <strong>workdir</strong> (or defer
+  when no workdir is known), never the engine process's current working
+  directory; a missing file still defers at plan time. When <code>--workdir</code>
+  differs from the workflow directory, workflow-shipped files are anchored
+  automatically:
   relative env file specs (<code>conda</code>/<code>mamba</code>/<code>pixi</code>/<code>venv_requirements</code>),
   rule scripts, <code>input_groups</code> scan patterns, and <code>[[references]].source</code>
   resolve against the workflow directory. <code>{input}</code> / <code>{log}</code> in rule
@@ -12198,13 +12232,19 @@ other cohorts omit the key entirely.</p>
 <p><strong>Note:</strong> this is a behavioral contract, not an oversight. An unbound
 comparison historically evaluated <code>true</code>, which ran SRA-download rules
 against literal <code>{accession}</code> placeholders for FASTQ cohorts (live
-incident). <code>oxo-flow lint</code> flags <code>when</code> references to keys no pair/group
-can ever bind as a <strong>W027</strong> warning — such rules never run.</p>
+incident). <code>oxo-flow lint</code> flags <code>when</code> references to keys no pair/group,
+<code>[[values]]</code>, or scatter variable can ever bind as a <strong>W027</strong> warning —
+such rules never run.</p>
 </blockquote>
-<p>Per-instance wildcard and <code>{meta.&lt;column&gt;}</code> bindings are baked into a kept
-rule's <code>when</code> at expansion time, so the execution-time re-check
-re-evaluates the exact same per-instance verdict; config-only predicates
-continue to gate at execution as before.</p>
+<p>Per-instance pair/group <code>wildcard.&lt;key&gt;</code> and <code>{meta.&lt;column&gt;}</code> bindings are
+baked into a kept rule's <code>when</code> at expansion time, so the execution-time
+re-check re-evaluates the exact same per-instance verdict; config-only
+predicates continue to gate at execution as before. A rule's own
+<code>scatter.variable</code> is not baked: each scatter instance resolves
+<code>wildcard.&lt;scatter_var&gt;</code> against its own merged binding at plan time and
+execution, so non-matching scatter instances stay in the DAG and are reported
+<code>skip-when-condition</code> / skipped rather than dropped at expansion — including
+when the rule also fans out by pairs, sample groups, or <code>[[values]]</code>.</p>
 <h3 id="when-skipped-instances-and-downstream-consumers">When-skipped instances and downstream consumers<a class="headerlink" href="#when-skipped-instances-and-downstream-consumers" title="Permanent link">#</a></h3>
 <p>A pair/group-level gate prunes the failing instance during expansion, but
 a downstream <strong>cohort consumer</strong> that fans its input over
