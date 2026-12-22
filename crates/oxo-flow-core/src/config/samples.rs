@@ -308,16 +308,22 @@ impl WorkflowConfig {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        // Mirror expand_wildcards: resolve relative runtime-reader `when`
+        // paths against the run workdir when set, falling back to the
+        // workflow root (issue #1669 third review).
+        let when_eval_workdir = self.when_workdir.as_deref().or(self.base_dir.as_deref());
         let active_pairs: Vec<crate::config::ExperimentControlPair> = self
             .pairs
             .iter()
             .filter(|pair| {
                 pair.when.as_deref().is_none_or(|when| {
-                    crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+                    crate::executor::process::evaluate_condition_with_wildcards_and_base_dir_deferring(
                         when,
                         &config_values,
                         &HashMap::new(),
+                        when_eval_workdir,
                         self.base_dir.as_deref(),
+                        None,
                     )
                 })
             })
@@ -402,28 +408,31 @@ impl WorkflowConfig {
         // Per-instance gating, identical order to expand_wildcards:
         // constraints first, then per-instance `when` (both namespaces
         // baked). Returns false when the combo produces no instance.
-        let instance_passes =
-            |rule: &Rule, merged: &crate::wildcard::WildcardValues| -> Result<bool> {
-                if validate_wildcard_constraints_compiled(merged, &compiled_constraints).is_err() {
-                    return Ok(false);
-                }
-                if let Some(ref when) = rule.when
-                    && (when.contains("wildcard.") || when.contains("{meta."))
-                {
-                    let combo_values = Self::expansion_when_context(merged);
-                    let baked = Self::bake_wildcard_when(when, merged);
-                    let baked = Self::bake_meta_when(&baked, &self.metadata, merged);
-                    if !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+        let instance_passes = |rule: &Rule,
+                               merged: &crate::wildcard::WildcardValues|
+         -> Result<bool> {
+            if validate_wildcard_constraints_compiled(merged, &compiled_constraints).is_err() {
+                return Ok(false);
+            }
+            if let Some(ref when) = rule.when
+                && (when.contains("wildcard.") || when.contains("{meta."))
+            {
+                let combo_values = Self::expansion_when_context(merged);
+                let baked = Self::bake_wildcard_when(when, merged);
+                let baked = Self::bake_meta_when(&baked, &self.metadata, merged);
+                if !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir_deferring(
                         &baked,
                         &config_values,
                         &combo_values,
+                        when_eval_workdir,
                         self.base_dir.as_deref(),
+                        None,
                     ) {
                         return Ok(false);
                     }
-                }
-                Ok(true)
-            };
+            }
+            Ok(true)
+        };
 
         // Per-owner output map: which rule writes which concrete path for
         // this duplicate sample's instances under ONE owner. A rule is

@@ -7167,23 +7167,24 @@ fn evaluate_condition_inner(
             }
             _ => None,
         };
-        let Some((raw_path, pattern, group)) = parsed else {
-            return if eval.workdir.is_none() {
+        // Malformed calls defer at plan time (regardless of a supplied
+        // workdir, issue #1669 third review) so the instance survives to
+        // the fail-fast W030/validation diagnostic instead of being
+        // silently pruned by expansion, and fail closed at execution time.
+        let malformed_verdict = || {
+            if eval.plan_time || eval.workdir.is_none() {
                 ConditionVerdict::Deferred
             } else {
                 ConditionVerdict::No
-            };
+            }
+        };
+        let Some((raw_path, pattern, group)) = parsed else {
+            return malformed_verdict();
         };
         // Compile FIRST — a malformed pattern fails before any file I/O.
         let re = match regex::Regex::new(&format!("(?m){pattern}")) {
             Ok(re) => re,
-            Err(_) => {
-                return if eval.workdir.is_none() {
-                    ConditionVerdict::Deferred
-                } else {
-                    ConditionVerdict::No
-                };
-            }
+            Err(_) => return malformed_verdict(),
         };
         let candidate = match resolve_runtime_path(
             raw_path,

@@ -965,3 +965,200 @@ shell = "mkdir -p out && cp in.txt out/{sample}_{chr}.txt"
         "{checkpoint}"
     );
 }
+
+/// Issue #1669 third review: `run --samples ready -d <wd>` previously expanded
+/// the readiness scratch clone with `when_workdir = None` (falling back to the
+/// workflow dir / cwd) while dry-run resolved against `-d`. With differing
+/// count files the two surfaces selected different samples and `run` failed on
+/// a missing source. Both must select S2 and agree; when S2's gate is open in
+/// the workdir, both plan and execute it.
+#[test]
+fn samples_ready_on_run_resolves_when_reader_against_workdir_not_cwd() {
+    let wf_dir = tempfile::tempdir().unwrap();
+    fs::write(
+        wf_dir.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "samples-ready-wd"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "grp"
+samples = ["S1", "S2"]
+[sample_groups.metadata]
+input_type = "bam"
+
+[[rules]]
+name = "chk"
+input = ["data/{sample}.txt"]
+output = ["out/{sample}.txt"]
+when = "wildcard.input_type == 'bam' && wc_lines('counts/{sample}.txt') > 0"
+shell = "mkdir -p out && cp {input[0]} {output[0]}"
+"#,
+    )
+    .unwrap();
+    // Process-cwd (workflow dir) decoys: both counts are empty, which would
+    // make every chk instance when-false during readiness expansion.
+    fs::create_dir_all(wf_dir.path().join("counts")).unwrap();
+    fs::write(wf_dir.path().join("counts/S1.txt"), b"").unwrap();
+    fs::write(wf_dir.path().join("counts/S2.txt"), b"").unwrap();
+
+    // Reviewer repro: under -d, S1's gate is open but its input is missing
+    // (waiting); S2 has its input but an empty count (when-false → ready).
+    let wd = tempfile::tempdir().unwrap();
+    fs::create_dir_all(wd.path().join("counts")).unwrap();
+    fs::write(wd.path().join("counts/S1.txt"), "a\nb\nc\n").unwrap();
+    fs::write(wd.path().join("counts/S2.txt"), b"").unwrap();
+    fs::create_dir_all(wd.path().join("data")).unwrap();
+    fs::write(wd.path().join("data/S2.txt"), "workdir-data").unwrap();
+    let wd_arg = wd.path().to_string_lossy().into_owned();
+
+    let (out, dry) = run_json(
+        wf_dir.path(),
+        &[
+            "dry-run",
+            "--json",
+            "--samples",
+            "ready",
+            "-d",
+            &wd_arg,
+            "wf.oxoflow",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run ready must succeed: {stderr}");
+    assert_eq!(dry["runnable"], serde_json::json!(true), "{dry}");
+    assert!(plan_names(&dry).is_empty(), "plan must be empty: {dry}");
+    assert_eq!(
+        dry["samples"]["ready_names"],
+        serde_json::json!(["S2"]),
+        "ready resolution must read counts under -d, not process cwd: {dry}"
+    );
+
+    let (out, run) = run_json(
+        wf_dir.path(),
+        &[
+            "run",
+            "--json",
+            "--samples",
+            "ready",
+            "-d",
+            &wd_arg,
+            "wf.oxoflow",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run ready must succeed: {stderr}");
+    assert_eq!(run["status"], "completed", "{run}");
+    assert_eq!(run["results"]["succeeded"], 0, "{run}");
+    assert_eq!(run["results"]["failed"], 0, "{run}");
+    assert!(
+        !stderr.contains("missing required source"),
+        "run must not select S1 from the cwd decoy: {stderr}"
+    );
+
+    // With S2's gate also open under -d, dry-run plans the same surviving
+    // sample that run executes, and the output comes from the workdir.
+    let wd_open = tempfile::tempdir().unwrap();
+    fs::create_dir_all(wd_open.path().join("counts")).unwrap();
+    fs::write(wd_open.path().join("counts/S1.txt"), "a\nb\nc\n").unwrap();
+    fs::write(wd_open.path().join("counts/S2.txt"), "a\nb\nc\n").unwrap();
+    fs::create_dir_all(wd_open.path().join("data")).unwrap();
+    fs::write(wd_open.path().join("data/S2.txt"), "workdir-data").unwrap();
+    let open_arg = wd_open.path().to_string_lossy().into_owned();
+
+    let (out, dry_open) = run_json(
+        wf_dir.path(),
+        &[
+            "dry-run",
+            "--json",
+            "--samples",
+            "ready",
+            "-d",
+            &open_arg,
+            "wf.oxoflow",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "dry-run ready must succeed: {stderr}");
+    assert_eq!(plan_names(&dry_open), vec!["chk_grp_S2"], "{dry_open}");
+
+    let (out, run_open) = run_json(
+        wf_dir.path(),
+        &[
+            "run",
+            "--json",
+            "--samples",
+            "ready",
+            "-d",
+            &open_arg,
+            "wf.oxoflow",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run ready must succeed: {stderr}");
+    assert_eq!(run_open["status"], "completed", "{run_open}");
+    assert_eq!(run_open["results"]["succeeded"], 1, "{run_open}");
+    assert_eq!(
+        fs::read_to_string(wd_open.path().join("out/S2.txt")).unwrap(),
+        "workdir-data"
+    );
+    assert!(!wd_open.path().join("out/S1.txt").exists());
+}
+
+/// Issue #1669 third review: a malformed `regex_extract` inside a
+/// wildcard-scoped `when` must fail fast with the authoring diagnostic instead
+/// of being silently pruned during expansion now that plan-time evaluation has
+/// a workdir.
+#[test]
+fn malformed_regex_extract_in_wildcard_when_fails_fast() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "malformed-regex"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "grp"
+samples = ["S1"]
+[sample_groups.metadata]
+input_type = "bam"
+
+[[rules]]
+name = "chk"
+input = []
+output = ["out/{sample}.txt"]
+when = "wildcard.input_type == 'bam' && regex_extract('f.txt', '([', 1) > 0"
+shell = "mkdir -p out && echo ok > {output[0]}"
+"#,
+    )
+    .unwrap();
+
+    for args in [
+        &["dry-run", "--json", "wf.oxoflow"][..],
+        &["run", "--json", "wf.oxoflow"][..],
+    ] {
+        let out = oxo_flow_cmd()
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "{args:?} must fail fast on a malformed regex_extract, stderr: {stderr}"
+        );
+        assert!(
+            stderr.contains("malformed regex_extract call"),
+            "{args:?} must report the malformed call: {stderr}"
+        );
+        assert!(
+            stderr.contains("pattern does not compile"),
+            "{args:?} must identify the uncompilable pattern: {stderr}"
+        );
+    }
+    assert!(
+        !dir.path().join("out/S1.txt").exists(),
+        "malformed gate must never execute the rule"
+    );
+}

@@ -221,10 +221,16 @@ fn discovery_fallback_for(
 /// label preserved work orphaned — except the empty-`sample_pattern`-domain
 /// failure, where the plan is empty by construction and the callers still
 /// need the discovery view to report the vanished samples.
-fn compute_current_plan(config: &WorkflowConfig) -> Option<WorkflowPlan> {
+fn compute_current_plan(
+    config: &WorkflowConfig,
+    when_workdir: &std::path::Path,
+) -> Option<WorkflowPlan> {
     let discovery = sample_pattern_discovery(config);
     let mut expanded = config.clone();
     expanded.apply_defaults();
+    // Issue #1669 third review: resolve expansion-time runtime-reader
+    // `when` paths against the workdir the recorded run actually used.
+    expanded.when_workdir = Some(normalize_dots(when_workdir.to_path_buf()));
     if let Err(error) = expanded.expand_wildcards() {
         // An empty `sample_pattern` domain makes expansion fail closed (a
         // `{sample}` rule must not run with the placeholder unbound). The
@@ -300,7 +306,6 @@ pub(crate) fn compute_staleness_reasons(
     else {
         return WorkflowPlanView::unavailable();
     };
-    let plan = compute_current_plan(&config);
     // Classify against the workdir the RUN actually used — the checkpoint
     // records it (state.workdir, written absolute by `run`). Falling back to
     // the workflow file's directory made every staleness verdict wrong for
@@ -313,6 +318,7 @@ pub(crate) fn compute_staleness_reasons(
         .as_deref()
         .map(|dir| normalize_dots(std::path::PathBuf::from(dir)))
         .unwrap_or_else(|| oxo_flow_core::parent_dir(&workflow).to_path_buf());
+    let plan = compute_current_plan(&config, &plan_workdir);
     let Ok(dag) = WorkflowDag::from_config(&config) else {
         return WorkflowPlanView { reasons, plan };
     };
