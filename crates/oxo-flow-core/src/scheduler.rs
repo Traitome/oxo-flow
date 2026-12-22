@@ -1404,6 +1404,12 @@ pub fn reclaim_candidates(
             continue;
         }
         let mut paths: Vec<String> = Vec::new();
+        // Compile protection patterns once for every path this rule may
+        // reclaim (issue #1670).
+        let protected_patterns = crate::executor::output_invalidation::compiled_protected_patterns(
+            rule,
+            wildcard_values,
+        );
         // Any pattern-derived path that cannot be attributed to a concrete
         // instance fails the WHOLE rule (fail-safe, issue #846).
         let mut unattributable = false;
@@ -1416,11 +1422,10 @@ pub fn reclaim_candidates(
             let expanded =
                 crate::executor::checkpoint::expand_config_in_path(output, wildcard_values);
             if !expanded.contains('{') {
-                if crate::executor::output_invalidation::is_protected_path(
-                    rule,
-                    wildcard_values,
-                    &expanded,
-                ) {
+                if protected_patterns
+                    .iter()
+                    .any(|pattern| pattern.matches(&expanded))
+                {
                     continue;
                 }
                 // Only paths that actually exist can free space.
@@ -1467,11 +1472,10 @@ pub fn reclaim_candidates(
                     unattributable = true;
                     break;
                 }
-                if crate::executor::output_invalidation::is_protected_path(
-                    rule,
-                    wildcard_values,
-                    &instance,
-                ) {
+                if protected_patterns
+                    .iter()
+                    .any(|pattern| pattern.matches(&instance))
+                {
                     continue;
                 }
                 // Only instance paths that actually exist can free space; a

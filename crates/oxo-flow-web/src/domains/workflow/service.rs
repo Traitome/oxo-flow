@@ -198,6 +198,8 @@ pub fn validate_pipeline(
         })
         .unwrap_or_default();
     let mut missing_inputs: Vec<String> = Vec::new();
+    // One directory/glob presence memo per validation pass (issue #1670).
+    let mut presence_cache = oxo_flow_core::dag::InputPresenceCache::default();
     for rule in &config.rules {
         // A `when`-gated-off rule can never run in this configuration —
         // its inputs are not required to exist (issue #493, mirroring the
@@ -249,12 +251,15 @@ pub fn validate_pipeline(
             let exists = if plain_glob_input {
                 false
             } else {
-                base_dir
-                    .map(|b| {
-                        let path = b.join(&*expanded);
-                        oxo_flow_core::dag::input_path_present(&input_kind, &expanded, &path)
-                    })
-                    .unwrap_or(false)
+                base_dir.is_some_and(|b| {
+                    let path = b.join(&*expanded);
+                    oxo_flow_core::dag::input_path_present_cached(
+                        &input_kind,
+                        &expanded,
+                        &path,
+                        &mut presence_cache,
+                    )
+                })
             };
             if !exists {
                 missing_inputs.push(expanded);

@@ -37,6 +37,26 @@ pub struct OutputSnapshot {
     protected: bool,
 }
 
+/// Compile a rule's `protected_output` declarations (config-expanded the
+/// same way as outputs) for matching multiple candidate paths without
+/// recompiling each pattern per candidate (issue #1670). The shared matcher
+/// (H-4): one protection semantics for every destroy path, and an
+/// unparseable pattern fails closed (protects) instead of silently reading
+/// as "unprotected".
+#[must_use]
+pub fn compiled_protected_patterns(
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+) -> Vec<crate::protected::CompiledProtectedPattern> {
+    rule.protected_output
+        .iter()
+        .map(|pattern| {
+            let expanded = super::checkpoint::expand_config_in_path(pattern, wildcard_values);
+            crate::protected::CompiledProtectedPattern::new(&expanded)
+        })
+        .collect()
+}
+
 /// Match an expanded output path against a rule's `protected_output`
 /// declarations (issue #457 exact-equality, #473 shell-glob patterns),
 /// with config placeholders expanded the same way as outputs. Shared by
@@ -53,17 +73,9 @@ pub fn is_protected_path(
     // (`results/*.bam`, issue #473) match through `glob::Pattern` — a pure
     // string match: the snapshot may run before any output exists, so the
     // filesystem-walking `glob::glob` is not usable here.
-    let protected: Vec<String> = rule
-        .protected_output
+    compiled_protected_patterns(rule, wildcard_values)
         .iter()
-        .map(|p| super::checkpoint::expand_config_in_path(p, wildcard_values))
-        .collect();
-    // The shared matcher (H-4): one protection semantics for every destroy
-    // path, and an unparseable pattern fails closed (protects) instead of
-    // silently reading as "unprotected".
-    protected
-        .iter()
-        .any(|pattern| crate::protected::protected_pattern_matches(pattern, expanded))
+        .any(|pattern| pattern.matches(expanded))
 }
 
 /// Snapshot a rule's declared outputs (config placeholders expanded using
@@ -75,6 +87,9 @@ pub fn snapshot_outputs(
     workdir: &Path,
     wildcard_values: &HashMap<String, String>,
 ) -> Vec<OutputSnapshot> {
+    // Compile the rule's protection patterns once and reuse them across every
+    // declared output (issue #1670).
+    let protected_matchers = compiled_protected_patterns(rule, wildcard_values);
     rule.output
         .iter()
         .filter_map(|output| {
@@ -92,7 +107,9 @@ pub fn snapshot_outputs(
                 existed,
                 mtime,
                 size,
-                protected: is_protected_path(rule, wildcard_values, &expanded),
+                protected: protected_matchers
+                    .iter()
+                    .any(|pattern| pattern.matches(&expanded)),
             })
         })
         .collect()

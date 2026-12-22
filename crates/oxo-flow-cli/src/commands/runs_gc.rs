@@ -137,17 +137,22 @@ fn protected_patterns_for_snapshot(snapshot: &str) -> Option<Vec<String>> {
 /// any pattern. Uses the shared core matcher (the same one failure
 /// invalidation and the reclaim gate use) against both the tree-relative and
 /// the absolute candidate form — fail-closed on an unparseable pattern.
+///
+/// Patterns are compiled once for the whole entry list (issue #1670).
 fn tree_is_protected(run_dir: &Path, entries: &[PathBuf], patterns: &[String]) -> bool {
     if patterns.is_empty() {
         return false;
     }
+    let matchers: Vec<oxo_flow_core::protected::CompiledProtectedPattern> = patterns
+        .iter()
+        .map(|pattern| oxo_flow_core::protected::CompiledProtectedPattern::new(pattern))
+        .collect();
     entries.iter().any(|path| {
         let relative = path.strip_prefix(run_dir).unwrap_or(path).to_string_lossy();
         let absolute = path.to_string_lossy();
-        patterns.iter().any(|pattern| {
-            oxo_flow_core::protected::protected_pattern_matches(pattern, &relative)
-                || oxo_flow_core::protected::protected_pattern_matches(pattern, &absolute)
-        })
+        matchers
+            .iter()
+            .any(|matcher| matcher.matches(&relative) || matcher.matches(&absolute))
     })
 }
 

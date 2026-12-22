@@ -6845,3 +6845,180 @@ shell = "printf ok > out.txt"
         std::panic::resume_unwind(payload);
     }
 }
+
+fn optional_skipped_by_rule(value: &serde_json::Value) -> Vec<serde_json::Value> {
+    let mut items = value.as_array().cloned().unwrap_or_default();
+    items.sort_by(|a, b| a["rule"].as_str().cmp(&b["rule"].as_str()));
+    items
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_input_spellings_stay_distinct_across_rule_orders() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::os::unix::fs::symlink("real", dir.path().join("link")).unwrap();
+
+    let forward: Vec<(&str, &str)> = vec![
+        ("a_dir_bare", "input = { path = \"link\" }"),
+        ("b_plain_slash", "input = [\"link/\"]"),
+        ("c_double_slash", "input = [\"link//\"]"),
+        ("d_dot_dir", "input = { path = \"link/.\" }"),
+    ];
+    let reverse: Vec<(&str, &str)> = forward.iter().rev().copied().collect();
+
+    let result = std::panic::catch_unwind(|| {
+        for (tag, rules, expected_missing, expected_w020) in [
+            (
+                "forward",
+                &forward,
+                serde_json::json!(["link/", "link//", "link/."]),
+                vec![
+                    "input directory 'link/' does not exist".to_string(),
+                    "input directory 'link//' does not exist".to_string(),
+                    "input directory 'link/.' does not exist".to_string(),
+                ],
+            ),
+            (
+                "reverse",
+                &reverse,
+                serde_json::json!(["link/.", "link//", "link/"]),
+                vec![
+                    "input directory 'link/.' does not exist".to_string(),
+                    "input directory 'link//' does not exist".to_string(),
+                    "input directory 'link/' does not exist".to_string(),
+                ],
+            ),
+        ] {
+            let mut workflow =
+                String::from("[workflow]\nname = \"symlink-spelling\"\nversion = \"1.0.0\"\n\n");
+            for (name, input_expr) in rules {
+                workflow.push_str(&format!(
+                    "[[rules]]\nname = \"{name}\"\n{input_expr}\n\
+                     output = [\"out/{name}.txt\"]\n\
+                     shell = \"mkdir -p out && printf ok > out/{name}.txt\"\n\n"
+                ));
+            }
+            let wf = dir.path().join(format!("spelling_{tag}.oxoflow"));
+            std::fs::write(&wf, workflow).unwrap();
+
+            let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+            assert_eq!(
+                validate["missing_inputs"], expected_missing,
+                "{tag}: validate must not conflate link spellings: {validate}"
+            );
+            let lint = json_stdout(dir.path(), &["lint", "--json", wf.to_str().unwrap()]);
+            assert_eq!(
+                w020_messages(&lint),
+                expected_w020,
+                "{tag}: lint W020 must match rule order: {lint}"
+            );
+            let (ok, dry, stderr) =
+                json_any(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+            assert!(!ok, "{tag}: dry-run must refuse missing sources:\n{stderr}");
+            assert_eq!(
+                dry["missing_inputs"],
+                serde_json::json!(["link/", "link/.", "link//"]),
+                "{tag}: dry-run missing list: {dry}"
+            );
+            let blocked: std::collections::BTreeSet<&str> = dry["blocked"]
+                .as_array()
+                .expect("blocked array")
+                .iter()
+                .filter_map(|entry| entry["rule"].as_str())
+                .collect();
+            assert_eq!(
+                blocked,
+                std::collections::BTreeSet::from(["b_plain_slash", "c_double_slash", "d_dot_dir"]),
+                "{tag}: bare symlink input must not be blocked: {dry}"
+            );
+        }
+    });
+    let _ = std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755));
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn optional_symlink_spelling_skips_match_between_dry_run_and_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::os::unix::fs::symlink("real", dir.path().join("link")).unwrap();
+
+    let forward: Vec<(&str, &str)> = vec![
+        ("a_dir", "input = { path = \"link\", pattern = \"*.bam\" }"),
+        ("b_slash", "input = [\"link/\"]"),
+        ("c_double_slash", "input = [\"link//\"]"),
+        ("d_dot_dir", "input = { path = \"link/.\" }"),
+    ];
+    let reverse: Vec<(&str, &str)> = forward.iter().rev().copied().collect();
+    let expected = serde_json::json!([
+        {"rule": "a_dir", "missing": ["link"]},
+        {"rule": "b_slash", "missing": ["link/"]},
+        {"rule": "c_double_slash", "missing": ["link//"]},
+        {"rule": "d_dot_dir", "missing": ["link/."]}
+    ]);
+
+    let result = std::panic::catch_unwind(|| {
+        for (tag, rules) in [("forward", &forward), ("reverse", &reverse)] {
+            let mut workflow = String::from(
+                "[workflow]\nname = \"symlink-spelling-optional\"\nversion = \"1.0.0\"\n\n",
+            );
+            for (name, input_expr) in rules {
+                workflow.push_str(&format!(
+                    "[[rules]]\nname = \"{name}\"\noptional = true\n{input_expr}\n\
+                     output = [\"out/{name}.txt\"]\n\
+                     shell = \"mkdir -p out && printf ok > out/{name}.txt\"\n\n"
+                ));
+            }
+            let wf = dir.path().join(format!("optional_{tag}.oxoflow"));
+            std::fs::write(&wf, workflow).unwrap();
+
+            let dry = json_stdout(dir.path(), &["dry-run", "--json", wf.to_str().unwrap()]);
+            assert_eq!(dry["runnable"], true, "{tag}: {dry}");
+            assert_eq!(
+                optional_skipped_by_rule(&dry["optional_skipped"]),
+                optional_skipped_by_rule(&expected),
+                "{tag}: dry-run skipped list must include every spelling: {dry}"
+            );
+            let validate = json_stdout(dir.path(), &["validate", "--json", wf.to_str().unwrap()]);
+            assert_eq!(
+                optional_skipped_by_rule(&validate["optional_skipped"]),
+                optional_skipped_by_rule(&expected),
+                "{tag}: validate skipped list must match dry-run: {validate}"
+            );
+
+            let out = oxo_flow()
+                .args(["run", wf.to_str().unwrap(), "-j", "1"])
+                .current_dir(dir.path())
+                .env("NO_COLOR", "1")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{tag}: optional-only plan must succeed:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            for (name, _) in rules {
+                assert!(
+                    !dir.path().join(format!("out/{name}.txt")).exists(),
+                    "{tag}: optional rule {name} must be skipped by run"
+                );
+            }
+            let _ = std::fs::remove_dir_all(dir.path().join(".oxo-flow"));
+            let _ = std::fs::remove_dir_all(dir.path().join("out"));
+        }
+    });
+    let _ = std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755));
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}

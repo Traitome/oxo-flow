@@ -103,6 +103,9 @@ pub struct OptionalSkipScanner<'a> {
     produced_by_rule: std::collections::HashMap<String, crate::dag::ProducedPaths>,
     exclusive_by_rule: std::collections::HashMap<String, std::collections::HashSet<String>>,
     planned_produced: crate::dag::ProducedPaths,
+    /// Per-scanner directory/glob presence memo shared across rules (issue
+    /// #1670).
+    presence: std::cell::RefCell<crate::dag::InputPresenceCache>,
 }
 
 impl<'a> OptionalSkipScanner<'a> {
@@ -119,6 +122,7 @@ impl<'a> OptionalSkipScanner<'a> {
             produced_by_rule,
             exclusive_by_rule,
             planned_produced: crate::dag::ProducedPaths::default(),
+            presence: std::cell::RefCell::new(crate::dag::InputPresenceCache::default()),
         }
     }
 
@@ -138,12 +142,13 @@ impl<'a> OptionalSkipScanner<'a> {
         if self.config.scatter_fan_out_is_empty(rule) {
             return None;
         }
-        crate::executor::checkpoint::optional_missing_inputs_with_planned_paths(
+        crate::executor::checkpoint::optional_missing_inputs_with_planned_paths_cached(
             rule,
             self.base_dir,
             &self.wildcard_values,
             &self.planned_produced,
             self.exclusive_by_rule.get(&rule.name),
+            &mut self.presence.borrow_mut(),
         )
     }
 
@@ -615,10 +620,11 @@ pub fn exclusive_outputs_by_producer_sets(
 /// judge existence from the same place or it predicts execution wrong.
 pub fn compute_readiness(config: &WorkflowConfig, base_dir: &std::path::Path) -> ReadinessReport {
     let wildcard_values = config_vars(config);
+    let presence_cache = std::cell::RefCell::new(crate::dag::InputPresenceCache::default());
     compute_readiness_with_probe(config, base_dir, |rule, input| {
         let dir = base_dir.join(input);
         let kind = crate::dag::InputPathKind::of_with_config(rule, &wildcard_values);
-        crate::dag::input_path_present(&kind, input, &dir)
+        crate::dag::input_path_present_cached(&kind, input, &dir, &mut presence_cache.borrow_mut())
     })
 }
 
