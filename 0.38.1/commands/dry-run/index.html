@@ -1,0 +1,5955 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="oxo-flow Documentation — Rust-native bioinformatics pipeline engine">
+      
+      
+      
+        <link rel="canonical" href="https://traitome.github.io/oxo-flow/0.38.1/commands/dry-run/">
+      
+      
+        <link rel="prev" href="../diff/">
+      
+      
+        <link rel="next" href="../env/">
+      
+      
+        
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/0.38.1/commands/dry-run/" hreflang="en">
+        
+          <link rel="alternate" href="https://traitome.github.io/oxo-flow/zh/0.38.1/commands/dry-run/" hreflang="zh">
+        
+      
+      
+      <link rel="icon" href="../../assets/logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+    
+    
+      
+        <title>dry-run - oxo-flow</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#oxo-flow-dry-run" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="oxo-flow" class="md-header__button md-logo" aria-label="oxo-flow" data-md-component="logo">
+      
+  <img src="../../assets/logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            oxo-flow
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              dry-run
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+      
+
+<div class="md-header__option">
+  <div class="md-select">
+    
+    <button class="md-header__button md-icon" aria-label="Switch language / 切换语言" title="Switch language / 切换语言">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/0.38.1/commands/dry-run/" hreflang="en" lang="en">
+              English
+            </a>
+          </li>
+        
+          <li class="md-select__item">
+            <a class="md-select__link" href="https://traitome.github.io/oxo-flow/zh/0.38.1/commands/dry-run/" hreflang="zh" lang="zh">
+              简体中文
+            </a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+</div>
+
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        
+
+
+<a href="https://github.com/Traitome/oxo-flow" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository md-source__repository--active">
+    Traitome/oxo-flow
+    
+    <ul class="md-source__facts">
+      <li class="md-source__fact md-source__fact--version">0.38.1</li>
+      <li class="md-source__fact md-source__fact--stars">36</li>
+    </ul>
+    
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="oxo-flow" class="md-nav__button md-logo" aria-label="oxo-flow" data-md-component="logo">
+      
+  <img src="../../assets/logo.svg" alt="logo">
+
+    </a>
+    oxo-flow
+  </label>
+  
+    <div class="md-nav__source">
+      
+
+
+<a href="https://github.com/Traitome/oxo-flow" title="Go to repository" class="md-source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository md-source__repository--active">
+    Traitome/oxo-flow
+    
+    <ul class="md-source__facts">
+      <li class="md-source__fact md-source__fact--version">0.38.1</li>
+      <li class="md-source__fact md-source__fact--stars">36</li>
+    </ul>
+    
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../vision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vision
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../SKILL/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Agent Skill
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="https://oxo-flow-community.github.io/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Community
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/quickstart/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Quick Start
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/first-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your First Workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/custom-scripts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing Custom Scripts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Variant Calling Pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorials/environment-management/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment Management
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../gallery/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow Gallery
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Workflow Gallery
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/hello-world/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    01 — Hello World
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/file-pipeline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    02 — File Pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/parallel-samples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    03 — Parallel Samples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/scatter-gather/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    04 — Scatter-Gather
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/environment-mgmt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    05 — Environment Management
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/rnaseq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    06 — RNA-seq Quantification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/wgs-germline/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    07 — WGS Germline Calling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/multiomics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    08 — Multi-Omics Integration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/single-cell-rnaseq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    09 — Single-Cell RNA-seq
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/transform-operator/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    10 — Transform Operator
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/conditional-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    11 — Conditional Execution
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/cohort-analysis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    12 — Cohort Analysis
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/simple-variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    13 — Germline Variant Calling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/paired-experiment-control/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    14 — Paired Experiment-Control
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/paired-experiment-control-pairs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    15 — Paired Experiment-Control (Pairs)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/16s-qiime2/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    16 — 16S Amplicon (QIIME2)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../gallery/typed-variant-calling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    17 — Typed Germline Variant Calling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/create-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Create a Workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/web-editor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build on the Web Canvas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/use-environments/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Environments
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/run-on-cluster/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run on a Cluster
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/resource-tuning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Resource Tuning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/generate-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generate Reports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/experiment-control-pairing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experiment-Control Pairing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/cohort-sample-groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cohort Sample Groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/concurrent-runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concurrent Runs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/conditional-rules/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Conditional Rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/migrate-from-nextflow-snakemake/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrate from Nextflow/Snakemake
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/china-mirrors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    China Mirrors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/editor-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Editor Setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/agent-safety/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Agent Safety & Workspace Discipline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/desktop-app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Desktop App Packaging
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_8" id="__nav_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Command Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Command Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agent-docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    agent-docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../audit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    audit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../batch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    batch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../clean/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    clean
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cluster/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    cluster
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../completions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    completions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    config
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../debug/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    debug
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    diagnostics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../diff/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    diff
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    dry-run
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    dry-run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Usage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#arguments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Arguments
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scientific-preflight" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scientific Preflight
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sample-readiness" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sample Readiness
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#disk-feasibility-preflight" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disk Feasibility Preflight
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#runnability-and-refusal-parity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runnability and Refusal Parity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#strict-output-verification-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Strict Output Verification Preview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checkpoint-aware-rerun-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checkpoint-Aware Rerun Preview
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Checkpoint-Aware Rerun Preview">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#plan-time-when-warnings-plan_warnings-w047" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plan-time when warnings (plan_warnings, W047)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#orphaned-sample_pattern-completions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Orphaned sample_pattern completions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#-json-error-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        --json error contract
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Examples
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Examples">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#preview-with-auto-discovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preview with auto-discovery
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#preview-a-specific-workflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preview a specific workflow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#preview-a-specific-target-rule-and-its-dependencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preview a specific target rule and its dependencies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#preview-multiple-target-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preview multiple target rules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#with-verbose-output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        With verbose output
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#checkpoint-re-entry-in-previews" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checkpoint re-entry in previews
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../env/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    env
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../runs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    runs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../export/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    export
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../export-cwl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    export-cwl
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../export-dsl/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    export-dsl
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    import
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../init/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    init
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../info/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    info
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../knowledge/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    knowledge
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../license/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    license
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    lint
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lock/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    lock
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../provenance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    provenance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../publish/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    publish
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../pull/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    pull
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../report/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    report
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../resume/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    resume
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../run/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    run
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ai/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    schema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../serve/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    serve
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    status
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../wait/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    wait
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../template/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    template
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../test/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    test
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../touch/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    touch
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../validate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    validate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../verify-data/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    verify-data
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture & Design
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture & Design
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    System Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/workflow-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow Format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/vscode-extension/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    VS Code Extension
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/versioning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workflow Versioning
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/wildcards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Wildcards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/dag-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DAG Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/graph-subcommand/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph Subcommand Design
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/dag-edit-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DAG Edit API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/environment-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/china-mirrors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    China Network Mirrors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/execution-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution Backends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/reporting-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reporting System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/webhook/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Webhooks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/web-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/ga4gh-wes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GA4GH WES Surface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/web-system-architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web System Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/ai-translation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI Translation Layer
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/ai-cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI-Powered CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/ai-eval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluate the AI Features
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/custom-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom Skills
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/diagnostics-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Diagnostics Engine
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cloud-storage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud Storage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/plugin-system/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin System
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/license/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Licensing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_10" id="__nav_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Deployment
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/environment-variables/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment Variables
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/deploy-modes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment Modes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how-to/collaboration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Collaboration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Development
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Development
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/changelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#usage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Usage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#arguments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Arguments
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scientific-preflight" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scientific Preflight
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sample-readiness" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sample Readiness
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#disk-feasibility-preflight" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Disk Feasibility Preflight
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#runnability-and-refusal-parity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runnability and Refusal Parity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#strict-output-verification-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Strict Output Verification Preview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#checkpoint-aware-rerun-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checkpoint-Aware Rerun Preview
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Checkpoint-Aware Rerun Preview">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#plan-time-when-warnings-plan_warnings-w047" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Plan-time when warnings (plan_warnings, W047)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#orphaned-sample_pattern-completions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Orphaned sample_pattern completions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#-json-error-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        --json error contract
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Examples
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Examples">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#preview-with-auto-discovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preview with auto-discovery
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#preview-a-specific-workflow" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preview a specific workflow
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#preview-a-specific-target-rule-and-its-dependencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preview a specific target rule and its dependencies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#preview-multiple-target-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preview multiple target rules
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#with-verbose-output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        With verbose output
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#checkpoint-re-entry-in-previews" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Checkpoint re-entry in previews
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notes
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/Traitome/oxo-flow/edit/main/docs/guide/src/commands/dry-run.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="oxo-flow-dry-run"><code>oxo-flow dry-run</code><a class="headerlink" href="#oxo-flow-dry-run" title="Permanent link">#</a></h1>
+<p>Simulate execution without running any commands. Shows the execution plan, rule order, and expanded shell commands — and, when a checkpoint exists, predicts the <strong>actual incremental plan</strong>: which rules would re-run, which cascade downstream, and which stay protected.</p>
+<hr />
+<h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">#</a></h2>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>oxo-flow dry-run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
+</span></code></pre></div>
+<p><code>plan</code> is an alias for <code>dry-run</code> — <code>oxo-flow plan [OPTIONS] [WORKFLOW]
+[KEY=VALUE]...</code> is byte-identical, flag for flag. The documentation speaks
+of the execution <strong>plan</strong> (this page's "Plan:" headline, the checkpoint
+preview's <code>plan</code> array in <code>--json</code>); the subcommand now matches that
+vocabulary.</p>
+<p><code>dry-run</code> accepts the same configuration inputs as <code>run</code> — <code>--arg</code>,
+trailing <code>KEY=VALUE</code> overrides, <code>--profile</code>, <code>--rerun</code>, and
+<code>--resume-failed</code> — and predicts the execution set with the exact same
+machinery. The preview also mirrors the
+executor's freshness gate: a rule with no checkpoint entry whose outputs
+are up to date is predicted as skipped, exactly as <code>run</code> would skip it.</p>
+<hr />
+<h2 id="arguments">Arguments<a class="headerlink" href="#arguments" title="Permanent link">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[WORKFLOW]</code></td>
+<td>Path to the <code>.oxoflow</code> workflow file. <strong>Optional</strong> — if not specified, auto-discovery searches for: (1) <code>main.oxoflow</code> in current directory, (2) alphabetically first <code>*.oxoflow</code> file in current directory.</td>
+</tr>
+<tr>
+<td><code>[KEY=VALUE]...</code></td>
+<td>Direct config overrides as trailing positionals — the same forms <code>run</code> accepts (<code>KEY=VALUE</code>, <code>--KEY=VALUE</code>, and the declared-key-only <code>--KEY VALUE</code>; see <a href="../run/">run</a>). Command flags must come <strong>before</strong> the overrides.</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="options">Options<a class="headerlink" href="#options" title="Permanent link">#</a></h2>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Short</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--target</code></td>
+<td><code>-t</code></td>
+<td>Run only specific target rules or declared output artifacts and their dependencies (repeatable; exact rule name, exact output, or rule-name prefix). A shared output produced by multiple rules is an ambiguity error</td>
+</tr>
+<tr>
+<td><code>--module</code></td>
+<td>—</td>
+<td>Run one include module and the producers of its declared inputs (repeatable; unions with <code>--target</code>). Module names are the include's <code>name</code> field or its file stem</td>
+</tr>
+<tr>
+<td><code>--samples &lt;LIST&gt;</code></td>
+<td>—</td>
+<td>Same semantics as <a href="../run/#options"><code>run</code></a>: <code>@path</code> <strong>replaces</strong> the workflow's samples from a samplesheet, <code>+@path</code> <strong>appends</strong> (same-name groups merge, new groups added), applied in the given order; names <strong>filter</strong> (or <strong>declare</strong> when the workflow ships no samples), <code>first:N</code> (pilot) and <code>ready</code> (samples whose entry inputs are complete) <strong>filter</strong>. Filters apply after every sheet operation and combine as a <strong>union</strong>. Repeatable, comma-separated</td>
+</tr>
+<tr>
+<td><code>--workdir &lt;DIR&gt;</code></td>
+<td><code>-d</code></td>
+<td>Resolve relative paths against this directory (default: the workflow file's directory)</td>
+</tr>
+<tr>
+<td><code>--profile &lt;NAME&gt;</code></td>
+<td>—</td>
+<td>Execution profile loaded from <code>profiles/&lt;NAME&gt;.toml</code> — the SAME merge semantics as <code>run</code></td>
+</tr>
+<tr>
+<td><code>--resolve-placement</code></td>
+<td>—</td>
+<td>With a cluster-routed <code>--profile</code> whose effective <code>[cluster]</code> carries <code>[cluster.placement]</code>, perform one read-only scheduler probe (bounded by <code>probe_timeout</code>) and print an approximate preview of the partition/node choice for each planned rule (JSON <code>placement.resolved[]</code>). Rules are statically batched by array signature and capped by <code>min(max_array_size, max_submitted)</code>; per-round quota, runtime <code>when</code>, settle timing, and cross-rule in-flight competition are not simulated (a real run may split chunks differently). Never submits or mutates scheduler state; default dry-run performs no probe at all</td>
+</tr>
+<tr>
+<td><code>--arg &lt;KEY=VALUE&gt;</code></td>
+<td>—</td>
+<td>Set a workflow config value (overrides <code>[config]</code> defaults). Repeatable</td>
+</tr>
+<tr>
+<td><code>KEY=VALUE</code>…</td>
+<td>—</td>
+<td>Direct config overrides as trailing positionals (<code>KEY=VALUE</code>, <code>--KEY=VALUE</code>, <code>--KEY VALUE</code>) — the same forms <code>run</code> accepts; command flags must come before them</td>
+</tr>
+<tr>
+<td><code>--rerun</code></td>
+<td>—</td>
+<td>Preview <code>run --rerun</code>: every rule in the execution set is forced (<code>when</code>-false rules still skip)</td>
+</tr>
+<tr>
+<td><code>--resume-failed</code></td>
+<td>—</td>
+<td>Preview <code>run --resume-failed</code>: failed rules re-run, completed rules stay skipped</td>
+</tr>
+<tr>
+<td><code>--verify-outputs</code></td>
+<td>—</td>
+<td>Preview strict output verification (<code>run --verify-outputs</code> / <code>resume</code> default): verify recorded output manifests read-only for checkpoint-completed rules and report which rules (and their completed downstream) would re-execute. Never mutates the checkpoint or outputs. <code>--rerun</code> bypasses verification exactly as on <code>run</code></td>
+</tr>
+<tr>
+<td><code>--skip-ref-build</code></td>
+<td>—</td>
+<td>Skip automatic reference/index building (assume pre-built) — the preview otherwise lists the builds the run would perform (missing output, newer source, or changed definition/source/config fingerprint)</td>
+</tr>
+<tr>
+<td><code>--cache-dir &lt;PATH&gt;</code></td>
+<td>—</td>
+<td>Directory for caching environment setup state — accepted for 1:1 run→dry-run transcription (the preview reads no env cache, so it is ignored). A misordered <code>--cache-dir</code> after overrides gets the same ordering hint as under <code>run</code></td>
+</tr>
+<tr>
+<td><code>--ai</code></td>
+<td>—</td>
+<td>Enable AI-powered analysis of the workflow</td>
+</tr>
+<tr>
+<td><code>--ai-max-retries &lt;N&gt;</code></td>
+<td>—</td>
+<td>Maximum AI analysis attempts when a call fails (default: 1; only a failed call is retried). This bounds <strong>analysis</strong> attempts on this command — the generation-side <code>--ai-max-retries</code> on <a href="../template/#options"><code>template</code></a> (default 10, bounding orchestrator rounds) is a separate knob (see <a href="../run/#options"><code>run</code></a> for the full dual-contract note)</td>
+</tr>
+<tr>
+<td><code>--verbose</code></td>
+<td><code>-v</code></td>
+<td>Enable debug-level logging</td>
+</tr>
+<tr>
+<td><code>--quiet</code></td>
+<td>—</td>
+<td>Suppress informational output — the version banner is omitted; the plan preview and its summary are printed regardless (verified: output is byte-identical with <code>--quiet</code>)</td>
+</tr>
+<tr>
+<td><code>--no-color</code></td>
+<td>—</td>
+<td>Disable colored output (also honors the <code>NO_COLOR</code> environment variable)</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="scientific-preflight">Scientific Preflight<a class="headerlink" href="#scientific-preflight" title="Permanent link">#</a></h2>
+<p>Every dry-run runs deterministic, evidence-backed scientific checks on the
+workflow design and prints findings (e.g. <code>SCI-VQSR-COHORT</code>,
+<code>SCI-MUTECT2-TUMOR-ONLY</code>). With <code>--ai</code>, the findings are also passed to the
+model for a plain-language explanation.</p>
+<p>The <code>SCI-FEATURECOUNTS-STRAND</code> check fires only when featureCounts is
+actually <strong>invoked</strong> (a command word) without a strandness flag — a rule
+that merely passes a <code>.../featurecounts</code> output <em>path</em> to another tool
+stays silent. It also stays silent when the config declares
+<code>strandedness = "unstranded"</code> (the default <code>-s 0</code> is then deliberate), and
+its advice is evidence-driven: determine strandedness with RSeQC
+<code>infer_experiment.py</code> or the samplesheet's strandedness column before
+setting <code>-s 1</code>/<code>-s 2</code>.</p>
+<p>The <code>SCI-AGG-RACE</code> check flags an aggregation rule whose inputs/outputs/
+shell/when, <code>expand_inputs</code> patterns, or authored transform stages
+(<code>transform.map</code> / <code>transform.combine.shell</code>) activate a fan-out dimension
+— <code>{sample}</code> / <code>{group}</code>, a pair wildcard, a <code>[[values]]</code> table name, or
+an <code>output_pattern</code> producer's fresh wildcard — while the declared outputs
+are <strong>not keyed by that dimension</strong> (the check is per-dimension). Expansion creates one instance per fan-out element; every
+instance of an unkeyed dimension bakes the SAME concrete output path:
+concurrently they race, sequentially they duplicate work N−1 times. The
+check is per-dimension, so a rule whose outputs carry one dimension's
+wildcard (say <code>{pair_id}</code>) while another active dimension (say a
+<code>[[values]]</code> table referenced from <code>expand_inputs</code>) is unkeyed still
+fires — the warning names each unkeyed dimension. The remedy is either
+the documented aggregation idiom (bind the dimension through
+<code>variables</code>/<code>expand_inputs</code> so the rule becomes a single instance) or
+keying the outputs by the dimension's wildcard for a genuine per-element
+rule. The detector mirrors the engine's fan-out semantics, so fully keyed
+rules, <code>input_groups</code> rules, <code>output_pattern</code> producers, consumers keyed
+by the producer's fresh wildcard, and <code>when</code>-gated-off rules stay
+silent. The check needs no expansion context, so <a href="../validate/"><code>validate</code></a>
+reports the same <code>SCI-AGG-RACE</code> finding (as a warning, exit <code>0</code>) before a
+dry-run is ever needed.</p>
+<p>Dry-run also prints the four <strong>advisory</strong> data-inspecting checks:
+<code>SCI-REF-NAMING</code> (reference <code>.fai</code> vs BAM <code>@SQ</code>/VCF <code>##contig</code> chromosome
+spelling), <code>SCI-BAM-M5</code> (a BAM <code>@SQ M5</code> checksum vs the declared reference
+contig's MD5), <code>SCI-COUNTS-INT</code> (a <code>.mtx</code> matrix whose sampled values are
+non-integral), and <code>SCI-DB-LOAD</code> (a STAR/Kraken2 database directory larger
+than the rule's declared memory). They read bounded local evidence
+read-only and yield <strong>no finding</strong> when the evidence is absent, unreadable,
+truncated, non-regular, or malformed; a rule whose static <code>when</code> is a
+context-free decided false is skipped like the static preflight (a
+wildcard/meta-dependent gate is evaluated, not skipped), a path merely
+echoed/commented is not evidence, and evidence resolves against the
+workflow file's directory on
+the executing host (the submit host for a cluster profile), not
+<code>--workdir</code>. They never change the exit code and are never fed back as AI
+contract failures. See the
+<a href="../../reference/diagnostics-engine/#7-data-inspecting-advisories-issue-1471-waves-12">data-inspecting advisories</a>
+for the exact evidence sources, bounds, and unknown semantics.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># A 2-sample pilot of a VQSR workflow fails for scientific reasons —</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="c1"># the preflight says so before any compute is spent</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--samples<span class="w"> </span>first:2
+</span></code></pre></div>
+<h2 id="sample-readiness">Sample Readiness<a class="headerlink" href="#sample-readiness" title="Permanent link">#</a></h2>
+<p>Every dry-run on a sample-scoped workflow reports <strong>which samples have
+complete entry inputs</strong> and which are still waiting for data — designed for
+incremental data arrival, when a sequencing center delivers fastq files in
+batches:</p>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="gp">$ </span>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="go">Plan: would run: 100 | skip: 0 | completed: 0 (DAG size: 100)</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="go">Sample readiness: 87/100 complete, 13 waiting</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="go">    ⏳ NA12891 (missing: data/NA12891_R2.fastq.gz)</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="go">    ⏳ NA12892 (missing: data/NA12892_R2.fastq.gz)</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="go">    … and 11 more waiting</span>
+</span></code></pre></div>
+<p>Rules are judged per sample:</p>
+<ul>
+<li>A sample is <strong>ready</strong> when every external input belonging to it exists.
+  External inputs are rule inputs (after wildcard and <code>{config.x}</code>
+  expansion) that the workflow itself does not produce; intermediate
+  products are the DAG's job, so they are never checked. Files a rule
+  declares in <code>protected_output</code> count as workflow-produced too — a rule
+  may declare expensive secondary artifacts only there (deliberately
+  absent from <code>output</code>), and downstream <code>expand_inputs</code> consumers read
+  them during the run, so they are not "missing".</li>
+<li>Optional rules (<code>optional = true</code> / <code>optional = "any"</code>) do not block
+  readiness — the executor skips them only when their inputs are still
+  absent when the rule runs. Plan-time classification (shared by <code>dry-run</code>
+  and <code>validate --json</code>) evaluates rules in topological order and treats an
+  optional input as satisfiable when it exists on disk <strong>or</strong> is covered by a
+  declared output of an earlier rule in the plan that will run or preserve
+  outputs (exact path, glob-input match, protected shell-glob claim, or
+  directory path; <code>{config.*}</code> expanded; issue #1667). Ordinary <code>output</code>
+  entries are literal file paths: <code>data[1].txt</code> matches only that exact
+  filename and never claims <code>data1.txt</code>. Plain inputs containing glob
+  metacharacters remain shell-glob patterns — <code>input = ["data[1].txt"]</code>
+  matches <code>data1.txt</code>, not the literal file <code>data[1].txt</code> (escape it as
+  <code>data[[]1].txt</code> to match the literal name). Only <code>protected_output</code>
+  declarations opt into shell-glob semantics (<code>ref/*.secret</code>), and they are
+  DAG producer claims too, so the producer is ordered before its consumers
+  regardless of rule names or <code>priority</code>; protected glob claims satisfy
+  concrete/glob/directory inputs, matching directory filters and glob inputs
+  by pattern overlap (<code>ref/*.secret</code> overlaps <code>a*</code> or <code>ref/a*.secret</code>), while
+  disjoint spellings do not match (issue #1668). That overlap is optimistic
+  plan-time satisfaction, not a guarantee of concrete files: a producer
+  declaring <code>ref/*.secret</code> that later writes only <code>ref/a.secret</code> can make an
+  overlapping <code>ref/b*</code> consumer look satisfiable in the preview while <code>run</code>
+  checks the actual files and skips it; disjoint patterns are still rejected.
+  Plain glob-shaped inputs (<code>data[1].txt</code>, <code>data*.txt</code>) are shell-glob
+  patterns, not literal paths; validate/W020 do not flag the pattern text of
+  syntactically valid globs as missing, while malformed globs (<code>ref/[abc</code>,
+  <code>ref/a**b</code>) are reported missing consistently by lint, validate, dry-run,
+  and run.
+  Only outputs that still exist on disk count for
+  up-to-date/preserved or fresh-skipped rules; preserved shell-glob
+  declarations are expanded to their concrete existing files, so a surviving
+  sibling never credits a deleted one and a deleted <code>protected_output</code> does
+  not satisfy a consumer. Preserved/tombstone
+  <code>Skipped</code> also dominates optional missing inputs unless a recorded
+  non-ancient input went missing (manifest invalidation); <code>ancient</code> inputs do
+  not invalidate a preserved rule. Rules skipped by <code>when</code>, zero scatter
+  fan-out, tombstone deletion, or an optional skip itself — and non-optional
+  rules <strong>blocked</strong> by a skipped optional chain (#1624) — do not satisfy a
+  consumer, so a downstream optional rule fed by a blocked rule is classified
+  <code>SkippedOptional</code> too; blocked non-optional rules appear in the plan as
+  <code>skip</code> with reason <code>blocked by skipped optional upstream '&lt;root&gt;'</code> (machine
+  tag <code>skip-blocked-optional-dependency</code>). The executor runs the optional-input
+  gate before freshness, so an optional rule with a fresh output and an absent
+  optional input is also <code>SkippedOptional</code>, not <code>skip-fresh</code>. Optional rules
+  whose inputs are genuinely absent (no planned producer) are classified
+  under <code>optional_skipped</code> (<code>[{"rule": "...", "missing": ["..."]}]</code>) instead
+  of <code>missing_inputs</code>, and the preview plan marks them
+  <code>[skip: optional inputs missing]</code> so a clean tree agrees with <code>run</code> for
+  concrete planned producers (protected-glob overlap is optimistic; see
+  above). A
+  patterned <code>input = { path = "...", pattern = "..." }</code> directory input is
+  satisfied only by a directory containing a matching entry (or a planned
+  output matching the pattern); a filter matching a directory entry
+  (including an empty subdirectory) counts as present, while a directory with
+  no matching entry counts as missing for required and optional rules alike
+  across dry-run, validate/W020, readiness, the run preflight, and the
+  executor's optional gate. The <code>pattern</code>
+  filter is <code>{config.*}</code>-expanded, supports glob character classes/ranges
+  (<code>[ab]</code>, <code>[0-9]</code>, <code>[!a]</code>) and literal <code>]</code>/<code>-</code> edge cases like
+  <code>glob::glob</code>, and <code>**</code> is recursive in both the filesystem walk and the
+  DAG/overlap matcher: a <code>**</code> path component matches any depth including
+  zero, so a trailing <code>/**</code> matches direct files as well as nested ones while
+  still requiring at least one component (it does not match the prefix
+  directory itself); a pattern ending in <code>/</code> matches directory entries
+  (<code>**/</code>, <code>sub/**/</code>, <code>**/sub/</code>, <code>**/*.secret/</code>). Recursive patterns normalize
+  <code>./</code>, repeated <code>/</code>, and <code>/./</code> like <code>glob::glob</code>, and literal prefixes
+  (including bracket-escaped literal components such as <code>qc[[]1]</code>) prune the
+  walk to their own subtree; bracket-escaped spellings that would resolve to
+  <code>..</code> (<code>[.][.]</code>, <code>[.].</code>, <code>.[.]</code>) do not traverse parents (only a raw <code>..</code>
+  component does). Directory-input path spellings normalize <code>.</code>/<code>./</code>,
+  repeated <code>/</code>, and <code>/./</code> for both declared paths and literal producer outputs;
+  a relative-root directory input matches only relative outputs strictly
+  below it, and an empty expanded input (for example <code>{config.extra}</code>
+  defaulting to <code>""</code>) contributes no edge or missing-source requirement.
+  The recursive walk follows symlinked directories using an ancestor-chain
+  canonical-path cycle guard — distinct aliases are each enumerated while loops
+  terminate; patterns whose literal root resolves through a loop alias to a
+  lexical ancestor (for example <code>b/loop/**/*.txt</code> with <code>b/loop -&gt; ..</code>) are
+  excluded entirely rather than traversed. It skips unreadable child subtrees
+  with a warning (deduplicated per path for the process lifetime; each CLI
+  command is a separate process) so readable matches survive; an unreadable
+  literal root yields no matches (snapshot/collection reports the root read
+  error), and non-recursive patterns keep <code>glob::glob</code> stat semantics, so <code>*/</code>
+  can match an unreadable child directory that recursive <code>**/</code> skips. Matched
+  unreadable child directories in non-recursive patterns are skipped during
+  manifest collection while readable matches remain recorded. Unfiltered
+  directory inputs follow snapshot branch semantics: a real directory must be
+  listable, a stat-able symlink to a directory is accepted as a single entry,
+  and a declared <code>FilePatterns::Dir</code> on a regular file is missing/skipped
+  consistently; a listable but non-traversable directory (for example mode
+  <code>400</code>) remains present, skips stat-inaccessible children with warnings, and
+  may record an empty or partial manifest (best-effort change tracking). It
+  also skips entries
+  whose target cannot be stat'ed (dangling symlinks) and non-UTF-8 names, so
+  they never count as present in readiness, validate/W020, dry-run, optional
+  gates, run, or preserved shell-glob expansion (unfiltered directory scans
+  ignore dangling symlinks too). Malformed patterns — unterminated classes or
+  holes such as <code>[abc</code> and <code>a**b</code>, and classes containing <code>/</code> such as
+  <code>ref/[/]</code> or <code>ref/[a/b]</code> that <code>glob::glob</code> rejects when splitting path
+  components — match nothing and are unresolvable consistently across
+  dry-run, validate, readiness, and the executor. A missing-source refusal for
+  an unmatched directory pattern names the pattern; unfiltered directory-shaped
+  inputs (declared <code>Dir</code> without a filter, <code>Dir</code> on a regular file, or plain
+  trailing-slash/trailing-<code>/.</code>/extensionless paths) use <code>input directory
+  '&lt;path&gt;' does not exist</code> wording instead of calling them missing files.
+  A fixed directory path containing glob metacharacters
+  (e.g. <code>qc[1]</code>) is matched literally — including a <code>FilePatterns::Dir</code>
+  form with no <code>pattern</code> (missing such a directory is a missing source and
+  its contents are tracked in the input manifest). If a genuinely
+  skipped optional rule leaves a <strong>required</strong> non-optional downstream rule
+  blocked (directly or transitively), the plan is <strong>not runnable</strong>: the
+  required consumer is listed in <code>blocked</code> with <code>code: "OPTIONAL_DEPENDENCY"</code> /
+  <code>kind: "optional_dependency"</code> and dry-run exits non-zero, matching the local
+  <code>run</code> failure (issue #1624). Optional dependents and <code>required = false</code>
+  dependents do not block the plan.
+  (This gate is local-only: the <code>run --profile</code> cluster driver does not
+  evaluate <code>optional_inputs_missing</code>. See
+  <a href="../../reference/workflow-format/#optional-and-required-rules">Optional and Required Rules</a>.)</li>
+<li>Remote storage URIs (<code>s3://…</code>, <code>gs://…</code>, …) are unknown locally and never
+  counted as missing local paths for optional classification; for
+  <code>optional = "any"</code> an unknown remote input vetoes the skip because it may
+  be the input that exists.</li>
+<li>Required rules are different: a required source input that no rule produces
+  and that is absent makes the plan <strong>not runnable</strong> (exit non-zero, issue
+  #1646) — the same refusal <code>run</code> reports before scheduling. See
+  <a href="#runnability-and-refusal-parity">Runnability and refusal parity</a>.</li>
+<li>Missing files that belong to no specific sample (such as shared references
+  whose path names no sample) are reported under <code>missing_global</code>. They do
+  <strong>not</strong> change individual samples' ready/waiting counts — a sample can
+  report ready while a workflow-level input is missing — and a required
+  missing source still fails <code>run</code>'s missing-source gate.</li>
+<li>Relative paths resolve against the workflow file's directory, or
+  <code>--workdir</code> when given — the same place rules run from — so the report is
+  accurate even when you invoke <code>dry-run</code> from another directory. When
+  <code>--workdir</code> differs from the workflow directory, workflow-repo inputs the
+  run's <a href="../run/#custom-working-directory">workdir source linking</a> will
+  actually materialize there count as present, and the per-rule input status
+  uses that same view (DAG-produced intermediates are not listed). Skipped
+  input classes (ancient, <code>expand_inputs_baked</code>, remote, chunks, cleanup,
+  <code>[[references]]</code> outputs), directory targets, repo-relative targets
+  containing <code>..</code> (not linked — use the normalized path; for example
+  <code>sub/../data/S1.fq</code> stays unlinked), unusable workdir ancestor paths (a
+  non-directory or dangling symlink in the target parent chain), and workdirs
+  inside the workflow repo are not counted as materialized, so the readiness
+  report and per-rule status agree on which external inputs are present
+  (issue #1644). Trailing-slash plain inputs are literal directories even when
+  their names contain glob metacharacters (<code>qc[1]/S1/</code>), so readiness checks
+  <code>workdir.join(input)</code> directly instead of treating them as absent patterns.
+  Equivalent spellings of the workflow path or <code>--workdir</code> (<code>./sub</code>, <code>sub/</code>,
+  <code>sub/.</code>, or an absolute path) normalize to the same effective base before
+  checkpoint lookup, input-manifest keying, and output checks, so they
+  produce identical plan results and do not falsely report changed inputs;
+  display fields such as <code>checkpoint_preview.path</code> and the suggested command
+  keep the invocation spelling (issues #1671, #1679). A symlink followed by
+  <code>..</code> uses the same lexical normalization as <code>run</code>'s effective workdir and
+  sidecars, so <code>run --workdir link/../target</code> and the matching <code>dry-run</code>
+  reach the same checkpoint and outputs.</li>
+<li><code>--samples ready</code> previews only the ready samples, but the readiness
+  section still covers the whole cohort so you can see what was left out.</li>
+<li>When <strong>zero</strong> samples are ready the preview is an empty no-op: the command
+  exits 0 with the cohort report, an empty plan (<code>nothing_runnable: true</code>
+  and <code>runnable: false</code> in JSON), and no execution command suggestion,
+  rather than failing wildcard expansion on the emptied sample domain.
+  <code>run --samples ready</code> then aborts with the waiting list.</li>
+</ul>
+<p>With <code>--json</code> the same report is machine-readable:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nt">"samples"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nt">"total"</span><span class="p">:</span><span class="w"> </span><span class="mi">100</span><span class="p">,</span><span class="w"> </span><span class="nt">"ready"</span><span class="p">:</span><span class="w"> </span><span class="mi">87</span><span class="p">,</span><span class="w"> </span><span class="nt">"waiting_count"</span><span class="p">:</span><span class="w"> </span><span class="mi">13</span><span class="p">,</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nt">"ready_names"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"NA12878"</span><span class="p">,</span><span class="w"> </span><span class="s2">"…"</span><span class="p">],</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nt">"waiting"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"data/NA12891_R2.fastq.gz"</span><span class="p">]}],</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="nt">"missing_global"</span><span class="p">:</span><span class="w"> </span><span class="p">[]</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="p">}</span>
+</span></code></pre></div>
+<p>See <a href="../run/#incremental-data-arrival-samples-ready"><code>run</code></a> for the matching
+<code>--samples ready</code> execution mode.</p>
+<h2 id="disk-feasibility-preflight">Disk Feasibility Preflight<a class="headerlink" href="#disk-feasibility-preflight" title="Permanent link">#</a></h2>
+<p>When the workflow declares <code>[engine] min_free_disk</code>, dry-run prints the
+SAME disk preflight <code>run</code> prints, measured at dry-run's base directory —
+<code>--workdir</code>, or the workflow file's directory — and the message names the
+measured path. If that directory does not exist yet,
+dry-run measures its nearest existing ancestor (read-only; dry-run never
+creates the workdir) and says so in the message. Pass the same <code>--workdir</code>
+the run will use to preview the exact volume:</p>
+<ul>
+<li><code>workdir starts below [engine] min_free_disk: …</code> — the run will enter
+  Hold immediately and (with nothing in flight) abort after the Hold grace
+  rounds (<code>OXO_FLOW_DISK_HOLD_ROUNDS</code> × <code>OXO_FLOW_DISK_TICK_SECS</code>, default
+  ~2 minutes) unless space frees up.</li>
+<li><code>[engine] min_free_disk … exceeds the total capacity of the workdir
+  volume …</code> — the threshold can never be satisfied on that volume, no
+  matter what is deleted.</li>
+</ul>
+<p>Both are warnings only: dry-run's exit code is unchanged, because a preview
+may run on a different host or a later <code>--workdir</code>, and the run-time Hold
+reclaims intermediates before aborting. See
+<a href="../../reference/workflow-format/#engine-runtime-disk-pressure-guard"><code>[engine]</code> in the workflow format reference</a>
+for the response ladder.</p>
+<h2 id="runnability-and-refusal-parity">Runnability and Refusal Parity<a class="headerlink" href="#runnability-and-refusal-parity" title="Permanent link">#</a></h2>
+<p><code>dry-run</code> refuses the plans <code>run</code> rejects before scheduling instead of
+exiting 0 and recommending execution (issue #1646):</p>
+<ul>
+<li><strong>E011 shell-safety blocks</strong> — a rule that would execute whose rendered
+  shell (or <code>pre_exec</code>) is rejected by the same workdir-aware
+  <code>validate_shell_safety_in_workdir</code> gate <code>run</code> applies before spawning. The
+  diagnostic and remediation hint are the executor's own wording; a command
+  whose recursive deletion targets a path inside the workdir remains allowed
+  (and is not labelled blocked). Local plans validate the shared effective
+  command (script/interpreter build, scratch/workflow-root anchoring, shell
+  prelude, sensitive routing); cluster-routed <code>--profile</code> plans validate
+  <code>pre_exec</code> in the embedded post-prelude/post-routing form the cluster job
+  script uses. That cluster check is an approximation of the compute-node
+  form: it does not render the full scheduler job script (the guarded
+  pre_exec-failure subshell with its marker files, or the environment
+  wrapper), which is built when the job is submitted.</li>
+<li><strong>Command preparation and wildcard validation</strong> — a rule whose effective
+  command cannot be built (<code>COMMAND_PREP</code>) or whose wildcard/instance
+  bindings violate the executor's charset, substitution-floor, or
+  rendered-command instance checks (<code>WILDCARD_INJECTION</code>) is refused with
+  the same error <code>run</code> reports before spawning. Rejected rule <code>interpreter</code>
+  and <code>[workflow.interpreter_map]</code> values fail workflow loading before any
+  plan is rendered; <code>COMMAND_PREP</code> is the plan-time backstop for a
+  construction failure that reaches command preparation.</li>
+<li><strong>Missing required source inputs</strong> — a required input with no producer in
+  the DAG that is absent on disk, reported with <code>run</code>'s exact
+  <code>workflow is missing N required source input(s) — no rule produces …</code>
+  message and per-rule lines.</li>
+<li><strong>Cluster-only directives on a cluster-routed <code>--profile</code></strong> (issue #1659) —
+  when <code>--profile</code> routes to a cluster (<code>[cluster]</code> in effect), rules that
+  would execute (<code>scratch = true</code>, <code>localrule = true</code>, <code>checkpoint = true</code>)
+  are refused with the SAME actionable message <code>run --profile</code> and <code>cluster
+  submit</code> (including <code>cluster submit --dry-run</code>) raise, naming every
+  offender in sorted order — expanded/defaulted <code>sample_pattern</code> instances,
+  re-entry-replayed instances, and deferred <code>output_pattern</code> consumer
+  templates whose producer would execute (reported by template name, since
+  their instances are only known after the producer runs) included.
+  Persisted <code>checkpoint.output_pattern_domains</code> are replayed read-only from
+  the post-invalidation checkpoint (config/input invalidation already
+  applied — the same snapshot <code>run --profile</code> replays), so replayed consumer
+  instances appear in the plan and a non-skip replayed consumer is gated
+  exactly like <code>run --profile</code> even when its producer is a completed skip; a
+  stale domain whose producer is now invalidated is not replayed. <code>when</code>-false
+  and otherwise skipped rules outside the execution set are not offenders.
+  Local plans and non-cluster profiles keep honoring these directives.</li>
+<li><strong>Cluster placement policy validation</strong> (issue #1663) — when a
+  cluster-routed <code>--profile</code> carries <code>[cluster.placement]</code>, the table is
+  validated with the same rules as <code>run --profile</code> and <code>cluster submit</code>:
+  unknown/invalid values (empty or duplicate partitions, whitespace or comma
+  in a partition, unknown strategy/fallback/match dimension, empty match,
+  mismatched probe, non-positive or over-300s probe_timeout) and placement on
+  a non-HPC/cloud backend block the plan with
+  <code>code: "CLUSTER_PLACEMENT"</code>, <code>kind: "cluster_plan_gate"</code>,
+  <code>directive: "[cluster.placement]"</code>, <code>rules: []</code>, and the shared actionable
+  <code>message</code>. Unknown placement keys in the workflow are rejected earlier by
+  the key whitelist (<code>E017</code>).</li>
+</ul>
+<p>When blocked, the plan still renders (so the broken rule and its command are
+visible), but <code>dry-run</code> exits non-zero <strong>after</strong> printing its (human or
+<code>--json</code>) plan document, and it does not print the <code>To execute: oxo-flow run
+…</code> suggestion (an explicit <code>plan is not runnable</code> line replaces it). Optional
+rules with absent inputs are not blockers by themselves; they are classified
+as <code>SkippedOptional</code> / <code>skip-optional-inputs</code> (<code>optional_skipped</code> in JSON)
+and the rest of the plan stays runnable. The exception is a genuinely skipped
+optional rule blocking a <strong>required</strong> non-optional downstream rule (directly
+or transitively): <code>run</code> fails that rule under the #1624 contract, so the plan
+adds an <code>OPTIONAL_DEPENDENCY</code> blocker and is not runnable. A downstream rule
+whose own <code>when</code> condition is decided false at plan time is not a blocker for
+the local executor: <code>when</code> dominates blocked-dependency classification (both
+here and in local <code>run</code>), so the rule is reported as
+<code>skip / when condition false</code> (<code>skip-when-condition</code>) and the plan stays
+runnable even when an optional upstream skipped or an intermediate was blocked.
+A runtime-reader condition that defers at plan time (<code>reads_count</code>/<code>wc_lines</code>/
+<code>file_size</code>/<code>regex_extract</code> over missing or pending files) is not decided
+false and remains subject to blocked classification; <code>run --profile</code> prunes
+plan-time gated-off rules from submission rather than counting them skipped.</p>
+<p><code>--json</code> adds these top-level fields:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nt">"runnable"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nt">"blocked"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="p">{</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">    </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"E011"</span><span class="p">,</span>
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"shell_safety"</span><span class="p">,</span>
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"evil"</span><span class="p">,</span>
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">    </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="s2">"shell"</span><span class="p">,</span>
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">    </span><span class="nt">"description"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dangerous recursive deletion of root/home"</span><span class="p">,</span>
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"validation error: Shell command blocked: dangerous recursive deletion pattern detected in 'rm -rf /'"</span><span class="p">,</span>
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="w">    </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Recursive deletions must target paths inside the run workdir; remove dangerous shell constructs or use a script file instead"</span>
+</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-4-12"><a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a><span class="w">  </span><span class="p">{</span>
+</span><span id="__span-4-13"><a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a><span class="w">    </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"MISSING_SOURCE"</span><span class="p">,</span>
+</span><span id="__span-4-14"><a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"missing_source"</span><span class="p">,</span>
+</span><span id="__span-4-15"><a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"consume"</span><span class="p">,</span>
+</span><span id="__span-4-16"><a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a><span class="w">    </span><span class="nt">"input"</span><span class="p">:</span><span class="w"> </span><span class="s2">"data/raw.txt"</span><span class="p">,</span>
+</span><span id="__span-4-17"><a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"rule 'consume': input 'data/raw.txt' does not exist and no rule produces it"</span>
+</span><span id="__span-4-18"><a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-4-19"><a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a><span class="w">  </span><span class="p">{</span>
+</span><span id="__span-4-20"><a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a><span class="w">    </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"OPTIONAL_DEPENDENCY"</span><span class="p">,</span>
+</span><span id="__span-4-21"><a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_dependency"</span><span class="p">,</span>
+</span><span id="__span-4-22"><a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"consumer"</span><span class="p">,</span>
+</span><span id="__span-4-23"><a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a><span class="w">    </span><span class="nt">"dependency"</span><span class="p">:</span><span class="w"> </span><span class="s2">"opt"</span><span class="p">,</span>
+</span><span id="__span-4-24"><a id="__codelineno-4-24" name="__codelineno-4-24" href="#__codelineno-4-24"></a><span class="w">    </span><span class="nt">"optional_upstream"</span><span class="p">:</span><span class="w"> </span><span class="s2">"opt"</span><span class="p">,</span>
+</span><span id="__span-4-25"><a id="__codelineno-4-25" name="__codelineno-4-25" href="#__codelineno-4-25"></a><span class="w">    </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"data/absent.txt"</span><span class="p">],</span>
+</span><span id="__span-4-26"><a id="__codelineno-4-26" name="__codelineno-4-26" href="#__codelineno-4-26"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"required rule 'consumer' depends on skipped optional rule 'opt' (missing: data/absent.txt) — run would fail with the rule blocked by the skipped upstream dependency"</span><span class="p">,</span>
+</span><span id="__span-4-27"><a id="__codelineno-4-27" name="__codelineno-4-27" href="#__codelineno-4-27"></a><span class="w">    </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"provide the optional rule's missing input(s), add fallback input to an optional = \"any\" rule, make the dependent optional or required = false, or gate it with a when condition"</span>
+</span><span id="__span-4-28"><a id="__codelineno-4-28" name="__codelineno-4-28" href="#__codelineno-4-28"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-4-29"><a id="__codelineno-4-29" name="__codelineno-4-29" href="#__codelineno-4-29"></a><span class="w">  </span><span class="p">{</span>
+</span><span id="__span-4-30"><a id="__codelineno-4-30" name="__codelineno-4-30" href="#__codelineno-4-30"></a><span class="w">    </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"CLUSTER_SCRATCH"</span><span class="p">,</span>
+</span><span id="__span-4-31"><a id="__codelineno-4-31" name="__codelineno-4-31" href="#__codelineno-4-31"></a><span class="w">    </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cluster_plan_gate"</span><span class="p">,</span>
+</span><span id="__span-4-32"><a id="__codelineno-4-32" name="__codelineno-4-32" href="#__codelineno-4-32"></a><span class="w">    </span><span class="nt">"directive"</span><span class="p">:</span><span class="w"> </span><span class="s2">"scratch = true"</span><span class="p">,</span>
+</span><span id="__span-4-33"><a id="__codelineno-4-33" name="__codelineno-4-33" href="#__codelineno-4-33"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sort_bam"</span><span class="p">,</span>
+</span><span id="__span-4-34"><a id="__codelineno-4-34" name="__codelineno-4-34" href="#__codelineno-4-34"></a><span class="w">    </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"sort_bam"</span><span class="p">],</span>
+</span><span id="__span-4-35"><a id="__codelineno-4-35" name="__codelineno-4-35" href="#__codelineno-4-35"></a><span class="w">    </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"`scratch = true` cannot be honored on the cluster path — 1 rule would run directly in the shared workdir, where fixed-filename outputs collide across concurrent instances; remove `scratch = true` or run the workflow on the local path (`oxo-flow run`) instead:\n  sort_bam"</span>
+</span><span id="__span-4-36"><a id="__codelineno-4-36" name="__codelineno-4-36" href="#__codelineno-4-36"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-4-37"><a id="__codelineno-4-37" name="__codelineno-4-37" href="#__codelineno-4-37"></a><span class="p">],</span>
+</span><span id="__span-4-38"><a id="__codelineno-4-38" name="__codelineno-4-38" href="#__codelineno-4-38"></a><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_step"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"data/absent.txt"</span><span class="p">]}]</span>
+</span></code></pre></div>
+<p><code>runnable</code> is <code>true</code> only when <code>blocked</code> is empty and the existing
+<code>metadata</code> contract has no error findings and <code>env_manifest_issues</code> is empty
+(those pre-existing gates also exit non-zero after the document). <code>blocked</code>
+entries use <code>code: "E011"</code> / <code>kind: "shell_safety"</code> for shell-safety blocks,
+<code>code: "COMMAND_PREP"</code> / <code>kind: "command_preparation"</code> when a rule command
+cannot be prepared (run fails the rule before spawn), <code>code:
+"WILDCARD_INJECTION"</code> / <code>kind: "wildcard_validation"</code> for rejected wildcard
+values/instance bindings, <code>code: "MISSING_SOURCE"</code> /
+<code>kind: "missing_source"</code> for absent required sources,
+<code>code: "OPTIONAL_DEPENDENCY"</code> / <code>kind: "optional_dependency"</code> for a required
+non-optional rule blocked by a genuinely skipped optional upstream (fields
+<code>rule</code>, <code>dependency</code> — the direct skipped upstream dependency —
+<code>optional_upstream</code> — the root skipped optional producer — <code>missing</code>, and the
+shared <code>message</code> / <code>suggestion</code>), and the cluster plan gates (<code>kind:
+"cluster_plan_gate"</code>) with
+<code>code: "CLUSTER_CHECKPOINT_REENTRY"</code> / <code>"CLUSTER_LOCALRULE"</code> /
+<code>"CLUSTER_SCRATCH"</code> (rule directives; <code>directive</code>, <code>rules</code> sorted
+offenders; <code>rule</code> is also present when exactly one rule declares it) or
+<code>"CLUSTER_PLACEMENT"</code> (cluster-level <code>[cluster.placement]</code> validation;
+<code>directive: "[cluster.placement]"</code>, <code>rules: []</code>), and the shared actionable
+<code>message</code>; <code>blocked</code> is empty on an executable plan.
+<code>optional_skipped</code> is
+shared with <code>validate --json</code> when both judge the same effective config and
+workdir (<code>validate</code> always resolves against the workflow file's directory;
+<code>dry-run --workdir</code>, <code>--profile</code>, <code>--samples</code>, and config overrides can
+change its base/effective config).</p>
+<h2 id="strict-output-verification-preview">Strict Output Verification Preview<a class="headerlink" href="#strict-output-verification-preview" title="Permanent link">#</a></h2>
+<p><code>dry-run --verify-outputs</code> previews <code>run --verify-outputs</code> and <code>resume</code>'s
+default manifest verification (issue #1426/#1646). It verifies recorded
+output manifests for checkpoint-completed rules <strong>read-only</strong> with the same
+shared verifier <code>run</code> uses (no checkpoint write, no file mutation), on the
+same post-invalidation checkpoint state <code>run</code> judges (interrupted, config,
+and input invalidation phases already applied; a config-invalidated or
+interrupted rule reports that reason instead of a strict failure). The
+<code>failures</code> evidence and <code>invalidated</code> rerun set cover completed rules in the
+previewed execution set: a failed rule and its completed downstream are shown
+as <code>run</code> / <code>rerun</code>, while never-completed consumers and out-of-target rules
+are not reported as invalidated reruns (<code>run</code> may still clear checkpoint
+credit for completed dependent records outside a target subset). <code>--rerun</code>
+bypasses verification exactly as on <code>run</code>. <code>resume --trust-mtime</code> restores
+size+mtime fidelity on resume; <code>dry-run</code> has no <code>--trust-mtime</code> flag and
+previews the strict check as-is. The JSON document gains an additive
+<code>output_verification</code> object only when the flag is present:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nt">"output_verification"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">"enabled"</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">"failures"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">    </span><span class="p">{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"producer"</span><span class="p">,</span><span class="w"> </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">"a.txt"</span><span class="p">,</span>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">     </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"output 'a.txt' content hash does not match the manifest"</span><span class="p">}</span>
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span><span class="nt">"invalidated"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"consumer"</span><span class="p">,</span><span class="w"> </span><span class="s2">"producer"</span><span class="p">]</span>
+</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="p">}</span>
+</span></code></pre></div>
+<p>An executable preview exits 0; <code>--json</code> stays one document per invocation.</p>
+<h2 id="checkpoint-aware-rerun-preview">Checkpoint-Aware Rerun Preview<a class="headerlink" href="#checkpoint-aware-rerun-preview" title="Permanent link">#</a></h2>
+<p>dry-run loads <code>.oxo-flow/checkpoint.json</code> <strong>read-only</strong> and classifies every
+rule in the execution set exactly the way <code>run</code> would — same config-impact
+fingerprints, same input manifests, same DAG downstream closure — so the
+preview matches what an actual <code>run</code> will do. Without a checkpoint the same
+classification still runs against an empty state (every rule "never
+completed", <code>when</code> conditions still honored). A warning makes the absent
+checkpoint explicit instead of implying a completed-run state:</p>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="go">⚠ no checkpoint at ./.oxo-flow/checkpoint.json — treating every rule as never completed</span>
+</span></code></pre></div>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="gp">$ </span>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--samples<span class="w"> </span>NA12891
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="go">Plan: would run: 12 | skip: 0 | completed: 705 (DAG size: 717)</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="go">Checkpoint: ./.oxo-flow/checkpoint.json (modified 2026-08-10 14:32)</span>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="go">  completed: 705 | will run: 12 | will skip: 0 | protected (outside this run): 693</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="go">  rerun cascade: trim_cohort_NA12891 → align_cohort_NA12891 → combine_gvcfs → genotype_gvcfs → vqsr_snps</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="go">  1. trim_cohort_NA12891  [run: input changed]</span>
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="go">  2. align_cohort_NA12891  [rerun: downstream of trim_cohort_NA12891]</span>
+</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="go">  ...</span>
+</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="go">  12. vqsr_snps  [rerun: downstream of trim_cohort_NA12891]</span>
+</span></code></pre></div>
+<p>The other 99 samples' 693 completed rules are outside this execution set —
+their work stays untouched, counted as <code>protected</code>.</p>
+<p>Per-rule status markers:</p>
+<table>
+<thead>
+<tr>
+<th>Marker</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>[run: never completed]</code></td>
+<td>No checkpoint entry — it will execute</td>
+</tr>
+<tr>
+<td><code>[run: input changed]</code></td>
+<td>Input files differ from the manifest recorded at completion</td>
+</tr>
+<tr>
+<td><code>[run: config changed]</code></td>
+<td>Config value or rule definition changed since completion</td>
+</tr>
+<tr>
+<td><code>[run: outputs missing]</code></td>
+<td>Declared outputs no longer exist</td>
+</tr>
+<tr>
+<td><code>[rerun: downstream of X]</code></td>
+<td>Was completed, but sits downstream of a rule that will execute (the cascade)</td>
+</tr>
+<tr>
+<td><code>[rerun: upstream of X]</code></td>
+<td>A completed producer regenerates first because rule X needs its (tombstoned or missing) outputs — lazy cascade-up</td>
+</tr>
+<tr>
+<td><code>[skip: up to date]</code></td>
+<td>Checkpoint hit — work stays protected</td>
+</tr>
+<tr>
+<td><code>[skip: when condition false]</code></td>
+<td>The rule's <code>when</code> condition evaluates to false against the merged config — <code>run</code> skips it regardless of invalidation state</td>
+</tr>
+<tr>
+<td><code>[skip: optional inputs missing]</code></td>
+<td>Optional rule with absent inputs — local execution skips it (cluster-routed <code>--profile</code> plans do not apply this gate)</td>
+</tr>
+<tr>
+<td><code>[run: interrupted mid-run — outputs may be partial]</code></td>
+<td>The previous execution died mid-flight; outputs are untrusted and re-run</td>
+</tr>
+<tr>
+<td><code>[run: strict output verification failed: …]</code></td>
+<td><code>--verify-outputs</code> found a completed rule's recorded output manifest missing/changed/unhashed — it and its completed downstream re-run</td>
+</tr>
+</tbody>
+</table>
+<p>The headline (<code>Plan: would run: N | skip: M | completed: K</code>) answers the
+question that matters before any run: <strong>what happens next</strong> — how many
+rules execute, how many are skipped, and how much completed work the
+checkpoint holds. The total rule count in the DAG is shown as
+<code>DAG size</code>, not as the headline number — the headline answers "what
+happens next", while a bare rule count could read as "everything
+re-runs" when most rules are actually up to date. The summary line also
+answers how much prior work survives (<code>protected</code>): rules outside this
+execution set stay untouched. The cascade line makes the infection chain
+visible — one sample's data change reaching the queue-level rules is
+exactly the part users cannot see from the DAG alone.</p>
+<p><code>--profile &lt;NAME&gt;</code> applies the SAME merge <code>run</code> uses (profile values fill in
+config keys the workflow does not set), so a preview computed with the
+profile matches what a profiled <code>run</code> would invalidate — and a preview
+without it flags exactly the drift. When references are declared, the preview
+lists the ones the run would rebuild ("References: N reference build(s) would
+run") using the same freshness helper as <code>run</code>: a missing output, a source
+newer than the output, or a changed definition/source/config fingerprint (the
+stored reference checkpoint is read, never written). Pass <code>--skip-ref-build</code>
+to assume they are pre-built, mirroring the run flag.</p>
+<p>Temporary rules (<code>temporary = true</code>) are modeled exactly like <code>run</code> treats
+them: a tombstoned rule whose outputs were deleted by design shows
+<code>[skip: up to date]</code> while no dependent needs them, and flips to
+<code>[rerun: upstream of X]</code> the moment a dependent will execute again —
+regenerating the intermediate is part of the predicted plan, so the preview
+and the actual run stay identical. See
+<a href="../run/#temporary-rules-temporary-true"><code>run</code></a> for the execution-side
+semantics.</p>
+<h3 id="plan-time-when-warnings-plan_warnings-w047">Plan-time <code>when</code> warnings (<code>plan_warnings</code>, W047)<a class="headerlink" href="#plan-time-when-warnings-plan_warnings-w047" title="Permanent link">#</a></h3>
+<p>Per-instance <code>when</code> conditions (<code>wildcard.&lt;key&gt;</code> / <code>{meta.&lt;column&gt;}</code>) are
+decided at plan time. When such an instance is dropped because its condition
+depends on a runtime file atom that is not available yet — most commonly
+<code>file_exists('results/reference/.long_contig.flag')</code> for a flag a producer
+rule writes during the run — dry-run prints a <strong>W047</strong> warning naming the
+rule, the <code>wildcard.*</code> and <code>{meta.*}</code> context/values, authored condition,
+expanded concrete missing path(s), and the rule declaring a matching output
+when one exists:</p>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="go">WARN [W047] when dropped wildcard-gated instance of rule 'gatk_long' at plan time</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="gp gp-VirtualEnv">(wildcard.input_type="bam")</span><span class="go">: runtime file path(s) not yet available:</span>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="go">'results/reference/.long_contig.flag' (declared output of rule(s):</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="go">resolve_long_contig_mode); condition: `wildcard.input_type == 'bam' &amp;&amp;</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="go">file_exists('results/reference/.long_contig.flag')`. …</span>
+</span></code></pre></div>
+<p>The warning is additive and appears under the top-level <code>"plan_warnings"</code>
+array in <code>--json</code> (omitted when empty). The instance is still not in the
+plan — pre-create an ordinary positive missing path before planning, arrange
+inputs so it exists, or replace the runtime file atom with plan-time values
+(<code>config.*</code>, <code>wildcard.*</code>, <code>{meta.*}</code>). Only positively-polarity,
+non-pending missing targets are offered for pre-creation; a missing target
+under <code>!file_exists(...)</code> is already satisfied and omitted. Runtime-reader
+paths are expanded (<code>counts/S1.txt</code>, not <code>counts/{sample}.txt</code>) and matched
+for <code>produced_by</code> against concrete instantiated instance outputs, never raw
+templates (so <code>out/summary.txt</code> is not pending for producer
+<code>out/{sample}.txt</code> with only <code>S1</code>). Stale pending outputs — including under
+a negated runtime reader such as <code>!(wc_lines('counts.txt') &gt; 100)</code> — warn
+with pending-output wording ("pending output path(s) not yet regenerated")
+and do not offer pre-create/<code>touch</code> remediation because a producer
+regenerates them. Rule-level pending detection uses concrete outputs too.
+Ordinary plan-time pruning (non-matching wildcard, config flag, a present
+<code>file_exists</code> target, or a non-instantiated name matching a template) stays
+silent. The tracing W047 line may also be printed once by other commands
+that expand wildcards (<code>validate</code>, <code>lint</code>, <code>touch</code>, <code>dry-run --samples</code>),
+deduplicated per process and capped at 100 distinct warnings per expansion;
+a non-wildcard rule-level <code>when</code> is not filtered at plan time and never
+emits W047. Runtime <code>output_pattern</code> consumer warnings are runtime-phase and
+appear in <code>run --json</code>. See
+<a href="../../how-to/conditional-rules/">Conditional rules</a>.</p>
+<h3 id="orphaned-sample_pattern-completions">Orphaned <code>sample_pattern</code> completions<a class="headerlink" href="#orphaned-sample_pattern-completions" title="Permanent link">#</a></h3>
+<p>A <a href="../../reference/workflow-format/"><code>sample_pattern</code></a> discovery domain is
+re-derived from disk on every preview. The checkpoint remembers the domain
+its completion records were built from, so when a sample file disappears
+the instance leaves the plan while the checkpoint keeps claiming it
+completed and its output stays on disk. dry-run reports each such orphan
+on stderr and, with <code>--json</code>, in the additive top-level
+<code>orphaned_completions</code> array (present only when non-empty):</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose sample file is no longer discovered — the checkpoint still claims it as complete, but it is not in the current plan; recorded outputs are left on disk (never deleted automatically):
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>  ⚠ count_auto-discovered_b — sample 'b' is gone from the discovery domain (recorded output: res/b.count)
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>  hint: restore the sample file to re-admit it (a changed input re-executes the rule); if the sample is retired, remove the stale output and completion record
+</span></code></pre></div>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="nt">"orphaned_completions"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span><span class="p">{</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">    </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"count_auto-discovered_b"</span><span class="p">,</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">    </span><span class="nt">"sample"</span><span class="p">:</span><span class="w"> </span><span class="s2">"b"</span><span class="p">,</span>
+</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">    </span><span class="nt">"pattern"</span><span class="p">:</span><span class="w"> </span><span class="s2">"data/{sample}.txt"</span><span class="p">,</span>
+</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">    </span><span class="nt">"outputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"res/b.count"</span><span class="p">]</span>
+</span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-10-8"><a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="p">]</span>
+</span></code></pre></div>
+<p><code>outputs</code> lists the recorded declared outputs and is empty when the
+checkpoint has no output manifest for the rule. Nothing is deleted — the
+preview is still read-only. <code>--samples</code> filtering does not count as
+vanishing: the domain is captured from the disk scan before the filter, so
+samples merely excluded from this preview stay quiet. Restoring the sample
+file clears the report and, with changed content, triggers the ordinary
+input-manifest re-execution. See
+<a href="../status/#orphaned-completions">Orphaned completions</a> for the same report
+in <code>status</code>.</p>
+<p>The preview is strictly read-only and never mutates the checkpoint; it is
+orthogonal to <code>run --rerun</code> (which forces execution) — the preview only
+<strong>predicts</strong>, it changes no execution semantics. With <code>--json</code> the same
+prediction is machine-readable:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="nt">"checkpoint_preview"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="nt">"path"</span><span class="p">:</span><span class="w"> </span><span class="s2">".oxo-flow/checkpoint.json"</span><span class="p">,</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">  </span><span class="nt">"modified"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-08-10 14:32:00"</span><span class="p">,</span>
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">  </span><span class="nt">"completed_total"</span><span class="p">:</span><span class="w"> </span><span class="mi">705</span><span class="p">,</span>
+</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">  </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"will_run"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="nt">"will_skip"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"protected_outside"</span><span class="p">:</span><span class="w"> </span><span class="mi">693</span><span class="p">},</span>
+</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">  </span><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run-input-changed"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">},</span>
+</span><span id="__span-11-8"><a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run-cascaded"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">}</span>
+</span><span id="__span-11-9"><a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-11-10"><a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="w">  </span><span class="nt">"cascade_chains"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"genotype_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"vqsr_snps"</span><span class="p">]]</span>
+</span><span id="__span-11-11"><a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="p">}</span>
+</span></code></pre></div>
+<p>Top-level fields: <code>"profile"</code> (the <code>--profile</code> name, when given),
+<code>"placement"</code> (issue #1663; <code>null</code> unless the plan is cluster-routed with a
+valid <code>[cluster.placement]</code>: an object with <code>policy</code> — effective
+<code>partitions</code>, <code>strategy</code>, <code>match</code>, <code>probe</code>, <code>probe_timeout</code>,
+<code>respect_rule_partition</code>, <code>fallback</code> — and <code>eligible_pool</code>, plus <code>resolved</code>
+(<code>[{rule, partition, node, source, strategy?, fallback_reason?}]</code>) only when
+<code>--resolve-placement</code> was passed), and
+<code>"reference_builds"</code> (reference names the run would build — a missing output,
+a newer source, or a changed definition/source/config fingerprint, evaluated
+with the same freshness helper as <code>run</code>; <code>--skip-ref-build</code> empties the list;
+a cluster (<code>--profile</code>) run shares this plan and materializes these builds on
+the submit host before submitting jobs — issue #1580). <code>"orphaned_completions"</code> appears only
+when a previously discovered sample is gone from the <code>sample_pattern</code>
+domain (see <a href="#orphaned-sample_pattern-completions">Orphaned <code>sample_pattern</code> completions</a>).
+<code>"output_symlink_warnings"</code> is additive and appears only when a concrete
+declared output already exists under the preview base as an absolute/<code>..</code>
+symlink (<a href="../../reference/glossary/#diagnostic-codes">W046</a>, the same
+existing-output check <code>validate</code> runs; a fresh run's runtime-created symlink is
+not decidable at preview time) — an array of <code>{"code", "rule", "message",
+"suggestion"}</code> objects, mirrored by an <code>Output symlink warnings:</code> block on
+stderr. Dry-run inspects plan-expanded concrete instances (when expansion
+succeeds): unresolved wildcard/<code>output_pattern</code> templates and <code>scratch = true</code>
+rules are skipped, and absolute/<code>..</code> declared output paths are never
+inspected. Dry-run emits neither E009 nor W017 for such paths (those are format
+diagnostics: <code>lint</code> reports W017 for absolute outputs and E009 for <code>..</code>
+outputs, and <code>validate</code> reports E009 for <code>..</code> but does not surface W017). A
+dangling symlink warns with dangling-target wording (local verification fails
+it as missing, not as a pass). See
+<a href="../../how-to/run-on-cluster/#symlink-outputs-policy">Symlink outputs policy</a>.</p>
+<p>Declared environment spec files for pending rules are preflighted exactly
+like <code>run</code> does at start-up: every non-skip rule's local <code>conda</code>/<code>mamba</code>
+YAML and <code>pixi = "…"</code> manifest spec is resolved against the workflow
+directory and existence/dependency-checked, but only when that candidate is
+in contention for selection on this host (issue #1649) — the first
+host-usable candidate under the author/operator preference order, or every
+eligible candidate when none is usable. An unused fallback's missing or
+invalid spec is not reported.
+Issues appear under the top-level key
+<code>"env_manifest_issues"</code> (an array of <code>{"rule", "spec", "backend", "message"}</code>
+objects, <code>spec</code> already resolved), the human stderr output gains a matching
+block, and — like a cycle or a parse error — a non-empty list fails the
+command with a non-zero exit <strong>after</strong> the JSON document is printed, so
+machine consumers read the JSON from stdout and the failure reason from
+stderr or the exit code:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="nt">"env_manifest_issues"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"spec"</span><span class="p">:</span><span class="w"> </span><span class="s2">"envs/trim/pixi.toml"</span><span class="p">,</span>
+</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">   </span><span class="nt">"backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pixi"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pixi manifest 'envs/trim/pixi.toml' not found — …"</span><span class="p">}</span>
+</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="p">]</span>
+</span></code></pre></div>
+<p>Status values: <code>run-never-completed</code>, <code>run-input-changed</code>,
+<code>run-config-changed</code>, <code>run-outputs-missing</code>, <code>run-cascaded</code>,
+<code>run-cascaded-upstream</code>, <code>run-forced</code>, <code>run-interrupted</code>,
+<code>run-output-verification-failed</code>, <code>skip</code>, <code>skip-fresh</code>,
+<code>skip-when-condition</code>, <code>skip-optional-inputs</code>,
+<code>skip-blocked-optional-dependency</code>.
+The metadata contract appears under the top-level keys
+<code>"metadata"</code> (the same stable, sorted findings array <code>validate --json</code>
+reports — see the <a href="../../reference/workflow-format/#metadata-contract-workflowmetadata_schema">metadata contract reference</a>)
+and <code>"metadata_digest"</code> (the canonical <code>sha256:&lt;hex&gt;</code> digest of the
+contract plus effective rows, or <code>null</code>). Error findings make the preview
+exit non-zero <strong>after</strong> the JSON document is printed; warnings keep exit
+0. Declaring <code>[workflow.metadata_schema]</code> is the strictness switch — a
+schema-less metadata table only produces warnings. The section is
+evaluated on the as-authored workflow, before <code>--samples</code> filtering.</p>
+<p><code>--json</code> also emits the <strong>execution-plan surface</strong> at the top level
+(<code>schema_version: 1</code>) — the structured mirror of the human stderr plan,
+for CI scripts and tooling that today grep the colored text:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run"</span><span class="p">,</span><span class="w"> </span><span class="nt">"reason"</span><span class="p">:</span><span class="w"> </span><span class="s2">"input changed"</span><span class="p">,</span>
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">   </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"threads"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="nt">"memory"</span><span class="p">:</span><span class="w"> </span><span class="s2">"16G"</span><span class="p">,</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">   </span><span class="nt">"environment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"conda"</span><span class="p">,</span><span class="w"> </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trimmomatic PE …"</span><span class="p">,</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">   </span><span class="nt">"inputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">],</span><span class="w"> </span><span class="nt">"outputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">],</span>
+</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">   </span><span class="nt">"inputs_expanded"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">],</span><span class="w"> </span><span class="nt">"outputs_expanded"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">]}</span>
+</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="p">],</span>
+</span><span id="__span-13-8"><a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"would_execute"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="nt">"will_skip"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"total_rules"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">},</span>
+</span><span id="__span-13-9"><a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="nt">"suggested_jobs"</span><span class="p">:</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span>
+</span><span id="__span-13-10"><a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a><span class="nt">"sample_groups"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cohort"</span><span class="p">,</span><span class="w"> </span><span class="nt">"samples"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="err">…</span><span class="p">]}],</span>
+</span><span id="__span-13-11"><a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a><span class="nt">"pairs"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"pair_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"experiment"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">,</span><span class="w"> </span><span class="nt">"control"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}],</span>
+</span><span id="__span-13-12"><a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a><span class="nt">"missing_inputs"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"inputs/A.txt"</span><span class="p">,</span><span class="w"> </span><span class="s2">"inputs/B.txt"</span><span class="p">],</span>
+</span><span id="__span-13-13"><a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a><span class="nt">"runnable"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+</span><span id="__span-13-14"><a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a><span class="nt">"blocked"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"MISSING_SOURCE"</span><span class="p">,</span><span class="w"> </span><span class="nt">"kind"</span><span class="p">:</span><span class="w"> </span><span class="s2">"missing_source"</span><span class="p">,</span>
+</span><span id="__span-13-15"><a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="w">  </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim"</span><span class="p">,</span><span class="w"> </span><span class="nt">"input"</span><span class="p">:</span><span class="w"> </span><span class="s2">"inputs/A.txt"</span><span class="p">,</span>
+</span><span id="__span-13-16"><a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a><span class="w">  </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"rule 'trim': input 'inputs/A.txt' does not exist and no rule produces it"</span><span class="p">}],</span>
+</span><span id="__span-13-17"><a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a><span class="nt">"optional_skipped"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"optional_qc"</span><span class="p">,</span><span class="w"> </span><span class="nt">"missing"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"inputs/extra.txt"</span><span class="p">]}]</span>
+</span></code></pre></div>
+<p><code>status</code> ∈ <code>run | skip | rerun</code> matches the stderr bracket prefix;
+<code>reason</code> carries the status text. Optional rules whose inputs are absent use
+<code>skip</code> with reason <code>optional inputs missing</code> (machine tag
+<code>skip-optional-inputs</code>), non-optional rules blocked by a skipped optional
+chain use <code>skip</code> with reason <code>blocked by skipped optional upstream '&lt;root&gt;'</code>
+(machine tag <code>skip-blocked-optional-dependency</code>), and strict-verification
+failures use <code>run</code> with
+reason <code>strict output verification failed: …</code> (machine tag
+<code>run-output-verification-failed</code>). <code>environment</code> names the backend the
+resolver selects on this host for the rule's effective environment —
+following the author's <code>prefer</code> order, the operator preference
+(<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster] environment_prefer</code>), and host
+capability (issue #1605) — never the legacy first-declared field. When the
+spec allows more than one candidate, the plan entry (and the corresponding
+<code>rules</code> array entry) also carries <code>environment_candidates</code> with the full
+priority order, and the human listing renders
+<code>env=&lt;selected&gt; (candidates: …)</code>. When no candidate is usable on the preview
+host the entry also carries <code>"environment_unavailable": true</code> (the human line
+says <code>unavailable on this host</code>) — the preview still renders for offline
+inspection, and <code>run</code> is the fail-closed gate. An operator preference that
+excludes every declared backend fails the plan gate before any listing (E026).
+The human stderr output is otherwise
+unchanged by <code>--json</code>. <code>inputs</code>/<code>outputs</code> carry the declared patterns as written;
+<code>inputs_expanded</code>/<code>outputs_expanded</code> are the exact per-instance paths
+the engine will touch — <code>{config.x}</code> values <strong>and</strong> the instance's own
+fan-out bindings (<code>[[sample_groups]]</code>/<code>[[pairs]]</code> metadata columns,
+<code>[[values]]</code>, scatter) resolved, the same scope the executor spawns the
+rule with and therefore the same expansion the human listing shows.
+<code>command</code> is the shell rendered from that same per-instance scope.
+<code>missing_inputs</code> is the flattened, deduplicated
+list behind the <code>input ✗</code> lines and <code>Sample readiness:</code> section — the same
+field and semantics <code>validate --json</code> reports when both judge the same
+effective config and workdir, so a CI gate sees the static unproducible
+inputs without parsing the human text. Optional rules'
+missing inputs are classified separately under <code>optional_skipped</code> (same shape
+and contents as <code>validate --json</code> under the same effective config/workdir;
+inputs that are declared outputs of an earlier planned rule that will run or
+preserve outputs are satisfiable and not listed, issue #1667) and never
+appear in <code>missing_inputs</code>; <code>runnable</code> and <code>blocked</code> mirror the
+refusal gates described in
+<a href="#runnability-and-refusal-parity">Runnability and refusal parity</a>. Directory
+inputs
+produced by upstream rules are satisfied by any upstream declared output
+under the directory (the same directory matching the DAG uses; the consuming
+rule's own write-back outputs are excluded unless an upstream rule also
+declares that shared path), so they do not appear in <code>missing_inputs</code> on a
+fresh workdir.</p>
+<h3 id="-json-error-contract"><code>--json</code> error contract<a class="headerlink" href="#-json-error-contract" title="Permanent link">#</a></h3>
+<p>With <code>--json</code>, stdout is always exactly <strong>one</strong> JSON document, success or
+failure, once argument parsing succeeds. <strong>Exception:</strong> a clap-level parse
+error (unknown option/subcommand, missing required argument) exits <code>2</code> with
+clap's stderr diagnostics and <strong>no</strong> JSON document on stdout — there is no
+parsed command to report. An ambiguous multi-backend environment without <code>prefer</code> (E026) or a
+malformed <code>prefer</code> list fails even earlier as a plan-time gate (the same
+check <code>validate</code> reports), with no plan built. When dry-run fails before the
+plan can be built
+(unreadable workflow, TOML parse error, invalid <code>--arg</code> override, …) that
+document is the shared failure envelope and the command exits 1:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="p">{</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="w">  </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"dry-run"</span><span class="p">,</span>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">  </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"PARSE"</span><span class="p">,</span><span class="w"> </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"…"</span><span class="p">}],</span>
+</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">  </span><span class="nt">"workflow"</span><span class="p">:</span><span class="w"> </span><span class="s2">"broken.oxoflow"</span>
+</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="p">}</span>
+</span></code></pre></div>
+<p><code>code</code> is <code>PARSE</code> for workflow parse/deserialization failures (the same code
+<code>validate --json</code> and <code>lint --json</code> report) and <code>ERROR</code> for other pre-plan
+failures, including an unknown trailing <code>--flag</code> (the override parser's
+error is wrapped in the envelope). A <code>--json</code> placed after trailing
+override tokens is still recognized as the global flag for the envelope;
+the misplaced flag itself is reported with guidance. A failure detected
+<strong>after</strong> the plan document is printed (E011 shell-safety blocks, missing
+required source inputs, cluster-only directives on a cluster-routed
+<code>--profile</code>, metadata contract errors, or declared pixi manifests that do
+not exist) keeps the single-document contract: the plan is printed once with
+<code>runnable: false</code> (and <code>blocked</code> findings for the first three) and the
+command exits non-zero — no second document is emitted. The suggested
+<code>To execute:</code> run command is printed only for executable plans, and is
+derived from the active invocation (issue #1659): it carries the actual
+<code>--profile &lt;name&gt;</code>, an explicit <code>-d &lt;workdir&gt;</code>, selection flags (<code>-t</code>,
+<code>--module</code>, <code>--samples</code>), the applied run context (<code>--rerun</code>,
+<code>--resume-failed</code>, <code>--verify-outputs</code>, <code>--skip-ref-build</code>, <code>--cache-dir</code>),
+and non-sensitive config overrides. <code>--arg KEY=VALUE</code> entries are emitted as
+flags before the trailing positional overrides (<code>KEY=VALUE</code> / <code>--KEY=VALUE</code>
+/ <code>--KEY VALUE</code>), preserving the positional-then-<code>--arg</code> precedence (a
+duplicate key keeps the <code>--arg</code> value). Sensitive overrides
+(<code>[config] key = { sensitive = true }</code>) are omitted from the suggestion so
+their values never echo into terminal output. A cluster-routed profile
+suggests <code>oxo-flow run &lt;workflow&gt; --profile &lt;name&gt;</code> without the local-only
+<code>-j</code> counter; a local plan keeps <code>-j &lt;n&gt;</code>. A cluster-routed profile with
+<code>[cluster.placement]</code> also prints the effective policy and eligible pool
+(human <code>Placement:</code> block; JSON <code>placement.policy</code> / <code>eligible_pool</code>) without
+probing the scheduler. Passing <code>--resolve-placement</code> runs one explicit
+read-only probe and adds an <strong>approximate preview</strong> of the per-rule
+would-be choices under
+<code>Placement: resolved (read-only probe, nothing submitted)</code> / JSON
+<code>placement.resolved[]</code>. The preview statically batches rules by array
+signature (template, directives, dependency set), capped by
+<code>min(max_array_size, max_submitted)</code>, and accounts each static chunk's
+element reservation in throwaway state; it does not simulate per-round
+quota, runtime <code>when</code> gates, settle timing, or cross-rule in-flight
+competition, so an actual run may split chunks differently. The flag
+requires a cluster-routed profile with <code>[cluster.placement]</code> and never
+submits a job.</p>
+<p>Pre-plan failures include the two shared plan-time gates, so dry-run and
+<code>run</code> refuse the same workflows with the same words: an undefined
+<code>{config.&lt;key&gt;}</code> (<a href="../../reference/glossary/#diagnostic-codes">E005</a>, never softened) and an engine-reserved placeholder
+the rule declares nothing for — <code>{log}</code>/<code>{log[0]}</code> without <code>log =</code>,
+<code>{memory}</code> without memory, <code>{chunks}</code> outside a transform combine shell,
+<code>{log[N]}</code> with N &gt; 0, or a <code>{values.&lt;name&gt;}</code> reference no <code>[[values]]</code>
+table or fan-out binding of the rule supplies — <code>envvars</code> values, string
+parameter values, and the <code>benchmark</code> path never receive the namespaced
+expansion, so the token is rejected there even when a table or binding
+supplies the name (E024). E024 honors the migration escape
+hatch: with <code>[engine] strict_placeholders = false</code> (or
+<code>OXO_FLOW_STRICT_PLACEHOLDERS=0</code>) dry-run prints warnings and plans the run
+as before — except for a bare <code>{log}</code>/<code>{memory}</code>/<code>{chunks}</code>/<code>{threads}</code>/
+<code>{effective_threads}</code>/<code>{effective_memory_mb}</code>/<code>{input}</code>/<code>{output}</code> in an
+output path, which the unconditional output-path gate rejects, so the plan
+gate still fails closed on those.</p>
+<h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
+<h3 id="preview-with-auto-discovery">Preview with auto-discovery<a class="headerlink" href="#preview-with-auto-discovery" title="Permanent link">#</a></h3>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># Auto-discover workflow in current directory</span>
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>oxo-flow<span class="w"> </span>dry-run
+</span></code></pre></div>
+<h3 id="preview-a-specific-workflow">Preview a specific workflow<a class="headerlink" href="#preview-a-specific-workflow" title="Permanent link">#</a></h3>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow
+</span></code></pre></div>
+<h3 id="preview-a-specific-target-rule-and-its-dependencies">Preview a specific target rule and its dependencies<a class="headerlink" href="#preview-a-specific-target-rule-and-its-dependencies" title="Permanent link">#</a></h3>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-t<span class="w"> </span>align
+</span></code></pre></div>
+<h3 id="preview-multiple-target-rules">Preview multiple target rules<a class="headerlink" href="#preview-multiple-target-rules" title="Permanent link">#</a></h3>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-t<span class="w"> </span>align<span class="w"> </span>-t<span class="w"> </span>sort_bam
+</span></code></pre></div>
+<h3 id="with-verbose-output">With verbose output<a class="headerlink" href="#with-verbose-output" title="Permanent link">#</a></h3>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-v
+</span></code></pre></div>
+<hr />
+<h3 id="checkpoint-re-entry-in-previews">Checkpoint re-entry in previews<a class="headerlink" href="#checkpoint-re-entry-in-previews" title="Permanent link">#</a></h3>
+<p>Recorded re-entries whose checkpoint rule is still up-to-date replay into the
+preview: the preview shows the same static plan a real run would execute
+(round-1 instances appear as up-to-date skips). Checkpoint rules that may add
+instances at runtime are listed under the <code>reentry</code> section of <code>--json</code>
+(<code>recorded</code> + <code>possible</code>). See
+<a href="../../reference/workflow-format/#checkpoint-re-entry">Workflow Format</a>.</p>
+<h2 id="output">Output<a class="headerlink" href="#output" title="Permanent link">#</a></h2>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a>⚠ no checkpoint at ./.oxo-flow/checkpoint.json — treating every rule as never completed
+</span><span id="__span-20-2"><a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>Checkpoint: ./.oxo-flow/checkpoint.json (modified unknown time)
+</span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>Plan: would run: 3 | skip: 0 | completed: 0 (DAG size: 3)
+</span><span id="__span-20-4"><a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>  1. generate_data  [run: never completed]
+</span><span id="__span-20-5"><a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a>     threads=1
+</span><span id="__span-20-6"><a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a>     outputs: ["data/raw.csv"]
+</span><span id="__span-20-7"><a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a>     command: mkdir -p data
+</span><span id="__span-20-8"><a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a>echo 'id,name,value' &gt; data/raw.csv
+</span><span id="__span-20-9"><a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a>for i in $(seq 1 100); do echo "$i,item_$i,$((i * 37 % 1000))"; done &gt;&gt; data/raw.csv
+</span><span id="__span-20-10"><a id="__codelineno-20-10" name="__codelineno-20-10" href="#__codelineno-20-10"></a>
+</span><span id="__span-20-11"><a id="__codelineno-20-11" name="__codelineno-20-11" href="#__codelineno-20-11"></a>  2. transform  [run: never completed]
+</span><span id="__span-20-12"><a id="__codelineno-20-12" name="__codelineno-20-12" href="#__codelineno-20-12"></a>     threads=1
+</span><span id="__span-20-13"><a id="__codelineno-20-13" name="__codelineno-20-13" href="#__codelineno-20-13"></a>     outputs: ["data/filtered.csv"]
+</span><span id="__span-20-14"><a id="__codelineno-20-14" name="__codelineno-20-14" href="#__codelineno-20-14"></a>     command: head -1 data/raw.csv &gt; data/filtered.csv
+</span><span id="__span-20-15"><a id="__codelineno-20-15" name="__codelineno-20-15" href="#__codelineno-20-15"></a>awk -F',' 'NR&gt;1 &amp;&amp; $3 &gt; 500' data/raw.csv &gt;&gt; data/filtered.csv
+</span><span id="__span-20-16"><a id="__codelineno-20-16" name="__codelineno-20-16" href="#__codelineno-20-16"></a>
+</span><span id="__span-20-17"><a id="__codelineno-20-17" name="__codelineno-20-17" href="#__codelineno-20-17"></a>     input ✗: data/raw.csv
+</span><span id="__span-20-18"><a id="__codelineno-20-18" name="__codelineno-20-18" href="#__codelineno-20-18"></a>  3. summarize  [run: never completed]
+</span><span id="__span-20-19"><a id="__codelineno-20-19" name="__codelineno-20-19" href="#__codelineno-20-19"></a>     threads=1
+</span><span id="__span-20-20"><a id="__codelineno-20-20" name="__codelineno-20-20" href="#__codelineno-20-20"></a>     outputs: ["results/summary.txt"]
+</span><span id="__span-20-21"><a id="__codelineno-20-21" name="__codelineno-20-21" href="#__codelineno-20-21"></a>     command: mkdir -p results
+</span><span id="__span-20-22"><a id="__codelineno-20-22" name="__codelineno-20-22" href="#__codelineno-20-22"></a>total=$(tail -n +2 data/filtered.csv | wc -l)
+</span><span id="__span-20-23"><a id="__codelineno-20-23" name="__codelineno-20-23" href="#__codelineno-20-23"></a>echo 'Welcome to oxo-flow' &gt; results/summary.txt
+</span><span id="__span-20-24"><a id="__codelineno-20-24" name="__codelineno-20-24" href="#__codelineno-20-24"></a>echo "Filtered records: $total" &gt;&gt; results/summary.txt
+</span><span id="__span-20-25"><a id="__codelineno-20-25" name="__codelineno-20-25" href="#__codelineno-20-25"></a>echo "Generated by oxo-flow file-pipeline" &gt;&gt; results/summary.txt
+</span><span id="__span-20-26"><a id="__codelineno-20-26" name="__codelineno-20-26" href="#__codelineno-20-26"></a>
+</span><span id="__span-20-27"><a id="__codelineno-20-27" name="__codelineno-20-27" href="#__codelineno-20-27"></a>     input ✗: data/filtered.csv
+</span><span id="__span-20-28"><a id="__codelineno-20-28" name="__codelineno-20-28" href="#__codelineno-20-28"></a>
+</span><span id="__span-20-29"><a id="__codelineno-20-29" name="__codelineno-20-29" href="#__codelineno-20-29"></a>Summary: 3 rules, total 3 threads declared, max 1 threads/rule
+</span><span id="__span-20-30"><a id="__codelineno-20-30" name="__codelineno-20-30" href="#__codelineno-20-30"></a>
+</span><span id="__span-20-31"><a id="__codelineno-20-31" name="__codelineno-20-31" href="#__codelineno-20-31"></a>To execute:  oxo-flow run 02_file_pipeline.oxoflow -j 1
+</span></code></pre></div>
+<p>The human-readable plan goes to <strong>stderr</strong> (including the <code>Summary:</code> and
+<code>To execute:</code> lines) so it stays visible above redirected job output; with
+<code>--json</code> the machine-readable report goes to <strong>stdout</strong> instead. The sample
+above is a first run on fresh state: a <code>⚠ no checkpoint …</code> warning and a
+<code>Checkpoint:</code> line precede the plan, and each rule carries a <code>[run: never
+completed]</code> marker (see below); with an existing checkpoint the warning is
+replaced by checkpoint status details and completed rules instead show
+<code>[skipped]</code>/re-entry markers. The sample-scoped output also includes a
+<code>Sample readiness:</code> section.
+When the checkpoint file exists but is <strong>corrupt</strong>, the warning names the
+corruption instead of claiming the checkpoint is missing — the plan then
+degrades to empty state so dry-run stays usable as the recovery tool,
+while <code>oxo-flow run</code> refuses to start on the same file until it is fixed
+or removed.</p>
+<hr />
+<h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
+<ul>
+<li>The workflow file is optional; if not specified, auto-discovery searches for <code>main.oxoflow</code> first, then any <code>*.oxoflow</code> file alphabetically</li>
+<li>If no <code>.oxoflow</code> file is found, an error message suggests running <code>oxo-flow init</code> to create one</li>
+<li>No shell commands are executed — the dry-run is read-only</li>
+<li>The checkpoint is loaded <strong>read-only</strong> too — dry-run never saves, baselines
+  nothing, and invalidates nothing on disk</li>
+<li>The preview mirrors <code>run</code>'s incremental semantics; it is orthogonal to
+  <code>run --rerun</code> (which forces execution) and <code>run</code>'s config-change
+  invalidation — see <a href="../run/">Run</a> for those</li>
+<li>Shell commands are shown in full — they may span multiple lines</li>
+<li>The environment type (conda, docker, etc.) is shown for each rule</li>
+<li>Thread and resource settings are displayed per rule</li>
+<li>Use dry-run to verify your workflow before committing compute resources</li>
+<li>When <code>--target</code> is specified, only the named rules (or the unique producers
+  of named output artifacts) and all rules they depend on (transitively) are
+  shown — downstream rules are excluded</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../diff/" class="md-footer__link md-footer__link--prev" aria-label="Previous: diff">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                diff
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../env/" class="md-footer__link md-footer__link--next" aria-label="Next: env">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                env
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Built at <a href="https://github.com/WangLabCSU">WangLabCSU</a> · Site visits: <span id="busuanzi_value_site_pv"></span>
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/Traitome/oxo-flow" target="_blank" rel="noopener" title="oxo-flow on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/WangLabCSU" target="_blank" rel="noopener" title="WangLabCSU on GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M256 0a64 64 0 1 1 0 128 64 64 0 1 1 0-128m96 312c0 25-12.7 47-32 59.9V464c0 26.5-21.5 48-48 48h-32c-26.5 0-48-21.5-48-48v-92.1C172.7 359 160 337 160 312v-40c0-53 43-96 96-96s96 43 96 96zM96 32a56 56 0 1 1 0 112 56 56 0 1 1 0-112m16 240v32c0 32.5 12.1 62.1 32 84.7V464c0 1.2 0 2.5.1 3.7-8.5 7.6-19.7 12.3-32.1 12.3H80c-26.5 0-48-21.5-48-48v-56.6c-19.1-11-32-31.7-32-55.4v-32c0-53 43-96 96-96 12.7 0 24.8 2.5 35.9 6.9-12.6 21.4-19.9 46.4-19.9 73.1m256 192v-75.3c19.9-22.5 32-52.2 32-84.7v-32c0-26.7-7.3-51.6-19.9-73.1 11.1-4.5 23.2-6.9 35.9-6.9 53 0 96 43 96 96v32c0 23.7-12.9 44.4-32 55.4V432c0 26.5-21.5 48-48 48h-32c-12.3 0-23.6-4.6-32.1-12.3 0-1.2.1-2.5.1-3.7m48-432a56 56 0 1 1 0 112 56 56 0 1 1 0-112"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+      <div class="md-progress" data-md-component="progress" role="progressbar"></div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "content.code.annotate", "content.action.edit", "content.tabs.link", "content.tooltips", "navigation.instant", "navigation.instant.progress", "navigation.tracking", "navigation.indexes", "navigation.top", "navigation.footer", "search.highlight", "search.suggest"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.c21346df.min.js"></script>
+      
+        <script src="../../javascripts/busuanzi-stats.js"></script>
+      
+    
+  </body>
+</html>
