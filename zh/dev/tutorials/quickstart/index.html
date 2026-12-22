@@ -4596,7 +4596,7 @@
 <p>预览执行计划而不运行任何内容：</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>oxo-flow<span class="w"> </span>dry-run<span class="w"> </span>my-pipeline.oxoflow
 </span></code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 </span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>Plan: would run: 2 | skip: 0 | completed: 0 (DAG size: 2)
 </span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>  1. create_data
 </span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>     threads=2
@@ -4614,13 +4614,13 @@
 </span></code></pre></div>
 <div class="admonition note">
 <p class="admonition-title">横幅仅在 TTY 显示</p>
-<p>顶部的 <code>oxo-flow v0.38.0 — …</code> 行只在 stderr 为交互式终端时打印。在 nohup/CI/日志捕获运行中会被抑制（运行日志头和 <code>--version</code> 仍携带版本来源），因此从重定向输出复制的记录不会显示它。</p>
+<p>顶部的 <code>oxo-flow v0.38.1 — …</code> 行只在 stderr 为交互式终端时打印。在 nohup/CI/日志捕获运行中会被抑制（运行日志头和 <code>--version</code> 仍携带版本来源），因此从重定向输出复制的记录不会显示它。</p>
 </div>
 <hr />
 <h2 id="5-execute">5. 执行<a class="headerlink" href="#5-execute" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>my-pipeline.oxoflow
 </span></code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+<div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 </span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>DAG: 2 rules in dependency order
 </span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>  1. create_data
 </span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>  2. transform
@@ -4660,7 +4660,7 @@
 <p>默认 <code>graph</code> 命令直接在终端打印风格化 ASCII 或树形表示：</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>oxo-flow<span class="w"> </span>graph<span class="w"> </span>my-pipeline.oxoflow
 </span></code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+<div class="language-text highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 </span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>┌──────────────────────────────────────────────┐
 </span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>│  Workflow DAG: 2 rules, 1 dependencies       │
 </span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a>│  Depth: 2, Width: 1, Critical path: 2 steps  │

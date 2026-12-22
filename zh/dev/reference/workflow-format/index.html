@@ -7551,7 +7551,7 @@
 </span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="k">[[reference_db]]</span><span class="w">    </span><span class="c1"># Optional: tracked reference database versions</span>
 </span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="k">[citation]</span><span class="w">          </span><span class="c1"># Optional: citation metadata (DOI, authors, etc.)</span>
 </span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="k">[ai]</span><span class="w">                </span><span class="c1"># Optional: AI companion settings (provider, model, skills activation — see the AI CLI reference)</span>
-</span><span id="__span-0-23"><a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a><span class="k">[plugins]</span><span class="w">           </span><span class="c1"># Optional: plugin configuration (parsed but not executed in v0.38.0; see Plugin System)</span>
+</span><span id="__span-0-23"><a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a><span class="k">[plugins]</span><span class="w">           </span><span class="c1"># Optional: plugin configuration (parsed but not executed in v0.38.1; see Plugin System)</span>
 </span><span id="__span-0-24"><a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="k">[webhook]</span><span class="w">           </span><span class="c1"># Optional: workflow-level webhook notifications</span>
 </span><span id="__span-0-25"><a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a><span class="k">[engine]</span><span class="w">            </span><span class="c1"># Optional: disk-pressure guard + scratch routing + protected data trees + placeholder gate</span>
 </span></code></pre></div>
@@ -7692,7 +7692,7 @@
 <tr>
 <td><code>repo</code> + <code>ref</code></td>
 <td>String pair</td>
-<td>将包含路径固定到 git 仓库的 tag/branch/commit：<code>repo = "https://github.com/org/oxo-flow-modules"</code>、<code>ref = "v0.38.0"</code>、<code>path = "rules/qc.oxoflow"</code>。任何 git URL 均可（https/ssh/file://）；github.com 克隆回退到中国镜像。checkout 缓存于 <code>~/.cache/oxo-flow/modules/&lt;repo&gt;@&lt;ref&gt;@&lt;hash&gt;</code>（哈希区分易混淆的 repo/ref 对；<code>OXO_FLOW_MODULE_CACHE</code> 覆盖缓存根）——版本化模块、可复现组合。checkout 解析后的 HEAD SHA 按 include 记录在检查点（<code>include_resolutions</code>）中，并列于运行报告的 Provenance 章节，证明运行/恢复对实际使用的模块内容（branch/tag 固定每次激活都重新获取）</td>
+<td>将包含路径固定到 git 仓库的 tag/branch/commit：<code>repo = "https://github.com/org/oxo-flow-modules"</code>、<code>ref = "v0.38.1"</code>、<code>path = "rules/qc.oxoflow"</code>。任何 git URL 均可（https/ssh/file://）；github.com 克隆回退到中国镜像。checkout 缓存于 <code>~/.cache/oxo-flow/modules/&lt;repo&gt;@&lt;ref&gt;@&lt;hash&gt;</code>（哈希区分易混淆的 repo/ref 对；<code>OXO_FLOW_MODULE_CACHE</code> 覆盖缓存根）——版本化模块、可复现组合。checkout 解析后的 HEAD SHA 按 include 记录在检查点（<code>include_resolutions</code>）中，并列于运行报告的 Provenance 章节，证明运行/恢复对实际使用的模块内容（branch/tag 固定每次激活都重新获取）</td>
 </tr>
 </tbody>
 </table>
