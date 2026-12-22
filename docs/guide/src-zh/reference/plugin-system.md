@@ -9,7 +9,7 @@ oxo-flow 支持编译时 + 配置驱动的插件架构。插件是实现标准 t
 
 ## 快速开始 {#quick-start}
 
-> **截至 v0.38.0 尚未激活**：`[plugins]` 部分、注册表 API 和清单发现会被解析，但尚不会从中执行任何内容——见本页末尾警告。下文 API 是引擎侧接线的编译时契约。
+> **截至 v0.38.1 尚未激活**：`[plugins]` 部分、注册表 API 和清单发现会被解析，但尚不会从中执行任何内容——见本页末尾警告。下文 API 是引擎侧接线的编译时契约。
 
 ### 1. 实现插件 trait {#1-implement-a-plugin-trait}
 
@@ -144,7 +144,7 @@ oxo-flow 避免共享库加载（无 unsafe 代码）。`PluginOutput` 结构定
 use oxo_flow_core::plugin::PluginOutput;
 ```
 
-`success` 和 `command` 是引擎将据以行动的字段；`errors`、`logs` 和 `exit_code` 携带诊断。注意截至 v0.38.0，整个插件表面已定义但未激活：工作流 `[plugins]` 部分会被解析，并记录一次性警告（"parsed but not executed by this version"），尚无引擎侧运行器调用插件可执行文件或消费 `command_template`——注册表 API 仅限编译时。
+`success` 和 `command` 是引擎将据以行动的字段；`errors`、`logs` 和 `exit_code` 携带诊断。注意截至 v0.38.1，整个插件表面已定义但未激活：工作流 `[plugins]` 部分会被解析，并记录一次性警告（"parsed but not executed by this version"），尚无引擎侧运行器调用插件可执行文件或消费 `command_template`——注册表 API 仅限编译时。
 
 ## 另请参阅 {#see-also}
 

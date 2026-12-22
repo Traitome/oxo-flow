@@ -65,7 +65,7 @@ oxo-flow config get pipeline.oxoflow reference
 ## 输出 {#output}
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 Workflow Configuration:
   Name:    germline-wgs
   Version: 1.0.0

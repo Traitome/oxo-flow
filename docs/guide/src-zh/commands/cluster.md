@@ -219,7 +219,7 @@ oxo-flow cluster logs -b slurm 12345
 ### 基本输出 {#basic-output}
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 Cluster: Generating slurm job scripts for 5 rule instances
   ✓ cluster_scripts/fastqc.sh
   ✓ cluster_scripts/trim_reads.sh
@@ -238,7 +238,7 @@ Done: 5 scripts written to cluster_scripts
 ### 带依赖输出 {#with-dependencies-output}
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 Cluster: Generating slurm job scripts for 5 rule instances
   ✓ cluster_scripts/fastqc.sh
   ✓ cluster_scripts/trim_reads.sh

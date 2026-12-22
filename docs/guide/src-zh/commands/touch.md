@@ -66,7 +66,7 @@ oxo-flow touch pipeline.oxoflow out_dir=results/cohort-A
 ## 输出 {#output}
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
   ✓ sample1.bam
   ✓ sample1.bam.bai
   ✓ sample2.bam

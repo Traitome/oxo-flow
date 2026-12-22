@@ -37,7 +37,7 @@ oxo-flow env list [WORKFLOW] [--json]
 **输出：**
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 https://github.com/Traitome/oxo-flow
 Available environment backends:
   ✓ conda

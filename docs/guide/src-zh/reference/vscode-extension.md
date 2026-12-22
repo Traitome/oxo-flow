@@ -34,7 +34,7 @@ oxo-flow 提供官方 VS Code 扩展（发布者 [`traitome`](https://marketplac
     从发行页下载 `oxo-flow-vscode-v<version>.vsix`（带 `.sha256` 校验和）并直接安装：
 
     ```bash
-    code --install-extension oxo-flow-vscode-v0.38.0.vsix
+    code --install-extension oxo-flow-vscode-v0.38.1.vsix
     ```
 
 ## 语言支持 {#language-support}

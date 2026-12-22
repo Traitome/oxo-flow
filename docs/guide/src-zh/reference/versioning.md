@@ -18,7 +18,7 @@ oxo-flow 的版本模型是 **“git ref 即版本”**：工作流是 git 仓�
 - HEAD SHA 和原始内容摘要都不能区分同一文件以**不同 `--arg KEY=VALUE` 覆盖**调用的两次运行——两者按构造都对覆盖盲。因此检查点还记录 `workflow_resolved_hash`，即原始内容摘要与引擎解析配置快照组合后规范 JSON 的 `sha256:<hex>`（使用与配置变化失效相同的顺序无关映射：CLI 覆盖、profile 合并和通配符展开后构建；排除引擎注入键；敏感值存为摘要）。同一文件的两次覆盖驱动运行在此指纹上始终不同；它是用于运行间比较的身份标签——验证时重新推导需要完整调用上下文——而非已验证声明。
 - `oxo-flow provenance verify` **重新检查原始内容摘要**：重新哈希检查点中命名的工作流文件，并与记录的 `workflow_content_hash` 比较。运行后编辑工作流会成为验证发现（退出 1；JSON `workflow_content_check.status = "changed"`）；记录路径上文件缺失或不可读（例如检查点迁移）会报告为 `unverifiable`，但不会使审计失败。Verify 会与工作流路径一起打印记录的 SHA、内容哈希和 dirty 标记（见[provenance](../commands/provenance.md)）；JSON 字段（`workflow_git_sha`、`workflow_content_hash`、`workflow_resolved_hash`、`workflow_content_check`、`workflow_git_dirty`）供程序使用。
 - 版本随每个运行产物传递，闭合审计链：**运行日志**（`.oxo-flow/logs/oxo-flow.log`，每次运行轮转，见[run](../commands/run.md#run-logs)）在头部携带 SHA、内容哈希和 dirty 标记，**报告快照**在 JSON 中嵌入 `workflow_git_sha`，并在 HTML 来源证明部分显示。
-- 实用建议：**运行前提交**；为里程碑打标签（`git tag v0.38.0`），使裸 SHA 在记录中具有人类可读别名。
+- 实用建议：**运行前提交**；为里程碑打标签（`git tag v0.38.1`），使裸 SHA 在记录中具有人类可读别名。
 
 ## 支柱 2——模块：include 固定精确提交 {#pillar-2-modules-includes-pin-an-exact-commit}
 

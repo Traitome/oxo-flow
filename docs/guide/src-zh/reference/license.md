@@ -76,8 +76,8 @@ curl http://localhost:8080/api/license
 3. **API 响应头**——所有 HTTP 响应上的 `X-OxoFlow-License`
 
 ```
-X-OxoFlow-License: oxo-flow v0.38.0 — oxo-flow-core, oxo-flow-cli: Apache 2.0. oxo-flow-web: Dual license (LICENSE-ACADEMIC / LICENSE-COMMERCIAL). Free for academic use. Commercial use requires authorization. Contact: Shixiang Wang <w_shixiang@163.com>.
-X-OxoFlow-Version: 0.38.0
+X-OxoFlow-License: oxo-flow v0.38.1 — oxo-flow-core, oxo-flow-cli: Apache 2.0. oxo-flow-web: Dual license (LICENSE-ACADEMIC / LICENSE-COMMERCIAL). Free for academic use. Commercial use requires authorization. Contact: Shixiang Wang <w_shixiang@163.com>.
+X-OxoFlow-Version: 0.38.1
 ```
 
 ## 关键原则 {#key-principles}

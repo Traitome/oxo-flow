@@ -70,7 +70,7 @@ Webhook 模块没有 `RuleStarted` 或 `RuleSkipped` 事件：被 `when` 门禁�
     "exit_code": 1,
     "error": "bwa: command not found"
   },
-  "version": "0.38.0"
+  "version": "0.38.1"
 }
 ```
 

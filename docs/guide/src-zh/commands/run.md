@@ -122,7 +122,7 @@ stderr 上的人类进度和结果输出**不**被抑制——此 flag 追加汇
 ## 输出 {#output}
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 DAG: 5 rules in dependency order
   1. fastqc
   2. trim_reads
@@ -219,11 +219,11 @@ oxo-flow run owner/pipeline
 
 # Pinned to a git tag or branch (@ref selects a git ref — unlike `pull`,
 # where @tag means a GitHub Release bundle)
-oxo-flow run owner/pipeline@v0.38.0
+oxo-flow run owner/pipeline@v0.38.1
 
 # The explicit forms work the same way (gh: can always be kept)
 oxo-flow run gh:owner/pipeline
-oxo-flow run gh:owner/pipeline@v0.38.0
+oxo-flow run gh:owner/pipeline@v0.38.1
 
 # Any git URL or local repository directory
 oxo-flow run https://example.com/team/pipeline.git

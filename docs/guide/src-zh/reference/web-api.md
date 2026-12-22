@@ -100,7 +100,7 @@ GET /api/health
   "status": "ok",
   "components": {
     "engine": {
-      "version": "0.38.0",
+      "version": "0.38.1",
       "path": "/usr/local/bin/oxo-flow",
       "version_mismatch": false
     }

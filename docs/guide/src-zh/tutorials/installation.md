@@ -48,7 +48,7 @@ echo $PATH | grep -q ".cargo/bin" || echo 'Add to PATH: export PATH="$HOME/.carg
 
 ```bash
 oxo-flow --version
-# oxo-flow 0.38.0
+# oxo-flow 0.38.1
 ```
 
 !!! tip "更新"
@@ -93,8 +93,8 @@ cargo build --workspace
 === "Linux (x86_64)"
 
     ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.0/oxo-flow-v0.38.0-x86_64-unknown-linux-gnu.tar.gz
-    tar xzf oxo-flow-v0.38.0-x86_64-unknown-linux-gnu.tar.gz
+    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
+    tar xzf oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
     chmod +x oxo-flow
     mv oxo-flow ~/.local/bin/
     ```
@@ -102,8 +102,8 @@ cargo build --workspace
 === "macOS (Apple Silicon)"
 
     ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.0/oxo-flow-v0.38.0-aarch64-apple-darwin.tar.gz
-    tar xzf oxo-flow-v0.38.0-aarch64-apple-darwin.tar.gz
+    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
+    tar xzf oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
     chmod +x oxo-flow
     mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
     ```
@@ -111,7 +111,7 @@ cargo build --workspace
 使用随每个发布版提供的 `SHA256SUMS.txt` **验证下载内容**：
 
 ```bash
-curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.0/SHA256SUMS.txt
+curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/SHA256SUMS.txt
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
@@ -128,7 +128,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 docker run -d --name oxo-flow -p 3000:3000 ghcr.io/traitome/oxo-flow:latest
 
 # Pin a specific release (or track a minor line)
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38.0
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38.1
 docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38
 
 # CLI one-shot usage — mount your workflow directory

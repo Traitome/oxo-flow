@@ -102,7 +102,7 @@ oxo-flow dry-run my-pipeline.oxoflow
 ```
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 Plan: would run: 2 | skip: 0 | completed: 0 (DAG size: 2)
   1. create_data
      threads=2
@@ -120,7 +120,7 @@ To execute:  oxo-flow run my-pipeline.oxoflow -j 1
 ```
 
 !!! note "横幅仅在 TTY 显示"
-    顶部的 `oxo-flow v0.38.0 — …` 行只在 stderr 为交互式终端时打印。在 nohup/CI/日志捕获运行中会被抑制（运行日志头和 `--version` 仍携带版本来源），因此从重定向输出复制的记录不会显示它。
+    顶部的 `oxo-flow v0.38.1 — …` 行只在 stderr 为交互式终端时打印。在 nohup/CI/日志捕获运行中会被抑制（运行日志头和 `--version` 仍携带版本来源），因此从重定向输出复制的记录不会显示它。
 
 ---
 
@@ -131,7 +131,7 @@ oxo-flow run my-pipeline.oxoflow
 ```
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 DAG: 2 rules in dependency order
   1. create_data
   2. transform
@@ -183,7 +183,7 @@ oxo-flow graph my-pipeline.oxoflow
 ```
 
 ```text
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 ┌──────────────────────────────────────────────┐
 │  Workflow DAG: 2 rules, 1 dependencies       │
 │  Depth: 2, Width: 1, Critical path: 2 steps  │

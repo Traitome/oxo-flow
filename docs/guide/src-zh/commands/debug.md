@@ -65,7 +65,7 @@ oxo-flow debug pipeline.oxoflow -r bwa_align
 - **依赖关系**——必须先运行的其他规则
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 Debug: Debugging 3 rules
 ── Rule: transform ──
   Outputs: ["data/filtered.csv"]

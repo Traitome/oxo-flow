@@ -16,7 +16,7 @@ oxo-flow run pipeline.oxoflow -j 8
 ```
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 DAG: 5 rules in dependency order
   1. fastqc
   2. trim_reads
@@ -240,7 +240,7 @@ dot -Tpng -o dag.png dag.dot
 
 ## 项目状态 {#project-status}
 
-oxo-flow 正在积极开发中。当前发行版（`v0.38.0`）包含完整核心引擎、CLI 和 Web API。发行历史见[更新日志](./development/changelog.md)；如需参与，请参阅[贡献指南](./development/contributing.md)。
+oxo-flow 正在积极开发中。当前发行版（`v0.38.1`）包含完整核心引擎、CLI 和 Web API。发行历史见[更新日志](./development/changelog.md)；如需参与，请参阅[贡献指南](./development/contributing.md)。
 
 ---
 

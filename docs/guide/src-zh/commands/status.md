@@ -91,7 +91,7 @@ oxo-flow status --timing --json
 ## 输出 {#output}
 
 ```
-oxo-flow v0.38.0 — Rust-native bioinformatics pipeline engine
+oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
 Status: .oxo-flow/checkpoint.json
   State as of 118s ago (checkpoint written 14:32:07 local)
   Completed: 3

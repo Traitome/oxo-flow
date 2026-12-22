@@ -227,7 +227,7 @@ POST /api/pipeline/{id}/command
   "source": "dag_editor",
   "operation": "update_workflow",
   "payload": {
-    "patch": {"workflow": {"name": "renamed", "version": "0.38.0", "description": "d"}}
+    "patch": {"workflow": {"name": "renamed", "version": "0.38.1", "description": "d"}}
   }
 }
 ```
