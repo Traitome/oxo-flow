@@ -664,24 +664,25 @@ fn unprovable_operand_variables(cmd: &str, targets: &[DeletionTarget]) -> Vec<St
     unprovable
 }
 
-/// Classify an absolute deletion target against the run workdir.
-///
-/// Returns `true` when the target resolves INSIDE `workdir` (deletion of
-/// the rule's own outputs is a legitimate cleanup idiom), `false` when it
-/// points anywhere else. Unresolvable targets fail CLOSED (blocked).
-fn deletion_target_in_workdir(target: &str, cmd: &str, workdir: &Path) -> bool {
+/// Resolve a deletion operand to its effective path string: tilde
+/// expansion and `$HOME`/`${HOME}` resolution (issue #1682 — a command-
+/// scoped binding wins over the execution environment, mirroring shell
+/// precedence). Returns `None` when the operand cannot be resolved to a
+/// provable literal path (`~user` forms, unset `HOME`, a binding whose
+/// value itself expands) — callers fail CLOSED on `None`.
+fn resolve_operand_path(target: &str, cmd: &str) -> Option<String> {
     // `~`/`~/...` expand to home; `~user` needs a passwd lookup we never
     // do here — fail closed rather than treating it as a relative path.
     if target.starts_with('~') && !(target == "~" || target.starts_with("~/")) {
-        return false;
+        return None;
     }
     // Tilde paths expand to home — never inside the run workdir unless the
     // workdir itself lives under home AND the target descends into it; the
-    // path-form resolution below decides that. `~` alone is home itself.
+    // path-form classification below decides that. `~` alone is home itself.
     let mut expanded = if target == "~" || target.starts_with("~/") {
         match std::env::var("HOME") {
             Ok(home) => target.replacen('~', &home, 1),
-            Err(_) => return false,
+            Err(_) => return None,
         }
     } else {
         target.to_string()
@@ -690,23 +691,56 @@ fn deletion_target_in_workdir(target: &str, cmd: &str, workdir: &Path) -> bool {
     // Issue #1682: a `$HOME`/`${HOME}` reference expands AT EXECUTION to an
     // absolute path that is almost never the run workdir — the literal
     // string is not relative to the shell cwd and must not classify as one.
-    // Resolve it (a command-scoped binding wins over the execution
-    // environment, mirroring shell precedence) and classify the substituted
-    // path; a binding whose value itself expands cannot be proven and fails
-    // closed, as does an unset HOME.
     if HOME_REFERENCE.is_match(&expanded) {
-        match provable_operand_value(cmd, "HOME") {
-            Some(home) => {
-                expanded = HOME_REFERENCE
-                    .replace_all(&expanded, |caps: &regex::Captures| {
-                        format!("{}{}", home, caps.get(1).map_or("", |m| m.as_str()))
-                    })
-                    .into_owned();
-            }
-            None => return false,
-        }
+        let home = provable_operand_value(cmd, "HOME")?;
+        expanded = HOME_REFERENCE
+            .replace_all(&expanded, |caps: &regex::Captures| {
+                format!("{}{}", home, caps.get(1).map_or("", |m| m.as_str()))
+            })
+            .into_owned();
     }
+    Some(expanded)
+}
 
+/// Lexical + canonical containment of an ABSOLUTE resolved operand under
+/// `root`. Covers paths that don't exist yet (fresh root) and
+/// symlinked-ancestor spellings (/var vs /private/var) by resolving the
+/// longest existing prefix on BOTH sides. Relative paths are the caller's
+/// frame, not the root's — always `false` here.
+fn operand_under_root(expanded: &str, root: &Path) -> bool {
+    let path = Path::new(expanded);
+    if !path.is_absolute() {
+        return false;
+    }
+    let canonical_root = canonical_with_missing_tail(root);
+    let canonical_target = canonical_with_missing_tail(path);
+    if path.starts_with(&canonical_root)
+        || path.starts_with(root)
+        || canonical_target.starts_with(&canonical_root)
+    {
+        // Reject a trailing `..` escape like `<root>/../elsewhere`.
+        if expanded.contains("/../") || expanded.ends_with("/..") {
+            return false;
+        }
+        // A root-internal lexical path may TRAVERSE an existing symlink
+        // whose target sits outside the root (`ln -s / $ROOT/l` then
+        // `rm -rf $ROOT/l/etc`): canonical_target resolves that outside
+        // and fails closed. A nonexistent tail under a symlinked root
+        // ancestor resolves back inside and is allowed.
+        return canonical_target.starts_with(&canonical_root);
+    }
+    false
+}
+
+/// Classify an absolute deletion target against the run workdir.
+///
+/// Returns `true` when the target resolves INSIDE `workdir` (deletion of
+/// the rule's own outputs is a legitimate cleanup idiom), `false` when it
+/// points anywhere else. Unresolvable targets fail CLOSED (blocked).
+fn deletion_target_in_workdir(target: &str, cmd: &str, workdir: &Path) -> bool {
+    let Some(expanded) = resolve_operand_path(target, cmd) else {
+        return false;
+    };
     let path = Path::new(&expanded);
     if !path.is_absolute() {
         // Relative targets resolve against the shell cwd (the workdir or a
@@ -714,29 +748,7 @@ fn deletion_target_in_workdir(target: &str, cmd: &str, workdir: &Path) -> bool {
         // the category regexes never matched them anyway.
         return true;
     }
-
-    // Lexical + canonical containment: covers paths that don't exist yet
-    // (fresh workdir) and symlinked-ancestor spellings (/var vs
-    // /private/var) by resolving the longest existing prefix on BOTH sides.
-    let canonical_workdir = canonical_with_missing_tail(workdir);
-    let canonical_target = canonical_with_missing_tail(path);
-    if path.starts_with(&canonical_workdir)
-        || path.starts_with(workdir)
-        || canonical_target.starts_with(&canonical_workdir)
-    {
-        // Reject a trailing `..` escape like `<workdir>/../elsewhere`.
-        if expanded.contains("/../") || expanded.ends_with("/..") {
-            return false;
-        }
-        // A workdir-internal lexical path may TRAVERSE an existing symlink
-        // whose target sits outside the workdir (`ln -s / $WORKDIR/l` then
-        // `rm -rf $WORKDIR/l/etc`): canonical_target resolves that outside
-        // and fails closed. A nonexistent tail under a symlinked workdir
-        // ancestor resolves back inside and is allowed.
-        return canonical_target.starts_with(&canonical_workdir);
-    }
-
-    false
+    operand_under_root(&expanded, workdir)
 }
 
 /// Workdir-aware variant of [`validate_shell_safety`] (issue #428).
@@ -755,6 +767,23 @@ fn deletion_target_in_workdir(target: &str, cmd: &str, workdir: &Path) -> bool {
 /// placeholders have become concrete paths.
 #[must_use = "shell safety validation returns a Result that must be checked"]
 pub fn validate_shell_safety_in_workdir(cmd: &str, workdir: &Path) -> Result<()> {
+    validate_shell_safety_in_workdir_with_declared(cmd, workdir, &[])
+}
+
+/// The declared-output-root form of [`validate_shell_safety_in_workdir`]
+/// (issue #1675 part 2): a deletion target outside the run workdir but
+/// inside one of `declared_output_roots` is the pipeline cleaning its own
+/// DECLARED output tree (an absolute, user-configured `out_dir` outside the
+/// workdir) — allowed, with a warning naming the target. Every other
+/// outside-workdir target stays a hard error, and unresolvable operands
+/// never gain the allowance (fail closed). Callers without a declared
+/// output root pass `&[]` — the strict behavior.
+#[must_use = "shell safety validation returns a Result that must be checked"]
+pub fn validate_shell_safety_in_workdir_with_declared(
+    cmd: &str,
+    workdir: &Path,
+    declared_output_roots: &[std::path::PathBuf],
+) -> Result<()> {
     // The extractor is authoritative: it finds EVERY rm invocation with
     // recursive flags (any spelling) and either validates all of its
     // operands against the workdir or fails closed on unparseable forms
@@ -787,20 +816,37 @@ pub fn validate_shell_safety_in_workdir(cmd: &str, workdir: &Path) -> Result<()>
                 );
             }
             for target in targets {
-                if !deletion_target_in_workdir(&target.target, cmd, workdir) {
-                    return Err(OxoFlowError::Validation {
-                        message: format!(
-                            "Shell command blocked: dangerous recursive deletion pattern detected in '{}'",
-                            cmd
-                        ),
-                        rule: None,
-                        suggestion: Some(
-                            "Recursive deletions must target paths inside the run workdir; \
-                             remove dangerous shell constructs or use a script file instead"
-                                .to_string(),
-                        ),
-                    });
+                if deletion_target_in_workdir(&target.target, cmd, workdir) {
+                    continue;
                 }
+                // Issue #1675 part 2: the declared-output allowance. The
+                // operand must resolve to an absolute path under one of the
+                // declared roots; an unresolvable operand never qualifies.
+                let allowed = declared_output_roots.iter().any(|root| {
+                    resolve_operand_path(&target.target, cmd)
+                        .is_some_and(|resolved| operand_under_root(&resolved, root))
+                });
+                if allowed {
+                    tracing::warn!(
+                        target = %target.target,
+                        "recursive deletion outside the run workdir allowed under the \
+                         declared output root (issue #1675)"
+                    );
+                    continue;
+                }
+                return Err(OxoFlowError::Validation {
+                    message: format!(
+                        "Shell command blocked: dangerous recursive deletion pattern detected in '{}'",
+                        cmd
+                    ),
+                    rule: None,
+                    suggestion: Some(
+                        "Recursive deletions must target paths inside the run workdir or \
+                             under the declared out_dir; remove dangerous shell constructs \
+                             or use a script file instead"
+                            .to_string(),
+                    ),
+                });
             }
             Ok(())
         }
@@ -808,6 +854,38 @@ pub fn validate_shell_safety_in_workdir(cmd: &str, workdir: &Path) -> Result<()>
         // found but its operands cannot be parsed reliably — block.
         Err(e) => Err(e),
     }
+}
+
+/// The workflow's declared output root, resolved for the shell-safety
+/// cleanup allowance (issue #1675 part 2): the `[config] out_dir` value,
+/// `{config.*}`-expanded like every rendered path. `None` — no allowance —
+/// when the value is missing, relative (it lives under the run workdir, the
+/// plain gate already allows it), or resolves to the filesystem root or the
+/// user's home directory (never blessed: those would widen the deletion
+/// allowance to everything, defeating the #1682 guarantee).
+#[must_use]
+pub fn declared_output_root(config: &crate::config::WorkflowConfig) -> Option<std::path::PathBuf> {
+    let raw = config.config.get("out_dir")?;
+    let text = raw.as_str()?;
+    let expanded = crate::config::expand_config_vars_in_path(text, &config.config);
+    if expanded.is_empty() {
+        return None;
+    }
+    let path = std::path::PathBuf::from(expanded);
+    if !path.is_absolute() {
+        return None;
+    }
+    let canonical = canonical_with_missing_tail(&path);
+    if canonical == std::path::Path::new("/") {
+        return None;
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+        && canonical == std::path::Path::new(&home)
+    {
+        return None;
+    }
+    Some(canonical)
 }
 
 /// Character class accepted for wildcard values when the workflow declares
