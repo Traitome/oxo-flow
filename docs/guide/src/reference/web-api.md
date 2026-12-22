@@ -525,11 +525,51 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>", "base_dir": "inputs"}
 ```
-Returns `{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }`.
 The endpoint reads `toml_content` (required) and `base_dir`; a `pipeline_id`
 is not resolved here — send the stored TOML itself. `base_dir` (optional,
-for missing-input and relative input-existence diagnostics) must be relative
-(no `..`) and resolves inside the acting user's workspace.
+for missing-input and relative input-existence diagnostics) must be relative (no `..`) and resolves inside
+the acting user's workspace. Input existence is checked relative to it;
+without `base_dir` no filesystem probe runs, so every unresolved concrete
+input is listed in `missing_inputs`.
+
+Returns the CLI-parity envelope (issue #81):
+
+```json
+{
+  "valid": true,
+  "errors": [],
+  "rules": 2,
+  "dependencies": 1,
+  "missing_inputs": ["inputs/reads.fastq"],
+  "warnings": [
+    {
+      "code": "W001",
+      "message": "workflow has no description",
+      "rule": null,
+      "suggestion": "add description = \"...\" to the [workflow] section"
+    },
+    {
+      "code": "W046",
+      "message": "declared output 'refs/reference.fa' of rule 'stage_ref' is a symlink with absolute target '/data/genome/ref.fa' — ...",
+      "rule": "stage_ref",
+      "suggestion": "replace the symlink output with a regular file (copy or reflink the target); ..."
+    }
+  ]
+}
+```
+
+- `valid` — `true` when no error-severity diagnostic was reported.
+- `errors` — `ValidationError` array from the shared format-validation pass: blocking `E*` diagnostics, and also the warning-severity diagnostics that pass emits (for example absolute-path `W017`/`W018` and missing-input `W020`). A warning-severity entry here does not make `valid` false. TOML syntax failures answer `valid: false` with a single `PARSE_ERROR` entry and its 1-based `line`.
+- `rules` — count of declared `[[rules]]`.
+- `dependencies` — sum of declared `depends_on` entries across rules.
+- `missing_inputs` — `{config.*}`-expanded inputs that no rule produces and that were not found relative to `base_dir`. Inputs still containing a `{...}` wildcard template, `when`-gated-off rules, and syntactically valid shell-glob inputs are skipped; malformed globs stay listed. Optional rules are not split out (there is no `optional_skipped` field on this endpoint). See [validate](../commands/validate.md) for the producer and expansion rules shared with the CLI.
+- `warnings` — non-blocking `ValidationError` entries from the shared lint pass (`W*` best-practice findings such as `W001`), plus `W046` symlink-output warnings when `base_dir` identifies an existing declared output that is an absolute or `..` symlink. Warnings never affect `valid`.
+
+Each `ValidationError` serializes `code`, `message`, `rule` (`string | null`),
+and `suggestion` (`string | null`), plus two optional fields omitted when
+absent: `coercion_rule` (synthesized conversion command for a fixable
+BioTypes violation, issue #1322) and `line` (1-based TOML line, set only on
+`PARSE_ERROR`).
 
 ### Prepare
 ```
@@ -567,7 +607,9 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>"}
 ```
-Returns `{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }` — validation errors plus lint-level findings (e.g. missing description).
+Returns the same `ValidateResponse` envelope as Validate with `valid: true`,
+empty `errors`, and lint-level findings (e.g. missing description) in
+`warnings`; `rules` and `dependencies` are `0` and `missing_inputs` is empty.
 
 ### Stats
 ```
