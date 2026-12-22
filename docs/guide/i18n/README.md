@@ -117,6 +117,16 @@ python3 -I scripts/translate_docs.py record-direct commands/run.md reference/glo
 直接撰写页面的说明明确记录 `coding agent`；以后 API 生成的页面仍标记为
 机器翻译。两者都保留英文原文入口，且使用相同的代码、结构和新鲜度门禁。
 
+## 排除页面（exclude）
+
+机器生成的源文页面不参与翻译管线：`config.json` 的 `exclude` 列表（当前只有
+`development/changelog.md`）使这些页面没有孪生一致性要求、不登记状态记录、
+不会成为翻译任务，`record-direct` 也会拒绝它们。排除页允许存在静态中文页
+（不参与任何校验）——changelog 保留一个稳定的指路页，让中文站链接与导航
+继续有效；状态清单若残留排除页记录，`check` 仍会以 orphaned translation
+报错，删除操作是强制的。这样每个发布版本的 changelog 自动提交（仅更新英文
+根 `CHANGELOG.md`）不会再破坏中文新鲜度门禁。
+
 ## 自动更新边界
 
 翻译需要模型凭据，因此不会在普通文档 PR 中静默联网调用。维护者可手动运行

@@ -90,7 +90,7 @@ General rules against the classic failure mode "new feature works, but breaks so
 ## Documentation System
 
 - `docs/guide/` — MkDocs-based user guide (run `mkdocs serve` in `docs/guide/` to preview)
-- `docs/guide/src-zh/` and `docs/guide/i18n/`: Simplified Chinese translation tree and deterministic translation/freshness pipeline. English `src/` remains canonical; `make docs-i18n-check` runs unit tests and the offline drift gate. Chinese deploys independently through `mkdocs.zh.yml` and mike `--deploy-prefix zh`, so do not introduce `mkdocs-static-i18n` or change English navigation behavior. Translation changes update source, target, and `i18n/state.json` together; see `docs/guide/i18n/README.md`.
+- `docs/guide/src-zh/` and `docs/guide/i18n/`: Simplified Chinese translation tree and deterministic translation/freshness pipeline. English `src/` remains canonical; `make docs-i18n-check` runs unit tests and the offline drift gate. Chinese deploys independently through `mkdocs.zh.yml` and mike `--deploy-prefix zh`, so do not introduce `mkdocs-static-i18n` or change English navigation behavior. Translation changes update source, target, and `i18n/state.json` together; machine-generated pages listed in `i18n/config.json` `exclude` (currently `development/changelog.md`) have no zh twin — a static unvalidated pointer page keeps zh links/nav working — see `docs/guide/i18n/README.md`.
 - `docs/guide/src/reference/web-api.md` — REST API reference (structured errors, endpoints)
 - `docs/guide/src/reference/web-system-architecture.md` — Web system architecture (admission, audit chain, tenant boundary, SPA stack/routes)
 - `docs/guide/src/reference/architecture.md` — Overall system architecture

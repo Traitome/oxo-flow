@@ -1,19 +1,5 @@
 {
-  "included_sources": {
-    "development/changelog.md": {
-      "chunks": 1,
-      "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
-      "model": "codex-direct",
-      "provider": "coding_agent",
-      "review_status": "agent_authored_unreviewed",
-      "source_sha256": "08e265ffcdc0fab15d176fe64700148e1992dfede27e8f83fa03f77f34e6b501",
-      "target_sha256": "7527cc59b67fde9700059a2c9e70f78982c8afe9428f82e291b150bc4d008424",
-      "usage": {
-        "input_tokens": 0,
-        "output_tokens": 0
-      }
-    }
-  },
+  "included_sources": {},
   "pages": {
     "SKILL.md": {
       "chunks": 1,
