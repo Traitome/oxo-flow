@@ -408,25 +408,27 @@ class PipelineTests(unittest.TestCase):
                 encoding="utf-8",
             )
             state = root / "state.json"
-            state.write_text(
-                json.dumps(
-                    {
-                        "version": 1,
-                        "pages": {},
-                        "included_sources": {
-                            "development/changelog.md": {
-                                "source_sha256": MODULE.sha256(original.read_text()),
-                                "target_sha256": MODULE.sha256(translated.read_text()),
-                                "fingerprint": MODULE.fingerprint(),
-                            }
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
+            config = root / "config.json"
+            config.write_text('{"schema_version": 1, "exclude": []}', encoding="utf-8")
             with mock.patch.multiple(
-                MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state
+                MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state, CONFIG=config
             ):
+                state.write_text(
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "pages": {},
+                            "included_sources": {
+                                "development/changelog.md": {
+                                    "source_sha256": MODULE.sha256(original.read_text()),
+                                    "target_sha256": MODULE.sha256(translated.read_text()),
+                                    "fingerprint": MODULE.fingerprint(),
+                                }
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
                 self.assertEqual(MODULE.translation_jobs(False), [])
                 self.assertEqual(MODULE.check(), 0)
                 translated.write_text(
@@ -464,8 +466,10 @@ class PipelineTests(unittest.TestCase):
                 "# 更新日志\n\n- 修复 `run` (#1)。\n", encoding="utf-8"
             )
             state = root / "state.json"
+            config = root / "config.json"
+            config.write_text('{"schema_version": 1, "exclude": []}', encoding="utf-8")
             with mock.patch.multiple(
-                MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state
+                MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state, CONFIG=config
             ):
                 self.assertEqual(MODULE.record_direct(["development/changelog.md"]), 0)
                 self.assertEqual(MODULE.check(), 0)
@@ -492,26 +496,28 @@ class PipelineTests(unittest.TestCase):
             original.write_text(changelog_text, encoding="utf-8")
             translated.write_text(target_text, encoding="utf-8")
             state = root / "state.json"
-            state.write_text(
-                json.dumps(
-                    {
-                        "version": 1,
-                        "pages": {},
-                        "included_sources": {
-                            "development/changelog.md": {
-                                "source_sha256": MODULE.sha256(changelog_text),
-                                "target_sha256": MODULE.sha256(target_text),
-                                "fingerprint": MODULE.fingerprint(),
-                                "review_status": "agent_authored_unreviewed",
-                            }
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
+            config = root / "config.json"
+            config.write_text('{"schema_version": 1, "exclude": []}', encoding="utf-8")
             with mock.patch.multiple(
-                MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state
+                MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state, CONFIG=config
             ):
+                state.write_text(
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "pages": {},
+                            "included_sources": {
+                                "development/changelog.md": {
+                                    "source_sha256": MODULE.sha256(changelog_text),
+                                    "target_sha256": MODULE.sha256(target_text),
+                                    "fingerprint": MODULE.fingerprint(),
+                                    "review_status": "agent_authored_unreviewed",
+                                }
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
                 self.assertEqual(MODULE.rebase_version("1.2.3", "1.2.4"), 0)
                 self.assertEqual(MODULE.check(), 0)
                 self.assertEqual(translated.read_text(), target_text)
@@ -546,26 +552,28 @@ class PipelineTests(unittest.TestCase):
             )
             (target / "demo.md").write_text(rendered, encoding="utf-8")
             state = root / "state.json"
-            state.write_text(
-                json.dumps(
-                    {
-                        "version": 1,
-                        "pages": {
-                            "demo.md": {
-                                "source_sha256": MODULE.sha256(source_text),
-                                "target_sha256": MODULE.sha256(rendered),
-                                "fingerprint": MODULE.fingerprint(),
-                                "provider": "coding_agent",
-                                "review_status": "agent_authored_unreviewed",
-                            }
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
+            config = root / "config.json"
+            config.write_text('{"schema_version": 1, "exclude": []}', encoding="utf-8")
             with mock.patch.multiple(
-                MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state
+                MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state, CONFIG=config
             ):
+                state.write_text(
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "pages": {
+                                "demo.md": {
+                                    "source_sha256": MODULE.sha256(source_text),
+                                    "target_sha256": MODULE.sha256(rendered),
+                                    "fingerprint": MODULE.fingerprint(),
+                                    "provider": "coding_agent",
+                                    "review_status": "agent_authored_unreviewed",
+                                }
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
                 self.assertEqual(MODULE.rebase_version("1.2.3", "1.2.4"), 0)
                 self.assertEqual(MODULE.check(), 0)
                 once = (target / "demo.md").read_text(encoding="utf-8")
@@ -618,7 +626,7 @@ class PipelineTests(unittest.TestCase):
                 "nav:\n  - Development:\n    - 更新日志: development/changelog.md\n",
                 encoding="utf-8",
             )
-            (target / "development").mkdir()
+            (target / "development").mkdir(parents=True)
             (target / "development/changelog.md").write_text(
                 '--8<-- "CHANGELOG.md"\n', encoding="utf-8"
             )
@@ -795,6 +803,96 @@ class PipelineTests(unittest.TestCase):
                     MODULE.rebase_version("1.2.3", "1.2.4", ["demo.md"]), 0
                 )
                 self.assertEqual(MODULE.check(), 0)
+
+
+class ExclusionTests(unittest.TestCase):
+    """config.json ``exclude`` opts machine-generated pages out of the pipeline.
+
+    Excluded pages get no jobs and no twin-parity requirements; a static
+    (unvalidated) zh page is allowed — the changelog keeps a stable pointer
+    stub so zh links and navigation keep working. Leftover state records fail
+    closed; record-direct refuses excluded pages.
+    """
+
+    CONFIG_WITH_EXCLUDE = '{"schema_version": 1, "exclude": ["development/changelog.md"]}'
+
+    def fixture(self, root: Path) -> tuple[Path, Path, Path, Path, Path]:
+        source = root / "src"
+        target = root / "src-zh"
+        (source / "development").mkdir(parents=True)
+        wrapper = source / "development/changelog.md"
+        original = root / "CHANGELOG.md"
+        wrapper.write_text('--8<-- "CHANGELOG.md"\n', encoding="utf-8")
+        original.write_text("# Changelog\n\n- Fixed `run` (#1).\n", encoding="utf-8")
+        return source, target, root / "state.json", root / "config.json", original
+
+    def patch_context(self, root: Path, source: Path, target: Path, state: Path, config: Path):
+        return mock.patch.multiple(
+            MODULE, ROOT=root, SOURCE=source, TARGET=target, STATE=state, CONFIG=config
+        )
+
+    def test_excluded_page_is_skipped_by_jobs_and_check(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, target, state, config, _original = self.fixture(root)
+            config.write_text(self.CONFIG_WITH_EXCLUDE, encoding="utf-8")
+            with self.patch_context(root, source, target, state, config):
+                self.assertEqual(MODULE.translation_jobs(False), [])
+                self.assertEqual(MODULE.check(), 0)
+
+    def test_excluded_page_allows_static_zh_page(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, target, state, config, _original = self.fixture(root)
+            config.write_text(self.CONFIG_WITH_EXCLUDE, encoding="utf-8")
+            (target / "development").mkdir(parents=True)
+            (target / "development/changelog.md").write_text(
+                "# 更新日志\n\n请阅读英文原文。\n", encoding="utf-8"
+            )
+            with self.patch_context(root, source, target, state, config):
+                self.assertEqual(MODULE.translation_jobs(False), [])
+                self.assertEqual(MODULE.check(), 0)
+
+    def test_excluded_page_state_leftover_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, target, state, config, _original = self.fixture(root)
+            config.write_text(self.CONFIG_WITH_EXCLUDE, encoding="utf-8")
+            (target / "development").mkdir(parents=True)
+            (target / "development/changelog.md").write_text(
+                "# 更新日志\n\n请阅读英文原文。\n", encoding="utf-8"
+            )
+            state.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "pages": {},
+                        "included_sources": {
+                            "development/changelog.md": {"source_sha256": "0" * 64}
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            stderr = io.StringIO()
+            with self.patch_context(root, source, target, state, config):
+                with redirect_stderr(stderr):
+                    self.assertEqual(MODULE.check(), 1)
+            output = stderr.getvalue()
+            self.assertIn("orphaned included translation: development/changelog.md", output)
+            self.assertNotIn("untracked Chinese page", output)
+
+    def test_record_direct_rejects_excluded_page(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, target, state, config, _original = self.fixture(root)
+            config.write_text(self.CONFIG_WITH_EXCLUDE, encoding="utf-8")
+            (target / "development").mkdir(parents=True)
+            (target / "development/changelog.md").write_text("# 更新日志\n", encoding="utf-8")
+            with self.patch_context(root, source, target, state, config):
+                with self.assertRaises(MODULE.TranslationError) as raised:
+                    MODULE.record_direct(["development/changelog.md"])
+                self.assertIn("excluded", str(raised.exception))
 
 
 if __name__ == "__main__":

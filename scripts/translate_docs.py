@@ -310,6 +310,7 @@ def fingerprint() -> str:
         not in {
             "provider",
             "model",
+            "exclude",
             "base_url_env",
             "api_key_env",
             "max_workers",
@@ -321,6 +322,24 @@ def fingerprint() -> str:
         + read(GLOSSARY)
         + json.dumps(semantic_config, ensure_ascii=False, sort_keys=True)
     )
+
+
+def excluded_pages() -> set[str]:
+    """Pages opted out of the translation pipeline (config.json ``exclude``).
+
+    Excluded pages have no twin-parity requirements and no state record:
+    ``check()`` reports a leftover state entry as an orphaned translation, so
+    removal is enforced, never silently tolerated. A static (unvalidated) zh
+    page is allowed — the changelog keeps a stable pointer stub so zh links
+    and navigation keep working. The list targets machine-generated sources
+    (e.g. the git-cliff changelog) whose every release would otherwise break
+    the freshness gate.
+    """
+    config = json.loads(read(CONFIG))
+    raw = config.get("exclude", [])
+    if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+        raise TranslationError("config.json exclude must be a list of source-relative page paths")
+    return {item for item in raw if item.strip()}
 
 
 LEGACY_FINGERPRINTS = {
@@ -378,10 +397,13 @@ def store_page_record(state: dict, source: Path, record: dict) -> None:
 
 def translation_jobs(force: bool) -> list[tuple[Path, Path, str]]:
     state = load_state()
+    excluded = excluded_pages()
     jobs = []
     for source in source_files():
+        relative = source.relative_to(SOURCE).as_posix()
+        if relative in excluded:
+            continue
         original = included_source(source) or source
-        relative = source.relative_to(SOURCE)
         target = TARGET / relative
         previous = page_record(state, source)
         if (
@@ -1030,9 +1052,12 @@ def translate(force: bool, workers: int) -> int:
 def check() -> int:
     errors = [f"stale translation: {source.relative_to(SOURCE)}" for source, _, _ in translation_jobs(False)]
     state = load_state()
+    excluded = excluded_pages()
     for source in source_files():
-        original = included_source(source) or source
         relative = source.relative_to(SOURCE).as_posix()
+        if relative in excluded:
+            continue
+        original = included_source(source) or source
         target = TARGET / relative
         if not target.exists():
             errors.append(f"missing translation: {relative}")
@@ -1046,12 +1071,21 @@ def check() -> int:
                 errors.append(f"unrecorded translation edit: {relative}")
         except TranslationError as error:
             errors.append(str(error))
-    expected = {path.relative_to(SOURCE).as_posix() for path in source_files()}
+    expected = {
+        path.relative_to(SOURCE).as_posix()
+        for path in source_files()
+        if path.relative_to(SOURCE).as_posix() not in excluded
+    }
     actual = {path.relative_to(TARGET).as_posix() for path in TARGET.rglob("*.md")}
+    # Excluded pages may carry a static (unvalidated) zh page — e.g. a pointer
+    # stub for the machine-generated changelog — without becoming a pair.
+    for relative in excluded:
+        actual.discard(relative)
     expected_included = {
         source.relative_to(SOURCE).as_posix()
         for source in source_files()
         if included_source(source) is not None
+        and source.relative_to(SOURCE).as_posix() not in excluded
     }
     for relative in sorted(actual - expected - expected_included):
         errors.append(f"untracked Chinese page: {relative}")
@@ -1079,8 +1113,12 @@ def check() -> int:
     }
     for relative in sorted(actual_assets - expected_assets):
         errors.append(f"untracked Chinese asset: {relative}")
+    pairs = [s for s in source_files() if s.relative_to(SOURCE).as_posix() not in excluded]
     if not errors:
-        print(f"Validated {len(source_files())} Chinese translation pairs.")
+        print(
+            f"Validated {len(pairs)} Chinese translation pairs"
+            f" (excluded from translation: {len(source_files()) - len(pairs)})."
+        )
     return 1 if errors else 0
 
 
@@ -1184,6 +1222,12 @@ def rebase_version(current: str, new: str, skips: list[str] | None = None) -> in
 
 def record_direct(paths: list[str]) -> int:
     """Register an existing hand-authored translation after the same validation gate."""
+    excluded = excluded_pages()
+    blocked = sorted(set(paths) & excluded)
+    if blocked:
+        raise TranslationError(
+            f"page is excluded from the translation pipeline (config.json exclude): {blocked[0]}"
+        )
     state = load_state()
     selected = {source for source in source_files() if source.relative_to(SOURCE).as_posix() in paths}
     if {source.relative_to(SOURCE).as_posix() for source in selected} != set(paths):

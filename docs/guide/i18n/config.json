@@ -8,5 +8,8 @@
   "base_url_env": "OPENAI_BASE_URL",
   "api_key_env": "OPENAI_API_KEY",
   "max_workers": 2,
-  "review_status": "machine_translated_unreviewed"
+  "review_status": "machine_translated_unreviewed",
+  "exclude": [
+    "development/changelog.md"
+  ]
 }
