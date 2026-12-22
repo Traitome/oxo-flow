@@ -12,6 +12,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ENGLISH = ROOT / "docs/guide/site"
 CHINESE = ROOT / "docs/guide/site-zh"
+DEFAULT_ENGLISH_BASE = "https://traitome.github.io/oxo-flow"
+DEFAULT_CHINESE_BASE = "https://traitome.github.io/oxo-flow/zh"
+PLACEHOLDER_HOST = "oxo-flow-docs.invalid"
+UNRESOLVED_TOKENS = ("{page}", "{version}")
 
 
 def html_pages(site: Path) -> set[str]:
@@ -22,11 +26,42 @@ def html_pages(site: Path) -> set[str]:
     }
 
 
+def scan_built_site(
+    site: Path, label: str, forbidden_hosts: tuple[str, ...] = ()
+) -> list[str]:
+    """Scan every text file in a built site for leaked placeholders/hosts."""
+    errors = []
+    for path in sorted(site.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(site).as_posix()
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if PLACEHOLDER_HOST in text:
+            errors.append(f"placeholder leaked into {label} built site: {relative}")
+        if path.suffix in {".html", ".json"}:
+            for token in UNRESOLVED_TOKENS:
+                if token in text:
+                    errors.append(
+                        f"unresolved alternate placeholder {token} in {label} built site: {relative}"
+                    )
+        for host in forbidden_hosts:
+            if host and host in text:
+                errors.append(f"forbidden host {host} in {label} built site: {relative}")
+    return errors
+
+
 def check_site(
     english: Path,
     chinese: Path,
     version: str,
     source_root: Path = ROOT / "docs/guide/src",
+    english_base: str = DEFAULT_ENGLISH_BASE,
+    chinese_base: str = DEFAULT_CHINESE_BASE,
+    forbidden_hosts: tuple[str, ...] = (),
+    unversioned: bool = False,
 ) -> list[str]:
     errors = []
     english_pages = html_pages(english)
@@ -35,8 +70,9 @@ def check_site(
         errors.append(f"missing Chinese page: {relative}")
     for relative in sorted(chinese_pages - english_pages):
         errors.append(f"unexpected Chinese page: {relative}")
-    original_prefix = f"https://traitome.github.io/oxo-flow/{version}/"
-    chinese_prefix = f"https://traitome.github.io/oxo-flow/zh/{version}/"
+    suffix = "/" if unversioned else f"/{version}/"
+    original_prefix = f"{english_base.rstrip('/')}{suffix}"
+    chinese_prefix = f"{chinese_base.rstrip('/')}{suffix}"
 
     def original_relative(relative: str) -> str:
         page = relative.removesuffix("index.html")
@@ -92,6 +128,8 @@ def check_site(
         errors.append("missing English search index")
     if not (chinese / "404.html").exists():
         errors.append("missing Chinese 404 page")
+    errors.extend(scan_built_site(english, "English", forbidden_hosts))
+    errors.extend(scan_built_site(chinese, "Chinese", forbidden_hosts))
     return errors
 
 
@@ -100,8 +138,29 @@ def main() -> int:
     parser.add_argument("--english", type=Path, default=ENGLISH)
     parser.add_argument("--chinese", type=Path, default=CHINESE)
     parser.add_argument("--version", default="latest")
+    parser.add_argument("--english-base", default=DEFAULT_ENGLISH_BASE)
+    parser.add_argument("--chinese-base", default=DEFAULT_CHINESE_BASE)
+    parser.add_argument(
+        "--forbid-host",
+        action="append",
+        default=[],
+        help="substring that must not appear anywhere in either built site (repeatable)",
+    )
+    parser.add_argument(
+        "--unversioned",
+        action="store_true",
+        help="validate unversioned base-root links (local {page} previews)",
+    )
     args = parser.parse_args()
-    errors = check_site(args.english, args.chinese, args.version)
+    errors = check_site(
+        args.english,
+        args.chinese,
+        args.version,
+        english_base=args.english_base,
+        chinese_base=args.chinese_base,
+        forbidden_hosts=tuple(args.forbid_host),
+        unversioned=args.unversioned,
+    )
     for error in errors:
         print(f"ERROR: {error}", file=sys.stderr)
     if not errors:

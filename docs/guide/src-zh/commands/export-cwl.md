@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/commands/export-cwl/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/commands/export-cwl/)
 
 > **归档互操作，而非迁移通道。** CWL 导出是第三个导出器（与 [`export-dsl`](export-dsl.md) 和容器 [`export`](export.md) 并列）。其价值在于归档和临床审查：一份冻结的 CWL v1.2 文档，记录一个具体 oxo-flow 工作流所声明的全部内容。导入则是另一回事：`.oxoflow` → CWL 导出存在，CWL → `.oxoflow` 导入不存在（见 [LIMITATIONS.md](https://github.com/Traitome/oxo-flow/blob/main/LIMITATIONS.md)）。
 

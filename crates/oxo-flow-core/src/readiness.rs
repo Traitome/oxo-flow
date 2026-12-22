@@ -469,9 +469,13 @@ pub fn produced_paths(config: &WorkflowConfig) -> std::collections::HashSet<Stri
 /// Fan-out expansion leaves `protected_output` as raw `{wildcard}`
 /// templates; concretize them with the same per-instance bindings the
 /// `expand_inputs` pass resolves (`expansion_values` winning over
-/// `expansion_pairs`, the `expand_pattern_variables` order). Unresolved
-/// templates and shell-glob declarations (`results/*.bam`, issue #473) are
-/// omitted here — a glob has no finite path set for readiness.
+/// `expansion_pairs`, the `expand_pattern_variables` order). Only
+/// unresolved templates (empty or still containing `{`) are omitted here;
+/// shell-glob declarations (`results/*.bam`, issue #473) are retained as
+/// producer claims and tagged into
+/// [`crate::dag::ProducedPaths::glob_patterns`] by [`rule_produced_paths`]
+/// (issue #1668), so concrete/glob/directory matching treats them as
+/// patterns rather than literal paths.
 fn rule_protected_paths(
     config: &WorkflowConfig,
     rule: &crate::rule::Rule,

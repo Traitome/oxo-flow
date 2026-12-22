@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/single-cell-rnaseq/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/gallery/single-cell-rnaseq/)
 
 使用基于液滴的单细胞 RNA 测序（scRNA-seq），将转录组分析扩展到单个细胞层面。此工作流演示了高通量流程，可处理每个样本中的数千个细胞，包括条形码解复用、定量和下游聚类。
 

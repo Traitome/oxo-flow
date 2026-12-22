@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/commands/status/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/commands/status/)
 
 显示检查点文件中的执行状态。展示哪些规则成功完成、哪些失败、哪些仍在运行或被中断；使用 `--timing` 时还显示每规则实际耗时和总运行时间。
 

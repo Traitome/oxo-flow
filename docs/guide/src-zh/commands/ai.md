@@ -48,7 +48,7 @@ Knowledge freshness (example output from the 2026-12-16 knowledge refresh):
 
 - 自动更新来源超过 60 天即标记为 `STALE`——与发布流水线新鲜度门禁的阈值相同，因此发布的二进制文件绝不会内置超过 60 天的自动更新知识。
 - `lookup_tool` 响应在新鲜度提示中携带相同的数据日期和记录数，便于智能体判断内置数据库的时效性。
-- 更新频率、更新 GitHub Action 和门禁详情见 [AI CLI 参考](https://traitome.github.io/oxo-flow/latest/reference/ai-cli/) 的“Embedded Knowledge Freshness”。
+- 更新频率、更新 GitHub Action 和门禁详情见 [AI CLI 参考](https://oxo-flow-docs.invalid/latest/reference/ai-cli/) 的“Embedded Knowledge Freshness”。
 
 ## 其他命令上的 `--ai` 标志 {#the-ai-flag-on-other-commands}
 
@@ -88,7 +88,7 @@ Knowledge freshness (example output from the 2026-12-16 knowledge refresh):
 
 ### Scientist Team 配置（可选启用） {#scientist-team-profile-opt-in}
 
-`--ai-team-profile full`（或 `[ai] team_profile = "full"`）在同一个生成智能体外再包装三个角色：在生成前将描述不足的请求标准化的**任务契约**、预先注入 Bioconda 候选、领域流程和流水线图转换的确定性 **Curator** 简报，以及**独立审查**——其阻断性发现恰好触发一次重新生成。Compact 仍为默认；实测质量/成本权衡见仓库中的 `eval/frontier/`（另见 [AI CLI 参考 → 生成团队配置](https://traitome.github.io/oxo-flow/latest/reference/ai-cli/)）。
+`--ai-team-profile full`（或 `[ai] team_profile = "full"`）在同一个生成智能体外再包装三个角色：在生成前将描述不足的请求标准化的**任务契约**、预先注入 Bioconda 候选、领域流程和流水线图转换的确定性 **Curator** 简报，以及**独立审查**——其阻断性发现恰好触发一次重新生成。Compact 仍为默认；实测质量/成本权衡见仓库中的 `eval/frontier/`（另见 [AI CLI 参考 → 生成团队配置](https://oxo-flow-docs.invalid/latest/reference/ai-cli/)）。
 
 ### 生成调优参数 {#generation-tuning-knobs}
 
@@ -100,9 +100,9 @@ Knowledge freshness (example output from the 2026-12-16 knowledge refresh):
 
 Anthropic Messages 后端始终发送预算；OpenAI 兼容请求仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时发送（并按 `OXO_FLOW_AI_CONTEXT_TOKENS` 限制）。Ollama 使用模型自身的输出预算，忽略这两个参数。
 
-这些校准的质量证据（生成统一前后的门禁评分基准）位于仓库的 `eval/frontier/`。共享架构——CLI、翻译和聊天界面仅在提供方解析、工具策略和呈现方式上不同——见 [架构 → AI 子系统](https://traitome.github.io/oxo-flow/latest/reference/architecture/#ai-subsystem)。
+这些校准的质量证据（生成统一前后的门禁评分基准）位于仓库的 `eval/frontier/`。共享架构——CLI、翻译和聊天界面仅在提供方解析、工具策略和呈现方式上不同——见 [架构 → AI 子系统](https://oxo-flow-docs.invalid/latest/reference/architecture/#ai-subsystem)。
 
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/commands/ai/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/commands/ai/)

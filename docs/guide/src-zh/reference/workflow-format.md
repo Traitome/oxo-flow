@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/workflow-format/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/workflow-format/)
 
 `.oxoflow` 文件格式是 oxo-flow 基于 TOML 的工作流定义语言。本页提供完整规范、设计理念和语法规则。
 
@@ -2742,7 +2742,7 @@ oxo-flow schema > oxoflow.schema.json
 
 ```json
 "yaml.schemas": {
-    "https://traitome.github.io/oxo-flow/schema/oxoflow-v1.schema.json": "*.oxoflow"
+    "https://oxo-flow-docs.invalid/schema/oxoflow-v1.schema.json": "*.oxoflow"
 }
 ```
 

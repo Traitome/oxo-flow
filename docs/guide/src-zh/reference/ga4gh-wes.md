@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/ga4gh-wes/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/ga4gh-wes/)
 
 oxo-flow Web 服务器在规范挂载模板（`basePath` + `apiVersion`，默认 `ga4gh/wes` + `v1`）下暴露 [GA4GH Workflow Execution Service（WES）](https://github.com/ga4gh/workflow-execution-service-schemas) 1.1.0 的全部八项操作。
 

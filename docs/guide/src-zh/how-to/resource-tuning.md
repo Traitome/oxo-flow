@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/how-to/resource-tuning/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/how-to/resource-tuning/)
 
 本指南介绍在 oxo-flow 工作流中声明 CPU、内存、GPU 和磁盘资源的最佳实践。
 

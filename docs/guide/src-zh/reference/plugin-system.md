@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/plugin-system/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/plugin-system/)
 
 oxo-flow 支持编译时 + 配置驱动的插件架构。插件是实现标准 trait 的 Rust crate，通过 TOML 配置文件注册。插件清单使用带密钥 SHA-256 签名（`SHA256(key ‖ message)`）进行完整性检查。注意：这不是真正的 HMAC（RFC 2104），不提供密码学身份验证——仅防止意外损坏。
 

@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/versioning/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/versioning/)
 
 oxo-flow 的版本模型是 **“git ref 即版本”**：工作流是 git 仓库，每个工作流版本都是不可变 git 提交，以 SHA 或指向它的标签标识。该模型贯穿引擎、模块组合和工作流生态三层，因此版本化不是命名约定，而是 oxo-flow 记录、组合和发布工作流方式中被强制执行的属性。
 

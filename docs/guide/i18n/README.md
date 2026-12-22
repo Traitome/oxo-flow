@@ -37,6 +37,70 @@ python3 -I ../../scripts/check_docs_zh_site.py --version latest
 审校，并提供与当前构建版本一致的英文原文入口。自动校验证明结构、代码和
 新鲜度，不证明专业语义完全等价；安全性、限制和成熟度声明仍需人工审校。
 
+## 语言切换与链接解析
+
+`mkdocs.yml` / `mkdocs.zh.yml` 的 `extra.alternate[].link` 由
+`hooks/docs_links.py` 解析（可见语言切换器、Material 的
+`<link rel="alternate">` 头标签与 `overrides-zh/404.html` 共用同一结果）：
+
+- 版本根（以 `/latest/`、`/dev/` 或 `/<x.y.z>/` 结尾）：替换末尾版本段为
+  当前 mike 构建版本，并追加当前页面路径；
+- 纯基址（如 `https://docs.example.org/guide/`）：保留主机与前缀，追加
+  `<version>/<页面路径>`；
+- `{version}` 占位符：显式替换版本并追加页面路径；
+- `{page}` 占位符：仅替换页面路径、不插入版本段，用于本地 `mkdocs serve`
+  （例如 `http://127.0.0.1:8001/{page}`）。
+
+翻译后的中文 Markdown 把所有文档站点链接（英文原文入口与正文内联链接）
+保存为与主机无关的 `https://oxo-flow-docs.invalid/`（版本化链接带
+`/latest/`）。`translate_docs.py` 在生成和规范化时执行这一转换，`check`
+会拒绝仍含生产域名的译文；构建时 `hooks/docs_links.py` 在
+`on_page_content` 阶段（早于搜索索引）按英文 `alternate` 与当前构建版本
+解析页面内容，并在 `on_page_context` 中把当前页解析后的链接写入
+`config.extra.alternate`，使 Material 的 `<link rel="alternate">` 头标签
+与切换器一致；`on_config` 为静态 404 页面预解析站点根链接。因此 fork、
+自定义域名、本地预览和 `search_index.json` 都不会泄漏生产域名或
+`.invalid` 占位符。`overrides-zh/404.html` 的英文入口同样指向当前构建版本
+的英文首页。
+
+若 `extra.alternate` 没有 `lang=en` 条目，占位符链接回退到
+`config.site_url`（不会把 `.invalid` 原文写入页面）；若 `site_url` 也未设置
+则构建失败并给出明确错误。404 页面在缺少英文条目时省略英文链接。
+
+`extra.alternate`、`OXO_FLOW_DOCS_SOURCE_VERSION` 等构建配置以及译文
+Markdown 被视为可信输入：MkDocs 的 Jinja 环境不启用自动转义。默认的
+`extra.alternate` 指向已部署的 mike 站点。`mkdocs serve` 按 `site_url` 的
+路径前缀挂载站点（默认分别是 `/oxo-flow/` 与 `/oxo-flow/zh/`），只改
+`{page}` 链接会使页面链接指向 `/reference/...` 而 404；本地预览请在本地
+配置中同时把 `site_url` 覆盖为回环根，并把 `extra.alternate` 改为
+`{page}` 链接，例如英文本地配置（中文构建同理继承 `mkdocs.zh.yml`，使用
+`site_url: http://127.0.0.1:8001/` 并在 `:8001` 端口服务）：
+
+```yaml
+INHERIT: mkdocs.yml
+site_url: http://127.0.0.1:8000/
+extra:
+  alternate:
+    - name: English
+      link: http://127.0.0.1:8000/{page}
+      lang: en
+    - name: 简体中文
+      link: http://127.0.0.1:8001/{page}
+      lang: zh
+```
+
+在 `docs/guide/` 下分别以两个端口运行 `mkdocs serve --config-file <英文本地配置>`
+和 `mkdocs serve --config-file <中文本地配置>`。未版本化的本地构建可用
+`python3 -I scripts/check_docs_zh_site.py --unversioned --english-base http://127.0.0.1:8000 --chinese-base http://127.0.0.1:8001 --forbid-host traitome.github.io/oxo-flow`
+验证。
+
+英文规范源文档（`SKILL.md`、`commands/ai.md`、`reference/workflow-format.md`
+等）保留生产文档站点 URL，以保证 `make sync-skill` 同步到 CLI 资源的内容
+仍是可用的规范链接。构建时 `hooks/docs_links.py` 按 `extra.source_docs_base`
+（`mkdocs.yml` 中的规范生产基址）把正文中的该基址重写为当前英文
+`alternate` 与构建版本或站点根，因此自定义域名的英文构建也不会泄漏生产
+链接；fork 若源文档使用其他规范基址，需覆盖 `source_docs_base`。
+
 ## 编码代理直接撰写
 
 维护者或编码代理也可以直接撰写中文页面。完成后逐个登记，命令会重新验证

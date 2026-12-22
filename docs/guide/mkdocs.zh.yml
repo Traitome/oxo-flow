@@ -40,6 +40,11 @@ extra:
     - icon: fontawesome/solid/people-group
       link: https://github.com/WangLabCSU
       name: WangLabCSU on GitHub
+  # Language-selector and head alternate links, portable translated links,
+  # and 404 links are resolved by hooks/docs_links.py: version roots
+  # (trailing version segment replaced) or base-only URLs (<version>/<page
+  # path> appended); see mkdocs.yml for the `{version}` / `{page}` placeholder
+  # forms, the no-English fallback, and the trusted-config note.
   alternate:
     - name: English
       link: https://traitome.github.io/oxo-flow/latest/

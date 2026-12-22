@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/cohort-analysis/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/gallery/cohort-analysis/)
 
 一项群体规模研究：多个 `[[sample_groups]]` 展开逐样本实例，收集逐样本 GVCF 并将整个队列联合基因分型，再由一个 MultiQC 聚合步骤消耗整个队列的质控目录。
 

@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/cloud-storage/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/cloud-storage/)
 
 oxo-flow 通过可插拔存储后端系统透明解析 `s3://`、`gs://` 和 `az://` URI，支持从云对象存储读写工作流输入和输出。
 

@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/webhook/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/webhook/)
 
 oxo-flow 包含 Webhook 客户端（`oxo_flow_core::webhook`，位于 `webhook` cargo 特性之后——默认启用），可将工作流和规则执行事件的 JSON 通知发送到 Slack、Microsoft Teams、Discord 或任何自定义 HTTP 端点等外部服务。
 

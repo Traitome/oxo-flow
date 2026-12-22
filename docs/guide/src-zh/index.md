@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/)
 
 **oxo-flow** 是面向可验证、AI 原生科学的 Rust 原生生物信息学流水线引擎。它将声明式 TOML 工作流编译为静态 DAG，自动管理软件环境并并行运行任务——这一切都由单个快速二进制完成，引擎本身不需要 Python 或 JVM 运行时。生物信息学工具、容器和环境管理器仍是明确的外部依赖。
 

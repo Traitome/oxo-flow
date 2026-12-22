@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/tutorials/environment-management/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/tutorials/environment-management/)
 
 oxo-flow 支持八种软件环境后端。本教程介绍如何使用每种后端、如何在单条工作流中混合使用，以及如何检查所需环境是否可用。
 

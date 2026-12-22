@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/execution-backends/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/execution-backends/)
 
 oxo-flow 在任何执行开始前计算完全确定的**静态计划**——拓扑顺序、并行组、逐规则资源声明。执行后端**不**重新理解 DAG：它们把同一计划映射到调度器 API。由于计划计算、失效和检查点格式保持单实现，dry-run 预览对每个执行器有效，本地与远程执行共享相同检查点语义。
 

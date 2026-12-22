@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/architecture/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/architecture/)
 
 oxo-flow 是 Rust 原生的生信流水线引擎。工作流只需在 TOML `.oxoflow` 文件中声明一次，即会在任何计算开始前编译为有向无环图。引擎跨样本、实验配对和工具参数扇出规则，在声明的软件环境中施加显式资源限制执行每一步，检查点记录每个结果以支持精确恢复，并通过三个入口暴露同一引擎：CLI、带浏览器工作区的 Web 服务端，以及以确定性核心 API 为依据的 AI 助手层。
 

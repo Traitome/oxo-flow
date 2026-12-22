@@ -121,9 +121,23 @@ extra:
     # frozen version, `latest` aliases the newest release, main pushes
     # update `dev`. The Material theme renders the version selector.
     provider: mike
-  # Language selector rendered by overrides/partials/alternate.html. The
-  # template rewrites each target to the same version and page path, so the
-  # English and Chinese sites stay in lockstep across mike versions.
+  # Language selector, Material's <link rel="alternate"> head tags, 404
+  # links, and portable translated-Markdown links are resolved by
+  # hooks/docs_links.py. Each `link` may be:
+  # - a version root ending in /latest/, /dev/, or /<x.y.z>/: the trailing
+  #   version segment is replaced with the build's mike version and the
+  #   current page path is appended (the production links below);
+  # - a base-only root (e.g. https://docs.example.org/guide/): host/prefix
+  #   are kept and <version>/<page path> is appended;
+  # - a `{version}` placeholder (for another version alias), or a `{page}`
+  #   placeholder for unversioned local `mkdocs serve` targets such as
+  #   http://127.0.0.1:8001/{page} (no version segment is inserted).
+  # Point these links at another base for forks or custom domains. Portable
+  # https://oxo-flow-docs.invalid/ links in translated Markdown resolve from
+  # the lang=en entry (or site_url when no English alternate is configured);
+  # page content is rewritten in on_page_content before Material's search
+  # plugin indexes it. These values (and translated Markdown) are trusted
+  # build configuration: MkDocs' Jinja environment does not autoescape.
   alternate:
     - name: English
       link: https://traitome.github.io/oxo-flow/latest/
@@ -131,6 +145,11 @@ extra:
     - name: 简体中文
       link: https://traitome.github.io/oxo-flow/zh/latest/
       lang: zh
+  # Canonical production base of docs-site URLs authored in English sources.
+  # hooks/docs_links.py rewrites this base to the configured English alternate
+  # (and build version) in rendered content, so forks/custom domains emit no
+  # production links; English sources stay canonical for CLI skill sync.
+  source_docs_base: https://traitome.github.io/oxo-flow
   # Header source-widget facts (see overrides/partials/source.html). Rendered
   # at BUILD time from these values so readers never depend on a per-visitor
   # anonymous api.github.com call (which 403s on a busy network and is frozen
@@ -151,6 +170,9 @@ extra:
     - icon: fontawesome/solid/people-group
       link: https://github.com/WangLabCSU
       name: WangLabCSU on GitHub
+
+hooks:
+  - hooks/docs_links.py
 
 plugins:
   - search:

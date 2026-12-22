@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/commands/audit/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/commands/audit/)
 
 离线验证导出的审计链。无需访问数据库，也无需访问网络——该命令会重新检查你已持有的字节。
 

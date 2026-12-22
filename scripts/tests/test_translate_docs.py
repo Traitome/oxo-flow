@@ -111,7 +111,7 @@ class ValidationTests(unittest.TestCase):
         self.assertIn("{#run-a-workflow}", translated)
         self.assertIn("{#disk-pressure}", translated)
         self.assertIn(
-            "[阅读英文原文](https://traitome.github.io/oxo-flow/latest/run/)",
+            "[阅读英文原文](https://oxo-flow-docs.invalid/latest/run/)",
             translated,
         )
 
@@ -119,14 +119,14 @@ class ValidationTests(unittest.TestCase):
         source = "# Home\n\nBody.\n"
         home = MODULE.add_anchors_and_notice(source, "# 首页\n\n正文。\n", "index.md")
         self.assertIn(
-            "[阅读英文原文](https://traitome.github.io/oxo-flow/latest/)", home
+            "[阅读英文原文](https://oxo-flow-docs.invalid/latest/)", home
         )
         self.assertNotIn("/latest/index/", home)
         gallery = MODULE.add_anchors_and_notice(
             source, "# 画廊\n\n正文。\n", "gallery/index.md"
         )
         self.assertIn(
-            "[阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/)",
+            "[阅读英文原文](https://oxo-flow-docs.invalid/latest/gallery/)",
             gallery,
         )
         self.assertNotIn("/latest/gallery/index/", gallery)
@@ -199,9 +199,74 @@ class ValidationTests(unittest.TestCase):
             "run.md",
         )
         self.assertIn(
-            "[阅读英文原文](https://traitome.github.io/oxo-flow/latest/run/)",
+            "[阅读英文原文](https://oxo-flow-docs.invalid/latest/run/)",
             target,
         )
+
+    def test_production_docs_links_are_normalized_to_portable(self):
+        source = (
+            "# Docs\n\nSee [AI CLI](https://traitome.github.io/oxo-flow/latest/reference/ai-cli/) "
+            "and the schema https://traitome.github.io/oxo-flow/schema/oxoflow-v1.schema.json.\n"
+        )
+        translated = MODULE.add_anchors_and_notice(
+            source,
+            "# 文档\n\n见 [AI CLI](https://traitome.github.io/oxo-flow/latest/reference/ai-cli/) "
+            "和 schema https://traitome.github.io/oxo-flow/schema/oxoflow-v1.schema.json。\n",
+            "docs.md",
+        )
+        self.assertIn(
+            "[AI CLI](https://oxo-flow-docs.invalid/latest/reference/ai-cli/)",
+            translated,
+        )
+        self.assertIn(
+            "https://oxo-flow-docs.invalid/schema/oxoflow-v1.schema.json",
+            translated,
+        )
+        self.assertIn(
+            "[阅读英文原文](https://oxo-flow-docs.invalid/latest/docs/)", translated
+        )
+        self.assertNotIn("traitome.github.io", translated)
+        MODULE.validate(source, translated, Path("docs.md"))
+
+    def test_validation_accepts_production_links_before_normalization(self):
+        source = (
+            "# Docs\n\nSee [AI CLI](https://traitome.github.io/oxo-flow/latest/reference/ai-cli/).\n"
+        )
+        target = (
+            "# 文档\n\n见 [AI CLI](https://traitome.github.io/oxo-flow/latest/reference/ai-cli/)。\n"
+        )
+        MODULE.validate(source, target, Path("docs.md"))
+
+    def test_validate_page_rejects_production_docs_host(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source_dir = root / "src"
+            target_dir = root / "src-zh"
+            source_dir.mkdir()
+            target_dir.mkdir()
+            source_path = source_dir / "demo.md"
+            target_path = target_dir / "demo.md"
+            source_path.write_text("# Demo\n\nBody.\n", encoding="utf-8")
+            target_header = (
+                '# 演示\n\n正文。\n\n!!! info "中文翻译说明"\n'
+                "    本页由 AI 生成中文译文。\n\n"
+            )
+            target_path.write_text(
+                target_header
+                + "    [阅读英文原文](https://oxo-flow-docs.invalid/latest/demo/)\n",
+                encoding="utf-8",
+            )
+            with mock.patch.multiple(
+                MODULE, SOURCE=source_dir, TARGET=target_dir
+            ):
+                MODULE.validate_page(source_path, target_path)
+                target_path.write_text(
+                    target_header
+                    + "    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/demo/)\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaises(MODULE.TranslationError):
+                    MODULE.validate_page(source_path, target_path)
 
     def test_list_spacing_after_headings_is_normalized(self):
         target = MODULE.add_anchors_and_notice(

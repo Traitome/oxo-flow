@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/rnaseq/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/gallery/rnaseq/)
 
 从原始 FASTQ 到计数矩阵和质控报告，完整的 RNA-seq 基因表达定量流程。此工作流遵循整体 RNA-seq 分析的既定最佳实践。
 

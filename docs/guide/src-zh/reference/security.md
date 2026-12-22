@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/security/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/security/)
 
 oxo-flow 在七层实施纵深防御：命令执行、文件系统访问、凭据保护、Web API 限流、HTTP 安全头、审计轨迹完整性和租户执行隔离。
 

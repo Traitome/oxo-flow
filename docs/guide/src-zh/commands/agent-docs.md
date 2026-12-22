@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/commands/agent-docs/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/commands/agent-docs/)
 
 将面向智能体的文档脚手架生成到项目中，让 AI 智能体能够安全地操作项目：一个可编辑的 `AGENTS.md` 入口文件、一行 `CLAUDE.md` 导入，以及完整的规范 `SKILL.md` 操作手册。
 
