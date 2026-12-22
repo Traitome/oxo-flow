@@ -527,16 +527,17 @@ Content-Type: application/json
 ```
 The endpoint reads `toml_content` (required) and `base_dir`; a `pipeline_id`
 is not resolved here — send the stored TOML itself. `base_dir` (optional,
-for missing-input, relative input-existence diagnostics, and symlink-output checks) must be a workspace-relative
-path: empty, `.`/`./`, trailing `/`, absolute paths, `..` components, and
-NUL bytes are rejected with `400 INVALID_BASE_DIR` (the directory need not
-exist); it resolves inside the acting user's workspace. This endpoint's
-`missing_inputs` list and `W046` symlink-output inspection resolve relative
-to `base_dir`; without `base_dir` they run no filesystem probe, so every
-unresolved concrete input is listed in `missing_inputs`. W020 is emitted
-separately by the shared format validator, whose input-resolution root is the
-server process working directory until issue #1671 / PR #1676 aligns it with
-`base_dir`.
+for missing-input, relative input-existence diagnostics, and symlink-output
+checks) must be a workspace-relative path: empty, `.`/`./`, trailing `/`,
+absolute paths, `..` components, and NUL bytes are rejected with
+`400 INVALID_BASE_DIR` (the directory need not exist); it resolves inside the
+acting user's workspace. When supplied, `base_dir` is installed on the parsed
+workflow before format validation (issue #1671), so W020 input-existence
+diagnostics, this endpoint's `missing_inputs` list, and `W046` symlink-output
+inspection all resolve relative to it. Without `base_dir`, `missing_inputs`
+and `W046` perform no filesystem probe (every unresolved concrete input is
+listed in `missing_inputs`), while the shared validator's W020 falls back to
+the server process working directory.
 
 Returns the CLI-shaped validation envelope (issue #81). In this example a
 rule declares `input = ["reads.fastq"]` and the request sets
@@ -574,7 +575,7 @@ rule declares `input = ["reads.fastq"]` and the request sets
 ```
 
 - `valid` — `true` when no error-severity diagnostic was reported.
-- `errors` — `ValidationError` array from the shared format-validation pass: blocking `E*` diagnostics, and also the warning-severity diagnostics that pass emits (for example absolute-path `W017`/`W018` and missing-input `W020`). W020 comes from the shared validator rather than this endpoint's `missing_inputs` pass, so the same path can appear in both; its directory root is the server working directory until #1676/#1671 lands (then it follows the request `base_dir`), and a warning-severity entry does not make `valid` false. TOML syntax failures answer `valid: false` with a single `PARSE_ERROR` entry and its 1-based `line`.
+- `errors` — `ValidationError` array from the shared format-validation pass: blocking `E*` diagnostics, and also the warning-severity diagnostics that pass emits (for example absolute-path `W017`/`W018` and missing-input `W020`). W020 comes from the shared validator rather than this endpoint's `missing_inputs` pass, so the same path can appear in both; it follows the request `base_dir` when supplied (issue #1671) and falls back to the server working directory otherwise. A warning-severity entry does not make `valid` false. TOML syntax failures answer `valid: false` with a single `PARSE_ERROR` entry and its 1-based `line`.
 - `rules` — count of declared `[[rules]]`.
 - `dependencies` — sum of declared `depends_on` entries across rules.
 - `missing_inputs` — `{config.*}`-expanded declared input strings that no rule produces and that were not found relative to `base_dir`; values are not prefixed with `base_dir`. Inputs still containing a `{...}` wildcard template, `when`-gated-off rules, and syntactically valid shell-glob inputs are skipped; malformed globs stay listed. This endpoint's list is not full CLI parity yet: it does not materialize wildcard-bound paths, skip scatter-empty rules, separate optional rules (there is no `optional_skipped` field), or deduplicate entries (issue #1677 tracks alignment); producer matching uses the shared expanded producer sets — see [validate](../commands/validate.md).
