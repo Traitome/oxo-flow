@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/paired-experiment-control/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/gallery/paired-experiment-control/)
 
 对一个肿瘤/对照配对进行体细胞变异检测，样本名称硬编码 —— 这是 [配对实验-对照（多对）](paired-experiment-control-pairs.md) 中 [[pairs]] 驱动模式的可读版本。
 

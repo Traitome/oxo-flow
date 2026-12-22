@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/how-to/editor-setup/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/how-to/editor-setup/)
 
 工作流文件（`.oxoflow`）是纯 [TOML](https://toml.io/) —— oxo-flow 的声明式工作流格式。多数编辑器尚不识别 `.oxoflow` 扩展名，因此只需配置一个小型文件类型关联，即可获得完整 TOML 支持：语法高亮、括号匹配、折叠和格式化。
 

@@ -37,6 +37,34 @@ python3 -I ../../scripts/check_docs_zh_site.py --version latest
 审校，并提供与当前构建版本一致的英文原文入口。自动校验证明结构、代码和
 新鲜度，不证明专业语义完全等价；安全性、限制和成熟度声明仍需人工审校。
 
+## 语言切换与链接解析
+
+`mkdocs.yml` / `mkdocs.zh.yml` 的 `extra.alternate[].link` 由
+`overrides*/partials/alternate.html` 通过 `partials/docs_links.html` 解析：
+
+- 版本根（以 `/latest/`、`/dev/` 或 `/<x.y.z>/` 结尾）：替换末尾版本段为
+  当前 mike 构建版本，并追加当前页面路径；
+- 纯基址（如 `https://docs.example.org/guide/`）：保留主机与前缀，追加
+  `<version>/<页面路径>`；
+- `{version}` 占位符：显式替换版本并追加页面路径；
+- `{page}` 占位符：仅替换页面路径、不插入版本段，用于本地 `mkdocs serve`
+  （例如 `http://127.0.0.1:8001/{page}`）。
+
+翻译后的中文 Markdown 把所有文档站点链接（英文原文入口与正文内联链接）
+保存为与主机无关的 `https://oxo-flow-docs.invalid/`（版本化链接带
+`/latest/`）。`translate_docs.py` 在生成和规范化时执行这一转换，`check`
+会拒绝仍含生产域名的译文；构建时 `overrides-zh/partials/content.html`
+按英文 `alternate` 与当前构建版本解析这些链接，因此 fork、自定义域名和
+本地预览不会泄漏生产域名。`overrides-zh/404.html` 的英文入口同样指向当前
+构建版本的英文首页。
+
+`extra.alternate`、`OXO_FLOW_DOCS_SOURCE_VERSION` 等构建配置以及译文
+Markdown 被视为可信输入：MkDocs 的 Jinja 环境不启用自动转义。默认的
+`extra.alternate` 指向已部署的 mike 站点；`mkdocs serve` 在站点根路径提供
+页面（没有 `/latest/` 版本段），本地预览语言切换时请在本地配置中将
+`extra.alternate` 覆盖为 `{page}` 形式（例如英文站点
+`http://127.0.0.1:8000/{page}`、中文站点 `http://127.0.0.1:8001/{page}`）。
+
 ## 编码代理直接撰写
 
 维护者或编码代理也可以直接撰写中文页面。完成后逐个登记，命令会重新验证

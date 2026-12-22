@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/paired-experiment-control-pairs/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/gallery/paired-experiment-control-pairs/)
 
 [配对实验-对照（单对）](paired-experiment-control.md) 的可扩展版本：同一条体细胞分析流水线由 `[[pairs]]` 驱动，使用 `{experiment}` / `{control}` / `{pair_id}` 通配符，为每对样本扇出一个分支。
 

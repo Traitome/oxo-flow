@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/commands/env/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/commands/env/)
 
 管理软件环境。它提供子命令，用于列出可用后端、检查工作流环境要求，以及维护共享环境存储。
 

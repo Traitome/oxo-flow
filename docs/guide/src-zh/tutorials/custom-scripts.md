@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/tutorials/custom-scripts/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/tutorials/custom-scripts/)
 
 本教程介绍如何从运行标准 shell 命令过渡到在 oxo-flow 中编写更复杂的逻辑。处理生物信息学数据时，单条 shell 命令往往不够，此时需要将 Python、R 或 Bash 脚本嵌入工作流。
 

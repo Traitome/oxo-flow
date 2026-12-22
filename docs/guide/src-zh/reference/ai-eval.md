@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/ai-eval/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/ai-eval/)
 
 oxo-flow 的 AI 界面（工具查询、`template --ai` 工作流生成和 `ai explain`）由仓库 `eval/` 目录中的自包含基准评估；`report --ai` 解释另有 `eval/interpretation/` 下的种子故障基准。`--ai-recover` 修复仅为原型级：已验证修复循环（原子补丁、`--resume-failed` 重跑、检查点 `repair_record`）及其 6/13 种子活动结果见愿景和 ROADMAP（阶段 12.3）。裁判是 oxo-flow 自身的新鲜知识库加自身验证器（`validate`、`lint`）——这是外部 MCQ 基准无法提供的闭环。
 

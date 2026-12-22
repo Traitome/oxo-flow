@@ -25,7 +25,13 @@ ALTERNATE_TEMPLATES = (
     GUIDE / "overrides/partials/alternate.html",
     GUIDE / "overrides-zh/partials/alternate.html",
 )
+DOCS_LINKS_TEMPLATES = (
+    GUIDE / "overrides/partials/docs_links.html",
+    GUIDE / "overrides-zh/partials/docs_links.html",
+)
 CONTENT_TEMPLATE = GUIDE / "overrides-zh/partials/content.html"
+NOT_FOUND_TEMPLATE = GUIDE / "overrides-zh/404.html"
+PORTABLE_DOCS_BASE = "https://oxo-flow-docs.invalid/"
 PRODUCTION_ALTERNATES = [
     {
         "name": "English",
@@ -144,17 +150,41 @@ class SiteTests(unittest.TestCase):
 
 class AlternateTemplateTests(unittest.TestCase):
     def test_templates_do_not_hardcode_production_host(self):
-        for path in ALTERNATE_TEMPLATES:
+        for path in (
+            *ALTERNATE_TEMPLATES,
+            *DOCS_LINKS_TEMPLATES,
+            CONTENT_TEMPLATE,
+            NOT_FOUND_TEMPLATE,
+        ):
             with self.subTest(template=path.relative_to(ROOT).as_posix()):
                 text = path.read_text(encoding="utf-8")
-                self.assertIn("item.link", text)
                 self.assertNotIn("traitome.github.io", text)
+        for path in ALTERNATE_TEMPLATES:
+            self.assertIn("item.link", path.read_text(encoding="utf-8"))
+        self.assertIn("english.link", NOT_FOUND_TEMPLATE.read_text(encoding="utf-8"))
+
+    def test_override_docs_links_macros_stay_identical(self):
+        self.assertEqual(
+            DOCS_LINKS_TEMPLATES[0].read_bytes(),
+            DOCS_LINKS_TEMPLATES[1].read_bytes(),
+        )
 
     def test_content_template_derives_base_from_configured_alternates(self):
         text = CONTENT_TEMPLATE.read_text(encoding="utf-8")
         self.assertIn("config.extra.alternate", text)
         self.assertIn("page.content", text)
+        self.assertIn("oxo-flow-docs.invalid", text)
         self.assertNotIn("traitome.github.io", text)
+
+    def test_translated_sources_are_host_independent(self):
+        sources = sorted((GUIDE / "src-zh").rglob("*.md"))
+        self.assertTrue(sources)
+        for path in sources:
+            with self.subTest(source=path.relative_to(GUIDE).as_posix()):
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("https://traitome.github.io/oxo-flow", text)
+                if "阅读英文原文" in text:
+                    self.assertIn(f"({PORTABLE_DOCS_BASE}latest/", text)
 
 
 @unittest.skipUnless(jinja2 is not None, "jinja2 is not installed")
@@ -167,7 +197,9 @@ class AlternateTemplateRenderTests(unittest.TestCase):
                 jinja2.FileSystemLoader(str(template_path.parent.parent)),
             ]
         )
-        environment = jinja2.Environment(loader=loader, autoescape=True)
+        # MkDocs builds templates with autoescape disabled; config values are
+        # trusted build input (documented in mkdocs.yml).
+        environment = jinja2.Environment(loader=loader)
         template = environment.get_template("partials/alternate.html")
         config = {
             "extra": {
@@ -245,6 +277,81 @@ class AlternateTemplateRenderTests(unittest.TestCase):
                 )
                 self.assertTrue(all("traitome.github.io" not in link for link in links))
 
+    def test_base_only_urls_keep_host_and_prefix(self):
+        base_only = [
+            {
+                "name": "Local",
+                "link": "http://127.0.0.1:8000/",
+                "lang": "en",
+            },
+            {
+                "name": "Fork",
+                "link": "https://docs.example.org/guide/",
+                "lang": "zh",
+            },
+        ]
+        for template_path in ALTERNATE_TEMPLATES:
+            with self.subTest(template=template_path.parent.parent.name):
+                self.assertEqual(
+                    self.render_links(
+                        template_path, "0.39.0", "reference/web-api/", base_only
+                    ),
+                    [
+                        "http://127.0.0.1:8000/0.39.0/reference/web-api/",
+                        "https://docs.example.org/guide/0.39.0/reference/web-api/",
+                    ],
+                )
+
+    def test_placeholder_urls_support_explicit_version_and_local_pages(self):
+        placeholders = [
+            {
+                "name": "English",
+                "link": "https://docs.example.org/guide/{version}/",
+                "lang": "en",
+            },
+            {
+                "name": "简体中文",
+                "link": "https://docs.example.org/guide/zh/{version}/",
+                "lang": "zh",
+            },
+        ]
+        local = [
+            {
+                "name": "English",
+                "link": "http://127.0.0.1:8000/{page}",
+                "lang": "en",
+            },
+            {
+                "name": "简体中文",
+                "link": "http://127.0.0.1:8001/{page}",
+                "lang": "zh",
+            },
+        ]
+        for template_path in ALTERNATE_TEMPLATES:
+            with self.subTest(template=template_path.parent.parent.name):
+                self.assertEqual(
+                    self.render_links(
+                        template_path, "0.39.0", "reference/web-api/", placeholders
+                    ),
+                    [
+                        "https://docs.example.org/guide/0.39.0/reference/web-api/",
+                        "https://docs.example.org/guide/zh/0.39.0/reference/web-api/",
+                    ],
+                )
+                self.assertEqual(
+                    self.render_links(
+                        template_path, "0.39.0", "reference/web-api/", local
+                    ),
+                    [
+                        "http://127.0.0.1:8000/reference/web-api/",
+                        "http://127.0.0.1:8001/reference/web-api/",
+                    ],
+                )
+                self.assertEqual(
+                    self.render_links(template_path, "0.39.0", "", local),
+                    ["http://127.0.0.1:8000/", "http://127.0.0.1:8001/"],
+                )
+
 
 @unittest.skipUnless(jinja2 is not None, "jinja2 is not installed")
 class ContentTemplateRenderTests(unittest.TestCase):
@@ -264,11 +371,13 @@ class ContentTemplateRenderTests(unittest.TestCase):
 
     def test_production_links_follow_build_version(self):
         content = (
-            '<a href="https://traitome.github.io/oxo-flow/latest/reference/web-api/">'
+            '<a href="https://oxo-flow-docs.invalid/latest/reference/web-api/">'
             "阅读英文原文</a>\n"
-            '<a href="https://traitome.github.io/oxo-flow/latest/reference/ai-cli/">'
+            '<a href="https://oxo-flow-docs.invalid/latest/reference/ai-cli/">'
             "AI CLI</a>\n"
-            '<a href="https://traitome.github.io/oxo-flow/">home</a>\n'
+            '<a href="https://oxo-flow-docs.invalid/">home</a>\n'
+            '<a href="https://oxo-flow-docs.invalid/schema/oxoflow-v1.schema.json">'
+            "schema</a>\n"
             '<a href="https://example.com/other/">other</a>\n'
         )
         rendered = self.render_content("0.39.0", content)
@@ -281,16 +390,25 @@ class ContentTemplateRenderTests(unittest.TestCase):
             rendered,
         )
         self.assertIn('href="https://traitome.github.io/oxo-flow/"', rendered)
+        self.assertIn(
+            'href="https://traitome.github.io/oxo-flow/schema/oxoflow-v1.schema.json"',
+            rendered,
+        )
         self.assertIn('href="https://example.com/other/"', rendered)
+        self.assertNotIn("oxo-flow-docs.invalid", rendered)
         self.assertNotIn("/latest/", rendered)
 
-    def test_latest_build_keeps_links_unchanged(self):
+    def test_latest_build_uses_production_latest_links(self):
         content = (
-            '<a href="https://traitome.github.io/oxo-flow/latest/reference/web-api/">'
+            '<a href="https://oxo-flow-docs.invalid/latest/reference/web-api/">'
             "阅读英文原文</a>"
         )
         rendered = self.render_content("", content)
-        self.assertEqual(rendered.strip(), content)
+        self.assertIn(
+            'href="https://traitome.github.io/oxo-flow/latest/reference/web-api/"',
+            rendered,
+        )
+        self.assertNotIn("oxo-flow-docs.invalid", rendered)
 
     def test_configured_host_and_prefix_are_used(self):
         custom = [
@@ -306,10 +424,12 @@ class ContentTemplateRenderTests(unittest.TestCase):
             },
         ]
         content = (
-            '<a href="https://docs.example.org/guide/latest/how-to/run/">'
+            '<a href="https://oxo-flow-docs.invalid/latest/how-to/run/">'
             "阅读英文原文</a>\n"
-            '<a href="https://docs.example.org/guide/latest/reference/web-api/">'
+            '<a href="https://oxo-flow-docs.invalid/latest/reference/web-api/">'
             "Web API</a>\n"
+            '<a href="https://oxo-flow-docs.invalid/schema/oxoflow-v1.schema.json">'
+            "schema</a>\n"
         )
         rendered = self.render_content("dev", content, custom)
         self.assertIn(
@@ -319,8 +439,63 @@ class ContentTemplateRenderTests(unittest.TestCase):
             'href="https://docs.example.org/guide/dev/reference/web-api/"',
             rendered,
         )
+        self.assertIn(
+            'href="https://docs.example.org/guide/schema/oxoflow-v1.schema.json"',
+            rendered,
+        )
         self.assertNotIn("traitome.github.io", rendered)
+        self.assertNotIn("oxo-flow-docs.invalid", rendered)
         self.assertNotIn("/latest/", rendered)
+
+    def test_base_only_and_local_placeholders_are_resolved(self):
+        base_only = [
+            {
+                "name": "English",
+                "link": "https://docs.example.org/guide/",
+                "lang": "en",
+            },
+            {
+                "name": "简体中文",
+                "link": "https://docs.example.org/guide/zh/",
+                "lang": "zh",
+            },
+        ]
+        local = [
+            {
+                "name": "English",
+                "link": "http://127.0.0.1:8000/{page}",
+                "lang": "en",
+            },
+            {
+                "name": "简体中文",
+                "link": "http://127.0.0.1:8001/{page}",
+                "lang": "zh",
+            },
+        ]
+        content = (
+            '<a href="https://oxo-flow-docs.invalid/latest/reference/ai-cli/">'
+            "AI CLI</a>\n"
+            '<a href="https://oxo-flow-docs.invalid/schema/oxoflow-v1.schema.json">'
+            "schema</a>\n"
+        )
+        rendered = self.render_content("dev", content, base_only)
+        self.assertIn(
+            'href="https://docs.example.org/guide/dev/reference/ai-cli/"', rendered
+        )
+        self.assertIn(
+            'href="https://docs.example.org/guide/schema/oxoflow-v1.schema.json"',
+            rendered,
+        )
+        rendered = self.render_content("dev", content, local)
+        self.assertIn(
+            'href="http://127.0.0.1:8000/reference/ai-cli/"', rendered
+        )
+        self.assertIn(
+            'href="http://127.0.0.1:8000/schema/oxoflow-v1.schema.json"', rendered
+        )
+        self.assertNotIn("/dev/", rendered)
+        self.assertNotIn("traitome.github.io", rendered)
+        self.assertNotIn("oxo-flow-docs.invalid", rendered)
 
     def test_missing_english_alternate_passes_content_through(self):
         content = '<a href="https://example.com/">home</a>'
@@ -336,6 +511,63 @@ class ContentTemplateRenderTests(unittest.TestCase):
             ],
         )
         self.assertEqual(rendered.strip(), content)
+
+
+@unittest.skipUnless(jinja2 is not None, "jinja2 is not installed")
+class NotFoundTemplateRenderTests(unittest.TestCase):
+    def render_hrefs(self, version, alternate):
+        loader = jinja2.ChoiceLoader(
+            [
+                jinja2.DictLoader(
+                    {"base.html": "{% block content %}{% endblock %}"}
+                ),
+                jinja2.FileSystemLoader(str(NOT_FOUND_TEMPLATE.parent)),
+            ]
+        )
+        environment = jinja2.Environment(loader=loader)
+        environment.filters["url"] = lambda value: value
+        template = environment.get_template("404.html")
+        config = {
+            "extra": {
+                "alternate": alternate,
+                "source": {"version": version},
+            }
+        }
+        rendered = template.render(config=config, page=None)
+        return re.findall(r'href="([^"]+)"', rendered)
+
+    def test_english_link_follows_configured_alternate_and_version(self):
+        hrefs = self.render_hrefs("0.39.0", PRODUCTION_ALTERNATES)
+        self.assertIn("index.html", hrefs)
+        self.assertIn("https://traitome.github.io/oxo-flow/0.39.0/", hrefs)
+        self.assertIn("https://github.com/Traitome/oxo-flow", hrefs)
+
+    def test_english_link_uses_custom_host_and_local_page_links(self):
+        custom = [
+            {
+                "name": "English",
+                "link": "https://docs.example.org/guide/latest/",
+                "lang": "en",
+            },
+            {
+                "name": "简体中文",
+                "link": "https://docs.example.org/guide/zh/latest/",
+                "lang": "zh",
+            },
+        ]
+        hrefs = self.render_hrefs("dev", custom)
+        self.assertIn("https://docs.example.org/guide/dev/", hrefs)
+        self.assertNotIn("traitome.github.io", "\n".join(hrefs))
+        local = [
+            {
+                "name": "English",
+                "link": "http://127.0.0.1:8000/{page}",
+                "lang": "en",
+            }
+        ]
+        hrefs = self.render_hrefs("dev", local)
+        self.assertIn("http://127.0.0.1:8000/", hrefs)
+        self.assertNotIn("traitome.github.io", "\n".join(hrefs))
 
 
 if __name__ == "__main__":

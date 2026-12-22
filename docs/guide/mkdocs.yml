@@ -122,12 +122,19 @@ extra:
     # update `dev`. The Material theme renders the version selector.
     provider: mike
   # Language selector rendered by overrides/partials/alternate.html (and
-  # overrides-zh/partials/alternate.html for the Chinese build). Each `link`
-  # is the alternate site's version root: the template replaces its trailing
-  # version segment with the build's mike version and appends the current
-  # page path, so the English and Chinese sites stay in lockstep across mike
-  # versions. Point these links at another base URL for forks, custom
-  # domains, or local previews.
+  # overrides-zh/partials/alternate.html for the Chinese build) through
+  # partials/docs_links.html. Each `link` may be:
+  # - a version root ending in /latest/, /dev/, or /<x.y.z>/: the trailing
+  #   version segment is replaced with the build's mike version and the
+  #   current page path is appended (the production links below);
+  # - a base-only root (e.g. https://docs.example.org/guide/): host/prefix
+  #   are kept and <version>/<page path> is appended;
+  # - a `{version}` placeholder (for another version alias), or a `{page}`
+  #   placeholder for unversioned local `mkdocs serve` targets such as
+  #   http://127.0.0.1:8001/{page} (no version segment is inserted).
+  # Point these links at another base for forks or custom domains. These
+  # values (and translated Markdown) are trusted build configuration:
+  # MkDocs' Jinja environment does not autoescape.
   alternate:
     - name: English
       link: https://traitome.github.io/oxo-flow/latest/

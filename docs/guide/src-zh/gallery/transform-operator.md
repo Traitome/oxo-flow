@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/transform-operator/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/gallery/transform-operator/)
 
 将拆分 → 映射 → 合并的分散-汇集模式统一为一条规则声明 —— 类似于 dplyr 的 `group_by() %>% summarize()` 或 pandas 的 `groupby().apply()`。这是分散-汇集工作流的推荐模式。
 

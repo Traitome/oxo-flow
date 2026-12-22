@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/simple-variant-calling/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/gallery/simple-variant-calling/)
 
 逐样本的 GATK 生殖系分析链：FastQC + fastp 质控、带读组的 BWA-MEM2 比对、MarkDuplicates、BQSR 和 HaplotypeCaller GVCF。它是 [WGS 生殖系变异检测](wgs-germline.md) 的简化版本，后者还包含联合检测、VQSR 和注释。
 

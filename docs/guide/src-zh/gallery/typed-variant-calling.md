@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/typed-variant-calling/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/gallery/typed-variant-calling/)
 
 [画廊 13](simple-variant-calling.md) 的逐样本 GATK 分析链，增加了完整的
 **生物学类型契约**层：每条跨规则边都携带声明的 `[types.*]` 契约 —— 格式、排序顺序、配套索引、参考基因组版本、读组和压缩方式 —— 因此静态 BioType 检查器会在**任何命令运行之前**验证整个数据流。

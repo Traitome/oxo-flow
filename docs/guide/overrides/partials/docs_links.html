@@ -1,0 +1,78 @@
+{#- Resolve an extra.alternate[].link entry for the current page.
+
+    Supported link forms (all values are trusted build configuration):
+    - version root: https://host/prefix/latest/ (or /dev/, /<x.y.z>/):
+      the trailing version segment is replaced with `version` and the page
+      path is appended.
+    - base-only root: https://host/prefix/ (including http://127.0.0.1:8000/):
+      the host/prefix is kept and `<version>/<page path>` is appended.
+    - `{version}` placeholder (explicit form for other aliases):
+      https://host/prefix/{version}/; the page path is appended.
+    - `{page}` placeholder (unversioned local `mkdocs serve`):
+      http://127.0.0.1:8000/{page}; the page path is substituted without a
+      version segment.
+
+    `mode`: "link" returns the full page URL, "version_root" the build-version
+    root prefix ending in "/", and "site_root" the site root prefix ending in
+    "/" (with any version segment removed).
+-#}
+{% macro resolve_link(link, version, rel, mode="link") -%}
+{%- if "{page}" in link -%}
+  {%- set has_version = "{version}" in link -%}
+  {%- if mode == "site_root" -%}
+    {%- set resolved = link.split("{version}")[0] if has_version else link.replace("{page}", "") -%}
+  {%- elif mode == "version_root" -%}
+    {%- set resolved = link.replace("{version}", version).replace("{page}", "") -%}
+  {%- else -%}
+    {%- set resolved = link.replace("{version}", version).replace("{page}", rel) -%}
+  {%- endif -%}
+  {%- if mode == "link" -%}
+    {{- resolved -}}
+  {%- else -%}
+    {{- resolved if resolved.endswith("/") else resolved ~ "/" -}}
+  {%- endif -%}
+{%- elif "{version}" in link -%}
+  {%- if mode == "site_root" -%}
+    {{- link.split("{version}")[0].rstrip("/") ~ "/" -}}
+  {%- else -%}
+    {%- set resolved = link.replace("{version}", version).rstrip("/") ~ "/" -%}
+    {%- if mode == "link" -%}
+      {{- resolved ~ rel -}}
+    {%- else -%}
+      {{- resolved -}}
+    {%- endif -%}
+  {%- endif -%}
+{%- else -%}
+  {%- set sep = link.find("://") -%}
+  {%- if sep >= 0 -%}
+    {%- set scheme = link[:sep + 3] -%}
+    {%- set rest = link[sep + 3:] -%}
+    {%- if "/" in rest -%}
+      {%- set slash = rest.find("/") -%}
+      {%- set origin = scheme ~ rest[:slash] -%}
+      {%- set path = rest[slash:] -%}
+    {%- else -%}
+      {%- set origin = scheme ~ rest -%}
+      {%- set path = "" -%}
+    {%- endif -%}
+  {%- else -%}
+    {%- set origin = "" -%}
+    {%- set path = link if link.startswith("/") else ("/" ~ link) -%}
+  {%- endif -%}
+  {%- set trimmed = path.rstrip("/") -%}
+  {%- set segment = trimmed.rsplit("/", 1)[-1] if trimmed else "" -%}
+  {%- set first = segment[:1] -%}
+  {%- set is_version = segment in ["latest", "dev"] or segment == version or (first != "" and first.isdigit() and "." in segment) or (first == "v" and segment[1:2].isdigit() and "." in segment) -%}
+  {%- set base_path = trimmed.rsplit("/", 1)[0] if is_version else trimmed -%}
+  {%- if mode == "site_root" -%}
+    {{- origin ~ base_path ~ "/" -}}
+  {%- else -%}
+    {%- set prefix = origin ~ base_path ~ "/" ~ version ~ "/" -%}
+    {%- if mode == "link" -%}
+      {{- prefix ~ rel -}}
+    {%- else -%}
+      {{- prefix -}}
+    {%- endif -%}
+  {%- endif -%}
+{%- endif -%}
+{%- endmacro %}

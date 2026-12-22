@@ -32,6 +32,12 @@ STATE = I18N / "state.json"
 TOKEN = "__OXO_FLOW_PROTECTED_"
 MAX_CHUNK_CHARS = 12000
 MAX_TOKENS = 20000
+# Translated Markdown stores docs-site links under a host-independent base;
+# overrides-zh/partials/content.html resolves it from extra.alternate at
+# build time. The canonical base is still recognized for authored sources and
+# validation.
+CANONICAL_DOCS_BASE = "https://traitome.github.io/oxo-flow"
+PORTABLE_DOCS_BASE = "https://oxo-flow-docs.invalid"
 
 
 def translation_config() -> dict:
@@ -55,6 +61,13 @@ def sha256(text: str) -> str:
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def portable_docs_links(text: str) -> str:
+    """Rewrite production docs-site URLs to the host-independent placeholder."""
+    return text.replace(CANONICAL_DOCS_BASE + "/", PORTABLE_DOCS_BASE + "/").replace(
+        CANONICAL_DOCS_BASE, PORTABLE_DOCS_BASE
+    )
 
 
 def atomic_write(path: Path, text: str) -> None:
@@ -631,7 +644,7 @@ def add_anchors_and_notice(
         '\n!!! info "中文翻译说明"\n'
         + description
         + "如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。\n\n"
-        f'    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/{original_page_path(source_name)})\n\n'
+        f'    [阅读英文原文]({PORTABLE_DOCS_BASE}/latest/{original_page_path(source_name)})\n\n'
     )
     if '!!! info "中文翻译说明"' in target:
         start = target.index('!!! info "中文翻译说明"')
@@ -666,13 +679,14 @@ def add_anchors_and_notice(
 def replace_original_urls(target: str, source_name: str) -> str:
     page_path = original_page_path(source_name)
     token = f"{TOKEN}ORIGINAL_URL/{page_path}"
-    url = f"https://traitome.github.io/oxo-flow/latest/{page_path}"
+    url = f"{PORTABLE_DOCS_BASE}/latest/{page_path}"
     target = target.replace(token, url)
-    return re.sub(
-        r"(\[阅读英文原文\]\()https://traitome\.github\.io/oxo-flow/[^)]*(\))",
+    target = re.sub(
+        rf"(\[阅读英文原文\]\()(?:{re.escape(CANONICAL_DOCS_BASE)}|{re.escape(PORTABLE_DOCS_BASE)})[^)]*(\))",
         rf"\g<1>{url}\g<2>",
         target,
     )
+    return portable_docs_links(target)
 
 
 def normalize_anchors_and_notice(target: str) -> str:
@@ -812,7 +826,9 @@ def validate(source: str, target: str, source_path: Path, translated: bool = Tru
         if not in_notice:
             retained.append(line)
     target = "".join(retained)
-    target = target.replace(original_url, "https://traitome.github.io/oxo-flow/latest/")
+    target = target.replace(original_url, f"{PORTABLE_DOCS_BASE}/latest/")
+    source = portable_docs_links(source)
+    target = portable_docs_links(target)
     def comparison_values(text: str) -> tuple[Counter, set[str]]:
         protector = Protector()
         protector.mask(text)
@@ -876,11 +892,17 @@ def validate(source: str, target: str, source_path: Path, translated: bool = Tru
 
 def validate_page(source_path: Path, target_path: Path) -> None:
     source = read(source_path)
+    target = read(target_path)
+    if CANONICAL_DOCS_BASE in target:
+        raise TranslationError(
+            f"translated page contains the production docs host; use {PORTABLE_DOCS_BASE}: "
+            f"{source_path}"
+        )
     included = included_source(source_path)
     if included is not None:
-        validate(read(included), read(target_path), source_path, translated=False)
+        validate(read(included), target, source_path, translated=False)
     else:
-        validate(source, read(target_path), source_path)
+        validate(source, target, source_path)
 
 
 def target_anchors(text: str) -> list[str]:

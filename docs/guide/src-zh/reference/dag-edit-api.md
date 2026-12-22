@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/dag-edit-api/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/dag-edit-api/)
 
 DAG 编辑 API 支持以编程方式修改工作流 DAG：添加和删除规则、连接和断开依赖，并提供完整的撤销/重做功能。Web UI 的交互式 DAG 编辑器由该 API 驱动。
 

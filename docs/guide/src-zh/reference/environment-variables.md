@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/environment-variables/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/environment-variables/)
 
 本页是 oxo-flow 读取的主要环境变量的操作员参考（少数范围狭窄、仅限单页的开关在其适用页面记录，并由本页链接）。除非某行另有说明，CLI、`oxo-flow-web` 服务器和桌面外壳共享相同变量。这些开关背后的子系统契约见链接页面；部分变量会覆盖的工作流 `[engine]` 和 `[resource_budget]` 键见[工作流格式](workflow-format.md)。
 

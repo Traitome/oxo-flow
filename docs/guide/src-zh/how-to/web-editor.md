@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/how-to/web-editor/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/how-to/web-editor/)
 
 Web 编辑器将 `.oxoflow` TOML 格式变为交互式节点画布。TOML 始终是唯一事实来源：每个画布操作都经过引擎的解析 → 编辑 → 格式化 → 验证往返，因此画布所见即 CLI 所运行。
 

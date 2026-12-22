@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/reference/graph-subcommand/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/graph-subcommand/)
 
 本页记录 `oxo-flow graph` 背后的设计——场景驱动的理由（谁阅读工作流图、为何阅读）、服务这些场景的粒度阶梯、格式矩阵，以及确保所有导出保持通用的引擎侧设计不变量。
 

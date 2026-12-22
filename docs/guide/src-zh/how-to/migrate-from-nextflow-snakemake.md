@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/how-to/migrate-from-nextflow-snakemake/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/how-to/migrate-from-nextflow-snakemake/)
 
 本指南介绍从现有 Nextflow DSL2 或 Snakemake 流水线迁移到可运行 oxo-flow 工作流的端到端路径。假定你已阅读 [`oxo-flow import` 参考](../commands/import.md)；本页关注迁移规划与结果验证。
 

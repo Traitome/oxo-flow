@@ -2,7 +2,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/SKILL/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/SKILL/)
 
 ---
 name: oxo-flow-scientific-analysis
@@ -19,14 +19,14 @@ oxo-flow 是一个 Rust 原生的生物信息学工作流引擎：提供 DAG 执
 
 | 规范入口 | URL |
 |---|---|
-| 文档 | https://traitome.github.io/oxo-flow/ |
-| **本技能（站点）** | https://traitome.github.io/oxo-flow/latest/SKILL/（最新带标签发布版；`/dev/SKILL/` 跟踪 main） |
+| 文档 | https://oxo-flow-docs.invalid/ |
+| **本技能（站点）** | https://oxo-flow-docs.invalid/latest/SKILL/（最新带标签发布版；`/dev/SKILL/` 跟踪 main） |
 | 本技能（原始文件） | https://raw.githubusercontent.com/Traitome/oxo-flow/main/docs/guide/src/SKILL.md |
 | 仓库（开发上下文：AGENTS.md） | https://github.com/Traitome/oxo-flow |
 | 工作流 JSON Schema | https://raw.githubusercontent.com/Traitome/oxo-flow/main/docs/schema/oxoflow-v1.schema.json |
 | 社区模板库 | https://oxo-flow-community.github.io/ |
 | 参考工作流 | https://github.com/Traitome/oxo-flow/tree/main/examples/gallery |
-| VS Code 扩展 | https://traitome.github.io/oxo-flow/latest/reference/vscode-extension/（`.oxoflow` 编辑：补全、诊断、一键运行/验证/图；`code --install-extension traitome.oxo-flow`——已发布到 Open VSX 和 VS Code Marketplace；每个 GitHub 发布版均提供离线 VSIX） |
+| VS Code 扩展 | https://oxo-flow-docs.invalid/latest/reference/vscode-extension/（`.oxoflow` 编辑：补全、诊断、一键运行/验证/图；`code --install-extension traitome.oxo-flow`——已发布到 Open VSX 和 VS Code Marketplace；每个 GitHub 发布版均提供离线 VSIX） |
 
 **GitHub 无法访问？** 在任何 GitHub URL 前加上镜像代理（`https://ghfast.top/<url>` 或 `https://gh-proxy.com/<url>`），或通过网页搜索查找当前代理；生态镜像：参见 `how-to/china-mirrors`。
 
@@ -144,4 +144,4 @@ oxo-flow 是一个 Rust 原生的生物信息学工作流引擎：提供 DAG 执
 | 数据安全（尽早阅读） | `how-to/agent-safety`, `reference/security`, `reference/workflow-format`（`[engine] protected_data_trees`, `tmp_dir`） |
 | 知识库（原始） | `crates/oxo-flow-ai/src/knowledge/bioconda_tools.jsonl`, `skills_index.jsonl`, `nfcore_modules.jsonl`, `pipeline_graph.jsonl` |
 
-文档链接解析到 `https://traitome.github.io/oxo-flow/latest/<path>` 下（mike 在 `/latest/`、`/dev/` 或 `/<tag>/` 下提供每个版本）；原始文件链接位于 `https://raw.githubusercontent.com/Traitome/oxo-flow/main/<path>` 下。
+文档链接解析到 `https://oxo-flow-docs.invalid/latest/<path>` 下（mike 在 `/latest/`、`/dev/` 或 `/<tag>/` 下提供每个版本）；原始文件链接位于 `https://raw.githubusercontent.com/Traitome/oxo-flow/main/<path>` 下。

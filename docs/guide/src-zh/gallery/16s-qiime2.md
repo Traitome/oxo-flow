@@ -7,7 +7,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/gallery/16s-qiime2/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/gallery/16s-qiime2/)
 
 基于 QIIME2 标准 moving-pictures 主干的 16S rRNA 扩增子流水线：导入解复用 reads，使用 cutadapt 修剪低质量末端，使用 DADA2 去噪，进行分类，构建系统发育树，计算核心多样性指标，并导出特征表供 R/Python 下游分析。
 

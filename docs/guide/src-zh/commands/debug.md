@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/commands/debug/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/commands/debug/)
 
 调试工作流时显示每条规则完全解析后的 shell 命令、输出和依赖关系。适合用来验证模板变量是否已被正确替换。
 

@@ -3,7 +3,7 @@
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
-    [阅读英文原文](https://traitome.github.io/oxo-flow/latest/tutorials/variant-calling/)
+    [阅读英文原文](https://oxo-flow-docs.invalid/latest/tutorials/variant-calling/)
 
 本教程使用 oxo-flow 构建完整的**配对体细胞变异检测**流水线 —— 从原始 FASTQ 到过滤后的 VCF 输出。它演示多环境工作流、肿瘤-正常配对、资源调度，以及贴近真实项目的生物信息学模式。
 
