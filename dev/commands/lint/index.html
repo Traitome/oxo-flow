@@ -4819,6 +4819,10 @@ directory stays silent, and <code>lint --json</code> carries the warning in its
   secret scanning — running <code>validate</code> separately after <code>lint</code> adds nothing</li>
 <li>Linting checks for common mistakes, missing metadata, and potential performance issues</li>
 <li>Rules are checked for valid input/output patterns and environment declarations</li>
+<li>Input existence (W020) and other relative-path checks resolve against the
+  workflow file's directory, not the invoking CWD, so running
+  <code>oxo-flow lint sub/pipeline.oxoflow</code> from a parent directory reports the
+  same findings as running it inside <code>sub/</code></li>
 <li>Use <code>--strict</code> to ensure high-quality workflow definitions in production environments</li>
 </ul>
 <p>Every finding carries a stable code (<code>E0xx</code> = validation error, <code>W0xx</code> =

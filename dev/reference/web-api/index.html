@@ -6926,8 +6926,8 @@ Returns structured pipeline: <code>pipeline_id</code>, <code>name</code>, <code>
 Returns <code>{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }</code>.
 The endpoint reads <code>toml_content</code> (required) and <code>base_dir</code>; a <code>pipeline_id</code>
 is not resolved here — send the stored TOML itself. <code>base_dir</code> (optional,
-for missing-input checks) must be relative (no <code>..</code>) and resolves inside
-the acting user's workspace.</p>
+for missing-input and relative input-existence diagnostics) must be relative
+(no <code>..</code>) and resolves inside the acting user's workspace.</p>
 <h3 id="prepare">Prepare<a class="headerlink" href="#prepare" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>POST /api/pipelines/prepare
 </span><span id="__span-21-2"><a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>Content-Type: application/json

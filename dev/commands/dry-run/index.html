@@ -5121,7 +5121,11 @@ batches:</p>
   report and per-rule status agree on which external inputs are present
   (issue #1644). Trailing-slash plain inputs are literal directories even when
   their names contain glob metacharacters (<code>qc[1]/S1/</code>), so readiness checks
-  <code>workdir.join(input)</code> directly instead of treating them as absent patterns.</li>
+  <code>workdir.join(input)</code> directly instead of treating them as absent patterns.
+  Equivalent spellings of the workflow path or <code>--workdir</code> (<code>./sub</code>, <code>sub/</code>,
+  <code>sub/.</code>, or an absolute path) normalize to the same base before checkpoint
+  lookup and input-manifest keying, so they produce identical previews and do
+  not falsely report changed inputs (issue #1671).</li>
 <li><code>--samples ready</code> previews only the ready samples, but the readiness
   section still covers the whole cohort so you can see what was left out.</li>
 <li>When <strong>zero</strong> samples are ready the preview is an empty no-op: the command
