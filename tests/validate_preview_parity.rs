@@ -680,3 +680,50 @@ shell = "true"
         "ok\n"
     );
 }
+
+/// Issue #1671: `lint` W020 and `validate` missing-input checks resolve
+/// relative inputs against the workflow file's directory, not the invoking
+/// CWD. Invoked from the parent of `sub/`, the existing `sub/plain.txt` must
+/// not warn while the genuinely absent `sub/absent.txt` still does.
+#[test]
+fn lint_and_validate_resolve_relative_inputs_from_workflow_dir_not_cwd() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(sub.join("plain.txt"), "data\n").unwrap();
+    std::fs::write(
+        sub.join("wf.oxoflow"),
+        r#"
+[workflow]
+name = "relative-cwd-1671"
+version = "1.0.0"
+
+[[rules]]
+name = "consume"
+input = ["plain.txt", "absent.txt"]
+output = ["out.txt"]
+shell = "cat plain.txt > out.txt"
+"#,
+    )
+    .unwrap();
+
+    for wf_arg in ["sub/wf.oxoflow", "./sub/wf.oxoflow", "sub/./wf.oxoflow"] {
+        let lint = json_stdout(dir.path(), &["lint", "--json", wf_arg]);
+        let w020 = w020_messages(&lint);
+        assert!(
+            w020.iter().any(|m| m.contains("absent.txt")),
+            "{wf_arg}: the genuinely missing input must still warn: {w020:?}"
+        );
+        assert!(
+            !w020.iter().any(|m| m.contains("plain.txt")),
+            "{wf_arg}: existing input must resolve against the workflow dir, not cwd: {w020:?}"
+        );
+
+        let validate = json_stdout(dir.path(), &["validate", "--json", wf_arg]);
+        assert_eq!(
+            sorted_strings(&validate["missing_inputs"]),
+            vec!["absent.txt".to_string()],
+            "{wf_arg}: validate missing input set"
+        );
+    }
+}

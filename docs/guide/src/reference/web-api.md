@@ -528,8 +528,8 @@ Content-Type: application/json
 Returns `{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }`.
 The endpoint reads `toml_content` (required) and `base_dir`; a `pipeline_id`
 is not resolved here — send the stored TOML itself. `base_dir` (optional,
-for missing-input checks) must be relative (no `..`) and resolves inside
-the acting user's workspace.
+for missing-input and relative input-existence diagnostics) must be relative
+(no `..`) and resolves inside the acting user's workspace.
 
 ### Prepare
 ```

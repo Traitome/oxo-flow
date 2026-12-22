@@ -114,7 +114,12 @@ pub fn validate_pipeline(
             warnings: vec![],
         });
     }
-    let config = WorkflowConfig::parse(toml_content).map_err(|e| format!("Parse: {e}"))?;
+    let mut config = WorkflowConfig::parse(toml_content).map_err(|e| format!("Parse: {e}"))?;
+    // Anchor validate_format's filesystem checks (W020 input existence and
+    // `when` file checks) to the caller's base_dir — the same base the
+    // missing_inputs scan below uses — instead of the server process cwd
+    // (issue #1671).
+    config.set_base_dir(base_dir);
     let operator_prefer = web_operator_prefer(&config);
     let mut validation = oxo_flow_core::format::validate_format(&config);
     validation
@@ -1134,6 +1139,53 @@ shell = "true"
                 .any(|path| path == "out_web_zero_1633/"),
             "a template binding zero instances must not satisfy the directory input: {:?}",
             resp.missing_inputs
+        );
+    }
+
+    /// Issue #1671: relative input existence in `validate_format` diagnostics
+    /// resolves against the request `base_dir` — the same base the
+    /// `missing_inputs` scan uses — not the server process cwd.
+    #[test]
+    fn validate_pipeline_resolves_relative_inputs_against_base_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("plain.txt"), b"ACGT").unwrap();
+        let toml = r#"
+[workflow]
+name = "t"
+
+[[rules]]
+name = "consume"
+input = ["plain.txt", "absent.txt"]
+output = ["out.txt"]
+shell = "cat plain.txt > out.txt"
+"#;
+        let resp = validate_pipeline(toml, Some(dir.path())).unwrap();
+        assert_eq!(
+            resp.missing_inputs,
+            vec!["absent.txt".to_string()],
+            "only the truly absent relative input is missing: {:?}",
+            resp.missing_inputs
+        );
+        let w020: Vec<_> = resp
+            .errors
+            .iter()
+            .filter(|error| error.code == "W020")
+            .collect();
+        assert_eq!(
+            w020.len(),
+            1,
+            "only the genuinely absent input should produce W020: {:?}",
+            resp.errors
+        );
+        assert!(
+            w020[0].message.contains("absent.txt"),
+            "W020 must name the absent input: {}",
+            w020[0].message
+        );
+        assert!(
+            !w020.iter().any(|error| error.message.contains("plain.txt")),
+            "an existing input under base_dir must not warn even when the server cwd lacks it: {:?}",
+            resp.errors
         );
     }
 
