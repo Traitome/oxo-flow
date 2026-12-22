@@ -91,15 +91,19 @@ shell = "seqkit stats {input[0]} > {output[0]}"
 
 ### 通配符作用域条件（`wildcard.<key>`） {#wildcard-scoped-conditions-wildcardkey}
 
-条件可以通过 `wildcard.` 前缀引用配对/组展开上下文 —— 与驱动 `{pair_id}`、`{experiment}`、`{control}` 和 `{sample}` 扇出的值相同：
+条件可以通过 `wildcard.` 前缀引用逐实例展开上下文 —— 与驱动 `{pair_id}`、`{experiment}`、`{control}`、`{sample}`、`{group}`、`[[values]]` 表名以及规则自身 `scatter.variable` 扇出的值相同：
 
 ```toml
 when = "wildcard.control != ''"     # only pairs with a control sample
 when = "wildcard.control == ''"     # tumor-only pairs
 when = "wildcard.group == 'case' && config.min_coverage >= 20"
+when = "wildcard.chr == 'chr1'"     # scatter variable (scatter.variable = "chr")
 ```
 
-与 `config.` 条件不同，`wildcard.` 条件在 **DAG 构建时逐展开实例求值** —— 不匹配的实例绝不进入 DAG（类似 snakemake 的逐样本变形），而不是先计划再在执行时跳过。仅通过 `when` 表达配对/组作用域（路径中无 `{pair_id}`/`{sample}`）的规则仍逐组合扇出。
+不匹配实例的处理方式取决于扇出类型：
+
+- **配对 / 样本组 / `[[values]]`** — 在 DAG 构建时按每个展开组合求值；不匹配的实例绝不进入 DAG（类似 snakemake 的逐样本变形），而不是先计划再在执行时跳过。仅通过 `when` 表达配对/组作用域（路径中无 `{pair_id}`/`{sample}`）的规则仍逐组合扇出。
+- **Scatter（`scatter.variable`）** — scatter 变量在配对/组/值处理之后绑定，因此 `wildcard.<scatter_var>` 谓词在该过滤期间延迟，并在计划时和执行时按每个 scatter 实例求值一次。不匹配的 scatter 实例留在 DAG 中并报告 `skip-when-condition` / 在执行时跳过，而不是在展开时被丢弃。这适用于纯 scatter 规则，也适用于同时按配对、样本组或 `[[values]]` 扇出的规则。在 `when` 中使用带点的 `wildcard.<scatter_var>` 形式（而非 `{<scatter_var>}`）。
 
 注意：
 
@@ -107,8 +111,9 @@ when = "wildcard.group == 'case' && config.min_coverage >= 20"
 - 可选通配符（`experiment_type`、`tumor_type`）未设置时展开为空字符串。
 - `config.` 条件保持执行时流程（先计划，false 时跳过）；两种作用域可通过 `&&` 组合。
 - `when` 内的 `{key}` 占位符不会被替换 —— 请使用 `wildcard.<key>` 形式。
+- 未绑定通配符比较求值为 false；`oxo-flow lint` 将 `when` 中引用任何配对/组、`[[values]]` 或 scatter 变量都无法绑定的键标记为 **W027**。
 
-**逐实例条件中的运行时文件探测与读取器（`W047`）。** 将 `wildcard.<key>`（或 `{meta.<column>}`）谓词与 `file_exists('results/reference/.long_contig.flag')` 等运行时文件原子或运行时读取器（`wc_lines`、`reads_count`、`file_size`、`regex_extract`）混合的逐实例条件仍在 DAG 构建时决定（遵循 `wildcard.`/`{meta.}` 规则）。在新工作目录上，生产者规则在运行期间写入的标志尚不存在，因此计划时判定为 false，该实例绝不进入计划。后续生产者无法重新接纳被丢弃的实例 —— 互补的 `!file_exists(...)` 可能先被计划，然后在标志存在时于运行时跳过，导致没有输出。因此 `dry-run` 和 `run` 会发出 **W047**，指明规则、引用的 `wildcard.<key>` / `{meta.<column>}` 上下文和值（结构化记录中的 `wildcard_context` / `meta_context`）、原始条件、展开后的具体缺失路径，以及任何生产者规则；`--json` 的 `plan_warnings` 中出现相同结构化警告。变通方案：计划前确保正向缺失路径存在（例如 `touch results/reference/.long_contig.flag`），安排输入使其在构建计划时存在，或将运行时文件项替换为计划阶段谓词（`config.*`、`wildcard.*`、`{meta.*}`）。非匹配通配符或配置标志的普通计划阶段裁剪保持静默 —— 只有无法确定的运行时文件原子实际导致丢弃时，W047 才会触发。
+**逐实例条件中的运行时文件探测与读取器（`W047`）。** 将 `wildcard.<key>`（或 `{meta.<column>}`）谓词与 `file_exists('results/reference/.long_contig.flag')` 等运行时文件原子或运行时读取器（`wc_lines`、`reads_count`、`file_size`、`regex_extract`）混合的逐实例条件在配对/组/`[[values]]` 扇出时仍在 DAG 构建时决定（遵循 `wildcard.`/`{meta.}` 规则）。在新工作目录上，生产者规则在运行期间写入的标志尚不存在，因此计划时判定为 false，该实例绝不进入计划。后续生产者无法重新接纳被丢弃的实例 —— 互补的 `!file_exists(...)` 可能先被计划，然后在标志存在时于运行时跳过，导致没有输出。因此 `dry-run` 和 `run` 会发出 **W047**，指明规则、引用的 `wildcard.<key>` / `{meta.<column>}` 上下文和值（结构化记录中的 `wildcard_context` / `meta_context`）、原始条件、展开后的具体缺失路径，以及任何生产者规则；`--json` 的 `plan_warnings` 中出现相同结构化警告。变通方案：计划前确保正向缺失路径存在（例如 `touch results/reference/.long_contig.flag`），安排输入使其在构建计划时存在，或将运行时文件项替换为计划阶段谓词（`config.*`、`wildcard.*`、`{meta.*}`）。非匹配通配符或配置标志的普通计划阶段裁剪保持静默 —— 只有无法确定的运行时文件原子实际导致丢弃时，W047 才会触发。规则自身的 `scatter.variable` 在该过滤之后绑定，因此 scatter 实例改为在计划时和执行时求值：不匹配的实例跳过而非被丢弃，缺失的运行时文件在计划时延迟。
 
 极性和归属决定补救方式：只为正向极性、非待生成目标的缺失路径提供预创建建议。`!file_exists(...)` 下的缺失目标已因不存在而满足，绝不报告或建议预创建（预创建会关闭门禁）；同时依赖 `!file_exists('a.flag')` 和 `file_exists('b.flag')` 的丢弃只指明 `b.flag`。运行时读取器路径在通配符展开后记录（`counts/S1.txt`，绝不是 `counts/{sample}.txt`）。待生成输出和 `produced_by` 匹配在域值（样本组、配对、`[[values]]`、scatter）上展开的**具体实例化**输出路径，绝非原始模板：单样本 `S1` 的生产者声明 `out/{sample}.txt`，生成 `out/S1.txt`，因此陈旧或缺失的 `out/summary.txt` 属于普通路径（非待生成），不归因于该生产者。陈旧的待生成输出（磁盘存在且是本次运行的具体输出）即使在 `!(wc_lines('counts.txt') > 100)` 这类否定运行时读取器下也会报告；待生成输出路径使用非预创建措辞（`pending output path(s) not yet regenerated`，说明生产者会在运行期间重新生成），而缺失的否定 `file_exists` 或缺失的非待生成读取器路径不报告。运行中实例化的运行时 `output_pattern` 使用方使用相同警告，但措辞针对运行时（`during runtime output_pattern instantiation`），即使警告在计划后记录，`run --json` 也会携带。
 
