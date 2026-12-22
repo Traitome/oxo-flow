@@ -173,104 +173,18 @@ pub fn validate_pipeline(
         .collect();
 
     // CLI-parity summary fields (issue #81): rule/dependency counts and
-    // the missing-input list (non-wildcard, not produced by any rule, not
-    // present relative to the caller's base_dir).
+    // the missing-input list (shared classification, issue #1677).
     let rule_count = config.rules.len();
     let dependency_count = config
         .rules
         .iter()
         .map(|r| r.depends_on.len())
         .sum::<usize>();
-    // Expansion-domain-aware producer sets: the SAME machinery the CLI
-    // validate/readiness passes use (`expand_wildcards` +
-    // `readiness::produced_paths_by_template`). A concrete input produced by
-    // a fan-out or config-routed output template must not surface as missing;
-    // per-template sets also exclude the rule's own write-back outputs from
-    // directory satisfaction.
-    let produced_by_template =
-        oxo_flow_core::format::expanded_produced_paths_by_template_set(&config);
-    let excluded_by_template = produced_by_template
-        .as_ref()
-        .map(oxo_flow_core::readiness::exclusive_outputs_by_producer_sets);
-    let produced = produced_by_template
-        .as_ref()
-        .map(|by_template| {
-            let mut produced = oxo_flow_core::dag::ProducedPaths::default();
-            for paths in by_template.values() {
-                produced.extend(paths);
-            }
-            produced
-        })
-        .unwrap_or_default();
-    let mut missing_inputs: Vec<String> = Vec::new();
-    // One directory/glob presence memo per validation pass (issue #1670).
-    let mut presence_cache = oxo_flow_core::dag::InputPresenceCache::default();
-    for rule in &config.rules {
-        // A `when`-gated-off rule can never run in this configuration —
-        // its inputs are not required to exist (issue #493, mirroring the
-        // CLI validate pass).
-        if rule.when.as_deref().is_some_and(|when| {
-            !oxo_flow_core::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                when,
-                &config.config,
-                &std::collections::HashMap::new(),
-                base_dir,
-            )
-        }) {
-            continue;
-        }
-        let input_kind = oxo_flow_core::dag::InputPathKind::of_with_config(
-            rule,
-            &config.config_placeholder_values(),
-        );
-        let own_outputs = excluded_by_template
-            .as_ref()
-            .and_then(|by_template| by_template.get(&rule.name));
-        for input in &rule.input {
-            let expanded = oxo_flow_core::config::expand_config_vars_in_path(input, &config.config);
-            if expanded.is_empty()
-                || expanded.contains('{')
-                || oxo_flow_core::dag::input_is_produced_excluding_paths(
-                    &produced,
-                    &expanded,
-                    input_kind.clone(),
-                    own_outputs,
-                )
-            {
-                continue;
-            }
-            // Valid plain glob-shaped inputs follow shell-glob semantics;
-            // validate does not treat their pattern text as a literal missing
-            // path. Malformed globs are unresolvable and stay missing.
-            let plain_glob_input = matches!(&input_kind, oxo_flow_core::dag::InputPathKind::Plain)
-                && !expanded.ends_with('/')
-                && oxo_flow_core::executor::checkpoint::is_glob_pattern(&expanded);
-            let valid_plain_glob = plain_glob_input
-                && oxo_flow_core::executor::checkpoint::is_valid_glob_pattern(&expanded);
-            if valid_plain_glob {
-                continue;
-            }
-            // base_dir comes from the caller; default to the server cwd.
-            // Existence is the same check the CLI runs against the
-            // workflow's directory, including patterned directory filters.
-            let exists = if plain_glob_input {
-                false
-            } else {
-                base_dir.is_some_and(|b| {
-                    let path = b.join(&*expanded);
-                    oxo_flow_core::dag::input_path_present_cached(
-                        &input_kind,
-                        &expanded,
-                        &path,
-                        &mut presence_cache,
-                    )
-                })
-            };
-            if !exists {
-                missing_inputs.push(expanded);
-            }
-        }
-    }
+    // Shared with CLI `validate --json` (issue #1677): optional rules,
+    // zero-fan-out scatter rules, config-empty inputs, globs/directories,
+    // and bound wildcard instances follow one classification; `base_dir`
+    // is the caller-supplied resolution root (`None`: no filesystem root).
+    let missing_inputs = oxo_flow_core::format::collect_missing_inputs(&config, base_dir);
 
     Ok(ValidateResponse {
         valid: !validation.has_errors(),
@@ -1079,6 +993,60 @@ shell = "true"
         assert!(
             resp.missing_inputs.is_empty(),
             "shared upstream output must satisfy the directory: {:?}",
+            resp.missing_inputs
+        );
+    }
+
+    /// Issue #1677: Web validation shares the CLI's missing-input
+    /// classification — optional rules, zero-fan-out scatter rules, and
+    /// valid plain globs are excluded from `missing_inputs`, while a
+    /// required absent concrete input is still reported.
+    #[test]
+    fn validate_pipeline_matches_cli_missing_input_classification() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("exists.txt"), b"ok").unwrap();
+        let toml = r#"
+[workflow]
+name = "t"
+
+[config]
+items = []
+reference = "missing/ref.fa"
+
+[[rules]]
+name = "optional_rule"
+optional = true
+input = ["exists.txt", "absent.txt"]
+output = ["opt.txt"]
+shell = "true"
+
+[[rules]]
+name = "empty_scatter"
+input = ["{config.reference}"]
+output = ["scatter/{item}.txt"]
+shell = "true"
+
+[rules.scatter]
+variable = "item"
+values_from = "config.items"
+
+[[rules]]
+name = "glob_rule"
+input = ["data/*.txt"]
+output = ["glob.txt"]
+shell = "true"
+
+[[rules]]
+name = "required_rule"
+input = ["really-missing.txt"]
+output = ["req.txt"]
+shell = "true"
+"#;
+        let resp = validate_pipeline(toml, Some(dir.path())).unwrap();
+        assert_eq!(
+            resp.missing_inputs,
+            vec!["really-missing.txt".to_string()],
+            "optional, empty-scatter, and plain-glob inputs must not be reported: {:?}",
             resp.missing_inputs
         );
     }

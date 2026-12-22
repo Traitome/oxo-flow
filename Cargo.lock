@@ -2884,6 +2884,7 @@ dependencies = [
  "filetime",
  "oxo-flow-ai",
  "oxo-flow-core",
+ "oxo-flow-web",
  "predicates",
  "reqwest",
  "serde_json",
