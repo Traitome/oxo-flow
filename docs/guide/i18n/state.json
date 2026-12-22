@@ -6,8 +6,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "08e265ffcdc0fab15d176fe64700148e1992dfede27e8f83fa03f77f34e6b501",
-      "target_sha256": "7527cc59b67fde9700059a2c9e70f78982c8afe9428f82e291b150bc4d008424",
+      "source_sha256": "ef449c1a62deb572cd657e2df5cbd235642f5ac8e27a08b7627e9c8e12015a38",
+      "target_sha256": "ba19c4abb79deef727a6f64e5ee04a6b906c9ecdc9f8edaa91728903d062ab20",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
