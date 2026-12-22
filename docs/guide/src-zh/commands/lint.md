@@ -127,6 +127,7 @@ api_token = { default = "sk-...", sensitive = true }
 - `lint` 是 [`validate`](validate.md) 的严格超集：运行全部 `validate` 检查（解析、DAG、输入存在性）加风格 `lint` 和秘密扫描——`lint` 后再运行 `validate` 不会增加信息
 - Lint 检查常见错误、缺失元数据和潜在性能问题
 - 检查规则输入/输出模式和环境声明有效性
+- 输入存在性（W020）及其他相对路径检查相对于工作流文件所在目录解析，而非调用时的当前工作目录，因此从父目录运行 `oxo-flow lint sub/pipeline.oxoflow` 与在 `sub/` 内运行会报告相同的发现结果
 - 生产环境使用 `--strict` 确保高质量工作流定义
 
 每条发现均带稳定代码（`E0xx` = 验证错误，`W0xx` = lint 警告）。完整代码索引及一行释义见[术语表 → 诊断代码](../reference/glossary.md#diagnostic-codes)。

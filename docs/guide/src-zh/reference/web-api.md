@@ -316,7 +316,7 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>", "base_dir": "inputs"}
 ```
-返回 `{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }`。端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入检查）必须为相对路径（不得含 `..`），并在当前用户工作区内解析。
+返回 `{ valid, errors: [{ code, message, rule, suggestion, coercion_rule }] }`。端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入及相对输入存在性诊断）必须为相对路径（不得含 `..`），并在当前用户工作区内解析。
 
 ### 准备 {#prepare}
 ```
