@@ -4724,6 +4724,15 @@ shells inherit the real <code>HOME</code> ([engine] environment policy); the she
 safety gate is a heuristic that blocks known-dangerous targets, not a
 sandbox — move destructive steps into a script file or spell explicit
 workdir-scoped paths when in doubt.</p>
+<p>The cleanup allowance extends to a DECLARED output root (issue #1675):
+an absolute <code>[config] out_dir</code> outside the run workdir is the pipeline's
+own output tree, so a stale-output cleanup under it
+(<code>rm -rf {config.out_dir}/multiqc/...</code> rendered to an absolute path) is
+allowed with a warning naming the target. The root is refused when it
+resolves to <code>/</code> or the home directory (either would defeat the <code>$HOME</code>
+guarantee above), the allowance never covers an unresolvable operand,
+and the local <code>run</code>/<code>dry-run</code> gates are the only carriers — cluster
+<code>submit</code>/<code>--profile</code> job scripts keep the strict outside-workdir gate.</p>
 <p>Two unbalanced trap shapes are repaired rather than rejected. In the
 single-quoted trap idiom <code>trap 'rm -rf "$D"' EXIT</code>, the closing apostrophe
 rides along inside the captured operand (<code>"..." ' — five quote characters,
