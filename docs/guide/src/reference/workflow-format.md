@@ -2001,7 +2001,12 @@ against the workflow config. A producer whose output is a directory
 pattern (e.g. `results/star/{sample}/`) contributes only the directory
 path itself to the candidate pool — files inside it do not match
 `input_groups` patterns (declare the producer's files as outputs to
-group them).
+group them). An **absolute** pattern (a `{config.x}` override making
+the expanded pattern absolute, issue #425) matches producer outputs
+that share its literal directory prefix — the common shape where the
+producer's output template expands from the same absolute `out_dir`
+(issue #1675) — and emits absolute paths into `{input}`; producer
+outputs outside that prefix never match.
 
 ```toml
 # A multiqc-style aggregator over grouped files: one instance per

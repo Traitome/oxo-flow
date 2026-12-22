@@ -1229,7 +1229,7 @@ shell = "cat {input} > {output}"
 - 零文件的组键**不实例化任何内容**——该键规则跳过并警告（无实例 = 无需运行）。
 - 工作流声明样本域（`[[sample_groups]]`、`sample_pattern` 或 `[[pairs]]`）时，`group_by = "sample"` 组键必须在该域内——域外键修剪并警告。值为声明样本下划线后缀形式（声明 `S1` 的 `S1_REP1`）的键保留：复制后缀按 base id 折叠，与组模式自身约定相同。
 
-v1 约束：每条规则最多**一个** `input_groups` 条目；`pattern` 支持 `**` 递归（裸 `*` 限单段；`**/` 也匹配零目录）；生产者必须声明在其 `input_groups` 使用方**之前**；`keep` 绑定仅来自第一个排序文件（每个文件的逐组值仍可通过 `{input_group.*}` 获取）；`pattern` 中 `{config.x}` 按工作流配置解析。输出为目录模式（如 `results/star/{sample}/`）的生产者只向候选池贡献目录路径本身——其中文件不匹配 `input_groups` 模式（要分组请将生产者文件声明为输出）。
+v1 约束：每条规则最多**一个** `input_groups` 条目；`pattern` 支持 `**` 递归（裸 `*` 限单段；`**/` 也匹配零目录）；生产者必须声明在其 `input_groups` 使用方**之前**；`keep` 绑定仅来自第一个排序文件（每个文件的逐组值仍可通过 `{input_group.*}` 获取）；`pattern` 中 `{config.x}` 按工作流配置解析。输出为目录模式（如 `results/star/{sample}/`）的生产者只向候选池贡献目录路径本身——其中文件不匹配 `input_groups` 模式（要分组请将生产者文件声明为输出）。**绝对**模式（`{config.x}` 覆盖使展开后的模式为绝对路径，issue #425）会匹配共享其字面目录前缀的生产者输出——生产者输出模板从同一绝对 `out_dir` 展开的常见形态（issue #1675）——并将绝对路径写入 `{input}`；该前缀之外的生产者输出永不匹配。
 
 ```toml
 # A multiqc-style aggregator over grouped files: one instance per
