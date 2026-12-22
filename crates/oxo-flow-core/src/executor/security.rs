@@ -593,12 +593,83 @@ fn canonical_with_missing_tail(path: &Path) -> std::path::PathBuf {
     resolved
 }
 
+/// A `$HOME`/`${HOME}` reference inside a deletion operand. The `regex`
+/// crate has no lookahead, so the reference is matched by CONSUMING the
+/// boundary — the trailing capture (group 1) is the optional closing brace
+/// plus one non-identifier character (or end of text) — and the
+/// substitution re-emits it after the resolved home value. `$HOMEDIR` does
+/// not match: `D` is an identifier character, so no boundary is available
+/// and the whole match fails.
+static HOME_REFERENCE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\$[{]?HOME[}]?([^A-Za-z0-9_]|$)").expect("static regex"));
+
+/// An in-command variable binding usable to resolve a deletion operand: the
+/// start of the command, a separator (`;`, `&`, `|`, `(`), or an
+/// `export`/`env` prefix, then `NAME=` and its (quoted or bare) value.
+static VAR_BINDING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?:^|[;&|(]\s*|\bexport\s+|\benv\s+)([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s;&|)]*))"#,
+    )
+    .expect("static regex")
+});
+
+/// Resolve one operand variable reference to a provable literal value,
+/// following shell precedence: a command-scoped binding (`HOME=... rm ...`,
+/// or an earlier `name=...` assignment — the LAST binding wins, as in a
+/// shell env-prefix list) beats the validation process's environment, which
+/// mirrors what rule shells inherit (`HOME` is always injected; other names
+/// only via declared `envvars`). Returns `None` — unprovable, callers fail
+/// closed or warn — when the name is neither bound in the command nor
+/// present in the environment, or when the bound value itself expands
+/// (`$`, backtick, tilde) so no literal path can be derived here.
+fn provable_operand_value(cmd: &str, name: &str) -> Option<String> {
+    let mut bound: Option<String> = None;
+    for caps in VAR_BINDING.captures_iter(cmd) {
+        if caps.get(1).map(|m| m.as_str()) != Some(name) {
+            continue;
+        }
+        bound = Some(
+            caps.get(2)
+                .or_else(|| caps.get(3))
+                .map_or_else(|| caps.get(4).map_or("", |m| m.as_str()), |m| m.as_str())
+                .to_string(),
+        );
+    }
+    let value = bound.or_else(|| std::env::var(name).ok())?;
+    if value.contains('$') || value.contains('`') || value.starts_with('~') {
+        return None;
+    }
+    Some(value)
+}
+
+/// Operand variables referenced but not provably resolvable for this
+/// command (deduplicated, first-occurrence order): the issue #1682 residual
+/// — envvars-sourced or typoed names the heuristic allows but cannot verify.
+fn unprovable_operand_variables(cmd: &str, targets: &[DeletionTarget]) -> Vec<String> {
+    static VAR_NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\$[{]?([A-Za-z_][A-Za-z0-9_]*)").expect("static regex"));
+    let mut seen = std::collections::HashSet::new();
+    let mut unprovable = Vec::new();
+    for target in targets {
+        if HOME_REFERENCE.is_match(&target.target) {
+            continue; // resolved (or blocked) by the classifier
+        }
+        for caps in VAR_NAME.captures_iter(&target.target) {
+            let name = &caps[1];
+            if provable_operand_value(cmd, name).is_none() && seen.insert(name.to_string()) {
+                unprovable.push(name.to_string());
+            }
+        }
+    }
+    unprovable
+}
+
 /// Classify an absolute deletion target against the run workdir.
 ///
 /// Returns `true` when the target resolves INSIDE `workdir` (deletion of
 /// the rule's own outputs is a legitimate cleanup idiom), `false` when it
 /// points anywhere else. Unresolvable targets fail CLOSED (blocked).
-fn deletion_target_in_workdir(target: &str, workdir: &Path) -> bool {
+fn deletion_target_in_workdir(target: &str, cmd: &str, workdir: &Path) -> bool {
     // `~`/`~/...` expand to home; `~user` needs a passwd lookup we never
     // do here — fail closed rather than treating it as a relative path.
     if target.starts_with('~') && !(target == "~" || target.starts_with("~/")) {
@@ -607,7 +678,7 @@ fn deletion_target_in_workdir(target: &str, workdir: &Path) -> bool {
     // Tilde paths expand to home — never inside the run workdir unless the
     // workdir itself lives under home AND the target descends into it; the
     // path-form resolution below decides that. `~` alone is home itself.
-    let expanded = if target == "~" || target.starts_with("~/") {
+    let mut expanded = if target == "~" || target.starts_with("~/") {
         match std::env::var("HOME") {
             Ok(home) => target.replacen('~', &home, 1),
             Err(_) => return false,
@@ -615,6 +686,26 @@ fn deletion_target_in_workdir(target: &str, workdir: &Path) -> bool {
     } else {
         target.to_string()
     };
+
+    // Issue #1682: a `$HOME`/`${HOME}` reference expands AT EXECUTION to an
+    // absolute path that is almost never the run workdir — the literal
+    // string is not relative to the shell cwd and must not classify as one.
+    // Resolve it (a command-scoped binding wins over the execution
+    // environment, mirroring shell precedence) and classify the substituted
+    // path; a binding whose value itself expands cannot be proven and fails
+    // closed, as does an unset HOME.
+    if HOME_REFERENCE.is_match(&expanded) {
+        match provable_operand_value(cmd, "HOME") {
+            Some(home) => {
+                expanded = HOME_REFERENCE
+                    .replace_all(&expanded, |caps: &regex::Captures| {
+                        format!("{}{}", home, caps.get(1).map_or("", |m| m.as_str()))
+                    })
+                    .into_owned();
+            }
+            None => return false,
+        }
+    }
 
     let path = Path::new(&expanded);
     if !path.is_absolute() {
@@ -678,8 +769,25 @@ pub fn validate_shell_safety_in_workdir(cmd: &str, workdir: &Path) -> Result<()>
             // `rm` used to short-circuit the remaining checks, letting
             // `rm -rf ./tmp && curl ... | sh` through).
             validate_shell_safety_categories(cmd, false)?;
+            // Issue #1682 residual: an operand variable that provable
+            // resolution cannot pin down (not bound in the command, or bound
+            // to an expanding value) expands at execution to whatever the
+            // declared `envvars`/passthrough supply — or to nothing, for a
+            // typo. The heuristic allows it but flags it loudly so the
+            // operator knows the target was never verified in-workdir.
+            let unprovable = unprovable_operand_variables(cmd, &targets);
+            if !unprovable.is_empty() {
+                tracing::warn!(
+                    "recursive deletion operand variables could not be resolved to a proven \
+                     path ({}): not bound in the command (envvars/passthrough or typo) or \
+                     bound to an expanding value — allowed, but their expansion target may \
+                     lie outside the run workdir; bind them in-command or spell a literal \
+                     workdir path",
+                    unprovable.join(", ")
+                );
+            }
             for target in targets {
-                if !deletion_target_in_workdir(&target.target, workdir) {
+                if !deletion_target_in_workdir(&target.target, cmd, workdir) {
                     return Err(OxoFlowError::Validation {
                         message: format!(
                             "Shell command blocked: dangerous recursive deletion pattern detected in '{}'",
