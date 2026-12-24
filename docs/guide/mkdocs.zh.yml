@@ -55,16 +55,14 @@ extra:
 
 nav:
 - 简介: index.md
-- 愿景：可验证、AI 原生的科学工作流: vision.md
-- oxo-flow 科学分析: SKILL.md
-- Community: https://oxo-flow-community.github.io/
 - 教程:
+  - 教程概览: tutorials/index.md
   - 安装: tutorials/installation.md
   - 快速开始: tutorials/quickstart.md
   - 你的第一个工作流: tutorials/first-workflow.md
   - 编写自定义脚本: tutorials/custom-scripts.md
-  - 变异检测流水线: tutorials/variant-calling.md
   - 环境管理: tutorials/environment-management.md
+  - 变异检测流水线: tutorials/variant-calling.md
 - 工作流示例库:
   - 工作流画廊: gallery/index.md
   - 01 — Hello World: gallery/hello-world.md
@@ -85,91 +83,107 @@ nav:
   - 16 — 使用 QIIME2 进行 16S 扩增子分析: gallery/16s-qiime2.md
   - 17 — 带类型生殖系变异检测: gallery/typed-variant-calling.md
 - 操作指南:
-  - 创建工作流: how-to/create-workflow.md
-  - 在 Web 画布上构建工作流: how-to/web-editor.md
-  - 使用环境: how-to/use-environments.md
-  - 在集群上运行: how-to/run-on-cluster.md
-  - 资源调优指南: how-to/resource-tuning.md
-  - 生成报告: how-to/generate-reports.md
-  - 实验-对照配对变异检测: how-to/experiment-control-pairing.md
-  - 使用样本组进行队列研究: how-to/cohort-sample-groups.md
-  - 并发运行: how-to/concurrent-runs.md
-  - 使用 `when` 进行条件规则执行: how-to/conditional-rules.md
-  - 从 Nextflow 或 Snakemake 迁移: how-to/migrate-from-nextflow-snakemake.md
-  - 中国镜像配置: how-to/china-mirrors.md
-  - 为 `.oxoflow` 文件配置编辑器: how-to/editor-setup.md
-  - 故障排查指南: how-to/troubleshooting.md
-  - Agent 安全与工作区纪律: how-to/agent-safety.md
-  - 桌面应用打包: how-to/desktop-app.md
+  - 操作指南概览: how-to/index.md
+  - 编写工作流:
+    - 创建工作流: how-to/create-workflow.md
+    - 在 Web 画布上构建工作流: how-to/web-editor.md
+    - 为 `.oxoflow` 文件配置编辑器: how-to/editor-setup.md
+    - 从 Nextflow 或 Snakemake 迁移: how-to/migrate-from-nextflow-snakemake.md
+    - 使用 `when` 进行条件规则执行: how-to/conditional-rules.md
+    - 实验-对照配对变异检测: how-to/experiment-control-pairing.md
+    - 使用样本组进行队列研究: how-to/cohort-sample-groups.md
+  - 运行与运维:
+    - 使用环境: how-to/use-environments.md
+    - 在集群上运行: how-to/run-on-cluster.md
+    - 资源调优指南: how-to/resource-tuning.md
+    - 并发运行: how-to/concurrent-runs.md
+    - 生成报告: how-to/generate-reports.md
+    - 故障排查指南: how-to/troubleshooting.md
+    - 中国镜像配置: how-to/china-mirrors.md
+    - Agent 安全与工作区纪律: how-to/agent-safety.md
+    - 桌面应用打包: how-to/desktop-app.md
 - 命令参考:
-  - '`oxo-flow agent-docs`': commands/agent-docs.md
-  - oxo-flow 审计: commands/audit.md
-  - '`oxo-flow batch`': commands/batch.md
-  - '`oxo-flow clean`': commands/clean.md
-  - '`oxo-flow cluster`': commands/cluster.md
-  - '`oxo-flow completions`': commands/completions.md
-  - '`oxo-flow config`': commands/config.md
-  - '`oxo-flow debug`': commands/debug.md
-  - oxo-flow 诊断: commands/diagnostics.md
-  - '`oxo-flow diff`': commands/diff.md
-  - '`oxo-flow dry-run`': commands/dry-run.md
-  - '`oxo-flow env`': commands/env.md
-  - '`oxo-flow runs`': commands/runs.md
-  - '`oxo-flow export`': commands/export.md
-  - oxo-flow export-cwl: commands/export-cwl.md
-  - oxo-flow export-dsl: commands/export-dsl.md
-  - '`oxo-flow format`': commands/format.md
-  - '`oxo-flow graph`': commands/graph.md
-  - oxo-flow import: commands/import.md
-  - '`oxo-flow init`': commands/init.md
-  - '`oxo-flow info`': commands/info.md
-  - oxo-flow 知识库: commands/knowledge.md
-  - '`oxo-flow license`': commands/license.md
-  - '`oxo-flow lint`': commands/lint.md
-  - '`oxo-flow lock`': commands/lock.md
-  - oxo-flow provenance: commands/provenance.md
-  - oxo-flow publish: commands/publish.md
-  - oxo-flow pull: commands/pull.md
-  - '`oxo-flow report`': commands/report.md
-  - oxo-flow resume: commands/resume.md
-  - '`oxo-flow run`': commands/run.md
-  - '`oxo-flow ai`': commands/ai.md
-  - oxo-flow schema: commands/schema.md
-  - '`oxo-flow serve`': commands/serve.md
-  - '`oxo-flow status`': commands/status.md
-  - wait: commands/wait.md
-  - oxo-flow template: commands/template.md
-  - oxo-flow test: commands/test.md
-  - '`oxo-flow touch`': commands/touch.md
-  - '`oxo-flow validate`': commands/validate.md
-  - verify-data: commands/verify-data.md
+  - 命令参考概览: commands/index.md
+  - 核心执行:
+    - '`oxo-flow run`': commands/run.md
+    - '`oxo-flow dry-run`': commands/dry-run.md
+    - oxo-flow resume: commands/resume.md
+    - '`oxo-flow status`': commands/status.md
+    - wait: commands/wait.md
+    - '`oxo-flow runs`': commands/runs.md
+    - '`oxo-flow clean`': commands/clean.md
+    - '`oxo-flow debug`': commands/debug.md
+    - '`oxo-flow completions`': commands/completions.md
+  - 编写与校验:
+    - '`oxo-flow init`': commands/init.md
+    - '`oxo-flow validate`': commands/validate.md
+    - '`oxo-flow lint`': commands/lint.md
+    - '`oxo-flow format`': commands/format.md
+    - oxo-flow template: commands/template.md
+    - '`oxo-flow ai`': commands/ai.md
+    - '`oxo-flow touch`': commands/touch.md
+    - '`oxo-flow diff`': commands/diff.md
+    - oxo-flow schema: commands/schema.md
+  - 环境与集群:
+    - '`oxo-flow env`': commands/env.md
+    - '`oxo-flow cluster`': commands/cluster.md
+    - '`oxo-flow batch`': commands/batch.md
+  - 分析与报告:
+    - '`oxo-flow report`': commands/report.md
+    - oxo-flow provenance: commands/provenance.md
+    - oxo-flow 审计: commands/audit.md
+    - '`oxo-flow lock`': commands/lock.md
+    - oxo-flow 诊断: commands/diagnostics.md
+    - oxo-flow 知识库: commands/knowledge.md
+  - 数据与图结构:
+    - oxo-flow import: commands/import.md
+    - '`oxo-flow export`': commands/export.md
+    - oxo-flow export-dsl: commands/export-dsl.md
+    - oxo-flow export-cwl: commands/export-cwl.md
+    - '`oxo-flow graph`': commands/graph.md
+    - verify-data: commands/verify-data.md
+    - oxo-flow pull: commands/pull.md
+    - oxo-flow publish: commands/publish.md
+    - oxo-flow test: commands/test.md
+  - 平台与 Web:
+    - '`oxo-flow serve`': commands/serve.md
+    - '`oxo-flow info`': commands/info.md
+    - '`oxo-flow agent-docs`': commands/agent-docs.md
+    - '`oxo-flow config`': commands/config.md
+    - '`oxo-flow license`': commands/license.md
 - 架构与设计:
-  - 系统架构: reference/architecture.md
-  - 工作流格式: reference/workflow-format.md
-  - VS Code 扩展: reference/vscode-extension.md
-  - 工作流版本化: reference/versioning.md
-  - 通配符: reference/wildcards.md
-  - DAG 引擎: reference/dag-engine.md
-  - '`graph` 子命令：使用者角色、粒度阶梯与导出设计': reference/graph-subcommand.md
-  - DAG 编辑 API: reference/dag-edit-api.md
-  - 环境系统: reference/environment-system.md
-  - 中国网络镜像源: reference/china-mirrors.md
-  - 执行后端: reference/execution-backends.md
-  - 报告系统: reference/reporting-system.md
-  - Webhook 通知: reference/webhook.md
-  - Web API: reference/web-api.md
-  - GA4GH WES 1.1.0 服务器界面: reference/ga4gh-wes.md
-  - Web 系统架构: reference/web-system-architecture.md
-  - AI 翻译层: reference/ai-translation.md
-  - AI 驱动的 CLI: reference/ai-cli.md
-  - 评估 AI 功能: reference/ai-eval.md
-  - 自定义技能: reference/custom-skills.md
-  - 诊断引擎: reference/diagnostics-engine.md
-  - 云存储: reference/cloud-storage.md
-  - 插件系统: reference/plugin-system.md
-  - 术语表: reference/glossary.md
-  - 安全模型: reference/security.md
-  - 许可证模型: reference/license.md
+  - 架构与设计概览: reference/index.md
+  - 工作流语言:
+    - 工作流格式: reference/workflow-format.md
+    - 通配符: reference/wildcards.md
+    - 工作流版本化: reference/versioning.md
+  - 执行引擎:
+    - 系统架构: reference/architecture.md
+    - DAG 引擎: reference/dag-engine.md
+    - 环境系统: reference/environment-system.md
+    - 执行后端: reference/execution-backends.md
+    - 云存储: reference/cloud-storage.md
+    - 插件系统: reference/plugin-system.md
+    - 诊断引擎: reference/diagnostics-engine.md
+    - 报告系统: reference/reporting-system.md
+    - '`graph` 子命令：使用者角色、粒度阶梯与导出设计': reference/graph-subcommand.md
+  - Web、API 与编辑器:
+    - Web API: reference/web-api.md
+    - Web 系统架构: reference/web-system-architecture.md
+    - GA4GH WES 1.1.0 服务器界面: reference/ga4gh-wes.md
+    - Webhook 通知: reference/webhook.md
+    - DAG 编辑 API: reference/dag-edit-api.md
+    - VS Code 扩展: reference/vscode-extension.md
+  - AI 助手:
+    - AI 驱动的 CLI: reference/ai-cli.md
+    - AI 翻译层: reference/ai-translation.md
+    - 评估 AI 功能: reference/ai-eval.md
+    - 自定义技能: reference/custom-skills.md
+  - 安全与参考资料:
+    - 安全模型: reference/security.md
+    - 许可证模型: reference/license.md
+    - 术语表: reference/glossary.md
+    - 中国网络镜像源: reference/china-mirrors.md
 - 部署:
   - 环境变量: reference/environment-variables.md
   - 部署模式: how-to/deploy-modes.md
@@ -177,3 +191,7 @@ nav:
 - 开发:
   - 贡献指南: development/contributing.md
   - 更新日志: development/changelog.md
+- 项目:
+  - 愿景：可验证、AI 原生的科学工作流: vision.md
+  - oxo-flow 科学分析: SKILL.md
+  - Community: https://oxo-flow-community.github.io/

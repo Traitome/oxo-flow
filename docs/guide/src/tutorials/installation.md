@@ -7,16 +7,94 @@ This guide covers all the ways to install the `oxo-flow` binary on your system.
 ## Requirements
 
 - **Operating system**: Linux (x86_64, aarch64) or macOS (Apple Silicon, Intel)
-- **Disk space**: ~28 MB for the binary (the release tarballs are
-  ~10–12 MB compressed)
-- **Optional**: Rust toolchain (1.98+) if building from source
+- **Disk space**: the v0.38.1 release tarballs are 14–17 MB compressed and
+  unpack to a single `oxo-flow` binary of about 38 MB
+- **Optional**: Rust toolchain (1.98+) if installing with Cargo or building from source
 
 !!! note "Runtime dependencies"
     oxo-flow itself has no runtime dependencies — it is a single static binary. However, the *tools your workflows call* (e.g., `bwa`, `samtools`, `GATK`) must be available either on your `$PATH` or through an environment manager (conda, docker, etc.) declared in your `.oxoflow` file.
 
 ---
 
-## Option 1 — Install with Cargo (recommended)
+## Option 1 — Install from a Pre-built Binary
+
+Pre-built binaries are available from the [GitHub Releases](https://github.com/Traitome/oxo-flow/releases) page.
+
+=== "Linux (x86_64)"
+
+    ```bash
+    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
+    tar xzf oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
+    chmod +x oxo-flow
+    mv oxo-flow ~/.local/bin/
+    ```
+
+=== "Linux (aarch64)"
+
+    ```bash
+    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
+    tar xzf oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
+    chmod +x oxo-flow
+    mv oxo-flow ~/.local/bin/
+    ```
+
+=== "macOS (Apple Silicon)"
+
+    ```bash
+    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
+    tar xzf oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
+    chmod +x oxo-flow
+    mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
+    ```
+
+=== "macOS (Intel)"
+
+    ```bash
+    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
+    tar xzf oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
+    chmod +x oxo-flow
+    mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
+    ```
+
+The two `latest` convenience assets — `oxo-flow-latest-x86_64-unknown-linux-gnu.tar.gz` and `oxo-flow-latest-aarch64-apple-darwin.tar.gz` — are published only for those two targets; every other platform uses the versioned filenames above.
+
+??? note "Verify the download and other targets"
+
+    **Verify the download** against `SHA256SUMS.txt` (published with every
+    release):
+
+    ```bash
+    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/SHA256SUMS.txt
+    sha256sum -c SHA256SUMS.txt --ignore-missing     # Linux
+    shasum -a 256 -c SHA256SUMS.txt --ignore-missing # macOS
+    ```
+
+    **Other targets**: `gnu` builds need glibc, `musl` builds are statically
+    linked (Alpine, containers), and `armv7` covers 32-bit ARM. Desktop
+    users may prefer the `.deb` / `.rpm` / `.AppImage` / `.dmg` bundles —
+    see [Desktop App Packaging](../how-to/desktop-app.md).
+
+---
+
+## Option 2 — Install with Conda
+
+oxo-flow is packaged on bioconda as `oxo-flow-cli`:
+
+```bash
+conda install -c bioconda oxo-flow-cli
+```
+
+`mamba install -c bioconda oxo-flow-cli` works the same way.
+
+> **Version caveat** — the bioconda recipe can lag a freshly cut release
+> while the bot recipe update lands. Check `conda search -c bioconda
+> oxo-flow-cli` for the currently delivered version; if it is behind the
+> release notes you need, install from the pre-built binaries above or
+> `cargo install oxo-flow-cli` (crates.io).
+
+---
+
+## Option 3 — Install with Cargo
 
 ### Step 1 — Install the Rust toolchain
 
@@ -36,6 +114,7 @@ cargo install oxo-flow-cli
 This builds the latest published release and places the `oxo-flow` binary in `~/.cargo/bin/`.
 
 **Verify PATH**: Ensure `~/.cargo/bin/` is in your `$PATH`. You can check with:
+
 ```bash
 echo $PATH | grep -q ".cargo/bin" || echo 'Add to PATH: export PATH="$HOME/.cargo/bin:$PATH"'
 ```
@@ -52,81 +131,12 @@ oxo-flow --version
 
 ---
 
-## Option 2 — Build from Source
-
-Clone the repository and build the workspace:
-
-```bash
-git clone https://github.com/Traitome/oxo-flow.git
-cd oxo-flow
-cargo build --release --workspace
-```
-
-!!! note "`--workspace` is required"
-    The repo root is also a library package (the integration tests). A bare
-    `cargo build --release` compiles only that package and produces **no**
-    `target/release/oxo-flow` — pass `--workspace` to build every crate.
-
-The binary is at `target/release/oxo-flow`. Copy it to a directory on your `$PATH`:
-
-```bash
-cp target/release/oxo-flow ~/.local/bin/
-```
-
-### Development build
-
-For faster compile times during development (without optimizations):
-
-```bash
-cargo build --workspace
-# Binary at: target/debug/oxo-flow
-```
-
----
-
-## Option 3 — Download Pre-built Binary
-
-Pre-built binaries are available from the [GitHub Releases](https://github.com/Traitome/oxo-flow/releases) page.
-
-=== "Linux (x86_64)"
-
-    ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
-    tar xzf oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
-    chmod +x oxo-flow
-    mv oxo-flow ~/.local/bin/
-    ```
-
-=== "macOS (Apple Silicon)"
-
-    ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
-    tar xzf oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
-    chmod +x oxo-flow
-    mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
-    ```
-
-**Verify the download** against `SHA256SUMS.txt` (published with every
-release):
-
-```bash
-curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/SHA256SUMS.txt
-sha256sum -c SHA256SUMS.txt --ignore-missing
-```
-
-**Other targets**: `gnu` builds need glibc, `musl` builds are
-statically linked (Alpine, containers), and `armv7` covers 32-bit ARM.
-Desktop users may prefer the `.deb` / `.rpm` / `.AppImage` /
-`.dmg` bundles — see [Desktop App Packaging](../how-to/desktop-app.md).
-
----
-
 ## Option 4 — Run with Docker
 
 Images are published to GitHub Container Registry automatically on every release and every push to `main`.
 Release images are multi-arch (`linux/amd64` + `linux/arm64`) and are assembled from the
 SHA256-verified release binaries. `:latest` moves only after the release image passes a health
-smoke test, `:<major.minor>` (e.g. `:0.32`) tracks the newest patch of a minor line, and `:main`
+smoke test, `:<major.minor>` (e.g. `:0.38`) tracks the newest patch of a minor line, and `:main`
 is a multi-arch dev build compiled from source:
 
 ```bash
@@ -165,6 +175,38 @@ provider recipes, is [Environment Variables](../reference/environment-variables.
     volume to keep it across restarts: `-v oxo-flow-data:/app/data`. The image
     runs as UID 1000 — make sure the mounted host directory is writable by that
     user.
+
+---
+
+## Option 5 — Build from Source
+
+Clone the repository and build the workspace:
+
+```bash
+git clone https://github.com/Traitome/oxo-flow.git
+cd oxo-flow
+cargo build --release --workspace
+```
+
+!!! note "`--workspace` is required"
+    The repo root is also a library package (the integration tests). A bare
+    `cargo build --release` compiles only that package and produces **no**
+    `target/release/oxo-flow` — pass `--workspace` to build every crate.
+
+The binary is at `target/release/oxo-flow`. Copy it to a directory on your `$PATH`:
+
+```bash
+cp target/release/oxo-flow ~/.local/bin/
+```
+
+### Development build
+
+For faster compile times during development (without optimizations):
+
+```bash
+cargo build --workspace
+# Binary at: target/debug/oxo-flow
+```
 
 ---
 

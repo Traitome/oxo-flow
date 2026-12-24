@@ -38,6 +38,26 @@ dependencies:
   - multiqc=1.35
 ```
 
+!!! note "The engine creates the conda environment on first run"
+    You do not need to create the environment yourself. Before a rule runs,
+    oxo-flow sets up its declared environment with
+    `conda env create -n <env> -f <yaml>` (falling back to
+    `conda env update -n <env> -f <yaml>` when the environment already
+    exists). For a file-backed spec the environment name is
+    `<name>-<hash8>` — the YAML `name:` field (here `qc`, falling back to the
+    file stem) plus 8 hex characters from the spec's SHA-256, so
+    `envs/qc.yaml` resolves to an environment named `qc-<hash8>` and two
+    different specs never share one.
+
+    Check readiness before running with `oxo-flow env check qc-pipeline.oxoflow`:
+    it resolves each rule's backend on this host and prints one line per rule,
+    for example `  ✓ fastqc_raw (conda)`. It exits `1` when a backend is
+    unavailable (for example `✗ fastqc_raw — environment error (conda): conda is
+    not installed or not in PATH`), and it reports readiness only — the
+    environment is created by `run`, not by `env check` or `validate`. See
+    [Environment System](../reference/environment-system.md#validation) for the
+    exact setup and resolution rules.
+
 ---
 
 ## 3. Write the workflow
@@ -231,15 +251,18 @@ IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII
 ```bash
 oxo-flow validate qc-pipeline.oxoflow
 # ✓ qc-pipeline.oxoflow — 4 rules, 3 dependencies
+#   environments: conda=4
 
 oxo-flow dry-run qc-pipeline.oxoflow
 ```
 
 ```
-oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
+Info: Using workflow file: qc-pipeline.oxoflow
 INFO Auto-discovered 2 samples from pattern 'raw_data/{sample}_R1.fastq.gz'
+⚠ no checkpoint at ./.oxo-flow/checkpoint.json — treating every rule as never completed
 Plan: would run: 7 | skip: 0 | completed: 0 (DAG size: 7)
-  1. fastp_trim_auto-discovered_sample1
+Sample readiness: 2/2 complete, 0 waiting
+  1. fastp_trim_auto-discovered_sample1  [run: never completed]
      threads=4
      env=conda
      memory=8G
@@ -247,37 +270,37 @@ Plan: would run: 7 | skip: 0 | completed: 0 (DAG size: 7)
      command: mkdir -p results/trimmed
 fastp --in1 raw_data/sample1_R1.fastq.gz --in2 raw_data/sample1_R2.fastq.gz --out1 results/trimmed/sample1_R1.fastq.gz --out2 results/trimmed/sample1_R2.fastq.gz --html results/trimmed/sample1_fastp.html --json results/trimmed/sample1_fastp.json --thread 4
 
-  2. fastp_trim_auto-discovered_sample2
+  2. fastp_trim_auto-discovered_sample2  [run: never completed]
      threads=4
      env=conda
      memory=8G
      outputs: ["results/trimmed/sample2_R1.fastq.gz", "results/trimmed/sample2_R2.fastq.gz", ...]
 
-  3. fastqc_raw_auto-discovered_sample1
+  3. fastqc_raw_auto-discovered_sample1  [run: never completed]
      threads=4
      env=conda
      memory=8G
      outputs: ["results/fastqc/sample1_R1_fastqc.html", ...]
 
-  4. fastqc_raw_auto-discovered_sample2
+  4. fastqc_raw_auto-discovered_sample2  [run: never completed]
      threads=4
      env=conda
      memory=8G
      outputs: ["results/fastqc/sample2_R1_fastqc.html", ...]
 
-  5. fastqc_trimmed_auto-discovered_sample1
+  5. fastqc_trimmed_auto-discovered_sample1  [run: never completed]
      threads=4
      env=conda
      memory=8G
      outputs: ["results/fastqc_trimmed/sample1_R1_fastqc.html", ...]
 
-  6. fastqc_trimmed_auto-discovered_sample2
+  6. fastqc_trimmed_auto-discovered_sample2  [run: never completed]
      threads=4
      env=conda
      memory=8G
      outputs: ["results/fastqc_trimmed/sample2_R1_fastqc.html", ...]
 
-  7. multiqc
+  7. multiqc  [run: never completed]
      threads=2
      env=conda
      memory=8G
@@ -292,7 +315,7 @@ Summary: 7 rules, total 26 threads declared, max 4 threads/rule
 To execute:  oxo-flow run qc-pipeline.oxoflow -j 2
 ```
 
-The dry-run has expanded the `{sample}` wildcard into per-sample tasks: the three per-sample rules became one task per discovered sample (`_auto-discovered_sample1`, `_auto-discovered_sample2`), while `multiqc` — whose inputs and outputs contain no `{sample}` — stays a single task: 7 tasks in total. (The transcript above is abridged — real output also prints a checkpoint line, per-task `input ✓/✗` status for concrete paths, and a `command:` line for every task.) A missing required source input that no rule produces — or an E011-blocked shell — fails `dry-run` too (exit non-zero, the same refusal `run` reports, with the plan still printed for inspection and no suggested run command); optional rules with absent inputs are classified as skipped and keep the plan runnable.
+The dry-run has expanded the `{sample}` wildcard into per-sample tasks: the three per-sample rules became one task per discovered sample (`_auto-discovered_sample1`, `_auto-discovered_sample2`), while `multiqc` — whose inputs and outputs contain no `{sample}` — stays a single task: 7 tasks in total. (The transcript above is abridged — the real output also prints a full `outputs:` list and a `command:` line for every task.) A missing required source input that no rule produces — or an E011-blocked shell — fails `dry-run` too (exit non-zero, the same refusal `run` reports, with the plan still printed for inspection and no suggested run command); optional rules with absent inputs are classified as skipped and keep the plan runnable.
 
 !!! warning "`validate` warns; it does not gate"
 
@@ -304,7 +327,7 @@ The dry-run has expanded the `{sample}` wildcard into per-sample tasks: the thre
     line. Read them: `run` is what fails — it exits non-zero when a rule's
     input is absent or its wildcards cannot be bound.
 
-!!! warning "Aggregation rules must not expand per sample"
+??? warning "Aggregation rules must not expand per sample"
 
     Earlier versions of this tutorial keyed `multiqc`'s inputs to a `{sample}`
     wildcard. That made the aggregation expand to one task per sample — and
@@ -337,7 +360,7 @@ The dry-run has expanded the `{sample}` wildcard into per-sample tasks: the thre
     `SCI-AGG-RACE` preflight warning suggesting `expand_inputs`; `oxo-flow
     validate` reports the same warning before a dry-run or run is needed.
 
-The suggested `-j 2` comes from dividing the machine's CPU threads by the workflow's maximum per-rule thread declaration (10 / 4 → 2, rounded down) — running more jobs than that would oversubscribe the CPU. If your rules are I/O-bound you can raise it.
+The suggested `-j` is computed per parallel wave of the expanded DAG, not from one global division: for each wave, host CPU threads ÷ the heaviest rule in that wave, bounded by the wave's width (the number of tasks in the wave), clamped to at least 1; the suggestion is the maximum across waves (capped by `[resource_budget] max_jobs` if set). With 10 host threads, wave 0 above (two `fastp_trim` + two `fastqc_raw`, 4 threads each, width 4) gives min(10 / 4, 4) = 2; the later waves give 2 and 1, so the suggestion is 2 — running more jobs than that would oversubscribe the CPU. If your rules are I/O-bound you can raise it; `-j 0` lets `run` resolve that same auto suggestion itself.
 
 !!! note "Listing order reflects parallel levels"
     `fastp_trim` and `fastqc_raw` are listed adjacent because they are independent and will run **in parallel** at the same DAG level. Rules within a level are sorted alphabetically; `fastqc_trimmed` waits for `fastp_trim`, and `multiqc` waits for all three.
@@ -350,6 +373,27 @@ The suggested `-j 2` comes from dividing the machine's CPU threads by the workfl
 oxo-flow graph qc-pipeline.oxoflow
 ```
 
+```
+┌──────────────────────────────────────────────┐
+│  Workflow DAG: 4 rules, 3 dependencies       │
+│  Depth: 3, Width: 2, Critical path: 3 steps  │
+└──────────────────────────────────────────────┘
+
+Level 0 (parallel: 2 rules)
+┌─── fastp_trim
+└─── fastqc_raw
+     │
+     ▼
+Level 1 (sequential)
+     fastqc_trimmed [depends: fastp_trim]
+     │
+     ▼
+Level 2 (sequential)
+     multiqc [depends: fastqc_raw, fastqc_trimmed]
+
+Critical path: fastp_trim → fastqc_trimmed → multiqc
+```
+
 ---
 
 ## 8. Run with parallel execution
@@ -358,7 +402,7 @@ oxo-flow graph qc-pipeline.oxoflow
 oxo-flow run qc-pipeline.oxoflow -j 2
 ```
 
-The `-j 2` flag allows up to 2 jobs to run concurrently — matching the suggestion from dry-run (machine threads ÷ per-rule threads). oxo-flow will execute the four independent level-0 tasks (two `fastp_trim`, two `fastqc_raw`) two at a time, then the two `fastqc_trimmed` tasks, then the single `multiqc` task (which re-scans the whole `results/` tree, so its report covers both samples).
+The `-j 2` flag allows up to 2 jobs to run concurrently — matching the suggestion dry-run printed from this machine's thread count. oxo-flow will execute the four independent level-0 tasks (two `fastp_trim`, two `fastqc_raw`) two at a time, then the two `fastqc_trimmed` tasks, then the single `multiqc` task (which re-scans the whole `results/` tree, so its report covers both samples). The first run also creates the declared `qc-<hash8>` conda environment.
 
 !!! note "The QC numbers themselves are meaningless"
     The reads are synthetic 60 bp sequences, so FastQC/fastp run to

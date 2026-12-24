@@ -17,6 +17,20 @@ SECTION_LABELS = {
     "Architecture & Design": "架构与设计",
     "Deployment": "部署",
     "Development": "开发",
+    "Project": "项目",
+    "Authoring Workflows": "编写工作流",
+    "Running & Operating": "运行与运维",
+    "Core Execution": "核心执行",
+    "Authoring & Validation": "编写与校验",
+    "Environments & Cluster": "环境与集群",
+    "Analysis & Reporting": "分析与报告",
+    "Data & Graph": "数据与图结构",
+    "Platform & Web": "平台与 Web",
+    "Workflow Language": "工作流语言",
+    "Execution Engine": "执行引擎",
+    "Web, API & Editors": "Web、API 与编辑器",
+    "AI Companion": "AI 助手",
+    "Security & Reference": "安全与参考资料",
 }
 
 PAGE_LABELS = {

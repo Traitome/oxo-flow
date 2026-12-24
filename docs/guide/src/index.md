@@ -2,28 +2,54 @@
 
 **oxo-flow** is a Rust-native bioinformatics pipeline engine for verifiable, AI-native science. It compiles declarative TOML workflows into a static Directed Acyclic Graph, manages software environments automatically, and runs jobs in parallel — all from a single, fast binary, with no Python or JVM runtime for the engine itself. Bioinformatics tools, containers, and environment managers remain explicit external dependencies.
 
+## Try it now
+
+You need `oxo-flow` on your `PATH` — see [Installation](./tutorials/installation.md) if it is not there yet. Then, in any empty directory:
+
 ```bash
-# Define your workflow in TOML
-cat pipeline.oxoflow
-
-# Execute it
-oxo-flow run pipeline.oxoflow -j 8
+oxo-flow init my-pipeline
+cd my-pipeline
+oxo-flow validate my-pipeline.oxoflow
+oxo-flow run my-pipeline.oxoflow
 ```
 
+`init` scaffolds a one-rule starter project and prints what it created:
+
 ```
-oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
-DAG: 5 rules in dependency order
-  1. fastqc
-  2. trim_reads
-  3. bwa_align
-  4. sort_bam
-  5. call_variants
-  Running: fastqc
-  ✓ fastqc (3.2s)
-  ⋮
-Done: 5 succeeded, 0 skipped, 0 failed
-✓ 9 output files verified (3.4GB total)
+✓ Created new project at my-pipeline
+  my-pipeline/my-pipeline.oxoflow
+  my-pipeline/envs/example.yaml
+  my-pipeline/scripts/example.sh
+  my-pipeline/data/input.txt
+  my-pipeline/.gitignore
+
+  Next steps: To run your first workflow:
+    cd my-pipeline
+    oxo-flow run my-pipeline.oxoflow
 ```
+
+`validate` checks the workflow and reports its size:
+
+```
+✓ my-pipeline.oxoflow — 1 rule, 0 dependencies
+```
+
+`run` executes the single `hello_world` rule:
+
+```
+Info: Using workflow file: my-pipeline.oxoflow
+DAG: 1 rules in dependency order
+  1. hello_world
+  Running: hello_world
+  ✓ hello_world (0.0s)
+
+Done: 1 succeeded, 0 skipped, 0 failed
+```
+
+The rule writes `Hello from oxo-flow!` to `results/example_output.txt`. That is the whole loop: **declare rules in TOML → validate → run**. The [Quick Start](./tutorials/quickstart.md) builds a two-rule workflow on top of it, and [Your First Workflow](./tutorials/first-workflow.md) builds a real FASTQ quality-control pipeline.
+
+!!! note "About the transcripts on this page"
+    The outputs above were captured with stderr redirected to a pipe (CI, `nohup`, log capture) and with timestamped `INFO` log lines removed for readability. On an interactive terminal, commands also print a version banner and an animated progress bar in place of the `Running:` / `✓` lines. The command text, paths, and summary lines are identical.
 
 ---
 
@@ -44,7 +70,7 @@ oxo-flow is a high-performance workflow engine built from the ground up in Rust 
 | Capability | Description |
 |---|---|
 | **DAG engine** | Automatic dependency resolution, topological sorting, cycle detection, and parallel execution of independent rules |
-| **AI Companion & Scientist Team** | Engine-validated pipeline generation and refinement, domain diagnostic patterns, experimental repair proposals, and a multi-agent review profile |
+| **AI Companion & Scientist Team** | Engine-validated pipeline generation and refinement, 31 domain diagnostic patterns, experimental repair proposals, and a multi-agent review profile |
 | **Disk-pressure & scratch safety** | Multi-stage runtime disk-pressure guard (Normal → Reclaim → Hold → Abort) with cascade reclamation, plus global `tmp_dir` scratch isolation |
 | **Cryptographic provenance** | With `--provenance`, run checkpoints record SHA-256 output checksums on both the local and cluster execution paths, plus configuration fingerprints and protected data tree audits (`protected_data_trees`); recorded checksums take precedence, with fragile file timestamps (`mtime`) demoted to a bounded fallback |
 | **Environment management** | First-class support for 8 backends: conda, mamba, pixi, docker, singularity, venv, system, HPC modules — per rule |
@@ -54,6 +80,31 @@ oxo-flow is a high-performance workflow engine built from the ground up in Rust 
 | **Container packaging** | Bundle workflows with their environment files and container references (`publish` / `pull`) for portable execution; building and verifying the images themselves remain external |
 | **Cluster backends** | Submit jobs to SLURM, PBS, SGE, LSF, Kubernetes, AWS Batch, GCP Batch, and Tencent Batch clusters with resource-aware scheduling; `run --profile` folds terminal verdicts into the checkpoint as jobs settle and re-queues interrupted rules on restart, `cluster status --json` / `cluster logs` map scheduler ids back to rule instances, and `[engine] dispatch_order = "sample"` orders equal-priority ties by sample so a sample's stages run adjacent (priority aging still applies) |
 | **Wildcard expansion** | `{sample}`, `{chr}` patterns that expand automatically from inputs or config |
+
+---
+
+## How to Use This Guide
+
+This documentation follows the [Diátaxis](https://diataxis.fr/) framework. Pick the section that matches what you need right now:
+
+| If you want to… | Start here |
+|---|---|
+| Learn oxo-flow from zero, step by step | [Tutorials](./tutorials/index.md) — Installation, Quick Start, Your First Workflow, and three more guided lessons |
+| Learn by reading worked examples | [Workflow Gallery](./gallery/index.md) — 17 validated workflows from hello-world to multi-omics integration |
+| Solve a specific task | [How-to Guides](./how-to/index.md) — task-oriented recipes for authoring, operating, and troubleshooting runs |
+| Look up a command, option, or exit code | [Command Reference](./commands/index.md) — all 41 CLI subcommands, grouped by task |
+| Understand how something works | [Architecture & Design](./reference/index.md) — the workflow language, DAG engine, environments, web platform, and AI companion |
+
+### If you are new to oxo-flow
+
+Start with the [Tutorials](./tutorials/index.md) in order:
+
+1. [Installation](./tutorials/installation.md) — install the binary
+2. [Quick Start](./tutorials/quickstart.md) — run your first workflow in 5 minutes
+3. [Your First Workflow](./tutorials/first-workflow.md) — build a pipeline from scratch
+4. [Writing Custom Scripts](./tutorials/custom-scripts.md) — embed Python, R, and Bash scripts
+5. [Environment Management](./tutorials/environment-management.md) — conda, mamba, pixi, docker, singularity, venv, system, HPC modules
+6. [Variant Calling Pipeline](./tutorials/variant-calling.md) — complete NGS analysis
 
 ---
 
@@ -88,75 +139,16 @@ The research program behind this bet is organized around four design bets — **
 
 ## Who Is This For?
 
-**Bioinformaticians** who build and maintain analysis pipelines — oxo-flow gives you a fast workflow engine with clear error messages, explicit reproducibility controls, and no Python or JVM runtime dependency for the engine itself.
-
-**Research laboratories and core facilities** running genomics workflows — the reporting system records execution evidence (engine version, workflow checksum, checkpoint provenance), and container/environment references make the software stack explicit and portable.
-
-**Researchers** who need reproducible science — the engine records execution evidence and supports pinned environments, but identical biological results still require controlled inputs, references, software, commands, hardware, and external services.
-
-**Core facility staff** managing multi-sample, multi-assay workloads — the DAG engine and cluster backends handle parallelism and resource scheduling automatically.
-
----
-
-## How to Use This Guide
-
-This documentation follows the [Diátaxis](https://diataxis.fr/) framework and is organized into four sections:
-
-### If you are new to oxo-flow
-
-Start with the **Tutorials** in order:
-
-1. [Installation](./tutorials/installation.md) — install the binary
-2. [Quick Start](./tutorials/quickstart.md) — run your first workflow in 5 minutes
-3. [Your First Workflow](./tutorials/first-workflow.md) — build a pipeline from scratch
-4. [Writing Custom Scripts](./tutorials/custom-scripts.md) — embed Python, R, and Bash scripts
-5. [Variant Calling Pipeline](./tutorials/variant-calling.md) — complete NGS analysis
-6. [Environment Management](./tutorials/environment-management.md) — conda, mamba, pixi, docker, singularity, venv, system, HPC modules
-
-### If you want to learn by example
-
-Explore the **[Workflow Gallery](./gallery/index.md)** — 17 curated workflows from hello-world to multi-omics integration and applied study designs, each with validation output, DAG visualizations, and scientific context:
-
-1. [Hello World](./gallery/hello-world.md) ⭐ — Minimal rule structure
-2. [File Pipeline](./gallery/file-pipeline.md) ⭐⭐ — Multi-rule dependencies
-3. [Parallel Samples](./gallery/parallel-samples.md) ⭐⭐ — Wildcard expansion
-4. [Scatter-Gather](./gallery/scatter-gather.md) ⭐⭐⭐ — Parallel chunk processing
-5. [Environment Management](./gallery/environment-mgmt.md) ⭐⭐⭐ — Per-rule isolation
-6. [RNA-seq Quantification](./gallery/rnaseq.md) ⭐⭐⭐⭐ — Transcriptomics pipeline
-7. [WGS Germline Calling](./gallery/wgs-germline.md) ⭐⭐⭐⭐⭐ — GATK best practices
-8. [Multi-Omics Integration](./gallery/multiomics.md) ⭐⭐⭐⭐⭐ — WGS + RNA-seq + Methylation
-9. [Single-Cell RNA-seq](./gallery/single-cell-rnaseq.md) ⭐⭐⭐⭐ — scRNA-seq analysis
-10. [Transform Operator](./gallery/transform-operator.md) ⭐⭐⭐ — Unified scatter-gather
-11. [Conditional Execution](./gallery/conditional-workflow.md) ⭐⭐⭐ — `when`-gated WGS/WES branches
-12. [Cohort Analysis](./gallery/cohort-analysis.md) ⭐⭐⭐⭐ — Multi-group cohorts and QC aggregation
-13. [Germline Variant Calling](./gallery/simple-variant-calling.md) ⭐⭐⭐⭐ — Per-sample GATK chain
-14. [Paired Experiment-Control](./gallery/paired-experiment-control.md) ⭐⭐⭐⭐⭐ — Single-pair somatic calling
-15. [Paired Experiment-Control (Pairs)](./gallery/paired-experiment-control-pairs.md) ⭐⭐⭐⭐⭐ — `[[pairs]]`-scaled somatic calling
-16. [16S Amplicon (QIIME2)](./gallery/16s-qiime2.md) ⭐⭐⭐⭐ — Amplicon denoising and diversity
-17. [Typed Variant Calling](./gallery/typed-variant-calling.md) ⭐⭐⭐⭐ — `[types.*]` contracts on every crossing edge
-
-### If you need to accomplish a specific task
-
-Jump to the **How-to Guides**:
-
-- [Create a Workflow](./how-to/create-workflow.md)
-- [Use Environments](./how-to/use-environments.md)
-- [Run on a Cluster](./how-to/run-on-cluster.md)
-- [Generate Reports](./how-to/generate-reports.md)
-
-### If you need exact syntax and options
-
-See the **Command Reference** for all 41 CLI subcommands with usage, options, and examples, or the [VS Code Extension](./reference/vscode-extension.md) reference for the first-party editor integration.
-
-### If you want the full technical details
-
-See **Architecture & Design** for in-depth documentation of the DAG engine, environment system, `.oxoflow` format specification, and web API.
+- **Bioinformaticians** who build and maintain analysis pipelines — oxo-flow gives you a fast workflow engine with clear error messages, explicit reproducibility controls, and no Python or JVM runtime dependency for the engine itself.
+- **Research laboratories and core facilities** running genomics workflows — the reporting system records execution evidence (engine version, workflow checksum, checkpoint provenance), and container/environment references make the software stack explicit and portable.
+- **Researchers** who need reproducible science — the engine records execution evidence and supports pinned environments, but identical biological results still require controlled inputs, references, software, commands, hardware, and external services.
+- **Core facility staff** managing multi-sample, multi-assay workloads — the DAG engine and cluster backends handle parallelism and resource scheduling automatically.
 
 ---
 
 ## Quick Example
 
-Here is a complete workflow that aligns paired-end reads and sorts the output:
+Here is a complete workflow that aligns paired-end reads and indexes the output:
 
 ```toml
 # align.oxoflow
@@ -193,41 +185,30 @@ shell = "samtools index {input}"
 
 `{sample}` is a wildcard: `sample_pattern` tells oxo-flow to discover one sample per matching read file (`S1_R1.fastq.gz`, `S2_R1.fastq.gz`, … become one `bwa_align` task per sample). See [Wildcards](./reference/wildcards.md) for the other expansion sources.
 
-Run it:
+With your read files, reference, and `envs/samtools.yaml` in place, run it:
 
 ```bash
-# Validate the workflow
 oxo-flow validate align.oxoflow
-
-# Preview the execution plan
 oxo-flow dry-run align.oxoflow
-
-# Execute (dry-run prints a suggested -j; the resource pool also
-# schedules by thread capacity, so jobs queue instead of oversubscribing)
 oxo-flow run align.oxoflow -j 1
-
-# Visualize the DAG (write the dot description, then render it)
 oxo-flow graph -f dot -o dag.dot align.oxoflow
-dot -Tpng -o dag.png dag.dot
 ```
 
+`dry-run` prints a suggested `-j`; the resource pool also schedules by thread capacity, so jobs queue instead of oversubscribing. `graph` writes the DOT description to a file (or redirect stdout) so it is not mixed with run logs.
+
 !!! note "stdout is for machines, stderr is for humans"
-    Progress, warnings, and log lines go to **stderr**; **stdout** is
-    reserved for machine-readable output — `--json`, `graph --format dot`,
-    and every `--format`/`-o` deliverable. That is why the `graph` example
-    above writes the DOT to a file with `-o` (or redirect stdout) instead of
-    mixing it with run logs.
+    Progress, warnings, and log lines go to **stderr**; **stdout** is reserved for machine-readable output — `--json`, `graph --format dot`, and every `--format`/`-o` deliverable.
 
 ---
 
 ## Key Concepts
 
-If you are new to pipeline engines, here are the three core concepts used in oxo-flow:
-
 ### Workflow
+
 A **Workflow** is the entire pipeline definition (usually a `.oxoflow` file). It contains a collection of rules, configuration settings, and software requirements.
 
 ### Rule
+
 A **Rule** is a single processing step. It defines:
 
 - **Input**: The files needed to run (e.g., raw reads).
@@ -236,6 +217,7 @@ A **Rule** is a single processing step. It defines:
 - **Environment**: The software tools needed (e.g., a specific Conda environment).
 
 ### DAG (Directed Acyclic Graph)
+
 A **DAG** is a mathematical representation of your workflow. It is a "map" that shows how rules are connected by their inputs and outputs. oxo-flow builds this map automatically to determine which rules can run in parallel and which must wait for others to finish.
 
 ---

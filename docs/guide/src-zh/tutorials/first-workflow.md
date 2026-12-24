@@ -43,6 +43,22 @@ dependencies:
   - multiqc=1.35
 ```
 
+!!! note "引擎会在首次运行时创建 conda 环境"
+    你不需要自己创建环境。在规则运行之前，
+    oxo-flow 会用
+    `conda env create -n <env> -f <yaml>` 搭建其声明的环境（如果环境已存在，则回退为
+    `conda env update -n <env> -f <yaml>`）。对于基于文件的规范，环境名是
+    `<name>-<hash8>`——YAML 中的 `name:` 字段（这里是 `qc`，缺失时回退为
+    文件名主干）加上规范 SHA-256 的 8 个十六进制字符，因此
+    `envs/qc.yaml` 解析为名为 `qc-<hash8>` 的环境，两种不同的规范绝不会共享同一个环境。
+
+    运行前可用 `oxo-flow env check qc-pipeline.oxoflow` 检查就绪情况：
+    它会在此主机上解析每条规则的后端，并为每条规则打印一行，
+    例如 `  ✓ fastqc_raw (conda)`。当某个后端不可用时它退出 `1`（例如 `✗ fastqc_raw — environment error (conda): conda is
+    not installed or not in PATH`），并且它只报告就绪情况——
+    环境由 `run` 创建，而不是由 `env check` 或 `validate` 创建。确切的搭建与解析规则见
+    [环境系统](../reference/environment-system.md#validation)。
+
 ---
 
 ## 3. 编写工作流 {#3-write-the-workflow}
@@ -163,17 +179,17 @@ graph TD
 ```
 
 - `fastqc_raw` 和 `fastp_trim` 可以并行运行（彼此无依赖）
-- `fastqc_trimmed` 依赖 `fastp_trim` 的输出 —— 因为其 `input` 文件与 `fastp_trim` 的 `output` 文件匹配，自动推断
-- `multiqc` 聚合两轮质控 —— 两个输入分别是 `fastqc_raw` 和 `fastqc_trimmed` 生成的 `sample1` 报告。注意，`fastp_trim` 与 `multiqc` **没有直接边**：修剪后的数据本身不是 multiqc 输入；multiqc 通过 `fastqc_trimmed` 的传递依赖隐式等待它。由于 `multiqc` 的输入和输出都不含 `{sample}`，它保持为**单个任务**，等待两个逐样本质控分支。
+- `fastqc_trimmed` 依赖 `fastp_trim` 的输出——因为其 `input` 文件与 `fastp_trim` 的 `output` 文件匹配，自动推断
+- `multiqc` 聚合两轮质控——两个输入分别是 `fastqc_raw` 和 `fastqc_trimmed` 生成的 `sample1` 报告。注意，`fastp_trim` 与 `multiqc` **没有直接边**：修剪后的数据本身不是 multiqc 输入；multiqc 通过 `fastqc_trimmed` 的传递依赖隐式等待它。由于 `multiqc` 的输入和输出都不含 `{sample}`，它保持为**单个任务**，等待两个逐样本质控分支。
 
 !!! tip "并行调度"
-    引擎不会串行化整条流水线。`fastqc_raw` 会**立即与 `fastp_trim` 并行启动** —— 它从不等待修剪数据。只有 `fastqc_trimmed` 等待 `fastp_trim` 完成，`multiqc` 等待两轮质控。在多核机器上，原始质控和修剪同时运行。
+    引擎不会串行化整条流水线。`fastqc_raw` 会**立即与 `fastp_trim` 并行启动**——它从不等待修剪数据。只有 `fastqc_trimmed` 等待 `fastp_trim` 完成，`multiqc` 等待两轮质控。在多核机器上，原始质控和修剪同时运行。
 
 !!! info "两种依赖机制"
     oxo-flow 支持两种依赖声明方式：
 
-    1. **基于文件（自动）** —— 如果规则 B 的 `input` 与规则 A 的 `output` 匹配，则自动推断依赖边。本教程只使用此机制：`fastp_trim → fastqc_trimmed`（修剪后的 reads）和 `fastqc_raw / fastqc_trimmed → multiqc`（质控报告）。
-    2. **`depends_on`（显式）** —— 列出必须先完成的规则名称，即使不存在直接文件匹配。适用于无输出的设置规则：
+    1. **基于文件（自动）**——如果规则 B 的 `input` 与规则 A 的 `output` 匹配，则自动推断依赖边。本教程只使用此机制：`fastp_trim → fastqc_trimmed`（修剪后的 reads）和 `fastqc_raw / fastqc_trimmed → multiqc`（质控报告）。
+    2. **`depends_on`（显式）**——列出必须先完成的规则名称，即使不存在直接文件匹配。适用于无输出的设置规则：
 
     ```toml
     [[rules]]
@@ -187,13 +203,13 @@ graph TD
     shell = "bwa mem ..."
     ```
 
-    尽可能优先使用基于文件的推断 —— 它使数据流自我说明。只有无法仅通过文件匹配表达顺序时才使用 `depends_on`。
+    尽可能优先使用基于文件的推断——它使数据流自我说明。只有无法仅通过文件匹配表达顺序时才使用 `depends_on`。
 
 ---
 
 ## 5. 准备测试数据 {#5-prepare-test-data}
 
-本教程创建最小测试文件供 oxo-flow 处理。这些文件必须是*可解析* FASTQ —— 每条记录占 4 行，且序列行和质量行长度相同 —— 否则 FastQC/fastp 会因 `SequenceFormatException` 中止，而不是生成报告：
+本教程创建最小测试文件供 oxo-flow 处理。这些文件必须是*可解析*的 FASTQ——每条记录占 4 行，且序列行和质量行长度相同——否则 FastQC/fastp 会因 `SequenceFormatException` 中止，而不是生成报告：
 
 ```bash
 mkdir -p raw_data
@@ -233,15 +249,18 @@ IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII
 ```bash
 oxo-flow validate qc-pipeline.oxoflow
 # ✓ qc-pipeline.oxoflow — 4 rules, 3 dependencies
+#   environments: conda=4
 
 oxo-flow dry-run qc-pipeline.oxoflow
 ```
 
 ```
-oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
+Info: Using workflow file: qc-pipeline.oxoflow
 INFO Auto-discovered 2 samples from pattern 'raw_data/{sample}_R1.fastq.gz'
+⚠ no checkpoint at ./.oxo-flow/checkpoint.json — treating every rule as never completed
 Plan: would run: 7 | skip: 0 | completed: 0 (DAG size: 7)
-  1. fastp_trim_auto-discovered_sample1
+Sample readiness: 2/2 complete, 0 waiting
+  1. fastp_trim_auto-discovered_sample1  [run: never completed]
      threads=4
      env=conda
      memory=8G
@@ -249,37 +268,37 @@ Plan: would run: 7 | skip: 0 | completed: 0 (DAG size: 7)
      command: mkdir -p results/trimmed
 fastp --in1 raw_data/sample1_R1.fastq.gz --in2 raw_data/sample1_R2.fastq.gz --out1 results/trimmed/sample1_R1.fastq.gz --out2 results/trimmed/sample1_R2.fastq.gz --html results/trimmed/sample1_fastp.html --json results/trimmed/sample1_fastp.json --thread 4
 
-  2. fastp_trim_auto-discovered_sample2
+  2. fastp_trim_auto-discovered_sample2  [run: never completed]
      threads=4
      env=conda
      memory=8G
      outputs: ["results/trimmed/sample2_R1.fastq.gz", "results/trimmed/sample2_R2.fastq.gz", ...]
 
-  3. fastqc_raw_auto-discovered_sample1
+  3. fastqc_raw_auto-discovered_sample1  [run: never completed]
      threads=4
      env=conda
      memory=8G
      outputs: ["results/fastqc/sample1_R1_fastqc.html", ...]
 
-  4. fastqc_raw_auto-discovered_sample2
+  4. fastqc_raw_auto-discovered_sample2  [run: never completed]
      threads=4
      env=conda
      memory=8G
      outputs: ["results/fastqc/sample2_R1_fastqc.html", ...]
 
-  5. fastqc_trimmed_auto-discovered_sample1
+  5. fastqc_trimmed_auto-discovered_sample1  [run: never completed]
      threads=4
      env=conda
      memory=8G
      outputs: ["results/fastqc_trimmed/sample1_R1_fastqc.html", ...]
 
-  6. fastqc_trimmed_auto-discovered_sample2
+  6. fastqc_trimmed_auto-discovered_sample2  [run: never completed]
      threads=4
      env=conda
      memory=8G
      outputs: ["results/fastqc_trimmed/sample2_R1_fastqc.html", ...]
 
-  7. multiqc
+  7. multiqc  [run: never completed]
      threads=2
      env=conda
      memory=8G
@@ -294,17 +313,26 @@ Summary: 7 rules, total 26 threads declared, max 4 threads/rule
 To execute:  oxo-flow run qc-pipeline.oxoflow -j 2
 ```
 
-试运行已将 `{sample}` 通配符展开为逐样本任务：三条逐样本规则变为每个发现的样本一个任务（`_auto-discovered_sample1`、`_auto-discovered_sample2`），而 `multiqc`（输入输出均不含 `{sample}`）保持单任务，共 7 个任务。（上方记录经过删节 —— 真实输出还打印检查点行、每个具体路径的任务 `input ✓/✗` 状态，以及每个任务的 `command:` 行。）没有规则能生成的必需源输入缺失，或 shell 被 E011 阻止时，`dry-run` 也会失败（非零退出，并给出与 `run` 相同的拒绝原因，但仍打印计划供检查，不提供建议运行命令）；输入缺失的可选规则会被归类为跳过，计划仍可运行。
+试运行已将 `{sample}` 通配符展开为逐样本任务：三条逐样本规则变为每个发现的样本一个任务（`_auto-discovered_sample1`、`_auto-discovered_sample2`），而 `multiqc`（输入和输出均不含 `{sample}`）保持为单个任务：共 7 个任务。（上方记录经过删节——真实输出还会为每个任务打印完整的 `outputs:` 列表和 `command:` 行。）没有规则能生成的必需源输入缺失——或 shell 被 E011 阻止——也会使 `dry-run` 失败（非零退出，给出与 `run` 相同的拒绝原因，但仍打印计划供检查，且不提供建议运行命令）；输入缺失的可选规则会被归类为跳过，计划仍可运行。
 
 !!! warning "`validate` 只警告，不设门禁"
 
-    `✓ qc-pipeline.oxoflow — 4 rules, 3 dependencies` 行只说明工作流解析成功 —— 即使有警告，`validate` 也退出 `0`。输入文件缺失、`sample_pattern` 未匹配文件，或 `{sample}` 通配符没有声明样本来源（没有 `sample_pattern`、`[[sample_groups]]` 或 `[[pairs]]`）—— 都显示为该行下方的警告。请阅读：真正失败的是 `run` —— 规则输入缺失或通配符无法绑定时，它非零退出。
+    `✓ qc-pipeline.oxoflow — 4 rules, 3 dependencies` 行只说明工作流解析成功——即使有警告，`validate` 也退出 `0`。输入文件缺失、`sample_pattern` 未匹配文件，或 `{sample}` 通配符没有声明样本来源（没有 `sample_pattern`、`[[sample_groups]]` 或 `[[pairs]]`）——都显示为该行下方的警告。请仔细阅读：真正失败的是 `run`——规则输入缺失或通配符无法绑定时，它非零退出。
 
-!!! warning "聚合规则不得逐样本展开"
+??? warning "聚合规则不得逐样本展开"
 
-    本教程早期版本将 `multiqc` 的输入绑定到 `{sample}` 通配符，使聚合规则展开为每个样本一个任务。由于每个任务都聚合同一个 `results` 目录并写入同一批 `results/multiqc/` 输出，逐样本任务会**并发**运行；两个 MultiQC 进程同时清除并写入 `results/multiqc/multiqc_data`，因此以 `FileExistsError`/`FileNotFoundError` 失败。这类工作流重新运行时会失败；上方列表已使用修正形式。当聚合规则的输出不含逐样本路径时，绝不要在输入中保留 `{sample}`。
+    本教程早期版本将 `multiqc` 的输入绑定到 `{sample}`
+    通配符，使聚合规则展开为每个样本一个任务——而且
+    由于每个任务都聚合同一个 `results` 目录并写入同一批
+    `results/multiqc/` 输出，逐样本任务会**并发**运行，
+    两个 MultiQC 进程同时清除并写入 `results/multiqc/multiqc_data`，
+    以 `FileExistsError`/`FileNotFoundError` 失败。这类工作流重新运行时会失败；
+    上方列表已使用修正后的形式。当聚合规则的输出不含逐样本路径时，
+    绝不要在输入中保留 `{sample}`。
 
-    修正形式将聚合绑定到一个样本的输出，让 MultiQC 自己重新扫描整个 `results/` 树（它会收集每个样本的报告）：
+    修正后的形式将聚合绑定到一个样本的输出，让
+    MultiQC 自己重新扫描整个 `results/` 树（它会收集每个
+    样本的报告）：
 
     ```toml
     [[rules]]
@@ -316,13 +344,18 @@ To execute:  oxo-flow run qc-pipeline.oxoflow -j 2
     output = [ "{config.results_dir}/multiqc/multiqc_report.html" ]
     ```
 
-    规则不再包含 `{sample}`，因此成为单任务，通过文件匹配等待 `fastqc_raw`/`fastqc_trimmed`，最终报告覆盖所有样本。当多个任务会写入同一输出路径时，引擎会在计划阶段以 `SCI-AGG-RACE` 预检警告标记，并建议 `expand_inputs`；无需先试运行或运行，`oxo-flow
+    规则不再包含 `{sample}`，因此成为单个任务，
+    通过文件匹配等待 `fastqc_raw`/`fastqc_trimmed`，
+    最终报告覆盖所有样本。当多个任务会写入
+    同一输出路径时，引擎会在计划阶段以
+    `SCI-AGG-RACE` 预检警告标记，并建议 `expand_inputs`；
+    无需先试运行或运行，`oxo-flow
     validate` 就会报告相同警告。
 
-建议的 `-j 2` 由机器 CPU 线程数除以工作流最大逐规则线程声明得出（10 / 4 → 2，向下取整）—— 运行更多作业会使 CPU 超额订阅。如果规则主要受 I/O 限制，可以提高该值。
+建议的 `-j` 按展开后 DAG 的每个并行波次计算，而不是由一次全局除法得出：对每个波次，用主机 CPU 线程数 ÷ 该波次中最重的规则的线程数，再以该波次的宽度（波次中的任务数）为上限，且至少为 1；建议值是各波次的最大值（若设置了 `[resource_budget] max_jobs`，则以它为上限）。在 10 线程主机上，上方的波次 0（两个 `fastp_trim` + 两个 `fastqc_raw`，各 4 线程，宽度 4）得到 min(10 / 4, 4) = 2；后续波次分别得到 2 和 1，因此建议值为 2——运行更多作业会使 CPU 超额订阅。如果你的规则受 I/O 限制，可以提高该值；`-j 0` 让 `run` 自行解析同样的自动建议。
 
 !!! note "列表顺序反映并行层级"
-    `fastp_trim` 和 `fastqc_raw` 相邻列出，因为它们独立，并将在同一 DAG 层级**并行**运行。同层规则按字母排序；`fastqc_trimmed` 等待 `fastp_trim`，`multiqc` 等待全部三者。
+    `fastp_trim` 和 `fastqc_raw` 相邻列出，因为它们独立，并将在同一 DAG 层级**并行**运行。同层规则按字母排序；`fastqc_trimmed` 等待 `fastp_trim`，`multiqc` 等待其余三个。
 
 ---
 
@@ -330,6 +363,27 @@ To execute:  oxo-flow run qc-pipeline.oxoflow -j 2
 
 ```bash
 oxo-flow graph qc-pipeline.oxoflow
+```
+
+```
+┌──────────────────────────────────────────────┐
+│  Workflow DAG: 4 rules, 3 dependencies       │
+│  Depth: 3, Width: 2, Critical path: 3 steps  │
+└──────────────────────────────────────────────┘
+
+Level 0 (parallel: 2 rules)
+┌─── fastp_trim
+└─── fastqc_raw
+     │
+     ▼
+Level 1 (sequential)
+     fastqc_trimmed [depends: fastp_trim]
+     │
+     ▼
+Level 2 (sequential)
+     multiqc [depends: fastqc_raw, fastqc_trimmed]
+
+Critical path: fastp_trim → fastqc_trimmed → multiqc
 ```
 
 ---
@@ -340,10 +394,14 @@ oxo-flow graph qc-pipeline.oxoflow
 oxo-flow run qc-pipeline.oxoflow -j 2
 ```
 
-`-j 2` 允许最多 2 个作业并发运行 —— 与试运行建议一致（机器线程 ÷ 逐规则线程）。oxo-flow 将四个独立第 0 层任务（两个 `fastp_trim`、两个 `fastqc_raw`）每次执行两个，然后是两个 `fastqc_trimmed` 任务，最后是单个 `multiqc` 任务（它重新扫描整个 `results/` 树，因此报告覆盖两个样本）。
+`-j 2` 标志允许最多 2 个作业并发运行——与试运行根据本机线程数打印的建议一致。oxo-flow 将四个独立第 0 层任务（两个 `fastp_trim`、两个 `fastqc_raw`）每次运行两个，然后是两个 `fastqc_trimmed` 任务，最后是单个 `multiqc` 任务（它重新扫描整个 `results/` 树，因此报告覆盖两个样本）。首次运行还会创建声明的 `qc-<hash8>` conda 环境。
 
 !!! note "质控数值本身没有意义"
-    reads 是人工合成的 60 bp 序列，因此 FastQC/fastp 能完成运行，但不报告任何生物学上有用的信息 —— 本教程目标是端到端执行流水线，而非真实质控。将 `sample_pattern` 指向真实 FASTQ（或放入 `raw_data/` 后重新运行），即可获得有意义的指标。
+    reads 是人工合成的 60 bp 序列，因此 FastQC/fastp 能完成运行，
+    但不报告任何生物学上有用的信息——本教程的目标
+    是端到端执行流水线，而非真实质控。将
+    `sample_pattern` 指向真实 FASTQ（或把它们放入 `raw_data/` 后
+    重新运行），即可获得有意义的指标。
 
 ---
 
@@ -360,7 +418,7 @@ oxo-flow run qc-pipeline.oxoflow -j 2
 | **样本自动发现** | `[workflow]` 中的 `sample_pattern = "raw_data/{sample}_R1.fastq.gz"` |
 | **多行 shell** | 使用 `"""` 的三引号字符串 |
 | **自动依赖** | 跨规则输入/输出匹配（本教程所有边） |
-| **显式依赖** | `depends_on` 字段 —— 信息框中作为无输出规则的替代方案展示 |
+| **显式依赖** | `depends_on` 字段——信息框中作为无输出规则的替代方案展示 |
 
 ---
 
