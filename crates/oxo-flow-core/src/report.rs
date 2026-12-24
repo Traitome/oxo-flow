@@ -1542,11 +1542,24 @@ impl ReportSectionGenerator for UniversalGenerator {
                     .count()
             })
             .unwrap_or(0);
+        // Sum only real measurements: synthetic up-to-date records
+        // (`recorded_as` set, issue #324 F-1) carry a 0.0 placeholder, and an
+        // empty fold of `Option<f64>` yields `Some(-0.0)` — "unknown is never
+        // zero" means `None` (rendered `-`) when no rule was measured, and a
+        // computed zero is normalized so it never prints as `-0.0s` (#1704).
         let total_runtime: Option<f64> = ctx.checkpoint.and_then(|c| {
-            c.benchmarks
+            let measured: Vec<f64> = c
+                .benchmarks
                 .values()
-                .map(|b| Some(b.wall_time_secs))
-                .sum::<Option<f64>>()
+                .filter(|b| b.recorded_as.is_none())
+                .map(|b| b.wall_time_secs)
+                .collect();
+            if measured.is_empty() {
+                None
+            } else {
+                let sum: f64 = measured.into_iter().sum();
+                Some(if sum == 0.0 { 0.0 } else { sum })
+            }
         });
 
         // Honest status vocabulary (issue #83 P0-8): a report without a
@@ -5429,7 +5442,7 @@ shell = "call"
 #[cfg(test)]
 mod dashboard_status_tests {
     use super::*;
-    use crate::executor::checkpoint::CheckpointState;
+    use crate::executor::checkpoint::{BenchmarkRecord, CheckpointState};
 
     fn workflow_config(extra: &str) -> WorkflowConfig {
         let dir = tempfile::tempdir().unwrap();
@@ -5543,5 +5556,110 @@ shell = "false"
         // Assert — "1 failed, 1 succeeded", never a ratio against 2 rules.
         assert!(html.contains("1 failed, 1 succeeded"), "got: {html}");
         assert!(html.contains("1 task failed"), "got: {html}");
+    }
+
+    /// The `Total Runtime` value cell renders `-` (never a fabricated zero,
+    /// never `-0.0s`) when the checkpoint carries no measured benchmark
+    /// (#1704).
+    fn dashboard_runtime_value(html: &str) -> String {
+        let label = r#"<div style="color:#4b5563;font-size:0.85rem">Total Runtime</div>"#;
+        let before = html
+            .split(label)
+            .next()
+            .expect("Total Runtime card must be rendered");
+        let value_marker = r#"font-weight:700">"#;
+        before
+            .rsplit(value_marker)
+            .next()
+            .and_then(|chunk| chunk.split("</div>").next())
+            .expect("Total Runtime value cell must be rendered")
+            .to_string()
+    }
+
+    fn benchmark(rule: &str, wall_time_secs: f64, recorded_as: Option<&str>) -> BenchmarkRecord {
+        BenchmarkRecord {
+            rule: rule.to_string(),
+            wall_time_secs,
+            max_memory_mb: None,
+            memory_limit_mb: None,
+            cpu_seconds: None,
+            retries: 0,
+            recorded_as: recorded_as.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn dashboard_runtime_is_dash_when_no_benchmarks_exist() {
+        // Arrange — every rule failed before producing a timing.
+        let config = workflow_config(
+            r#"[[rules]]
+name = "bad"
+shell = "exit 3"
+"#,
+        );
+        let ck = checkpoint_with(&[], &["bad"]);
+        assert!(ck.benchmarks.is_empty());
+
+        // Act
+        let html = dashboard_html(&config, Some(&ck));
+
+        // Assert — unknown is never zero; an empty sum must not surface as
+        // `Some(-0.0)` formatted to `-0.0s`.
+        assert_eq!(dashboard_runtime_value(&html), "-", "got: {html}");
+        assert!(!html.contains("-0.0"), "got: {html}");
+    }
+
+    #[test]
+    fn dashboard_runtime_excludes_synthetic_up_to_date_placeholders() {
+        // Arrange — an interrupted rule verdicted up-to-date on resume gets a
+        // synthetic 0.0 placeholder benchmark, not a measurement.
+        let config = workflow_config(
+            r#"[[rules]]
+name = "align"
+shell = "echo align"
+"#,
+        );
+        let mut ck = CheckpointState::new();
+        ck.benchmarks.insert(
+            "align".to_string(),
+            benchmark("align", 0.0, Some("outputs up-to-date")),
+        );
+
+        // Act
+        let html = dashboard_html(&config, Some(&ck));
+
+        // Assert — placeholder-only checkpoint is indistinguishable from no
+        // measurement at all.
+        assert_eq!(dashboard_runtime_value(&html), "-", "got: {html}");
+        assert!(!html.contains("-0.0"), "got: {html}");
+    }
+
+    #[test]
+    fn dashboard_runtime_sums_real_benchmarks_and_keeps_zero_positive() {
+        // Arrange — two real measurements, one of them a literal 0.0 that is a
+        // measured value (not a placeholder).
+        let config = workflow_config(
+            r#"[[rules]]
+name = "a"
+shell = "echo a"
+[[rules]]
+name = "b"
+shell = "echo b"
+"#,
+        );
+        let mut ck = CheckpointState::new();
+        ck.benchmarks
+            .insert("a".to_string(), benchmark("a", 0.0, None));
+        ck.benchmarks.insert(
+            "b".to_string(),
+            benchmark("b", 2.5, Some("outputs up-to-date")),
+        );
+
+        // Act
+        let html = dashboard_html(&config, Some(&ck));
+
+        // Assert — synthetic placeholder contributes nothing; the measured
+        // sum is 0.0 and prints unsigned.
+        assert_eq!(dashboard_runtime_value(&html), "0.0s", "got: {html}");
     }
 }

@@ -115,8 +115,9 @@ failure envelope on stdout and exits `1`:
 ```
 
 Reference-build environments are validated by the same gate even though the
-listing rows are per rule. Parse errors and invalid operator preference lists
-use the same envelope (`PARSE` / `ERROR`) under `--json`.
+listing rows are per rule. A missing workflow file (`NOT_FOUND`), parse errors
+(`PARSE`), and invalid operator preference lists (`ERROR`) use the same
+envelope under `--json`.
 
 ### `env check`
 

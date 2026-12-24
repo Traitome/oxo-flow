@@ -45,19 +45,33 @@ verdict is emitted as one document on stdout:
   "command": "wait",
   "status": "failed",
   "run_state": "failed",
-  "message": "protected data tree drift detected (1 file(s) changed since baseline)",
   "checkpoint": "/data/run/.oxo-flow/checkpoint.json",
   "elapsed_seconds": 12,
+  "timeout_seconds": null,
+  "message": "protected data tree drift detected (1 file(s) changed since baseline)",
   "failed": [],
-  "running": []
+  "running": [],
+  "skipped_when_false": [],
+  "stale_failed": []
 }
 ```
 
-A success document carries `"status": "succeeded"`, empty `failed`/`running`,
-the skipped-by-`when` names, and `stale_failed` (failure records retained in
-the checkpoint from an earlier run; informational only). `status` is
-`"succeeded"`, `"failed"`, `"timeout"`, or `"no-run"`; `run_state` (when
-present) is `"running"`, `"succeeded"`, `"failed"`, or `"unknown"`.
+Every outcome emits the same eleven fields in this order; a field that does
+not apply is `null` (for `run_state`, `timeout_seconds`, `message`) or an
+empty array (for the four rule lists). `status` selects the outcome:
+
+| `status` | Exit | `run_state` | Meaning |
+|---|---|---|---|
+| `succeeded` | `0` | `succeeded` (run status) or `null` (legacy checkpoint) | The run recorded `succeeded`, or a legacy checkpoint without a status file has no failed or in-flight rules. A succeeded document reports empty `failed`/`running`; `skipped_when_false` lists the rules skipped by a false `when` gate and `stale_failed` lists failure records retained in the checkpoint from an earlier run (informational only) |
+| `failed` | `1` | `failed` (run status), `running` (status still `running` after its process died), `unknown` (activity seen but no status file was ever written), or `null` (legacy checkpoint with a failed or in-flight rule) | `failed`/`running`/`skipped_when_false` carry the checkpoint verdict; `message` carries the recorded run failure text when the run status is `failed` |
+| `timeout` | `3` | `running` | The run was still active when `--timeout` elapsed; `timeout_seconds` is the timeout that fired and the rule lists are empty |
+| `no-run` | `4` | `null` | No run was active and no checkpoint holds state (a missing checkpoint, an empty zero-byte checkpoint, or a `--checkpoint` path that never appeared within the timeout) |
+
+`stale_failed` is populated only on a `succeeded` document; `timeout_seconds`
+only on `timeout`; `message` only on a `failed` document reported from a
+`failed` run status. An unreadable or malformed checkpoint is reported with
+the shared failure envelope (`errors[]` with `code: "CHECKPOINT"`) and exit
+`1` instead of a verdict document.
 
 ## How completion is detected
 

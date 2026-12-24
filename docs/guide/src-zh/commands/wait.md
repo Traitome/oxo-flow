@@ -38,15 +38,27 @@ oxo-flow wait [--workdir DIR] [--checkpoint PATH] [--timeout SECS] [--interval S
   "command": "wait",
   "status": "failed",
   "run_state": "failed",
-  "message": "protected data tree drift detected (1 file(s) changed since baseline)",
   "checkpoint": "/data/run/.oxo-flow/checkpoint.json",
   "elapsed_seconds": 12,
+  "timeout_seconds": null,
+  "message": "protected data tree drift detected (1 file(s) changed since baseline)",
   "failed": [],
-  "running": []
+  "running": [],
+  "skipped_when_false": [],
+  "stale_failed": []
 }
 ```
 
-成功文档包含 `"status": "succeeded"`、空的 `failed`/`running`、被 `when` 跳过的名称和 `stale_failed`（检查点保留的上次运行失败记录；仅供参考）。`status` 为 `"succeeded"`、`"failed"`、`"timeout"` 或 `"no-run"`；`run_state`（存在时）为 `"running"`、`"succeeded"`、`"failed"` 或 `"unknown"`。
+每种结果都以相同顺序输出同样的十一个字段；不适用的字段为 `null`（`run_state`、`timeout_seconds`、`message`）或空数组（四个规则列表）。`status` 选择结果：
+
+| `status` | 退出码 | `run_state` | 含义 |
+|---|---|---|---|
+| `succeeded` | `0` | `succeeded`（运行状态文件）或 `null`（旧检查点） | 运行记录为 `succeeded`，或没有状态文件的旧检查点中没有失败或在途规则。成功文档的 `failed`/`running` 为空；`skipped_when_false` 列出被 false `when` 门禁跳过的规则，`stale_failed` 列出检查点保留的上次运行失败记录（仅供参考） |
+| `failed` | `1` | `failed`（运行状态文件）、`running`（进程消失后状态仍为 `running`）、`unknown`（观察到活动但从未写入状态文件）或 `null`（旧检查点存在失败或在途规则） | `failed`/`running`/`skipped_when_false` 携带检查点判定；当运行状态为 `failed` 时，`message` 携带记录下来的运行失败文本 |
+| `timeout` | `3` | `running` | `--timeout` 到期时运行仍活跃；`timeout_seconds` 是触发的超时值，规则列表为空 |
+| `no-run` | `4` | `null` | 没有活跃运行且没有包含状态的检查点（检查点缺失、空（零字节）检查点，或 `--checkpoint` 路径在超时内从未出现） |
+
+`stale_failed` 仅出现在 `succeeded` 文档中；`timeout_seconds` 仅出现在 `timeout` 文档中；`message` 仅出现在由 `failed` 运行状态报告的 `failed` 文档中。不可读或格式错误的检查点会以共享失败信封（`errors[]`，`code: "CHECKPOINT"`）和退出码 `1` 报告，而不是判定文档。
 
 ## 如何检测完成 {#how-completion-is-detected}
 

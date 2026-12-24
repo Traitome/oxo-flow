@@ -14,6 +14,13 @@ Lists available templates when called without arguments. When a template name
 is provided, generates a `.oxoflow` file based on that template, substituting
 the workflow name appropriately.
 
+`TEMPLATE` is matched by its exact stem (`03_parallel_samples`) or by its
+descriptive name — the stem without its numeric prefix (`parallel_samples`).
+A partial suffix is not an alias: `rnaseq` is refused rather than silently
+resolving to one of the two RNA-seq templates, and the error lists the
+nearest stems (`did you mean: 06_rnaseq_quantification,
+09_single_cell_rnaseq?`).
+
 Templates are drawn from the [Workflow Gallery](../gallery/index.md) and range
 from a one-rule hello-world to reference-scale multi-omics pipelines. The
 gallery is embedded in the binary at build time, so it works identically
