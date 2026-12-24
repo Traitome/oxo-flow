@@ -47,33 +47,88 @@ pub(crate) fn validate_provider_kind(kind: &str) -> Result<(), String> {
     parse_provider_kind(kind).map(|_| ())
 }
 
-/// Resolve the provider a user's AI calls must use:
-/// 1. their own saved row (provider != "disabled")
-/// 2. the shared runtime (server row / env / default)
+/// Whether a provider needs an API key to be usable.
 ///
-/// A saved row WITHOUT an api key yields a provider carrying an empty key
-/// — the call fails loudly instead of silently borrowing the server's
-/// key (isolation means no shared-secret leakage, in both directions).
+/// Ollama is keyless by design and `disabled` selects no provider; every
+/// other (validated) kind requires a credential. THE single definition for
+/// the save-time key contract, status reporting, and provider resolution.
+pub(crate) fn provider_requires_api_key(provider: &str) -> bool {
+    !(provider.eq_ignore_ascii_case("ollama") || provider.eq_ignore_ascii_case("disabled"))
+}
+
+/// Whether a persisted row for `provider` is usable as stored.
+///
+/// `disabled` selects no provider and an unknown kind cannot be constructed;
+/// keyless Ollama is always usable; every key-requiring kind needs a stored
+/// key that decrypts to a non-blank credential (`sealed("")` is not usable).
+pub(crate) fn provider_row_is_configured(provider: &str, stored_key: Option<&str>) -> bool {
+    if provider.eq_ignore_ascii_case("disabled") || validate_provider_kind(provider).is_err() {
+        return false;
+    }
+    !provider_requires_api_key(provider) || crate::infra::crypto::stored_key_is_usable(stored_key)
+}
+
+/// A resolved per-user provider plus whether shared-runtime fallback applies.
+///
+/// `allow_shared_fallback` is false only when the user has a non-disabled
+/// row that cannot be used (a key-requiring row without a usable key, or an
+/// unknown provider name): that row is a deliberate per-user configuration
+/// and must fail closed as not-configured rather than silently borrowing the
+/// shared server key (isolation in both directions).
+#[derive(Clone)]
+pub struct ResolvedProvider {
+    pub provider: AiProvider,
+    pub allow_shared_fallback: bool,
+}
+
+/// Resolve the acting user's provider and its fallback policy.
+///
+/// Resolution:
+/// 1. `OXO_FLOW_AI_PROVIDER=disabled` pin → Noop (no shared fallback).
+/// 2. A per-user row with provider `"disabled"` → the shared runtime (the row
+///    is the documented "use the shared tier" reset), no cache.
+/// 3. A per-user row for a valid key-requiring provider with a usable
+///    (decrypted, non-blank) key → that provider, cached.
+/// 4. A per-user row for keyless Ollama → that provider with the row's
+///    endpoint/model, cached.
+/// 5. A non-disabled row that is unusable — key-requiring without a usable
+///    key, or an unknown provider name → Noop with shared fallback
+///    DISALLOWED. A saved row without an api key never silently borrows the
+///    server's key; callers answer `AI_NOT_CONFIGURED` (503).
+/// 6. No per-user row → the shared runtime, read live on every call (the
+///    global provider can be swapped at runtime, e.g. the scripted test
+///    backend reinstalling itself between scenarios).
 ///
 /// Returns a sanitized [`oxo_flow_ai::error::AiError`] when the provider's
 /// timeout-bearing HTTP client cannot be built (issue #1609); handlers turn
 /// that into a structured API error instead of panicking the request task.
-pub async fn provider_for(user_id: &str) -> Result<AiProvider, oxo_flow_ai::error::AiError> {
+pub async fn resolve_provider_for(
+    user_id: &str,
+) -> Result<ResolvedProvider, oxo_flow_ai::error::AiError> {
     // An explicit `OXO_FLOW_AI_PROVIDER=disabled` pin outranks every
     // persisted tier — including a per-user row saved before the pin — so
     // no stored key can spend money behind the operator's back.
     if oxo_flow_ai::provider::provider_pinned_disabled() {
-        return Ok(AiProvider::Noop);
+        return Ok(ResolvedProvider {
+            provider: AiProvider::Noop,
+            allow_shared_fallback: false,
+        });
     }
     if let Some(cached) = PER_USER_PROVIDERS
         .lock()
         .ok()
         .and_then(|map| map.get(user_id).cloned())
     {
-        return Ok(cached);
+        return Ok(ResolvedProvider {
+            provider: cached,
+            allow_shared_fallback: true,
+        });
     }
 
-    let mut resolved: Option<AiProvider> = None;
+    let shared = || ResolvedProvider {
+        provider: AiProviderRegistry::global().get_provider(),
+        allow_shared_fallback: true,
+    };
     let row = match crate::infra::db::global_backend() {
         Some(backend) => backend
             .get_ai_provider_config(Some(user_id))
@@ -82,47 +137,68 @@ pub async fn provider_for(user_id: &str) -> Result<AiProvider, oxo_flow_ai::erro
             .flatten(),
         None => None,
     };
-    if let Some(row) = row
-        && row.provider != "disabled"
-    {
-        // Rows are written through infra::crypto::seal, so the stored value
-        // may be a `v1:` ciphertext — decrypt before provider creation.
-        let key = crate::infra::crypto::open(&row.api_key.unwrap_or_default());
-        // A per-user row without a usable key falls back to the shared
-        // runtime rather than creating a provider that fails with a cryptic
-        // empty-credential builder error.
-        if !key.trim().is_empty() {
-            // A corrupt provider name must not silently become OpenAI —
-            // that would route the user's key to an endpoint they never
-            // chose. Skip the row (shared runtime stays in charge) and say
-            // so, mirroring the invalid-env-name handling in oxo-flow-ai.
-            let kind = match row.provider.parse::<ProviderKind>() {
-                Ok(kind) => kind,
-                Err(_) => {
-                    tracing::warn!(
-                        "stored AI provider '{}' for user is not a known provider — ignoring the row; re-save the AI configuration",
-                        row.provider
-                    );
-                    return Ok(AiProviderRegistry::global().get_provider());
-                }
-            };
-            resolved = Some(create_provider(kind, Some(key), row.api_url, row.model)?);
-        }
+    let Some(row) = row else {
+        return Ok(shared());
+    };
+    // An explicit `disabled` row means "fall back to the shared runtime"
+    // (the documented reset — there is no DELETE endpoint).
+    if row.provider.eq_ignore_ascii_case("disabled") {
+        return Ok(shared());
     }
+    let kind = match row.provider.parse::<ProviderKind>() {
+        Ok(kind) => kind,
+        Err(_) => {
+            // A corrupt provider name must not silently become OpenAI — that
+            // would route the user's key to an endpoint they never chose —
+            // nor borrow the shared server key. Fail closed.
+            tracing::warn!(
+                provider = %row.provider,
+                "stored AI provider for user is not a known provider — failing closed; re-save the AI configuration"
+            );
+            return Ok(ResolvedProvider {
+                provider: AiProvider::Noop,
+                allow_shared_fallback: false,
+            });
+        }
+    };
+    let key = if provider_requires_api_key(&row.provider) {
+        // Rows are written through infra::crypto::seal; the helper decrypts
+        // and rejects blank values (including `seal("")` ciphertext).
+        match crate::infra::crypto::usable_plaintext(row.api_key.as_deref()) {
+            Some(key) => Some(key),
+            None => {
+                tracing::warn!(
+                    provider = %row.provider,
+                    "per-user AI row has no usable API key — failing closed instead of borrowing the shared provider"
+                );
+                return Ok(ResolvedProvider {
+                    provider: AiProvider::Noop,
+                    allow_shared_fallback: false,
+                });
+            }
+        }
+    } else {
+        None
+    };
+    let provider = create_provider(kind, key, row.api_url, row.model)?;
+    // Only per-user ROW hits are cached: shared-runtime fallbacks are read
+    // live on every call.
+    if let Ok(mut map) = PER_USER_PROVIDERS.lock() {
+        map.insert(user_id.to_string(), provider.clone());
+    }
+    Ok(ResolvedProvider {
+        provider,
+        allow_shared_fallback: true,
+    })
+}
 
-    // Only per-user ROW hits are cached: the shared-runtime fallback is
-    // read live on every call — the global provider can be swapped at
-    // runtime (e.g. the scripted test backend reinstalling itself
-    // between scenarios), and a cached fallback would serve the STALE
-    // provider (chat_agent_integration caught exactly that: "script
-    // exhausted" from a cached first install).
-    if let Some(provider) = resolved {
-        if let Ok(mut map) = PER_USER_PROVIDERS.lock() {
-            map.insert(user_id.to_string(), provider.clone());
-        }
-        return Ok(provider);
-    }
-    Ok(AiProviderRegistry::global().get_provider())
+/// The provider a user's AI calls must use (see [`resolve_provider_for`]).
+///
+/// Returns a sanitized [`oxo_flow_ai::error::AiError`] when the provider's
+/// timeout-bearing HTTP client cannot be built (issue #1609); handlers turn
+/// that into a structured API error instead of panicking the request task.
+pub async fn provider_for(user_id: &str) -> Result<AiProvider, oxo_flow_ai::error::AiError> {
+    Ok(resolve_provider_for(user_id).await?.provider)
 }
 
 /// Compatibility wrapper — delegates to `oxo_flow_ai::AiRegistry`.

@@ -1788,8 +1788,11 @@ impl StorageBackend for SqliteBackend {
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(user_id) DO UPDATE SET
                     provider = excluded.provider,
-                    api_key = CASE WHEN ? = 1 THEN ai_provider_config.api_key
-                                   ELSE excluded.api_key END,
+                    api_key = CASE
+                        WHEN ? = 1 AND lower(ai_provider_config.provider) = lower(excluded.provider)
+                            THEN ai_provider_config.api_key
+                        ELSE excluded.api_key
+                    END,
                     api_url = excluded.api_url,
                     model = excluded.model,
                     search_enabled = excluded.search_enabled,
@@ -1818,13 +1821,17 @@ impl StorageBackend for SqliteBackend {
         } else {
             let updated = sqlx::query(
                 "UPDATE ai_provider_config SET provider = ?, \
-                 api_key = CASE WHEN ? = 1 THEN ai_provider_config.api_key ELSE ? END, \
+                 api_key = CASE \
+                     WHEN ? = 1 AND lower(provider) = lower(?) THEN ai_provider_config.api_key \
+                     ELSE ? \
+                 END, \
                  api_url = ?, model = ?, search_enabled = ?, monitor_enabled = ?, \
                  auto_retry_enabled = ?, max_correction_rounds = ?, updated_at = ? \
                  WHERE user_id IS NULL",
             )
             .bind(&saved.provider)
             .bind(i64::from(preserve_api_key))
+            .bind(&saved.provider)
             .bind(&saved.api_key)
             .bind(&saved.api_url)
             .bind(&saved.model)
@@ -4467,13 +4474,23 @@ mod ai_provider_config_tests {
             .expect("first server save");
         assert_eq!(saved.provider, "openai");
 
+        // Same provider + preserve keeps the stored key.
+        let same = backend
+            .save_ai_provider_config(&row(None, "openai", "ignored-same-key"), true)
+            .await
+            .expect("same-provider preserve");
+        assert_eq!(same.provider, "openai");
+        assert_eq!(same.api_key.as_deref(), Some("first-key"));
+
+        // Provider switch + preserve MUST NOT keep the old vendor's key
+        // (issue #1694): the new provider gets the row's supplied key.
         let update = row(None, "claude", "ignored-new-key");
         let saved = backend
             .save_ai_provider_config(&update, true)
             .await
             .expect("server update");
         assert_eq!(saved.provider, "claude");
-        assert_eq!(saved.api_key.as_deref(), Some("first-key"));
+        assert_eq!(saved.api_key.as_deref(), Some("ignored-new-key"));
 
         let count: (i64,) =
             sqlx::query_as("SELECT COUNT(*) FROM ai_provider_config WHERE user_id IS NULL")
@@ -4499,13 +4516,21 @@ mod ai_provider_config_tests {
             .save_ai_provider_config(&row(Some(&alice.id), "openai", "alice-key"), false)
             .await
             .unwrap();
+        // Same provider + preserve keeps the stored key.
+        let same = backend
+            .save_ai_provider_config(&row(Some(&alice.id), "openai", "ignored-same"), true)
+            .await
+            .unwrap();
+        assert_eq!(same.provider, "openai");
+        assert_eq!(same.api_key.as_deref(), Some("alice-key"));
+        // Provider switch + preserve MUST NOT carry the old key across.
         let update = row(Some(&alice.id), "claude", "ignored");
         let saved = backend
             .save_ai_provider_config(&update, true)
             .await
             .unwrap();
         assert_eq!(saved.provider, "claude");
-        assert_eq!(saved.api_key.as_deref(), Some("alice-key"));
+        assert_eq!(saved.api_key.as_deref(), Some("ignored"));
 
         backend
             .save_ai_provider_config(&row(Some(&bob.id), "openai", "bob-key"), false)
@@ -4521,7 +4546,7 @@ mod ai_provider_config_tests {
             .await
             .unwrap()
             .expect("bob row");
-        assert_eq!(alice_row.api_key.as_deref(), Some("alice-key"));
+        assert_eq!(alice_row.api_key.as_deref(), Some("ignored"));
         assert_eq!(bob_row.api_key.as_deref(), Some("bob-key"));
 
         let server = backend.get_ai_provider_config(None).await.unwrap();
