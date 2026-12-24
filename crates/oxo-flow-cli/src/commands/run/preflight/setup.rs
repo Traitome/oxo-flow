@@ -64,15 +64,18 @@ pub(crate) async fn resolve_run_setup(
     // resolution — auto-discovery would otherwise pick a file silently when
     // no path was passed, and repo checkouts extract to a temp path the user
     // never typed. The run log is not armed yet at this point (it is created
-    // further down), so this stays stderr-only for now.
-    diagnostic_narrate(
-        format_args!(
-            "{} Using workflow file: {}",
-            "Info:".bold().cyan(),
-            workflow.display()
-        ),
-        None,
-    );
+    // further down), so this stays stderr-only for now. --quiet drops the
+    // line: it is informational narration, not an error or warning.
+    if !crate::commands::is_quiet() {
+        diagnostic_narrate(
+            format_args!(
+                "{} Using workflow file: {}",
+                "Info:".bold().cyan(),
+                workflow.display()
+            ),
+            None,
+        );
+    }
     // Issue #427: everything downstream — base_dir, workflow_root,
     // runtime_workdir comparison in expand.rs, reference anchoring, env
     // resolution — compares against this directory. A bare `wf.oxoflow`

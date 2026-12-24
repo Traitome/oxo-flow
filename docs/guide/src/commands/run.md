@@ -76,7 +76,7 @@ keys matching nothing declared keep the literal spelling.
 | `--strict-envs` | — | — | Hard-fail on environment setup errors instead of using the graceful pixi stale-lock fallback (see [Stale pixi.lock fallback](#stale-pixilock-fallback)) — for GxP-style deployments that must never run on a re-solved environment |
 | `--locked` | — | — | Enforce the workflow lock: verify `oxo-flow.lock` before any rule executes and fail closed on a missing, stale, or malformed lock. The workflow's `[engine] locked = true` key is the persistent form (it also covers web-spawned/queued runs); this flag wins. Without either, no lock is read (see [Workflow lock](#workflow-lock-locked)) |
 | `--verbose` | `-v` | — | Enable debug-level logging |
-| `--quiet` | — | — | Suppress informational output — progress rendering, DAG listings, and per-rule completion lines are omitted; errors, warnings, and machine-readable output (`--json`) are unaffected |
+| `--quiet` | — | — | Suppress informational output — progress rendering, DAG listings, per-rule completion lines, the workflow-info preamble, execution-event JSON lines, and the report-snapshot confirmation are omitted from the console; errors, warnings, and machine-readable output (`--json`) are unaffected, and the archived run log keeps the full narration and events |
 | `--no-color` | — | — | Disable colored output (also honors the `NO_COLOR` environment variable) |
 
 !!! note "Flags the cluster driver does not honor"

@@ -187,6 +187,25 @@ Thumbs.db
         std::fs::write(&gitignore_path, gitignore_content)?;
     }
 
+    // Agent docs are scaffolded only on request: AGENTS.md is an editable
+    // project file, so init never overwrites it (no force here) even when
+    // --force refreshed the workflow itself.
+    if agent {
+        if !crate::commands::is_quiet() {
+            eprintln!(
+                "\n  {} Scaffolding agent docs (AGENTS.md, CLAUDE.md, SKILL.md):",
+                "Agent docs:".bold().cyan()
+            );
+        }
+        crate::commands::agent_docs::write_agent_docs(&project_dir, false, Some(&name))?;
+    }
+
+    // --quiet omits the scaffold listing and next steps
+    // (docs/commands/init.md); the created files are the command's result.
+    if crate::commands::is_quiet() {
+        return Ok(());
+    }
+
     eprintln!(
         "{} Created new project at {}",
         "✓".green().bold(),
@@ -199,16 +218,6 @@ Thumbs.db
     eprintln!("  {}/example.sh", scripts_dir.display());
     eprintln!("  {}", input_path.display());
     eprintln!("  {}", gitignore_path.display());
-    // Agent docs are scaffolded only on request: AGENTS.md is an editable
-    // project file, so init never overwrites it (no force here) even when
-    // --force refreshed the workflow itself.
-    if agent {
-        eprintln!(
-            "\n  {} Scaffolding agent docs (AGENTS.md, CLAUDE.md, SKILL.md):",
-            "Agent docs:".bold().cyan()
-        );
-        crate::commands::agent_docs::write_agent_docs(&project_dir, false, Some(&name))?;
-    }
 
     eprintln!(
         "\n  {} To run your first workflow:",

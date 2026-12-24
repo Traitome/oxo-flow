@@ -123,12 +123,14 @@ logical errors. Output format per rule:
                     .filter(|r| config.template_of(&r.name) == Some(name.as_str()))
                     .collect();
                 if !instances.is_empty() {
-                    eprintln!(
-                        "{} template '{}' expanded to {}",
-                        "Debug:".bold().cyan(),
-                        name,
-                        oxo_flow_core::plural(instances.len(), "instance", "instances")
-                    );
+                    if !crate::commands::is_quiet() {
+                        eprintln!(
+                            "{} template '{}' expanded to {}",
+                            "Debug:".bold().cyan(),
+                            name,
+                            oxo_flow_core::plural(instances.len(), "instance", "instances")
+                        );
+                    }
                     instances
                 } else {
                     let mut candidates: Vec<&str> = config
@@ -157,6 +159,12 @@ logical errors. Output format per rule:
     } else {
         config.rules.iter().collect()
     };
+
+    // --quiet suppresses the per-rule debug listing (docs/commands/debug.md);
+    // resolution errors above remain visible.
+    if crate::commands::is_quiet() {
+        return Ok(());
+    }
 
     eprintln!(
         "{} Debugging {} rules",

@@ -409,9 +409,9 @@
       "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
       "model": "codex-direct",
       "provider": "coding_agent",
-      "review_status": "version_rebased_agent_authored",
-      "source_sha256": "1f2870a112da3a813cf12eb7205dda64b0daeb4abc9e8fc7dee686f796a5c63a",
-      "target_sha256": "47acf6bacf0b043078b1465b0755b3c8bc4750d4bb5700dc9340a3d1c3bb794b",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "383cf6c129c9f5c920899bc0a2df999d8efe989c1cbe41c6075ef2c9ec7a98c9",
+      "target_sha256": "fed67bb7bd5e988e0c9ca2f3519611cbf9692cc20179579cd0599643cb08ed95",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

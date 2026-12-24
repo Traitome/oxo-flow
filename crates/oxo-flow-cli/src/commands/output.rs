@@ -1163,7 +1163,11 @@ pub fn snapshot_report(
     });
     std::fs::write(&index_path, serde_json::to_string_pretty(&entries)?)?;
 
-    eprintln!("{} Report snapshot: {}", "✓".green(), path.display());
+    // --quiet omits the confirmation line (the snapshot is still written;
+    // snapshot failures stay visible as warnings at the call sites).
+    if !crate::commands::is_quiet() {
+        eprintln!("{} Report snapshot: {}", "✓".green(), path.display());
+    }
     Ok(path)
 }
 
