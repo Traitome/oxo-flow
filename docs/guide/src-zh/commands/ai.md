@@ -14,7 +14,7 @@ oxo-flow ai explain wf.oxoflow
 | 选项 | 简写 | 说明 |
 |---|---|---|
 | `--step <RULE>` | — | 按名称解释单条规则（与 `explain` 一起使用） |
-| `--level <LEVEL>` | — | 解释深度：`beginner`（默认，解释术语）或 `expert`（参数级、侧重效率） |
+| `--level <LEVEL>` | — | 解释深度（与 `explain` 一起使用）：`beginner`（默认，解释术语）或 `expert`（参数级、侧重效率） |
 | `--json` | — | 机器可读的 JSON 输出（与 `explain` 一起使用）：确定性骨架加模型撰写的说明字段 |
 
 ## 三层解释（`ai explain`） {#the-three-layer-explanation-ai-explain}

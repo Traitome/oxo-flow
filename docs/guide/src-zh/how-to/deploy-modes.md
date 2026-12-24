@@ -191,6 +191,7 @@ base_path = "/oxoflow"   # sub-path mounts behind a reverse proxy
 provider = "deepseek"    # anthropic | openai | deepseek | ollama | disabled
 api_url = "https://api.deepseek.com"
 model = "deepseek-v4-pro"
+temperature = 0.2        # sampling temperature applied to the provider
 api_key_env = "DEEPSEEK_API_KEY"   # secrets stay in env vars, never inline
 
 [[clusters]]

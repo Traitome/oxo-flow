@@ -13,12 +13,12 @@
 | `OXO_FLOW_HOST` | 否 | `127.0.0.1` | `oxo-flow serve` 的绑定主机（同 `--host`） |
 | `OXO_FLOW_BASE_PATH` | 否 | `/` | 应用挂载的子路径（同 `--base-path`） |
 | `OXO_FLOW_OPEN_BROWSER` | 否 | 未设置（关闭） | `oxo-flow serve --open` 的环境变量形式：派生后台任务，等待 800 ms 后在默认浏览器打开 `http://<host>:<port><base-path>`（macOS 用 `open`，Linux 用 `xdg-open`，Windows 用 `cmd /c start`），尽力而为——缺少打开程序时输出带 URL 的提示，绝不使 `serve` 失败。仅接受小写 `true` 和 `false`（clap 布尔解析器拒绝 `1`、`yes`、`on`、大写和空值，退出码 2）；命令行 `--open` 绕过此变量。由调用 `oxo-flow serve --open` 的桌面启动器使用；独立 `oxo-flow-web` 二进制没有等价标志，也不读取它。参见 [`serve`](../commands/serve.md) |
-| `OXO_FLOW_CONFIG` | 否 | 未设置（回退至 `./oxo-flow.web.toml`，再至 `~/.config/oxo-flow/web.toml`） | 平台配置 TOML 路径。候选查找顺序：此变量、进程工作目录中的 `oxo-flow.web.toml`、`~/.config/oxo-flow/web.toml`（`$HOME`）；按序尝试，不可读路径跳过，首个可读文件解析错误时警告并保持平台配置未加载（不回退至后续候选）。为 `oxo-flow serve` 和 `oxo-flow-web` 服务器设置提供最低优先级层（`[server]`：`mode`、`host`、`port`、`base_path`；CLI 标志 > 存在环境绑定的环境变量 > 文件 > 内置默认值——独立 `oxo-flow-web` 不为 `--base-path` 绑定环境变量，而 `oxo-flow serve` 读取 `OXO_FLOW_BASE_PATH`），`[ai]` 默认值（环境注册表初始化 > DB 设置 > 文件；密钥通过 `api_key_env` 留在环境变量中），以及启动时幂等导入 DB 的 `[[clusters]]` SSH 定义（既有 DB 行优先）。未知字段会被明确拒绝。参见[平台配置](../how-to/deploy-modes.md#platform-configuration) |
+| `OXO_FLOW_CONFIG` | 否 | 未设置（回退至 `./oxo-flow.web.toml`，再至 `~/.config/oxo-flow/web.toml`） | 平台配置 TOML 路径。候选查找顺序：此变量、进程工作目录中的 `oxo-flow.web.toml`、`~/.config/oxo-flow/web.toml`（`$HOME`）；按序尝试，不可读路径跳过，首个可读文件解析错误时警告并保持平台配置未加载（不回退至后续候选）。为 `oxo-flow serve` 和 `oxo-flow-web` 服务器设置提供最低优先级层（`[server]`：`mode`、`host`、`port`、`base_path`；CLI 标志 > 存在环境绑定的环境变量 > 文件 > 内置默认值——独立 `oxo-flow-web` 不为 `--base-path` 绑定环境变量，而 `oxo-flow serve` 读取 `OXO_FLOW_BASE_PATH`），`[ai]` 默认值（`provider`、`api_url`、`model`、`temperature`、`api_key_env`；环境注册表初始化 > DB 设置 > 文件；密钥通过 `api_key_env` 留在环境变量中），以及启动时幂等导入 DB 的 `[[clusters]]` SSH 定义（既有 DB 行优先）。未知字段会被明确拒绝。参见[平台配置](../how-to/deploy-modes.md#platform-configuration) |
 | `OXO_FLOW_ALLOWED_ORIGINS` | 否 | localhost 来源 | Web 服务器的逗号分隔 CORS 白名单；空值 = 仅 `localhost:3000`/`:5173` 和 `127.0.0.1:3000`/`:5173`。同一来源列表也是 OAuth 重定向目标的服务器端白名单（issue #1141） |
 | `OXO_FLOW_AI_PROVIDER` | 否 | 自动检测 | `"claude"`、`"openai"`、`"deepseek"`、`"ollama"` 或 `"disabled"`。未设置 = 从标准提供商凭据自动检测（`ANTHROPIC_AUTH_TOKEN`、`OPENAI_API_KEY`、`DEEPSEEK_API_KEY`、`OLLAMA_HOST`……）；只有无法解析时才为 `disabled`，显式 `disabled` 始终优先——在配置文件、平台配置和 DB 层加载后固定，因此它们无法复活已禁用的注册表。此状态下 `GET /api/health` 报告 `components.ai_provider.status = "disabled"`，仅运行时的 `POST /api/ai/config` 返回 `409 AI_DISABLED_BY_ENV`，持久化的 `PUT /api/ai/config/server` 和 `/api/ai/config/user` 端点仍保存（200、`applied_to_runtime: false`，绝不重配置已固定的运行时；需要密钥的提供商若无可用存储/请求密钥则返回 `400 AI_KEY_REQUIRED`），`POST /api/ai/test` 返回 `success: false` / `provider: "disabled"`，不发起网络调用 |
 | `OXO_FLOW_AI_API_KEY` | 否 | — | 通用 API 密钥回退值 |
-| `OXO_FLOW_AI_API_URL` | 否 | （提供商默认值） | 自定义 API 端点 URL |
-| `OXO_FLOW_AI_MODEL` | 否 | （提供商默认值） | 模型名称覆盖 |
+| `OXO_FLOW_AI_API_URL` | 否 | （提供商默认值） | 自定义 API 端点 URL。空值或纯空白 = 未设置，采用提供商默认值（issue #1700） |
+| `OXO_FLOW_AI_MODEL` | 否 | （提供商默认值） | 模型名称覆盖。空值或纯空白 = 未设置，采用提供商默认值（issue #1700） |
 | `OXO_FLOW_AI_CONFIG` | 否 | `$HOME/.oxo-flow/ai_config.json` | 显式 AI 配置文件路径，读取和写入**均**使用（`ai_config_path()`）。设置后为权威路径：跳过旧版 `$HOME/.config/oxo-flow/ai_config.json` 迁移回退。空值 = 未设置；相对路径基于进程 cwd；保存时创建父目录。测试/CI 的隔离开关——此前一个进程内 Web 测试未设置它，覆盖了操作员真实配置（测试隔离事故）。测试体系在 `crates/oxo-flow-web/tests/common/mod.rs` 和 `tests/common/mod.rs` 设置它 |
 | `OXO_FLOW_AI_MAX_TOKENS` | 否 | `16384`（Claude）/ 未设置（OpenAI 兼容） | 输出 token 上限。Claude/Anthropic 后端**始终**发送（默认 16384），针对推理块计入 `max_tokens` 的思考型后端校准。OpenAI 兼容请求仅在显式设置变量时以 `max_tokens` 发送（未设置 = 省略字段，采用端点默认值）；无效值警告一次并保持省略。字段刻意使用 `max_tokens`——要求 `max_completion_tokens` 的端点不会自动映射。Ollama 忽略它 |
 | `OXO_FLOW_AI_CONTEXT_TOKENS` | 否 | 未设置 | 为代理较小模型的第三方声明的上下文窗口（如 `131072`）。共享估算器/钳制器（1.5× 安全系数 + 4096 token 余量，下限 1024）在发送输出预算前从窗口减去估算输入：Claude 后端始终启用；OpenAI 兼容请求仅在显式设置 OXO_FLOW_AI_MAX_TOKENS 时启用。未设置 = 不钳制。Ollama 忽略它 |
@@ -26,11 +26,15 @@
 | `OXO_FLOW_AI_TIMEOUT_SECS` | 否 | `300` | 所有 AI 提供商后端的逐请求超时。一次操作员观察中，某 Anthropic 兼容端点后的 GLM 思考轮耗时 145 s（单一提供商/主机；非基准）——旧 120 s 默认值会在轮中途杀死它。较慢端点可继续调高，并配合 `OXO_FLOW_AI_MAX_TOKENS`。也是非流式 Web AI JSON 路由（`POST /api/chat/send/json`、`POST /api/ai/translate`）的**总**预算：路由预算比提供商超时早 1 秒触发，超时类提供商错误归类为同一 `504 AI_TIMEOUT`，因此无论哪个计时器先到期，文档化行为均成立 |
 | `OXO_FLOW_MASTER_KEY` | 否 | — | 静态加密 AI 提供商密钥的 AES-256-GCM 种子（本地 DB 中以 `v1:` 开头的行）。未设置 = 明文旧模式 |
 | `ANTHROPIC_AUTH_TOKEN` | 否 | — | Claude/Anthropic API 密钥（覆盖 OXO_FLOW_AI_API_KEY） |
+| `ANTHROPIC_API_KEY` | 否 | — | `ANTHROPIC_AUTH_TOKEN` 的别名（同一凭据链与优先级） |
+| `CLAUDE_API_KEY` | 否 | — | `ANTHROPIC_AUTH_TOKEN` 的别名（同一凭据链与优先级） |
 | `ANTHROPIC_BASE_URL` | 否 | `https://api.anthropic.com/v1/messages`（端点；基址 `https://api.anthropic.com`） | Anthropic 兼容 API 端点 URL |
 | `ANTHROPIC_MODEL` | 否 | `claude-sonnet-4-20250514` | Claude 模型名称 |
 | `OPENAI_API_KEY` | 否 | — | OpenAI 兼容 API 密钥（覆盖 OXO_FLOW_AI_API_KEY） |
 | `OPENAI_BASE_URL` | 否 | `https://api.openai.com/v1/chat/completions`（端点；基址 `https://api.openai.com/v1`） | OpenAI 兼容 API 端点 URL |
 | `OPENAI_MODEL` | 否 | `gpt-4o` | OpenAI 兼容模型名称 |
+| `DEEPSEEK_API_KEY` | 否 | — | DeepSeek（OpenAI 兼容）API 密钥（覆盖 OXO_FLOW_AI_API_KEY） |
+| `DEEPSEEK_BASE_URL` | 否 | `https://api.deepseek.com/v1/chat/completions` | 自定义 DeepSeek 端点 URL |
 | `OLLAMA_HOST` | 否 | — | 本地 Ollama 端点（启用 Ollama 自动检测） |
 | `OLLAMA_MODEL` | 否 | （提供商默认值） | Ollama 模型名称（显式 `model` 覆盖时沿用规范模型层级；#948 P2-3） |
 | `OXO_FLOW_FRONTEND_DIR` | 否 | — | 已构建前端 dist 目录路径。Web 服务器也接受裸 `FRONTEND_DIR` 作为旧版回退（仅在此变量未设置时检查） |

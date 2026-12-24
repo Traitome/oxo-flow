@@ -30,7 +30,7 @@ oxo-flow template [OPTIONS] [TEMPLATE]
 | `--force` | 配合 `--ai`：无需确认覆盖已有目标。未指定时，若目标已存在，交互式终端会请求确认，非交互会话则拒绝。保护在任何付费生成前运行 |
 | `--from-url <URL>` | AI 生成所用参考材料 URL（可重复） |
 | `--from-file <PATH>` | AI 生成所用参考材料文件（可重复） |
-| `--ai-max-retries <N>` | 生成编排器的最大 AI 纠正轮数——知识查找和纠正过程共享此预算（默认 10，可通过配置中的 `[ai] max_retries` 覆盖）。它限制**生成**轮数；[`run`](run.md#options)/[`dry-run`](dry-run.md#options)/[`resume`](resume.md#options) 上恢复侧的 `--ai-max-retries`（默认 1，失败调用恢复尝试次数）是独立参数 |
+| `--ai-max-retries <N>` | 生成编排器的最大 AI 纠正轮数——知识查找和纠正过程共享此预算（默认 10，可通过配置中的 `[ai] max_retries` 覆盖；配置值必须是 0 到 100 之间的整数，解析后的预算为 `0` 时钳制为一轮，因此首次提供商调用仍会发生）。它限制**生成**轮数；[`run`](run.md#options)/[`dry-run`](dry-run.md#options)/[`resume`](resume.md#options) 上恢复侧的 `--ai-max-retries`（默认 1，失败调用恢复尝试次数）是独立参数 |
 | `--ai-team-profile <PROFILE>` | 生成团队 profile：`compact`（一个代理 + 引擎门禁，默认）或 `full`（增加任务契约、确定性 Curator 简报和有界修复的独立审查）。覆盖配置中的 `[ai] team_profile` |
 | `--ai-attempts <N>` | 整次生成的新抽样尝试次数（best-of-N：最多 N 次独立尝试；第一个通过确定性门禁的结果胜出，因此只有先前失败时才为后续尝试付费）[默认：1] |
 | `--ai-contract-feedback` | 仅限评测框架：在生成循环中额外运行引擎 BioTypes（`TYPE-*`）、科学预检（`SCI-*`）和 `deep_check`（`D00*`）契约检查，并将**阻塞**发现作为纠正轮反馈。建议性发现不反馈（deep-check D003/D004、无法验证的 TYPE-008/009/010、运维性 `SCI-*`）；2026-11-28 开发集测试活动表明，围绕它们循环会耗尽纠正预算。默认关闭（普通用户仍仅获得语法 + 结构反馈，行为不变）；消融框架为 Arm C（`full-contract`）启用，为 Arm B（`syntax-only`）省略 |

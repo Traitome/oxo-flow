@@ -545,7 +545,7 @@ pub async fn generate_workflow(
         workflow_path: None,
         workflow_content: None,
         external_sources,
-        max_rounds: runtime.config.max_retries.max(1),
+        max_rounds: runtime.config.max_retries,
         tool_registry: runtime.tool_registry,
         tool_approver: Some(approver),
         session: AiSession::new(

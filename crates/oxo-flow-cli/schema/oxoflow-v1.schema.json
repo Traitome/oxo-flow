@@ -1004,7 +1004,9 @@
           "type": "string"
         },
         "max_retries": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
         },
         "auto_fix": {
           "type": "string",

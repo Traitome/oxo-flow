@@ -8,6 +8,7 @@
 //! All backends expose `chat_with_tools()` which accepts `[Message]` and
 //! `[ToolDef]`, returning `AiResponse` with optional `tool_calls`.
 
+use crate::config::trimmed_non_empty;
 use crate::error::AiError;
 use crate::types::{
     AiResponse, Message, MessageRole, ToolCall, ToolDef, Usage, tool_calls_to_openai,
@@ -2056,15 +2057,17 @@ fn create_provider_in(
 ) -> Result<AiProvider, AiError> {
     // "Empty means unset" — the factory is its single owner. Persisted
     // tiers (DB rows, saved files) store blank Settings form fields
-    // verbatim; a `Some("")` URL would build a relative endpoint
-    // (`/v1/messages`) that fails on every call while status still
-    // reports the provider configured. The saved-file tier used to
-    // re-apply this normalization by hand; the factory now covers all
-    // callers, including the web DB restore.
-    let api_url = api_url.filter(|v| !v.trim().is_empty());
-    let model = model.filter(|v| !v.trim().is_empty());
-    let url = api_url.or_else(|| env.oxo_flow_api_url.clone());
-    let mdl = model.or_else(|| env.oxo_flow_model.clone());
+    // verbatim, and shell profiles export variables empty
+    // (`OXO_FLOW_AI_MODEL=`, `OPENAI_BASE_URL=`); a blank value must name
+    // no override, otherwise it builds a relative endpoint
+    // (`/v1/messages`) that fails on every call while status still reports
+    // the provider configured (issue #1700). Normalize BOTH the explicit
+    // arguments and every environment-snapshot fallback through
+    // `trimmed_non_empty`.
+    let api_url = api_url.as_deref().and_then(trimmed_non_empty);
+    let model = model.as_deref().and_then(trimmed_non_empty);
+    let url = api_url.or_else(|| usable_value(&env.oxo_flow_api_url));
+    let mdl = model.or_else(|| usable_value(&env.oxo_flow_model));
 
     match kind {
         ProviderKind::Claude => {
@@ -2083,9 +2086,9 @@ fn create_provider_in(
                 return Ok(AiProvider::Noop);
             };
             let api_url = url
-                .or_else(|| env.anthropic_base_url.clone())
+                .or_else(|| usable_value(&env.anthropic_base_url))
                 .unwrap_or_else(|| CLAUDE_API_URL.to_string());
-            let model_name = mdl.or_else(|| env.anthropic_model.clone());
+            let model_name = mdl.or_else(|| usable_value(&env.anthropic_model));
             Ok(AiProvider::Claude(ClaudeBackend::new(
                 api_key,
                 model_name,
@@ -2103,8 +2106,8 @@ fn create_provider_in(
                 );
                 return Ok(AiProvider::Noop);
             };
-            let api_url = url.or_else(|| env.openai_base_url.clone());
-            let model_name = mdl.or_else(|| env.openai_model.clone());
+            let api_url = url.or_else(|| usable_value(&env.openai_base_url));
+            let model_name = mdl.or_else(|| usable_value(&env.openai_model));
             Ok(AiProvider::OpenAi(OpenAiBackend::new(
                 api_key, model_name, api_url,
             )?))
@@ -2120,7 +2123,7 @@ fn create_provider_in(
                 return Ok(AiProvider::Noop);
             };
             let api_url = url
-                .or_else(|| env.deepseek_base_url.clone())
+                .or_else(|| usable_value(&env.deepseek_base_url))
                 .unwrap_or_else(|| DEEPSEEK_API_URL.to_string());
             let model_name = mdl.or_else(|| Some(DEEPSEEK_DEFAULT_MODEL.to_string()));
             Ok(AiProvider::DeepSeek(OpenAiBackend::new_labeled(
@@ -2138,15 +2141,23 @@ fn create_provider_in(
             // (e.g. a remote daemon); without this fallback a remote host
             // was detected but requests still went to localhost:11434
             // (live-observed).
-            let url = url.or_else(|| env.ollama_host.clone());
+            let url = url.or_else(|| usable_value(&env.ollama_host));
             // OLLAMA_MODEL rides the same tier as ANTHROPIC_MODEL /
             // OPENAI_MODEL (#948 P2-3: the web fallback used to read it
             // out-of-chain; now every provider's model override is
             // resolved through the one snapshot).
-            let model_name = mdl.or_else(|| env.ollama_model.clone());
+            let model_name = mdl.or_else(|| usable_value(&env.ollama_model));
             Ok(AiProvider::Ollama(OllamaBackend::new(model_name, url)?))
         }
     }
+}
+
+/// Trim a snapshot value and treat blank as unset — the shared
+/// "empty means unset" rule (`oxo_flow_ai::config::trimmed_non_empty`) for
+/// every environment fallback in [`create_provider_in`] and
+/// [`env_provider_tier_from`].
+fn usable_value(v: &Option<String>) -> Option<String> {
+    v.as_deref().and_then(trimmed_non_empty)
 }
 
 /// A credential only counts when it survives a trim (mirrors
@@ -2154,10 +2165,7 @@ fn create_provider_in(
 /// setup, not a working backend, so it must not shadow a usable tier
 /// further down the chain.
 fn usable_key(v: &Option<String>) -> Option<String> {
-    v.as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
+    usable_value(v)
 }
 
 /// Resolve a provider's API key from the environment snapshot — THE single
@@ -2293,10 +2301,12 @@ fn create_provider_from_config_in(
             config.api_url.clone(),
             config.model.clone(),
             env,
-        );
+        )
+        .map(|provider| provider.with_temperature(config.temperature));
     }
     // No tier selected a provider: let the canonical env → saved →
-    // detection chain decide, then apply the chain's model/endpoint.
+    // detection chain decide, then apply the chain's model/endpoint and
+    // sampling temperature.
     let saved_tuple = saved.map(|s| {
         (
             s.provider.as_str(),
@@ -2307,6 +2317,7 @@ fn create_provider_from_config_in(
     });
     resolve_provider(&provider_env, saved_tuple, env)?
         .with_config_overrides(config.model.clone(), config.api_url.clone())
+        .map(|provider| provider.with_temperature(config.temperature))
 }
 
 /// Whether an `OXO_FLOW_AI_PROVIDER` value is the explicit off switch
@@ -2555,24 +2566,17 @@ fn env_provider_tier_from(env: &EnvSnapshot) -> Option<EnvProviderTier> {
         .parse::<ProviderKind>()
         .ok()
         .or_else(|| detect_env_provider_kind(env))?;
-    let non_blank = |value: &Option<String>| {
-        value
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_string)
-    };
-    let model = non_blank(&env.oxo_flow_model).or_else(|| match kind {
-        ProviderKind::Claude => non_blank(&env.anthropic_model),
-        ProviderKind::OpenAi => non_blank(&env.openai_model),
+    let model = usable_value(&env.oxo_flow_model).or_else(|| match kind {
+        ProviderKind::Claude => usable_value(&env.anthropic_model),
+        ProviderKind::OpenAi => usable_value(&env.openai_model),
         ProviderKind::DeepSeek => None,
-        ProviderKind::Ollama => non_blank(&env.ollama_model),
+        ProviderKind::Ollama => usable_value(&env.ollama_model),
     });
-    let api_url = non_blank(&env.oxo_flow_api_url).or_else(|| match kind {
-        ProviderKind::Claude => non_blank(&env.anthropic_base_url),
-        ProviderKind::OpenAi => non_blank(&env.openai_base_url),
-        ProviderKind::DeepSeek => non_blank(&env.deepseek_base_url),
-        ProviderKind::Ollama => non_blank(&env.ollama_host),
+    let api_url = usable_value(&env.oxo_flow_api_url).or_else(|| match kind {
+        ProviderKind::Claude => usable_value(&env.anthropic_base_url),
+        ProviderKind::OpenAi => usable_value(&env.openai_base_url),
+        ProviderKind::DeepSeek => usable_value(&env.deepseek_base_url),
+        ProviderKind::Ollama => usable_value(&env.ollama_host),
     });
     Some(EnvProviderTier {
         provider: kind.as_str().to_string(),
@@ -2705,6 +2709,11 @@ pub fn save_ai_config(
 /// (`POST /api/ai/config`, `AI::reconfigure`) that carries no key must not
 /// destroy a credential the user saved earlier. Pass `Some("")` to clear it
 /// deliberately.
+///
+/// The write is atomic (issue #1703): the JSON is written to a sibling temp
+/// file created owner-only and then renamed over `path`, so a crash or a
+/// concurrent reader never observes a truncated config (the failure mode
+/// `load_ai_config` warns about).
 fn save_ai_config_to(
     path: &std::path::Path,
     kind: &str,
@@ -2725,35 +2734,80 @@ fn save_ai_config_to(
         "api_url": api_url.unwrap_or(""),
         "model": model.unwrap_or(""),
     });
-    if let Ok(json) = serde_json::to_string_pretty(&config) {
-        match create_private_file(path) {
-            Ok(file) => {
-                use std::io::Write;
-                let mut file = file;
-                // The file holds a live API key in plaintext — restrict it
-                // to the owner so shared HPC systems and group-readable
-                // homes don't leak it. The mode is applied at creation
-                // (below), so there is no world-readable window; this
-                // second step also narrows a pre-existing wider file, and a
-                // failure is reported rather than swallowed.
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    if let Err(e) = file.set_permissions(std::fs::Permissions::from_mode(0o600)) {
-                        tracing::warn!(
-                            "Failed to restrict AI config {} to owner-only: {e}",
-                            path.display()
-                        );
-                    }
-                }
-                if let Err(e) = file.write_all(json.as_bytes()) {
-                    tracing::warn!("Failed to write AI config to {}: {e}", path.display());
-                } else {
-                    tracing::info!("AI config saved to {}", path.display());
-                }
-            }
-            Err(e) => tracing::warn!("Failed to create AI config at {}: {e}", path.display()),
+    let Ok(json) = serde_json::to_string_pretty(&config) else {
+        tracing::warn!("Failed to serialize AI config for {}", path.display());
+        return;
+    };
+
+    let tmp = temp_ai_config_path(path);
+    if let Err(e) = write_private_config(&tmp, json.as_bytes()) {
+        tracing::warn!("Failed to create AI config at {}: {e}", path.display());
+        remove_temp_file(&tmp);
+        return;
+    }
+    let renamed = match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        // `std::fs::rename` refuses to replace an existing destination on
+        // Windows; remove + retry there only.
+        #[cfg(windows)]
+        Err(_) if path.exists() => {
+            std::fs::remove_file(path).and_then(|()| std::fs::rename(&tmp, path))
         }
+        Err(e) => Err(e),
+    };
+    match renamed {
+        Ok(()) => tracing::info!("AI config saved to {}", path.display()),
+        Err(e) => {
+            tracing::warn!("Failed to write AI config to {}: {e}", path.display());
+            remove_temp_file(&tmp);
+        }
+    }
+}
+
+/// Sibling temp path for the atomic config write — same directory (so the
+/// rename stays on one filesystem) and unique per process + call.
+fn temp_ai_config_path(path: &std::path::Path) -> std::path::PathBuf {
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("ai_config.json");
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    let tmp_name = format!(".{file_name}.tmp-{}-{nanos}", std::process::id());
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+        _ => std::path::PathBuf::from(tmp_name),
+    }
+}
+
+/// Write `bytes` to a freshly created owner-only file. The file holds a live
+/// API key in plaintext, so it is created `0600` (no world-readable window),
+/// narrowed again in case a stale temp file predated this call, and reported
+/// rather than swallowed when either step fails.
+fn write_private_config(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = create_private_file(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(e) = file.set_permissions(std::fs::Permissions::from_mode(0o600)) {
+            tracing::warn!(
+                "Failed to restrict AI config {} to owner-only: {e}",
+                path.display()
+            );
+        }
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+fn remove_temp_file(path: &std::path::Path) {
+    if let Err(e) = std::fs::remove_file(path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!("Failed to remove temp AI config {}: {e}", path.display());
     }
 }
 
@@ -2812,8 +2866,9 @@ pub fn resolved_ai_config_path() -> Option<std::path::PathBuf> {
 pub fn load_ai_config() -> Option<(String, String, String, String)> {
     let path = resolved_ai_config_path()?;
     // A file that exists but cannot be read or parsed must say so: a
-    // truncated JSON (the exact failure mode `write_json_atomic` guards
-    // against on the write side) or a typo'd provider name otherwise makes
+    // truncated JSON (the exact failure mode the atomic rename in
+    // `save_ai_config_to` guards against on the write side) or a typo'd
+    // provider name otherwise makes
     // the whole saved-config tier vanish silently and resolution falls
     // through to detection/Noop with no signal.
     let raw = match std::fs::read_to_string(&path) {
@@ -5724,6 +5779,159 @@ mod tests {
     }
 
     #[test]
+    fn chain_temperature_reaches_the_provider_used_by_a_request() {
+        // Issue #1702: `[ai] temperature` was parsed and validated but never
+        // threaded into the provider. Both config-chain branches must apply
+        // it, and the resulting backend must serialise it into the request
+        // body.
+        let messages = vec![Message::user("hi")];
+
+        // Explicit provider branch (workflow/project selected it).
+        let config = crate::config::AiConfig {
+            temperature: Some(0.35),
+            ..chain_config(ProviderKind::OpenAi, "gpt-4o")
+        };
+        let env = EnvSnapshot {
+            openai_api_key: Some("sk-test-key".into()),
+            ..EnvSnapshot::default()
+        };
+        let provider = config_chain_provider(&config, None, &env);
+        match &provider {
+            AiProvider::OpenAi(backend) => {
+                assert_eq!(backend.temperature, Some(0.35));
+                assert_eq!(backend.build_body(&messages, &[])["temperature"], 0.35);
+            }
+            other => panic!("expected openai, got {}", other.name()),
+        }
+
+        // Fallback branch (no explicit provider; env detection picks the
+        // backend and the resolved temperature still applies).
+        let config = crate::config::AiConfig {
+            temperature: Some(0.4),
+            ..crate::config::AiConfig::default()
+        };
+        assert!(!config.provider_explicit);
+        let env = EnvSnapshot {
+            ollama_host: Some("http://localhost:11434".into()),
+            ..EnvSnapshot::default()
+        };
+        let provider = config_chain_provider(&config, None, &env);
+        match &provider {
+            AiProvider::Ollama(backend) => assert_eq!(backend.temperature, Some(0.4)),
+            other => panic!("expected ollama, got {}", other.name()),
+        }
+
+        // Unset temperature stays omitted.
+        let config = chain_config(ProviderKind::OpenAi, "gpt-4o");
+        let env_with_key = EnvSnapshot {
+            openai_api_key: Some("sk-test-key".into()),
+            ..EnvSnapshot::default()
+        };
+        let provider = config_chain_provider(&config, None, &env_with_key);
+        match &provider {
+            AiProvider::OpenAi(backend) => {
+                assert_eq!(backend.temperature, None);
+                assert!(
+                    backend
+                        .build_body(&messages, &[])
+                        .get("temperature")
+                        .is_none()
+                );
+            }
+            other => panic!("expected openai, got {}", other.name()),
+        }
+    }
+
+    #[test]
+    fn blank_env_url_and_model_values_are_treated_as_unset() {
+        // Issue #1700: an exported-but-empty `OXO_FLOW_AI_MODEL=` /
+        // `OXO_FLOW_AI_API_URL=` (and blank per-provider variables) used to
+        // override the provider default with a blank model and a relative
+        // `/v1/chat/completions` endpoint that made every call fail with
+        // "builder error".
+        let env = EnvSnapshot {
+            oxo_flow_api_key: Some("sk-test-key".into()),
+            oxo_flow_api_url: Some(String::new()),
+            oxo_flow_model: Some(String::new()),
+            openai_base_url: Some("  ".into()),
+            openai_model: Some("\t".into()),
+            ..EnvSnapshot::default()
+        };
+        let provider = resolve_ok("openai", None, &env);
+        assert_eq!(provider.name(), "openai");
+        assert_eq!(provider.model().as_deref(), Some(OPENAI_DEFAULT_MODEL));
+        assert_eq!(provider.api_url().as_deref(), Some(OPENAI_API_URL));
+
+        let env = EnvSnapshot {
+            anthropic_auth_token: Some("sk-test-key".into()),
+            oxo_flow_api_url: Some(String::new()),
+            oxo_flow_model: Some(String::new()),
+            anthropic_base_url: Some(String::new()),
+            anthropic_model: Some(String::new()),
+            ..EnvSnapshot::default()
+        };
+        let provider = resolve_ok("claude", None, &env);
+        assert_eq!(provider.name(), "claude");
+        assert_eq!(provider.model().as_deref(), Some(CLAUDE_DEFAULT_MODEL));
+        assert_eq!(provider.api_url().as_deref(), Some(CLAUDE_API_URL));
+
+        let env = EnvSnapshot {
+            deepseek_api_key: Some("sk-test-key".into()),
+            oxo_flow_api_url: Some(String::new()),
+            oxo_flow_model: Some(String::new()),
+            deepseek_base_url: Some(String::new()),
+            ..EnvSnapshot::default()
+        };
+        let provider = resolve_ok("deepseek", None, &env);
+        assert_eq!(provider.name(), "deepseek");
+        assert_eq!(provider.model().as_deref(), Some(DEEPSEEK_DEFAULT_MODEL));
+        assert_eq!(provider.api_url().as_deref(), Some(DEEPSEEK_API_URL));
+
+        let env = EnvSnapshot {
+            oxo_flow_api_url: Some(String::new()),
+            oxo_flow_model: Some(String::new()),
+            ollama_host: Some(String::new()),
+            ollama_model: Some(String::new()),
+            ..EnvSnapshot::default()
+        };
+        let provider = resolve_ok("ollama", None, &env);
+        assert_eq!(provider.name(), "ollama");
+        assert_eq!(provider.model().as_deref(), Some(OLLAMA_DEFAULT_MODEL));
+        assert_eq!(provider.api_url().as_deref(), Some(OLLAMA_API_URL));
+
+        // Blank values must not shadow a usable per-provider value either.
+        let env = EnvSnapshot {
+            openai_api_key: Some("sk-test-key".into()),
+            oxo_flow_api_url: Some("  ".into()),
+            oxo_flow_model: Some(String::new()),
+            openai_base_url: Some("http://192.0.2.10:8080/v1".into()),
+            openai_model: Some("gpt-4.1".into()),
+            ..EnvSnapshot::default()
+        };
+        let provider = resolve_ok("openai", None, &env);
+        assert_eq!(provider.model().as_deref(), Some("gpt-4.1"));
+        assert_eq!(
+            provider.api_url().as_deref(),
+            Some("http://192.0.2.10:8080/v1/chat/completions")
+        );
+
+        // The environment tier reports the same blank-as-unset contract.
+        let tier = env_provider_tier_from(&env).expect("openai tier");
+        assert_eq!(tier.model.as_deref(), Some("gpt-4.1"));
+        assert_eq!(tier.api_url.as_deref(), Some("http://192.0.2.10:8080/v1"));
+        let blank_tier = env_provider_tier_from(&EnvSnapshot {
+            oxo_flow_provider: Some("openai".into()),
+            oxo_flow_api_url: Some(String::new()),
+            oxo_flow_model: Some("  ".into()),
+            openai_api_key: Some("sk-test-key".into()),
+            ..EnvSnapshot::default()
+        })
+        .expect("openai tier");
+        assert_eq!(blank_tier.model, None);
+        assert_eq!(blank_tier.api_url, None);
+    }
+
+    #[test]
     fn chain_disabled_pin_outranks_an_explicit_provider() {
         let config = chain_config(ProviderKind::Ollama, "qwen3");
         let env = EnvSnapshot {
@@ -5761,7 +5969,6 @@ mod tests {
         let config = crate::config::AiConfig::resolve_chain_with_env(
             Some(&saved),
             Some(&env_layer),
-            None,
             None,
             None,
             None,
@@ -5895,6 +6102,60 @@ mod tests {
         assert_eq!(
             mode, 0o600,
             "an existing world-readable config must be narrowed"
+        );
+    }
+
+    #[test]
+    fn save_ai_config_writes_atomically_and_leaves_no_temp_files() {
+        // Issue #1703: the save used to truncate the destination in place, so
+        // a crash or concurrent reader could observe an empty/partial JSON.
+        // The atomic sibling-temp + rename path leaves exactly one file and
+        // the content is complete after each overwrite.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai_config.json");
+
+        save_ai_config_to(
+            &path,
+            "claude",
+            Some("sk-first"),
+            Some("https://first.example"),
+            Some("model-1"),
+        );
+        save_ai_config_to(
+            &path,
+            "openai",
+            None,
+            Some("https://second.example"),
+            Some("model-2"),
+        );
+
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("read temp dir")
+            .map(|entry| {
+                entry
+                    .expect("dir entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec!["ai_config.json".to_string()],
+            "no temp file may survive an atomic save"
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read config"))
+                .expect("saved config is valid JSON");
+        assert_eq!(json["provider"], "openai");
+        assert_eq!(json["api_key"], "sk-first");
+        assert_eq!(json["api_url"], "https://second.example");
+        assert_eq!(json["model"], "model-2");
+        assert_eq!(
+            read_stored_api_key(&path),
+            "sk-first",
+            "the key-preservation read still sees the final file"
         );
     }
 }

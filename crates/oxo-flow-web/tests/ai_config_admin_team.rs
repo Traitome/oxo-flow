@@ -85,8 +85,17 @@ async fn team_mode_ai_config_authenticates_when_credentials_are_present() {
             Some("sk-journey-test".to_string()),
             Some("https://example.invalid/v1".to_string()),
             Some("journey-model".to_string()),
+            Some(0.15),
         )
         .expect("test provider configures");
+    match oxo_flow_web::ai_provider::AiProviderRegistry::global().get_provider() {
+        oxo_flow_web::ai_provider::AiProvider::OpenAi(backend) => assert_eq!(
+            backend.temperature,
+            Some(0.15),
+            "reconfigure must forward the configured sampling temperature (issue #1702)"
+        ),
+        other => panic!("expected an OpenAI backend, got {}", other.name()),
+    }
 
     // Team mode is set on the first `build_router` call in this binary.
     let app = server::build_router("team");

@@ -61,11 +61,17 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
             // `ai explain` is the only action with a JSON document, and a
             // user may place the global flag before the subcommand.
             let json = json || global_json;
+            // `--level` has no default in clap so its PRESENCE can be
+            // detected (issue #1703): `--level beginner` is still a request
+            // for an explanation, not the quick status. The dispatch applies
+            // the beginner default below.
+            let level_present = level.is_some();
+            let level = level.unwrap_or(crate::commands::ai_explain::ExplainLevel::Beginner);
             // #541: `ai --json` is whitelisted as a JSON command, so an
             // action-less invocation answers with the provider status
             // document instead of a usage error. (With an explicit action
             // the flag keeps its per-action meaning.)
-            if action.is_none() && json && workflow.is_none() && step.is_none() {
+            if action.is_none() && json && workflow.is_none() && step.is_none() && !level_present {
                 let provider = oxo_flow_ai::provider::create_provider_from_env()?;
                 let name = provider.name();
                 let doc = serde_json::json!({
@@ -79,7 +85,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
                 return Ok(());
             }
             // --step/--level/--json/workflow only make sense with 'explain'.
-            let explain_args = workflow.is_some() || step.is_some() || json;
+            let explain_args = workflow.is_some() || step.is_some() || level_present || json;
             match action.as_deref() {
                 Some("explain") => {
                     let Some(workflow) = workflow else {
@@ -98,7 +104,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
                 Some("test") => {
                     if explain_args {
                         anyhow::bail!(
-                            "'ai test' takes no workflow/--step arguments (a global --json \
+                            "'ai test' takes no workflow/--step/--level arguments (a global --json \
                              before the subcommand is accepted but has no document here)"
                         );
                     }
@@ -107,7 +113,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
                 Some("setup") => {
                     if explain_args {
                         anyhow::bail!(
-                            "'ai setup' takes no workflow/--step arguments (a global --json \
+                            "'ai setup' takes no workflow/--step/--level arguments (a global --json \
                              before the subcommand is accepted but has no document here)"
                         );
                     }
@@ -116,7 +122,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool) -> Result<()>
                 None => {
                     if explain_args {
                         anyhow::bail!(
-                            "workflow/--step/--json require the 'explain' action:\n  oxo-flow ai explain <workflow.oxoflow>"
+                            "workflow/--step/--level/--json require the 'explain' action:\n  oxo-flow ai explain <workflow.oxoflow>"
                         );
                     }
                     ai_status_command().await?

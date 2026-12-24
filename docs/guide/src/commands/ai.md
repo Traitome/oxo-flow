@@ -14,7 +14,7 @@ oxo-flow ai explain wf.oxoflow
 | Option | Short | Description |
 |---|---|---|
 | `--step <RULE>` | — | Explain a single rule by name (with `explain`) |
-| `--level <LEVEL>` | — | Explanation depth: `beginner` (default — jargon is defined) or `expert` (parameter-level, efficiency-focused) |
+| `--level <LEVEL>` | — | Explanation depth (with `explain`): `beginner` (default — jargon is defined) or `expert` (parameter-level, efficiency-focused) |
 | `--json` | — | Machine-readable JSON output (with `explain`): the deterministic skeleton plus model-written prose fields |
 
 ## The three-layer explanation (`ai explain`)

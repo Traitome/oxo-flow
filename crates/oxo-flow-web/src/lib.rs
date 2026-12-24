@@ -373,6 +373,7 @@ pub async fn init_ai_provider(platform_config: Option<&crate::config::WebConfig>
             api_key,
             cfg.ai.api_url.clone(),
             cfg.ai.model.clone(),
+            cfg.ai.temperature,
         ) {
             tracing::warn!("AI config file tier rejected: {e}");
         }

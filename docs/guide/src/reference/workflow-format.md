@@ -5287,7 +5287,9 @@ enabled = true              # one-line activation: all AI commands auto-detect
 auto_fix = "ask"            # recovery write mode: "ask" (default) | "always" | "never"
 provider = "deepseek"       # applied to the CLI runtime (see the AI CLI reference)
 model = "deepseek-v4-flash"
-max_retries = 5
+max_retries = 5             # agent-loop round budget: integer 0-100 (E027 otherwise)
+temperature = 0.2           # sampling temperature applied to the provider
+skills = ["my-skill"]       # activate user-defined skills (see Custom Skills)
 team_profile = "compact"    # template --ai generation profile: "compact" | "full"
 ```
 
@@ -5300,6 +5302,17 @@ workflow section outranks the environment and the global config file for
 `OXO_FLOW_AI_PROVIDER=disabled` remains a hard pin). The full
 provider/model/skills reference and the exact precedence table live in
 [the AI CLI reference](ai-cli.md#provider-and-model-precedence).
+
+`max_retries` is the agent-loop round budget for every AI surface
+(default 10) and must be an integer between 0 and 100 — any other value is
+rejected at parse time as [E027](../reference/glossary.md#diagnostic-codes).
+A resolved budget of `0` is clamped to one round by the CLI so the agent
+still makes at least one provider call. `temperature` is the sampling
+temperature forwarded to the configured provider for every request (the
+Claude, OpenAI-compatible, and Ollama backends include it as `temperature`
+or `options.temperature`). `skills` activates the named user-defined
+skills discovered from `~/.oxo-flow/skills` and
+`<project>/.oxo-flow/skills` (see [Custom Skills](./custom-skills.md)).
 
 `auto_fix` controls what the recovery path may do with an AI-proposed
 workflow patch: `ask` (the documented default) prompts y/N on an interactive

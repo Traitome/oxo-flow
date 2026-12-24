@@ -231,12 +231,19 @@ impl AiProviderRegistry {
             })
     }
 
+    /// Replace the shared runtime provider.
+    ///
+    /// `temperature` is the configured sampling temperature (`[ai]
+    /// temperature`, issue #1702); `None` keeps the provider default. The
+    /// settings endpoints have no temperature field of their own, so they
+    /// pass `None`; the platform-config tier forwards its configured value.
     pub fn reconfigure(
         &self,
         kind: &str,
         api_key: Option<String>,
         api_url: Option<String>,
         model: Option<String>,
+        temperature: Option<f64>,
     ) -> Result<(), String> {
         if kind.eq_ignore_ascii_case("disabled") {
             return oxo_flow_ai::AI.disable().map_err(|error| error.to_string());
@@ -253,7 +260,7 @@ impl AiProviderRegistry {
             api_url,
             max_retries: oxo_flow_ai::config::default_max_retries(),
             auto_fix: AutoFixMode::Ask,
-            temperature: None,
+            temperature,
             skills: Vec::new(),
             team_profile: None,
         };

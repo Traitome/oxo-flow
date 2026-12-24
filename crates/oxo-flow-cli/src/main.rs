@@ -704,8 +704,8 @@ pub enum Commands {
         /// Explanation depth (with action 'explain'). Default: beginner
         /// prose that defines jargon; 'expert' is parameter-level and
         /// efficiency-focused.
-        #[arg(long, value_enum, default_value_t = crate::commands::ai_explain::ExplainLevel::Beginner)]
-        level: crate::commands::ai_explain::ExplainLevel,
+        #[arg(long, value_enum)]
+        level: Option<crate::commands::ai_explain::ExplainLevel>,
 
         /// Machine-readable JSON output (with action 'explain'): the
         /// deterministic skeleton plus model-written prose fields.

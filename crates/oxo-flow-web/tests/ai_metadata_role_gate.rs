@@ -110,6 +110,7 @@ async fn provider_metadata_is_role_gated() {
             Some("sk-web15-test".to_string()),
             Some(URL.to_string()),
             Some(MODEL.to_string()),
+            None,
         )
         .expect("test provider configures");
     // The server TIER must exist as a DB row: `tiers.server_*` is read from

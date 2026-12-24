@@ -3138,11 +3138,15 @@ enabled = true              # one-line activation: all AI commands auto-detect
 auto_fix = "ask"            # recovery write mode: "ask" (default) | "always" | "never"
 provider = "deepseek"       # applied to the CLI runtime (see the AI CLI reference)
 model = "deepseek-v4-flash"
-max_retries = 5
+max_retries = 5             # agent-loop round budget: integer 0-100 (E027 otherwise)
+temperature = 0.2           # sampling temperature applied to the provider
+skills = ["my-skill"]       # activate user-defined skills (see Custom Skills)
 team_profile = "compact"    # template --ai generation profile: "compact" | "full"
 ```
 
 可选 AI 助手配置。设置 `enabled = true` 后，AI 功能无需 CLI 标志即可激活 — 包括规则失败时 `run` 启动的错误恢复循环（见 [AI 错误恢复](../commands/run.md#ai-error-recovery-ai-recover)）。对于 `provider` 和 `model`，工作流节优先于环境和全局配置文件（项目 `.oxo-flow/ai.toml` 位于两者之间，`OXO_FLOW_AI_PROVIDER=disabled` 仍是硬性固定）。完整 provider/model/skills 参考及精确优先级表见 [AI CLI 参考](ai-cli.md#provider-and-model-precedence)。
+
+`max_retries` 是所有 AI 界面的代理循环轮数预算（默认 10），必须是 0 到 100 之间的整数——其他值在解析时被拒绝为 [E027](../reference/glossary.md#diagnostic-codes)。解析后的预算为 `0` 时，CLI 将其钳制为一轮，因此代理仍至少发起一次提供商调用。`temperature` 是转发给已配置提供商的采样温度，应用于每个请求（Claude、OpenAI 兼容和 Ollama 后端分别以 `temperature` 或 `options.temperature` 发送）。`skills` 激活从 `~/.oxo-flow/skills` 和 `<project>/.oxo-flow/skills` 发现的指定用户定义技能（见[自定义技能](./custom-skills.md)）。
 
 `auto_fix` 控制恢复路径可对 AI 提议的工作流补丁执行何种操作：`ask`（文档默认值）在交互终端提示 y/N，在无界面环境拒绝执行；`always` 自动应用安全修复；`never` 仅报告。任何模式下，模型自身的安全判定和完整工作流验证仍决定是否写入 — 未授权或被拒绝的修复绝不触碰文件。
 

@@ -37,6 +37,9 @@ pub struct AiSection {
     pub provider: Option<String>,
     pub api_url: Option<String>,
     pub model: Option<String>,
+    /// Sampling temperature forwarded to the configured provider (`[ai]
+    /// temperature`, issue #1702). Absent keeps the provider default.
+    pub temperature: Option<f64>,
     /// Environment variable that holds the API key — secrets are never
     /// stored inline in the config file.
     pub api_key_env: Option<String>,
@@ -131,6 +134,7 @@ base_path = "/oxoflow"
 provider = "deepseek"
 api_url = "https://api.deepseek.com"
 model = "deepseek-v4-pro"
+temperature = 0.2
 api_key_env = "DEEPSEEK_API_KEY"
 
 [[clusters]]
@@ -146,6 +150,7 @@ remote_dir = "~/oxo-flow-jobs"
         assert_eq!(config.server.mode.as_deref(), Some("team"));
         assert_eq!(config.server.port, Some(9090));
         assert_eq!(config.ai.provider.as_deref(), Some("deepseek"));
+        assert_eq!(config.ai.temperature, Some(0.2));
         assert_eq!(config.ai.api_key_env.as_deref(), Some("DEEPSEEK_API_KEY"));
         assert_eq!(config.clusters.len(), 1);
         let cluster = &config.clusters[0];
