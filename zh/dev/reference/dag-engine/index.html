@@ -3931,10 +3931,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#workflowdagfrom_rules-from_rules_with_config" class="md-nav__link">
+  <a href="#workflowdagfrom_config-from_rules" class="md-nav__link">
     <span class="md-ellipsis">
       
-        WorkflowDag::from_rules() / from_rules_with_config()
+        WorkflowDag::from_config() / from_rules()
       
     </span>
   </a>
@@ -5599,10 +5599,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#workflowdagfrom_rules-from_rules_with_config" class="md-nav__link">
+  <a href="#workflowdagfrom_config-from_rules" class="md-nav__link">
     <span class="md-ellipsis">
       
-        WorkflowDag::from_rules() / from_rules_with_config()
+        WorkflowDag::from_config() / from_rules()
       
     </span>
   </a>
@@ -6083,32 +6083,40 @@
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">    </span><span class="n">graph</span><span class="p">:</span><span class="w"> </span><span class="nc">DiGraph</span><span class="o">&lt;</span><span class="n">DagNode</span><span class="p">,</span><span class="w"> </span><span class="p">()</span><span class="o">&gt;</span><span class="p">,</span>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">    </span><span class="n">name_to_node</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">NodeIndex</span><span class="o">&gt;</span><span class="p">,</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">    </span><span class="n">output_to_node</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">NodeIndex</span><span class="o">&gt;&gt;</span><span class="p">,</span>
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span><span class="n">input_producers</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;&gt;</span><span class="p">,</span>
-</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">}</span>
-</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>
-</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DagNode</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">rule_index</span><span class="p">:</span><span class="w"> </span><span class="kt">usize</span><span class="p">,</span>
-</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">}</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span><span class="n">exact_output_to_node</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">NodeIndex</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span><span class="n">protected_output_claims</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="n">NodeIndex</span><span class="p">,</span><span class="w"> </span><span class="n">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">    </span><span class="n">input_producers</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;&gt;</span><span class="p">,</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">    </span><span class="n">hard_inputs</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">}</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DagNode</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">rule_index</span><span class="p">:</span><span class="w"> </span><span class="kt">usize</span><span class="p">,</span>
+</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">optional</span><span class="p">:</span><span class="w"> </span><span class="nc">OptionalMode</span><span class="p">,</span>
+</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="p">}</span>
 </span></code></pre></div>
 <ul>
-<li><code>graph</code>——节点为 <code>DagNode</code>（规则名 + 索引）、边为依赖的有向图</li>
+<li><code>graph</code>——节点为 <code>DagNode</code>（规则名、规则列表中的索引以及规则的 <code>optional</code> 模式）、边为依赖的有向图</li>
 <li><code>name_to_node</code>——规则名到图节点索引映射，O(1) 查找</li>
-<li><code>output_to_node</code>——输出文件模式到生成该输出的<strong>所有</strong>节点映射（因多规则可声明同一输出模式，故用 <code>Vec</code>）</li>
+<li><code>output_to_node</code>——输出文件模式到生成该输出的<strong>所有</strong>节点映射（因多规则可声明同一输出模式，故用 <code>Vec</code>）；它还承载用于依赖推断的 <code>output_pattern</code> 声明</li>
+<li><code>exact_output_to_node</code>——已声明的 <code>output</code> 字符串仅到其生产者映射，使目标解析绝不把原始 <code>output_pattern</code> 模板误判为具体产物</li>
+<li><code>protected_output_claims</code>——逐规则的 <code>protected_output</code> 声明；受保护声明也会注册到 <code>output_to_node</code>，但只有它们在匹配具体输入时才可作为 shell glob 模式</li>
 <li><code>input_producers</code>——使用方规则名到其展开输入及满足各输入的生产者映射，支持按输出 OR 的死节点传播</li>
+<li><code>hard_inputs</code>——使用方在其硬性 <code>input</code> 列表中声明的展开路径；<code>expand_inputs</code> 汇集组记录在 <code>input_producers</code> 中，但绝不参与死节点传播的门控</li>
 </ul>
 <hr />
 <h2 id="building-the-dag">构建 DAG<a class="headerlink" href="#building-the-dag" title="Permanent link">#</a></h2>
-<h3 id="workflowdagfrom_rules-from_rules_with_config"><code>WorkflowDag::from_rules()</code> / <code>from_rules_with_config()</code><a class="headerlink" href="#workflowdagfrom_rules-from_rules_with_config" title="Permanent link">#</a></h3>
-<p>给定规则列表，DAG 构建步骤如下：</p>
+<h3 id="workflowdagfrom_config-from_rules"><code>WorkflowDag::from_config()</code> / <code>from_rules()</code><a class="headerlink" href="#workflowdagfrom_config-from_rules" title="Permanent link">#</a></h3>
+<p><code>WorkflowDag::from_config(&amp;config)</code> 是常规构造函数 —— <code>run</code>、<code>dry-run</code>、<code>graph</code> 以及 Web 入口都用它构建 DAG。给定已展开的 <code>WorkflowConfig</code>，DAG 构建步骤如下：</p>
 <ol>
 <li><strong>添加节点</strong>——每规则一个，以 <code>rule.name</code> 为键</li>
-<li><strong>推断边</strong>——对每规则 B，若 B 任一输入出现在规则 A 输出中，添加 A → B。匹配前，输入/输出路径中的 <code>{config.x}</code> 占位符按工作流配置展开（<code>from_rules_with_config</code>；CLI 在每个构建点传配置），因此不同配置键表达的同一逻辑路径（<code>{config.umap_n_neighbors}</code> 与 <code>{config.leiden_n_neighbors}</code>）仍相连。<code>from_rules</code> 保留旧版无配置匹配。</li>
+<li><strong>推断边</strong>——对每规则 B，若 B 任一输入出现在规则 A 输出中，添加 A → B。匹配前，输入/输出路径中的 <code>{config.x}</code> 占位符按工作流配置展开，每条规则的 <code>protected_output</code> 声明也按其扇出绑定具体化，因此使用受保护输出的使用方会得到真实的边。边来自精确路径匹配、声明的目录输入、glob 输入、具体输入与生产者输出模板的尽力正则匹配、<code>expand_inputs</code> 模式以及显式 <code>depends_on</code>。</li>
 <li><strong>环检测</strong>——验证图无环</li>
 <li><strong>验证</strong>——拒绝重复规则名；无生产者的输入视为源文件</li>
 </ol>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">dag</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WorkflowDag</span><span class="p">::</span><span class="n">from_rules</span><span class="p">(</span><span class="o">&amp;</span><span class="n">config</span><span class="p">.</span><span class="n">rules</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">dag</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WorkflowDag</span><span class="p">::</span><span class="n">from_config</span><span class="p">(</span><span class="o">&amp;</span><span class="n">config</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
 </span></code></pre></div>
+<p><code>from_rules(&amp;rules)</code> 保留旧版无配置匹配（不展开 <code>{config.x}</code>，也不处理受保护输出声明），供测试以及 CWL/DSL 导出器使用；<code>from_rules_with_config(&amp;rules, &amp;values)</code> 只展开 <code>{config.x}</code>。</p>
 <p>推断严格为尽力字符串匹配：无法匹配的未解析通配符/glob 保持旧行为（无边、绝不错误）——数据流无法用路径匹配表达时使用显式 <code>depends_on</code>。</p>
 <p>DAG 含环时返回 <code>OxoFlowError::CycleDetected</code>，附环路径（如 <code>A → B → A</code>）。</p>
 <hr />
@@ -6475,7 +6483,7 @@
 <h2 id="design-notes">设计说明<a class="headerlink" href="#design-notes" title="Permanent link">#</a></h2>
 <ul>
 <li>DAG 构建后不可变——修改须从规则重建。</li>
-<li>DAG 构建时通配符模式按字面匹配；展开发生在执行时。</li>
+<li>DAG 构建时通配符模式按模板匹配（尽力而为；<code>from_config</code> 推断的两个分支）：不含 <code>{</code> 的具体使用方输入按正则与生产者输出模板匹配（<code>{...}</code> 编译为 <code>\S+</code>，因此 <code>variants/{sample}.g.vcf.gz</code> 覆盖 <code>variants/cohort.g.vcf.gz</code>）；仍含通配符的使用方输入则按规范模板与生产者输出统一（<code>canonical_template</code>，每个 <code>{...}</code> → <code>{}</code>，issue #863）——因此通配符位置相同的两条规则即使通配符名称不同也会互相连接（<code>trimmed/{experiment}_R1.fq.gz</code> ↔ <code>trimmed/{control}_R1.fq.gz</code>）。完整展开发生在执行时，<code>oxo-flow graph --expanded</code> 展示展开后的运行时 DAG。</li>
 <li>petgraph <code>DiGraph</code> 提供 O(V + E) 拓扑排序的高效遍历。</li>
 <li>环检测使用 petgraph 基于 DFS 的 <code>toposort</code>；DFS 遍历也用于重建错误消息中的环路径。</li>
 </ul>

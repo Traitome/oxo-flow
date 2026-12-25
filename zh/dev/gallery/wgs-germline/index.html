@@ -5521,14 +5521,21 @@
     C --&gt; D[base_recalibration]
     D --&gt; E[haplotype_caller]
     E --&gt; F[combine_gvcfs]
-    F --&gt; G[genotype_gvcfs]
+    E --&gt; G[genotype_gvcfs]
+    F --&gt; G
     G --&gt; H[vqsr_snps]
     G --&gt; I[apply_vqsr_snps]
     H --&gt; I
     I --&gt; J[vqsr_indels]
-    J --&gt; K[apply_vqsr_indels]
+    I --&gt; K[apply_vqsr_indels]
+    J --&gt; K
     K --&gt; L[annotate_variants]</code></pre>
-<p>图中边展示逐样本展开后的实际状态（例如，<code>haplotype_caller</code> → <code>combine_gvcfs</code> 存在，是因为 <code>expand_inputs</code> 解析出三个逐样本 GVCF）。注意，未展开的模板 DAG（<code>oxo-flow graph</code>）已包含此边 —— 规则声明 <code>combine_gvcfs [depends: haplotype_caller]</code> 表明 <code>expand_inputs</code> 模式在逐样本路径生成之前就注册了模板级数据流。两种展开机制的区别见<a href="../../reference/wildcards/#fan-out-vs-fan-in">扇出与扇入</a>。</p>
+<p>这是<strong>模板 DAG</strong> —— 即 <code>oxo-flow graph</code> 打印的未展开图（每个 <code>[[rules]]</code> 条目一个节点）。边来自输入/输出匹配、<code>combine_gvcfs</code> 的 <code>expand_inputs</code> 模式以及 <code>depends_on</code>；逐样本展开后的运行时 DAG 请运行 <code>oxo-flow graph --expanded</code> 或 <code>dry-run</code> 查看。有两点值得细读：</p>
+<ul>
+<li><code>haplotype_caller</code> → <code>genotype_gvcfs</code> <strong>只存在于模板图中</strong>。<code>genotype_gvcfs</code> 读取具体路径 <code>variants/cohort.g.vcf.gz</code>，而模板级推断会用尽力而为的正则匹配，将具体输入与每个生产者的输出模板 <code>variants/{sample}.g.vcf.gz</code> 对照，因此把它直接连到逐样本 caller。逐样本展开后，队列 GVCF 由 <code>combine_gvcfs</code> 产出，<code>genotype_gvcfs</code> 仅依赖 <code>combine_gvcfs</code>。</li>
+<li><code>apply_vqsr_snps</code> → <code>vqsr_indels</code> 和 <code>apply_vqsr_snps</code> → <code>apply_vqsr_indels</code> 直接边同时存在：<code>vqsr_indels</code> 读取 SNP 过滤后的 VCF（<code>apply_vqsr_snps</code>），<code>apply_vqsr_indels</code> 则读取该 VCF 加上 <code>vqsr_indels</code> 构建的 INDEL 模型。</li>
+</ul>
+<p>两种展开机制的区别见<a href="../../reference/wildcards/#fan-out-vs-fan-in">扇出与扇入</a>。</p>
 <p><strong>步骤：</strong></p>
 <ol>
 <li><strong>fastp_qc</strong> —— reads 质量控制与接头修剪</li>

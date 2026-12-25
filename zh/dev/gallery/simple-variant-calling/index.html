@@ -5423,10 +5423,11 @@
     F[fastp] --&gt; A[bwa_align]
     A --&gt; MD[mark_duplicates]
     MD --&gt; BR[base_recalibrator]
-    BR --&gt; AB[apply_bqsr]
+    MD --&gt; AB[apply_bqsr]
+    BR --&gt; AB
     AB --&gt; HC[haplotype_caller]
     Q[fastqc]</code></pre>
-<p>三个样本（<code>NA12878</code>、<code>NA12891</code>、<code>NA12892</code>）将每条规则展开为三个并行实例。主干是一条严格的六阶段链，终止于 HaplotypeCaller；<code>fastqc</code> 是独立质控规则，没有下游使用方 —— 它独立于该链运行。</p>
+<p>三个样本（<code>NA12878</code>、<code>NA12891</code>、<code>NA12892</code>）将每条规则展开为三个并行实例。主干是一条严格的六阶段链，终止于 HaplotypeCaller；<code>apply_bqsr</code> 同时需要去重后的 BAM（<code>mark_duplicates</code>）和重校准表（<code>base_recalibrator</code>），因此 <code>mark_duplicates</code> 有两条出边。<code>fastqc</code> 是独立质控规则，读取原始 reads，且没有下游使用方 —— 它独立于该链运行。</p>
 <h2 id="workflow-definition">工作流定义<a class="headerlink" href="#workflow-definition" title="Permanent link">#</a></h2>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># examples/gallery/13_simple_variant_calling.oxoflow</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># 13 — Germline Variant Calling (Simple Chain)</span>

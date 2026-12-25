@@ -5531,12 +5531,13 @@
 <p>只有原始输入文件会被报告：<code>analysis/sampleA.stats.txt</code>（以及其他样本的对应文件）由通配符输出模板 <code>analysis/{sample}.stats.txt</code> 生成，因此 validate 能识别出其生产者，不会将其判定为缺失。关键在于 <code>✓</code> 那一行 —— validate 以 0 退出，工作流结构正确；在数据准备好之前，出现输入缺失警告是预期行为（<a href="../#reading-the-example-output">详情</a>）。</p>
 <h3 id="dag-structure">DAG 结构<a class="headerlink" href="#dag-structure" title="Permanent link">#</a></h3>
 <pre class="mermaid"><code>graph TD
-    A1[preprocess&lt;br/&gt;sample=sampleA] --&gt; B1[analyze&lt;br/&gt;sample=sampleA]
-    A2[preprocess&lt;br/&gt;sample=sampleB] --&gt; B2[analyze&lt;br/&gt;sample=sampleB]
-    A3[preprocess&lt;br/&gt;sample=sampleC] --&gt; B3[analyze&lt;br/&gt;sample=sampleC]
+    A1[preprocess_all_sampleA] --&gt; B1[analyze_all_sampleA]
+    A2[preprocess_all_sampleB] --&gt; B2[analyze_all_sampleB]
+    A3[preprocess_all_sampleC] --&gt; B3[analyze_all_sampleC]
     B1 --&gt; C[aggregate]
     B2 --&gt; C
     B3 --&gt; C</code></pre>
+<p>本图展示的是<strong>展开后</strong>的运行时 DAG（<code>oxo-flow graph --expanded</code>：7 条规则、6 条依赖）—— 模板图（<code>oxo-flow graph</code>）只有 3 条规则、2 条依赖，即 <code>preprocess → analyze → aggregate</code>。实例名在规则名与样本值之间带上 <code>[[sample_groups]]</code> 的组名（<code>all</code>）：<code>preprocess_all_sampleA</code>。<code>aggregate</code> 没有通配符路径，因此保持单实例，依赖全部三个 <code>analyze_*</code> 任务。</p>
 <h2 id="whats-next">接下来？<a class="headerlink" href="#whats-next" title="Permanent link">#</a></h2>
 <div class="admonition note">
 <p class="admonition-title">输入数据</p>

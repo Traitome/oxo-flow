@@ -5482,14 +5482,14 @@
 <h2 id="overview">概览<a class="headerlink" href="#overview" title="Permanent link">#</a></h2>
 <p>流水线遵循 GATK 配对肿瘤-正常检测的最佳实践：</p>
 <pre class="mermaid"><code>graph TD
-    A[fastp: trim reads] --&gt; B[bwa mem: align]
-    B --&gt; C[samtools: sort &amp; index]
-    C --&gt; D[GATK MarkDuplicates]
-    D --&gt; E[GATK BaseRecalibrator]
-    E --&gt; F[GATK ApplyBQSR]
-    F --&gt; G[GATK Mutect2: paired tumor-normal]
-    G --&gt; H[GATK FilterMutectCalls]</code></pre>
-<p>每条规则都同时应用于<strong>肿瘤和正常</strong>样本 —— <code>[[pairs]]</code> 自动驱动展开。</p>
+    A["trim_reads (fastp, tumor + normal)"] --&gt; B["align (bwa mem + samtools sort/index)"]
+    B --&gt; C["mark_duplicates (GATK MarkDuplicates)"]
+    C --&gt; D["base_recalibration (GATK BaseRecalibrator)"]
+    C --&gt; E["apply_bqsr (GATK ApplyBQSR)"]
+    D --&gt; E
+    E --&gt; F["mutect2 (GATK Mutect2, paired tumor-normal)"]
+    F --&gt; G["filter_variants (GATK FilterMutectCalls)"]</code></pre>
+<p>每个节点都是下方工作流中的一个 <code>[[rules]]</code> 条目及其运行的工具。每条规则只定义一次，由 <code>[[pairs]]</code> 按配对展开（2 对 → 14 个实例）。每个实例处理所属配对的<strong>肿瘤和正常</strong>两个样本：预处理规则在同一个 shell 中分别处理肿瘤与正常，<code>align</code> 将 <code>bwa mem</code> 管道到 <code>samtools sort</code> 并建立索引，BQSR 拆分为两条规则 —— <code>apply_bqsr</code> 同时依赖 <code>mark_duplicates</code>（去重后的 BAM）与 <code>base_recalibration</code>（重校准表）。</p>
 <hr />
 <h2 id="project-setup">项目设置<a class="headerlink" href="#project-setup" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>oxo-flow<span class="w"> </span>init<span class="w"> </span>variant-calling

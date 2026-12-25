@@ -5427,8 +5427,9 @@
     M --&gt; Q[multiqc]
     F --&gt; Q
     H --&gt; C[combine_gvcfs]
-    C --&gt; G[genotype_gvcfs]</code></pre>
-<p>每个带 <code>{sample}</code> 占位符的规则都逐样本扇出（此处为 5 个实例：2 个 CASE + 3 个 CTRL），随后分析链收窄：<code>combine_gvcfs</code> 将逐样本 GVCF 收集为一个队列 GVCF，联合基因分型生成队列调用集，<code>multiqc</code> 以单个实例聚合质控目录。</p>
+    H --&gt; G[genotype_gvcfs]
+    C --&gt; G</code></pre>
+<p>每个带 <code>{sample}</code> 占位符的规则都逐样本扇出（此处为 5 个实例：2 个 CASE + 3 个 CTRL），随后分析链收窄：<code>combine_gvcfs</code> 将逐样本 GVCF 收集为一个队列 GVCF，联合基因分型生成队列调用集，<code>multiqc</code> 以单个实例聚合质控目录。本图是模板 DAG（<code>oxo-flow graph</code>）；<code>multiqc</code> 同时依赖 <code>fastp</code> 和 <code>markdup</code>（由 <code>depends_on</code> 声明，且其 <code>qc/</code> 目录输入也会连接每个向 <code>qc/</code> 写入的规则），而 <code>haplotype_caller → genotype_gvcfs</code> 是仅存在于模板图中的边 —— 详见 <a href="#dag-structure">DAG 结构</a>。</p>
 <h2 id="workflow-definition">工作流定义<a class="headerlink" href="#workflow-definition" title="Permanent link">#</a></h2>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># examples/gallery/12_cohort_analysis.oxoflow</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># 12 — Cohort Analysis with Sample Groups</span>
@@ -5645,7 +5646,8 @@
 </span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
 </span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>Critical<span class="w"> </span>path:<span class="w"> </span>fastp<span class="w"> </span>→<span class="w"> </span>bwa_mem2<span class="w"> </span>→<span class="w"> </span>markdup<span class="w"> </span>→<span class="w"> </span>haplotype_caller<span class="w"> </span>→<span class="w"> </span>combine_gvcfs<span class="w"> </span>→<span class="w"> </span>genotype_gvcfs
 </span></code></pre></div>
-<p><code>graph</code> 展示的是模板 DAG（展开前 —— 参见<a href="../#quick-start">画廊索引</a>中的说明）：一条深度为 6 的线性主干，<code>multiqc</code> 在 <code>markdup</code> 之后分支出去。</p>
+<p><code>graph</code> 展示的是模板 DAG（展开前 —— 参见<a href="../#quick-start">画廊索引</a>中的说明）：一条深度为 6 的线性主干 <code>fastp → bwa_mem2 → markdup → haplotype_caller → combine_gvcfs → genotype_gvcfs</code>，<code>multiqc</code> 同时依赖 <code>fastp</code> 和 <code>markdup</code>（<code>qc/</code> 目录输入连接每个向 <code>qc/</code> 写入的生产者，<code>depends_on</code> 又显式列出了这两条规则）。</p>
+<p>模板图中还包含 <code>haplotype_caller → genotype_gvcfs</code>：<code>genotype_gvcfs</code> 读取具体路径 <code>gvcf/cohort.g.vcf.gz</code>，模板级推断会用尽力而为的正则匹配将其与逐样本输出模板 <code>gvcf/{sample}.g.vcf.gz</code> 对照。逐样本展开后，队列 GVCF 由 <code>combine_gvcfs</code> 产出，<code>genotype_gvcfs</code> 仅依赖 <code>combine_gvcfs</code>（<code>oxo-flow graph --expanded</code> 显示的是该运行时 DAG）。</p>
 <h2 id="expected-outputs">预期输出<a class="headerlink" href="#expected-outputs" title="Permanent link">#</a></h2>
 <table>
 <thead>

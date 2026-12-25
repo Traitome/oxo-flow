@@ -5420,14 +5420,24 @@
 </ul>
 <h2 id="pipeline-overview">流程概览<a class="headerlink" href="#pipeline-overview" title="Permanent link">#</a></h2>
 <pre class="mermaid"><code>graph TD
-    FP[fastp_experiment / fastp_control] --&gt; BW[bwa_mem2_experiment / bwa_mem2_control]
-    BW --&gt; MD[markdup_experiment / markdup_control]
-    MD --&gt; BQ[bqsr_experiment / bqsr_control]
-    BQ --&gt; MU[mutect2]
+    FE[fastp_experiment] --&gt; BE[bwa_mem2_experiment]
+    FE --&gt; BC[bwa_mem2_control]
+    FC[fastp_control] --&gt; BE
+    FC --&gt; BC
+    BE --&gt; ME[markdup_experiment]
+    BE --&gt; MC[markdup_control]
+    BC --&gt; ME
+    BC --&gt; MC
+    ME --&gt; RE[bqsr_experiment]
+    ME --&gt; RC[bqsr_control]
+    MC --&gt; RE
+    MC --&gt; RC
+    RE --&gt; MU[mutect2]
+    RC --&gt; MU
     MU --&gt; FM[filter_mutect_calls]
     FM --&gt; AN[annotate_somatic]
     AN --&gt; CR[clinical_report]</code></pre>
-<p>上图每一行规则都是一个按配对扇出的模板：对于两个 <code>[[pairs]]</code> 条目（CASE_001、CASE_002），每条配对规则产生两个实例（<code>fastp_control_CASE_001</code>、<code>fastp_control_CASE_002</code> 等），<code>mutect2</code> 消耗该配对重校准后的实验和对照 BAM。配对作用域内的分析链最终生成逐配对临床报告。</p>
+<p>这是模板 DAG（<code>oxo-flow graph</code>：12 条规则、17 条依赖）。在模板层面，相邻阶段的 experiment 与 control 规则完全交叉连接。仍含通配符的使用方输入按<em>位置模板统一</em>（issue #863）与生产者输出匹配：每个 <code>{...}</code> 占位符都改写成 <code>{}</code>，因此 <code>trimmed/{experiment}_R1.fq.gz</code> 与 <code>trimmed/{control}_R1.fq.gz</code> 都规范化为 <code>trimmed/{}_R1.fq.gz</code>，两个通配符名称可以互换。于是 <code>bwa_mem2_control</code> 同时把 <code>fastp_control</code> 和 <code>fastp_experiment</code> 列为生产者（画廊工作流 15；<code>graph</code> 输出 <code>bwa_mem2_control [depends: fastp_control, fastp_experiment]</code>）。展开时通配符按配对解析并移除跨分支边（<code>oxo-flow graph --expanded</code>：24 条规则、22 条依赖）：<code>bwa_mem2_control_CASE_001</code> 只依赖 <code>fastp_control_CASE_001</code>，<code>mutect2_CASE_001</code> 依赖 <code>bqsr_experiment_CASE_001</code> 和 <code>bqsr_control_CASE_001</code>。对于两个 <code>[[pairs]]</code> 条目（CASE_001、CASE_002），每条配对规则产生两个实例（<code>fastp_control_CASE_001</code>、<code>fastp_control_CASE_002</code> 等），<code>mutect2</code> 消耗该配对重校准后的实验和对照 BAM。配对作用域内的分析链最终生成逐配对临床报告。</p>
 <h2 id="workflow-definition">工作流定义<a class="headerlink" href="#workflow-definition" title="Permanent link">#</a></h2>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># examples/gallery/15_paired_experiment_control_pairs.oxoflow</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># 15 — Paired Experiment-Control (Multiple Pairs)</span>
@@ -5704,7 +5714,7 @@
 </span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
 </span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>Critical<span class="w"> </span>path:<span class="w"> </span>fastp_control<span class="w"> </span>→<span class="w"> </span>bwa_mem2_control<span class="w"> </span>→<span class="w"> </span>markdup_control<span class="w"> </span>→<span class="w"> </span>bqsr_control<span class="w"> </span>→<span class="w"> </span>mutect2<span class="w"> </span>→<span class="w"> </span>filter_mutect_calls<span class="w"> </span>→<span class="w"> </span>annotate_somatic<span class="w"> </span>→<span class="w"> </span>clinical_report
 </span></code></pre></div>
-<p><code>graph</code> 展示的是模板 DAG（展开前 —— 参见<a href="../#quick-start">画廊索引</a>中的说明）。与单对工作流 14 不同，配对规则在<strong>每一层都显示跨分支依赖</strong> —— <code>bwa_mem2_control [depends: fastp_control, fastp_experiment]</code> 和 <code>markdup_control [depends: bwa_mem2_control, bwa_mem2_experiment]</code> —— 因为每个分支的文件必须按配对唯一命名，所以每个阶段都要等待实验和对照两个上游实例完成，才能写入自己配对作用域的输出。</p>
+<p><code>graph</code> 展示的是模板 DAG（展开前 —— 参见<a href="../#quick-start">画廊索引</a>中的说明）。与单对工作流 14 不同，模板图中<strong>每一层都显示跨分支依赖</strong> —— <code>bwa_mem2_control [depends: fastp_control, fastp_experiment]</code> 和 <code>markdup_control [depends: bwa_mem2_control, bwa_mem2_experiment]</code>。这只是模板推断的产物，而非真实数据流：通配符尚未展开时，含通配符的输入通过规范模板（<code>canonical_template</code>：每个 <code>{...}</code> 变为 <code>{}</code>，issue #863）与生产者输出统一，因此 <code>trimmed/{experiment}_R1.fq.gz</code> 与 <code>trimmed/{control}_R1.fq.gz</code> 共享规范形式 <code>trimmed/{}_R1.fq.gz</code>，两个分支于是互相连接。（正则 <code>\S+</code> 路径只适用于使用方输入完全不含通配符的情况——即具体路径与生产者输出模板匹配，如 <a href="../cohort-analysis/">cohort-analysis</a> 和 <a href="../wgs-germline/">wgs-germline</a> 页面中的 <code>genotype_gvcfs</code>。）逐配对展开后跨边消失 —— 运行 <code>oxo-flow graph --expanded</code>（24 条规则、22 条依赖）可以看到每个配对的链只依赖各自的上游实例。</p>
 <h2 id="expected-outputs">预期输出<a class="headerlink" href="#expected-outputs" title="Permanent link">#</a></h2>
 <table>
 <thead>

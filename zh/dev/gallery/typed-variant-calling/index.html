@@ -5453,6 +5453,7 @@
     AB --&gt;|recal_bam| HC[haplotype_caller]
     Q[fastqc]</code></pre>
 <p>边标签是跨边的<strong>生物学类型</strong>，也是检查器验证的契约。三个样本（<code>NA12878</code>、<code>NA12891</code>、<code>NA12892</code>）将每条规则展开为三个并行实例。</p>
+<p><code>fastqc</code> 与 <code>fastp</code> 之间没有连线，因为它是独立的质控分支，而不是修剪之后的步骤：它读取与 <code>fastp</code> 相同的原始输入（<code>raw/{sample}_R1.fastq.gz</code>、<code>raw/{sample}_R2.fastq.gz</code>），写出 <code>qc/{sample}_R1_fastqc.html</code> 和 <code>qc/{sample}_R2_fastqc.html</code>，且没有规则消耗这些输出；该规则也没有声明 <code>depends_on</code>。因此边推断不会添加任何边 —— <code>fastqc</code> 是模板图中的 Level-0 规则（<code>oxo-flow graph -f mermaid</code> 将其打印为孤立节点），与 <code>fastp</code> 及分析链其余部分并行运行。若想检查修剪后的 reads，可再添加一条读取 <code>trimmed/{sample}_R1.fastq.gz</code> / <code>trimmed/{sample}_R2.fastq.gz</code> 的 fastqc 规则；该规则届时将依赖 <code>fastp</code>。</p>
 <h2 id="workflow-definition">工作流定义<a class="headerlink" href="#workflow-definition" title="Permanent link">#</a></h2>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># examples/gallery/17_typed_variant_calling.oxoflow</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># 17 — Germline Variant Calling with Biological Type Contracts</span>

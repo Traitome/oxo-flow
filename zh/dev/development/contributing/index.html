@@ -5812,7 +5812,7 @@
 </span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="c1">#       truthset-stamp, secrets scan, docs build, docs-lint,</span>
 </span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="c1">#       frontend-lint (eslint + `tsc -b` SPA typecheck),</span>
 </span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="c1">#       eval-tests, eval-lint, provenance-check, reports-regen, claims-check,</span>
-</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="c1">#       bench-docs-check, extension-test</span>
+</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="c1">#       docs-diagrams-check, bench-docs-check, extension-test</span>
 </span></code></pre></div>
 <hr />
 <h2 id="project-structure">项目结构<a class="headerlink" href="#project-structure" title="Permanent link">#</a></h2>
@@ -5907,6 +5907,7 @@
 <li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>provenance-check</code>（发布产物带来源证明）</li>
 <li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>reports-regen</code>（已提交报告可由其评测框架重新生成）</li>
 <li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>claims-check</code>（定量和成熟度声明——包括受治理 BioType、跨架构、AI 消融和导入主要结果——与机器可读来源一致，注册表位于 <code>docs/claims.json</code>）</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-diagrams-check</code>（画廊与教程页面中的每个流水线 Mermaid 图示都与已构建 CLI 打印的 DAG 一致——<code>oxo-flow graph -f mermaid</code>，或在页面展示展开运行时 DAG 时使用 <code>--expanded</code>）</li>
 <li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>extension-test</code>（VS Code 扩展快速门禁）</li>
 </ul>
 <h3 id="4-commit-with-conventional-commits">4. 使用 Conventional Commits 提交<a class="headerlink" href="#4-commit-with-conventional-commits" title="Permanent link">#</a></h3>

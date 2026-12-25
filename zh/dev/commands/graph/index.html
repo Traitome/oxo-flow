@@ -5829,7 +5829,7 @@
 且边数为零，因此命令会回退到 <code>process</code> 粒度，并在 stderr 上说明，
 而不是静默丢失拓扑。</p>
 <h3 id="view-the-expanded-runtime-dag">查看展开后的运行时 DAG<a class="headerlink" href="#view-the-expanded-runtime-dag" title="Permanent link">#</a></h3>
-<p>默认情况下，<code>graph</code> 显示模板 DAG——每个 <code>[[rules]]</code> 块一个节点，并包含所有声明的数据流边（<code>input</code> 路径和 <code>expand_inputs</code> 模式均如此）。使用 <code>--expanded</code> 可显示经过通配符、样本和分散展开后的实际运行时 DAG：每个生成的任务都会成为自己的节点（规则名会获得 <code>_&lt;group&gt;_&lt;sample&gt;</code> 或 <code>_&lt;pair_id&gt;</code> 后缀）。目录页面渲染模板 DAG——它是稳定的概览；展开视图才是完整的运行时真相。</p>
+<p>默认情况下，<code>graph</code> 显示模板 DAG——每个 <code>[[rules]]</code> 块一个节点，并包含所有声明的数据流边（<code>input</code> 路径和 <code>expand_inputs</code> 模式均如此）。使用 <code>--expanded</code> 可显示经过通配符、样本和分散展开后的实际运行时 DAG：每个生成的任务都会成为自己的节点（规则名会获得 <code>_&lt;group&gt;_&lt;sample&gt;</code> 或 <code>_&lt;pair_id&gt;</code> 后缀）。多数画廊页面绘制模板 DAG；那三个在正文中说明其图示展示展开运行时 DAG 的页面（<code>parallel-samples</code>、<code>scatter-gather</code>、<code>transform-operator</code>）绘制展开视图。教程概览图（<code>first-workflow</code>、<code>variant-calling</code>）同样展示模板 DAG——每条规则一个方框。</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>oxo-flow<span class="w"> </span>graph<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--expanded
 </span></code></pre></div>
 <p>例如，一个包含三个样本的 <code>cohort</code> 样本组工作流，其模板 DAG 显示为 12 条规则，而展开视图显示 22 条规则——每个（规则，样本）任务一条：</p>
