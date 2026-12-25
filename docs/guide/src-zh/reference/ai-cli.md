@@ -242,7 +242,7 @@ oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 
 **已计费尝试是终止的。** 可能已向提供方计费的失败——轮次耗尽、空或无效响应、工具错误——停止回退链，而非尝试下一候选，避免第二份凭据为一次生成重复付费。只有无 completion 证据的失败（网络、认证、限流、HTTP 5xx、超时）才落到下一提供方。因此 `Agent exceeded max rounds` 尝试不能由回退挽救：`auto` 下请求仍以链耗尽的 `400` 结束，并指明最大轮次原因。
 
-设置 `OXO_FLOW_AI_FALLBACK=disabled` 将链限制为首个可用提供方（操作用户的，否则运行时）。这是支出边界开关：显式提供方固定后不会再用其他凭据。单独显式 `OXO_FLOW_AI_PROVIDER` **不会**禁用链——默认 `auto` 为韧性保留链——因此需要绝对固定时设置此开关。无法识别的值警告并保持 `auto`。归属绝不包含 API 密钥或端点 URL。
+设置 `OXO_FLOW_AI_FALLBACK=disabled` 将链限制为首个可用提供方（操作用户的，否则运行时）。这是支出边界开关：显式提供方固定后不会再用其他凭据。单独显式 `OXO_FLOW_AI_PROVIDER` **不会**禁用链——默认 `auto` 为韧性保留链——因此需要绝对固定时设置此开关。无法识别的值警告并保持 `auto`。归属绝不包含 API 密钥或端点 URL。单提供商 Web 操作（`POST /api/ai/explain`、`/api/ai/interpret`、`/api/ai/optimize`）和聊天应用相同的净化提供商错误消息（提供商 + 类别，不含端点 URL 或上游响应体）；这些操作受 `OXO_FLOW_AI_TIMEOUT_SECS` 限制，到期返回 `504 AI_TIMEOUT`。
 
 ---
 
@@ -339,7 +339,7 @@ or run 'oxo-flow ai setup' to save one
 | `OXO_FLOW_AI_MAX_TOKENS` | 输出 token 上限。Anthropic Messages 后端始终发送；为推理块计入 `max_tokens` 的思考型后端校准（如 Anthropic 兼容端点后的 DeepSeek/GLM）——旧 4096 默认在产生文字前截断。OpenAI 兼容请求仅在显式设置时以 `max_tokens` 发送（未设置则省略，用端点默认；无效值警告一次并继续省略）。字段刻意用 `max_tokens`——所有测试网关接受的形状；要求 `max_completion_tokens` 的端点（部分 OpenAI 推理模型）不自动映射，那里应保持未设置。Ollama 忽略 | `16384`（Claude）/ 未设置（OpenAI 兼容） |
 | `OXO_FLOW_AI_CONTEXT_TOKENS` | 为代理较小模型的第三方代理声明上下文窗口（如 `131072`）。共享估算/钳制在发送输出预算前从窗口扣除估算输入（1.5× 安全系数 + 4096 token 余量，下限 1024）。Claude 后端始终应用；OpenAI 兼容仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时应用。未设置 = 不钳制（真实 Anthropic 模型在服务端确定窗口）。Ollama 忽略 | 未设置 |
 | `OXO_FLOW_AI_FALLBACK` | Web `POST /api/ai/translate` 提供方回退策略：`auto` 保留链（操作用户 → 配置运行时 → 环境发现 Claude/OpenAI/Ollama）并每次回退警告；`disabled` 限制为首个可用提供方（操作用户的，否则运行时），提供方固定不能花其他凭据。无法识别的值警告并保持 `auto`。不影响 CLI 或 Web chat | `auto` |
-| `OXO_FLOW_AI_TIMEOUT_SECS` | AI 提供方调用单次请求超时。一次运营观察中某 Anthropic 兼容端点后的 GLM 思考轮耗时 145 秒，被旧 120 秒默认中途杀死——这是证明默认值的单提供方/单主机观察，**不是基准**。慢端点应同时提高它与 `OXO_FLOW_AI_MAX_TOKENS`。也限制非流式 Web AI JSON 路由（`/api/chat/send/json`、`/api/ai/translate`）总预算，到期返回 `504 AI_TIMEOUT`——路由预算比提供方超时低 1 秒，超时类提供方错误映射同一 504 | `300` |
+| `OXO_FLOW_AI_TIMEOUT_SECS` | AI 提供方调用单次请求超时。一次运营观察中某 Anthropic 兼容端点后的 GLM 思考轮耗时 145 秒，被旧 120 秒默认中途杀死——这是证明默认值的单提供方/单主机观察，**不是基准**。慢端点应同时提高它与 `OXO_FLOW_AI_MAX_TOKENS`。也限制非流式 Web AI JSON 路由（`/api/chat/send/json`、`/api/ai/translate`、`/api/ai/explain`、`/api/ai/interpret`、`/api/ai/optimize`）总预算，到期返回 `504 AI_TIMEOUT`——路由预算比提供方超时低 1 秒，超时类提供方错误映射同一 504 | `300` |
 | `DEEPSEEK_API_KEY` | DeepSeek（OpenAI 兼容） | — |
 | `DEEPSEEK_BASE_URL` | 自定义 DeepSeek 端点 | `https://api.deepseek.com/v1/chat/completions` |
 | `ANTHROPIC_AUTH_TOKEN` | Anthropic 兼容 API 密钥（Anthropic SDK 和网关部署导出的变量） | — |

@@ -62,9 +62,10 @@ pub fn timeout_reason(budget: Duration) -> String {
     )
 }
 
-/// The structured timeout contract shared by `/api/chat/send/json` and
-/// `/api/ai/translate`. The suggestion names the knob so the caller can act
-/// instead of guessing.
+/// The structured timeout contract shared by the non-streaming AI JSON
+/// routes: `/api/chat/send/json`, `/api/ai/translate`, `/api/ai/explain`,
+/// `/api/ai/interpret`, and `/api/ai/optimize`. The suggestion names the
+/// knob so the caller can act instead of guessing.
 pub fn ai_timeout_error(budget: Duration) -> ApiError {
     ApiError {
         code: "AI_TIMEOUT".into(),
@@ -91,7 +92,7 @@ pub fn timeout_response(budget: Duration) -> (StatusCode, Json<ApiError>) {
     (StatusCode::GATEWAY_TIMEOUT, Json(ai_timeout_error(budget)))
 }
 
-/// Translate-specific 504: same contract, with the last attempted
+/// Action/translate-specific 504: same contract, with the last attempted
 /// provider/model appended to `detail` so a timeout is attributable. Never
 /// carries a credential or endpoint URL.
 pub fn ai_timeout_error_with_last_provider(

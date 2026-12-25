@@ -106,6 +106,37 @@ pub fn is_recoverable(stored: &str) -> bool {
     recoverable_with(master_key().as_ref(), stored)
 }
 
+/// Decrypted plaintext of a stored credential when it is usable.
+///
+/// Returns the trimmed non-blank plaintext for a legacy plaintext or
+/// successfully decrypted `v1:` payload, and `None` when the stored value is
+/// absent, undecryptable, or decrypts to whitespace. With
+/// `OXO_FLOW_MASTER_KEY` set, `seal("")` produces non-empty `v1:` ciphertext,
+/// so testing the stored string for emptiness is not a usable-key test.
+pub fn usable_plaintext(stored: Option<&str>) -> Option<String> {
+    usable_plaintext_with(master_key().as_ref(), stored)
+}
+
+/// Whether `stored` decrypts to a non-blank credential under the current
+/// configuration. The single predicate behind `api_key_set`/`is_configured`,
+/// provider resolution, and startup restore.
+pub fn stored_key_is_usable(stored: Option<&str>) -> bool {
+    usable_plaintext(stored).is_some()
+}
+
+/// Pure core of [`usable_plaintext`] — the key is injected so tests need no
+/// environment mutation.
+fn usable_plaintext_with(key: Option<&[u8; 32]>, stored: Option<&str>) -> Option<String> {
+    let stored = stored?;
+    let plain = if stored.starts_with(PREFIX) {
+        decrypt_with(key?, stored)?
+    } else {
+        stored.to_string()
+    };
+    let trimmed = plain.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 /// Pure core of [`is_recoverable`] — the key is injected so tests need no
 /// environment mutation.
 fn recoverable_with(key: Option<&[u8; 32]>, stored: &str) -> bool {
@@ -175,5 +206,39 @@ mod tests {
         // test above); the health endpoint surfaces this flag verbatim.
         assert!(!master_key_configured());
         assert_eq!(seal("x"), "x");
+    }
+
+    #[test]
+    fn usable_plaintext_treats_blank_and_undecryptable_secrets_as_unusable() {
+        // Legacy plaintext: trimmed, blank rejected.
+        assert_eq!(
+            usable_plaintext_with(Some(&K1), Some("  row-key  ")).as_deref(),
+            Some("row-key")
+        );
+        assert_eq!(usable_plaintext_with(Some(&K1), Some("   ")), None);
+        assert_eq!(usable_plaintext_with(Some(&K1), Some("")), None);
+        assert_eq!(usable_plaintext_with(Some(&K1), None), None);
+
+        // Sealed ciphertext of an empty/blank string is non-empty text in
+        // the DB (`v1:...`) but NOT a usable credential.
+        let sealed_empty = encrypt_with(&K1, "");
+        assert!(sealed_empty.starts_with(PREFIX));
+        assert_eq!(usable_plaintext_with(Some(&K1), Some(&sealed_empty)), None);
+        let sealed_blank = encrypt_with(&K1, " \t ");
+        assert_eq!(usable_plaintext_with(Some(&K1), Some(&sealed_blank)), None);
+
+        // Sealed non-blank plaintext round-trips (trimmed), only with the
+        // matching key.
+        let sealed = encrypt_with(&K1, " sk-live-abc123 ");
+        assert_eq!(
+            usable_plaintext_with(Some(&K1), Some(&sealed)).as_deref(),
+            Some("sk-live-abc123")
+        );
+        assert_eq!(usable_plaintext_with(Some(&K2), Some(&sealed)), None);
+        assert_eq!(usable_plaintext_with(None, Some(&sealed)), None);
+        assert_eq!(
+            usable_plaintext_with(None, Some("plaintext-key")).as_deref(),
+            Some("plaintext-key")
+        );
     }
 }

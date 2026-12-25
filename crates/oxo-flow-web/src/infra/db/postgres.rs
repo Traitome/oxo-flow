@@ -1595,8 +1595,11 @@ impl StorageBackend for PostgresBackend {
                 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                 ON CONFLICT(user_id) DO UPDATE SET
                     provider = excluded.provider,
-                    api_key = CASE WHEN $13 = 1 THEN ai_provider_config.api_key
-                                   ELSE excluded.api_key END,
+                    api_key = CASE
+                        WHEN $13 = 1 AND lower(ai_provider_config.provider) = lower(excluded.provider)
+                            THEN ai_provider_config.api_key
+                        ELSE excluded.api_key
+                    END,
                     api_url = excluded.api_url,
                     model = excluded.model,
                     search_enabled = excluded.search_enabled,
@@ -1625,7 +1628,10 @@ impl StorageBackend for PostgresBackend {
         } else {
             let updated = sqlx::query(
                 "UPDATE ai_provider_config SET provider = $1, \
-                 api_key = CASE WHEN $2 = 1 THEN ai_provider_config.api_key ELSE $3 END, \
+                 api_key = CASE \
+                     WHEN $2 = 1 AND lower(provider) = lower($1) THEN ai_provider_config.api_key \
+                     ELSE $3 \
+                 END, \
                  api_url = $4, model = $5, search_enabled = $6, monitor_enabled = $7, \
                  auto_retry_enabled = $8, max_correction_rounds = $9, updated_at = $10 \
                  WHERE user_id IS NULL",

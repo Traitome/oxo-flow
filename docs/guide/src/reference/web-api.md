@@ -1833,6 +1833,19 @@ expires it answers `504 {code: "AI_TIMEOUT"}` with the standard
 Use `POST /api/ai/translate/stream` for generations expected to run longer:
 the SSE route is not capped by this total budget.
 
+`POST /api/ai/explain`, `POST /api/ai/interpret`, and
+`POST /api/ai/optimize` run their single provider call under the same
+non-streaming route budget (`OXO_FLOW_AI_TIMEOUT_SECS`): a spent route
+budget or a timeout-class provider error answers `504 AI_TIMEOUT` (with the
+last attempted provider and model in `detail`), while any other provider
+failure answers `400` with the route's `AI_EXPLAIN_ERROR`,
+`AI_INTERPRET_ERROR`, or `AI_OPTIMIZE_ERROR` code and a sanitized message
+naming the provider and the attribution category (for example
+`provider error (HTTP 500)`). The raw provider error — endpoint URL,
+upstream response body — stays on the server log at DEBUG only. Chat
+provider failures are sanitized the same way on the JSON route
+(`CHAT_ERROR`) and the SSE `error` event.
+
 ### Translate provider attribution and fallback
 
 The translate endpoints are the only web AI surface with a cross-provider
@@ -1938,6 +1951,21 @@ Outside personal mode, provider metadata is admin-only:
   `applied_to_runtime: false`).
 - API keys and key prefixes are never returned by any of these endpoints.
 
+A non-disabled per-user row that cannot be used fails closed: a
+key-requiring row whose stored key is absent, blank, or undecryptable, or
+a row with an unknown provider name, resolves to the Noop/disabled provider
+instead of borrowing the shared runtime, so chat and the single-provider
+actions answer `503 AI_NOT_CONFIGURED` and translate refuses shared
+fallback candidates for that caller. A `disabled` row still falls back to
+the shared runtime. `GET /api/ai/config/user` derives `api_key_set` and
+`is_configured` from the decrypted non-blank credential (keyless `ollama`
+is configured without a key; `disabled` and an unusable key are not), and
+its no-row case mirrors the shared runtime with `api_key_set` false.
+`GET /api/ai/config/server` reports `requires_reauth` true with an
+explanatory `message` when the stored row names a supported key-requiring
+provider whose credential is missing, blank, undecryptable, or whose
+provider name is unknown, so the Settings page can ask for re-entry.
+
 Personal mode is loopback single-user (no roles), so its local callers keep
 the unmasked view — the exception the SPA settings page relies on.
 `GET /api/ai/config/effective` rejects an unauthenticated caller with the
@@ -1967,8 +1995,8 @@ model the active backend was actually constructed with: an explicit config
 model wins, otherwise the environment override (`ANTHROPIC_MODEL`,
 `OPENAI_MODEL`, `OLLAMA_MODEL`, `OXO_FLOW_AI_MODEL`) or the provider
 default is reported — it is `null` only when no provider is configured.
-`GET /api/ai/config` returns the same resolved model. API keys are never echoed back — responses
-mark `key_set` instead. Rows are encrypted at rest only when
+`GET /api/ai/config` returns the same resolved model. API keys are never echoed back — the
+per-user config row marks `api_key_set` instead. Rows are encrypted at rest only when
 `OXO_FLOW_MASTER_KEY` is configured; without it, the local database uses the
 documented plaintext compatibility mode.
 
@@ -1997,16 +2025,23 @@ its documented per-caller precedence. The primary Save is an explicit shared
 configuration action: it also overwrites an acting user's private row that
 was set to `provider: "disabled"` (the personal fallback marker).
 
-The blank-key contract is explicit: a blank `api_key` means **keep the
-stored server key when the request names the same provider**. Switching
-providers with a blank key is treated as having no reusable server key, so
-one vendor's credential is never sent to another vendor's endpoint; personal
+The blank-key contract is explicit and applies to **both** PUT endpoints:
+a blank `api_key` means **keep the stored key only when the durable row
+names the same provider and that key decrypts to a non-blank credential**.
+Switching providers with a blank key has no reusable key, so one vendor's
+credential is never sent to another vendor's endpoint, and the switch
+overwrites any stale key with an empty value. On the shared tier, personal
 mode may still promote the acting pseudo-user's stored key when it belongs
-to the requested provider, and team mode rejects with `400 AI_KEY_REQUIRED`
-(the administrator must type the key). Keyless providers (`ollama`) and
-`disabled` are exempt. A keyless row is never silently accepted for a
-key-requiring provider, because startup restore skips such rows and the
-saved shared provider would be lost.
+to the requested provider; otherwise the server tier rejects with
+`400 AI_KEY_REQUIRED` (the administrator must type the key). On the user
+tier, `PUT /api/ai/config/user` rejects a blank key for a key-requiring
+provider with `400 AI_KEY_REQUIRED` in both personal and team modes unless
+the stored row is the same provider and holds a usable key. Keyless
+providers (`ollama`) and `disabled` are exempt; saving either stores an
+empty credential and clears any stale key from a previous provider. A
+keyless row is never silently accepted for a key-requiring provider,
+because startup restore skips such rows and the saved shared provider would
+be lost.
 
 A non-admin `user`/`viewer` writes only
 their own row through `PUT /api/ai/config/user` and never calls the
@@ -2146,6 +2181,13 @@ Pipeline intent (the existing fields are unchanged; `mode` is added):
   "dag": { "nodes": [ … ], "edges": [ … ], "parallel_groups": [ … ] }
 }
 ```
+
+Chat provider failures are sanitized on every transport: the JSON route
+answers `400 CHAT_ERROR` with a message naming the provider and the
+attribution category (for example `provider error (HTTP 500)`), and the SSE
+`error` event carries the same sanitized text. A provider-client timeout
+is classified into the route's `504 AI_TIMEOUT` answer on the JSON route;
+the full provider error stays on the server log at DEBUG only.
 
 ### `POST /api/chat/send` — SSE event contract
 

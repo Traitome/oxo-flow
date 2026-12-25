@@ -91,6 +91,66 @@ fn translate_error_parts(
     }
 }
 
+/// Run a single-provider AI action (explain/interpret/optimize) under the
+/// non-streaming route budget.
+///
+/// Shares the translate/chat JSON timeout contract: a spent route budget or
+/// a timeout-class provider error answers `504 AI_TIMEOUT`; any other failure
+/// answers `400` with the service's already sanitized message (provider name
+/// and attribution category, never an endpoint URL, upstream body, or
+/// credential). The full provider error stays on the server log at DEBUG
+/// (already key-masked where the provider builds it).
+async fn run_ai_action<T, F>(
+    endpoint: &'static str,
+    error_code: &'static str,
+    budget: std::time::Duration,
+    future: F,
+) -> ApiResult<T>
+where
+    F: std::future::Future<Output = Result<T, super::service::AiActionError>>,
+{
+    let started = std::time::Instant::now();
+    match super::timeout::with_budget(budget, future).await {
+        None => {
+            tracing::warn!(
+                endpoint,
+                budget_secs = budget.as_secs(),
+                "AI JSON route exceeded its total timeout budget"
+            );
+            Err(super::timeout::timeout_response(budget))
+        }
+        Some(Ok(response)) => Ok(Json(response)),
+        Some(Err(super::service::AiActionError::TimedOut { provider, model })) => {
+            tracing::warn!(
+                endpoint,
+                budget_secs = budget.as_secs(),
+                "AI provider request timed out inside the route budget"
+            );
+            Err((
+                StatusCode::GATEWAY_TIMEOUT,
+                Json(super::timeout::ai_timeout_error_with_last_provider(
+                    budget,
+                    Some(provider.as_str()),
+                    model.as_deref(),
+                )),
+            ))
+        }
+        Some(Err(super::service::AiActionError::Failed(_))) if started.elapsed() >= budget => {
+            // A spent route budget takes precedence over whichever failure
+            // the provider produced last (same rule as translate/chat JSON).
+            tracing::warn!(
+                endpoint,
+                budget_secs = budget.as_secs(),
+                "AI JSON route spent its total budget before answering"
+            );
+            Err(super::timeout::timeout_response(budget))
+        }
+        Some(Err(super::service::AiActionError::Failed(message))) => {
+            Err(err(StatusCode::BAD_REQUEST, error_code, message))
+        }
+    }
+}
+
 /// Structured answer when a provider's timeout-bearing HTTP client cannot be
 /// constructed (issue #1609). Provider construction runs on the request path,
 /// so a TLS/client initialization failure must surface here rather than
@@ -176,21 +236,21 @@ fn runtime_optional(value: &str) -> Option<String> {
 }
 
 fn runtime_api_key(stored: Option<&str>) -> Option<String> {
-    runtime_optional(&crate::infra::crypto::open(stored.unwrap_or_default()))
+    crate::infra::crypto::usable_plaintext(stored)
 }
 
-/// Whether a provider needs an API key to be usable.
-///
-/// Ollama is keyless by design and `disabled` selects no provider; every
-/// other (validated) kind requires a credential. THE single definition for
-/// the save-time key contract and the startup restore skip rule.
-fn provider_requires_api_key(provider: &str) -> bool {
-    !(provider.eq_ignore_ascii_case("ollama") || provider.eq_ignore_ascii_case("disabled"))
-}
+use crate::ai_provider::{provider_requires_api_key, provider_row_is_configured};
+use crate::infra::crypto::stored_key_is_usable;
 
-/// Whether a stored (possibly sealed) key decrypts to a non-blank value.
-fn stored_key_is_usable(stored: Option<&str>) -> bool {
-    stored.is_some_and(|key| !crate::infra::crypto::open(key).trim().is_empty())
+/// Whether an existing persisted row names the same provider as a request
+/// (case-insensitive). The blank-key "keep stored" contract only applies
+/// within one provider: a provider switch without a new key must never
+/// reuse the old vendor's credential.
+fn existing_matches_provider(
+    existing: Option<&models::AiProviderConfigRow>,
+    provider: &str,
+) -> bool {
+    existing.is_some_and(|row| row.provider.eq_ignore_ascii_case(provider))
 }
 
 /// The structured refusal for a shared-tier save that would leave a
@@ -211,6 +271,34 @@ fn ai_key_required_error(provider: &str) -> (StatusCode, Json<ApiError>) {
             detail: Some(
                 "No usable key is stored in the shared tier and the request left \
                  api_key blank. A blank key only means \"keep the stored server key\"."
+                    .into(),
+            ),
+            suggestion: Some(
+                "Enter the API key (or choose the keyless Ollama provider or disabled) \
+                 and save again."
+                    .into(),
+            ),
+        }),
+    )
+}
+
+/// The structured refusal for a user-tier save that would leave a
+/// key-requiring provider without a usable key.
+///
+/// A blank request key means "keep my stored key for the same provider";
+/// when no such usable key exists there is nothing to keep, and the keyless
+/// row would fail closed as `AI_NOT_CONFIGURED` (it never borrows the shared
+/// server key). Applies in personal and team mode alike.
+fn user_ai_key_required_error(provider: &str) -> (StatusCode, Json<ApiError>) {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ApiError {
+            code: "AI_KEY_REQUIRED".into(),
+            message: format!("An API key is required to save your '{provider}' provider"),
+            detail: Some(
+                "No usable key is stored for your account on this provider and the \
+                 request left api_key blank. A blank key only means \"keep my stored \
+                 key\" when the stored row names the same provider."
                     .into(),
             ),
             suggestion: Some(
@@ -322,16 +410,24 @@ pub async fn translate(
         ));
     }
 
-    let provider = crate::ai_provider::provider_for(&user.id)
+    let resolved = crate::ai_provider::resolve_provider_for(&user.id)
         .await
         .map_err(|error| provider_init_error(&error))?;
+    let provider = resolved.provider;
     let templates = super::super::workflow::handlers::top_template_names().await;
 
     let budget = super::timeout::json_route_timeout();
     let started = std::time::Instant::now();
     let translated = match super::timeout::with_budget(
         budget,
-        super::service::translate_intent(&provider, &user.id, &req.intent, None, &templates),
+        super::service::translate_intent(
+            &provider,
+            resolved.allow_shared_fallback,
+            &user.id,
+            &req.intent,
+            None,
+            &templates,
+        ),
     )
     .await
     {
@@ -403,11 +499,11 @@ pub async fn translate_sse(
     // instead of paying for a hallucinated pipeline.
     let invalid_intent = req.intent.trim().is_empty();
 
-    let provider = if invalid_intent {
+    let resolved = if invalid_intent {
         None
     } else {
         Some(
-            crate::ai_provider::provider_for(&user.id)
+            crate::ai_provider::resolve_provider_for(&user.id)
                 .await
                 .map_err(|error| provider_init_error(&error))?,
         )
@@ -433,7 +529,9 @@ pub async fn translate_sse(
             yield Ok::<_, Infallible>(Event::default().event("done").data("{}"));
             return;
         }
-        let provider = provider.expect("provider resolved for non-empty intent");
+        let resolved = resolved.expect("provider resolved for non-empty intent");
+        let provider = resolved.provider;
+        let allow_shared_fallback = resolved.allow_shared_fallback;
 
         // Step 1: intent received
         yield Ok::<_, Infallible>(Event::default()
@@ -450,8 +548,15 @@ pub async fn translate_sse(
             .event("progress")
             .data(serde_json::json!({"step": "generate", "message": "Generating pipeline via AI..."}).to_string()));
 
-        let result =
-            super::service::translate_intent(&provider, &user.id, &intent, None, &templates).await;
+        let result = super::service::translate_intent(
+            &provider,
+            allow_shared_fallback,
+            &user.id,
+            &intent,
+            None,
+            &templates,
+        )
+        .await;
 
         // Step 4: validate + done. Errors share the JSON routes' shape and
         // always terminate with `done`, so an SSE client can branch on
@@ -493,11 +598,14 @@ pub async fn translate_sse(
     responses(
         (status = 200, description = "Success", body = ExplainResponse),
         (status = 400, description = "Error", body = ApiError),
+        (status = 504, description = "AI generation exceeded OXO_FLOW_AI_TIMEOUT_SECS", body = ApiError),
     )
 )]
 /// POST /api/ai/explain
 ///
-/// Looks up the run from the database to get real diagnostics data.
+/// Looks up the run from the database to get real diagnostics data. The
+/// provider call is bounded by the non-streaming route budget
+/// (`OXO_FLOW_AI_TIMEOUT_SECS`); expiry answers `504 AI_TIMEOUT`.
 pub async fn explain(
     authenticated: Option<Extension<CurrentUser>>,
     ApiJson(req): ApiJson<ExplainRequest>,
@@ -552,15 +660,18 @@ pub async fn explain(
     };
 
     require_usable_provider(&provider)?;
-    super::service::explain_failure(
-        &provider,
-        &diagnostics,
-        &log_output,
-        req.language.as_deref().unwrap_or("en"),
+    run_ai_action(
+        "/api/ai/explain",
+        "AI_EXPLAIN_ERROR",
+        super::timeout::json_route_timeout(),
+        super::service::explain_failure(
+            &provider,
+            &diagnostics,
+            &log_output,
+            req.language.as_deref().unwrap_or("en"),
+        ),
     )
     .await
-    .map(Json)
-    .map_err(|e| err(StatusCode::BAD_REQUEST, "AI_EXPLAIN_ERROR", e))
 }
 
 /// Run a blocking filesystem walk off the async worker thread.
@@ -587,11 +698,14 @@ fn blocking_dir_walk<T>(op: impl FnOnce() -> T) -> T {
     responses(
         (status = 200, description = "Success", body = InterpretResponse),
         (status = 400, description = "Error", body = ApiError),
+        (status = 504, description = "AI generation exceeded OXO_FLOW_AI_TIMEOUT_SECS", body = ApiError),
     )
 )]
 /// POST /api/ai/interpret
 ///
-/// Looks up run results from DB and workdir for real data.
+/// Looks up run results from DB and workdir for real data. The provider
+/// call is bounded by the non-streaming route budget
+/// (`OXO_FLOW_AI_TIMEOUT_SECS`); expiry answers `504 AI_TIMEOUT`.
 pub async fn interpret(
     authenticated: Option<Extension<CurrentUser>>,
     ApiJson(req): ApiJson<InterpretRequest>,
@@ -644,15 +758,18 @@ pub async fn interpret(
     };
 
     require_usable_provider(&provider)?;
-    super::service::interpret_results(
-        &provider,
-        &req.run_id,
-        req.result_type.as_deref().unwrap_or("general"),
-        &output_summary,
+    run_ai_action(
+        "/api/ai/interpret",
+        "AI_INTERPRET_ERROR",
+        super::timeout::json_route_timeout(),
+        super::service::interpret_results(
+            &provider,
+            &req.run_id,
+            req.result_type.as_deref().unwrap_or("general"),
+            &output_summary,
+        ),
     )
     .await
-    .map(Json)
-    .map_err(|e| err(StatusCode::BAD_REQUEST, "AI_INTERPRET_ERROR", e))
 }
 
 #[utoipa::path(
@@ -663,11 +780,14 @@ pub async fn interpret(
     responses(
         (status = 200, description = "Success", body = OptimizeResponse),
         (status = 400, description = "Error", body = ApiError),
+        (status = 504, description = "AI generation exceeded OXO_FLOW_AI_TIMEOUT_SECS", body = ApiError),
     )
 )]
 /// POST /api/ai/optimize
 ///
-/// Accepts TOML directly or loads from DB by pipeline_id.
+/// Accepts TOML directly or loads from DB by pipeline_id. The provider call
+/// is bounded by the non-streaming route budget (`OXO_FLOW_AI_TIMEOUT_SECS`);
+/// expiry answers `504 AI_TIMEOUT`.
 pub async fn optimize(
     authenticated: Option<Extension<CurrentUser>>,
     ApiJson(req): ApiJson<OptimizeRequest>,
@@ -695,10 +815,13 @@ pub async fn optimize(
     };
 
     require_usable_provider(&provider)?;
-    super::service::optimize_pipeline(&provider, &toml_content, &req.goal, req.constraints)
-        .await
-        .map(Json)
-        .map_err(|e| err(StatusCode::BAD_REQUEST, "AI_OPTIMIZE_ERROR", e))
+    run_ai_action(
+        "/api/ai/optimize",
+        "AI_OPTIMIZE_ERROR",
+        super::timeout::json_route_timeout(),
+        super::service::optimize_pipeline(&provider, &toml_content, &req.goal, req.constraints),
+    )
+    .await
 }
 
 #[utoipa::path(
@@ -1091,17 +1214,42 @@ pub async fn get_server_ai_config(
         .get_ai_provider_config(None)
         .await
         .map_err(|e| ai_db_error("loading server AI provider config", e))?;
-    // Split "a row exists" from "that row is usable": the api_key is sealed
-    // and only readable with the same OXO_FLOW_MASTER_KEY. After a key
-    // rotation the ciphertext stays in place but cannot be opened.
-    let (stored_configured, requires_reauth) =
-        match row.as_ref().and_then(|row| row.api_key.as_deref()) {
-            None => (false, false),
-            Some(api_key) => {
-                let usable = api_key.is_empty() || crate::infra::crypto::is_recoverable(api_key);
-                (usable, !usable)
+    // Split "a row exists" from "that row is usable": a key-requiring row
+    // needs a stored key that decrypts to a non-blank value; keyless Ollama
+    // is usable by design; disabled selects nothing. A key rotation leaves
+    // the ciphertext in place but unreadable.
+    let (stored_configured, requires_reauth, reauth_message) = match row.as_ref() {
+        None => (false, false, None),
+        Some(row) => {
+            let configured = provider_row_is_configured(&row.provider, row.api_key.as_deref());
+            if configured {
+                (true, false, None)
+            } else if !provider_requires_api_key(&row.provider) {
+                // `disabled` row (Ollama is configured above).
+                (false, false, None)
+            } else if crate::ai_provider::validate_provider_kind(&row.provider).is_err() {
+                (
+                    false,
+                    true,
+                    Some(
+                        "The stored AI provider is not supported — re-save the AI \
+                         configuration.",
+                    ),
+                )
+            } else {
+                let stored = row.api_key.as_deref().unwrap_or_default();
+                let message =
+                    if !stored.trim().is_empty() && !crate::infra::crypto::is_recoverable(stored) {
+                        "The stored AI credential cannot be decrypted with the current \
+                     OXO_FLOW_MASTER_KEY — re-enter the API key to restore AI features."
+                    } else {
+                        "No usable AI credential is stored for this provider — re-enter \
+                     the API key to restore AI features."
+                    };
+                (false, true, Some(message))
             }
-        };
+        }
+    };
     // `configured` is the effective runtime state, not just "a row exists
     // and is readable": a pinned process answers providers with nothing.
     let pinned_disabled = oxo_flow_ai::provider::provider_pinned_disabled();
@@ -1121,11 +1269,8 @@ pub async fn get_server_ai_config(
         "disabled_by_env": pinned_disabled,
         "requires_reauth": requires_reauth,
     });
-    if requires_reauth {
-        body["message"] = serde_json::json!(
-            "The stored AI credential cannot be decrypted with the current \
-             OXO_FLOW_MASTER_KEY — re-enter the API key to restore AI features."
-        );
+    if let Some(message) = reauth_message {
+        body["message"] = serde_json::json!(message);
     }
 
     Ok(Json(body))
@@ -1188,9 +1333,7 @@ pub async fn update_server_ai_config(
     // The stored server key may only be reused when the request names the
     // SAME provider: a blank-key provider switch must not send one vendor's
     // credential to another vendor's endpoint (review round 3, M1).
-    let existing_matches_provider = existing
-        .as_ref()
-        .is_some_and(|row| row.provider.eq_ignore_ascii_case(&provider));
+    let existing_matches_provider = existing_matches_provider(existing.as_ref(), &provider);
     let existing_server_key_usable = existing_matches_provider
         && stored_key_is_usable(existing.as_ref().and_then(|row| row.api_key.as_deref()));
     let mut promoted_key: Option<String> = None;
@@ -1211,15 +1354,21 @@ pub async fn update_server_ai_config(
             return Err(ai_key_required_error(&provider));
         }
     }
-    let keep_stored_server_key = request_key_blank && existing_server_key_usable;
-    let stored_api_key = if !request_key_blank {
+    let keep_stored_server_key =
+        request_key_blank && provider_requires_api_key(&provider) && existing_server_key_usable;
+    let stored_api_key = if !provider_requires_api_key(&provider) {
+        // Keyless Ollama / disabled never keep a credential — even when the
+        // request carries one (the Settings form may still hold a key typed
+        // for a previous provider). The row is persisted with an empty key.
+        String::new()
+    } else if !request_key_blank {
         crate::infra::crypto::seal(request_key)
     } else if keep_stored_server_key {
         // Placeholder; the backend keeps the stored row's key.
         crate::infra::crypto::seal("")
     } else {
-        // A promoted key is already in stored form; keyless providers store
-        // an empty key.
+        // Only reachable when a personal-mode save promoted the acting
+        // user's key (already in stored form).
         promoted_key.clone().unwrap_or_default()
     };
     let now = chrono::Utc::now().to_rfc3339();
@@ -1250,8 +1399,9 @@ pub async fn update_server_ai_config(
     //  - a team admin's private row, which provider_for() prefers for that
     //    admin's own calls (and which the admin SPA user PUT would otherwise
     //    let reconfigure the shared runtime with a stale private key).
-    // Preserve the row's advanced toggles and, when the shared tier is
-    // keyless (Ollama/disabled), its stored key. Partial-failure contract:
+    // Preserve the row's advanced toggles; the mirrored credential follows
+    // the shared tier exactly (a keyless shared provider clears any stale
+    // private key instead of keeping it). Partial-failure contract:
     // the server tier is already durable if this mirror write fails — the
     // handler returns 500 and the next Save rewrites both tiers; there is no
     // rollback of the primary write.
@@ -1261,11 +1411,12 @@ pub async fn update_server_ai_config(
             .await
             .map_err(|e| ai_db_error("loading acting-user AI provider mirror", e))?;
         let server_key = saved.api_key.clone().unwrap_or_default();
-        let server_key_usable = stored_key_is_usable(Some(&server_key));
-        let mirror_key = if server_key_usable {
+        let mirror_key = if provider_requires_api_key(&saved.provider)
+            && stored_key_is_usable(Some(&server_key))
+        {
             Some(server_key)
         } else {
-            existing_user.as_ref().and_then(|row| row.api_key.clone())
+            Some(String::new())
         };
         let mirror = models::AiProviderConfigRow {
             id: existing_user
@@ -1290,7 +1441,7 @@ pub async fn update_server_ai_config(
             updated_at: saved.updated_at.clone(),
         };
         backend
-            .save_ai_provider_config(&mirror, mirror_key.is_none())
+            .save_ai_provider_config(&mirror, false)
             .await
             .map_err(|e| ai_db_error("saving acting-user AI provider mirror", e))?;
         crate::ai_provider::invalidate_provider_for(&user.id);
@@ -1354,16 +1505,14 @@ pub async fn get_user_ai_config(
 
     let user_config = match row {
         Some(row) => {
-            let key_present = row
-                .api_key
-                .as_deref()
-                .is_some_and(|key| !key.trim().is_empty());
+            let key_present = stored_key_is_usable(row.api_key.as_deref());
+            let is_configured = provider_row_is_configured(&row.provider, row.api_key.as_deref());
             serde_json::json!({
                 "provider": row.provider,
                 "api_url": row.api_url.unwrap_or_default(),
                 "model": row.model.unwrap_or_default(),
                 "api_key_set": key_present,
-                "is_configured": row.provider != "disabled" && key_present,
+                "is_configured": is_configured,
                 "search_enabled": row.search_enabled != 0,
                 "monitor_enabled": row.monitor_enabled != 0,
                 "auto_retry_enabled": row.auto_retry_enabled != 0,
@@ -1445,19 +1594,54 @@ pub async fn update_user_ai_config(
             format!("AI provider '{provider}' is not supported: {error}"),
         )
     })?;
-    // An absent/empty key means "keep the stored one". Compared as a flag,
-    // not by the sealed value: with a master key configured seal("") is a
-    // non-empty ciphertext. Whitespace is the same unfinished input.
+    let existing = backend
+        .get_ai_provider_config(Some(&user.id))
+        .await
+        .map_err(|e| ai_db_error("loading user AI provider config", e))?;
+    // Blank-key contract, same shape as the shared tier: a blank request
+    // key only means "keep my stored key" when the stored row names the SAME
+    // provider and holds a usable (decrypted, non-blank) credential. Every
+    // other blank-key save for a key-requiring provider is refused instead
+    // of persisting a keyless row that would fail closed as
+    // `AI_NOT_CONFIGURED` (it never borrows the shared server key). Personal
+    // and team mode share this guard: in personal mode the runtime would
+    // otherwise borrow the environment's shared credential while the account
+    // reports unconfigured (issue #1695).
     let request_key = api_key.trim();
     let request_key_blank = request_key.is_empty();
-    let stored_api_key = crate::infra::crypto::seal(request_key);
+    let existing_same_provider = existing_matches_provider(existing.as_ref(), &provider);
+    let existing_user_key_usable = existing_same_provider
+        && stored_key_is_usable(existing.as_ref().and_then(|row| row.api_key.as_deref()));
+    if request_key_blank && provider_requires_api_key(&provider) && !existing_user_key_usable {
+        return Err(user_ai_key_required_error(&provider));
+    }
+    let keep_stored_user_key =
+        request_key_blank && provider_requires_api_key(&provider) && existing_user_key_usable;
+    let stored_api_key = if !provider_requires_api_key(&provider) {
+        // Keyless Ollama / disabled store no credential — a stale one from a
+        // previous provider is cleared rather than kept, and a non-blank key
+        // sent with the request is discarded (never persisted at rest).
+        String::new()
+    } else if !request_key_blank {
+        crate::infra::crypto::seal(request_key)
+    } else if keep_stored_user_key {
+        // Placeholder; the backend keeps the stored row's key (only when the
+        // durable row still names the same provider).
+        crate::infra::crypto::seal("")
+    } else {
+        // Unreachable: the blank-key guard above refuses every other blank
+        // save for a key-requiring provider.
+        String::new()
+    };
     let search_enabled = req.search_enabled.unwrap_or(true);
     let monitor_enabled = req.monitor_enabled.unwrap_or(true);
     let auto_retry_enabled = req.auto_retry_enabled.unwrap_or(false);
     let max_correction_rounds = req.max_correction_rounds.unwrap_or(3);
     let now = chrono::Utc::now().to_rfc3339();
     let row = models::AiProviderConfigRow {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: existing
+            .as_ref()
+            .map_or_else(|| uuid::Uuid::new_v4().to_string(), |row| row.id.clone()),
         user_id: Some(user.id.clone()),
         provider: provider.clone(),
         api_key: Some(stored_api_key),
@@ -1467,11 +1651,13 @@ pub async fn update_user_ai_config(
         monitor_enabled: i64::from(monitor_enabled),
         auto_retry_enabled: i64::from(auto_retry_enabled),
         max_correction_rounds,
-        created_at: now.clone(),
+        created_at: existing
+            .as_ref()
+            .map_or_else(|| now.clone(), |row| row.created_at.clone()),
         updated_at: now,
     };
     let saved = backend
-        .save_ai_provider_config(&row, request_key_blank)
+        .save_ai_provider_config(&row, keep_stored_user_key)
         .await
         .map_err(|e| ai_db_error("saving user AI provider config", e))?;
 

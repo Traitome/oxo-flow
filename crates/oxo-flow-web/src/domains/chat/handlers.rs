@@ -204,7 +204,9 @@ pub async fn chat_send(
         // Conversational intent (issue #1040 P2-4): one plain-text
         // completion, no agent loop, no pipeline. The reply travels as a
         // `text` event and is repeated in the terminal `done` payload so
-        // non-streaming consumers still receive it.
+        // non-streaming consumers still receive it. `ChatError`'s Display is
+        // already sanitized (provider + attribution category) so the `error`
+        // event never carries the raw provider URL or upstream body.
         if mode == ChatMode::Chat {
             match service::run_chat_reply(&provider, &message).await {
                 Ok(reply) => {

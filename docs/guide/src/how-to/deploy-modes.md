@@ -443,13 +443,21 @@ Every user-facing AI call (chat, translate, explain, interpret, optimize)
 resolves the **acting user's own saved provider** (`PUT /api/ai/config/user`)
 before falling back to the shared runtime:
 
-- resolution order per call: the user's row (unless `disabled`) → the
-  server-level provider (env / admin config) → default
+- resolution order per call: the user's row when it is usable → the
+  shared runtime (server-level provider or environment) when no row exists
+  or the row is `disabled`; a non-disabled key-requiring row without a
+  usable key fails closed (`503 AI_NOT_CONFIGURED`) instead of borrowing
+  the shared key
 - a non-admin's saved key **never reconfigures the shared runtime** — it
   is cached per user and invalidated on every config write
-- a per-user row without an api key carries an empty key: their calls
-  fail loudly instead of silently borrowing the server's key (no
-  shared-secret leakage in either direction)
+- the blank-key contract applies to `PUT /api/ai/config/user` in both
+  modes: a key-requiring provider rejects a blank key with `400 AI_KEY_REQUIRED`
+  unless the stored row is the same provider and its decrypted key is
+  non-blank, and a provider switch never carries the old key over; keyless
+  `ollama` and `disabled` store an empty credential
+- `GET /api/ai/config/user` reports `api_key_set` and `is_configured` from
+  the decrypted credential (keyless `ollama` is configured, `disabled` is
+  not); a user with no row mirrors the shared runtime
 - server-level writes (`POST /api/ai/config`, `PUT /api/ai/config/server`)
   stay admin-only outside personal mode and invalidate all per-user
   fallbacks

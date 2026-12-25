@@ -21,6 +21,8 @@ use oxo_flow_web::server;
 use serde_json::json;
 use tower::ServiceExt;
 
+mod common;
+
 /// Set a process environment variable for this test binary.
 ///
 /// `std::env::set_var` is unsafe in edition 2024 because it races concurrent
@@ -83,6 +85,43 @@ async fn post_json(
 
 #[tokio::test]
 async fn slow_provider_json_routes_return_a_structured_timeout() {
+    common::ensure_db().await;
+    // SAFETY: one test in a dedicated binary; clears inherited provider
+    // credentials so the installed blackhole provider is the only usable one.
+    unsafe {
+        for name in [
+            "OXO_FLOW_AI_PROVIDER",
+            "OXO_FLOW_AI_API_KEY",
+            "OXO_FLOW_AI_API_URL",
+            "OXO_FLOW_AI_MODEL",
+            "OPENAI_API_KEY",
+            "DEEPSEEK_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL",
+            "OLLAMA_HOST",
+        ] {
+            std::env::remove_var(name);
+        }
+    }
+    sqlx::query("DELETE FROM ai_provider_config")
+        .execute(oxo_flow_web::infra::db::sqlite::pool())
+        .await
+        .expect("clear AI config rows");
+    let now = chrono::Utc::now().to_rfc3339();
+    sqlx::query(
+        "INSERT OR REPLACE INTO runs (id, user_id, pipeline_snapshot, workflow_name, \
+         status, phase, pid, workdir, started_at, finished_at, created_at) \
+         VALUES ('timeout-run', 'default', 'name = \"t\"', 't', 'failed', 'completed', \
+                 NULL, NULL, ?, ?, ?)",
+    )
+    .bind(&now)
+    .bind(&now)
+    .bind(&now)
+    .execute(oxo_flow_web::infra::db::sqlite::pool())
+    .await
+    .expect("seed run");
+
     // Provider client first: 10 s per-request budget.
     set_test_env("OXO_FLOW_AI_TIMEOUT_SECS", "10");
     let addr = blackhole_listener();
@@ -106,6 +145,22 @@ async fn slow_provider_json_routes_return_a_structured_timeout() {
         (
             "/api/ai/translate",
             json!({ "intent": "generate an RNA-seq pipeline" }),
+        ),
+        (
+            "/api/ai/explain",
+            json!({ "run_id": "timeout-run", "language": "en" }),
+        ),
+        (
+            "/api/ai/interpret",
+            json!({ "run_id": "timeout-run", "result_type": "general" }),
+        ),
+        (
+            "/api/ai/optimize",
+            json!({
+                "pipeline_id": "",
+                "goal": "speed up",
+                "toml_content": "[workflow]\nname = \"t\"\n[[rules]]\nname = \"a\"\nshell = \"echo hi\"\n",
+            }),
         ),
     ] {
         let (status, error, elapsed) = post_json(uri, body).await;

@@ -121,33 +121,44 @@ fn limit_candidates(candidates: Vec<AiProvider>, mode: FallbackMode) -> Vec<AiPr
 /// env-discovered Claude/OpenAI/Ollama. (The fallback chain is a
 /// provider-selection concern and stays here; generation itself is the
 /// shared agent + orchestrator.)
-fn provider_candidates(user_provider: &AiProvider) -> Vec<AiProvider> {
+///
+/// `allow_shared_fallback` comes from `ai_provider::resolve_provider_for`: a
+/// per-user row that is unusable (keyless keyed row, unknown provider)
+/// disallows the shared tiers so one user's misconfigured row never spends
+/// the server credential.
+fn provider_candidates(user_provider: &AiProvider, allow_shared_fallback: bool) -> Vec<AiProvider> {
     provider_candidates_for(
         user_provider,
+        allow_shared_fallback,
         oxo_flow_ai::provider::provider_pinned_disabled(),
         fallback_mode_from_env(),
     )
 }
 
-/// [`provider_candidates`] against an explicit pin state and fallback mode —
-/// the testable core. An explicit `OXO_FLOW_AI_PROVIDER=disabled` pins the
-/// process off: the env-discovered tiers below would otherwise resurrect a
-/// real (paid) provider from ordinary shell credentials even though every
-/// runtime config tier is disabled.
+/// [`provider_candidates`] against an explicit fallback policy, pin state,
+/// and fallback mode — the testable core. An explicit
+/// `OXO_FLOW_AI_PROVIDER=disabled` pins the process off: the env-discovered
+/// tiers below would otherwise resurrect a real (paid) provider from
+/// ordinary shell credentials even though every runtime config tier is
+/// disabled.
 fn provider_candidates_for(
     user_provider: &AiProvider,
+    allow_shared_fallback: bool,
     pinned_disabled: bool,
     fallback_mode: FallbackMode,
 ) -> Vec<AiProvider> {
     if pinned_disabled {
         return Vec::new();
     }
-    let registry = AiProviderRegistry::global();
-    let config = registry.get_config();
     let mut candidates = Vec::new();
     if user_provider.is_usable() {
         push_unique(&mut candidates, user_provider.clone());
     }
+    if !allow_shared_fallback {
+        return limit_candidates(candidates, fallback_mode);
+    }
+    let registry = AiProviderRegistry::global();
+    let config = registry.get_config();
     if config.is_configured {
         push_unique(&mut candidates, registry.get_provider());
     }
@@ -181,8 +192,80 @@ fn provider_candidates_for(
 /// Handlers gate their structured AI_NOT_CONFIGURED response on this
 /// instead of an ad-hoc provider check, so an env-key-only deployment
 /// (no runtime config, but a key in the environment) still translates.
-pub fn generation_available(user_provider: &AiProvider) -> bool {
-    !provider_candidates(user_provider).is_empty()
+pub fn generation_available(user_provider: &AiProvider, allow_shared_fallback: bool) -> bool {
+    !provider_candidates(user_provider, allow_shared_fallback).is_empty()
+}
+
+/// Why a single-provider AI action (explain, interpret, optimize) produced
+/// no answer.
+///
+/// `TimedOut` is kept distinct from a generic failure so the route can honor
+/// the documented `504 AI_TIMEOUT` contract; `Failed` carries an already
+/// sanitized message (provider name + attribution category, never an endpoint
+/// URL, upstream body, or credential).
+#[derive(Debug)]
+pub enum AiActionError {
+    TimedOut {
+        provider: String,
+        model: Option<String>,
+    },
+    Failed(String),
+}
+
+impl AiActionError {
+    /// Whether the provider client's per-request timeout fired.
+    pub fn is_timeout(&self) -> bool {
+        matches!(self, Self::TimedOut { .. })
+    }
+
+    /// Message for a non-timeout failure; `None` for timeouts, which map to
+    /// the shared 504 body instead.
+    pub fn message(&self) -> Option<&str> {
+        match self {
+            Self::TimedOut { .. } => None,
+            Self::Failed(message) => Some(message),
+        }
+    }
+}
+
+/// Map one provider round-trip failure into a sanitized [`AiActionError`].
+///
+/// The full `AiError` (already key-masked where the provider builds it)
+/// stays on the server log at DEBUG; the client-facing message carries only
+/// the provider name and the sanitized attribution category (no endpoint URL
+/// or upstream response body). This is the single mapping shared by explain,
+/// interpret, and optimize, matching the translate/probe contract.
+fn action_provider_error(
+    action: &'static str,
+    provider: &AiProvider,
+    error: &oxo_flow_ai::error::AiError,
+) -> AiActionError {
+    let reason = error.attribution_reason();
+    let model = provider.model();
+    tracing::warn!(
+        action,
+        provider = provider.name(),
+        model = model.as_deref().unwrap_or("default"),
+        reason = %reason,
+        "AI action provider call failed"
+    );
+    tracing::debug!(
+        action,
+        provider = provider.name(),
+        model = model.as_deref().unwrap_or("default"),
+        error = %error,
+        "AI action provider call failed (server-side detail)"
+    );
+    if error.is_timeout() {
+        return AiActionError::TimedOut {
+            provider: provider.name().to_string(),
+            model,
+        };
+    }
+    AiActionError::Failed(format!(
+        "{action} failed: AI provider '{}' failed: {reason}",
+        provider.name()
+    ))
 }
 
 /// Why a translate request produced no pipeline. `Unavailable` is the
@@ -413,6 +496,7 @@ pub fn archive_route_timeout(provider: &AiProvider, budget: std::time::Duration)
 /// 5. Parse for explanation and return
 pub async fn translate_intent(
     provider: &AiProvider,
+    allow_shared_fallback: bool,
     user_id: &str,
     intent: &str,
     data_summary: Option<&str>,
@@ -463,7 +547,7 @@ pub async fn translate_intent(
     // Only reached on a cache miss: without a usable provider anywhere the
     // request fails as structured Unavailable rather than looping over an
     // empty candidate list. A cached pipeline keeps serving regardless.
-    if !generation_available(provider) {
+    if !generation_available(provider, allow_shared_fallback) {
         return Err(TranslateError::Unavailable);
     }
 
@@ -488,7 +572,7 @@ pub async fn translate_intent(
         ));
     }
 
-    let candidates = provider_candidates(provider);
+    let candidates = provider_candidates(provider, allow_shared_fallback);
     let generated = match generate_with_candidates(&agent, intent, &candidates).await {
         Ok(generated) => generated,
         Err(failure) => {
@@ -585,13 +669,13 @@ pub async fn explain_failure(
     diagnostics: &crate::domains::execution::types::DiagnosticsResponse,
     log_output: &str,
     language: &str,
-) -> Result<ExplainResponse, String> {
+) -> Result<ExplainResponse, AiActionError> {
     let (system, user) = copilot::assemble_explain_prompt(diagnostics, log_output, language);
 
     let response = provider
         .chat(&system, &user)
         .await
-        .map_err(|e| format!("AI explain failed: {e}"))?;
+        .map_err(|error| action_provider_error("AI explain", provider, &error))?;
 
     let root_cause = diagnostics.failed_nodes.first().map(|n| RootCause {
         rule: n.rule.clone(),
@@ -624,13 +708,13 @@ pub async fn interpret_results(
     run_id: &str,
     result_type: &str,
     output_summary: &str,
-) -> Result<InterpretResponse, String> {
+) -> Result<InterpretResponse, AiActionError> {
     let (system, user) = copilot::assemble_interpret_prompt(run_id, result_type, output_summary);
 
     let response = provider
         .chat(&system, &user)
         .await
-        .map_err(|e| format!("AI interpret failed: {e}"))?;
+        .map_err(|error| action_provider_error("AI interpret", provider, &error))?;
 
     // Parse structured sections from the AI response
     let narrative = extract_section(&response, "Narrative").unwrap_or_else(|| response.clone());
@@ -707,20 +791,22 @@ pub async fn optimize_pipeline(
     toml_content: &str,
     goal: &str,
     constraints: Option<OptimizeConstraints>,
-) -> Result<OptimizeResponse, String> {
+) -> Result<OptimizeResponse, AiActionError> {
     let (system, user) =
         copilot::assemble_optimize_prompt(toml_content, goal, constraints.as_ref());
 
     let raw_response = provider
         .chat(&system, &user)
         .await
-        .map_err(|e| format!("AI optimize failed: {e}"))?;
+        .map_err(|error| action_provider_error("AI optimize", provider, &error))?;
 
     let toml = oxo_flow_ai::agent::pipeline_gen::extract_toml(&raw_response)
         .unwrap_or(raw_response.clone());
 
-    // Validate the optimized TOML
-    let _validation = workflow_svc::validate_pipeline(&toml, None)?;
+    // Validate the optimized TOML (local engine error, not a provider error:
+    // its message never carries credentials or endpoints, so keep it as-is).
+    let _validation =
+        workflow_svc::validate_pipeline(&toml, None).map_err(AiActionError::Failed)?;
 
     // Parse changes from the AI response
     let changes = parse_optimization_changes(&raw_response);
@@ -867,20 +953,45 @@ mod tests {
             .expect("build user test backend"),
         );
         assert!(
-            provider_candidates_for(&user, true, FallbackMode::Auto).is_empty(),
+            provider_candidates_for(&user, true, true, FallbackMode::Auto).is_empty(),
             "the pinned-disabled path must yield no candidates"
         );
 
         // Control: unpinned resolution still honors the user's provider
         // first (ambient env credentials may append fallbacks, so only the
         // first entry is asserted).
-        let unpinned = provider_candidates_for(&user, false, FallbackMode::Auto);
+        let unpinned = provider_candidates_for(&user, true, false, FallbackMode::Auto);
         assert!(
             unpinned
                 .first()
                 .is_some_and(|candidate| candidate.same_configuration(&user)),
             "the acting user's provider must lead the unpinned chain"
         );
+    }
+
+    #[test]
+    fn unusable_per_user_row_disallows_the_shared_fallback_tiers() {
+        // A keyless keyed row resolves to Noop with shared fallback
+        // disallowed: the chain must stay empty even when the shared runtime
+        // or ambient env credentials are configured, so translate answers
+        // AI_NOT_CONFIGURED instead of spending the server key.
+        let unavailable = AiProvider::Noop;
+        assert!(
+            provider_candidates_for(&unavailable, false, false, FallbackMode::Auto).is_empty(),
+            "a disallowed shared fallback must not admit runtime/env tiers"
+        );
+        // An isolated keyless Ollama row is usable on its own: it remains a
+        // candidate without any shared tier.
+        let ollama = AiProvider::Ollama(
+            oxo_flow_ai::provider::OllamaBackend::new(
+                Some("llama-test".into()),
+                Some("http://127.0.0.1:11434".into()),
+            )
+            .expect("build ollama test backend"),
+        );
+        let isolated = provider_candidates_for(&ollama, false, false, FallbackMode::Auto);
+        assert_eq!(isolated.len(), 1);
+        assert!(isolated[0].same_configuration(&ollama));
     }
 
     #[test]
@@ -993,6 +1104,41 @@ mod tests {
             message.contains("Agent exceeded max rounds (10)"),
             "the max-round cause must survive: {message}"
         );
+    }
+
+    #[test]
+    fn action_provider_error_sanitizes_url_body_and_maps_timeouts() {
+        use oxo_flow_ai::error::AiError;
+
+        let provider = AiProvider::OpenAi(
+            oxo_flow_ai::provider::OpenAiBackend::new(
+                "test-key".into(),
+                Some("model-x".into()),
+                Some("http://127.0.0.1:9/v1".into()),
+            )
+            .expect("build test backend"),
+        );
+        let failure = AiError::Provider {
+            provider: "openai".into(),
+            message: "HTTP 500 at http://127.0.0.1:9/v1/chat/completions: synthetic upstream body"
+                .into(),
+        };
+
+        let mapped = action_provider_error("AI optimize", &provider, &failure);
+        assert!(!mapped.is_timeout());
+        let message = mapped.message().expect("non-timeout failure has a message");
+        assert!(message.contains("openai"), "{message}");
+        assert!(message.contains("provider error (HTTP 500)"), "{message}");
+        assert!(!message.contains("127.0.0.1"), "{message}");
+        assert!(!message.contains("synthetic upstream body"), "{message}");
+
+        let timeout = AiError::Timeout {
+            provider: "openai".into(),
+            message: "request to http://127.0.0.1:9/v1 timed out".into(),
+        };
+        let mapped = action_provider_error("AI explain", &provider, &timeout);
+        assert!(mapped.is_timeout());
+        assert!(mapped.message().is_none());
     }
 
     /// Thread-local WARN capture for the fallback test. `#[tokio::test]`

@@ -65,6 +65,13 @@ Failure reasons are sanitized categories (`network error`,
 `authentication failed`, `provider error (HTTP 502)`, …) — no API key,
 endpoint URL, host, path, or upstream body appears in these fields.
 
+`POST /api/ai/explain`, `POST /api/ai/interpret`, and
+`POST /api/ai/optimize` use the same provider-failure contract: their
+single provider call is bounded by `OXO_FLOW_AI_TIMEOUT_SECS` (expiry
+answers `504 AI_TIMEOUT`) and any other provider failure returns the
+route's `400` error with a sanitized message naming the provider and the
+attribution category — never the endpoint URL or upstream body.
+
 ### POST /api/ai/explain
 
 Explain why a run failed and suggest fixes.
@@ -121,8 +128,11 @@ discoverable from the environment, and Ollama only when the operator opted
 in via `OLLAMA_HOST` (it is the only credential-free backend, so admitting
 it unconditionally would turn "nothing configured" into a doomed
 localhost connection attempt). If the candidate chain is empty, the request
-fails fast with a structured `AI_NOT_CONFIGURED` error. If every candidate
-fails, the request fails with an error suggesting the best-matching
+fails fast with a structured `AI_NOT_CONFIGURED` error. A non-disabled
+per-user row without a usable key collapses the chain to nothing (no
+shared-tier candidates are added), so that caller answers
+`AI_NOT_CONFIGURED` rather than borrowing the shared server key. If every
+candidate fails, the request fails with an error suggesting the best-matching
 template name — no pipeline is produced without AI.
 
 **Request dedup**: Same intent + same data characteristics → cached result,
