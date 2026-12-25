@@ -5516,22 +5516,35 @@
     C --&gt; D[base_recalibration]
     D --&gt; E[haplotype_caller]
     E --&gt; F[combine_gvcfs]
-    F --&gt; G[genotype_gvcfs]
+    E --&gt; G[genotype_gvcfs]
+    F --&gt; G
     G --&gt; H[vqsr_snps]
     G --&gt; I[apply_vqsr_snps]
     H --&gt; I
     I --&gt; J[vqsr_indels]
-    J --&gt; K[apply_vqsr_indels]
+    I --&gt; K[apply_vqsr_indels]
+    J --&gt; K
     K --&gt; L[annotate_variants]</code></pre>
-<p>Edges are shown as realized after per-sample expansion (for example,
-<code>haplotype_caller</code> → <code>combine_gvcfs</code> exists because <code>expand_inputs</code>
-resolves the three per-sample GVCFs). Note that the unexpanded template
-DAG (<code>oxo-flow graph</code>) already contains this edge — the rule
-declaration <code>combine_gvcfs [depends: haplotype_caller]</code> shows that
-<code>expand_inputs</code> patterns register template-level dataflow even before
-per-sample paths materialize. See
-<a href="../../reference/wildcards/#fan-out-vs-fan-in">Fan-out vs Fan-in</a> for
-how the two expansion mechanisms differ.</p>
+<p>This is the <strong>template DAG</strong> — the unexpanded graph <code>oxo-flow graph</code> prints
+(one node per <code>[[rules]]</code> entry). Edges come from input/output matching, the
+<code>expand_inputs</code> pattern of <code>combine_gvcfs</code>, and <code>depends_on</code>; run
+<code>oxo-flow graph --expanded</code> or <code>dry-run</code> for the expanded runtime DAG. Two
+details are worth reading carefully:</p>
+<ul>
+<li><code>haplotype_caller</code> → <code>genotype_gvcfs</code> exists <strong>only in the template graph</strong>.
+  <code>genotype_gvcfs</code> reads the concrete path <code>variants/cohort.g.vcf.gz</code>, and
+  template-level inference compares concrete inputs against each producer's
+  output template <code>variants/{sample}.g.vcf.gz</code> by best-effort regex matching,
+  so it links the per-sample caller directly. After per-sample expansion the
+  cohort GVCF is produced by <code>combine_gvcfs</code>, and <code>genotype_gvcfs</code> depends on
+  <code>combine_gvcfs</code> alone.</li>
+<li><code>apply_vqsr_snps</code> → <code>vqsr_indels</code> and the direct <code>apply_vqsr_snps</code> →
+  <code>apply_vqsr_indels</code> edge both exist: <code>vqsr_indels</code> reads the SNP-filtered VCF
+  (<code>apply_vqsr_snps</code>), and <code>apply_vqsr_indels</code> reads that VCF plus the INDEL
+  model that <code>vqsr_indels</code> builds.</li>
+</ul>
+<p>See <a href="../../reference/wildcards/#fan-out-vs-fan-in">Fan-out vs Fan-in</a> for how
+the two expansion mechanisms differ.</p>
 <p><strong>Steps:</strong></p>
 <ol>
 <li><strong>fastp_qc</strong> — Read quality control and adapter trimming</li>

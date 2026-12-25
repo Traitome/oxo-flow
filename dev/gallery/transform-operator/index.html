@@ -5595,10 +5595,7 @@ reads aligned and sorted into <code>aligned/sample.bam</code>.</p>
     B3["variant_calling_chr3"] --&gt; C
     B4["variant_calling_chr4"] --&gt; C
     B5["variant_calling_chr5"] --&gt; C</code></pre>
-<p><code>parallel_qc</code> (Mode B) expands the same way — five chunk rules
-(<code>parallel_qc_chr1</code> … <code>parallel_qc_chr5</code>) run in parallel with the map
-rules above but have no combine step; the diagram shows only the Mode A
-expansion for readability.</p>
+<p>This diagram shows the <strong>expanded</strong> runtime DAG (<code>oxo-flow graph --expanded</code>: 11 rules, 5 dependencies). The template graph (<code>oxo-flow graph</code>) has only the two rules <code>variant_calling</code> and <code>parallel_qc</code> with no edge — the transform split and the combine edge materialize on expansion. <code>parallel_qc</code> (Mode B) expands the same way — five chunk rules (<code>parallel_qc_chr1</code> … <code>parallel_qc_chr5</code>) run in parallel with the map rules above but have no combine step, so the diagram shows only the Mode A expansion for readability.</p>
 <div class="admonition note">
 <p class="admonition-title">Live-run verified results</p>
 <p>On the same simulated 5-chromosome fixture used for scatter-gather:

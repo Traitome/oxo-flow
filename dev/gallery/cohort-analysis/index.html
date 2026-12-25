@@ -5422,8 +5422,9 @@
     M --&gt; Q[multiqc]
     F --&gt; Q
     H --&gt; C[combine_gvcfs]
-    C --&gt; G[genotype_gvcfs]</code></pre>
-<p>Every rule with a <code>{sample}</code> placeholder fans out per sample (5 instances here: 2 CASE + 3 CTRL), then the chain narrows back down: per-sample GVCFs are gathered by <code>combine_gvcfs</code> into one cohort GVCF, joint genotyping produces the cohort callset, and <code>multiqc</code> aggregates the QC directory in a single instance.</p>
+    H --&gt; G[genotype_gvcfs]
+    C --&gt; G</code></pre>
+<p>Every rule with a <code>{sample}</code> placeholder fans out per sample (5 instances here: 2 CASE + 3 CTRL), then the chain narrows back down: per-sample GVCFs are gathered by <code>combine_gvcfs</code> into one cohort GVCF, joint genotyping produces the cohort callset, and <code>multiqc</code> aggregates the QC directory in a single instance. The diagram is the template DAG (<code>oxo-flow graph</code>); <code>multiqc</code> depends on both <code>fastp</code> and <code>markdup</code> (declared via <code>depends_on</code>, and its <code>qc/</code> directory input also links every rule writing under <code>qc/</code>), while <code>haplotype_caller → genotype_gvcfs</code> is a template-only edge — see <a href="#dag-structure">DAG Structure</a>.</p>
 <h2 id="workflow-definition">Workflow Definition<a class="headerlink" href="#workflow-definition" title="Permanent link">#</a></h2>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># examples/gallery/12_cohort_analysis.oxoflow</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># 12 — Cohort Analysis with Sample Groups</span>
@@ -5640,7 +5641,8 @@
 </span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
 </span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>Critical<span class="w"> </span>path:<span class="w"> </span>fastp<span class="w"> </span>→<span class="w"> </span>bwa_mem2<span class="w"> </span>→<span class="w"> </span>markdup<span class="w"> </span>→<span class="w"> </span>haplotype_caller<span class="w"> </span>→<span class="w"> </span>combine_gvcfs<span class="w"> </span>→<span class="w"> </span>genotype_gvcfs
 </span></code></pre></div>
-<p><code>graph</code> shows the template DAG (before expansion — see the <a href="../#quick-start">gallery index</a> note): a depth-6 linear backbone, with <code>multiqc</code> branching off after <code>markdup</code>.</p>
+<p><code>graph</code> shows the template DAG (before expansion — see the <a href="../#quick-start">gallery index</a> note): a depth-6 linear backbone <code>fastp → bwa_mem2 → markdup → haplotype_caller → combine_gvcfs → genotype_gvcfs</code>, with <code>multiqc</code> depending on both <code>fastp</code> and <code>markdup</code> (the <code>qc/</code> directory input links every producer writing under <code>qc/</code>, and <code>depends_on</code> names the two rules explicitly).</p>
+<p>The template graph also contains <code>haplotype_caller → genotype_gvcfs</code>: <code>genotype_gvcfs</code> reads the concrete path <code>gvcf/cohort.g.vcf.gz</code>, which template-level inference matches against the per-sample output template <code>gvcf/{sample}.g.vcf.gz</code> by best-effort regex matching. After per-sample expansion, <code>combine_gvcfs</code> produces the cohort GVCF and <code>genotype_gvcfs</code> depends on <code>combine_gvcfs</code> alone (<code>oxo-flow graph --expanded</code> shows this runtime DAG).</p>
 <h2 id="expected-outputs">Expected Outputs<a class="headerlink" href="#expected-outputs" title="Permanent link">#</a></h2>
 <table>
 <thead>

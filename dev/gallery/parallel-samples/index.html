@@ -5531,12 +5531,13 @@ workflow is well-formed; missing-input warnings are expected until data is
 staged (<a href="../#reading-the-example-output">details</a>).</p>
 <h3 id="dag-structure">DAG Structure<a class="headerlink" href="#dag-structure" title="Permanent link">#</a></h3>
 <pre class="mermaid"><code>graph TD
-    A1[preprocess&lt;br/&gt;sample=sampleA] --&gt; B1[analyze&lt;br/&gt;sample=sampleA]
-    A2[preprocess&lt;br/&gt;sample=sampleB] --&gt; B2[analyze&lt;br/&gt;sample=sampleB]
-    A3[preprocess&lt;br/&gt;sample=sampleC] --&gt; B3[analyze&lt;br/&gt;sample=sampleC]
+    A1[preprocess_all_sampleA] --&gt; B1[analyze_all_sampleA]
+    A2[preprocess_all_sampleB] --&gt; B2[analyze_all_sampleB]
+    A3[preprocess_all_sampleC] --&gt; B3[analyze_all_sampleC]
     B1 --&gt; C[aggregate]
     B2 --&gt; C
     B3 --&gt; C</code></pre>
+<p>This diagram shows the <strong>expanded</strong> runtime DAG (<code>oxo-flow graph --expanded</code>: 7 rules, 6 dependencies) — the template graph (<code>oxo-flow graph</code>) has 3 rules and 2 dependencies, <code>preprocess → analyze → aggregate</code>. Instance names carry the <code>[[sample_groups]]</code> group name (<code>all</code>) between the rule name and the sample value: <code>preprocess_all_sampleA</code>. <code>aggregate</code> has no wildcard paths, so it stays a single instance that depends on all three <code>analyze_*</code> tasks.</p>
 <h2 id="whats-next">What's Next?<a class="headerlink" href="#whats-next" title="Permanent link">#</a></h2>
 <div class="admonition note">
 <p class="admonition-title">Input data</p>

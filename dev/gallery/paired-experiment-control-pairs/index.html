@@ -5415,14 +5415,24 @@
 </ul>
 <h2 id="pipeline-overview">Pipeline Overview<a class="headerlink" href="#pipeline-overview" title="Permanent link">#</a></h2>
 <pre class="mermaid"><code>graph TD
-    FP[fastp_experiment / fastp_control] --&gt; BW[bwa_mem2_experiment / bwa_mem2_control]
-    BW --&gt; MD[markdup_experiment / markdup_control]
-    MD --&gt; BQ[bqsr_experiment / bqsr_control]
-    BQ --&gt; MU[mutect2]
+    FE[fastp_experiment] --&gt; BE[bwa_mem2_experiment]
+    FE --&gt; BC[bwa_mem2_control]
+    FC[fastp_control] --&gt; BE
+    FC --&gt; BC
+    BE --&gt; ME[markdup_experiment]
+    BE --&gt; MC[markdup_control]
+    BC --&gt; ME
+    BC --&gt; MC
+    ME --&gt; RE[bqsr_experiment]
+    ME --&gt; RC[bqsr_control]
+    MC --&gt; RE
+    MC --&gt; RC
+    RE --&gt; MU[mutect2]
+    RC --&gt; MU
     MU --&gt; FM[filter_mutect_calls]
     FM --&gt; AN[annotate_somatic]
     AN --&gt; CR[clinical_report]</code></pre>
-<p>Each rule row in the diagram above is a template that fans out per pair: with the two <code>[[pairs]]</code> entries (CASE_001, CASE_002), every paired rule produces two instances (<code>fastp_control_CASE_001</code>, <code>fastp_control_CASE_002</code>, …) and <code>mutect2</code> consumes that pair's recalibrated experiment and control BAMs. The pair-scoped chain ends in a per-pair clinical report.</p>
+<p>This is the template DAG (<code>oxo-flow graph</code>: 12 rules, 17 dependencies). At template level the experiment and control rules of adjacent stages are fully cross-linked. A consumer input that still contains a wildcard is matched to producer outputs by <em>positional template unification</em> (issue #863): every <code>{...}</code> placeholder is rewritten to <code>{}</code>, so <code>trimmed/{experiment}_R1.fq.gz</code> and <code>trimmed/{control}_R1.fq.gz</code> both canonicalize to <code>trimmed/{}_R1.fq.gz</code> and the two wildcard names are interchangeable. <code>bwa_mem2_control</code> therefore lists both <code>fastp_control</code> and <code>fastp_experiment</code> as producers (gallery workflow 15; <code>graph</code> prints <code>bwa_mem2_control [depends: fastp_control, fastp_experiment]</code>). Expansion resolves the wildcards per pair and removes the cross-branch edges (<code>oxo-flow graph --expanded</code>: 24 rules, 22 dependencies): <code>bwa_mem2_control_CASE_001</code> depends only on <code>fastp_control_CASE_001</code>, and <code>mutect2_CASE_001</code> depends on <code>bqsr_experiment_CASE_001</code> and <code>bqsr_control_CASE_001</code>. With the two <code>[[pairs]]</code> entries (CASE_001, CASE_002), every paired rule produces two instances (<code>fastp_control_CASE_001</code>, <code>fastp_control_CASE_002</code>, …) and <code>mutect2</code> consumes that pair's recalibrated experiment and control BAMs. The pair-scoped chain ends in a per-pair clinical report.</p>
 <h2 id="workflow-definition">Workflow Definition<a class="headerlink" href="#workflow-definition" title="Permanent link">#</a></h2>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># examples/gallery/15_paired_experiment_control_pairs.oxoflow</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># 15 — Paired Experiment-Control (Multiple Pairs)</span>
@@ -5699,7 +5709,7 @@
 </span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
 </span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>Critical<span class="w"> </span>path:<span class="w"> </span>fastp_control<span class="w"> </span>→<span class="w"> </span>bwa_mem2_control<span class="w"> </span>→<span class="w"> </span>markdup_control<span class="w"> </span>→<span class="w"> </span>bqsr_control<span class="w"> </span>→<span class="w"> </span>mutect2<span class="w"> </span>→<span class="w"> </span>filter_mutect_calls<span class="w"> </span>→<span class="w"> </span>annotate_somatic<span class="w"> </span>→<span class="w"> </span>clinical_report
 </span></code></pre></div>
-<p><code>graph</code> shows the template DAG (before expansion — see the <a href="../#quick-start">gallery index</a> note). Unlike the single-pair workflow 14, the paired rules show <strong>cross-branch dependencies at every level</strong> — <code>bwa_mem2_control [depends: fastp_control, fastp_experiment]</code> and <code>markdup_control [depends: bwa_mem2_control, bwa_mem2_experiment]</code> — because each branch's files must be uniquely named per pair, so every stage waits on both the experiment and control upstream instances before writing its own pair-scoped outputs.</p>
+<p><code>graph</code> shows the template DAG (before expansion — see the <a href="../#quick-start">gallery index</a> note). Unlike the single-pair workflow 14, the template graph shows <strong>cross-branch dependencies at every level</strong> — <code>bwa_mem2_control [depends: fastp_control, fastp_experiment]</code> and <code>markdup_control [depends: bwa_mem2_control, bwa_mem2_experiment]</code>. These are a template-inference artifact, not real dataflow: with the wildcards still unexpanded, an input that contains a wildcard is unified with producer outputs by canonical template (<code>canonical_template</code>: every <code>{...}</code> becomes <code>{}</code>, issue #863), so <code>trimmed/{experiment}_R1.fq.gz</code> and <code>trimmed/{control}_R1.fq.gz</code> share the canonical form <code>trimmed/{}_R1.fq.gz</code> and both branches link to both. (The regex <code>\S+</code> path applies only when the consumer input has no wildcard at all — a concrete path matched against a producer's output template, as in <code>genotype_gvcfs</code> on the <a href="../cohort-analysis/">cohort-analysis</a> and <a href="../wgs-germline/">wgs-germline</a> pages.) After per-pair expansion the cross edges disappear — run <code>oxo-flow graph --expanded</code> (24 rules, 22 dependencies) to see each pair's chain depend only on its own upstream instances.</p>
 <h2 id="expected-outputs">Expected Outputs<a class="headerlink" href="#expected-outputs" title="Permanent link">#</a></h2>
 <table>
 <thead>

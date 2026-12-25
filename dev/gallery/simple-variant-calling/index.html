@@ -5418,10 +5418,11 @@
     F[fastp] --&gt; A[bwa_align]
     A --&gt; MD[mark_duplicates]
     MD --&gt; BR[base_recalibrator]
-    BR --&gt; AB[apply_bqsr]
+    MD --&gt; AB[apply_bqsr]
+    BR --&gt; AB
     AB --&gt; HC[haplotype_caller]
     Q[fastqc]</code></pre>
-<p>Three samples (<code>NA12878</code>, <code>NA12891</code>, <code>NA12892</code>) expand every rule into three parallel instances. The backbone is a strict six-stage chain ending in HaplotypeCaller; <code>fastqc</code> is a standalone QC rule with no downstream consumers — it runs independently of the chain.</p>
+<p>Three samples (<code>NA12878</code>, <code>NA12891</code>, <code>NA12892</code>) expand every rule into three parallel instances. The backbone is a strict six-stage chain ending in HaplotypeCaller; <code>apply_bqsr</code> needs both the deduplicated BAM (<code>mark_duplicates</code>) and the recalibration table (<code>base_recalibrator</code>), so <code>mark_duplicates</code> has two outgoing edges. <code>fastqc</code> is a standalone QC rule that reads the raw reads and has no downstream consumers — it runs independently of the chain.</p>
 <h2 id="workflow-definition">Workflow Definition<a class="headerlink" href="#workflow-definition" title="Permanent link">#</a></h2>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># examples/gallery/13_simple_variant_calling.oxoflow</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># 13 — Germline Variant Calling (Simple Chain)</span>

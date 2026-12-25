@@ -3931,10 +3931,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#workflowdagfrom_rules-from_rules_with_config" class="md-nav__link">
+  <a href="#workflowdagfrom_config-from_rules" class="md-nav__link">
     <span class="md-ellipsis">
       
-        WorkflowDag::from_rules() / from_rules_with_config()
+        WorkflowDag::from_config() / from_rules()
       
     </span>
   </a>
@@ -5599,10 +5599,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#workflowdagfrom_rules-from_rules_with_config" class="md-nav__link">
+  <a href="#workflowdagfrom_config-from_rules" class="md-nav__link">
     <span class="md-ellipsis">
       
-        WorkflowDag::from_rules() / from_rules_with_config()
+        WorkflowDag::from_config() / from_rules()
       
     </span>
   </a>
@@ -6078,32 +6078,40 @@
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">    </span><span class="n">graph</span><span class="p">:</span><span class="w"> </span><span class="nc">DiGraph</span><span class="o">&lt;</span><span class="n">DagNode</span><span class="p">,</span><span class="w"> </span><span class="p">()</span><span class="o">&gt;</span><span class="p">,</span>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">    </span><span class="n">name_to_node</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">NodeIndex</span><span class="o">&gt;</span><span class="p">,</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">    </span><span class="n">output_to_node</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">NodeIndex</span><span class="o">&gt;&gt;</span><span class="p">,</span>
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span><span class="n">input_producers</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;&gt;</span><span class="p">,</span>
-</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">}</span>
-</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>
-</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DagNode</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
-</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">rule_index</span><span class="p">:</span><span class="w"> </span><span class="kt">usize</span><span class="p">,</span>
-</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">}</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">    </span><span class="n">exact_output_to_node</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="nb">Vec</span><span class="o">&lt;</span><span class="n">NodeIndex</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">    </span><span class="n">protected_output_claims</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="n">NodeIndex</span><span class="p">,</span><span class="w"> </span><span class="n">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">    </span><span class="n">input_producers</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;&gt;</span><span class="p">,</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">    </span><span class="n">hard_inputs</span><span class="p">:</span><span class="w"> </span><span class="nc">HashMap</span><span class="o">&lt;</span><span class="nb">String</span><span class="p">,</span><span class="w"> </span><span class="n">HashSet</span><span class="o">&lt;</span><span class="nb">String</span><span class="o">&gt;&gt;</span><span class="p">,</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">}</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="k">pub</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">DagNode</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">name</span><span class="p">:</span><span class="w"> </span><span class="nb">String</span><span class="p">,</span>
+</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">rule_index</span><span class="p">:</span><span class="w"> </span><span class="kt">usize</span><span class="p">,</span>
+</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="w">    </span><span class="k">pub</span><span class="w"> </span><span class="n">optional</span><span class="p">:</span><span class="w"> </span><span class="nc">OptionalMode</span><span class="p">,</span>
+</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="p">}</span>
 </span></code></pre></div>
 <ul>
-<li><code>graph</code> — a directed graph where nodes are <code>DagNode</code> (rule name + index) and edges are dependencies</li>
+<li><code>graph</code> — a directed graph where nodes are <code>DagNode</code> (rule name, index into the rule list, and the rule's <code>optional</code> mode) and edges are dependencies</li>
 <li><code>name_to_node</code> — maps rule names to their graph node indices for O(1) lookup</li>
-<li><code>output_to_node</code> — maps output file patterns to <strong>all</strong> nodes producing that output (a <code>Vec</code>, since several rules may declare the same output pattern)</li>
+<li><code>output_to_node</code> — maps output file patterns to <strong>all</strong> nodes producing that output (a <code>Vec</code>, since several rules may declare the same output pattern); it also carries <code>output_pattern</code> claims for dependency inference</li>
+<li><code>exact_output_to_node</code> — maps a declared <code>output</code> string to its producers only, so target resolution never mistakes a raw <code>output_pattern</code> template for a concrete artifact</li>
+<li><code>protected_output_claims</code> — per-rule <code>protected_output</code> declarations; protected claims also register in <code>output_to_node</code>, but only they may act as shell-glob patterns when matching concrete inputs</li>
 <li><code>input_producers</code> — maps consumer rule names to their expanded inputs and the producers satisfying each, enabling OR-per-output dead-node propagation</li>
+<li><code>hard_inputs</code> — the expanded paths a consumer declared in its hard <code>input</code> list; <code>expand_inputs</code> gather groups are recorded in <code>input_producers</code> but never gate dead-node propagation</li>
 </ul>
 <hr />
 <h2 id="building-the-dag">Building the DAG<a class="headerlink" href="#building-the-dag" title="Permanent link">#</a></h2>
-<h3 id="workflowdagfrom_rules-from_rules_with_config"><code>WorkflowDag::from_rules()</code> / <code>from_rules_with_config()</code><a class="headerlink" href="#workflowdagfrom_rules-from_rules_with_config" title="Permanent link">#</a></h3>
-<p>Given a list of rules, the DAG is built by:</p>
+<h3 id="workflowdagfrom_config-from_rules"><code>WorkflowDag::from_config()</code> / <code>from_rules()</code><a class="headerlink" href="#workflowdagfrom_config-from_rules" title="Permanent link">#</a></h3>
+<p><code>WorkflowDag::from_config(&amp;config)</code> is the normal constructor — <code>run</code>, <code>dry-run</code>, <code>graph</code>, and the web entry points all build the DAG with it. Given an expanded <code>WorkflowConfig</code>, the DAG is built by:</p>
 <ol>
 <li><strong>Adding nodes</strong> — one per rule, keyed by <code>rule.name</code></li>
-<li><strong>Inferring edges</strong> — for each rule B, if any of B's inputs appear in another rule A's outputs, add an edge A → B. Before matching, <code>{config.x}</code> placeholders in input/output paths are expanded against the workflow config (<code>from_rules_with_config</code>; the CLI passes the config at every build site), so the same logical path expressed through different config keys (<code>{config.umap_n_neighbors}</code> vs <code>{config.leiden_n_neighbors}</code>) still connects. <code>from_rules</code> keeps the legacy no-config matching.</li>
+<li><strong>Inferring edges</strong> — for each rule B, if any of B's inputs appear in another rule A's outputs, add an edge A → B. Before matching, <code>{config.x}</code> placeholders in input/output paths are expanded against the workflow config, and each rule's <code>protected_output</code> claims are concretized with its fan-out bindings, so a consumer of a producer's protected output gets a real edge. Edges come from exact path matches, declared directory inputs, glob inputs, concrete inputs matched against producer output templates by best-effort regex, <code>expand_inputs</code> patterns, and explicit <code>depends_on</code>.</li>
 <li><strong>Cycle detection</strong> — verify the graph is acyclic</li>
 <li><strong>Validation</strong> — reject duplicate rule names; inputs with no producer are treated as source files</li>
 </ol>
-<div class="language-rust highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">dag</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WorkflowDag</span><span class="p">::</span><span class="n">from_rules</span><span class="p">(</span><span class="o">&amp;</span><span class="n">config</span><span class="p">.</span><span class="n">rules</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
+<div class="language-rust highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kd">let</span><span class="w"> </span><span class="n">dag</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">WorkflowDag</span><span class="p">::</span><span class="n">from_config</span><span class="p">(</span><span class="o">&amp;</span><span class="n">config</span><span class="p">)</span><span class="o">?</span><span class="p">;</span>
 </span></code></pre></div>
+<p><code>from_rules(&amp;rules)</code> keeps the legacy no-config matching (no <code>{config.x}</code> expansion, no protected-output claims) and is used by tests and by the CWL/DSL exporters; <code>from_rules_with_config(&amp;rules, &amp;values)</code> expands <code>{config.x}</code> only.</p>
 <p>Inference is strictly best-effort string matching: unresolved wildcards/globs that cannot be matched keep the legacy behavior (no edge, never an error) — use explicit <code>depends_on</code> when the data flow cannot be expressed by path matching.</p>
 <p>If the DAG contains a cycle, an <code>OxoFlowError::CycleDetected</code> error is returned with the cycle path (e.g., <code>A → B → A</code>).</p>
 <hr />
@@ -6574,7 +6582,7 @@ flags these with warning <a href="../glossary/#diagnostic-codes">W019</a>).</p>
 <h2 id="design-notes">Design Notes<a class="headerlink" href="#design-notes" title="Permanent link">#</a></h2>
 <ul>
 <li>The DAG is immutable once built — modifications require rebuilding from rules</li>
-<li>Wildcard patterns are matched literally during DAG construction; expansion happens at execution time</li>
+<li>Wildcard patterns are matched as templates during DAG construction (best-effort; two branches of the inference in <code>from_config</code>): a concrete consumer input with no <code>{</code> is matched against producer output templates by regex (<code>{...}</code> compiles to <code>\S+</code>, so <code>variants/{sample}.g.vcf.gz</code> covers <code>variants/cohort.g.vcf.gz</code>), while a consumer input that still contains a wildcard is unified with producer outputs by canonical template (<code>canonical_template</code>, every <code>{...}</code> → <code>{}</code>, issue #863) — so two rules whose wildcards sit at the same positions cross-link even when the wildcard names differ (<code>trimmed/{experiment}_R1.fq.gz</code> ↔ <code>trimmed/{control}_R1.fq.gz</code>). Full expansion happens at execution time, and <code>oxo-flow graph --expanded</code> shows the expanded runtime DAG</li>
 <li>The petgraph <code>DiGraph</code> provides efficient graph traversal with O(V + E) topological sort</li>
 <li>Cycle detection uses petgraph's DFS-based <code>toposort</code>; the DFS walk is also used to reconstruct the cycle path for error messages</li>
 </ul>

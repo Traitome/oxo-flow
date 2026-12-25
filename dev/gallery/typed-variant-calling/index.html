@@ -5453,6 +5453,16 @@ checker verifies the whole dataflow <strong>before any command runs</strong>.</p
 <p>The edge labels are the <strong>biological types</strong> that cross each edge — the
 contract the checker verifies. Three samples (<code>NA12878</code>, <code>NA12891</code>, <code>NA12892</code>)
 expand every rule into three parallel instances.</p>
+<p><code>fastqc</code> has no line from <code>fastp</code> because it is an independent quality-control
+branch, not a step after trimming: it reads the same raw inputs as <code>fastp</code>
+(<code>raw/{sample}_R1.fastq.gz</code>, <code>raw/{sample}_R2.fastq.gz</code>), writes
+<code>qc/{sample}_R1_fastqc.html</code> and <code>qc/{sample}_R2_fastqc.html</code>, and nothing
+consumes those outputs; the rule also declares no <code>depends_on</code>. Edge inference
+therefore adds no edge — <code>fastqc</code> is a Level-0 rule in the template graph
+(<code>oxo-flow graph -f mermaid</code> prints it as an isolated node) that runs in
+parallel with <code>fastp</code> and the rest of the chain. To inspect the trimmed reads
+instead, add a second fastqc rule whose input is <code>trimmed/{sample}_R1.fastq.gz</code>
+/ <code>trimmed/{sample}_R2.fastq.gz</code>; that rule would then depend on <code>fastp</code>.</p>
 <h2 id="workflow-definition">Workflow Definition<a class="headerlink" href="#workflow-definition" title="Permanent link">#</a></h2>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># examples/gallery/17_typed_variant_calling.oxoflow</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># 17 — Germline Variant Calling with Biological Type Contracts</span>

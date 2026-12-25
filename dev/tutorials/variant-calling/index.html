@@ -5477,14 +5477,14 @@
 <h2 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">#</a></h2>
 <p>The pipeline follows the GATK best-practices workflow for paired tumor-normal calling:</p>
 <pre class="mermaid"><code>graph TD
-    A[fastp: trim reads] --&gt; B[bwa mem: align]
-    B --&gt; C[samtools: sort &amp; index]
-    C --&gt; D[GATK MarkDuplicates]
-    D --&gt; E[GATK BaseRecalibrator]
-    E --&gt; F[GATK ApplyBQSR]
-    F --&gt; G[GATK Mutect2: paired tumor-normal]
-    G --&gt; H[GATK FilterMutectCalls]</code></pre>
-<p>Every rule applies to <strong>both</strong> the tumor and the normal sample — <code>[[pairs]]</code> drives the expansion automatically.</p>
+    A["trim_reads (fastp, tumor + normal)"] --&gt; B["align (bwa mem + samtools sort/index)"]
+    B --&gt; C["mark_duplicates (GATK MarkDuplicates)"]
+    C --&gt; D["base_recalibration (GATK BaseRecalibrator)"]
+    C --&gt; E["apply_bqsr (GATK ApplyBQSR)"]
+    D --&gt; E
+    E --&gt; F["mutect2 (GATK Mutect2, paired tumor-normal)"]
+    F --&gt; G["filter_variants (GATK FilterMutectCalls)"]</code></pre>
+<p>Each node is one <code>[[rules]]</code> entry of the workflow below, with the tool it runs. Every rule is defined once and <code>[[pairs]]</code> expands it per pair (2 pairs → 14 instances). Each instance handles <strong>both</strong> samples of its pair: the pre-processing rules run on the tumor and the normal within one shell, <code>align</code> pipes <code>bwa mem</code> into <code>samtools sort</code> and indexes the BAM, and BQSR is split across two rules — <code>apply_bqsr</code> depends on both <code>mark_duplicates</code> (deduplicated BAM) and <code>base_recalibration</code> (recalibration tables).</p>
 <hr />
 <h2 id="project-setup">Project setup<a class="headerlink" href="#project-setup" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>oxo-flow<span class="w"> </span>init<span class="w"> </span>variant-calling

@@ -5953,7 +5953,7 @@ execution substrate.</p>
         fs["Working directory&lt;br/&gt;inputs / outputs / logs"]
         env["Environment engines&lt;br/&gt;conda · mamba · pixi&lt;br/&gt;docker · singularity&lt;br/&gt;venv · modules · system"]
         hpc["HPC schedulers&lt;br/&gt;SLURM · PBS · SGE · LSF&lt;br/&gt;k8s · AWS Batch · GCP Batch · Tencent Batch"]
-        obj["Object storage&lt;br/&gt;S3 · GCS"]
+        obj["Object storage&lt;br/&gt;S3 · GCS · Azure (opt-in)"]
         llm["LLM providers&lt;br/&gt;DeepSeek · Claude&lt;br/&gt;OpenAI-compatible · Ollama"]
         git["Git remotes&lt;br/&gt;workflow repositories"]
     end
@@ -6079,7 +6079,7 @@ the execution layer knows the planning layer's outputs, never the reverse.</p>
     subgraph L5["L5 · Platform services"]
         direction LR
         envm["environment.rs&lt;br/&gt;8 backends"]
-        storm["storage/&lt;br/&gt;local · s3 · gcs"]
+        storm["storage/&lt;br/&gt;local · s3 · gcs&lt;br/&gt;azure (opt-in)"]
         clum["cluster.rs&lt;br/&gt;8 backends: SLURM · PBS · SGE · LSF&lt;br/&gt;k8s · AWS Batch · GCP Batch · Tencent Batch"]
         misc["report · container&lt;br/&gt;webhook · git · format"]
     end
@@ -6231,7 +6231,7 @@ the execution layer knows the planning layer's outputs, never the reverse.</p>
 </tr>
 <tr>
 <td><code>storage/</code></td>
-<td>Staging and remote storage: <code>local</code>, <code>s3</code>, <code>gcs</code> behind one trait</td>
+<td>Staging and remote storage: <code>local</code>, <code>s3</code>, <code>gcs</code> (feature-gated), <code>azure</code> (opt-in <code>azure-storage</code> feature) behind one trait</td>
 </tr>
 <tr>
 <td><code>cluster.rs</code></td>
@@ -6389,7 +6389,7 @@ at the checkpoint restore):</p>
     U-&gt;&gt;C: oxo-flow run wf.oxoflow -j 8
     C-&gt;&gt;E: parse → validate → expand_wildcards
     E--&gt;&gt;C: concrete rule instances
-    C-&gt;&gt;D: WorkflowDag::from_rules
+    C-&gt;&gt;D: WorkflowDag::from_config
     D--&gt;&gt;C: topological execution order
     C-&gt;&gt;K: restore checkpoint (resume) / init
 
@@ -6457,9 +6457,11 @@ first and replayed on resume.</p>
     [*] --&gt; Pending
     Pending --&gt; Running: deps satisfied, resources reserved
     Running --&gt; Success: exit 0, outputs verified
-    Running --&gt; Failed: nonzero exit, timeout, residual placeholder
+    Running --&gt; Failed: nonzero exit, residual placeholder, missing declared output
     Failed --&gt; Running: resume retries
     Pending --&gt; Skipped: upstream when-gate false or target pruned
+    Running --&gt; TimedOut: timeout, process subtree killed (exit 124)
+    Running --&gt; Cancelled: run aborted, e.g. fail-fast sibling killed or when-gate interrupted
     Success --&gt; Invalidated: input mtime/content change, config edit, workflow ref change
     Invalidated --&gt; Running: re-expansion re-runs only the invalid set
     Success --&gt; [*]</code></pre>
@@ -6482,8 +6484,13 @@ cache.</p>
 <pre class="mermaid"><code>classDiagram
     class EnvironmentBackend {
         &lt;&lt;trait&gt;&gt;
-        +wrap_command(cmd, spec) String
-        +setup_command(spec) String
+        +name() &amp;str
+        +is_available() bool
+        +wrap_command(command, spec, resources, workdir) Result~String~
+        +setup_command(spec) Result~String~
+        +teardown_command(spec) Result~Option~String~~
+        +verify_command(spec) Result~Option~String~~
+        +cache_key(spec) String
     }
     class Conda
     class Mamba

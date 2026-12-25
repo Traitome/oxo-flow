@@ -5567,11 +5567,12 @@ and <code>samtools sort</code> into <code>aligned/sample.bam</code>.</p>
 </span></code></pre></div>
 <h3 id="dag-structure">DAG Structure<a class="headerlink" href="#dag-structure" title="Permanent link">#</a></h3>
 <pre class="mermaid"><code>graph TD
-    A1[haplotype_caller&lt;br/&gt;chr=chr1] --&gt; G[gather_gvcf]
-    A2[haplotype_caller&lt;br/&gt;chr=chr2] --&gt; G
-    A3[haplotype_caller&lt;br/&gt;chr=chr3] --&gt; G
-    A4[haplotype_caller&lt;br/&gt;chr=chr4] --&gt; G
-    A5[haplotype_caller&lt;br/&gt;chr=chr5] --&gt; G</code></pre>
+    A1[haplotype_caller_chr1] --&gt; G[gather_gvcf]
+    A2[haplotype_caller_chr2] --&gt; G
+    A3[haplotype_caller_chr3] --&gt; G
+    A4[haplotype_caller_chr4] --&gt; G
+    A5[haplotype_caller_chr5] --&gt; G</code></pre>
+<p>This diagram shows the <strong>expanded</strong> runtime DAG (<code>oxo-flow graph --expanded</code>): five chunks and one gather. The template graph (<code>oxo-flow graph</code>) has only the two rules, <code>haplotype_caller</code> and <code>gather_gvcf</code>, with no edge — the scatter-to-gather edges exist only after per-chromosome expansion.</p>
 <div class="admonition note">
 <p class="admonition-title">Live-run verified results</p>
 <p>On a simulated 5-chromosome genome (30 kb each, 4 heterozygous SNVs
