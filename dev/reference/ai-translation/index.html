@@ -4551,6 +4551,12 @@ for the spend guard.
 Failure reasons are sanitized categories (<code>network error</code>,
 <code>authentication failed</code>, <code>provider error (HTTP 502)</code>, …) — no API key,
 endpoint URL, host, path, or upstream body appears in these fields.</p>
+<p><code>POST /api/ai/explain</code>, <code>POST /api/ai/interpret</code>, and
+<code>POST /api/ai/optimize</code> use the same provider-failure contract: their
+single provider call is bounded by <code>OXO_FLOW_AI_TIMEOUT_SECS</code> (expiry
+answers <code>504 AI_TIMEOUT</code>) and any other provider failure returns the
+route's <code>400</code> error with a sanitized message naming the provider and the
+attribution category — never the endpoint URL or upstream body.</p>
 <h3 id="post-apiaiexplain">POST /api/ai/explain<a class="headerlink" href="#post-apiaiexplain" title="Permanent link">#</a></h3>
 <p>Explain why a run failed and suggest fixes.</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>Input:  { run_id, language?: "zh"|"en" }
@@ -4588,8 +4594,11 @@ discoverable from the environment, and Ollama only when the operator opted
 in via <code>OLLAMA_HOST</code> (it is the only credential-free backend, so admitting
 it unconditionally would turn "nothing configured" into a doomed
 localhost connection attempt). If the candidate chain is empty, the request
-fails fast with a structured <code>AI_NOT_CONFIGURED</code> error. If every candidate
-fails, the request fails with an error suggesting the best-matching
+fails fast with a structured <code>AI_NOT_CONFIGURED</code> error. A non-disabled
+per-user row without a usable key collapses the chain to nothing (no
+shared-tier candidates are added), so that caller answers
+<code>AI_NOT_CONFIGURED</code> rather than borrowing the shared server key. If every
+candidate fails, the request fails with an error suggesting the best-matching
 template name — no pipeline is produced without AI.</p>
 <p><strong>Request dedup</strong>: Same intent + same data characteristics → cached result,
 avoiding redundant API calls.</p>

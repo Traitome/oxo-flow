@@ -8063,6 +8063,18 @@ expires it answers <code>504 {code: "AI_TIMEOUT"}</code> with the standard
 <code>{code, message, detail, suggestion}</code> body, and <code>suggestion</code> names the knob.
 Use <code>POST /api/ai/translate/stream</code> for generations expected to run longer:
 the SSE route is not capped by this total budget.</p>
+<p><code>POST /api/ai/explain</code>, <code>POST /api/ai/interpret</code>, and
+<code>POST /api/ai/optimize</code> run their single provider call under the same
+non-streaming route budget (<code>OXO_FLOW_AI_TIMEOUT_SECS</code>): a spent route
+budget or a timeout-class provider error answers <code>504 AI_TIMEOUT</code> (with the
+last attempted provider and model in <code>detail</code>), while any other provider
+failure answers <code>400</code> with the route's <code>AI_EXPLAIN_ERROR</code>,
+<code>AI_INTERPRET_ERROR</code>, or <code>AI_OPTIMIZE_ERROR</code> code and a sanitized message
+naming the provider and the attribution category (for example
+<code>provider error (HTTP 500)</code>). The raw provider error — endpoint URL,
+upstream response body — stays on the server log at DEBUG only. Chat
+provider failures are sanitized the same way on the JSON route
+(<code>CHAT_ERROR</code>) and the SSE <code>error</code> event.</p>
 <h3 id="translate-provider-attribution-and-fallback">Translate provider attribution and fallback<a class="headerlink" href="#translate-provider-attribution-and-fallback" title="Permanent link">#</a></h3>
 <p>The translate endpoints are the only web AI surface with a cross-provider
 fallback chain (chat resolves the acting user's provider once). By default
@@ -8158,6 +8170,20 @@ API keys and key prefixes are never returned.</p>
   <code>applied_to_runtime: false</code>).</li>
 <li>API keys and key prefixes are never returned by any of these endpoints.</li>
 </ul>
+<p>A non-disabled per-user row that cannot be used fails closed: a
+key-requiring row whose stored key is absent, blank, or undecryptable, or
+a row with an unknown provider name, resolves to the Noop/disabled provider
+instead of borrowing the shared runtime, so chat and the single-provider
+actions answer <code>503 AI_NOT_CONFIGURED</code> and translate refuses shared
+fallback candidates for that caller. A <code>disabled</code> row still falls back to
+the shared runtime. <code>GET /api/ai/config/user</code> derives <code>api_key_set</code> and
+<code>is_configured</code> from the decrypted non-blank credential (keyless <code>ollama</code>
+is configured without a key; <code>disabled</code> and an unusable key are not), and
+its no-row case mirrors the shared runtime with <code>api_key_set</code> false.
+<code>GET /api/ai/config/server</code> reports <code>requires_reauth</code> true with an
+explanatory <code>message</code> when the stored row names a supported key-requiring
+provider whose credential is missing, blank, undecryptable, or whose
+provider name is unknown, so the Settings page can ask for re-entry.</p>
 <p>Personal mode is loopback single-user (no roles), so its local callers keep
 the unmasked view — the exception the SPA settings page relies on.
 <code>GET /api/ai/config/effective</code> rejects an unauthenticated caller with the
@@ -8186,8 +8212,8 @@ model the active backend was actually constructed with: an explicit config
 model wins, otherwise the environment override (<code>ANTHROPIC_MODEL</code>,
 <code>OPENAI_MODEL</code>, <code>OLLAMA_MODEL</code>, <code>OXO_FLOW_AI_MODEL</code>) or the provider
 default is reported — it is <code>null</code> only when no provider is configured.
-<code>GET /api/ai/config</code> returns the same resolved model. API keys are never echoed back — responses
-mark <code>key_set</code> instead. Rows are encrypted at rest only when
+<code>GET /api/ai/config</code> returns the same resolved model. API keys are never echoed back — the
+per-user config row marks <code>api_key_set</code> instead. Rows are encrypted at rest only when
 <code>OXO_FLOW_MASTER_KEY</code> is configured; without it, the local database uses the
 documented plaintext compatibility mode.</p>
 <p>There is deliberately no DELETE endpoint: resetting a tier means saving
@@ -8213,16 +8239,23 @@ any API client — can still diverge the private row, and that tier retains
 its documented per-caller precedence. The primary Save is an explicit shared
 configuration action: it also overwrites an acting user's private row that
 was set to <code>provider: "disabled"</code> (the personal fallback marker).</p>
-<p>The blank-key contract is explicit: a blank <code>api_key</code> means <strong>keep the
-stored server key when the request names the same provider</strong>. Switching
-providers with a blank key is treated as having no reusable server key, so
-one vendor's credential is never sent to another vendor's endpoint; personal
+<p>The blank-key contract is explicit and applies to <strong>both</strong> PUT endpoints:
+a blank <code>api_key</code> means <strong>keep the stored key only when the durable row
+names the same provider and that key decrypts to a non-blank credential</strong>.
+Switching providers with a blank key has no reusable key, so one vendor's
+credential is never sent to another vendor's endpoint, and the switch
+overwrites any stale key with an empty value. On the shared tier, personal
 mode may still promote the acting pseudo-user's stored key when it belongs
-to the requested provider, and team mode rejects with <code>400 AI_KEY_REQUIRED</code>
-(the administrator must type the key). Keyless providers (<code>ollama</code>) and
-<code>disabled</code> are exempt. A keyless row is never silently accepted for a
-key-requiring provider, because startup restore skips such rows and the
-saved shared provider would be lost.</p>
+to the requested provider; otherwise the server tier rejects with
+<code>400 AI_KEY_REQUIRED</code> (the administrator must type the key). On the user
+tier, <code>PUT /api/ai/config/user</code> rejects a blank key for a key-requiring
+provider with <code>400 AI_KEY_REQUIRED</code> in both personal and team modes unless
+the stored row is the same provider and holds a usable key. Keyless
+providers (<code>ollama</code>) and <code>disabled</code> are exempt; saving either stores an
+empty credential and clears any stale key from a previous provider. A
+keyless row is never silently accepted for a key-requiring provider,
+because startup restore skips such rows and the saved shared provider would
+be lost.</p>
 <p>A non-admin <code>user</code>/<code>viewer</code> writes only
 their own row through <code>PUT /api/ai/config/user</code> and never calls the
 admin-only runtime endpoint <code>POST /api/ai/config</code>. Both PUT responses carry
@@ -8357,6 +8390,12 @@ tool loop.</p>
 </span><span id="__span-74-9"><a id="__codelineno-74-9" name="__codelineno-74-9" href="#__codelineno-74-9"></a><span class="w">  </span><span class="nt">"dag"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span><span class="w"> </span><span class="nt">"edges"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">],</span><span class="w"> </span><span class="nt">"parallel_groups"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="w"> </span><span class="err">…</span><span class="w"> </span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
 </span><span id="__span-74-10"><a id="__codelineno-74-10" name="__codelineno-74-10" href="#__codelineno-74-10"></a><span class="p">}</span>
 </span></code></pre></div>
+<p>Chat provider failures are sanitized on every transport: the JSON route
+answers <code>400 CHAT_ERROR</code> with a message naming the provider and the
+attribution category (for example <code>provider error (HTTP 500)</code>), and the SSE
+<code>error</code> event carries the same sanitized text. A provider-client timeout
+is classified into the route's <code>504 AI_TIMEOUT</code> answer on the JSON route;
+the full provider error stays on the server log at DEBUG only.</p>
 <h3 id="post-apichatsend-sse-event-contract"><code>POST /api/chat/send</code> — SSE event contract<a class="headerlink" href="#post-apichatsend-sse-event-contract" title="Permanent link">#</a></h3>
 <p>The stream opens with a <code>ready</code> handshake, then forwards the real agent
 loop (tool rounds, validation rounds) as typed events:</p>

@@ -5603,7 +5603,11 @@ switch: an explicit provider pin can then never run on another credential.
 An explicit <code>OXO_FLOW_AI_PROVIDER</code> alone does NOT disable the chain — the
 default <code>auto</code> keeps it for resilience — so set this knob when the pin must
 be absolute. Unrecognized values warn and keep <code>auto</code>. Attribution never
-includes an API key or endpoint URL.</p>
+includes an API key or endpoint URL. The single-provider web actions
+(<code>POST /api/ai/explain</code>, <code>/api/ai/interpret</code>, <code>/api/ai/optimize</code>) and chat
+apply the same sanitized provider-error messages (provider + category, no
+endpoint URL or upstream body); the actions run under
+<code>OXO_FLOW_AI_TIMEOUT_SECS</code> and answer <code>504 AI_TIMEOUT</code> on expiry.</p>
 <hr />
 <h2 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">#</a></h2>
 <h3 id="global-config-oxo-flowai_configjson">Global Config (<code>~/.oxo-flow/ai_config.json</code>)<a class="headerlink" href="#global-config-oxo-flowai_configjson" title="Permanent link">#</a></h3>
@@ -5802,7 +5806,7 @@ record is in <code>eval/frontier/</code>.</p>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_TIMEOUT_SECS</code></td>
-<td>Per-request timeout for AI provider calls. In one operator observation, a GLM thinking round behind one Anthropic-compatible endpoint took 145 s, which the old 120 s default killed mid-round — a single provider/host observation used to justify this default, <strong>not a benchmark</strong>. Raise it together with <code>OXO_FLOW_AI_MAX_TOKENS</code> on slower endpoints. Also caps the TOTAL budget of the non-streaming web AI JSON routes (<code>/api/chat/send/json</code>, <code>/api/ai/translate</code>), which answer <code>504 AI_TIMEOUT</code> when it expires — the route budget sits one second under the provider timeout and timeout-class provider errors map to the same 504</td>
+<td>Per-request timeout for AI provider calls. In one operator observation, a GLM thinking round behind one Anthropic-compatible endpoint took 145 s, which the old 120 s default killed mid-round — a single provider/host observation used to justify this default, <strong>not a benchmark</strong>. Raise it together with <code>OXO_FLOW_AI_MAX_TOKENS</code> on slower endpoints. Also caps the TOTAL budget of the non-streaming web AI JSON routes (<code>/api/chat/send/json</code>, <code>/api/ai/translate</code>, <code>/api/ai/explain</code>, <code>/api/ai/interpret</code>, <code>/api/ai/optimize</code>), which answer <code>504 AI_TIMEOUT</code> when it expires — the route budget sits one second under the provider timeout and timeout-class provider errors map to the same 504</td>
 <td><code>300</code></td>
 </tr>
 <tr>
