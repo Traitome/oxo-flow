@@ -8,7 +8,7 @@ This guide covers all the ways to install the `oxo-flow` binary on your system.
 
 - **Operating system**: Linux (x86_64, aarch64) or macOS (Apple Silicon, Intel)
 - **Disk space**: the v0.38.1 release tarballs are 14–17 MB compressed and
-  unpack to a single `oxo-flow` binary of about 38 MB
+  unpack to a single `oxo-flow` binary of about 40 MB (38.6 MiB)
 - **Optional**: Rust toolchain (1.98+) if installing with Cargo or building from source
 
 !!! note "Runtime dependencies"
@@ -23,7 +23,8 @@ Pre-built binaries are available from the [GitHub Releases](https://github.com/T
 === "Linux (x86_64)"
 
     ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    curl -LO $BASE/oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
     tar xzf oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
     chmod +x oxo-flow
     mv oxo-flow ~/.local/bin/
@@ -32,7 +33,8 @@ Pre-built binaries are available from the [GitHub Releases](https://github.com/T
 === "Linux (aarch64)"
 
     ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    curl -LO $BASE/oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
     tar xzf oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
     chmod +x oxo-flow
     mv oxo-flow ~/.local/bin/
@@ -41,7 +43,8 @@ Pre-built binaries are available from the [GitHub Releases](https://github.com/T
 === "macOS (Apple Silicon)"
 
     ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    curl -LO $BASE/oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
     tar xzf oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
     chmod +x oxo-flow
     mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
@@ -50,7 +53,8 @@ Pre-built binaries are available from the [GitHub Releases](https://github.com/T
 === "macOS (Intel)"
 
     ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    curl -LO $BASE/oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
     tar xzf oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
     chmod +x oxo-flow
     mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
@@ -64,7 +68,8 @@ The two `latest` convenience assets — `oxo-flow-latest-x86_64-unknown-linux-gn
     release):
 
     ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/SHA256SUMS.txt
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    curl -LO $BASE/SHA256SUMS.txt
     sha256sum -c SHA256SUMS.txt --ignore-missing     # Linux
     shasum -a 256 -c SHA256SUMS.txt --ignore-missing # macOS
     ```
@@ -116,7 +121,8 @@ This builds the latest published release and places the `oxo-flow` binary in `~/
 **Verify PATH**: Ensure `~/.cargo/bin/` is in your `$PATH`. You can check with:
 
 ```bash
-echo $PATH | grep -q ".cargo/bin" || echo 'Add to PATH: export PATH="$HOME/.cargo/bin:$PATH"'
+echo "$PATH" | grep -q '.cargo/bin' \
+  || echo 'Add to PATH: export PATH="$HOME/.cargo/bin:$PATH"'
 ```
 
 Verify the installation:
@@ -263,6 +269,19 @@ oxo-flow can generate shell completions for Bash, Zsh, Fish, Elvish, and PowerSh
 
     ```bash
     oxo-flow completions fish > ~/.config/fish/completions/oxo-flow.fish
+    ```
+
+=== "Elvish"
+
+    ```bash
+    oxo-flow completions elvish > ~/.config/elvish/lib/oxo-flow.elv
+    ```
+
+=== "PowerShell"
+
+    ```powershell
+    oxo-flow completions powershell > $PROFILE\..\Completions\oxo-flow.ps1
+    # Add to $PROFILE: . $PROFILE\..\Completions\oxo-flow.ps1
     ```
 
 ---

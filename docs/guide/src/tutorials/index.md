@@ -12,7 +12,7 @@ Start with [Installation](installation.md) if the `oxo-flow` binary is not on yo
 
 | Tutorial | What you will learn | Prerequisites |
 |----------|---------------------|---------------|
-| [Installation](installation.md) | Install the `oxo-flow` binary with Cargo, from a pre-built release, from source, or with Docker; verify the installation and set up optional tools | Linux or macOS; a Rust toolchain only if you install with Cargo or build from source |
+| [Installation](installation.md) | Install the `oxo-flow` binary from a pre-built release, with Conda, Cargo, Docker, or from source; verify the installation and set up optional tools | Linux or macOS; a Rust toolchain only if you install with Cargo or build from source |
 | [Quick Start](quickstart.md) | Initialize a project, write a two-rule workflow, then validate, preview, and run it — the page aims to get from zero to a running pipeline in under five minutes | oxo-flow installed |
 | [Your First Workflow](first-workflow.md) | Build a FASTQ quality-control pipeline from scratch with FastQC, fastp, and MultiQC: config variables, per-rule environments, wildcard sample expansion, and automatic dependencies | oxo-flow installed; paired-end FASTQ files (or test files); conda or mamba |
 | [Writing Custom Scripts](custom-scripts.md) | Embed Python, R, or Bash scripts with the `script` directive: interpreter detection, `{params.*}` placeholders, and how script edits invalidate completed rules | oxo-flow installed; conda or mamba for the example environment |

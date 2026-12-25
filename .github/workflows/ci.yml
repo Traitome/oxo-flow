@@ -2412,7 +2412,7 @@ jobs:
           cache-dependency-path: docs/guide/requirements.txt
 
       # The SAME pinned install the deploy-pages mike job uses
-      # (docs/guide/requirements.txt: mkdocs-material==9.8.0, mike==2.2.0),
+      # (docs/guide/requirements.txt: mkdocs-material==9.8.0, mike==2.2.0, jieba==0.42.1),
       # so a PR validates the exact toolchain that will later deploy.
       - name: Install MkDocs Material
         run: pip install -r docs/guide/requirements.txt

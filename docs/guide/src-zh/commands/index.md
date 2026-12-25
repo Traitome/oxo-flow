@@ -18,17 +18,17 @@
 | 任务 | 命令 |
 |------|----------|
 | 运行工作流 | [`oxo-flow run`](run.md)、[`oxo-flow dry-run`](dry-run.md)、[`oxo-flow resume`](resume.md) |
-| 观察或检查运行 | [`oxo-flow status`](status.md)、[`oxo-flow wait`](wait.md)、[`oxo-flow debug`](debug.md) |
-| 启动或验证项目 | [`oxo-flow init`](init.md)、[`oxo-flow validate`](validate.md)、[`oxo-flow lint`](lint.md)、[`oxo-flow test`](test.md) |
+| 观察或检查运行 | [`oxo-flow status`](status.md)、[`oxo-flow wait`](wait.md)、[`oxo-flow debug`](debug.md)、[`oxo-flow clean`](clean.md) |
+| 启动或验证项目 | [`oxo-flow init`](init.md)、[`oxo-flow validate`](validate.md)、[`oxo-flow lint`](lint.md)、[`oxo-flow test`](test.md)、[`oxo-flow diff`](diff.md)、[`oxo-flow touch`](touch.md) |
 | 生成或格式化工作流 | [`oxo-flow template`](template.md)、[`oxo-flow format`](format.md)、[`oxo-flow ai`](ai.md) |
 | 管理环境 | [`oxo-flow env`](env.md) |
 | 在集群或批处理中运行 | [`oxo-flow cluster`](cluster.md)、[`oxo-flow batch`](batch.md) |
 | 报告和证明结果 | [`oxo-flow report`](report.md)、[`oxo-flow provenance`](provenance.md)、[`oxo-flow lock`](lock.md)、[`oxo-flow audit`](audit.md) |
-| 转换或共享工作流 | [`oxo-flow import`](import.md)、[`oxo-flow export`](export.md)、[`oxo-flow export-dsl`](export-dsl.md)、[`oxo-flow export-cwl`](export-cwl.md)、[`oxo-flow publish`](publish.md)、[`oxo-flow pull`](pull.md) |
+| 转换或共享工作流 | [`oxo-flow import`](import.md)、[`oxo-flow export`](export.md)、[`oxo-flow export-dsl`](export-dsl.md)、[`oxo-flow export-cwl`](export-cwl.md)、[`oxo-flow publish`](publish.md)、[`oxo-flow pull`](pull.md)、[`oxo-flow verify-data`](verify-data.md) |
 | 可视化 DAG | [`oxo-flow graph`](graph.md) |
 | 启动 Web 服务器 | [`oxo-flow serve`](serve.md)、[`oxo-flow runs`](runs.md) |
 | 查阅诊断或知识 | [`oxo-flow diagnostics`](diagnostics.md)、[`oxo-flow knowledge`](knowledge.md) |
-| 准备智能体工作区 | [`oxo-flow agent-docs`](agent-docs.md)、[`oxo-flow info`](info.md)、[`oxo-flow config`](config.md) |
+| 准备智能体工作区 | [`oxo-flow agent-docs`](agent-docs.md)、[`oxo-flow info`](info.md)、[`oxo-flow config`](config.md)、[`oxo-flow schema`](schema.md)、[`oxo-flow completions`](completions.md)、[`oxo-flow license`](license.md) |
 
 ---
 

@@ -17,7 +17,7 @@
 
 | 教程 | 你将学到 | 前置条件 |
 |----------|---------------------|---------------|
-| [安装](installation.md) | 使用 Cargo、预构建发行包、源码或 Docker 安装 `oxo-flow` 二进制；验证安装并配置可选工具 | Linux 或 macOS；仅在用 Cargo 安装或从源码构建时需要 Rust 工具链 |
+| [安装](installation.md) | 使用预构建发行包、Conda、Cargo、Docker 或源码安装 `oxo-flow` 二进制；验证安装并配置可选工具 | Linux 或 macOS；仅在用 Cargo 安装或从源码构建时需要 Rust 工具链 |
 | [快速开始](quickstart.md) | 初始化项目，编写一个包含两条规则的工作流，然后验证、预览并运行它 —— 本页旨在五分钟内从零走到运行中的流水线 | 已安装 oxo-flow |
 | [你的第一个工作流](first-workflow.md) | 使用 FastQC、fastp 和 MultiQC 从零构建 FASTQ 质控流水线：配置变量、按规则的环境、通配符样本展开和自动依赖 | 已安装 oxo-flow；双端 FASTQ 文件（或测试文件）；conda 或 mamba |
 | [编写自定义脚本](custom-scripts.md) | 用 `script` 指令嵌入 Python、R 或 Bash 脚本：解释器检测、`{params.*}` 占位符，以及脚本修改如何使已完成的规则失效 | 已安装 oxo-flow；示例环境需要 conda 或 mamba |

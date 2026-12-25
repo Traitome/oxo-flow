@@ -44,12 +44,13 @@ DAG: 1 rules in dependency order
   ✓ hello_world (0.0s)
 
 Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: …/.oxo-flow/reports/report-20261224-130925.json
 ```
 
 The rule writes `Hello from oxo-flow!` to `results/example_output.txt`. That is the whole loop: **declare rules in TOML → validate → run**. The [Quick Start](./tutorials/quickstart.md) builds a two-rule workflow on top of it, and [Your First Workflow](./tutorials/first-workflow.md) builds a real FASTQ quality-control pipeline.
 
 !!! note "About the transcripts on this page"
-    The outputs above were captured with stderr redirected to a pipe (CI, `nohup`, log capture) and with timestamped `INFO` log lines removed for readability. On an interactive terminal, commands also print a version banner and an animated progress bar in place of the `Running:` / `✓` lines. The command text, paths, and summary lines are identical.
+    The outputs above were captured with stderr redirected to a pipe (CI, `nohup`, log capture) and with timestamped `INFO` log lines removed for readability. On an interactive terminal, commands also print a version banner and an animated progress bar in place of the `Running:` / `✓` lines. The command text, paths, and summary lines are identical; the snapshot path's working-directory prefix is abbreviated to `…`.
 
 ---
 

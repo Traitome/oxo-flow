@@ -36,7 +36,7 @@ tar xzf oxo-flow-latest-x86_64-unknown-linux-gnu.tar.gz
 sudo mv oxo-flow /usr/local/bin/
 ```
 
-Other one-line installs: `cargo install oxo-flow-cli`, `conda install -c bioconda oxo-flow-cli`, or the Docker image `ghcr.io/traitome/oxo-flow`. See [Installation](#installation) below for every platform, SHA-256 verification, and building from source.
+Other one-line installs: `cargo install oxo-flow-cli`, `conda install -c bioconda oxo-flow-cli`, or the Docker image `ghcr.io/traitome/oxo-flow`. See [Installation](#installation) below for the common options, or the [Installation tutorial](https://traitome.github.io/oxo-flow/latest/tutorials/installation/) for every platform and target, SHA-256 verification, shell completions, and building from source.
 
 ### 2. Run your first workflow
 
@@ -65,11 +65,12 @@ DAG: 1 rules in dependency order
   ✓ hello_world (0.0s)
 
 Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: …/.oxo-flow/reports/report-YYYYMMDD-HHMMSS.json
 ```
 
-`init` scaffolds a one-rule starter project. `run` executes `hello_world`, which writes `Hello from oxo-flow!` to `results/example_output.txt`, and records the checkpoint, log, and a JSON report snapshot under `.oxo-flow/`. The transcript is from the v0.38.1 binary with stderr redirected to a pipe (as in CI) and timestamped `INFO` log lines elided for readability; on an interactive terminal a version banner and animated progress bar replace the `Running:` / `✓` lines.
+`init` scaffolds a one-rule starter project. `run` executes `hello_world`, which writes `Hello from oxo-flow!` to `results/example_output.txt`, and records the checkpoint, log, and a JSON report snapshot under `.oxo-flow/` (the snapshot line's directory is abbreviated to `…` here). The transcript is from the v0.38.1 binary with stderr redirected to a pipe (as in CI) and timestamped `INFO` log lines elided for readability; on an interactive terminal a version banner and animated progress bar replace the `Running:` / `✓` lines.
 
-From here: `oxo-flow dry-run my-pipeline.oxoflow` shows the rule as `[skip: up to date]`, `oxo-flow graph my-pipeline.oxoflow` draws the DAG in the terminal, and `oxo-flow report my-pipeline.oxoflow -f html -o report.html` writes an HTML report.
+From here: `oxo-flow dry-run my-pipeline.oxoflow` shows the rule as `[skip: up to date]`, `oxo-flow graph my-pipeline.oxoflow` draws the DAG in the terminal, `oxo-flow graph my-pipeline.oxoflow -f dot -o dag.dot` writes Graphviz DOT, `oxo-flow graph my-pipeline.oxoflow -f metro -o pipeline.mmd` renders a transit-map diagram for [nf-metro](https://seqeralabs.github.io/nf-metro/latest/playground/), and `oxo-flow report my-pipeline.oxoflow -f html -o report.html` writes an HTML report.
 
 ### 3. Where to go next
 
@@ -118,7 +119,7 @@ conda install -c bioconda oxo-flow-cli
 
 ### Run with Docker
 
-Pre-built images are published to GitHub Container Registry on every release (and every push to `main`). Release images are multi-arch (`linux/amd64` + `linux/arm64`, so Apple silicon and ARM servers pull a native image). `:latest` moves only after the release image passes a health smoke test; a rolling `:<major.minor>` tag (e.g. `:0.32`) tracks the newest patch of each minor line, and `:main` is a multi-arch dev build from source:
+Pre-built images are published to GitHub Container Registry on every release (and every push to `main`). Release images are multi-arch (`linux/amd64` + `linux/arm64`, so Apple silicon and ARM servers pull a native image). `:latest` moves only after the release image passes a health smoke test; a rolling `:<major.minor>` tag (e.g. `:0.38`) tracks the newest patch of each minor line, and `:main` is a multi-arch dev build from source:
 
 ```bash
 # Web UI at http://localhost:3000 (CLI is inside the same image)

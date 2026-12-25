@@ -49,19 +49,18 @@ DAG: 1 rules in dependency order
   ✓ hello_world (0.0s)
 
 Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: …/.oxo-flow/reports/report-20261224-130925.json
 ```
 
 该规则把 `Hello from oxo-flow!` 写入 `results/example_output.txt`。这就是整个循环：**在 TOML 中声明规则 → 验证 → 运行**。[快速开始](./tutorials/quickstart.md)在此基础上构建一个两规则工作流，[你的第一个工作流](./tutorials/first-workflow.md)则构建一条真正的 FASTQ 质控流水线。
 
 !!! note "关于本页中的终端记录"
-    上面的输出是在 stderr 重定向到管道（CI、`nohup`、日志捕获）并移除带时间戳的 `INFO` 日志行后捕获的，以便阅读。在交互式终端中，命令还会打印版本横幅，并用动画进度条替代 `Running:` / `✓` 行。命令文本、路径和摘要行完全相同。
+    上面的输出是在 stderr 重定向到管道（CI、`nohup`、日志捕获）并移除带时间戳的 `INFO` 日志行后捕获的，以便阅读。在交互式终端中，命令还会打印版本横幅，并用动画进度条替代 `Running:` / `✓` 行。命令文本、路径和摘要行完全相同；快照路径的工作目录前缀在文中缩写为 `…`。
 
 ---
 
 !!! tip "社区目录"
-    寻找可直接运行的工作流？社区维护了一个经过精选和评分的目录 **[oxo-flow-community](https://oxo-flow-community.github.io/)**——
-    其中包括已验证的流行 nf-core 与 Snakemake 流水线移植、原创工作流，
-    以及社区投稿。
+    寻找可直接运行的工作流？社区维护了一个经过精选和评分的目录 **[oxo-flow-community](https://oxo-flow-community.github.io/)**——其中包括已验证的流行 nf-core 与 Snakemake 流水线移植、原创工作流，以及社区投稿。
 
 ---
 

@@ -267,8 +267,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "99b6efbe35a4bcdb9df61d9a1a5c05b0e06812f786fd8648fbb3022e5030d80c",
-      "target_sha256": "bf640a11aaebfd95c54aeda628404e8ca5ebd99b09d063ba706d9b356240c406",
+      "source_sha256": "6868669f05de12f608266a54f9d47f22c989fb5fa7c26fa2760b6a40139244b1",
+      "target_sha256": "fbc71f07a6ce3c7caed564c0df856e9be3c00c0cdc21f0749c366b4e2650a49a",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -565,9 +565,9 @@
       "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
       "model": "codex-direct",
       "provider": "coding_agent",
-      "review_status": "version_rebased_agent_authored",
-      "source_sha256": "01f2f4ca18fdf58831ec0db0f2d65df65c79ab82cf5d575e18dd3c62de8d94fa",
-      "target_sha256": "4758103c1329d853195cf56ef94cc59af84461bd28afea9e489c007c00aae463",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "3e1c0afc1f99e5adf896ea3de83890acb8d427987f6a3dbfd763f8cdb6ec325f",
+      "target_sha256": "76f9f57964327a996e8c8c0b4ff685f3e1aaa57b66f9f5ac185f7d4f5ff2cc1b",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1060,8 +1060,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "84af08a138e7655fe2d562527c197222fc2b7b4ff2d561ac47db5a8e40864d00",
-      "target_sha256": "f804c41fd5309997c41b4080f9f09b50ea5b277617a3bf1e676bf1e5a37bd84c",
+      "source_sha256": "dfa8fe16b46134b15a40bc9d6f85f0e74b4716af062df89d00b81411a81edefa",
+      "target_sha256": "f2f418e6b2f73d4681bfd8d5c90c565689e82a2c5cdb73e13a5ddd78f1fc511d",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1464,7 +1464,7 @@
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
       "source_sha256": "9e7e7d3acadabc729cf9c4bda731ecd6a1e15024ff6759ec8357ade15c0bd13e",
-      "target_sha256": "97b64964947c179e7bef14bc355a9f0e8a8163f8052adf7471b533f7d1256e82",
+      "target_sha256": "c27bceedea7229aac66ca21f15d4d8a41be8d4e5502f421d4b74ff1b5f79f409",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1476,8 +1476,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "2bdaeaa7d3a3a04558406dd79b1ef87676cdc4099b54f23b73b226a3b6f91390",
-      "target_sha256": "41dc4c8b897fe4b3a187314f0911d7d536174ea318fd372510136e3fa484ab90",
+      "source_sha256": "8f6a5f4affa6f27d53db998a6a068c13da6c6898b4c37e0e06297ec09d141ddd",
+      "target_sha256": "9662258e5a01cc7eb35702afd23dd235f9512ef106b8d5a22e6d23ed03d3890a",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1489,8 +1489,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "e4e17417705221f594dd3b7dade8d275ed579d3e8a2e8d9ab3a027ca59ac89ff",
-      "target_sha256": "8f2bfdd149ec6f5407eb1348d3d9617c1c2f6b3c06127e82128f910178225d6b",
+      "source_sha256": "4c5405bac534014c2e59039ba8bdd1a3e49620d6e2c0972f72482a10357cc258",
+      "target_sha256": "624c1dac19e8d953a15d2a833720b9e4753bd94b84aaefb303d1923f207c8d2a",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1502,8 +1502,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "793103d6f6d929287ef47ce9fa65680d29b15e743e0841f11d3e9a0b4d0ebc96",
-      "target_sha256": "27ad62553745dac7432ba5c6f6f986f83ebd75d5634609ea5f3d19b69b240cdf",
+      "source_sha256": "8dc075ba89d03fdcdb57338c99e3f5c8fc661d6794618ccad71f13e7215511d9",
+      "target_sha256": "219ec92ab65a19ec16313fab79dbdccc86f64747042f36e0a3d608a0ece1fa5d",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

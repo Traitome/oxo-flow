@@ -66,7 +66,6 @@ theme:
     - navigation.tracking
     - navigation.indexes
     - navigation.path
-    - navigation.prune
     - navigation.top
     - navigation.footer
     - search.highlight
@@ -175,10 +174,15 @@ extra:
 
 hooks:
   - hooks/docs_links.py
+  - hooks/search_guard.py
 
 plugins:
   - search:
       lang: en
+      # Material appends zero-width-space (U+200B) boundaries around jieba
+      # tokens. Splitting on it keeps Chinese terms indexed in English pages
+      # searchable (the default separator treats U+200B as part of a word).
+      separator: '[\s\u200b\-]+'
 
 nav:
   - Home: index.md

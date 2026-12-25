@@ -13,17 +13,17 @@ Use the table below to jump straight to a command by task, or scroll to the sub-
 | Task | Commands |
 |------|----------|
 | Run a workflow | [`oxo-flow run`](run.md), [`oxo-flow dry-run`](dry-run.md), [`oxo-flow resume`](resume.md) |
-| Watch or inspect a run | [`oxo-flow status`](status.md), [`oxo-flow wait`](wait.md), [`oxo-flow debug`](debug.md) |
-| Start or validate a project | [`oxo-flow init`](init.md), [`oxo-flow validate`](validate.md), [`oxo-flow lint`](lint.md), [`oxo-flow test`](test.md) |
+| Watch or inspect a run | [`oxo-flow status`](status.md), [`oxo-flow wait`](wait.md), [`oxo-flow debug`](debug.md), [`oxo-flow clean`](clean.md) |
+| Start or validate a project | [`oxo-flow init`](init.md), [`oxo-flow validate`](validate.md), [`oxo-flow lint`](lint.md), [`oxo-flow test`](test.md), [`oxo-flow diff`](diff.md), [`oxo-flow touch`](touch.md) |
 | Generate or format a workflow | [`oxo-flow template`](template.md), [`oxo-flow format`](format.md), [`oxo-flow ai`](ai.md) |
 | Manage environments | [`oxo-flow env`](env.md) |
 | Run on a cluster or in batches | [`oxo-flow cluster`](cluster.md), [`oxo-flow batch`](batch.md) |
 | Report and prove results | [`oxo-flow report`](report.md), [`oxo-flow provenance`](provenance.md), [`oxo-flow lock`](lock.md), [`oxo-flow audit`](audit.md) |
-| Convert or share workflows | [`oxo-flow import`](import.md), [`oxo-flow export`](export.md), [`oxo-flow export-dsl`](export-dsl.md), [`oxo-flow export-cwl`](export-cwl.md), [`oxo-flow publish`](publish.md), [`oxo-flow pull`](pull.md) |
+| Convert or share workflows | [`oxo-flow import`](import.md), [`oxo-flow export`](export.md), [`oxo-flow export-dsl`](export-dsl.md), [`oxo-flow export-cwl`](export-cwl.md), [`oxo-flow publish`](publish.md), [`oxo-flow pull`](pull.md), [`oxo-flow verify-data`](verify-data.md) |
 | Visualize the DAG | [`oxo-flow graph`](graph.md) |
 | Start the web server | [`oxo-flow serve`](serve.md), [`oxo-flow runs`](runs.md) |
 | Look up diagnostics or knowledge | [`oxo-flow diagnostics`](diagnostics.md), [`oxo-flow knowledge`](knowledge.md) |
-| Prepare an agent workspace | [`oxo-flow agent-docs`](agent-docs.md), [`oxo-flow info`](info.md), [`oxo-flow config`](config.md) |
+| Prepare an agent workspace | [`oxo-flow agent-docs`](agent-docs.md), [`oxo-flow info`](info.md), [`oxo-flow config`](config.md), [`oxo-flow schema`](schema.md), [`oxo-flow completions`](completions.md), [`oxo-flow license`](license.md) |
 
 ---
 

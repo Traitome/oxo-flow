@@ -29,6 +29,11 @@ theme:
 plugins:
   - search:
       lang: zh
+      # Extend Material's zh separator to ASCII/CJK punctuation not in its
+      # default set. With jieba segmentation this raised unique-title top-1
+      # recall from 0.612 to 0.647; hooks/search_guard.py fails the build if
+      # segmentation is lost. Rationale: docs/guide/i18n/README.md.
+      separator: '[\s\u200b\u3000\-、。，．？！；：（）《》「」『』【】〔〕—…·“”‘’/]+'
 extra:
   source:
     version: !ENV [OXO_FLOW_DOCS_SOURCE_VERSION, ""]

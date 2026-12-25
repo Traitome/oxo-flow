@@ -1,6 +1,6 @@
 # Quick Start
 
-Get from zero to a running pipeline in under five minutes. This tutorial assumes you have already [installed oxo-flow](./installation.md).
+This quickstart tutorial gets you from zero to a running pipeline in under five minutes. It assumes you have already [installed oxo-flow](./installation.md).
 
 ---
 

@@ -44,20 +44,9 @@ dependencies:
 ```
 
 !!! note "引擎会在首次运行时创建 conda 环境"
-    你不需要自己创建环境。在规则运行之前，
-    oxo-flow 会用
-    `conda env create -n <env> -f <yaml>` 搭建其声明的环境（如果环境已存在，则回退为
-    `conda env update -n <env> -f <yaml>`）。对于基于文件的规范，环境名是
-    `<name>-<hash8>`——YAML 中的 `name:` 字段（这里是 `qc`，缺失时回退为
-    文件名主干）加上规范 SHA-256 的 8 个十六进制字符，因此
-    `envs/qc.yaml` 解析为名为 `qc-<hash8>` 的环境，两种不同的规范绝不会共享同一个环境。
+    你不需要自己创建环境。在规则运行之前，oxo-flow 会用 `conda env create -n <env> -f <yaml>` 搭建其声明的环境（如果环境已存在，则回退为 `conda env update -n <env> -f <yaml>`）。对于基于文件的规范，环境名是 `<name>-<hash8>`——YAML 中的 `name:` 字段（这里是 `qc`，缺失时回退为文件名主干）加上规范 SHA-256 的 8 个十六进制字符，因此 `envs/qc.yaml` 解析为名为 `qc-<hash8>` 的环境，两种不同的规范绝不会共享同一个环境。
 
-    运行前可用 `oxo-flow env check qc-pipeline.oxoflow` 检查就绪情况：
-    它会在此主机上解析每条规则的后端，并为每条规则打印一行，
-    例如 `  ✓ fastqc_raw (conda)`。当某个后端不可用时它退出 `1`（例如 `✗ fastqc_raw — environment error (conda): conda is
-    not installed or not in PATH`），并且它只报告就绪情况——
-    环境由 `run` 创建，而不是由 `env check` 或 `validate` 创建。确切的搭建与解析规则见
-    [环境系统](../reference/environment-system.md#validation)。
+    运行前可用 `oxo-flow env check qc-pipeline.oxoflow` 检查就绪情况：它会在此主机上解析每条规则的后端，并为每条规则打印一行，例如 `  ✓ fastqc_raw (conda)`。当某个后端不可用时它退出 `1`（例如 `✗ fastqc_raw — environment error (conda): conda is not installed or not in PATH`），并且它只报告就绪情况——环境由 `run` 创建，而不是由 `env check` 或 `validate` 创建。确切的搭建与解析规则见[环境系统](../reference/environment-system.md#validation)。
 
 ---
 
@@ -321,18 +310,9 @@ To execute:  oxo-flow run qc-pipeline.oxoflow -j 2
 
 ??? warning "聚合规则不得逐样本展开"
 
-    本教程早期版本将 `multiqc` 的输入绑定到 `{sample}`
-    通配符，使聚合规则展开为每个样本一个任务——而且
-    由于每个任务都聚合同一个 `results` 目录并写入同一批
-    `results/multiqc/` 输出，逐样本任务会**并发**运行，
-    两个 MultiQC 进程同时清除并写入 `results/multiqc/multiqc_data`，
-    以 `FileExistsError`/`FileNotFoundError` 失败。这类工作流重新运行时会失败；
-    上方列表已使用修正后的形式。当聚合规则的输出不含逐样本路径时，
-    绝不要在输入中保留 `{sample}`。
+    本教程早期版本将 `multiqc` 的输入绑定到 `{sample}` 通配符，使聚合规则展开为每个样本一个任务——而且由于每个任务都聚合同一个 `results` 目录并写入同一批 `results/multiqc/` 输出，逐样本任务会**并发**运行，两个 MultiQC 进程同时清除并写入 `results/multiqc/multiqc_data`，以 `FileExistsError`/`FileNotFoundError` 失败。这类工作流重新运行时会失败；上方列表已使用修正后的形式。当聚合规则的输出不含逐样本路径时，绝不要在输入中保留 `{sample}`。
 
-    修正后的形式将聚合绑定到一个样本的输出，让
-    MultiQC 自己重新扫描整个 `results/` 树（它会收集每个
-    样本的报告）：
+    修正后的形式将聚合绑定到一个样本的输出，让 MultiQC 自己重新扫描整个 `results/` 树（它会收集每个样本的报告）：
 
     ```toml
     [[rules]]
@@ -344,13 +324,7 @@ To execute:  oxo-flow run qc-pipeline.oxoflow -j 2
     output = [ "{config.results_dir}/multiqc/multiqc_report.html" ]
     ```
 
-    规则不再包含 `{sample}`，因此成为单个任务，
-    通过文件匹配等待 `fastqc_raw`/`fastqc_trimmed`，
-    最终报告覆盖所有样本。当多个任务会写入
-    同一输出路径时，引擎会在计划阶段以
-    `SCI-AGG-RACE` 预检警告标记，并建议 `expand_inputs`；
-    无需先试运行或运行，`oxo-flow
-    validate` 就会报告相同警告。
+    规则不再包含 `{sample}`，因此成为单个任务，通过文件匹配等待 `fastqc_raw`/`fastqc_trimmed`，最终报告覆盖所有样本。当多个任务会写入同一输出路径时，引擎会在计划阶段以 `SCI-AGG-RACE` 预检警告标记，并建议 `expand_inputs`；无需先试运行或运行，`oxo-flow validate` 就会报告相同警告。
 
 建议的 `-j` 按展开后 DAG 的每个并行波次计算，而不是由一次全局除法得出：对每个波次，用主机 CPU 线程数 ÷ 该波次中最重的规则的线程数，再以该波次的宽度（波次中的任务数）为上限，且至少为 1；建议值是各波次的最大值（若设置了 `[resource_budget] max_jobs`，则以它为上限）。在 10 线程主机上，上方的波次 0（两个 `fastp_trim` + 两个 `fastqc_raw`，各 4 线程，宽度 4）得到 min(10 / 4, 4) = 2；后续波次分别得到 2 和 1，因此建议值为 2——运行更多作业会使 CPU 超额订阅。如果你的规则受 I/O 限制，可以提高该值；`-j 0` 让 `run` 自行解析同样的自动建议。
 
@@ -397,11 +371,7 @@ oxo-flow run qc-pipeline.oxoflow -j 2
 `-j 2` 标志允许最多 2 个作业并发运行——与试运行根据本机线程数打印的建议一致。oxo-flow 将四个独立第 0 层任务（两个 `fastp_trim`、两个 `fastqc_raw`）每次运行两个，然后是两个 `fastqc_trimmed` 任务，最后是单个 `multiqc` 任务（它重新扫描整个 `results/` 树，因此报告覆盖两个样本）。首次运行还会创建声明的 `qc-<hash8>` conda 环境。
 
 !!! note "质控数值本身没有意义"
-    reads 是人工合成的 60 bp 序列，因此 FastQC/fastp 能完成运行，
-    但不报告任何生物学上有用的信息——本教程的目标
-    是端到端执行流水线，而非真实质控。将
-    `sample_pattern` 指向真实 FASTQ（或把它们放入 `raw_data/` 后
-    重新运行），即可获得有意义的指标。
+    reads 是人工合成的 60 bp 序列，因此 FastQC/fastp 能完成运行，但不报告任何生物学上有用的信息——本教程的目标是端到端执行流水线，而非真实质控。将 `sample_pattern` 指向真实 FASTQ（或把它们放入 `raw_data/` 后重新运行），即可获得有意义的指标。
 
 ---
 
