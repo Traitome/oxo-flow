@@ -19,10 +19,11 @@ graph TD
     M --> Q[multiqc]
     F --> Q
     H --> C[combine_gvcfs]
-    C --> G[genotype_gvcfs]
+    H --> G[genotype_gvcfs]
+    C --> G
 ```
 
-Every rule with a `{sample}` placeholder fans out per sample (5 instances here: 2 CASE + 3 CTRL), then the chain narrows back down: per-sample GVCFs are gathered by `combine_gvcfs` into one cohort GVCF, joint genotyping produces the cohort callset, and `multiqc` aggregates the QC directory in a single instance.
+Every rule with a `{sample}` placeholder fans out per sample (5 instances here: 2 CASE + 3 CTRL), then the chain narrows back down: per-sample GVCFs are gathered by `combine_gvcfs` into one cohort GVCF, joint genotyping produces the cohort callset, and `multiqc` aggregates the QC directory in a single instance. The diagram is the template DAG (`oxo-flow graph`); `multiqc` depends on both `fastp` and `markdup` (declared via `depends_on`, and its `qc/` directory input also links every rule writing under `qc/`), while `haplotype_caller → genotype_gvcfs` is a template-only edge — see [DAG Structure](#dag-structure).
 
 ## Workflow Definition
 
@@ -87,7 +88,9 @@ Depth: 6, Width: 2, Critical path: 6 steps
 Critical path: fastp → bwa_mem2 → markdup → haplotype_caller → combine_gvcfs → genotype_gvcfs
 ```
 
-`graph` shows the template DAG (before expansion — see the [gallery index](index.md#quick-start) note): a depth-6 linear backbone, with `multiqc` branching off after `markdup`.
+`graph` shows the template DAG (before expansion — see the [gallery index](index.md#quick-start) note): a depth-6 linear backbone `fastp → bwa_mem2 → markdup → haplotype_caller → combine_gvcfs → genotype_gvcfs`, with `multiqc` depending on both `fastp` and `markdup` (the `qc/` directory input links every producer writing under `qc/`, and `depends_on` names the two rules explicitly).
+
+The template graph also contains `haplotype_caller → genotype_gvcfs`: `genotype_gvcfs` reads the concrete path `gvcf/cohort.g.vcf.gz`, which template-level inference matches against the per-sample output template `gvcf/{sample}.g.vcf.gz` by best-effort regex matching. After per-sample expansion, `combine_gvcfs` produces the cohort GVCF and `genotype_gvcfs` depends on `combine_gvcfs` alone (`oxo-flow graph --expanded` shows this runtime DAG).
 
 ## Expected Outputs
 

@@ -94,12 +94,14 @@ $ oxo-flow validate examples/gallery/04_scatter_gather.oxoflow
 
 ```mermaid
 graph TD
-    A1[haplotype_caller<br/>chr=chr1] --> G[gather_gvcf]
-    A2[haplotype_caller<br/>chr=chr2] --> G
-    A3[haplotype_caller<br/>chr=chr3] --> G
-    A4[haplotype_caller<br/>chr=chr4] --> G
-    A5[haplotype_caller<br/>chr=chr5] --> G
+    A1[haplotype_caller_chr1] --> G[gather_gvcf]
+    A2[haplotype_caller_chr2] --> G
+    A3[haplotype_caller_chr3] --> G
+    A4[haplotype_caller_chr4] --> G
+    A5[haplotype_caller_chr5] --> G
 ```
+
+This diagram shows the **expanded** runtime DAG (`oxo-flow graph --expanded`): five chunks and one gather. The template graph (`oxo-flow graph`) has only the two rules, `haplotype_caller` and `gather_gvcf`, with no edge — the scatter-to-gather edges exist only after per-chromosome expansion.
 
 !!! note "Live-run verified results"
     On a simulated 5-chromosome genome (30 kb each, 4 heterozygous SNVs

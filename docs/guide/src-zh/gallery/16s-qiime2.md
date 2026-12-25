@@ -1,9 +1,5 @@
 # 16 — 使用 QIIME2 进行 16S 扩增子分析 {#16-16s-amplicon-analysis-with-qiime2}
 
-
-
-
-
 !!! info "中文翻译说明"
     本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。
 
@@ -28,7 +24,8 @@ graph TD
     C --> E[classify_taxonomy]
     C --> F[build_tree]
     C --> G[export_biom]
-    F --> H[core_diversity]
+    C --> H[core_diversity]
+    F --> H
 ```
 
 **步骤：**

@@ -33,36 +33,45 @@ pub struct WorkflowDag {
     graph: DiGraph<DagNode, ()>,
     name_to_node: HashMap<String, NodeIndex>,
     output_to_node: HashMap<String, Vec<NodeIndex>>,
+    exact_output_to_node: HashMap<String, Vec<NodeIndex>>,
+    protected_output_claims: HashMap<NodeIndex, HashSet<String>>,
     input_producers: HashMap<String, HashMap<String, HashSet<String>>>,
+    hard_inputs: HashMap<String, HashSet<String>>,
 }
 
 pub struct DagNode {
     pub name: String,
     pub rule_index: usize,
+    pub optional: OptionalMode,
 }
 ```
 
-- `graph`——节点为 `DagNode`（规则名 + 索引）、边为依赖的有向图
+- `graph`——节点为 `DagNode`（规则名、规则列表中的索引以及规则的 `optional` 模式）、边为依赖的有向图
 - `name_to_node`——规则名到图节点索引映射，O(1) 查找
-- `output_to_node`——输出文件模式到生成该输出的**所有**节点映射（因多规则可声明同一输出模式，故用 `Vec`）
+- `output_to_node`——输出文件模式到生成该输出的**所有**节点映射（因多规则可声明同一输出模式，故用 `Vec`）；它还承载用于依赖推断的 `output_pattern` 声明
+- `exact_output_to_node`——已声明的 `output` 字符串仅到其生产者映射，使目标解析绝不把原始 `output_pattern` 模板误判为具体产物
+- `protected_output_claims`——逐规则的 `protected_output` 声明；受保护声明也会注册到 `output_to_node`，但只有它们在匹配具体输入时才可作为 shell glob 模式
 - `input_producers`——使用方规则名到其展开输入及满足各输入的生产者映射，支持按输出 OR 的死节点传播
+- `hard_inputs`——使用方在其硬性 `input` 列表中声明的展开路径；`expand_inputs` 汇集组记录在 `input_producers` 中，但绝不参与死节点传播的门控
 
 ---
 
 ## 构建 DAG {#building-the-dag}
 
-### `WorkflowDag::from_rules()` / `from_rules_with_config()` {#workflowdagfrom_rules-from_rules_with_config}
+### `WorkflowDag::from_config()` / `from_rules()` {#workflowdagfrom_config-from_rules}
 
-给定规则列表，DAG 构建步骤如下：
+`WorkflowDag::from_config(&config)` 是常规构造函数 —— `run`、`dry-run`、`graph` 以及 Web 入口都用它构建 DAG。给定已展开的 `WorkflowConfig`，DAG 构建步骤如下：
 
 1. **添加节点**——每规则一个，以 `rule.name` 为键
-2. **推断边**——对每规则 B，若 B 任一输入出现在规则 A 输出中，添加 A → B。匹配前，输入/输出路径中的 `{config.x}` 占位符按工作流配置展开（`from_rules_with_config`；CLI 在每个构建点传配置），因此不同配置键表达的同一逻辑路径（`{config.umap_n_neighbors}` 与 `{config.leiden_n_neighbors}`）仍相连。`from_rules` 保留旧版无配置匹配。
+2. **推断边**——对每规则 B，若 B 任一输入出现在规则 A 输出中，添加 A → B。匹配前，输入/输出路径中的 `{config.x}` 占位符按工作流配置展开，每条规则的 `protected_output` 声明也按其扇出绑定具体化，因此使用受保护输出的使用方会得到真实的边。边来自精确路径匹配、声明的目录输入、glob 输入、具体输入与生产者输出模板的尽力正则匹配、`expand_inputs` 模式以及显式 `depends_on`。
 3. **环检测**——验证图无环
 4. **验证**——拒绝重复规则名；无生产者的输入视为源文件
 
 ```rust
-let dag = WorkflowDag::from_rules(&config.rules)?;
+let dag = WorkflowDag::from_config(&config)?;
 ```
+
+`from_rules(&rules)` 保留旧版无配置匹配（不展开 `{config.x}`，也不处理受保护输出声明），供测试以及只持有裸规则列表的调用方使用；`from_rules_with_config(&rules, &values)` 只展开 `{config.x}`。
 
 推断严格为尽力字符串匹配：无法匹配的未解析通配符/glob 保持旧行为（无边、绝不错误）——数据流无法用路径匹配表达时使用显式 `depends_on`。
 
@@ -380,7 +389,7 @@ waiting for resources: group 'limit_merge': need 1, have 0 held by [merge_R1_dat
 ## 设计说明 {#design-notes}
 
 - DAG 构建后不可变——修改须从规则重建。
-- DAG 构建时通配符模式按字面匹配；展开发生在执行时。
+- DAG 构建时通配符模式按模板匹配（尽力而为；`from_config` 推断的两个分支）：不含 `{` 的具体使用方输入按正则与生产者输出模板匹配（`{...}` 编译为 `\S+`，因此 `variants/{sample}.g.vcf.gz` 覆盖 `variants/cohort.g.vcf.gz`）；仍含通配符的使用方输入则按规范模板与生产者输出统一（`canonical_template`，每个 `{...}` → `{}`，issue #863）——因此通配符位置相同的两条规则即使通配符名称不同也会互相连接（`trimmed/{experiment}_R1.fq.gz` ↔ `trimmed/{control}_R1.fq.gz`）。完整展开发生在执行时，`oxo-flow graph --expanded` 展示展开后的运行时 DAG。
 - petgraph `DiGraph` 提供 O(V + E) 拓扑排序的高效遍历。
 - 环检测使用 petgraph 基于 DFS 的 `toposort`；DFS 遍历也用于重建错误消息中的环路径。
 

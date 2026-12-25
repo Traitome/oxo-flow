@@ -31,6 +31,17 @@ The edge labels are the **biological types** that cross each edge — the
 contract the checker verifies. Three samples (`NA12878`, `NA12891`, `NA12892`)
 expand every rule into three parallel instances.
 
+`fastqc` has no line from `fastp` because it is an independent quality-control
+branch, not a step after trimming: it reads the same raw inputs as `fastp`
+(`raw/{sample}_R1.fastq.gz`, `raw/{sample}_R2.fastq.gz`), writes
+`qc/{sample}_R1_fastqc.html` and `qc/{sample}_R2_fastqc.html`, and nothing
+consumes those outputs; the rule also declares no `depends_on`. Edge inference
+therefore adds no edge — `fastqc` is a Level-0 rule in the template graph
+(`oxo-flow graph -f mermaid` prints it as an isolated node) that runs in
+parallel with `fastp` and the rest of the chain. To inspect the trimmed reads
+instead, add a second fastqc rule whose input is `trimmed/{sample}_R1.fastq.gz`
+/ `trimmed/{sample}_R2.fastq.gz`; that rule would then depend on `fastp`.
+
 ## Workflow Definition
 
 ```toml

@@ -57,7 +57,7 @@ make ci
 #       truthset-stamp, secrets scan, docs build, docs-lint,
 #       frontend-lint (eslint + `tsc -b` SPA typecheck),
 #       eval-tests, eval-lint, provenance-check, reports-regen, claims-check,
-#       bench-docs-check, extension-test
+#       docs-diagrams-check, bench-docs-check, extension-test
 ```
 
 ---
@@ -139,6 +139,7 @@ make ci
 - [x] `provenance-check`（发布产物带来源证明）
 - [x] `reports-regen`（已提交报告可由其评测框架重新生成）
 - [x] `claims-check`（定量和成熟度声明——包括受治理 BioType、跨架构、AI 消融和导入主要结果——与机器可读来源一致，注册表位于 `docs/claims.json`）
+- [x] `docs-diagrams-check`（画廊与教程页面中的每个流水线 Mermaid 图示都与已构建 CLI 打印的 DAG 一致——`oxo-flow graph -f mermaid`，或在页面展示展开运行时 DAG 时使用 `--expanded`）
 - [x] `extension-test`（VS Code 扩展快速门禁）
 
 ### 4. 使用 Conventional Commits 提交 {#4-commit-with-conventional-commits}

@@ -84,10 +84,7 @@ graph TD
     B5["variant_calling_chr5"] --> C
 ```
 
-`parallel_qc` (Mode B) expands the same way — five chunk rules
-(`parallel_qc_chr1` … `parallel_qc_chr5`) run in parallel with the map
-rules above but have no combine step; the diagram shows only the Mode A
-expansion for readability.
+This diagram shows the **expanded** runtime DAG (`oxo-flow graph --expanded`: 11 rules, 5 dependencies). The template graph (`oxo-flow graph`) has only the two rules `variant_calling` and `parallel_qc` with no edge — the transform split and the combine edge materialize on expansion. `parallel_qc` (Mode B) expands the same way — five chunk rules (`parallel_qc_chr1` … `parallel_qc_chr5`) run in parallel with the map rules above but have no combine step, so the diagram shows only the Mode A expansion for readability.
 
 !!! note "Live-run verified results"
     On the same simulated 5-chromosome fixture used for scatter-gather:

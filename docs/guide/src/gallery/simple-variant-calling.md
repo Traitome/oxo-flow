@@ -15,12 +15,13 @@ graph TD
     F[fastp] --> A[bwa_align]
     A --> MD[mark_duplicates]
     MD --> BR[base_recalibrator]
-    BR --> AB[apply_bqsr]
+    MD --> AB[apply_bqsr]
+    BR --> AB
     AB --> HC[haplotype_caller]
     Q[fastqc]
 ```
 
-Three samples (`NA12878`, `NA12891`, `NA12892`) expand every rule into three parallel instances. The backbone is a strict six-stage chain ending in HaplotypeCaller; `fastqc` is a standalone QC rule with no downstream consumers — it runs independently of the chain.
+Three samples (`NA12878`, `NA12891`, `NA12892`) expand every rule into three parallel instances. The backbone is a strict six-stage chain ending in HaplotypeCaller; `apply_bqsr` needs both the deduplicated BAM (`mark_duplicates`) and the recalibration table (`base_recalibrator`), so `mark_duplicates` has two outgoing edges. `fastqc` is a standalone QC rule that reads the raw reads and has no downstream consumers — it runs independently of the chain.
 
 ## Workflow Definition
 

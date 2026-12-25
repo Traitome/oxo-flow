@@ -31,6 +31,8 @@ graph TD
 
 边标签是跨边的**生物学类型**，也是检查器验证的契约。三个样本（`NA12878`、`NA12891`、`NA12892`）将每条规则展开为三个并行实例。
 
+`fastqc` 与 `fastp` 之间没有连线，因为它是独立的质控分支，而不是修剪之后的步骤：它读取与 `fastp` 相同的原始输入（`raw/{sample}_R1.fastq.gz`、`raw/{sample}_R2.fastq.gz`），写出 `qc/{sample}_R1_fastqc.html` 和 `qc/{sample}_R2_fastqc.html`，且没有规则消耗这些输出；该规则也没有声明 `depends_on`。因此边推断不会添加任何边 —— `fastqc` 是模板图中的 Level-0 规则（`oxo-flow graph -f mermaid` 将其打印为孤立节点），与 `fastp` 及分析链其余部分并行运行。若想检查修剪后的 reads，可再添加一条读取 `trimmed/{sample}_R1.fastq.gz` / `trimmed/{sample}_R2.fastq.gz` 的 fastqc 规则；该规则届时将依赖 `fastp`。
+
 ## 工作流定义 {#workflow-definition}
 
 ```toml
