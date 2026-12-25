@@ -18,13 +18,16 @@
 //!   process died), or success.
 //!
 //! Exit status: `0` success, `1` failed/incomplete, `3` timeout, `4` no run
-//! found (no lock, no pid file, no checkpoint). `--json` emits the same
-//! verdict as one document on stdout.
+//! found (no lock, no pid file, no checkpoint). `--json` emits one uniform
+//! document on stdout for every outcome — the same fields in the same
+//! order, with `null` and empty arrays where a field does not apply
+//! (issue #1706).
 
 use crate::commands::checkpoint_has_state;
 use anyhow::{Context, Result};
 use oxo_flow_core::executor::timeout::process_exists;
 use oxo_flow_core::executor::{CheckpointState, WorkdirLock};
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -75,6 +78,92 @@ pub fn summarize(state: &CheckpointState) -> WaitSummary {
         // `rule_runs` records all mean the run did not finish these rules.
         running: state.transient_unsettled_rule_names().into_iter().collect(),
         skipped_when_false: skipped_when_false.into_iter().map(str::to_string).collect(),
+    }
+}
+
+/// Rule-level verdict from a checkpoint; a missing or unreadable checkpoint
+/// contributes no rule names.
+fn checkpoint_summary(checkpoint: &Path) -> WaitSummary {
+    CheckpointState::load_from_file(checkpoint)
+        .ok()
+        .map(|state| summarize(&state))
+        .unwrap_or_default()
+}
+
+/// The one `--json` document every `wait` outcome emits (issue #1706).
+///
+/// Every field is always present, so a consumer parses one shape: `status`
+/// selects the outcome, `run_state`, `message`, and `timeout_seconds` are
+/// `null` when they do not apply, and the rule lists are empty arrays when
+/// the outcome does not report them.
+#[derive(Debug, Serialize)]
+struct WaitDocument {
+    command: &'static str,
+    status: &'static str,
+    run_state: Option<&'static str>,
+    checkpoint: String,
+    elapsed_seconds: u64,
+    timeout_seconds: Option<u64>,
+    message: Option<String>,
+    failed: Vec<String>,
+    running: Vec<String>,
+    skipped_when_false: Vec<String>,
+    stale_failed: Vec<String>,
+}
+
+impl WaitDocument {
+    fn new(
+        status: &'static str,
+        run_state: Option<&'static str>,
+        checkpoint: &Path,
+        elapsed: u64,
+    ) -> Self {
+        Self {
+            command: "wait",
+            status,
+            run_state,
+            checkpoint: checkpoint.display().to_string(),
+            elapsed_seconds: elapsed,
+            timeout_seconds: None,
+            message: None,
+            failed: Vec::new(),
+            running: Vec::new(),
+            skipped_when_false: Vec::new(),
+            stale_failed: Vec::new(),
+        }
+    }
+
+    /// Attach the rule-level verdict carried by a checkpoint summary.
+    fn with_summary(mut self, summary: &WaitSummary) -> Self {
+        self.failed = summary.failed.clone();
+        self.running = summary.running.clone();
+        self.skipped_when_false = summary.skipped_when_false.clone();
+        self
+    }
+
+    /// Record the `--timeout` value that fired.
+    fn with_timeout(mut self, timeout_secs: u64) -> Self {
+        self.timeout_seconds = Some(timeout_secs);
+        self
+    }
+
+    /// Attach failure records left in the checkpoint by an earlier run.
+    fn with_stale_failed(mut self, stale_failed: Vec<String>) -> Self {
+        self.stale_failed = stale_failed;
+        self
+    }
+
+    /// Attach the run's recorded failure message.
+    fn with_message(mut self, message: String) -> Self {
+        self.message = Some(message);
+        self
+    }
+
+    fn emit(&self) {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(self).expect("wait JSON document is serializable")
+        );
     }
 }
 
@@ -156,6 +245,9 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
         .take()
         .unwrap_or_else(|| CheckpointState::default_path(&workdir));
     let pid_file = workdir.join(".oxo-flow").join("background.pid");
+    // Whether a run was observed active (lock held / live child) or a pid
+    // file was left behind. It decides the no-terminal-status verdict below;
+    // it is not a field of the JSON document (#1706).
     let mut saw_activity = false;
 
     loop {
@@ -177,16 +269,12 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
         {
             let elapsed = started.elapsed().as_secs();
             if request.json {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "command": "wait",
-                        "status": "timeout",
-                        "checkpoint": checkpoint.display().to_string(),
-                        "elapsed_seconds": elapsed,
-                        "timeout_seconds": request.timeout_secs,
-                    })
-                );
+                // Timeout only fires while the run is active (lock held or
+                // child alive), so the run state is `running` and the rule
+                // lists stay empty — no checkpoint verdict was reached.
+                WaitDocument::new("timeout", Some("running"), &checkpoint, elapsed)
+                    .with_timeout(request.timeout_secs)
+                    .emit();
             } else {
                 eprintln!(
                     "wait: timed out after {elapsed}s — the run is still active; \
@@ -219,18 +307,7 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
         match status.state {
             crate::run_status::RunState::Running => {
                 if request.json {
-                    println!(
-                        "{}",
-                        serde_json::json!({
-                            "command": "wait",
-                            "status": "failed",
-                            "run_state": "running",
-                            "checkpoint": checkpoint.display().to_string(),
-                            "elapsed_seconds": elapsed,
-                            "failed": [],
-                            "running": [],
-                        })
-                    );
+                    WaitDocument::new("failed", Some("running"), &checkpoint, elapsed).emit();
                 } else {
                     eprintln!(
                         "wait: the run process exited while its status was still 'running' — \
@@ -242,7 +319,7 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
                 std::process::exit(EXIT_FAILED);
             }
             crate::run_status::RunState::Failed => {
-                exit_status_failure(&checkpoint, status, elapsed, request.json, None);
+                exit_status_failure(&checkpoint, status, elapsed, request.json);
             }
             crate::run_status::RunState::Succeeded => {
                 // The run's own terminal status is AUTHORITATIVE: a
@@ -250,28 +327,22 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
                 // renamed rule, a `--target` subset) must not turn this
                 // success into a failure (issue #1078 R4).
                 let stale = if checkpoint.exists() {
-                    CheckpointState::load_from_file(&checkpoint)
-                        .ok()
-                        .map(|state| summarize(&state))
-                        .unwrap_or_default()
+                    checkpoint_summary(&checkpoint)
                 } else {
                     WaitSummary::default()
                 };
                 if request.json {
-                    println!(
-                        "{}",
-                        serde_json::json!({
-                            "command": "wait",
-                            "status": "succeeded",
-                            "run_state": "succeeded",
-                            "checkpoint": checkpoint.display().to_string(),
-                            "elapsed_seconds": elapsed,
-                            "failed": [],
-                            "running": [],
-                            "skipped_when_false": stale.skipped_when_false,
-                            "stale_failed": stale.failed,
+                    // A succeeded run reports no failed/running rules; the
+                    // checkpoint's own leftovers are informational only:
+                    // when-false skips and earlier-run failures (#1078 R4).
+                    WaitDocument::new("succeeded", Some("succeeded"), &checkpoint, elapsed)
+                        .with_summary(&WaitSummary {
+                            failed: Vec::new(),
+                            running: Vec::new(),
+                            skipped_when_false: stale.skipped_when_false,
                         })
-                    );
+                        .with_stale_failed(stale.failed)
+                        .emit();
                 } else {
                     eprintln!(
                         "wait: run finished successfully in {elapsed}s (checkpoint: {})",
@@ -300,18 +371,7 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
         // We watched a run end but it never recorded a terminal status:
         // killed, crashed, or it failed before arming. Never success.
         if request.json {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "command": "wait",
-                    "status": "failed",
-                    "run_state": "unknown",
-                    "checkpoint": checkpoint.display().to_string(),
-                    "elapsed_seconds": elapsed,
-                    "failed": [],
-                    "running": [],
-                })
-            );
+            WaitDocument::new("failed", Some("unknown"), &checkpoint, elapsed).emit();
         } else {
             eprintln!(
                 "wait: the run ended without recording a terminal status (killed, crashed, \
@@ -324,22 +384,10 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
 
     if !checkpoint.exists() {
         if request.json {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "command": "wait",
-                    "status": "no-run",
-                    "checkpoint": checkpoint.display().to_string(),
-                    "elapsed_seconds": elapsed,
-                    "saw_activity": saw_activity,
-                })
-            );
-        } else if saw_activity {
-            eprintln!(
-                "wait: the run exited before writing a checkpoint at '{}' — it most likely \
-                 failed preflight; check the run log and `oxo-flow status`",
-                checkpoint.display()
-            );
+            // Reached only when nothing was observed active (a live run or a
+            // leftover pid file is handled above), so there is no run to wait
+            // for.
+            WaitDocument::new("no-run", None, &checkpoint, elapsed).emit();
         } else {
             eprintln!(
                 "wait: no active run and no checkpoint at '{}' — start the run with \
@@ -378,15 +426,7 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
         // (issue #1078 R12). `status` shares the predicate and wording
         // (audit C12).
         if request.json {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "command": "wait",
-                    "status": "no-run",
-                    "checkpoint": checkpoint.display().to_string(),
-                    "elapsed_seconds": elapsed,
-                })
-            );
+            WaitDocument::new("no-run", None, &checkpoint, elapsed).emit();
         } else {
             // The exact shared sentence, with no command prefix: `status`
             // emits the identical wording (round-2 B4).
@@ -395,20 +435,15 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
         std::process::exit(EXIT_NO_RUN);
     }
     let summary = summarize(&state);
+    let is_success = summary.is_success();
     if request.json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "command": "wait",
-                "status": if summary.is_success() { "succeeded" } else { "failed" },
-                "checkpoint": checkpoint.display().to_string(),
-                "elapsed_seconds": elapsed,
-                "failed": summary.failed,
-                "running": summary.running,
-                "skipped_when_false": summary.skipped_when_false,
-            })
-        );
-    } else if summary.is_success() {
+        // Legacy checkpoint verdict (no status file): there is no run-state
+        // record to report, so `run_state` stays null.
+        let status = if is_success { "succeeded" } else { "failed" };
+        WaitDocument::new(status, None, &checkpoint, elapsed)
+            .with_summary(&summary)
+            .emit();
+    } else if is_success {
         eprintln!(
             "wait: run finished successfully in {elapsed}s (checkpoint: {})",
             checkpoint.display()
@@ -459,32 +494,14 @@ fn exit_status_failure(
     status: &crate::run_status::RunStatus,
     elapsed: u64,
     json: bool,
-    fallback_message: Option<&str>,
 ) -> ! {
-    let summary = CheckpointState::load_from_file(checkpoint)
-        .ok()
-        .map(|state| summarize(&state))
-        .unwrap_or_default();
-    let message = status
-        .message
-        .clone()
-        .or_else(|| fallback_message.map(str::to_string))
-        .unwrap_or_default();
+    let summary = checkpoint_summary(checkpoint);
+    let message = status.message.clone().unwrap_or_default();
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "command": "wait",
-                "status": "failed",
-                "run_state": "failed",
-                "checkpoint": checkpoint.display().to_string(),
-                "elapsed_seconds": elapsed,
-                "message": message,
-                "failed": summary.failed,
-                "running": summary.running,
-                "skipped_when_false": summary.skipped_when_false,
-            })
-        );
+        WaitDocument::new("failed", Some("failed"), checkpoint, elapsed)
+            .with_message(message)
+            .with_summary(&summary)
+            .emit();
     } else {
         eprintln!(
             "wait: the run failed: {message}\n  (checkpoint: {})",
@@ -522,17 +539,24 @@ async fn await_unwritten_checkpoint(
                     &status,
                     started.elapsed().as_secs(),
                     request.json,
-                    None,
                 );
             }
             crate::run_status::RunState::Running if !process_exists(status.pid) => {
-                exit_status_failure(
-                    checkpoint,
-                    &status,
-                    started.elapsed().as_secs(),
-                    request.json,
-                    Some("the run process exited before writing its checkpoint"),
-                );
+                // The live-checkpoint path reports the same shape: the run
+                // state stays `running`, no rule list exists, and `message`
+                // is reserved for a recorded `failed` status.
+                let elapsed = started.elapsed().as_secs();
+                if request.json {
+                    WaitDocument::new("failed", Some("running"), checkpoint, elapsed).emit();
+                } else {
+                    eprintln!(
+                        "wait: the run process exited before writing its checkpoint — \
+                         it was killed or crashed before recording a terminal outcome \
+                         (checkpoint: {})",
+                        checkpoint.display()
+                    );
+                }
+                std::process::exit(EXIT_FAILED);
             }
             _ => {}
         }
@@ -542,15 +566,7 @@ async fn await_unwritten_checkpoint(
     {
         let elapsed = started.elapsed().as_secs();
         if request.json {
-            println!(
-                "{}",
-                serde_json::json!({
-                    "command": "wait",
-                    "status": "no-run",
-                    "checkpoint": checkpoint.display().to_string(),
-                    "elapsed_seconds": elapsed,
-                })
-            );
+            WaitDocument::new("no-run", None, checkpoint, elapsed).emit();
         } else {
             eprintln!(
                 "wait: no checkpoint appeared at '{}' within {elapsed}s — \
@@ -678,5 +694,326 @@ mod tests {
         let summary = summarize(&state);
         assert!(summary.is_success());
         assert_eq!(summary.skipped_when_false, vec!["optional_qc"]);
+    }
+
+    /// Every `wait --json` outcome emits the same field set, in the same
+    /// order (issue #1706).
+    const DOCUMENT_FIELDS: [&str; 11] = [
+        "command",
+        "status",
+        "run_state",
+        "checkpoint",
+        "elapsed_seconds",
+        "timeout_seconds",
+        "message",
+        "failed",
+        "running",
+        "skipped_when_false",
+        "stale_failed",
+    ];
+
+    /// Run `wait --json` against `args` and return the parsed document, the
+    /// exit code, and the raw stdout.
+    fn run_wait_json(dir: &Path, args: &[&str]) -> (serde_json::Value, i32, String) {
+        use assert_cmd::Command;
+        let output = Command::cargo_bin("oxo-flow")
+            .unwrap()
+            .args(["wait", "--json", "--interval", "1"])
+            .args(args)
+            .current_dir(dir)
+            .env("NO_COLOR", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+        let document: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
+            panic!("wait --json must emit one JSON document ({error}): {stdout}")
+        });
+        (
+            document,
+            output.status.code().expect("wait exits with a code"),
+            stdout,
+        )
+    }
+
+    /// Assert the uniform document: the same field set on every outcome, and
+    /// the same textual field order in the emitted JSON (the parsed value is
+    /// key-sorted by serde_json, so order is checked on the raw stdout).
+    fn assert_uniform_document(document: &serde_json::Value, stdout: &str) {
+        let object = document.as_object().expect("wait --json is an object");
+        let mut keys: Vec<&str> = object.keys().map(String::as_str).collect();
+        let mut expected = DOCUMENT_FIELDS.to_vec();
+        keys.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(
+            keys, expected,
+            "every wait --json outcome carries the same fields"
+        );
+        assert_eq!(object["command"], "wait");
+
+        let mut previous = 0usize;
+        for field in DOCUMENT_FIELDS {
+            let needle = format!("\n  \"{field}\": ");
+            let position = stdout[previous..]
+                .find(&needle)
+                .unwrap_or_else(|| panic!("field '{field}' missing or out of order: {stdout}"))
+                + previous;
+            previous = position + needle.len();
+        }
+    }
+
+    fn write_status_file(checkpoint: &Path, state: &str, pid: u32, message: Option<&str>) {
+        let mut status = serde_json::json!({
+            "state": state,
+            "pid": pid,
+            "started_at_unix": 1,
+        });
+        if let Some(message) = message {
+            status["message"] = serde_json::json!(message);
+        }
+        if state != "running" {
+            status["finished_at_unix"] = serde_json::json!(2);
+        }
+        std::fs::write(
+            crate::run_status::status_path(checkpoint),
+            serde_json::to_string(&status).unwrap(),
+        )
+        .unwrap();
+    }
+
+    /// A pid that belonged to a process which has already exited.
+    fn dead_pid() -> u32 {
+        let mut child = std::process::Command::new("true")
+            .spawn()
+            .expect("spawn true");
+        let pid = child.id();
+        child.wait().expect("reap true");
+        pid
+    }
+
+    #[test]
+    fn no_run_json_document_has_the_uniform_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let (document, code, stdout) =
+            run_wait_json(dir.path(), &["--workdir", dir.path().to_str().unwrap()]);
+        assert_eq!(code, EXIT_NO_RUN);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "no-run");
+        assert!(document["run_state"].is_null());
+        assert!(document["timeout_seconds"].is_null());
+        assert!(document["message"].is_null());
+        for field in ["failed", "running", "skipped_when_false", "stale_failed"] {
+            assert_eq!(document[field], serde_json::json!([]), "{field}");
+        }
+    }
+
+    #[test]
+    fn empty_checkpoint_no_run_document_matches_the_uniform_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let workdir = dir.path().join("run");
+        std::fs::create_dir_all(workdir.join(".oxo-flow")).unwrap();
+        std::fs::write(workdir.join(".oxo-flow/checkpoint.json"), "").unwrap();
+        let (document, code, stdout) =
+            run_wait_json(dir.path(), &["--workdir", workdir.to_str().unwrap()]);
+        assert_eq!(code, EXIT_NO_RUN);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "no-run");
+        assert!(document["run_state"].is_null());
+    }
+
+    #[test]
+    fn missing_checkpoint_timeout_document_matches_the_uniform_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("never-written.json");
+        let (document, code, stdout) = run_wait_json(
+            dir.path(),
+            &[
+                "--checkpoint",
+                checkpoint.to_str().unwrap(),
+                "--timeout",
+                "1",
+            ],
+        );
+        assert_eq!(code, EXIT_NO_RUN);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "no-run");
+        assert!(document["run_state"].is_null());
+    }
+
+    #[test]
+    fn timeout_json_document_reports_the_running_state_and_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = WorkdirLock::acquire(dir.path()).unwrap();
+        let (document, code, stdout) = run_wait_json(
+            dir.path(),
+            &["--workdir", dir.path().to_str().unwrap(), "--timeout", "1"],
+        );
+        drop(lock);
+        assert_eq!(code, EXIT_TIMEOUT);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "timeout");
+        assert_eq!(document["run_state"], "running");
+        assert_eq!(document["timeout_seconds"], 1);
+        assert_eq!(document["failed"], serde_json::json!([]));
+        assert_eq!(document["running"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn succeeded_status_json_document_carries_the_stale_failures_separately() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("ck.json");
+        let mut state = state();
+        state.completed_rules.insert("trim".to_string());
+        state.failed_rules = BTreeSet::from(["old_step".to_string()]);
+        state.save_to_file(&checkpoint).expect("checkpoint saves");
+        write_status_file(&checkpoint, "succeeded", std::process::id(), None);
+
+        let (document, code, stdout) = run_wait_json(
+            dir.path(),
+            &[
+                "--workdir",
+                dir.path().to_str().unwrap(),
+                "--checkpoint",
+                checkpoint.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(code, 0);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "succeeded");
+        assert_eq!(document["run_state"], "succeeded");
+        assert_eq!(document["failed"], serde_json::json!([]));
+        assert_eq!(document["running"], serde_json::json!([]));
+        assert_eq!(document["stale_failed"], serde_json::json!(["old_step"]));
+        assert!(document["message"].is_null());
+        assert!(document["timeout_seconds"].is_null());
+    }
+
+    #[test]
+    fn failed_status_json_document_carries_the_message_and_rule_verdict() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("ck.json");
+        let mut state = state();
+        state.failed_rules = BTreeSet::from(["align".to_string()]);
+        state.save_to_file(&checkpoint).expect("checkpoint saves");
+        write_status_file(
+            &checkpoint,
+            "failed",
+            std::process::id(),
+            Some("protected data tree drift detected"),
+        );
+
+        let (document, code, stdout) = run_wait_json(
+            dir.path(),
+            &[
+                "--workdir",
+                dir.path().to_str().unwrap(),
+                "--checkpoint",
+                checkpoint.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(code, EXIT_FAILED);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "failed");
+        assert_eq!(document["run_state"], "failed");
+        assert_eq!(document["message"], "protected data tree drift detected");
+        assert_eq!(document["failed"], serde_json::json!(["align"]));
+        assert!(document["stale_failed"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn killed_run_status_json_document_reports_the_running_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("ck.json");
+        let mut state = state();
+        state.failed_rules = BTreeSet::from(["align".to_string()]);
+        state.save_to_file(&checkpoint).expect("checkpoint saves");
+        write_status_file(&checkpoint, "running", dead_pid(), None);
+
+        let (document, code, stdout) = run_wait_json(
+            dir.path(),
+            &[
+                "--workdir",
+                dir.path().to_str().unwrap(),
+                "--checkpoint",
+                checkpoint.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(code, EXIT_FAILED);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "failed");
+        assert_eq!(document["run_state"], "running");
+        assert_eq!(document["failed"], serde_json::json!([]));
+        assert!(
+            document["message"].is_null(),
+            "message is reserved for a recorded failed status"
+        );
+    }
+
+    #[test]
+    fn killed_run_without_checkpoint_json_document_reports_the_running_state() {
+        // The run armed its status file but died before the first checkpoint
+        // write. The document must match the killed-run shape: run_state
+        // `running`, no message, and empty rule lists.
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("never-written.json");
+        write_status_file(&checkpoint, "running", dead_pid(), None);
+
+        let (document, code, stdout) = run_wait_json(
+            dir.path(),
+            &[
+                "--checkpoint",
+                checkpoint.to_str().unwrap(),
+                "--timeout",
+                "5",
+            ],
+        );
+        assert_eq!(code, EXIT_FAILED);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "failed");
+        assert_eq!(document["run_state"], "running");
+        assert!(document["message"].is_null());
+        assert!(document["timeout_seconds"].is_null());
+        for field in ["failed", "running", "skipped_when_false", "stale_failed"] {
+            assert_eq!(document[field], serde_json::json!([]), "{field}");
+        }
+    }
+
+    #[test]
+    fn leftover_pid_file_without_status_reports_unknown_run_state() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".oxo-flow")).unwrap();
+        std::fs::write(
+            dir.path().join(".oxo-flow/background.pid"),
+            dead_pid().to_string(),
+        )
+        .unwrap();
+        let (document, code, stdout) =
+            run_wait_json(dir.path(), &["--workdir", dir.path().to_str().unwrap()]);
+        assert_eq!(code, EXIT_FAILED);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "failed");
+        assert_eq!(document["run_state"], "unknown");
+    }
+
+    #[test]
+    fn legacy_checkpoint_json_document_omits_the_run_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("ck.json");
+        let mut state = state();
+        state.completed_rules.insert("trim".to_string());
+        state.save_to_file(&checkpoint).expect("checkpoint saves");
+
+        let (document, code, stdout) = run_wait_json(
+            dir.path(),
+            &[
+                "--workdir",
+                dir.path().to_str().unwrap(),
+                "--checkpoint",
+                checkpoint.to_str().unwrap(),
+            ],
+        );
+        assert_eq!(code, 0);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "succeeded");
+        assert!(document["run_state"].is_null());
     }
 }

@@ -652,7 +652,10 @@ pub async fn validate_command(
                     "valid": false,
                     "rules": 0,
                     "dependencies": 0,
-                    "errors": [{"code": "PARSE", "message": e.to_string()}],
+                    "errors": [{
+                        "code": crate::commands::json_error::core_code_for(&e, "PARSE"),
+                        "message": e.to_string()
+                    }],
                     "warnings": [],
                     "missing_inputs": [],
                     "optional_skipped": [],
@@ -697,7 +700,7 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
                     "strict": strict,
                     "diagnostics": [{
                         "severity": "error",
-                        "code": "PARSE",
+                        "code": crate::commands::json_error::core_code_for(&e, "PARSE"),
                         "message": e.to_string(),
                         "rule": serde_json::Value::Null,
                         "suggestion": serde_json::Value::Null,

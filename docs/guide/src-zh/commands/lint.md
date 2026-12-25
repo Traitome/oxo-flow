@@ -72,7 +72,7 @@ Summary: 0 errors, 1 warning, 3 info
 
 每条诊断在有建议时打印 `hint:` 行，风格与 `validate` 和 `run` 输出一致。
 
-`Summary: N errors, M warnings, K info` 属于输出契约，在**每次**人类可读运行时打印——包括解析失败：lint 在错误块和退出 1 结果前打印 `Summary: 1 error, 0 warnings, 0 info`（解析错误计为一个错误）。因此抓取摘要的脚本在 lint 失败时也能依赖它。
+`Summary: N errors, M warnings, K info` 属于输出契约，在**每次**人类可读运行时打印——包括解析失败：lint 在错误块和退出 1 结果前打印 `Summary: 1 error, 0 warnings, 0 info`（解析错误计为一个错误）。因此抓取摘要的脚本在 lint 失败时也能依赖它。在 `--json` 下，同一失败作为单个 `diagnostics` 条目到达，`severity: "error"`，语法/反序列化错误的 `code` 为 `PARSE`，工作流文件不存在时为 `NOT_FOUND`（与 `validate --json` 和 `dry-run --json` 报告相同的代码）。
 
 `lint` 包含每个 `validate` 错误，包括 [E024](../reference/glossary.md#diagnostic-codes)：引擎保留占位符在当前界面永远无法替换（无 `log =` 的 `{log}`/`{log[0]}`，N > 0 的 `{log[N]}`，无内存的 `{memory}`，transform combine shell 外的 `{chunks}`，以及无 `[[values]]` 表或规则扇出绑定可提供的 `{values.<name>}` 引用——这是无歧义命名空间形式，而裸 `{name}` 可能是合法 shell 花括号程序并保持字面）。声明表、样本对/组元数据列、`sample`/`group`、`input_groups` 键，或真实使用方上发现的 `output_pattern` 通配符，都会绑定 `{values.<name>}` 并抑制发现；scatter 变量不会（scatter 仅处理通配符——裸 `{scatter_variable}` 有效，`{values.<scatter_variable>}` 为 E024），`envvars` 值、字符串参数值和 `benchmark` 路径也不会——即使声明表或绑定组合名称，这些界面也绝不接受命名空间展开。完整界面列表见 [`validate`](validate.md)。
 

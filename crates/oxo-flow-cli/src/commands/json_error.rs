@@ -60,20 +60,87 @@ fn write_document(command: &str, errors: Vec<Value>, context: Value) {
 
 /// Best-effort machine code for a CLI failure.
 ///
-/// Workflow parse/deserialization failures use `PARSE` — the code
-/// `validate --json` and `lint --json` already report — so a consumer can
-/// branch on one spelling across commands. Everything else falls back to the
-/// caller's code.
+/// Workflow parse/deserialization failures use `PARSE` and a missing workflow
+/// file uses `NOT_FOUND` — the codes `validate --json` and `lint --json`
+/// report — so a consumer can branch on one spelling across commands. A
+/// typo'd path is never mislabeled as a syntax problem (the core contract of
+/// `OxoFlowError::WorkflowNotFound`, issue #142). Everything else falls back
+/// to the caller's code.
 pub fn code_for(error: &anyhow::Error, fallback: &'static str) -> &'static str {
     for cause in error.chain() {
         if let Some(core) = cause.downcast_ref::<oxo_flow_core::error::OxoFlowError>() {
-            return match core {
-                oxo_flow_core::error::OxoFlowError::Parse { .. }
-                | oxo_flow_core::error::OxoFlowError::Toml(_)
-                | oxo_flow_core::error::OxoFlowError::Config { .. } => "PARSE",
-                _ => fallback,
-            };
+            return core_code(core).unwrap_or(fallback);
         }
     }
     fallback
+}
+
+/// [`code_for`] for an unwrapped core error (`validate --json` / `lint --json`
+/// report the `WorkflowConfig::from_file` failure directly).
+pub fn core_code_for(
+    core: &oxo_flow_core::error::OxoFlowError,
+    fallback: &'static str,
+) -> &'static str {
+    core_code(core).unwrap_or(fallback)
+}
+
+fn core_code(core: &oxo_flow_core::error::OxoFlowError) -> Option<&'static str> {
+    use oxo_flow_core::error::OxoFlowError;
+    match core {
+        OxoFlowError::WorkflowNotFound(_) => Some("NOT_FOUND"),
+        OxoFlowError::Parse { .. } | OxoFlowError::Toml(_) | OxoFlowError::Config { .. } => {
+            Some("PARSE")
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxo_flow_core::error::OxoFlowError;
+    use std::path::PathBuf;
+
+    #[test]
+    fn missing_workflow_file_maps_to_not_found() {
+        let error = anyhow::Error::new(OxoFlowError::WorkflowNotFound(PathBuf::from(
+            "nope.oxoflow",
+        )))
+        .context("failed to parse nope.oxoflow");
+
+        assert_eq!(code_for(&error, "ERROR"), "NOT_FOUND");
+    }
+
+    #[test]
+    fn syntax_error_stays_parse_and_other_failures_use_the_fallback() {
+        let parse = anyhow::Error::new(OxoFlowError::Parse {
+            path: PathBuf::from("broken.oxoflow"),
+            message: "unterminated table".into(),
+        });
+        assert_eq!(code_for(&parse, "ERROR"), "PARSE");
+
+        let other = anyhow::Error::new(OxoFlowError::Execution {
+            rule: "align".into(),
+            message: "boom".into(),
+        });
+        assert_eq!(code_for(&other, "CHECKPOINT"), "CHECKPOINT");
+    }
+
+    #[test]
+    fn core_code_for_matches_code_for() {
+        let missing = OxoFlowError::WorkflowNotFound(PathBuf::from("nope.oxoflow"));
+        assert_eq!(core_code_for(&missing, "ERROR"), "NOT_FOUND");
+        assert_eq!(code_for(&anyhow::Error::new(missing), "ERROR"), "NOT_FOUND");
+
+        let config = OxoFlowError::Config {
+            message: "bad".into(),
+        };
+        assert_eq!(core_code_for(&config, "ERROR"), "PARSE");
+        assert_eq!(code_for(&anyhow::Error::new(config), "ERROR"), "PARSE");
+
+        let other = OxoFlowError::CycleDetected {
+            details: "a -> b -> a".into(),
+        };
+        assert_eq!(core_code_for(&other, "ERROR"), "ERROR");
+    }
 }
