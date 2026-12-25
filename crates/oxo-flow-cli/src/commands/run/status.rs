@@ -7,19 +7,22 @@ use colored::Colorize;
 use std::path::PathBuf;
 
 /// Wall-time timings for `status --timing`, slowest first, plus their sum.
-/// Synthetic records (issue #324 F-1 `recorded_as: Some(...)`) carry a 0.0
+/// Synthetic "outputs up-to-date" records (issue #324 F-1) carry a 0.0
 /// placeholder rather than a measurement, so they are excluded from the
-/// list and the total — a fake "0.0s" row would pollute both.
+/// list and the total — a fake "0.0s" row would pollute both. Adopted
+/// cluster benchmarks carry a measured wall time and are included.
 pub(crate) fn rule_timings(state: &CheckpointState) -> (Vec<(&str, f64)>, f64) {
     let mut timings: Vec<(&str, f64)> = state
         .benchmarks
         .iter()
-        .filter(|(_, b)| b.recorded_as.is_none())
+        .filter(|(_, b)| !b.is_synthetic_up_to_date())
         .map(|(rule, bench)| (rule.as_str(), bench.wall_time_secs))
         .collect();
     // Deterministic order: slowest first (HashSet iteration order is arbitrary)
     timings.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let total = timings.iter().map(|(_, secs)| secs).sum();
+    // An empty f64 fold is -0.0; a computed zero must read 0.0.
+    let total: f64 = timings.iter().map(|(_, secs)| secs).sum();
+    let total = if total == 0.0 { 0.0 } else { total };
     (timings, total)
 }
 
@@ -888,7 +891,55 @@ async fn handle_status_inner(
 mod tests {
     use super::*;
     use oxo_flow_core::dag::WorkflowDag;
+    use oxo_flow_core::executor::BenchmarkRecord;
     use std::collections::HashSet;
+
+    fn timing_benchmark(rule: &str, wall: f64, recorded_as: Option<&str>) -> BenchmarkRecord {
+        BenchmarkRecord {
+            rule: rule.to_string(),
+            wall_time_secs: wall,
+            max_memory_mb: None,
+            memory_limit_mb: None,
+            cpu_seconds: None,
+            retries: 0,
+            recorded_as: recorded_as.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn rule_timings_total_is_positive_zero_without_measured_benchmarks() {
+        let mut state = CheckpointState::new();
+        state.benchmarks.insert(
+            "cached".to_string(),
+            timing_benchmark("cached", 0.0, Some("outputs up-to-date")),
+        );
+
+        let (timings, total) = rule_timings(&state);
+
+        assert!(timings.is_empty(), "synthetic placeholder must be excluded");
+        assert_eq!(total.to_bits(), 0.0_f64.to_bits(), "must not be -0.0");
+    }
+
+    #[test]
+    fn rule_timings_include_adopted_benchmarks_and_sort_slowest_first() {
+        let mut state = CheckpointState::new();
+        state.benchmarks.insert(
+            "adopted".to_string(),
+            timing_benchmark("adopted", 12.0, Some("adopted from slurm job 101")),
+        );
+        state.benchmarks.insert(
+            "cached".to_string(),
+            timing_benchmark("cached", 0.0, Some("outputs up-to-date")),
+        );
+        state
+            .benchmarks
+            .insert("local".to_string(), timing_benchmark("local", 2.5, None));
+
+        let (timings, total) = rule_timings(&state);
+
+        assert_eq!(timings, vec![("adopted", 12.0), ("local", 2.5)]);
+        assert_eq!(total, 14.5);
+    }
 
     #[test]
     fn full_plan_orders_a_parallel_level_deterministically() {

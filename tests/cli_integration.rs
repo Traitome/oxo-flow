@@ -3712,7 +3712,8 @@ fn cli_template_gallery_works_without_repo_checkout() {
         "workflow name is substituted from the stem"
     );
 
-    // Applying by descriptive suffix in a subdirectory
+    // Applying by descriptive name (stem without the numeric prefix) in a
+    // subdirectory
     let sub = dir.path().join("sub");
     fs::create_dir_all(&sub).unwrap();
     oxo_flow_cmd()
@@ -3728,6 +3729,19 @@ fn cli_template_gallery_works_without_repo_checkout() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("not found"));
+
+    // Issue #1707: a partial suffix is not an alias. `rnaseq` used to
+    // silently generate the single-cell template; now it is refused with the
+    // stems it is near.
+    oxo_flow_cmd()
+        .args(["template", "rnaseq"])
+        .current_dir(dir.path())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("not found"))
+        .stderr(predicate::str::contains("did you mean"))
+        .stderr(predicate::str::contains("09_single_cell_rnaseq"));
+    assert!(!dir.path().join("rnaseq.oxoflow").exists());
 }
 
 // ─── clean subcommand ───────────────────────────────────────────────────────

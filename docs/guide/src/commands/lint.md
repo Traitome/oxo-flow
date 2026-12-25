@@ -73,7 +73,10 @@ contract and is printed on EVERY human-readable run — including a parse
 failure, where lint prints `Summary: 1 error, 0 warnings, 0 info` (the
 parse error counts as one error) before the error block and the exit-1
 result. Scripts that scrape the summary can therefore rely on it exactly
-when lint fails.
+when lint fails. Under `--json` the same failure arrives as one
+`diagnostics` entry with `severity: "error"` and `code` = `PARSE` for a
+syntax/deserialization error or `NOT_FOUND` when the workflow file does not
+exist (the same codes `validate --json` and `dry-run --json` report).
 
 `lint` includes every `validate` error, including
 [E024](../reference/glossary.md#diagnostic-codes) for an engine-reserved

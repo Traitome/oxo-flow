@@ -91,6 +91,12 @@ unused fallback's spec is not reported; this summary itself stays static.
 ✗ pipeline.oxoflow — parse error in pipeline.oxoflow: TOML parse error at line 15, column 1
 ```
 
+Under `--json` the same failure is `valid: false` with a single entry in
+`errors` whose `code` is `PARSE` for a syntax/deserialization error, or
+`NOT_FOUND` when the workflow file does not exist (the same code `lint --json`
+and `dry-run --json` report, so a typo'd path is never mislabeled as a syntax
+problem). The message carries the parser's detail.
+
 ### Circular dependency
 
 ```

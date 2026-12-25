@@ -751,7 +751,14 @@ async fn adopt_completed(
     // complete the rule without a benchmark in that case, so "unknown" stays
     // unknown (the same contract synthetic `recorded_as` entries obey).
     match record.and_then(|r| r.elapsed_secs) {
-        Some(elapsed) if !checkpoint.benchmarks.contains_key(rule) => {
+        // A synthetic 0.0 s up-to-date placeholder is not a measured
+        // benchmark, so a real adopted wall time replaces it.
+        Some(elapsed)
+            if checkpoint
+                .benchmarks
+                .get(rule)
+                .is_none_or(|b| b.is_synthetic_up_to_date()) =>
+        {
             checkpoint.mark_completed(
                 rule,
                 BenchmarkRecord {

@@ -362,7 +362,11 @@ With `--json`, output goes to stdout:
 
 `timings`, `total_time_secs`, and `memory` are only present with
 `--timing`; `memory` only lists rules with a sampled peak-RSS
-measurement. `checkpoint_mtime` (RFC 3339, UTC) and `snapshot_age_secs`
+measurement. `timings` excludes synthetic `"outputs up-to-date"` placeholder
+benchmarks (the rule did not execute in this run) and keeps adopted cluster
+benchmarks (their wall time is measured); `total_time_secs` is the sum of the
+reported timings and is `0.0` when none were measured.
+`checkpoint_mtime` (RFC 3339, UTC) and `snapshot_age_secs`
 appear whenever the file's modification time can be read —
 see [Snapshot freshness](#snapshot-freshness). `staleness` appears
 whenever the workflow file can be loaded for classification **and** at

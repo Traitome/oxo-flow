@@ -553,7 +553,7 @@ GET /api/runs/{id}/status
 
 **延续运行与状态来源。** `retry`、`apply-repair` 和 `resume-checkpoint` 启动一个**新**运行行，并在**前驱**工作目录中继续，因此共享检查点。`status` 跟随执行器拥有的运行行：当该行为 `queued`、`running` 或 `paused` 时，即使共享检查点仍保留前驱的失败节点，端点也报告该活跃状态——这关闭了启动后第一次轮询曾出现 `status: failed, phase: executing`、而新 CLI 仍在解析的窗口。`phase` 来自同一行，因此状态和阶段一致。终态（`completed`/`failed`/`cancelled`）是执行器对**本次**运行的结果。`nodes` 表始终反映工作目录的最新检查点：后继运行重写它后，前驱运行的节点表可能显示后继的最终节点状态，而前驱自己的终态 `status` 仍保留历史结果——前驱行绝不重写，其 `failed_rules` 视图同样读取共享检查点。自 issue #1520 OPT-07 起，默认载荷不再在失败节点上携带 `stdout_tail`/`stderr_tail`（对 1000 个失败节点的测量显示，默认约 110 KB，而每个轮询者都带摘录时约 4.3 MB，且没有 SPA 组件在此读取它们）；传入 `?include=tails` 可添加有界摘录，每个节点的完整记录尾部见[逐节点尾部](#per-node-tail)。
 
-`nodes[]` 的时间保证：实际执行的终态节点（`success`、`failed` 或运行级 `cancelled`）根据检查点 `rule_runs` 中的开始/结束时间对报告 `started_at`（RFC 3339 UTC）和 `duration_ms`——完成规则将记录的开始时间与 benchmark wall time 配对；失败和取消规则从时间对计算时长。底层数据确实不存在时，两个字段均为 `null`：`pending`、`running`、`skipped`、合成的“outputs up-to-date”完成（规则未在本次运行执行），以及时间字段引入前引擎写出的检查点。唯一旧版例外是旧检查点中记录了 benchmark 但没有开始时间的 `success` 节点：它保留真实 `duration_ms`，`started_at: null`，而不是捏造开始时间。
+`nodes[]` 的时间保证：实际执行的终态节点（`success`、`failed` 或运行级 `cancelled`）根据检查点 `rule_runs` 中的开始/结束时间对报告 `started_at`（RFC 3339 UTC）和 `duration_ms`——完成规则将记录的开始时间与 benchmark wall time 配对；失败和取消规则从时间对计算时长。底层数据确实不存在时，两个字段均为 `null`：`pending`、`running`、`skipped`、合成的“outputs up-to-date”完成（规则未在本次运行执行），以及时间字段引入前引擎写出的检查点。唯一旧版例外是旧检查点中记录了 benchmark 但没有开始时间的 `success` 节点：它保留真实 `duration_ms`，`started_at: null`，而不是捏造开始时间。接管的集群完成（benchmark 的 `recorded_as` 为 `adopted from <backend> job <id>`）是真实测量：它根据 benchmark wall time 报告 `duration_ms`，而 `started_at` 保持 `null`（未记录本地开始时间戳）。
 
 ### DAG 状态 {#dag-status}
 ```

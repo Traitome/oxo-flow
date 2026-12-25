@@ -657,7 +657,7 @@ pub enum Commands {
     Template {
         #[arg(
             value_name = "TEMPLATE",
-            help = "Template name or natural-language description (with --ai)"
+            help = "Template stem (e.g. 01_hello_world) or descriptive name (hello_world), or a natural-language description with --ai"
         )]
         template: Option<String>,
         #[arg(

@@ -608,7 +608,11 @@ that never executed) carry an `unknown` source with a note instead of
 plausible-looking numbers. `recorded_as` marks synthetic
 "outputs up-to-date" completions: the rule did not execute in this run, so
 every metric is absent — including I/O a stale record from an earlier
-attempt might carry — and the source note says so.
+attempt might carry — and the source note says so. A different `recorded_as`
+value, `adopted from <backend> job <id>`, names a cluster completion adopted
+from the scheduler (see [`resume`](resume.md)); its wall time is a real
+measurement, so it is reported and the rule counts as executed unless its
+latest attempt was an up-to-date skip.
 
 A checkpoint is shared across invocations, so the ledger draws an explicit
 invocation boundary. Every `run` (local or cluster) begins by marking all

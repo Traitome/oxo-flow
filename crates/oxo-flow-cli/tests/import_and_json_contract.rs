@@ -297,6 +297,64 @@ fn dry_run_json_emits_a_structured_error_on_parse_failure() {
 }
 
 #[test]
+fn missing_workflow_file_is_not_found_across_json_commands() {
+    // Issue #1705: a missing workflow is `NOT_FOUND` everywhere, never
+    // mislabeled as a syntax problem (`PARSE`) in validate/lint or as the
+    // generic `ERROR` in dry-run/env list/env check. A typo'd path and a
+    // broken TOML file must stay distinguishable on every `--json` surface.
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("nope.oxoflow");
+    let missing = missing.to_str().unwrap();
+    let broken = write_workflow(dir.path(), "broken.oxoflow", "[workflow\nname = \"x\"\n");
+
+    let cases: [(&str, &[&str]); 5] = [
+        ("validate", &["validate", "--json"]),
+        ("lint", &["lint", "--json"]),
+        ("dry-run", &["dry-run", "--json"]),
+        ("env list", &["env", "list", "--json"]),
+        ("env check", &["env", "check", "--json"]),
+    ];
+    for (command, base) in cases {
+        let mut args = base.to_vec();
+        args.push(missing);
+        let (ok, stdout, _stderr) = run(&args, dir.path());
+        assert!(
+            !ok,
+            "{command} --json must exit non-zero for a missing file"
+        );
+        let document = parse_json(&stdout);
+        assert_eq!(
+            document["command"], command,
+            "{command}: envelope names the command: {document}"
+        );
+        let code = if command == "lint" {
+            &document["diagnostics"][0]["code"]
+        } else {
+            &document["errors"][0]["code"]
+        };
+        assert_eq!(
+            code, "NOT_FOUND",
+            "{command} --json must report a missing workflow as NOT_FOUND: {document}"
+        );
+
+        let mut args = base.to_vec();
+        args.push(&broken);
+        let (ok, stdout, _stderr) = run(&args, dir.path());
+        assert!(!ok, "{command} --json must exit non-zero for broken TOML");
+        let document = parse_json(&stdout);
+        let code = if command == "lint" {
+            &document["diagnostics"][0]["code"]
+        } else {
+            &document["errors"][0]["code"]
+        };
+        assert_eq!(
+            code, "PARSE",
+            "{command} --json must keep reporting broken TOML as PARSE: {document}"
+        );
+    }
+}
+
+#[test]
 fn status_json_emits_a_structured_error_on_a_missing_checkpoint() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("absent-checkpoint.json");

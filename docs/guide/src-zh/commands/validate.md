@@ -88,6 +88,8 @@ oxo-flow validate pipeline.oxoflow
 ✗ pipeline.oxoflow — parse error in pipeline.oxoflow: TOML parse error at line 15, column 1
 ```
 
+在 `--json` 下，同一失败报告为 `valid: false`，`errors` 中仅有一个条目：语法/反序列化错误的 `code` 为 `PARSE`，工作流文件不存在时为 `NOT_FOUND`（与 `lint --json` 和 `dry-run --json` 报告相同的代码，因此拼错的路径绝不会被误标为语法问题）。消息携带解析器的细节。
+
 ### 循环依赖 {#circular-dependency}
 
 ```
