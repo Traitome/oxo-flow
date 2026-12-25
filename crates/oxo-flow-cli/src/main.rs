@@ -41,6 +41,20 @@ const SAMPLES_LONG_HELP: &str = "Sample selection. Each entry is one of: \
     the list, and they combine as a UNION (a sample is kept when ANY filter \
     selects it). Entries may be repeated and/or comma-separated.";
 
+/// Parse `--ai-max-retries N` with the same `0..=100` bound the `[ai]`
+/// section enforces at parse time (E027). Values above the cap are rejected
+/// rather than silently clamped, so the CLI cannot launch an unbounded retry
+/// loop.
+fn parse_ai_max_retries(raw: &str) -> Result<u32, String> {
+    let max = oxo_flow_core::config::MAX_AI_MAX_RETRIES;
+    match raw.parse::<u32>() {
+        Ok(value) if value <= max => Ok(value),
+        Ok(_) | Err(_) => Err(format!(
+            "must be an integer between 0 and {max}, got '{raw}'"
+        )),
+    }
+}
+
 /// oxo-flow — A Rust-native bioinformatics pipeline engine.
 ///
 /// Build, validate, and execute reproducible bioinformatics workflows
@@ -231,7 +245,11 @@ pub enum Commands {
         no_ai_recover: bool,
         /// Maximum AI attempts for recovery when a call fails (default: 1;
         /// only a FAILED call is retried).
-        #[arg(long = "ai-max-retries", value_name = "N")]
+        #[arg(
+            long = "ai-max-retries",
+            value_name = "N",
+            value_parser = parse_ai_max_retries
+        )]
         ai_max_retries: Option<u32>,
         /// Filter to a subset of samples: `first:N` or explicit names
         /// (repeatable, comma-separated)
@@ -322,7 +340,11 @@ pub enum Commands {
         ai_recover: bool,
         /// Maximum AI attempts for recovery when a call fails (default: 1;
         /// only a FAILED call is retried).
-        #[arg(long = "ai-max-retries", value_name = "N")]
+        #[arg(
+            long = "ai-max-retries",
+            value_name = "N",
+            value_parser = parse_ai_max_retries
+        )]
         ai_max_retries: Option<u32>,
         #[arg(
             short = 'k',
@@ -412,7 +434,11 @@ pub enum Commands {
         ai: bool,
         /// Maximum AI attempts for the analysis when a call fails (default:
         /// 1; only a FAILED call is retried).
-        #[arg(long = "ai-max-retries", value_name = "N")]
+        #[arg(
+            long = "ai-max-retries",
+            value_name = "N",
+            value_parser = parse_ai_max_retries
+        )]
         ai_max_retries: Option<u32>,
         /// Filter to a subset of samples: `first:N` or explicit names
         /// (repeatable, comma-separated).
@@ -654,7 +680,11 @@ pub enum Commands {
         #[arg(long = "from-file", value_name = "PATH")]
         from_file: Vec<PathBuf>,
         /// Maximum AI correction rounds (overrides config).
-        #[arg(long = "ai-max-retries", value_name = "N")]
+        #[arg(
+            long = "ai-max-retries",
+            value_name = "N",
+            value_parser = parse_ai_max_retries
+        )]
         ai_max_retries: Option<u32>,
         /// Generation team profile: `compact` (one agent + engine gates,
         /// default) or `full` (adds the task contract, the deterministic
@@ -1644,4 +1674,76 @@ pub enum AuditAction {
 #[tokio::main]
 async fn main() -> Result<()> {
     cli_dispatch::run().await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ai_max_retries_flag_enforces_the_documented_bound_on_every_command() {
+        let accepted: &[&[&str]] = &[
+            &["oxo-flow", "run", "--ai-max-retries", "100", "w.oxoflow"],
+            &[
+                "oxo-flow",
+                "resume",
+                "--ai-max-retries",
+                "100",
+                "checkpoint.json",
+            ],
+            &[
+                "oxo-flow",
+                "dry-run",
+                "--ai-max-retries",
+                "100",
+                "w.oxoflow",
+            ],
+            &[
+                "oxo-flow",
+                "template",
+                "--ai",
+                "--ai-max-retries",
+                "100",
+                "x",
+            ],
+        ];
+        for args in accepted {
+            crate::cli_dispatch::parse_cli_with_stack(args)
+                .unwrap_or_else(|e| panic!("{args:?} must accept the upper bound: {e}"));
+        }
+
+        let rejected: &[&[&str]] = &[
+            &["oxo-flow", "run", "--ai-max-retries", "101", "w.oxoflow"],
+            &[
+                "oxo-flow",
+                "resume",
+                "--ai-max-retries",
+                "101",
+                "checkpoint.json",
+            ],
+            &[
+                "oxo-flow",
+                "dry-run",
+                "--ai-max-retries",
+                "101",
+                "w.oxoflow",
+            ],
+            &[
+                "oxo-flow",
+                "template",
+                "--ai",
+                "--ai-max-retries",
+                "101",
+                "x",
+            ],
+            &["oxo-flow", "run", "--ai-max-retries=-1", "w.oxoflow"],
+            &["oxo-flow", "run", "--ai-max-retries", "many", "w.oxoflow"],
+        ];
+        for args in rejected {
+            let message = crate::cli_dispatch::parse_cli_with_stack(args)
+                .expect_err("out-of-range or non-numeric retry budget must be rejected");
+            assert!(
+                message.contains("between 0 and 100"),
+                "{args:?} rejection should name the bound: {message}"
+            );
+        }
+    }
 }

@@ -350,7 +350,7 @@ provider = "deepseek"
 max_retries = 5
 auto_fix = "ask"    # recovery write mode: "ask" (default) | "always" | "never"
 model = "deepseek-v4-flash"
-temperature = 0.2    # sampling temperature applied to the provider
+temperature = 0.2    # sampling temperature: finite number 0.0-2.0 (E027 otherwise)
 team_profile = "compact"    # "compact" | "full"
 ```
 
@@ -407,6 +407,11 @@ every tier and cannot be overridden by a project or workflow provider. The
 resolved `provider`, `model`, and `temperature` are APPLIED to the backend — a
 workflow that declares `provider = "ollama"` and `model = "qwen3"` uses exactly
 that backend and model even when the shell exports a different provider.
+`[ai] temperature` must be a finite number between 0 and 2: the workflow
+parser rejects any other value as E027, and the global/project file readers
+ignore an invalid stored temperature with a warning. The Full profile of
+`template --ai` intentionally overrides it to `0.2` for its two bounded
+contract/review helper calls.
 
 Provider-specific values are resolved for the final provider kind, not carried
 over from a lower tier: environment credentials for that provider (or
@@ -639,7 +644,7 @@ unchanged.
 | `oxo-flow template "X" --ai --from-url URL` | required | ❌ | Generate with web page as reference |
 | `oxo-flow template "X" --ai --from-file PATH` | required | ❌ | Generate with local file as reference |
 | `oxo-flow template "X" --ai -o PATH` | required | ❌ | Write output to specific path |
-| `oxo-flow template "X" --ai --ai-max-retries N` | required | ❌ | Override max correction rounds |
+| `oxo-flow template "X" --ai --ai-max-retries N` | required | ❌ | Override max correction rounds (integer 0-100; values outside are rejected) |
 | `oxo-flow env create "X" --ai` | required | ❌ | Natural language → pinned conda environment YAML (or pixi TOML with `--backend pixi`) |
 | `oxo-flow dry-run WORKFLOW` | optional | ✅ | AI analysis if [ai] enabled=true |
 | `oxo-flow dry-run WORKFLOW --ai` | force | — | Explicit AI override |
@@ -648,8 +653,12 @@ unchanged.
 | `oxo-flow debug WORKFLOW` | optional | ✅ | AI command explanation |
 | `oxo-flow run WORKFLOW` | optional | ✅ | AI error recovery on failure |
 | `oxo-flow run WORKFLOW --ai-recover` | force | — | Explicit recovery override |
-| `oxo-flow run WORKFLOW --ai-max-retries N` | optional | — | Max AI recovery attempts when a call fails (default 1) |
+| `oxo-flow run WORKFLOW --ai-max-retries N` | optional | — | Max AI recovery attempts when a call fails (default 1; integer 0-100) |
 | `oxo-flow resume CHECKPOINT --ai-recover` | required | — | Diagnose + fix on restart |
+
+All four `--ai-max-retries` flags (`template`, `run`, `resume`, and
+`dry-run`) accept an integer from 0 to 100; values outside that range are
+rejected at argument parsing on every command.
 
 ## AI Command Explanation (`debug --ai`)
 

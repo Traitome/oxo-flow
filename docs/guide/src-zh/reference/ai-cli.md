@@ -269,7 +269,7 @@ provider = "deepseek"
 max_retries = 5
 auto_fix = "ask"    # recovery write mode: "ask" (default) | "always" | "never"
 model = "deepseek-v4-flash"
-temperature = 0.2    # sampling temperature applied to the provider
+temperature = 0.2    # sampling temperature: finite number 0.0-2.0 (E027 otherwise)
 team_profile = "compact"    # "compact" | "full"
 ```
 
@@ -298,7 +298,7 @@ team_profile = "compact"    # "compact" | "full"
 5. 工作流 `[ai]` 段
 6. CLI 标志——当前无标志选择提供方或模型；`--ai-max-retries` 和 `--ai-team-profile` 在此层覆盖各自设置
 
-`OXO_FLOW_AI_PROVIDER=disabled` 是唯一例外：它固定在所有层之上，项目或工作流提供方不能覆盖。解析出的 `provider`、`model` 和 `temperature` 会**应用**到后端——声明 `provider = "ollama"` 和 `model = "qwen3"` 的工作流精确使用该后端和模型，即使 shell 导出其他提供方。
+`OXO_FLOW_AI_PROVIDER=disabled` 是唯一例外：它固定在所有层之上，项目或工作流提供方不能覆盖。解析出的 `provider`、`model` 和 `temperature` 会**应用**到后端——声明 `provider = "ollama"` 和 `model = "qwen3"` 的工作流精确使用该后端和模型，即使 shell 导出其他提供方。`[ai] temperature` 必须是 0 到 2 之间的有限数字：工作流解析器将其他值拒绝为 E027，全局/项目文件读取器则警告并忽略无效的已存温度。`template --ai` 的 Full profile 会在两个有界契约/审阅辅助调用中刻意将其覆盖为 `0.2`。
 
 提供方专属值按最终提供方类型解析，不从低层携带：该提供方的环境凭据（或 `OXO_FLOW_AI_API_KEY`）优先于保存配置密钥；保存配置的**密钥、端点、模型**仅在同属一个提供方时复用。因此切换到 `claude` 的工作流绝不会把保存的 DeepSeek 密钥、端点或模型发给 Anthropic。无任何层选择提供方时，按规范的环境 → 保存配置 → 自动检测链选择后端，零配置 shell 继续可用；工作流/项目 `model` 仍在上层应用。
 
@@ -453,7 +453,7 @@ token 效率：内嵌数据**绝不整体加入 LLM 上下文**。只注入按�
 | `oxo-flow template "X" --ai --from-url URL` | 必需 | ❌ | 以网页为参考生成 |
 | `oxo-flow template "X" --ai --from-file PATH` | 必需 | ❌ | 以本地文件为参考生成 |
 | `oxo-flow template "X" --ai -o PATH` | 必需 | ❌ | 写入指定路径 |
-| `oxo-flow template "X" --ai --ai-max-retries N` | 必需 | ❌ | 覆盖最大纠正轮次 |
+| `oxo-flow template "X" --ai --ai-max-retries N` | 必需 | ❌ | 覆盖最大纠正轮次（0-100 整数；超出范围被拒绝） |
 | `oxo-flow env create "X" --ai` | 必需 | ❌ | 自然语言 → 固定版本 conda 环境 YAML（或 `--backend pixi` 的 pixi TOML） |
 | `oxo-flow dry-run WORKFLOW` | 可选 | ✅ | `[ai] enabled=true` 时 AI 分析 |
 | `oxo-flow dry-run WORKFLOW --ai` | 强制 | — | 显式 AI 覆盖 |
@@ -462,8 +462,10 @@ token 效率：内嵌数据**绝不整体加入 LLM 上下文**。只注入按�
 | `oxo-flow debug WORKFLOW` | 可选 | ✅ | AI 命令解释 |
 | `oxo-flow run WORKFLOW` | 可选 | ✅ | 失败时 AI 错误恢复 |
 | `oxo-flow run WORKFLOW --ai-recover` | 强制 | — | 显式恢复覆盖 |
-| `oxo-flow run WORKFLOW --ai-max-retries N` | 可选 | — | 调用失败时最大 AI 恢复尝试数（默认 1） |
+| `oxo-flow run WORKFLOW --ai-max-retries N` | 可选 | — | 调用失败时最大 AI 恢复尝试数（默认 1；0-100 整数） |
 | `oxo-flow resume CHECKPOINT --ai-recover` | 必需 | — | 重启时诊断 + 修复 |
+
+四个 `--ai-max-retries` 标志（`template`、`run`、`resume` 和 `dry-run`）都接受 0 到 100 的整数；每个命令都会在参数解析阶段拒绝超出该范围的值。
 
 ## AI 命令解释（`debug --ai`） {#ai-command-explanation-debug-ai}
 

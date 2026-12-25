@@ -332,12 +332,21 @@ pub async fn init_database() -> anyhow::Result<()> {
 
 /// Initialize the AI provider stack — shared startup step.
 ///
-/// Tier order: environment variables → at-rest-encryption notice →
-/// DB-persisted settings (when env did not configure a provider) → platform
-/// config file (lowest; secrets stay in env vars referenced by
+/// Tier order: explicitly selected environment variables → at-rest-encryption
+/// notice → platform config file `[ai]` defaults → DB-persisted settings
+/// (highest durable tier; secrets in the file stay in env vars referenced by
 /// `api_key_env`, never inline). Issue #569: this sequence was previously
 /// standalone-binary-only, so `oxo-flow serve` and the desktop shell lost
 /// saved provider keys on every restart.
+///
+/// The platform tier is applied BEFORE the DB restore: the DB has no
+/// temperature column and reconfigures with `temperature: None`, which
+/// preserves the already-active platform/runtime temperature (issue #1702),
+/// while the DB row still outranks the file for provider, endpoint, model,
+/// and credential. Auto-detected shell credentials are not an explicit env
+/// selection, so they no longer prevent the platform provider/model/temperature
+/// from applying (the bug fixed here); an explicit `OXO_FLOW_AI_PROVIDER`
+/// still wins over both persisted tiers.
 ///
 /// `OXO_FLOW_AI_PROVIDER=disabled` is pinned before any persisted tier
 /// runs: the DB and platform-config tiers may reconfigure credentials for
@@ -350,33 +359,14 @@ pub async fn init_ai_provider(platform_config: Option<&crate::config::WebConfig>
     // Issue #205: at-rest encryption is opt-in. The shared notice lives in
     // infra::crypto so every entry point emits the same warning.
     crate::infra::crypto::warn_if_plaintext_key();
-    // Restore the DB-persisted tier (settings UI) when env did not configure
-    // a provider — otherwise a saved key would be lost on restart.
     if !pinned_disabled {
+        // Platform file defaults apply first so a higher DB tier can override
+        // provider/endpoint/model while preserving the platform temperature.
+        apply_platform_ai_config_tier(platform_config);
+        // Restore the DB-persisted tier (settings UI) when env did not
+        // configure a provider — otherwise a saved key would be lost on
+        // restart.
         crate::domains::ai::handlers::restore_ai_config_from_db().await;
-    }
-    if !pinned_disabled
-        && let Some(cfg) = platform_config
-        && crate::ai_provider::AiProviderRegistry::global()
-            .get_config()
-            .provider
-            == "disabled"
-        && let Some(provider) = cfg.ai.provider.as_deref()
-    {
-        let api_key = cfg
-            .ai
-            .api_key_env
-            .as_deref()
-            .and_then(|key_env| std::env::var(key_env).ok());
-        if let Err(e) = crate::ai_provider::AiProviderRegistry::global().reconfigure(
-            provider,
-            api_key,
-            cfg.ai.api_url.clone(),
-            cfg.ai.model.clone(),
-            cfg.ai.temperature,
-        ) {
-            tracing::warn!("AI config file tier rejected: {e}");
-        }
     }
     tracing::info!(
         "AI provider: {}",
@@ -384,6 +374,60 @@ pub async fn init_ai_provider(platform_config: Option<&crate::config::WebConfig>
             .get_config()
             .provider
     );
+}
+
+/// Apply the platform config file's `[ai]` defaults as a runtime tier.
+///
+/// Skipped when `OXO_FLOW_AI_PROVIDER` explicitly names a provider (or the
+/// pinned `disabled`, already guarded by the caller). Blank values follow
+/// the "empty means unset" contract (issue #1700): a whitespace-only
+/// `api_key_env` name is ignored, an unset/blank env value supplies no key,
+/// and blank `api_url`/`model` fields become `None`.
+fn apply_platform_ai_config_tier(platform_config: Option<&crate::config::WebConfig>) {
+    let Some(cfg) = platform_config else {
+        return;
+    };
+    if oxo_flow_ai::provider::explicit_env_provider().is_some() {
+        return;
+    }
+    let Some(provider) = cfg
+        .ai
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|provider| !provider.is_empty())
+    else {
+        return;
+    };
+    let api_key = cfg
+        .ai
+        .api_key_env
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .and_then(|key_env| std::env::var(key_env).ok())
+        .and_then(|value| {
+            let trimmed = value.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        });
+    let trimmed_optional = |value: &Option<String>| {
+        value
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(String::from)
+    };
+    let api_url = trimmed_optional(&cfg.ai.api_url);
+    let model = trimmed_optional(&cfg.ai.model);
+    if let Err(e) = crate::ai_provider::AiProviderRegistry::global().reconfigure(
+        provider,
+        api_key,
+        api_url,
+        model,
+        cfg.ai.temperature,
+    ) {
+        tracing::warn!("AI config file tier rejected: {e}");
+    }
 }
 
 pub async fn start_server_with_mode(

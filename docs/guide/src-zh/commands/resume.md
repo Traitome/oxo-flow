@@ -92,7 +92,7 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 |---|---|---|
 | `-j, --jobs <JOBS>` | — | 并行作业数（默认：1） |
 | `--ai-recover` | — | 规则失败时启用 AI 错误恢复 |
-| `--ai-max-retries <N>` | — | 调用失败时 AI 恢复的最大尝试次数（默认：1；仅重试失败调用）。与 [`run`](run.md#options) 的恢复侧契约相同——[`template`](template.md#options) 上生成侧的 `--ai-max-retries`（默认 10）是独立参数 |
+| `--ai-max-retries <N>` | — | 调用失败时 AI 恢复的最大尝试次数（默认：1；仅重试失败调用；0-100 整数，超出范围的值在参数解析时被拒绝）。与 [`run`](run.md#options) 的恢复侧契约相同——[`template`](template.md#options) 上生成侧的 `--ai-max-retries`（默认 10）是独立参数 |
 | `--workdir <DIR>` | `-d` | 恢复执行的工作目录（默认：检查点记录目录） |
 | `--keep-going` | `-k` | 作业失败后继续执行（与 `run` 语义相同） |
 | `--timeout <SECS>` | — | 每个作业的超时秒数（0 = 禁用），或 `1h`/`30m` 等时长 |

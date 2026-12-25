@@ -55,21 +55,39 @@ fn override_redirects_config_io_and_default_stays_unchanged() {
         Some("sk-override-key"),
         Some("https://api.example.invalid/v1"),
         Some("gpt-test"),
+        Some(0.7),
     );
     let saved = read_json(&override_path);
     assert_eq!(saved["provider"], "openai");
     assert_eq!(saved["api_key"], "sk-override-key");
     assert_eq!(saved["api_url"], "https://api.example.invalid/v1");
     assert_eq!(saved["model"], "gpt-test");
+    assert_eq!(saved["temperature"], 0.7);
     assert!(
         !default_path.exists(),
         "the $HOME config must stay untouched while the override is set: {}",
         default_path.display()
     );
     assert_eq!(
-        load_ai_config().map(|(kind, ..)| kind),
+        load_ai_config().map(|saved| saved.provider),
         Some("openai".to_string()),
         "reads must resolve the override file too"
+    );
+    let loaded = load_ai_config().expect("saved config loads");
+    assert_eq!(loaded.temperature, Some(0.7));
+    let global = oxo_flow_ai::config::AiConfig::from_global_file()
+        .expect("from_global_file reads the override file");
+    assert_eq!(global.provider, oxo_flow_ai::provider::ProviderKind::OpenAi);
+    assert_eq!(global.model.as_deref(), Some("gpt-test"));
+    assert_eq!(global.api_key.as_deref(), Some("sk-override-key"));
+    assert_eq!(
+        global.api_url.as_deref(),
+        Some("https://api.example.invalid/v1")
+    );
+    assert_eq!(
+        global.temperature,
+        Some(0.7),
+        "from_global_file must carry the saved temperature"
     );
 
     // ── Override is authoritative: no legacy $HOME fallback ──
@@ -97,12 +115,13 @@ fn override_redirects_config_io_and_default_stays_unchanged() {
         Some("sk-default-key"),
         None,
         Some("deepseek-chat"),
+        None,
     );
     let saved = read_json(&default_path);
     assert_eq!(saved["provider"], "deepseek");
     assert_eq!(saved["api_key"], "sk-default-key");
     assert_eq!(
-        load_ai_config().map(|(kind, ..)| kind),
+        load_ai_config().map(|saved| saved.provider),
         Some("deepseek".to_string())
     );
 

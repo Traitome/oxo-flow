@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "docs/schema/oxoflow-v1.schema.json",
-  "schemaSha256": "fd4af18e322879ae4cf4c577a3f6804e41049861338d5a06cb5ff94269d254a1",
+  "schemaSha256": "eb4c244cba50b2d987c501eb2744b54eb788743d0c8a9bc33a488f2116e91070",
   "contexts": {
     "root": {
       "keys": [
@@ -609,7 +609,7 @@
         },
         {
           "key": "temperature",
-          "description": "",
+          "description": "Sampling temperature forwarded to the provider; must be a finite number between 0 and 2 (E027 otherwise)",
           "type": "number"
         }
       ]

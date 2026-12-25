@@ -191,7 +191,7 @@ base_path = "/oxoflow"   # sub-path mounts behind a reverse proxy
 provider = "deepseek"    # anthropic | openai | deepseek | ollama | disabled
 api_url = "https://api.deepseek.com"
 model = "deepseek-v4-pro"
-temperature = 0.2        # sampling temperature applied to the provider
+temperature = 0.2        # sampling temperature: finite number 0.0-2.0
 api_key_env = "DEEPSEEK_API_KEY"   # secrets stay in env vars, never inline
 
 [[clusters]]
@@ -206,6 +206,8 @@ remote_dir = "~/oxo-flow-jobs"
 ```
 
 相同的选项也可在运行时通过**集群与服务器**页面编辑：添加 SSH 端点并按**探测**——服务器会执行真实 SSH 往返（BatchMode，8 秒超时），报告远程主机名，并检测调度器（`slurm`/`pbs`/`lsf`/`sge`）及其版本。配置文件中的未知字段会被明确拒绝，而不是静默忽略。
+
+对于 `[ai]`，该文件在环境检测之后作为启动层应用。自动检测的 shell 凭据（`OPENAI_API_KEY`、`OLLAMA_HOST`……）不是显式提供方选择，因此不会阻止文件中的 `provider`、`api_url`、`model` 和 `temperature` 生效；显式 `OXO_FLOW_AI_PROVIDER` 仍优先于文件。DB 持久化设置随后应用，覆盖文件的 `provider`、`api_url`、`model` 和凭据，同时保留已应用的 temperature——DB 行没有 temperature 列，设置保存也不传 temperature。`temperature` 必须是 0 到 2 之间的有限数字；无效值会使平台配置解析失败（该文件记录日志后被忽略）。空白可选值遵循“空即未设置”契约：纯空白 `api_key_env` 被忽略，未设置/空白的被引用环境变量不提供密钥，空白 `api_url`/`model` 变为未设置。
 
 ## 多租户 {#multi-tenancy}
 

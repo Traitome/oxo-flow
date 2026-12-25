@@ -5288,7 +5288,7 @@ auto_fix = "ask"            # recovery write mode: "ask" (default) | "always" | 
 provider = "deepseek"       # applied to the CLI runtime (see the AI CLI reference)
 model = "deepseek-v4-flash"
 max_retries = 5             # agent-loop round budget: integer 0-100 (E027 otherwise)
-temperature = 0.2           # sampling temperature applied to the provider
+temperature = 0.2           # sampling temperature: finite number 0.0-2.0 (E027 otherwise)
 skills = ["my-skill"]       # activate user-defined skills (see Custom Skills)
 team_profile = "compact"    # template --ai generation profile: "compact" | "full"
 ```
@@ -5308,10 +5308,17 @@ provider/model/skills reference and the exact precedence table live in
 rejected at parse time as [E027](../reference/glossary.md#diagnostic-codes).
 A resolved budget of `0` is clamped to one round by the CLI so the agent
 still makes at least one provider call. `temperature` is the sampling
-temperature forwarded to the configured provider for every request (the
-Claude, OpenAI-compatible, and Ollama backends include it as `temperature`
-or `options.temperature`). `skills` activates the named user-defined
-skills discovered from `~/.oxo-flow/skills` and
+temperature for the configured provider's requests and must be a finite
+number between 0 and 2 — any other value is rejected at parse time as
+[E027](../reference/glossary.md#diagnostic-codes). When set, the Claude and
+OpenAI-compatible backends send it as `temperature` and Ollama as
+`options.temperature`; when unset the provider default applies. The Full
+profile of `template --ai` overrides it to `0.2` for its two bounded
+contract/review helper calls (generation itself still uses the configured
+value). In the web server, `[ai] temperature` from the platform config file
+is persisted with the saved AI config and preserved across settings saves
+and DB restores (which have no temperature column). `skills` activates the
+named user-defined skills discovered from `~/.oxo-flow/skills` and
 `<project>/.oxo-flow/skills` (see [Custom Skills](./custom-skills.md)).
 
 `auto_fix` controls what the recovery path may do with an AI-proposed

@@ -168,12 +168,20 @@ fn provider_candidates_for(
     // when the operator opted in (OLLAMA_HOST), matching the CLI, where a
     // fully unconfigured environment resolves to Noop.
     if config.provider != "ollama"
-        && std::env::var("OLLAMA_HOST").is_ok()
+        && ollama_host_opt_in(std::env::var("OLLAMA_HOST").ok().as_deref())
         && let Ok(ollama) = AiProviderRegistry::create_ollama_from_env()
     {
         push_unique(&mut candidates, ollama);
     }
     limit_candidates(candidates, fallback_mode)
+}
+
+/// Whether `OLLAMA_HOST` opted into the credential-free Ollama fallback
+/// candidate. `None`, `""`, and whitespace-only values are unset under the
+/// "empty means unset" contract (issue #1700), so a blank export cannot admit
+/// a phantom localhost candidate.
+fn ollama_host_opt_in(value: Option<&str>) -> bool {
+    oxo_flow_ai::provider::env_value_is_set(value)
 }
 
 /// Whether a translate request could possibly run: the acting user's
@@ -881,6 +889,14 @@ mod tests {
                 .is_some_and(|candidate| candidate.same_configuration(&user)),
             "the acting user's provider must lead the unpinned chain"
         );
+    }
+
+    #[test]
+    fn blank_ollama_host_does_not_opt_into_the_fallback_candidate() {
+        assert!(!ollama_host_opt_in(None));
+        assert!(!ollama_host_opt_in(Some("")));
+        assert!(!ollama_host_opt_in(Some(" \t ")));
+        assert!(ollama_host_opt_in(Some("http://localhost:11434")));
     }
 
     #[test]

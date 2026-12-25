@@ -123,6 +123,21 @@ pub fn default_max_retries() -> u32 {
 /// back to the default in the unvalidated project/platform config tiers.
 pub const MAX_AI_MAX_RETRIES: u32 = 100;
 
+/// Inclusive bounds for `[ai] temperature` (issue #1702). Mirrors
+/// `oxo_flow_core::config::{MIN,MAX}_AI_TEMPERATURE`; the CLI test
+/// `ai_activation` pins the pairs equal. Non-finite or out-of-range values
+/// are rejected by workflow validation (`E027`) and ignored in the
+/// unvalidated project/platform tiers.
+pub const MIN_AI_TEMPERATURE: f64 = 0.0;
+pub const MAX_AI_TEMPERATURE: f64 = 2.0;
+
+/// Whether a sampling temperature is finite and inside
+/// `MIN_AI_TEMPERATURE..=MAX_AI_TEMPERATURE`. Single predicate shared by
+/// the config readers, provider builders, and persisted-config loader.
+pub fn is_valid_temperature(value: f64) -> bool {
+    value.is_finite() && (MIN_AI_TEMPERATURE..=MAX_AI_TEMPERATURE).contains(&value)
+}
+
 /// Trim whitespace and treat a blank value as `None`.
 ///
 /// Every configuration source shares the "empty means unset" contract: a shell
@@ -165,6 +180,36 @@ fn parse_common_ai_fields(ai_table: &toml::Table) -> (u32, AutoFixMode) {
         .and_then(|s| s.parse().ok())
         .unwrap_or_default();
     (max_retries, auto_fix)
+}
+
+/// Parse `[ai] temperature` from a TOML table, accepting an integer as its
+/// exact float value (`temperature = 1`). A non-finite, out-of-range, or
+/// non-numeric value is ignored (the provider default applies) with a
+/// warning: validated workflows never reach this with an invalid value
+/// (core rejects it with E027 first), while the unvalidated project
+/// `.oxo-flow/ai.toml` tier does.
+fn parse_ai_temperature(ai_table: &toml::Table) -> Option<f64> {
+    let value = ai_table.get("temperature")?;
+    let parsed = value
+        .as_float()
+        .or_else(|| value.as_integer().map(|n| n as f64));
+    match parsed {
+        Some(t) if is_valid_temperature(t) => Some(t),
+        Some(t) => {
+            tracing::warn!(
+                "[ai] temperature = {t} is out of range; it must be a finite number between \
+                 {MIN_AI_TEMPERATURE} and {MAX_AI_TEMPERATURE}; using the provider default"
+            );
+            None
+        }
+        None => {
+            tracing::warn!(
+                "[ai] temperature must be a finite number between {MIN_AI_TEMPERATURE} and \
+                 {MAX_AI_TEMPERATURE}, got {value}; using the provider default"
+            );
+            None
+        }
+    }
 }
 
 impl Default for AiConfig {
@@ -255,8 +300,8 @@ impl AiConfig {
 
     /// Create a config parsed from the global config file (`~/.oxo-flow/ai_config.json`).
     pub fn from_global_file() -> Option<Self> {
-        let (provider_str, api_key, api_url, model) = crate::provider::load_ai_config()?;
-        let provider: ProviderKind = match provider_str.parse() {
+        let saved = crate::provider::load_ai_config()?;
+        let provider: ProviderKind = match saved.provider.parse() {
             Ok(provider) => provider,
             // An empty or typo'd name must not silently drop the whole
             // saved tier — say what was ignored and why.
@@ -265,7 +310,7 @@ impl AiConfig {
                     "AI config file names provider '{}' which is not a known provider \
                      (expected claude, openai, deepseek, or ollama); ignoring the saved \
                      config — re-run 'oxo-flow ai setup' to fix it",
-                    provider_str
+                    saved.provider
                 );
                 return None;
             }
@@ -275,18 +320,25 @@ impl AiConfig {
             provider,
             // A saved config file always names its provider explicitly.
             provider_explicit: true,
-            model: trimmed_non_empty(&model),
-            api_key: trimmed_non_empty(&api_key),
-            api_url: trimmed_non_empty(&api_url),
+            model: trimmed_non_empty(&saved.model),
+            api_key: trimmed_non_empty(&saved.api_key),
+            api_url: trimmed_non_empty(&saved.api_url),
+            // Persisted sampling temperature (issue #1702); validated when
+            // loaded so a hand-edited bad value is ignored with a warning.
+            temperature: saved.temperature,
             ..Default::default()
         })
     }
 
     /// Create a config from environment variables.
     pub fn from_env() -> Self {
-        let provider_str = std::env::var("OXO_FLOW_AI_PROVIDER").unwrap_or_default();
+        let provider_raw = std::env::var("OXO_FLOW_AI_PROVIDER").unwrap_or_default();
+        // Whitespace around the provider name is ignored, matching the
+        // "empty means unset" contract (issue #1700): a padded `disabled`
+        // must still switch AI off, and a blank value selects nothing.
+        let provider_str = provider_raw.trim();
         let enabled =
-            !provider_str.is_empty() && !crate::provider::provider_name_is_disabled(&provider_str);
+            !provider_str.is_empty() && !crate::provider::provider_name_is_disabled(provider_str);
 
         // An unparseable (typo'd) or `disabled` value selects nothing — the
         // documented fall-through to the saved config / detection tiers.
@@ -342,10 +394,8 @@ impl AiConfig {
         let model = ai_table
             .get("model")
             .and_then(|v| v.as_str())
-            .map(String::from);
-        let temperature = ai_table
-            .get("temperature")
-            .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|n| n as f64)));
+            .and_then(trimmed_non_empty);
+        let temperature = parse_ai_temperature(ai_table);
 
         let skills = ai_table
             .get("skills")
@@ -919,6 +969,54 @@ name = "test"
         assert_eq!(trimmed_non_empty(""), None);
         assert_eq!(trimmed_non_empty("   \t "), None);
         assert_eq!(trimmed_non_empty("  gpt-4o  "), Some("gpt-4o".to_string()));
+    }
+
+    #[test]
+    fn from_workflow_toml_trims_model_and_ignores_invalid_temperature() {
+        for (text, expected_model) in [
+            ("[ai]\nmodel = \"   \"\n", None),
+            ("[ai]\nmodel = \"  llama3  \"\n", Some("llama3")),
+        ] {
+            let table: toml::Table = toml::from_str(text).unwrap();
+            let config = AiConfig::from_workflow_toml(&table).unwrap();
+            assert_eq!(config.model.as_deref(), expected_model);
+        }
+        for text in [
+            "[ai]\ntemperature = nan\n",
+            "[ai]\ntemperature = inf\n",
+            "[ai]\ntemperature = -0.1\n",
+            "[ai]\ntemperature = 2.5\n",
+            "[ai]\ntemperature = \"hot\"\n",
+        ] {
+            let table: toml::Table = toml::from_str(text).unwrap();
+            let config = AiConfig::from_workflow_toml(&table).unwrap();
+            assert_eq!(
+                config.temperature, None,
+                "invalid temperature in {text:?} must fall back to the provider default"
+            );
+        }
+        // Integer temperatures are accepted as their exact float value.
+        let table: toml::Table = toml::from_str("[ai]\ntemperature = 1\n").unwrap();
+        assert_eq!(
+            AiConfig::from_workflow_toml(&table).unwrap().temperature,
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn temperature_predicate_accepts_only_finite_values_in_range() {
+        for value in [0.0, 0.2, 1.0, MAX_AI_TEMPERATURE] {
+            assert!(is_valid_temperature(value), "{value}");
+        }
+        for value in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -0.01,
+            MAX_AI_TEMPERATURE + 0.01,
+        ] {
+            assert!(!is_valid_temperature(value), "{value}");
+        }
     }
 
     #[test]

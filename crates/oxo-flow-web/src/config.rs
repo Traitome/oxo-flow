@@ -9,6 +9,80 @@
 //! from the UI.
 
 use serde::Deserialize;
+use serde::de::{self, Visitor};
+use std::fmt;
+
+fn deserialize_temperature<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct TemperatureVisitor;
+
+    impl<'de> Visitor<'de> for TemperatureVisitor {
+        type Value = Option<f64>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            write!(
+                formatter,
+                "a finite number between {} and {}",
+                oxo_flow_ai::config::MIN_AI_TEMPERATURE,
+                oxo_flow_ai::config::MAX_AI_TEMPERATURE
+            )
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(None)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(None)
+        }
+
+        fn visit_some<D2>(self, deserializer: D2) -> Result<Self::Value, D2::Error>
+        where
+            D2: serde::Deserializer<'de>,
+        {
+            deserializer.deserialize_any(self)
+        }
+
+        fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            if oxo_flow_ai::config::is_valid_temperature(value) {
+                Ok(Some(value))
+            } else {
+                Err(E::custom(format!(
+                    "temperature {value} must be a finite number between {} and {}",
+                    oxo_flow_ai::config::MIN_AI_TEMPERATURE,
+                    oxo_flow_ai::config::MAX_AI_TEMPERATURE
+                )))
+            }
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            self.visit_f64(value as f64)
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            self.visit_f64(value as f64)
+        }
+    }
+
+    deserializer.deserialize_option(TemperatureVisitor)
+}
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,7 +112,10 @@ pub struct AiSection {
     pub api_url: Option<String>,
     pub model: Option<String>,
     /// Sampling temperature forwarded to the configured provider (`[ai]
-    /// temperature`, issue #1702). Absent keeps the provider default.
+    /// temperature`, issue #1702). Absent keeps the provider default. Must
+    /// be a finite number between 0 and 2; NaN, infinity, and out-of-range
+    /// values are rejected at config load.
+    #[serde(default, deserialize_with = "deserialize_temperature")]
     pub temperature: Option<f64>,
     /// Environment variable that holds the API key — secrets are never
     /// stored inline in the config file.
@@ -172,5 +249,23 @@ remote_dir = "~/oxo-flow-jobs"
         // failure class).
         let result = toml::from_str::<WebConfig>("[server]\nprot = 9999\n");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn ai_temperature_accepts_the_bounded_range_and_rejects_invalid_values() {
+        for value in ["0", "0.0", "0.5", "1", "2"] {
+            let config: WebConfig = toml::from_str(&format!("[ai]\ntemperature = {value}\n"))
+                .unwrap_or_else(|error| panic!("temperature {value} must parse: {error}"));
+            assert!(config.ai.temperature.is_some(), "{value}");
+        }
+        for value in ["nan", "inf", "-inf", "-0.1", "2.5", "\"hot\"", "true"] {
+            let error = toml::from_str::<WebConfig>(&format!("[ai]\ntemperature = {value}\n"))
+                .expect_err("invalid temperature must fail config load");
+            let message = error.to_string();
+            assert!(
+                message.contains("temperature") || message.contains("finite number"),
+                "temperature {value}: {message}"
+            );
+        }
     }
 }

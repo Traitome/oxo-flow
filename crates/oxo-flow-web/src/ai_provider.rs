@@ -13,6 +13,16 @@ pub use oxo_flow_ai::provider::{
     create_provider_from_env, save_ai_config,
 };
 
+/// Sampling temperature currently configured on the shared runtime, if any.
+/// Per-user and env-fallback providers must honor the configured/platform
+/// temperature too (issue #1702).
+fn configured_temperature() -> Option<f64> {
+    oxo_flow_ai::AI
+        .config()
+        .ok()
+        .and_then(|config| config.temperature)
+}
+
 /// Per-user provider cache (issue #82 follow-up): non-admin users' saved
 /// AI keys resolve to THEIR provider, never reconfiguring the shared
 /// runtime. Entries are invalidated whenever a config write lands.
@@ -106,7 +116,10 @@ pub async fn provider_for(user_id: &str) -> Result<AiProvider, oxo_flow_ai::erro
                     return Ok(AiProviderRegistry::global().get_provider());
                 }
             };
-            resolved = Some(create_provider(kind, Some(key), row.api_url, row.model)?);
+            resolved = Some(
+                create_provider(kind, Some(key), row.api_url, row.model)?
+                    .with_temperature(configured_temperature()),
+            );
         }
     }
 
@@ -275,7 +288,8 @@ impl AiProviderRegistry {
         // create_provider applies the same env tiers as the CLI factory;
         // an unconfigured provider is surfaced as Err so the fallback
         // chain in `provider_candidates` skips it.
-        let provider = create_provider(ProviderKind::Claude, None, None, None)?;
+        let provider = create_provider(ProviderKind::Claude, None, None, None)?
+            .with_temperature(configured_temperature());
         if !provider.is_usable() {
             return Err(anyhow::anyhow!(
                 "ANTHROPIC_AUTH_TOKEN (or ANTHROPIC_API_KEY) not set"
@@ -285,7 +299,8 @@ impl AiProviderRegistry {
     }
 
     pub fn create_openai_from_env() -> Result<AiProvider, anyhow::Error> {
-        let provider = create_provider(ProviderKind::OpenAi, None, None, None)?;
+        let provider = create_provider(ProviderKind::OpenAi, None, None, None)?
+            .with_temperature(configured_temperature());
         if !provider.is_usable() {
             return Err(anyhow::anyhow!("OPENAI_API_KEY not set"));
         }
@@ -297,7 +312,8 @@ impl AiProviderRegistry {
         // the caller (`provider_candidates`). OLLAMA_HOST / OLLAMA_MODEL ride
         // the canonical env snapshot now; only the shared HTTP client build
         // can fail here (issue #1609).
-        Ok(create_provider(ProviderKind::Ollama, None, None, None)?)
+        Ok(create_provider(ProviderKind::Ollama, None, None, None)?
+            .with_temperature(configured_temperature()))
     }
 }
 

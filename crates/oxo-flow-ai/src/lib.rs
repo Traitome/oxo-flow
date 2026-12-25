@@ -45,7 +45,7 @@ pub mod types;
 
 use std::sync::RwLock;
 
-use config::AiConfig;
+use config::{AiConfig, is_valid_temperature};
 use error::AiError;
 use provider::{
     AiProvider, ProviderKind, create_provider, create_provider_from_env, provider_pinned_disabled,
@@ -121,7 +121,17 @@ impl AiRegistry {
         // config-file-only setups resolved to Noop here after a restart
         // (audit #648).
         if matches!(provider, AiProvider::Noop) {
-            provider = create_provider_from_env()?.with_temperature(config.temperature);
+            let fallback = create_provider_from_env()?;
+            provider = match config.temperature {
+                Some(temperature) => fallback.with_temperature(Some(temperature)),
+                None => fallback,
+            };
+            // Carry the temperature the fallback tier actually applied (the
+            // saved-config tier reads its persisted value) into the config
+            // snapshot so a later field-less reconfigure preserves it.
+            if config.temperature.is_none() {
+                config.temperature = provider.temperature();
+            }
             config.enabled = !matches!(provider, AiProvider::Noop);
             if let Ok(kind) = provider.name().parse::<ProviderKind>() {
                 config.provider = kind;
@@ -205,9 +215,34 @@ impl AiRegistry {
     /// [`reconfigure`](Self::reconfigure) against an explicit pin state —
     /// the testable core. `oxo-flow-ai` forbids `unsafe`, so the pin is
     /// injected instead of mutating the process environment in tests.
-    fn reconfigure_with_pin(&self, config: AiConfig, pinned_disabled: bool) -> Result<(), AiError> {
+    fn reconfigure_with_pin(
+        &self,
+        mut config: AiConfig,
+        pinned_disabled: bool,
+    ) -> Result<(), AiError> {
         if pinned_disabled {
             return Err(AiError::DisabledByEnv);
+        }
+        // Validate at the configuration boundary: a non-finite or
+        // out-of-range temperature must never reach a provider request.
+        if let Some(temperature) = config.temperature {
+            if !is_valid_temperature(temperature) {
+                return Err(AiError::Config {
+                    message: format!(
+                        "AI temperature {temperature} must be a finite number between {} and {}",
+                        config::MIN_AI_TEMPERATURE,
+                        config::MAX_AI_TEMPERATURE
+                    ),
+                });
+            }
+        } else {
+            // Web settings/DB restore reconfigure with no temperature field
+            // (issue #1702). Preserve the active runtime value, falling back
+            // to the persisted config file when this registry has none yet
+            // (e.g. a fresh registry reconfigured directly).
+            let previous = self.config().ok().and_then(|current| current.temperature);
+            config.temperature =
+                previous.or_else(|| provider::load_ai_config().and_then(|saved| saved.temperature));
         }
         let provider = if config.enabled {
             create_provider(
@@ -237,6 +272,7 @@ impl AiRegistry {
                 None,
                 cfg.api_url.as_deref(),
                 cfg.model.as_deref(),
+                cfg.temperature,
             );
         }
 
