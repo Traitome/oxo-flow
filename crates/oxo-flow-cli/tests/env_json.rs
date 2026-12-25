@@ -217,6 +217,43 @@ fn env_non_json_path_leaves_stdout_empty() {
 }
 
 #[test]
+fn env_check_json_load_failures_use_the_shared_failure_envelope() {
+    // A workflow that cannot be loaded is not a per-rule verdict: `env check
+    // --json` emits the shared `{command, workflow, errors[]}` envelope with
+    // the same code mapping as `env list` — missing → NOT_FOUND, broken TOML
+    // → PARSE, invalid operator preference list → ERROR.
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("nope.oxoflow");
+    let missing = missing.to_str().unwrap();
+    let broken = write_workflow(dir.path(), "broken.oxoflow", "[workflow\nname = \"x\"\n");
+    let valid = write_workflow(dir.path(), "valid.oxoflow", WORKFLOW);
+
+    for (path, code) in [(missing, "NOT_FOUND"), (broken.as_str(), "PARSE")] {
+        let (exit, stdout, _stderr) = run(&["env", "check", path, "--json"], dir.path());
+        assert_ne!(exit, 0, "env check must fail on {path}");
+        let doc = parse_json(&stdout);
+        assert_eq!(doc["command"], "env check", "{doc}");
+        assert_eq!(doc["workflow"], path, "{doc}");
+        assert_eq!(doc["errors"][0]["code"], code, "{doc}");
+        assert!(
+            doc["all_ok"].is_null() && doc["rules"].is_null(),
+            "a load failure must not fabricate a verdict document: {doc}"
+        );
+    }
+
+    let out = oxo()
+        .args(["env", "check", &valid, "--json"])
+        .env("OXO_FLOW_ENV_PREFER", "bogus")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let doc = parse_json(&String::from_utf8_lossy(&out.stdout));
+    assert_eq!(doc["command"], "env check", "{doc}");
+    assert_eq!(doc["errors"][0]["code"], "ERROR", "{doc}");
+}
+
+#[test]
 fn env_gc_still_rejects_json() {
     // `env gc` has no document; the --json gate must keep rejecting it so the
     // newly-whitelisted `env` family does not silently swallow the flag.

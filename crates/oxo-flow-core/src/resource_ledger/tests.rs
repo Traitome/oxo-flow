@@ -221,6 +221,93 @@ fn synthetic_records_are_not_measurements() {
     assert!(!ledger.run.totals.wall_time_secs_complete);
 }
 
+/// An adopted cluster completion carries a measured wall time and a
+/// provenance `recorded_as` string; it is a real execution, not a synthetic
+/// placeholder, so the ledger reports its measurement.
+#[test]
+fn adopted_cluster_benchmark_is_a_measurement() {
+    let mut cp = CheckpointState::new();
+    cp.mark_completed(
+        "align",
+        BenchmarkRecord {
+            max_memory_mb: Some(2048),
+            cpu_seconds: Some(30.0),
+            recorded_as: Some("adopted from slurm job 101".to_string()),
+            ..benchmark("align", 12.0)
+        },
+    );
+    cp.rule_runs.insert(
+        "align".to_string(),
+        RuleRunRecord {
+            exit_code: Some(0),
+            started_at: None,
+            finished_at: Some(Utc.with_ymd_and_hms(2026, 11, 25, 10, 0, 12).unwrap()),
+            command: None,
+            stderr_tail: None,
+            stdout_tail: None,
+            caption: None,
+            status: Some("success".to_string()),
+            skip_reason: None,
+            signal: None,
+            ..Default::default()
+        },
+    );
+
+    let ledger = build_resource_ledger(&cp, None, None, None);
+    let rule = &ledger.rules[0];
+    assert_eq!(rule.status, "completed");
+    assert_eq!(rule.wall_time_secs, Some(12.0));
+    assert_eq!(rule.cpu_seconds, Some(30.0));
+    assert_eq!(rule.max_rss_bytes, Some(2048 * 1024 * 1024));
+    assert_eq!(
+        rule.recorded_as.as_deref(),
+        Some("adopted from slurm job 101")
+    );
+    assert!(
+        rule.source
+            .note
+            .as_deref()
+            .unwrap_or_default()
+            .contains("adopted cluster completion"),
+        "source note must name the adoption: {:?}",
+        rule.source
+    );
+    assert_eq!(ledger.run.totals.rules_executed, 1);
+    assert_eq!(ledger.run.totals.wall_time_secs, Some(12.0));
+    assert_eq!(ledger.run.totals.cpu_seconds, Some(30.0));
+    assert_eq!(
+        executed_rule_names(&cp).into_iter().collect::<Vec<_>>(),
+        vec!["align".to_string()]
+    );
+}
+
+/// A skipped latest attempt still suppresses an adopted benchmark left by an
+/// earlier invocation: the scheduler job belonged to the earlier run.
+#[test]
+fn adopted_benchmark_from_earlier_invocation_is_not_this_runs_cost() {
+    let mut cp = CheckpointState::new();
+    cp.mark_completed(
+        "align",
+        BenchmarkRecord {
+            recorded_as: Some("adopted from slurm job 101".to_string()),
+            ..benchmark("align", 12.0)
+        },
+    );
+    cp.record_skipped_attempt("align", "outputs up-to-date");
+
+    let ledger = build_resource_ledger(&cp, None, None, None);
+    let rule = &ledger.rules[0];
+    assert_eq!(rule.status, "skipped");
+    assert_eq!(rule.wall_time_secs, None);
+    assert_eq!(
+        rule.recorded_as.as_deref(),
+        Some("adopted from slurm job 101"),
+        "the provenance marker still describes the surviving benchmark"
+    );
+    assert_eq!(ledger.run.totals.rules_executed, 0);
+    assert_eq!(ledger.run.totals.wall_time_secs, None);
+}
+
 #[test]
 fn totals_sum_additive_metrics_and_peak_the_memory() {
     let ledger = build_resource_ledger(&checkpoint(), None, None, None);

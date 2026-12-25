@@ -17,6 +17,13 @@ use std::path::{Path, PathBuf};
 pub const PRESERVED_ATTEMPT_REASON: &str =
     "preserved from an earlier invocation — not executed in this run";
 
+/// `BenchmarkRecord::recorded_as` marker for the synthetic 0.0 s placeholder
+/// written when a rule's outputs were verdicted up-to-date on resume (issue
+/// #324 F-1). It is the ONLY `recorded_as` value that means "no
+/// measurement": a real adopted cluster measurement carries
+/// `"adopted from <backend> job <id>"` alongside its measured wall time.
+pub const OUTPUTS_UP_TO_DATE_MARKER: &str = "outputs up-to-date";
+
 /// `checkpoint.json` → `checkpoint.json.<seq>.<pid>.tmp`: a sibling staged
 /// name no other concurrent save can collide with. Delegates to the shared
 /// staged-write discipline ([`crate::atomic_file::staged_tmp_path`]) so the
@@ -642,15 +649,37 @@ pub struct BenchmarkRecord {
     /// Number of retry attempts before success (0 = first attempt succeeded).
     #[serde(default)]
     pub retries: u32,
-    /// Why this benchmark carries no real measurements. `Some("outputs
-    /// up-to-date")` marks the synthetic record written on resume when an
-    /// interrupted rule's outputs are verdicted up-to-date (issue #324 F-1):
-    /// the entry exists so later runs short-circuit it as completed, but its
-    /// `wall_time_secs` is a 0.0 placeholder, not a measurement — displays
-    /// use this marker to show `-`/exclude it instead of a fake `0.0s`.
-    /// `None` for every normally-executed rule.
+    /// Provenance for this benchmark's numbers. `Some("outputs up-to-date")`
+    /// ([`OUTPUTS_UP_TO_DATE_MARKER`]) marks the synthetic record written on
+    /// resume when an interrupted rule's outputs are verdicted up-to-date
+    /// (issue #324 F-1): the entry exists so later runs short-circuit it as
+    /// completed, but its `wall_time_secs` is a 0.0 placeholder, not a
+    /// measurement — displays use [`Self::is_synthetic_up_to_date`] to show
+    /// `-`/exclude it instead of a fake `0.0s`. A real adopted cluster
+    /// measurement carries `Some("adopted from <backend> job <id>")` WITH a
+    /// measured wall time, so it is not synthetic. `None` for every
+    /// normally-executed rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_as: Option<String>,
+}
+
+impl BenchmarkRecord {
+    /// Whether this record is the synthetic 0.0 s placeholder written for an
+    /// up-to-date completion (`recorded_as == "outputs up-to-date"`) rather
+    /// than a measurement. Adopted cluster benchmarks carry a different
+    /// `recorded_as` provenance string and are NOT synthetic.
+    #[must_use]
+    pub fn is_synthetic_up_to_date(&self) -> bool {
+        self.recorded_as.as_deref() == Some(OUTPUTS_UP_TO_DATE_MARKER)
+    }
+}
+
+/// Whether a `recorded_as` marker denotes the synthetic "outputs up-to-date"
+/// placeholder (the shared classifier for call sites holding only the
+/// marker, e.g. [`crate::resource_ledger::LedgerRule`]).
+#[must_use]
+pub fn is_synthetic_recorded_as(recorded_as: Option<&str>) -> bool {
+    recorded_as == Some(OUTPUTS_UP_TO_DATE_MARKER)
 }
 
 /// Per-rule execution record persisted for reporting (issue #83 WS2):
@@ -2720,15 +2749,23 @@ impl CheckpointState {
 
         output.push_str("# HELP oxo_flow_rule_duration_seconds Wall-clock time per rule.\n");
         output.push_str("# TYPE oxo_flow_rule_duration_seconds gauge\n");
-        for (rule, benchmark) in &self.benchmarks {
+        let measured: Vec<(&String, f64)> = self
+            .benchmarks
+            .iter()
+            .filter(|(_, b)| !b.is_synthetic_up_to_date())
+            .map(|(rule, b)| (rule, b.wall_time_secs))
+            .collect();
+        for (rule, wall_time_secs) in &measured {
             output.push_str(&format!(
                 "oxo_flow_rule_duration_seconds{{rule=\"{}\"}} {:.3}\n",
-                rule, benchmark.wall_time_secs
+                rule, wall_time_secs
             ));
         }
 
-        if !self.benchmarks.is_empty() {
-            let total_time: f64 = self.benchmarks.values().map(|b| b.wall_time_secs).sum();
+        if !measured.is_empty() {
+            // An empty f64 sum is -0.0; report a computed zero as 0.0.
+            let total_time: f64 = measured.iter().map(|(_, secs)| secs).sum();
+            let total_time = if total_time == 0.0 { 0.0 } else { total_time };
             output.push_str("# HELP oxo_flow_total_duration_seconds Total execution time.\n");
             output.push_str("# TYPE oxo_flow_total_duration_seconds gauge\n");
             output.push_str(&format!(
@@ -5157,8 +5194,9 @@ mod tests {
     fn mark_completed_quiet_preserves_measured_benchmark() {
         // The "outputs up-to-date" skip path re-completes a rule with a
         // synthetic 0.0s placeholder; that must not overwrite the real
-        // benchmark (Dashboard Total Runtime and Prometheus duration gauges
-        // sum these records).
+        // benchmark (Dashboard Total Runtime, `status --timing`, and
+        // Prometheus duration gauges read these records; the synthetic
+        // placeholder is filtered out by `is_synthetic_up_to_date`).
         let mut ck = CheckpointState::default();
         ck.mark_completed(
             "fastqc",
@@ -5194,6 +5232,82 @@ mod tests {
             ck.benchmarks["fastqc"].recorded_as.as_deref(),
             Some("outputs up-to-date")
         );
+        assert!(ck.benchmarks["fastqc"].is_synthetic_up_to_date());
+    }
+
+    #[test]
+    fn benchmark_record_classifies_only_up_to_date_markers_as_synthetic() {
+        let bench = |recorded_as: Option<&str>| BenchmarkRecord {
+            rule: "r".into(),
+            wall_time_secs: 12.0,
+            max_memory_mb: None,
+            memory_limit_mb: None,
+            cpu_seconds: None,
+            retries: 0,
+            recorded_as: recorded_as.map(str::to_string),
+        };
+        assert!(bench(Some(OUTPUTS_UP_TO_DATE_MARKER)).is_synthetic_up_to_date());
+        assert!(is_synthetic_recorded_as(Some(OUTPUTS_UP_TO_DATE_MARKER)));
+        // An adopted cluster measurement names its provenance but is real.
+        assert!(!bench(Some("adopted from slurm job 101")).is_synthetic_up_to_date());
+        assert!(!is_synthetic_recorded_as(Some(
+            "adopted from slurm job 101"
+        )));
+        assert!(!bench(None).is_synthetic_up_to_date());
+        assert!(!is_synthetic_recorded_as(None));
+    }
+
+    #[test]
+    fn prometheus_metrics_exclude_synthetic_placeholders_and_keep_adopted_measurements() {
+        let mut ck = CheckpointState::default();
+        ck.mark_completed(
+            "cached",
+            BenchmarkRecord {
+                rule: "cached".into(),
+                wall_time_secs: 0.0,
+                max_memory_mb: None,
+                memory_limit_mb: None,
+                cpu_seconds: None,
+                retries: 0,
+                recorded_as: Some(OUTPUTS_UP_TO_DATE_MARKER.into()),
+            },
+        );
+        let metrics = ck.to_prometheus_metrics();
+        assert!(!metrics.contains("oxo_flow_rule_duration_seconds{rule=\"cached\"}"));
+        assert!(
+            !metrics.contains("oxo_flow_total_duration_seconds"),
+            "a checkpoint with only synthetic placeholders has no measured total: {metrics}"
+        );
+
+        ck.mark_completed(
+            "adopted",
+            BenchmarkRecord {
+                rule: "adopted".into(),
+                wall_time_secs: 12.0,
+                max_memory_mb: None,
+                memory_limit_mb: None,
+                cpu_seconds: None,
+                retries: 0,
+                recorded_as: Some("adopted from slurm job 101".into()),
+            },
+        );
+        ck.mark_completed(
+            "measured",
+            BenchmarkRecord {
+                rule: "measured".into(),
+                wall_time_secs: 2.5,
+                max_memory_mb: None,
+                memory_limit_mb: None,
+                cpu_seconds: None,
+                retries: 0,
+                recorded_as: None,
+            },
+        );
+        let metrics = ck.to_prometheus_metrics();
+        assert!(!metrics.contains("oxo_flow_rule_duration_seconds{rule=\"cached\"}"));
+        assert!(metrics.contains("oxo_flow_rule_duration_seconds{rule=\"adopted\"} 12.000"));
+        assert!(metrics.contains("oxo_flow_rule_duration_seconds{rule=\"measured\"} 2.500"));
+        assert!(metrics.contains("oxo_flow_total_duration_seconds 14.500"));
     }
 
     #[test]

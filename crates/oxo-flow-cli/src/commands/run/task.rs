@@ -530,9 +530,10 @@ pub(crate) async fn execute_rule_task(
                     // of a pre-existing run). A zero-wall
                     // placeholder must never overwrite measured
                     // wall-time history — the Dashboard's
-                    // "Total Runtime" and Prometheus
-                    // oxo_flow_rule_duration_seconds sum these
-                    // records (issue #481).
+                    // "Total Runtime", `status --timing`, and
+                    // Prometheus duration gauges read these
+                    // records, and the marker keeps the
+                    // placeholder out of their sums (issue #481).
                     let mut ck = ctx.checkpoint.lock().await;
                     // Mark the latest attempt as a skip (issue #1371 review
                     // I4) so the ledger does not present the preserved

@@ -248,17 +248,37 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
             }
         },
         EnvAction::Check { workflow, .. } => {
-            let resolver = oxo_flow_core::environment::EnvironmentResolver::new();
-
             match workflow {
                 Some(wf_path) => {
                     // Validate each rule's declared environment in the workflow.
-                    let config = WorkflowConfig::from_file(&wf_path)
-                        .with_context(|| format!("failed to parse {}", wf_path.display()))?;
-                    // Issue #1605: `env check` resolves backends the way a run
-                    // would, including the operator preference list.
-                    let operator_prefer =
-                        crate::commands::env_prefer::resolve_operator_prefer(&config)?;
+                    // A load failure keeps the one-document `--json` contract:
+                    // missing file → NOT_FOUND, syntax error → PARSE, invalid
+                    // operator preference → ERROR (shared mapping with
+                    // `env list`).
+                    let loaded = WorkflowConfig::from_file(&wf_path)
+                        .with_context(|| format!("failed to parse {}", wf_path.display()))
+                        .and_then(|config| {
+                            // Issue #1605: `env check` resolves backends the way
+                            // a run would, including the operator preference
+                            // list.
+                            let operator_prefer =
+                                crate::commands::env_prefer::resolve_operator_prefer(&config)?;
+                            Ok((config, operator_prefer))
+                        });
+                    let (config, operator_prefer) = match loaded {
+                        Ok(loaded) => loaded,
+                        Err(error) => {
+                            if json {
+                                crate::commands::json_error::emit(
+                                    "env check",
+                                    crate::commands::json_error::code_for(&error, "ERROR"),
+                                    &format!("{error:#}"),
+                                    serde_json::json!({"workflow": wf_path.display().to_string()}),
+                                );
+                            }
+                            return Err(error);
+                        }
+                    };
                     let resolver = oxo_flow_core::environment::EnvironmentResolver::new()
                         .with_operator_prefer(operator_prefer.clone());
 
@@ -343,7 +363,8 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                     // No workflow provided: report global backend availability.
                     // Issue #1656 review: availability and resolved-binary
                     // probes run on the blocking pool, not the async worker.
-                    let resolver = std::sync::Arc::new(resolver);
+                    let resolver =
+                        std::sync::Arc::new(oxo_flow_core::environment::EnvironmentResolver::new());
                     let probe_resolver = std::sync::Arc::clone(&resolver);
                     let backends =
                         tokio::task::spawn_blocking(move || backend_rows(&probe_resolver))

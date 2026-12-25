@@ -397,7 +397,7 @@ oxo-flow report --run results/experiment1 --resource-ledger -f csv -o ledger.csv
 
 #### 未知绝非零 {#unknown-is-never-zero}
 
-每个指标均可选。后端未报告时，JSON 省略字段、CSV 留空——绝不写 `0`，因为那声称有人测量过。`source` 始终存在，说明谁报告了什么：`backend`（执行后端）、`tool`（应答程序）、可选 `version`、可选 `note`（解释缺失）、`raw_fields`——存储自身的原始值，按键排序，供审计转换。检查点从未测量的规则（旧检查点、从未执行的规则）携带 `unknown` source 和说明，而非看似合理的数字。`recorded_as` 标记合成的“输出已最新”完成：规则本次未执行，因此所有指标均缺失——包括先前尝试陈旧记录可能携带的 I/O——source 说明会指出。
+每个指标均可选。后端未报告时，JSON 省略字段、CSV 留空——绝不写 `0`，因为那声称有人测量过。`source` 始终存在，说明谁报告了什么：`backend`（执行后端）、`tool`（应答程序）、可选 `version`、可选 `note`（解释缺失）、`raw_fields`——存储自身的原始值，按键排序，供审计转换。检查点从未测量的规则（旧检查点、从未执行的规则）携带 `unknown` source 和说明，而非看似合理的数字。`recorded_as` 标记合成的“输出已最新”完成：规则本次未执行，因此所有指标均缺失——包括先前尝试陈旧记录可能携带的 I/O——source 说明会指出。另一种 `recorded_as` 值 `adopted from <backend> job <id>` 表示从调度器接管的集群完成（见 [`resume`](resume.md)）；其耗时是真实测量，因此会被报告，且除非最新尝试为最新跳过，该规则计入已执行。
 
 检查点跨调用共享，因此账本划定显式调用边界。每次 `run`（本地或集群）开始时，将所有已有尝试记录的规则标记为**本次调用未执行**（`skipped_attempts` 保存在 `rule_runs` 旁而非其中，以保留最后一次真实执行的退出码、命令、尾部和时间）。终止尝试清除标记；跳过重写标记；中途崩溃保留标记（该调用未完成规则）。这覆盖：
 

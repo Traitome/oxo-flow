@@ -1163,7 +1163,11 @@ pub fn snapshot_report(
     });
     std::fs::write(&index_path, serde_json::to_string_pretty(&entries)?)?;
 
-    eprintln!("{} Report snapshot: {}", "✓".green(), path.display());
+    // --quiet omits the confirmation line (the snapshot is still written;
+    // snapshot failures stay visible as warnings at the call sites).
+    if !crate::commands::is_quiet() {
+        eprintln!("{} Report snapshot: {}", "✓".green(), path.display());
+    }
     Ok(path)
 }
 
@@ -1244,7 +1248,8 @@ fn write_r_data(
                     // Synthetic up-to-date records (issue #324 F-1) carry a
                     // 0.0 placeholder, not a measurement — show "-" like
                     // un-benchmarked failed rules instead of a fake 0.0.
-                    if b.recorded_as.is_some() {
+                    // Adopted cluster benchmarks are measured wall times.
+                    if b.is_synthetic_up_to_date() {
                         "-".to_string()
                     } else {
                         b.wall_time_secs.to_string()
@@ -1441,13 +1446,22 @@ fn print_checkpoint_diff(
     for name in bench_names {
         let now = &current.benchmarks[&name];
         let before = &other.benchmarks[&name];
-        if now.wall_time_secs != before.wall_time_secs {
+        // A synthetic "outputs up-to-date" placeholder is not a measurement;
+        // render it `-` so a placeholder↔measurement change never reads as a
+        // wall-time delta from 0.00s (adopted cluster benchmarks are real).
+        let wall = |b: &oxo_flow_core::executor::BenchmarkRecord| {
+            if b.is_synthetic_up_to_date() {
+                "-".to_string()
+            } else {
+                format!("{:.2}s", b.wall_time_secs)
+            }
+        };
+        let now_wall = wall(now);
+        let before_wall = wall(before);
+        if now_wall != before_wall {
             lines.push((
                 '~',
-                format!(
-                    "benchmark {name}: wall time {:.2}s → {:.2}s",
-                    before.wall_time_secs, now.wall_time_secs
-                ),
+                format!("benchmark {name}: wall time {before_wall} → {now_wall}"),
             ));
         }
         if now.max_memory_mb != before.max_memory_mb {
@@ -2178,7 +2192,15 @@ fn build_interpretation_prompt(
 
     let benchmarks: Vec<String> = checkpoint
         .map(|cp| {
-            let mut names: Vec<&String> = cp.benchmarks.keys().collect();
+            // Synthetic "outputs up-to-date" placeholders are not
+            // measurements; feeding them to the model as `0.0s` would dress
+            // up a bookkeeping marker as a timing.
+            let mut names: Vec<&String> = cp
+                .benchmarks
+                .iter()
+                .filter(|(_, b)| !b.is_synthetic_up_to_date())
+                .map(|(name, _)| name)
+                .collect();
             names.sort_unstable();
             names
                 .into_iter()
@@ -2513,6 +2535,43 @@ mod tests {
         let cp = oxo_flow_core::executor::CheckpointState::new();
         let (_, user) = build_interpretation_prompt(&config, Some(&cp));
         assert!(user.contains("no per-rule execution records available"));
+    }
+
+    #[test]
+    fn interpretation_prompt_excludes_synthetic_placeholders_but_keeps_adopted_measurements() {
+        use oxo_flow_core::executor::checkpoint::BenchmarkRecord;
+        let config = config_for(
+            "[workflow]\nname = \"t\"\nversion = \"0.1\"\n\n[[rules]]\nname = \"align\"\nshell = \"true\"\n",
+        );
+        let mut cp = oxo_flow_core::executor::CheckpointState::new();
+        let bench = |rule: &str, wall: f64, recorded_as: Option<&str>| BenchmarkRecord {
+            rule: rule.to_string(),
+            wall_time_secs: wall,
+            max_memory_mb: None,
+            memory_limit_mb: None,
+            cpu_seconds: None,
+            retries: 0,
+            recorded_as: recorded_as.map(str::to_string),
+        };
+        cp.benchmarks.insert(
+            "cached".into(),
+            bench("cached", 0.0, Some("outputs up-to-date")),
+        );
+        cp.benchmarks.insert(
+            "adopted".into(),
+            bench("adopted", 12.0, Some("adopted from slurm job 101")),
+        );
+        cp.benchmarks
+            .insert("local".into(), bench("local", 2.5, None));
+
+        let (_, user) = build_interpretation_prompt(&config, Some(&cp));
+
+        assert!(user.contains("- adopted: 12.0s"), "got: {user}");
+        assert!(user.contains("- local: 2.5s"), "got: {user}");
+        assert!(
+            !user.contains("cached"),
+            "synthetic placeholder must not be reported as a timing: {user}"
+        );
     }
 
     #[test]

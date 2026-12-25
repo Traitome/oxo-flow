@@ -869,8 +869,10 @@ document is the shared failure envelope and the command exits 1:
 }
 ```
 
-`code` is `PARSE` for workflow parse/deserialization failures (the same code
-`validate --json` and `lint --json` report) and `ERROR` for other pre-plan
+`code` is `NOT_FOUND` when the workflow file does not exist (a typo'd path
+is never mislabeled as a syntax problem), `PARSE` for workflow
+parse/deserialization failures (the same codes `validate --json` and
+`lint --json` report) and `ERROR` for other pre-plan
 failures, including an unknown trailing `--flag` (the override parser's
 error is wrapped in the envelope). A `--json` placed after trailing
 override tokens is still recognized as the global flag for the envelope;

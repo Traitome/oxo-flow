@@ -187,6 +187,25 @@ Thumbs.db
         std::fs::write(&gitignore_path, gitignore_content)?;
     }
 
+    // Agent docs are scaffolded only on request: AGENTS.md is an editable
+    // project file, so init never overwrites it (no force here) even when
+    // --force refreshed the workflow itself.
+    if agent {
+        if !crate::commands::is_quiet() {
+            eprintln!(
+                "\n  {} Scaffolding agent docs (AGENTS.md, CLAUDE.md, SKILL.md):",
+                "Agent docs:".bold().cyan()
+            );
+        }
+        crate::commands::agent_docs::write_agent_docs(&project_dir, false, Some(&name))?;
+    }
+
+    // --quiet omits the scaffold listing and next steps
+    // (docs/commands/init.md); the created files are the command's result.
+    if crate::commands::is_quiet() {
+        return Ok(());
+    }
+
     eprintln!(
         "{} Created new project at {}",
         "✓".green().bold(),
@@ -199,16 +218,6 @@ Thumbs.db
     eprintln!("  {}/example.sh", scripts_dir.display());
     eprintln!("  {}", input_path.display());
     eprintln!("  {}", gitignore_path.display());
-    // Agent docs are scaffolded only on request: AGENTS.md is an editable
-    // project file, so init never overwrites it (no force here) even when
-    // --force refreshed the workflow itself.
-    if agent {
-        eprintln!(
-            "\n  {} Scaffolding agent docs (AGENTS.md, CLAUDE.md, SKILL.md):",
-            "Agent docs:".bold().cyan()
-        );
-        crate::commands::agent_docs::write_agent_docs(&project_dir, false, Some(&name))?;
-    }
 
     eprintln!(
         "\n  {} To run your first workflow:",
@@ -517,8 +526,13 @@ const TEMPLATE_AUX_FILES: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Match an embedded template by exact stem or `_<name>` suffix (the same
-/// rules the filesystem scan used); exact matches win.
+/// Match an embedded template by its exact stem (`03_parallel_samples`) or
+/// its descriptive name — the stem without the numeric prefix
+/// (`parallel_samples`, the workflow name the generated file gets).
+///
+/// Partial suffixes are NOT aliases (issue #1707): `rnaseq` used to match
+/// `09_single_cell_rnaseq` simply because that stem ends with `_rnaseq`.
+/// An unknown name now gets nearest-name suggestions instead.
 fn find_embedded_template<'a>(
     gallery: &'a [(&'a str, &'a str)],
     template_name: &str,
@@ -531,8 +545,53 @@ fn find_embedded_template<'a>(
             gallery
                 .iter()
                 .copied()
-                .find(|(stem, _)| stem.ends_with(&format!("_{template_name}")))
+                .find(|(stem, _)| descriptive_name_from_stem(stem) == template_name)
         })
+}
+
+/// Canonical stems that plausibly answer a mistyped `template <NAME>`
+/// (issue #1707), mirroring the `debug -r` typo convention: names whose
+/// descriptive name (or full stem, for a numeric prefix like `09`)
+/// contains the query rank first, then names within a three-edit distance.
+/// At most `limit` stems are returned, sorted within each tier.
+fn suggest_templates(gallery: &[(&str, &str)], template_name: &str, limit: usize) -> Vec<String> {
+    const MAX_EDIT_DISTANCE: usize = 3;
+    let query = template_name.to_ascii_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let mut containing: Vec<&str> = Vec::new();
+    let mut near: Vec<(usize, &str)> = Vec::new();
+    for (stem, _) in gallery {
+        let descriptive = descriptive_name_from_stem(stem).to_ascii_lowercase();
+        let stem_lower = stem.to_ascii_lowercase();
+        // Single-character queries match almost every name — not a hint.
+        let contains =
+            query.len() >= 2 && (descriptive.contains(&query) || stem_lower.contains(&query));
+        if contains {
+            containing.push(stem);
+            continue;
+        }
+        // Compare against both the descriptive name and the full stem so a
+        // mistyped numeric prefix (`03_paralel_samples`) still finds its
+        // canonical stem.
+        let distance =
+            oxo_flow_core::config::edit_distance(&query, &descriptive, MAX_EDIT_DISTANCE).min(
+                oxo_flow_core::config::edit_distance(&query, &stem_lower, MAX_EDIT_DISTANCE),
+            );
+        if distance <= MAX_EDIT_DISTANCE {
+            near.push((distance, stem));
+        }
+    }
+    containing.sort_unstable();
+    containing.truncate(limit);
+    near.sort_unstable();
+    near.truncate(limit.saturating_sub(containing.len()));
+    containing
+        .into_iter()
+        .chain(near.into_iter().map(|(_, stem)| stem))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Extract a display title and one-line description from the leading comments
@@ -578,11 +637,18 @@ fn substitute_workflow_name(content: &str, new_name: &str) -> String {
 }
 
 /// Derive a "descriptive name" from the file stem by stripping a leading
-/// `XX_` number prefix (e.g. `01_hello_world` -> `hello_world`).
+/// `XX_` number prefix (e.g. `01_hello_world` -> `hello_world`). Only a
+/// non-empty all-digit prefix counts as numeric — a stem such as
+/// `foo_bar` keeps its full name rather than aliasing to `bar`.
 fn descriptive_name_from_stem(stem: &str) -> String {
-    stem.split_once('_')
-        .map(|(_, rest)| rest.to_string())
-        .unwrap_or_else(|| stem.to_string())
+    match stem.split_once('_') {
+        Some((prefix, rest))
+            if !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            rest.to_string()
+        }
+        _ => stem.to_string(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -698,11 +764,22 @@ fn copy_template_aux(template_stem: &str, dest_dir: &Path) -> Result<Vec<String>
 fn apply_template(template_name: &str, output: Option<PathBuf>) -> Result<()> {
     let (template_stem, content) = match find_embedded_template(EMBEDDED_GALLERY, template_name) {
         Some(found) => found,
-        None => anyhow::bail!(
-            "template '{}' not found.\n  \
-             Use 'oxo-flow template' to list available templates.",
-            template_name
-        ),
+        None => {
+            let suggestions = suggest_templates(EMBEDDED_GALLERY, template_name, 5);
+            if suggestions.is_empty() {
+                anyhow::bail!(
+                    "template '{}' not found.\n  \
+                     Use 'oxo-flow template' to list available templates.",
+                    template_name
+                );
+            }
+            anyhow::bail!(
+                "template '{}' not found — did you mean: {}?\n  \
+                 Use 'oxo-flow template' to list available templates.",
+                template_name,
+                suggestions.join(", ")
+            );
+        }
     };
 
     // Derive the new workflow name from the file stem (strip number prefix)
@@ -992,14 +1069,58 @@ mod tests {
     }
 
     #[test]
-    fn apply_template_embedded_matches_by_stem_and_suffix() {
-        // The same matching rules as the old filesystem scan: exact stem or
-        // `_<name>` suffix.
+    fn apply_template_embedded_matches_by_stem_and_descriptive_name() {
+        // Exact stem or the stem's descriptive name (numeric prefix
+        // stripped) — never a partial suffix (issue #1707).
         let gallery: Vec<(&str, &str)> = EMBEDDED_GALLERY.iter().map(|(s, c)| (*s, *c)).collect();
         let exact = find_embedded_template(&gallery, "03_parallel_samples");
         assert_eq!(exact.unwrap().0, "03_parallel_samples");
-        let by_suffix = find_embedded_template(&gallery, "parallel_samples");
-        assert_eq!(by_suffix.unwrap().0, "03_parallel_samples");
+        let by_descriptive = find_embedded_template(&gallery, "parallel_samples");
+        assert_eq!(by_descriptive.unwrap().0, "03_parallel_samples");
+        let descriptive = find_embedded_template(&gallery, "single_cell_rnaseq");
+        assert_eq!(descriptive.unwrap().0, "09_single_cell_rnaseq");
         assert!(find_embedded_template(&gallery, "no_such_template").is_none());
+        // `rnaseq` is a tail of TWO stems, not a descriptive name: it must
+        // not silently resolve to `09_single_cell_rnaseq` any more.
+        assert!(find_embedded_template(&gallery, "rnaseq").is_none());
+        assert!(find_embedded_template(&gallery, "quantification").is_none());
+    }
+
+    #[test]
+    fn suggest_templates_names_near_misses_and_numeric_prefixes() {
+        // `rnaseq` appears in two descriptive names — both are offered.
+        let rnaseq = suggest_templates(EMBEDDED_GALLERY, "rnaseq", 5);
+        assert_eq!(
+            rnaseq,
+            vec!["06_rnaseq_quantification", "09_single_cell_rnaseq"]
+        );
+        // A numeric prefix prefix-matches exactly the stem that carries it.
+        assert_eq!(
+            suggest_templates(EMBEDDED_GALLERY, "09", 5),
+            vec!["09_single_cell_rnaseq"]
+        );
+        // A typo within three edits of a descriptive name is offered.
+        let typo = suggest_templates(EMBEDDED_GALLERY, "paralel_samples", 5);
+        assert!(
+            typo.contains(&"03_parallel_samples".to_string()),
+            "{typo:?}"
+        );
+        // A mistyped numeric prefix still finds the canonical stem.
+        let prefixed_typo = suggest_templates(EMBEDDED_GALLERY, "03_paralel_samples", 5);
+        assert!(
+            prefixed_typo.contains(&"03_parallel_samples".to_string()),
+            "{prefixed_typo:?}"
+        );
+        // Only a numeric prefix is stripped as a descriptive name.
+        assert_eq!(
+            descriptive_name_from_stem("03_parallel_samples"),
+            "parallel_samples"
+        );
+        assert_eq!(descriptive_name_from_stem("hello_world"), "hello_world");
+        // Nothing close: no suggestions rather than a flood.
+        assert!(suggest_templates(EMBEDDED_GALLERY, "zzzzzz", 5).is_empty());
+        // The limit holds across both tiers.
+        assert!(suggest_templates(EMBEDDED_GALLERY, "a", 5).is_empty());
+        assert!(suggest_templates(EMBEDDED_GALLERY, "variant", 1).len() <= 1);
     }
 }
