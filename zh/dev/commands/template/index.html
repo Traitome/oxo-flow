@@ -4389,6 +4389,7 @@
 </span></code></pre></div>
 <h2 id="description">说明<a class="headerlink" href="#description" title="Permanent link">#</a></h2>
 <p>不带参数调用时列出可用模板。提供模板名称时，基于该模板生成 <code>.oxoflow</code> 文件，并适当替换工作流名称。</p>
+<p><code>TEMPLATE</code> 按精确文件名主干（<code>03_parallel_samples</code>）或其描述性名称（去掉数字前缀后的主干，<code>parallel_samples</code>）匹配。部分后缀不是别名：<code>rnaseq</code> 会被拒绝，而不会静默解析到两个 RNA-seq 模板之一，并且错误会列出最接近的主干（<code>did you mean: 06_rnaseq_quantification, 09_single_cell_rnaseq?</code>）。</p>
 <p>模板来自<a href="../../gallery/">工作流画廊</a>，从单规则 hello-world 到参考规模的多组学流水线不等。画廊在构建时嵌入二进制，因此无论从发布版安装还是从源码检出运行，行为均相同。</p>
 <p>引用辅助文件的模板会将它们复制到生成工作流旁，使生成流水线立即可完整运行。这包括报告脚本和报告模板（<code>09_single_cell_rnaseq</code>、<code>11_conditional_workflow</code>、<code>14_paired_experiment_control</code>、<code>15_paired_experiment_control_pairs</code>），以及模板 04-15 中由 <code>conda = "envs/..."</code> 引用的 conda 环境定义。</p>
 <h2 id="options">选项<a class="headerlink" href="#options" title="Permanent link">#</a></h2>

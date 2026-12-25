@@ -4536,8 +4536,8 @@ environment_prefer</code>，问题 #1605）下的静态选择。<code>env check<
 </span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">  </span><span class="p">]</span>
 </span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="p">}</span>
 </span></code></pre></div>
-<p>参考构建环境由同一门禁验证，即使列表行是按规则给出的。解析错误和无效的操作员偏好列表
-在 <code>--json</code> 下使用相同的信封（<code>PARSE</code> / <code>ERROR</code>）。</p>
+<p>参考构建环境由同一门禁验证，即使列表行是按规则给出的。缺失的工作流文件（<code>NOT_FOUND</code>）、解析错误（<code>PARSE</code>）
+和无效的操作员偏好列表（<code>ERROR</code>）在 <code>--json</code> 下使用相同的信封。</p>
 <h3 id="env-check"><code>env check</code><a class="headerlink" href="#env-check" title="Permanent link">#</a></h3>
 <p>检查工作流文件中声明的所有环境是否有效，以及其后端是否可用。每条规则的环境按运行使用的相同优先级解析（<code>env_group</code> → 规则 <code>environment</code> → <code>[defaults] environment</code>），并使用与 <code>run</code> 相同的 <code>prefer</code> / 操作员偏好规则进行选择。因此，继承默认值的规则会针对实际执行的后端进行验证。</p>
 <p>对于 <code>modules</code> 后端，检查是主机感知的，并在与执行相同的规则
@@ -4592,7 +4592,7 @@ shell 环境策略下运行（<code>env_clear</code> + <code>PATH</code>/<code>H
 </span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>  ✗ docker (not found)
 </span></code></pre></div>
 <p><strong><code>--json</code> 输出</strong>：使用 <code>--json</code> 时，<code>env check</code> 会输出一份
-文档，其中包含每条规则的判定（<code>rules[].ok</code>，以及规则失败时的 <code>rules[].error</code>）和顶层的 <code>all_ok</code> 摘要。退出码会保留：失败的检查仍以 <code>1</code> 退出，因此 <code>all_ok</code> 与进程状态一致。</p>
+文档，其中包含每条规则的判定（<code>rules[].ok</code>，以及规则失败时的 <code>rules[].error</code>）和顶层的 <code>all_ok</code> 摘要。退出码会保留：失败的检查仍以 <code>1</code> 退出，因此 <code>all_ok</code> 与进程状态一致。无法加载工作流时（文件缺失 → <code>NOT_FOUND</code>、TOML 语法错误 → <code>PARSE</code>、无效的操作员偏好列表 → <code>ERROR</code>），<code>env check --json</code> 与 <code>env list</code> 一样输出包含 <code>errors[]</code> 的共享失败信封，而不是伪造判定文档。静态 E026 问题（多后端未声明 <code>prefer</code>、<code>prefer</code> 无效、<code>modules</code> 与其他后端混用、操作员偏好排除全部声明后端）仍按上述方式作为逐规则检查结果报告：相应规则 <code>ok</code> 为 <code>false</code>、<code>all_ok</code> 为 <code>false</code>、退出码 <code>1</code>。</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--json
 </span></code></pre></div>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="p">{</span>

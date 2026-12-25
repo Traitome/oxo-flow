@@ -4726,6 +4726,7 @@
 <h3 id="invalid-toml-syntax">TOML 语法无效<a class="headerlink" href="#invalid-toml-syntax" title="Permanent link">#</a></h3>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>✗ pipeline.oxoflow — parse error in pipeline.oxoflow: TOML parse error at line 15, column 1
 </span></code></pre></div>
+<p>在 <code>--json</code> 下，同一失败报告为 <code>valid: false</code>，<code>errors</code> 中仅有一个条目：语法/反序列化错误的 <code>code</code> 为 <code>PARSE</code>，工作流文件不存在时为 <code>NOT_FOUND</code>（与 <code>lint --json</code> 和 <code>dry-run --json</code> 报告相同的代码，因此拼错的路径绝不会被误标为语法问题）。消息携带解析器的细节。</p>
 <h3 id="circular-dependency">循环依赖<a class="headerlink" href="#circular-dependency" title="Permanent link">#</a></h3>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>  error [E006]: DAG error: cycle detected in workflow DAG: align → sort_bam → align
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    hint: check for circular dependencies between rules
