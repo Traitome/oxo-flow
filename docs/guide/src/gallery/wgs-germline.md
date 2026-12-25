@@ -20,24 +20,37 @@ graph TD
     C --> D[base_recalibration]
     D --> E[haplotype_caller]
     E --> F[combine_gvcfs]
-    F --> G[genotype_gvcfs]
+    E --> G[genotype_gvcfs]
+    F --> G
     G --> H[vqsr_snps]
     G --> I[apply_vqsr_snps]
     H --> I
     I --> J[vqsr_indels]
-    J --> K[apply_vqsr_indels]
+    I --> K[apply_vqsr_indels]
+    J --> K
     K --> L[annotate_variants]
 ```
 
-Edges are shown as realized after per-sample expansion (for example,
-`haplotype_caller` → `combine_gvcfs` exists because `expand_inputs`
-resolves the three per-sample GVCFs). Note that the unexpanded template
-DAG (`oxo-flow graph`) already contains this edge — the rule
-declaration `combine_gvcfs [depends: haplotype_caller]` shows that
-`expand_inputs` patterns register template-level dataflow even before
-per-sample paths materialize. See
-[Fan-out vs Fan-in](../reference/wildcards.md#fan-out-vs-fan-in) for
-how the two expansion mechanisms differ.
+This is the **template DAG** — the unexpanded graph `oxo-flow graph` prints
+(one node per `[[rules]]` entry). Edges come from input/output matching, the
+`expand_inputs` pattern of `combine_gvcfs`, and `depends_on`; run
+`oxo-flow graph --expanded` or `dry-run` for the expanded runtime DAG. Two
+details are worth reading carefully:
+
+- `haplotype_caller` → `genotype_gvcfs` exists **only in the template graph**.
+  `genotype_gvcfs` reads the concrete path `variants/cohort.g.vcf.gz`, and
+  template-level inference compares concrete inputs against each producer's
+  output template `variants/{sample}.g.vcf.gz` by best-effort regex matching,
+  so it links the per-sample caller directly. After per-sample expansion the
+  cohort GVCF is produced by `combine_gvcfs`, and `genotype_gvcfs` depends on
+  `combine_gvcfs` alone.
+- `apply_vqsr_snps` → `vqsr_indels` and the direct `apply_vqsr_snps` →
+  `apply_vqsr_indels` edge both exist: `vqsr_indels` reads the SNP-filtered VCF
+  (`apply_vqsr_snps`), and `apply_vqsr_indels` reads that VCF plus the INDEL
+  model that `vqsr_indels` builds.
+
+See [Fan-out vs Fan-in](../reference/wildcards.md#fan-out-vs-fan-in) for how
+the two expansion mechanisms differ.
 
 **Steps:**
 

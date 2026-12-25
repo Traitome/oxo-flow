@@ -20,12 +20,13 @@ graph TD
     F[fastp] --> A[bwa_align]
     A --> MD[mark_duplicates]
     MD --> BR[base_recalibrator]
-    BR --> AB[apply_bqsr]
+    MD --> AB[apply_bqsr]
+    BR --> AB
     AB --> HC[haplotype_caller]
     Q[fastqc]
 ```
 
-三个样本（`NA12878`、`NA12891`、`NA12892`）将每条规则展开为三个并行实例。主干是一条严格的六阶段链，终止于 HaplotypeCaller；`fastqc` 是独立质控规则，没有下游使用方 —— 它独立于该链运行。
+三个样本（`NA12878`、`NA12891`、`NA12892`）将每条规则展开为三个并行实例。主干是一条严格的六阶段链，终止于 HaplotypeCaller；`apply_bqsr` 同时需要去重后的 BAM（`mark_duplicates`）和重校准表（`base_recalibrator`），因此 `mark_duplicates` 有两条出边。`fastqc` 是独立质控规则，读取原始 reads，且没有下游使用方 —— 它独立于该链运行。
 
 ## 工作流定义 {#workflow-definition}
 

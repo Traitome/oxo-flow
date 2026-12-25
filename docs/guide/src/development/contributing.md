@@ -62,7 +62,7 @@ make ci
 #       truthset-stamp, secrets scan, docs build, docs-lint,
 #       frontend-lint (eslint + `tsc -b` SPA typecheck),
 #       eval-tests, eval-lint, provenance-check, reports-regen, claims-check,
-#       bench-docs-check, extension-test
+#       docs-diagrams-check, bench-docs-check, extension-test
 ```
 
 ---
@@ -144,6 +144,7 @@ All required checks must pass:
 - [x] `provenance-check` (publication artifacts carry provenance)
 - [x] `reports-regen` (checked-in reports regenerate from their harnesses)
 - [x] `claims-check` (quantitative and maturity claims — including the governed BioType, cross-architecture, AI-ablation, and import primary results — match their machine-readable sources, registry in `docs/claims.json`)
+- [x] `docs-diagrams-check` (every pipeline Mermaid diagram in the gallery and tutorial pages matches the DAG the built CLI prints — `oxo-flow graph -f mermaid`, or `--expanded` where the page documents the expanded runtime DAG)
 - [x] `extension-test` (VS Code extension fast gate)
 
 ### 4. Commit with Conventional Commits

@@ -72,13 +72,15 @@ staged ([details](index.md#reading-the-example-output)).
 
 ```mermaid
 graph TD
-    A1[preprocess<br/>sample=sampleA] --> B1[analyze<br/>sample=sampleA]
-    A2[preprocess<br/>sample=sampleB] --> B2[analyze<br/>sample=sampleB]
-    A3[preprocess<br/>sample=sampleC] --> B3[analyze<br/>sample=sampleC]
+    A1[preprocess_all_sampleA] --> B1[analyze_all_sampleA]
+    A2[preprocess_all_sampleB] --> B2[analyze_all_sampleB]
+    A3[preprocess_all_sampleC] --> B3[analyze_all_sampleC]
     B1 --> C[aggregate]
     B2 --> C
     B3 --> C
 ```
+
+This diagram shows the **expanded** runtime DAG (`oxo-flow graph --expanded`: 7 rules, 6 dependencies) — the template graph (`oxo-flow graph`) has 3 rules and 2 dependencies, `preprocess → analyze → aggregate`. Instance names carry the `[[sample_groups]]` group name (`all`) between the rule name and the sample value: `preprocess_all_sampleA`. `aggregate` has no wildcard paths, so it stays a single instance that depends on all three `analyze_*` tasks.
 
 ## What's Next?
 

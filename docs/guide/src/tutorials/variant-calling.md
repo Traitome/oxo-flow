@@ -10,16 +10,16 @@ The pipeline follows the GATK best-practices workflow for paired tumor-normal ca
 
 ```mermaid
 graph TD
-    A[fastp: trim reads] --> B[bwa mem: align]
-    B --> C[samtools: sort & index]
-    C --> D[GATK MarkDuplicates]
-    D --> E[GATK BaseRecalibrator]
-    E --> F[GATK ApplyBQSR]
-    F --> G[GATK Mutect2: paired tumor-normal]
-    G --> H[GATK FilterMutectCalls]
+    A["trim_reads (fastp, tumor + normal)"] --> B["align (bwa mem + samtools sort/index)"]
+    B --> C["mark_duplicates (GATK MarkDuplicates)"]
+    C --> D["base_recalibration (GATK BaseRecalibrator)"]
+    C --> E["apply_bqsr (GATK ApplyBQSR)"]
+    D --> E
+    E --> F["mutect2 (GATK Mutect2, paired tumor-normal)"]
+    F --> G["filter_variants (GATK FilterMutectCalls)"]
 ```
 
-Every rule applies to **both** the tumor and the normal sample — `[[pairs]]` drives the expansion automatically.
+Each node is one `[[rules]]` entry of the workflow below, with the tool it runs. Every rule is defined once and `[[pairs]]` expands it per pair (2 pairs → 14 instances). Each instance handles **both** samples of its pair: the pre-processing rules run on the tumor and the normal within one shell, `align` pipes `bwa mem` into `samtools sort` and indexes the BAM, and BQSR is split across two rules — `apply_bqsr` depends on both `mark_duplicates` (deduplicated BAM) and `base_recalibration` (recalibration tables).
 
 ---
 

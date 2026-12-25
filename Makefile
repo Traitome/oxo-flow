@@ -1,10 +1,10 @@
-.PHONY: ci fmt clippy unwrap-tripwire build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative bench-execution bench-execution-check bench-poll bench-poll-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint docs-i18n-check frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
+.PHONY: ci fmt clippy unwrap-tripwire build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative bench-execution bench-execution-check bench-poll bench-poll-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check docs-diagrams-check secrets docs docs-lint docs-i18n-check frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
 
 ## Run all local CI quality-gate checks. Same gates as the "Test" job in
 ## ci.yml, but the invocations are not identical: `test` runs single-threaded
 ## (--test-threads=1, deterministic locally; CI runs the default parallelism)
 ## and `frontend-lint` uses `npm install` where CI uses `npm ci`.
-ci: fmt clippy unwrap-tripwire build test schema-drift skill-drift version-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check secrets docs docs-lint docs-i18n-check frontend-lint eval-tests eval-lint provenance-check reports-regen bench-docs-check extension-test
+ci: fmt clippy unwrap-tripwire build test schema-drift skill-drift version-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check docs-diagrams-check secrets docs docs-lint docs-i18n-check frontend-lint eval-tests eval-lint provenance-check reports-regen bench-docs-check extension-test
 
 fmt:
 	cargo fmt -- --check
@@ -110,6 +110,19 @@ truthset-stamp:
 claims-check: build
 	@cargo build --quiet -p oxo-flow-web --example openapi_counts
 	@python3 -I scripts/check-doc-claims.py
+
+## Documentation-diagram drift gate: every pipeline Mermaid diagram in the
+## gallery and tutorial pages (the "Pipeline Overview" boxes) must match the
+## DAG the built CLI prints (`oxo-flow graph -f mermaid`, or `--expanded`
+## where the page documents the expanded runtime DAG). The diagrams are
+## hand-maintained copies of the workflow DAG and have silently dropped
+## edges and producers before; scripts/check_doc_diagrams.py derives the
+## expected topology from the engine, so a workflow change that alters the
+## DAG fails here until the diagram and its prose are updated. Runs after
+## `build`; negative-control unit tests run first.
+docs-diagrams-check: build
+	@python3 -I -m unittest discover -s scripts/tests -p 'test_doc_diagrams.py'
+	@python3 -I scripts/check_doc_diagrams.py
 
 ## Secret-scanning gate over the git history and working tree (config in
 secrets:

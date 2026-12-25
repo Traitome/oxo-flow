@@ -18,7 +18,8 @@ graph TD
     C --> E[classify_taxonomy]
     C --> F[build_tree]
     C --> G[export_biom]
-    F --> H[core_diversity]
+    C --> H[core_diversity]
+    F --> H
 ```
 
 **Steps:**

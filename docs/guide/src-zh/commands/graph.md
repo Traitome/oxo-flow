@@ -129,7 +129,7 @@ oxo-flow graph pipeline.oxoflow -f metro --granularity process -o tools.mmd
 
 ### 查看展开后的运行时 DAG {#view-the-expanded-runtime-dag}
 
-默认情况下，`graph` 显示模板 DAG——每个 `[[rules]]` 块一个节点，并包含所有声明的数据流边（`input` 路径和 `expand_inputs` 模式均如此）。使用 `--expanded` 可显示经过通配符、样本和分散展开后的实际运行时 DAG：每个生成的任务都会成为自己的节点（规则名会获得 `_<group>_<sample>` 或 `_<pair_id>` 后缀）。目录页面渲染模板 DAG——它是稳定的概览；展开视图才是完整的运行时真相。
+默认情况下，`graph` 显示模板 DAG——每个 `[[rules]]` 块一个节点，并包含所有声明的数据流边（`input` 路径和 `expand_inputs` 模式均如此）。使用 `--expanded` 可显示经过通配符、样本和分散展开后的实际运行时 DAG：每个生成的任务都会成为自己的节点（规则名会获得 `_<group>_<sample>` 或 `_<pair_id>` 后缀）。多数画廊页面绘制模板 DAG；那三个在正文中说明其图示展示展开运行时 DAG 的页面（`parallel-samples`、`scatter-gather`、`transform-operator`）绘制展开视图。教程概览图（`first-workflow`、`variant-calling`）同样展示模板 DAG——每条规则一个方框。
 
 ```bash
 oxo-flow graph pipeline.oxoflow --expanded

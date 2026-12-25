@@ -72,7 +72,7 @@ graph TD
     B5["variant_calling_chr5"] --> C
 ```
 
-`parallel_qc`（模式 B）以相同方式展开 —— 五个分块规则（`parallel_qc_chr1` … `parallel_qc_chr5`）与上面的 map 规则并行运行，但没有合并步骤；为便于阅读，图中仅展示模式 A 的展开结果。
+本图展示的是**展开后**的运行时 DAG（`oxo-flow graph --expanded`：11 条规则、5 条依赖）。模板图（`oxo-flow graph`）只有 `variant_calling` 和 `parallel_qc` 两条规则且没有边 —— 分块拆分和合并边在展开时才出现。`parallel_qc`（模式 B）以相同方式展开 —— 五个分块规则（`parallel_qc_chr1` … `parallel_qc_chr5`）与上面的 map 规则并行运行，但没有合并步骤，因此为便于阅读，图中仅展示模式 A 的展开结果。
 
 !!! note "实时运行验证结果"
     在与分散-汇集示例相同的模拟五染色体测试数据上，模式 A 的合并输出与工作流 04 的显式汇集路径**逐字节一致**（已通过 md5 验证），模式 B 的逐染色体 flagstat 分块之和恰好等于 BAM 的 reads 总数（5 × 1,470 = 7,350），确认分块划分覆盖了每条 read。

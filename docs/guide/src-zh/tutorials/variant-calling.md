@@ -15,16 +15,16 @@
 
 ```mermaid
 graph TD
-    A[fastp: trim reads] --> B[bwa mem: align]
-    B --> C[samtools: sort & index]
-    C --> D[GATK MarkDuplicates]
-    D --> E[GATK BaseRecalibrator]
-    E --> F[GATK ApplyBQSR]
-    F --> G[GATK Mutect2: paired tumor-normal]
-    G --> H[GATK FilterMutectCalls]
+    A["trim_reads (fastp, tumor + normal)"] --> B["align (bwa mem + samtools sort/index)"]
+    B --> C["mark_duplicates (GATK MarkDuplicates)"]
+    C --> D["base_recalibration (GATK BaseRecalibrator)"]
+    C --> E["apply_bqsr (GATK ApplyBQSR)"]
+    D --> E
+    E --> F["mutect2 (GATK Mutect2, paired tumor-normal)"]
+    F --> G["filter_variants (GATK FilterMutectCalls)"]
 ```
 
-每条规则都同时应用于**肿瘤和正常**样本 —— `[[pairs]]` 自动驱动展开。
+每个节点都是下方工作流中的一个 `[[rules]]` 条目及其运行的工具。每条规则只定义一次，由 `[[pairs]]` 按配对展开（2 对 → 14 个实例）。每个实例处理所属配对的**肿瘤和正常**两个样本：预处理规则在同一个 shell 中分别处理肿瘤与正常，`align` 将 `bwa mem` 管道到 `samtools sort` 并建立索引，BQSR 拆分为两条规则 —— `apply_bqsr` 同时依赖 `mark_duplicates`（去重后的 BAM）与 `base_recalibration`（重校准表）。
 
 ---
 
