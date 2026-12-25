@@ -18,7 +18,7 @@ oxo-flow wait [--workdir DIR] [--checkpoint PATH] [--timeout SECS] [--interval S
 | 选项 | 默认值 | 说明 |
 |---|---|---|
 | `--workdir` | 当前目录 | 要监视的运行目录。运行持有 `.oxo-flow/lock`；后台 PID 文件为 `.oxo-flow/background.pid`；运行结果为 `<checkpoint>.status`（位于检查点旁） |
-| `--checkpoint` | `<workdir>/.oxo-flow/checkpoint.json` | 用于检查最终判定的检查点。与 [`run --checkpoint`](run.md#variant-checkpoints-checkpoint) 配合使用。省略 `--workdir` 时，检查点记录的运行目录提供锁/PID/状态位置；检查点存在前，`wait` 只轮询它（绝不轮询调用方 cwd），即使从未写入检查点，也会立即报告已记录的 `failed` 状态。需要立即等待时传入 `--workdir` |
+| `--checkpoint` | `<workdir>/.oxo-flow/checkpoint.json` | 用于检查最终判定的检查点。与 [`run --checkpoint`](run.md#variant-checkpoints-checkpoint) 配合使用。省略 `--workdir` 时，检查点记录的运行目录提供锁/PID/状态位置；检查点存在前，`wait` 只轮询它（绝不轮询调用方 cwd），即使从未写入检查点，也会立即报告已记录的 `failed` 状态；进程已消失的 `running` 状态会报告为 `failed` 且 `run_state: "running"`（退出码 `1`）。需要立即等待时传入 `--workdir` |
 | `--timeout` | `0` | 放弃前最多等待秒数（`0` = 无超时） |
 | `--interval` | `5` | 检查检查点之间的轮询间隔（秒） |
 
@@ -54,17 +54,17 @@ oxo-flow wait [--workdir DIR] [--checkpoint PATH] [--timeout SECS] [--interval S
 | `status` | 退出码 | `run_state` | 含义 |
 |---|---|---|---|
 | `succeeded` | `0` | `succeeded`（运行状态文件）或 `null`（旧检查点） | 运行记录为 `succeeded`，或没有状态文件的旧检查点中没有失败或在途规则。成功文档的 `failed`/`running` 为空；`skipped_when_false` 列出被 false `when` 门禁跳过的规则，`stale_failed` 列出检查点保留的上次运行失败记录（仅供参考） |
-| `failed` | `1` | `failed`（运行状态文件）、`running`（进程消失后状态仍为 `running`）、`unknown`（观察到活动但从未写入状态文件）或 `null`（旧检查点存在失败或在途规则） | `failed`/`running`/`skipped_when_false` 携带检查点判定；当运行状态为 `failed` 时，`message` 携带记录下来的运行失败文本 |
+| `failed` | `1` | `failed`（运行状态文件）、`running`（进程消失后状态仍为 `running`，包括首个检查点写入之前）、`unknown`（观察到活动但从未写入状态文件）或 `null`（旧检查点存在失败或在途规则） | `failed` 运行状态或旧检查点（`run_state: null`）在 `failed`/`running`/`skipped_when_false` 中携带检查点判定；`running` 或 `unknown` 运行状态报告空的规则列表（运行未记录规则判定——检查点可能缺失或陈旧）。仅当运行状态为 `failed` 时，`message` 携带记录下来的运行失败文本 |
 | `timeout` | `3` | `running` | `--timeout` 到期时运行仍活跃；`timeout_seconds` 是触发的超时值，规则列表为空 |
 | `no-run` | `4` | `null` | 没有活跃运行且没有包含状态的检查点（检查点缺失、空（零字节）检查点，或 `--checkpoint` 路径在超时内从未出现） |
 
-`stale_failed` 仅出现在 `succeeded` 文档中；`timeout_seconds` 仅出现在 `timeout` 文档中；`message` 仅出现在由 `failed` 运行状态报告的 `failed` 文档中。不可读或格式错误的检查点会以共享失败信封（`errors[]`，`code: "CHECKPOINT"`）和退出码 `1` 报告，而不是判定文档。
+`stale_failed` 仅出现在 `succeeded` 文档中；`timeout_seconds` 仅出现在 `timeout` 文档中；`message` 仅出现在由 `failed` 运行状态报告的 `failed` 文档中。不可读或格式错误的检查点会以共享失败信封（`errors[]`，`code: "CHECKPOINT"`）和退出码 `1` 报告，而不是判定文档；唯一例外是 `--workdir` 等待且运行已记录状态文件判定（`succeeded` 或 `failed` 状态，或进程已消失的 `running` 状态）——此时报告该判定，不可读的检查点贡献空的规则列表。
 
 ## 如何检测完成 {#how-completion-is-detected}
 
 - 当 `.oxo-flow/background.pid` 指向存活进程时，**后台**子进程仍然存活；子进程退出时会删除该文件（包括信号终止路径）。PID `0` 和越界 PID 会被忽略。
 - **任何**运行（前台或后台）在整个生命周期内持有工作目录锁 `.oxo-flow/lock`，因此 `wait` 也能检测从另一终端启动的前台运行。
-- 两种信号都不再活跃后，`<checkpoint>.status` 提供该检查点的终止结果。它按检查点区分：共享工作目录的另一变体的活动绝不会使已完成变体的状态失效。进程消失后状态仍为 `running`，意味着运行被终止或崩溃（退出 1）；状态仍为 `running` 且进程存活时，会获得一个轮询间隔来记录终止结果。`succeeded` 状态是权威判定；陈旧检查点 `failed_rules` 条目报告为 `stale_failed`，而不是失败。
+- 两种信号都不再活跃后，`<checkpoint>.status` 提供该检查点的终止结果。它按检查点区分：共享工作目录的另一变体的活动绝不会使已完成变体的状态失效。进程消失后状态仍为 `running`，意味着运行被终止或崩溃（退出 1）：无论检查点是否曾写入，文档都保持 `run_state: "running"`，报告空的规则列表与 `message: null`；状态仍为 `running` 且进程存活时，会获得一个轮询间隔来记录终止结果。`succeeded` 状态是权威判定；陈旧检查点 `failed_rules` 条目报告为 `stale_failed`，而不是失败。
 - 空（零字节）检查点不是一次运行：`wait` 报告 no-run（4），而不是成功。
 - 检查点读取先 stat 且大小受限（`OXO_FLOW_CHECKPOINT_MAX_BYTES`，默认 64 MiB）：检查点路径上的非普通文件（FIFO/套接字/设备）会在打开前被拒绝，因此预植 FIFO 无法挂住轮询循环；超限文件会像其他不可读检查点一样显示为 `CHECKPOINT` 错误。
 - 对于没有状态文件的旧运行，检查点提供规则级对账：如果 `running` 集合、持久化中断标记或非终止执行记录非空，意味着运行在完成这些规则前死亡；`when` 判定为 `false` 的 `failed_rules` 条目是跳过，而非失败。

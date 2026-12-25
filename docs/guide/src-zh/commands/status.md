@@ -262,7 +262,7 @@ Rule timings: (top 3, total 45.2s)
 }
 ```
 
-`timings`、`total_time_secs` 和 `memory` 仅在 `--timing` 下出现；`memory` 只列出有采样峰值 RSS 测量的规则。只要能读取文件修改时间，就会出现 `checkpoint_mtime`（RFC 3339，UTC）和 `snapshot_age_secs`——见[快照新鲜度](#snapshot-freshness)。只要工作流文件可加载用于分类**且**至少一条已完成规则会重新运行，就会出现 `staleness`（见[陈旧原因](#staleness-reasons)）。仅当先前发现的样本从 `sample_pattern` 域消失时出现 `orphaned_completions`（见[孤立完成记录](#orphaned-completions)）。仅当检查点记录规则在途、中断或有非终止执行记录时出现 `running`（见[运行中与中断规则](#running-and-interrupted-rules)）。`skipped_by_when` 仅在至少一个 `failed_rules` 条目确实被 when 门禁关闭时出现；判定本身位于检查点文件的 `when_verdicts` 映射，不重复复制到 JSON。
+`timings`、`total_time_secs` 和 `memory` 仅在 `--timing` 下出现；`memory` 只列出有采样峰值 RSS 测量的规则。`timings` 排除合成的 `"outputs up-to-date"` 占位基准（规则本次未执行），并保留接管的集群基准（其耗时为实测值）；`total_time_secs` 是所报告计时之和，无任何测量时为 `0.0`。只要能读取文件修改时间，就会出现 `checkpoint_mtime`（RFC 3339，UTC）和 `snapshot_age_secs`——见[快照新鲜度](#snapshot-freshness)。只要工作流文件可加载用于分类**且**至少一条已完成规则会重新运行，就会出现 `staleness`（见[陈旧原因](#staleness-reasons)）。仅当先前发现的样本从 `sample_pattern` 域消失时出现 `orphaned_completions`（见[孤立完成记录](#orphaned-completions)）。仅当检查点记录规则在途、中断或有非终止执行记录时出现 `running`（见[运行中与中断规则](#running-and-interrupted-rules)）。`skipped_by_when` 仅在至少一个 `failed_rules` 条目确实被 when 门禁关闭时出现；判定本身位于检查点文件的 `when_verdicts` 映射，不重复复制到 JSON。
 
 ### `--json` 错误契约 {#-json-error-contract}
 

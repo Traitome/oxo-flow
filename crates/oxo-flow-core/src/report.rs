@@ -1543,15 +1543,18 @@ impl ReportSectionGenerator for UniversalGenerator {
             })
             .unwrap_or(0);
         // Sum only real measurements: synthetic up-to-date records
-        // (`recorded_as` set, issue #324 F-1) carry a 0.0 placeholder, and an
-        // empty fold of `Option<f64>` yields `Some(-0.0)` — "unknown is never
-        // zero" means `None` (rendered `-`) when no rule was measured, and a
-        // computed zero is normalized so it never prints as `-0.0s` (#1704).
+        // (`recorded_as == "outputs up-to-date"`, issue #324 F-1) carry a
+        // 0.0 placeholder, while an adopted cluster benchmark carries a
+        // measured wall time with its `adopted from ...` provenance. An
+        // empty fold of `Option<f64>` yields `Some(-0.0)` — "unknown is
+        // never zero" means `None` (rendered `-`) when no rule was measured,
+        // and a computed zero is normalized so it never prints as `-0.0s`
+        // (#1704).
         let total_runtime: Option<f64> = ctx.checkpoint.and_then(|c| {
             let measured: Vec<f64> = c
                 .benchmarks
                 .values()
-                .filter(|b| b.recorded_as.is_none())
+                .filter(|b| !b.is_synthetic_up_to_date())
                 .map(|b| b.wall_time_secs)
                 .collect();
             if measured.is_empty() {
@@ -1622,7 +1625,7 @@ impl ReportSectionGenerator for UniversalGenerator {
                             .map(|t| format!("{t:.1}s"))
                             .unwrap_or_else(|| "-".into()),
                         status: QcStatusLevel::Info,
-                        description: "Sum of completed rule wall times".into(),
+                        description: "Sum of measured rule wall times".into(),
                     },
                 ],
             },
@@ -1674,9 +1677,10 @@ impl ReportSectionGenerator for ExecutionStatusGenerator {
             let wall = cp.benchmarks.get(*name).map_or_else(
                 || "-".into(),
                 // Synthetic up-to-date records (issue #324 F-1) carry a 0.0
-                // placeholder — "-" reads honest, a fabricated "0.0s" does not.
+                // placeholder — "-" reads honest, a fabricated "0.0s" does
+                // not. Adopted cluster benchmarks are measured wall times.
                 |b| {
-                    if b.recorded_as.is_some() {
+                    if b.is_synthetic_up_to_date() {
                         "-".into()
                     } else {
                         format!("{:.1}s", b.wall_time_secs)
@@ -1742,8 +1746,9 @@ impl ReportSectionGenerator for ExecutionStatusGenerator {
             bench_rows.push(vec![
                 name.clone(),
                 // Synthetic up-to-date records (issue #324 F-1) show "-"
-                // instead of the 0.0 placeholder they carry.
-                if b.recorded_as.is_some() {
+                // instead of the 0.0 placeholder they carry; adopted cluster
+                // benchmarks carry a measured wall time.
+                if b.is_synthetic_up_to_date() {
                     "-".into()
                 } else {
                     format!("{:.2}s", b.wall_time_secs)
@@ -5564,9 +5569,9 @@ shell = "false"
     fn dashboard_runtime_value(html: &str) -> String {
         let label = r#"<div style="color:#4b5563;font-size:0.85rem">Total Runtime</div>"#;
         let before = html
-            .split(label)
-            .next()
-            .expect("Total Runtime card must be rendered");
+            .split_once(label)
+            .expect("Total Runtime card must be rendered")
+            .0;
         let value_marker = r#"font-weight:700">"#;
         before
             .rsplit(value_marker)
@@ -5661,5 +5666,78 @@ shell = "echo b"
         // Assert — synthetic placeholder contributes nothing; the measured
         // sum is 0.0 and prints unsigned.
         assert_eq!(dashboard_runtime_value(&html), "0.0s", "got: {html}");
+    }
+
+    #[test]
+    fn dashboard_runtime_includes_adopted_cluster_measurements() {
+        // Arrange — a resumed cluster run adopts a completed job's measured
+        // wall time; its `recorded_as` names the provenance but it is a real
+        // measurement, never a synthetic placeholder.
+        let config = workflow_config(
+            r#"[[rules]]
+name = "align"
+shell = "echo align"
+[[rules]]
+name = "call"
+shell = "echo call"
+[[rules]]
+name = "cache"
+shell = "echo cache"
+"#,
+        );
+        let mut ck = CheckpointState::new();
+        for rule in ["align", "call", "cache"] {
+            ck.completed_rules.insert(rule.to_string());
+        }
+        ck.benchmarks.insert(
+            "align".to_string(),
+            benchmark("align", 12.0, Some("adopted from slurm job 101")),
+        );
+        ck.benchmarks
+            .insert("call".to_string(), benchmark("call", 3.5, None));
+        ck.benchmarks.insert(
+            "cache".to_string(),
+            benchmark("cache", 0.0, Some("outputs up-to-date")),
+        );
+
+        // Act
+        let html = dashboard_html(&config, Some(&ck));
+        let ctx = ReportContext {
+            config: &config,
+            checkpoint: Some(&ck),
+            domain: WorkflowDomain::Generic,
+            workflow_path: None,
+            checkpoint_path: None,
+            operator_prefer: None,
+        };
+        let sections = SectionRegistry::with_defaults().generate(&ctx, None);
+        let status = sections
+            .iter()
+            .find(|s| s.id == "execution-status")
+            .expect("execution-status section");
+        let bench = sections
+            .iter()
+            .find(|s| s.id == "benchmarks")
+            .expect("benchmarks section");
+        let mut status_html = String::new();
+        render_section_html(&mut status_html, status, 2);
+        let mut bench_html = String::new();
+        render_section_html(&mut bench_html, bench, 2);
+
+        // Assert — 12.0 + 3.5, placeholder excluded; tables show the adopted
+        // wall time and keep "-" for the synthetic record.
+        assert_eq!(dashboard_runtime_value(&html), "15.5s", "got: {html}");
+        assert!(
+            status_html.contains("12.0s"),
+            "adopted wall missing: {status_html}"
+        );
+        assert!(
+            bench_html.contains("12.00s"),
+            "adopted benchmark wall missing: {bench_html}"
+        );
+        assert!(
+            !bench_html.contains("0.00s"),
+            "synthetic placeholder leaked: {bench_html}"
+        );
     }
 }

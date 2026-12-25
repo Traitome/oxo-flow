@@ -319,7 +319,7 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
                 std::process::exit(EXIT_FAILED);
             }
             crate::run_status::RunState::Failed => {
-                exit_status_failure(&checkpoint, status, elapsed, request.json, None);
+                exit_status_failure(&checkpoint, status, elapsed, request.json);
             }
             crate::run_status::RunState::Succeeded => {
                 // The run's own terminal status is AUTHORITATIVE: a
@@ -494,14 +494,9 @@ fn exit_status_failure(
     status: &crate::run_status::RunStatus,
     elapsed: u64,
     json: bool,
-    fallback_message: Option<&str>,
 ) -> ! {
     let summary = checkpoint_summary(checkpoint);
-    let message = status
-        .message
-        .clone()
-        .or_else(|| fallback_message.map(str::to_string))
-        .unwrap_or_default();
+    let message = status.message.clone().unwrap_or_default();
     if json {
         WaitDocument::new("failed", Some("failed"), checkpoint, elapsed)
             .with_message(message)
@@ -544,17 +539,24 @@ async fn await_unwritten_checkpoint(
                     &status,
                     started.elapsed().as_secs(),
                     request.json,
-                    None,
                 );
             }
             crate::run_status::RunState::Running if !process_exists(status.pid) => {
-                exit_status_failure(
-                    checkpoint,
-                    &status,
-                    started.elapsed().as_secs(),
-                    request.json,
-                    Some("the run process exited before writing its checkpoint"),
-                );
+                // The live-checkpoint path reports the same shape: the run
+                // state stays `running`, no rule list exists, and `message`
+                // is reserved for a recorded `failed` status.
+                let elapsed = started.elapsed().as_secs();
+                if request.json {
+                    WaitDocument::new("failed", Some("running"), checkpoint, elapsed).emit();
+                } else {
+                    eprintln!(
+                        "wait: the run process exited before writing its checkpoint — \
+                         it was killed or crashed before recording a terminal outcome \
+                         (checkpoint: {})",
+                        checkpoint.display()
+                    );
+                }
+                std::process::exit(EXIT_FAILED);
             }
             _ => {}
         }
@@ -940,6 +942,39 @@ mod tests {
         assert_eq!(document["status"], "failed");
         assert_eq!(document["run_state"], "running");
         assert_eq!(document["failed"], serde_json::json!([]));
+        assert!(
+            document["message"].is_null(),
+            "message is reserved for a recorded failed status"
+        );
+    }
+
+    #[test]
+    fn killed_run_without_checkpoint_json_document_reports_the_running_state() {
+        // The run armed its status file but died before the first checkpoint
+        // write. The document must match the killed-run shape: run_state
+        // `running`, no message, and empty rule lists.
+        let dir = tempfile::tempdir().unwrap();
+        let checkpoint = dir.path().join("never-written.json");
+        write_status_file(&checkpoint, "running", dead_pid(), None);
+
+        let (document, code, stdout) = run_wait_json(
+            dir.path(),
+            &[
+                "--checkpoint",
+                checkpoint.to_str().unwrap(),
+                "--timeout",
+                "5",
+            ],
+        );
+        assert_eq!(code, EXIT_FAILED);
+        assert_uniform_document(&document, &stdout);
+        assert_eq!(document["status"], "failed");
+        assert_eq!(document["run_state"], "running");
+        assert!(document["message"].is_null());
+        assert!(document["timeout_seconds"].is_null());
+        for field in ["failed", "running", "skipped_when_false", "stale_failed"] {
+            assert_eq!(document[field], serde_json::json!([]), "{field}");
+        }
     }
 
     #[test]

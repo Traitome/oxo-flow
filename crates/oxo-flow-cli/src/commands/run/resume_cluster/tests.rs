@@ -230,6 +230,89 @@ async fn adopted_benchmark_records_only_a_measured_wall_time() {
 }
 
 #[tokio::test]
+async fn adopted_measurement_replaces_a_synthetic_placeholder_but_not_a_real_benchmark() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("out")).unwrap();
+    std::fs::write(dir.path().join("out/result.txt"), "done").unwrap();
+    std::fs::write(dir.path().join("out/result2.txt"), "done").unwrap();
+    let config = config_with_outputs(dir.path(), &["out/result.txt", "out/result2.txt"]);
+    // r0 carries the synthetic "outputs up-to-date" 0.0 s placeholder from an
+    // earlier resume; r1 carries a genuine measured benchmark.
+    let mut ck = checkpoint_with_jobs(&[("r0", "101", None), ("r1", "102", None)]);
+    ck.benchmarks.insert(
+        "r0".to_string(),
+        BenchmarkRecord {
+            rule: "r0".to_string(),
+            wall_time_secs: 0.0,
+            max_memory_mb: None,
+            memory_limit_mb: None,
+            cpu_seconds: None,
+            retries: 0,
+            recorded_as: Some("outputs up-to-date".to_string()),
+        },
+    );
+    ck.benchmarks.insert(
+        "r1".to_string(),
+        BenchmarkRecord {
+            rule: "r1".to_string(),
+            wall_time_secs: 4.0,
+            max_memory_mb: None,
+            memory_limit_mb: None,
+            cpu_seconds: None,
+            retries: 0,
+            recorded_as: None,
+        },
+    );
+    let probe = FakeProbe::new(true, vec![BackendJobStatus::Completed])
+        .with_accounting_record(
+            "101",
+            TerminalRecord {
+                status: BackendJobStatus::Completed,
+                exit_code: Some(0),
+                elapsed_secs: Some(12),
+                ..TerminalRecord::default()
+            },
+        )
+        .with_accounting_record(
+            "102",
+            TerminalRecord {
+                status: BackendJobStatus::Completed,
+                exit_code: Some(0),
+                elapsed_secs: Some(99),
+                ..TerminalRecord::default()
+            },
+        );
+
+    let queries = recorded_queries(&ck, "slurm", probe.polls_elements_directly());
+    let outcome = reconcile_recorded_jobs(
+        &probe,
+        &mut ck,
+        queries,
+        &route(),
+        &config,
+        dir.path(),
+        false,
+        false,
+        zero_poll(),
+    )
+    .await
+    .unwrap();
+
+    let mut adopted = outcome.adopted.clone();
+    adopted.sort();
+    assert_eq!(adopted, vec!["r0".to_string(), "r1".to_string()]);
+    // The placeholder was not a measurement: the adopted wall time replaces it.
+    assert_eq!(ck.benchmarks["r0"].wall_time_secs, 12.0);
+    assert_eq!(
+        ck.benchmarks["r0"].recorded_as.as_deref(),
+        Some("adopted from slurm job 101")
+    );
+    // The real measured benchmark is preserved, not overwritten by adoption.
+    assert_eq!(ck.benchmarks["r1"].wall_time_secs, 4.0);
+    assert_eq!(ck.benchmarks["r1"].recorded_as, None);
+}
+
+#[tokio::test]
 async fn terminal_success_without_outputs_is_left_for_a_rerun() {
     let dir = tempfile::tempdir().unwrap();
     let config = config_with_outputs(dir.path(), &["out/result.txt"]);

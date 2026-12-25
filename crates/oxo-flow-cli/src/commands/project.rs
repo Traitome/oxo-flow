@@ -572,8 +572,13 @@ fn suggest_templates(gallery: &[(&str, &str)], template_name: &str, limit: usize
             containing.push(stem);
             continue;
         }
+        // Compare against both the descriptive name and the full stem so a
+        // mistyped numeric prefix (`03_paralel_samples`) still finds its
+        // canonical stem.
         let distance =
-            oxo_flow_core::config::edit_distance(&query, &descriptive, MAX_EDIT_DISTANCE);
+            oxo_flow_core::config::edit_distance(&query, &descriptive, MAX_EDIT_DISTANCE).min(
+                oxo_flow_core::config::edit_distance(&query, &stem_lower, MAX_EDIT_DISTANCE),
+            );
         if distance <= MAX_EDIT_DISTANCE {
             near.push((distance, stem));
         }
@@ -632,11 +637,18 @@ fn substitute_workflow_name(content: &str, new_name: &str) -> String {
 }
 
 /// Derive a "descriptive name" from the file stem by stripping a leading
-/// `XX_` number prefix (e.g. `01_hello_world` -> `hello_world`).
+/// `XX_` number prefix (e.g. `01_hello_world` -> `hello_world`). Only a
+/// non-empty all-digit prefix counts as numeric — a stem such as
+/// `foo_bar` keeps its full name rather than aliasing to `bar`.
 fn descriptive_name_from_stem(stem: &str) -> String {
-    stem.split_once('_')
-        .map(|(_, rest)| rest.to_string())
-        .unwrap_or_else(|| stem.to_string())
+    match stem.split_once('_') {
+        Some((prefix, rest))
+            if !prefix.is_empty() && prefix.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            rest.to_string()
+        }
+        _ => stem.to_string(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1093,6 +1105,18 @@ mod tests {
             typo.contains(&"03_parallel_samples".to_string()),
             "{typo:?}"
         );
+        // A mistyped numeric prefix still finds the canonical stem.
+        let prefixed_typo = suggest_templates(EMBEDDED_GALLERY, "03_paralel_samples", 5);
+        assert!(
+            prefixed_typo.contains(&"03_parallel_samples".to_string()),
+            "{prefixed_typo:?}"
+        );
+        // Only a numeric prefix is stripped as a descriptive name.
+        assert_eq!(
+            descriptive_name_from_stem("03_parallel_samples"),
+            "parallel_samples"
+        );
+        assert_eq!(descriptive_name_from_stem("hello_world"), "hello_world");
         // Nothing close: no suggestions rather than a flood.
         assert!(suggest_templates(EMBEDDED_GALLERY, "zzzzzz", 5).is_empty());
         // The limit holds across both tiers.

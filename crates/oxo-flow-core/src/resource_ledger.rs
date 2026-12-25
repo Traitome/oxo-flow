@@ -73,7 +73,7 @@
 use crate::config::CostBudget;
 use crate::cost_budget::CostAccrual;
 use crate::error::{OxoFlowError, Result};
-use crate::executor::checkpoint::CheckpointState;
+use crate::executor::checkpoint::{CheckpointState, is_synthetic_recorded_as};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -224,7 +224,8 @@ pub struct LedgerRule {
     /// `unknown` (an interrupted attempt without a terminal verdict).
     pub status: String,
     /// Wall-clock seconds spent executing. Synthetically re-completed rules
-    /// (`recorded_as` set) carry no measurement here.
+    /// (`recorded_as == "outputs up-to-date"`) carry no measurement here;
+    /// adopted cluster completions carry their measured wall time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wall_time_secs: Option<f64>,
     /// Total CPU seconds across all threads/cores the source accounts for.
@@ -269,9 +270,11 @@ pub struct LedgerRule {
     /// Provenance for this rule's numbers. Always present: when nothing was
     /// recorded, an `unknown` source with a note explains why.
     pub source: ResourceSource,
-    /// Why this entry carries no real measurements (e.g. `"outputs
-    /// up-to-date"`), copied from the checkpoint benchmark. Absent for
-    /// measured rules.
+    /// Provenance copied from the checkpoint benchmark: `"outputs up-to-date"`
+    /// marks a synthetic placeholder that carries no real measurements;
+    /// `"adopted from <backend> job <id>"` marks a measured cluster
+    /// completion taken over from the scheduler. Absent for normally
+    /// executed rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_as: Option<String>,
 }
@@ -545,7 +548,9 @@ fn rule_names(checkpoint: &CheckpointState) -> Vec<String> {
 /// Delegates to `build_rule` so the `--acct` coverage set and the rendered
 /// per-rule records can never disagree about what executed (task-7c I-1:
 /// they used to diverge when an earlier synthetic completion left a
-/// `recorded_as` benchmark behind a failed real attempt).
+/// `recorded_as` benchmark behind a failed real attempt; the shared
+/// [`is_synthetic_recorded_as`] classifier keeps adopted cluster benchmarks —
+/// which carry their own `recorded_as` provenance string — counted).
 pub fn executed_rule_names(checkpoint: &CheckpointState) -> BTreeSet<String> {
     rule_names(checkpoint)
         .into_iter()
@@ -560,9 +565,11 @@ fn is_executed(status: &str) -> bool {
 
 /// Whether this record represents work performed in THIS run. A synthetic
 /// "outputs up-to-date" completion is `completed` bookkeeping, not execution,
-/// so it does not participate in executed-rule counts or completeness.
+/// so it does not participate in executed-rule counts or completeness; an
+/// adopted cluster completion is a real measurement of a job that ran for
+/// this workflow, so unless its latest attempt was skipped it counts.
 fn actually_executed(rule: &LedgerRule) -> bool {
-    is_executed(&rule.status) && rule.recorded_as.is_none()
+    is_executed(&rule.status) && !is_synthetic_recorded_as(rule.recorded_as.as_deref())
 }
 
 /// Public predicate exposing `actually_executed` so other modules (the cost
@@ -645,9 +652,10 @@ fn benchmark_describes_latest_attempt(checkpoint: &CheckpointState, rule: &str) 
 fn build_rule(checkpoint: &CheckpointState, rule: &str) -> LedgerRule {
     let status = rule_status(checkpoint, rule);
     let benchmark_is_current = benchmark_describes_latest_attempt(checkpoint, rule);
-    // A synthetic marker only describes THIS entry when the benchmark still
+    // A `recorded_as` marker (synthetic placeholder or adopted-cluster
+    // provenance) only describes THIS entry when the benchmark still
     // describes the latest attempt; a later real (failed) attempt supersedes
-    // it, and presenting the marker would falsely say the rule did not run.
+    // it, and presenting the marker would falsely describe the latest one.
     let recorded_as = checkpoint
         .benchmarks
         .get(rule)
@@ -659,11 +667,13 @@ fn build_rule(checkpoint: &CheckpointState, rule: &str) -> LedgerRule {
             .get(rule)
             .and_then(|r| r.status.as_deref())
             == Some("skipped");
+    let synthetic = is_synthetic_recorded_as(recorded_as.as_deref());
     // A skipped or synthetic "outputs up-to-date" completion is completion
     // bookkeeping, not a measurement: neither the 0.0 wall time nor any
     // benchmark/resource_usage left by an earlier attempt describes THIS
-    // run's cost, so every metric is suppressed (the source says why).
-    let stale = recorded_as.is_some() || latest_was_skipped;
+    // run's cost, so every metric is suppressed (the source says why). An
+    // adopted cluster completion is a real measurement and keeps its values.
+    let stale = synthetic || latest_was_skipped;
     let usage = if stale {
         None
     } else {
@@ -672,7 +682,7 @@ fn build_rule(checkpoint: &CheckpointState, rule: &str) -> LedgerRule {
     let benchmark = checkpoint
         .benchmarks
         .get(rule)
-        .filter(|b| b.recorded_as.is_none() && !latest_was_skipped && benchmark_is_current);
+        .filter(|b| !b.is_synthetic_up_to_date() && !latest_was_skipped && benchmark_is_current);
 
     let wall_time_secs = match benchmark {
         Some(b) => Some(b.wall_time_secs),
@@ -695,7 +705,7 @@ fn build_rule(checkpoint: &CheckpointState, rule: &str) -> LedgerRule {
     });
 
     let source = usage.and_then(|u| u.source.clone()).unwrap_or_else(|| {
-        match (recorded_as.is_some(), latest_was_skipped, benchmark) {
+        match (synthetic, latest_was_skipped, benchmark) {
             (true, _, _) => ResourceSource::unknown(
                 "synthetic 'outputs up-to-date' completion: the rule did not execute in this run",
             ),
@@ -710,9 +720,14 @@ fn build_rule(checkpoint: &CheckpointState, rule: &str) -> LedgerRule {
                         .to_string(),
                 })
             }
-            (false, false, Some(_)) => ResourceSource::unknown(
-                "legacy checkpoint: benchmark recorded without resource source metadata",
-            ),
+            (false, false, Some(_)) => ResourceSource::unknown(match recorded_as.as_deref() {
+                Some(provenance) if provenance.starts_with("adopted from ") => format!(
+                    "adopted cluster completion ({provenance}): benchmark recorded without \
+                     resource source metadata"
+                ),
+                _ => "legacy checkpoint: benchmark recorded without resource source metadata"
+                    .to_string(),
+            }),
             (false, false, None) => {
                 ResourceSource::unknown("no resource record was persisted for this rule")
             }

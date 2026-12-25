@@ -167,7 +167,7 @@ Environment backend availability:
 ```
 
 **`--json` 输出**：使用 `--json` 时，`env check` 会输出一份
-文档，其中包含每条规则的判定（`rules[].ok`，以及规则失败时的 `rules[].error`）和顶层的 `all_ok` 摘要。退出码会保留：失败的检查仍以 `1` 退出，因此 `all_ok` 与进程状态一致。
+文档，其中包含每条规则的判定（`rules[].ok`，以及规则失败时的 `rules[].error`）和顶层的 `all_ok` 摘要。退出码会保留：失败的检查仍以 `1` 退出，因此 `all_ok` 与进程状态一致。无法加载工作流时（文件缺失 → `NOT_FOUND`、TOML 语法错误 → `PARSE`、无效的操作员偏好列表 → `ERROR`），`env check --json` 与 `env list` 一样输出包含 `errors[]` 的共享失败信封，而不是伪造判定文档。静态 E026 问题（多后端未声明 `prefer`、`prefer` 无效、`modules` 与其他后端混用、操作员偏好排除全部声明后端）仍按上述方式作为逐规则检查结果报告：相应规则 `ok` 为 `false`、`all_ok` 为 `false`、退出码 `1`。
 
 ```bash
 oxo-flow env check pipeline.oxoflow --json

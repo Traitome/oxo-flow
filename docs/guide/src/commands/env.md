@@ -188,7 +188,15 @@ Environment backend availability:
 **`--json` output**: with `--json`, `env check` emits one
 document with a per-rule verdict (`rules[].ok`, and `rules[].error` when a
 rule fails) plus a top-level `all_ok` summary. The exit code is preserved: a
-failing check still exits `1`, so `all_ok` and the process status agree.
+failing check still exits `1`, so `all_ok` and the process status agree. A
+workflow that cannot be loaded — a missing file (`NOT_FOUND`), a TOML syntax
+error (`PARSE`), or an invalid operator preference list (`ERROR`) — emits the
+shared failure envelope (`errors[]`) under `--json` exactly like `env list`,
+never a fabricated verdict document. Static E026 problems (multiple backends
+without `prefer`, an invalid `prefer`, `modules` combined with another
+backend, or an operator preference excluding every declared backend) stay
+per-rule check results: the affected rule carries `ok: false`, `all_ok` is
+`false`, and the exit code is `1`.
 
 ```bash
 oxo-flow env check pipeline.oxoflow --json

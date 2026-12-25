@@ -316,8 +316,9 @@ fn node_statuses_from_parts(
         let benchmark = checkpoint.benchmarks.get(rule);
         // Synthetic up-to-date records (issue #324 F-1) carry a 0.0
         // placeholder wall time — report neither a start nor a fake "0ms":
-        // the rule did not execute in this run.
-        let is_synthetic = benchmark.is_some_and(|b| b.recorded_as.is_some());
+        // the rule did not execute in this run. Adopted cluster benchmarks
+        // carry a measured wall time (duration_ms) with no local start time.
+        let is_synthetic = benchmark.is_some_and(|b| b.is_synthetic_up_to_date());
         let recorded_start = if is_synthetic {
             None
         } else {
@@ -332,7 +333,7 @@ fn node_statuses_from_parts(
             // (issue #1040 P3-3).
             started_at: recorded_start,
             duration_ms: benchmark.and_then(|b| {
-                if b.recorded_as.is_some() {
+                if b.is_synthetic_up_to_date() {
                     None
                 } else {
                     Some((b.wall_time_secs * 1000.0).round() as u64)
@@ -806,6 +807,34 @@ mod tests {
         let pending = all.iter().find(|i| i.rule == "pending").unwrap();
         assert_eq!(pending.started_at, None);
         assert_eq!(pending.duration_ms, None);
+    }
+
+    #[test]
+    fn adopted_cluster_benchmark_reports_measured_duration_without_a_local_start() {
+        // An adopted cluster completion carries `recorded_as` provenance and
+        // a measured wall time; it is not a synthetic placeholder, so the
+        // node reports `duration_ms` while `started_at` stays null (no local
+        // start timestamp was recorded).
+        let dir = std::env::temp_dir().join("cp-adopted-benchmark");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        write_checkpoint(
+            &dir,
+            r#"{
+                "completed_rules": ["align"],
+                "failed_rules": [],
+                "benchmarks": {
+                    "align": {"rule": "align", "wall_time_secs": 12.0, "retries": 0, "recorded_as": "adopted from slurm job 101"}
+                },
+                "rule_runs": {
+                    "align": {"exit_code": 0, "finished_at": "2026-01-01T00:00:12Z", "status": "success"}
+                }
+            }"#,
+        );
+        let items = load_node_statuses(&dir, "running").unwrap();
+        let align = items.iter().find(|i| i.rule == "align").unwrap();
+        assert_eq!(align.started_at, None);
+        assert_eq!(align.duration_ms, Some(12_000));
     }
 
     #[test]

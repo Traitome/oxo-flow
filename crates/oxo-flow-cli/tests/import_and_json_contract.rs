@@ -300,18 +300,19 @@ fn dry_run_json_emits_a_structured_error_on_parse_failure() {
 fn missing_workflow_file_is_not_found_across_json_commands() {
     // Issue #1705: a missing workflow is `NOT_FOUND` everywhere, never
     // mislabeled as a syntax problem (`PARSE`) in validate/lint or as the
-    // generic `ERROR` in dry-run/env list. A typo'd path and a broken TOML
-    // file must stay distinguishable on every `--json` surface.
+    // generic `ERROR` in dry-run/env list/env check. A typo'd path and a
+    // broken TOML file must stay distinguishable on every `--json` surface.
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("nope.oxoflow");
     let missing = missing.to_str().unwrap();
     let broken = write_workflow(dir.path(), "broken.oxoflow", "[workflow\nname = \"x\"\n");
 
-    let cases: [(&str, &[&str]); 4] = [
+    let cases: [(&str, &[&str]); 5] = [
         ("validate", &["validate", "--json"]),
         ("lint", &["lint", "--json"]),
         ("dry-run", &["dry-run", "--json"]),
         ("env list", &["env", "list", "--json"]),
+        ("env check", &["env", "check", "--json"]),
     ];
     for (command, base) in cases {
         let mut args = base.to_vec();
