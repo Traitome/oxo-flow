@@ -4968,9 +4968,10 @@
 <h2 id="per-user-ai-credentials">每用户 AI 凭据<a class="headerlink" href="#per-user-ai-credentials" title="Permanent link">#</a></h2>
 <p>每个面向用户的 AI 调用（聊天、翻译、解释、解读、优化）都会在回退到共享运行时之前，解析<strong>执行操作用户自己保存的提供方</strong>（<code>PUT /api/ai/config/user</code>）：</p>
 <ul>
-<li>每次调用的解析顺序：用户行（除非为 <code>disabled</code>）→ 服务器级提供方（环境变量/管理员配置）→ 默认值</li>
+<li>每次调用的解析顺序：用户行可用时使用用户行 → 无行或行为 <code>disabled</code> 时使用共享运行时（服务器级提供方或环境变量）；需要密钥的非 disabled 行若没有可用密钥则失败关闭（<code>503 AI_NOT_CONFIGURED</code>），而不是借用共享密钥</li>
 <li>非管理员保存的密钥<strong>绝不会重新配置共享运行时</strong>——它按用户缓存，并在每次配置写入时失效</li>
-<li>没有 API 密钥的每用户行会携带空密钥：其调用会明确失败，而不是静默借用服务器密钥（两个方向都不会泄露共享秘密）</li>
+<li>空密钥契约在两种模式下都适用于 <code>PUT /api/ai/config/user</code>：需要密钥的提供方以 <code>400 AI_KEY_REQUIRED</code> 拒绝空密钥，除非已存行是同一提供方且其解密密钥非空；切换提供方绝不沿用旧密钥；无密钥的 <code>ollama</code> 和 <code>disabled</code> 存储空凭据</li>
+<li><code>GET /api/ai/config/user</code> 从解密后的凭据报告 <code>api_key_set</code> 和 <code>is_configured</code>（无密钥的 <code>ollama</code> 视为已配置，<code>disabled</code> 不是）；无行的用户镜像共享运行时</li>
 <li>服务器级写入（<code>POST /api/ai/config</code>、<code>PUT /api/ai/config/server</code>）在个人模式之外仍仅限管理员，并使所有每用户回退配置失效</li>
 </ul>
 <h2 id="testing-development">测试与开发<a class="headerlink" href="#testing-development" title="Permanent link">#</a></h2>

@@ -4524,6 +4524,7 @@
 <code>POST /api/ai/optimize</code>。</p>
 <p>归因字段为附加字段：<code>provider</code>/<code>model</code> 指明实际生成流水线的后端，<code>fallback_used</code> 表示更早的提供商是否失败，<code>attempts[]</code>（<code>{provider, model, success, reason}</code>）按顺序记录每次尝试及失败原因。每次回退均记录警告；链耗尽时返回结构化错误，指明最后提供商/模型及原因（包括 <code>Agent exceeded max rounds (N)</code>）。计费尝试（达到最大轮次、空/无效响应、工具错误）后链即停止；仅网络、认证、限流、5xx 和超时失败会继续下一提供商——支出防护见<a href="../web-api/#translate-provider-attribution-and-fallback">翻译提供商归因与回退</a>。</p>
 <p>失败原因为清理后的类别（<code>network error</code>、<code>authentication failed</code>、<code>provider error (HTTP 502)</code> 等）——这些字段不出现 API 密钥、端点 URL、主机、路径或上游响应体。</p>
+<p><code>POST /api/ai/explain</code>、<code>POST /api/ai/interpret</code> 和 <code>POST /api/ai/optimize</code> 使用相同的提供商失败契约：其单次提供商调用受 <code>OXO_FLOW_AI_TIMEOUT_SECS</code> 限制（到期返回 <code>504 AI_TIMEOUT</code>），任何其他提供商失败返回路由的 <code>400</code> 错误及净化消息（指明提供商与归因类别）——绝不包含端点 URL 或上游响应体。</p>
 <h3 id="post-apiaiexplain">POST /api/ai/explain<a class="headerlink" href="#post-apiaiexplain" title="Permanent link">#</a></h3>
 <p>解释运行失败原因并建议修复。</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>Input:  { run_id, language?: "zh"|"en" }
@@ -4547,7 +4548,7 @@
 <div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>caller's own provider → configured provider → env-discovered Claude →
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>env-discovered OpenAI → Ollama (only when OLLAMA_HOST is set)
 </span></code></pre></div>
-<p><strong>回退链</strong>：没有随附默认提供商。未显式配置时，提供商按环境凭据 → 配置文件 → 自动检测解析，无法解析时为 <code>disabled</code>。候选只有实际可用时才进入链——调用方提供商可用时入选，运行时提供商已配置时入选，Claude/OpenAI 仅当可从环境发现时入选，Ollama 仅在操作者通过 <code>OLLAMA_HOST</code> 选择启用时入选（它是唯一无需凭据的后端，若无条件纳入会把“未配置”变成注定失败的 localhost 连接尝试）。候选链为空时，请求以结构化 <code>AI_NOT_CONFIGURED</code> 错误快速失败。所有候选均失败时，请求返回建议最匹配模板名的错误——没有 AI 就不会产出流水线。</p>
+<p><strong>回退链</strong>：没有随附默认提供商。未显式配置时，提供商按环境凭据 → 配置文件 → 自动检测解析，无法解析时为 <code>disabled</code>。候选只有实际可用时才进入链——调用方提供商可用时入选，运行时提供商已配置时入选，Claude/OpenAI 仅当可从环境发现时入选，Ollama 仅在操作者通过 <code>OLLAMA_HOST</code> 选择启用时入选（它是唯一无需凭据的后端，若无条件纳入会把“未配置”变成注定失败的 localhost 连接尝试）。候选链为空时，请求以结构化 <code>AI_NOT_CONFIGURED</code> 错误快速失败。无可用密钥的非禁用逐用户行会把链压缩为空（不添加共享层级候选），因此该调用方返回 <code>AI_NOT_CONFIGURED</code>，而不是借用共享服务器密钥。所有候选均失败时，请求返回建议最匹配模板名的错误——没有 AI 就不会产出流水线。</p>
 <p><strong>请求去重</strong>：相同意图 + 相同数据特征 → 缓存结果，避免冗余 API 调用。</p>
 <h2 id="trust-boundary-hard-constraint">信任边界（硬约束）<a class="headerlink" href="#trust-boundary-hard-constraint" title="Permanent link">#</a></h2>
 <p>AI 服务层具有：</p>

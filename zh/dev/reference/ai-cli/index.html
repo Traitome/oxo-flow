@@ -5508,7 +5508,7 @@
 <h3 id="web-translate-provider-fallback">Web translate 提供方回退<a class="headerlink" href="#web-translate-provider-fallback" title="Permanent link">#</a></h3>
 <p><code>POST /api/ai/translate</code> 是唯一具有跨提供方回退链的界面（CLI 和 Web chat 只解析一个提供方）。默认 <code>auto</code> 依次尝试：操作用户提供方、配置的运行时提供方、环境发现的 Claude/OpenAI/Ollama——同一凭据耗尽时仍能翻译意图的链。响应可归属：顶层 <code>provider</code>、<code>model</code>、<code>fallback_used</code> 和 <code>attempts[]</code>（<code>{provider, model, success, reason}</code>）说明具体哪个后端生成流水线及此前失败原因（缓存命中返回原归属）。每次回退记录含 from/to 提供方、模型和先前失败的警告。链耗尽时结构化 <code>400 AI_TRANSLATE_ERROR</code> 指明最后提供方/模型和编排原因（如 <code>Agent exceeded max rounds (10)</code>）。提供方超时的 <code>504 AI_TIMEOUT</code> <code>detail</code> 指明最后尝试提供方；整条路由预算到期返回通用 504 detail（最后尝试尚未可知时丢弃链 future）。</p>
 <p><strong>已计费尝试是终止的。</strong> 可能已向提供方计费的失败——轮次耗尽、空或无效响应、工具错误——停止回退链，而非尝试下一候选，避免第二份凭据为一次生成重复付费。只有无 completion 证据的失败（网络、认证、限流、HTTP 5xx、超时）才落到下一提供方。因此 <code>Agent exceeded max rounds</code> 尝试不能由回退挽救：<code>auto</code> 下请求仍以链耗尽的 <code>400</code> 结束，并指明最大轮次原因。</p>
-<p>设置 <code>OXO_FLOW_AI_FALLBACK=disabled</code> 将链限制为首个可用提供方（操作用户的，否则运行时）。这是支出边界开关：显式提供方固定后不会再用其他凭据。单独显式 <code>OXO_FLOW_AI_PROVIDER</code> <strong>不会</strong>禁用链——默认 <code>auto</code> 为韧性保留链——因此需要绝对固定时设置此开关。无法识别的值警告并保持 <code>auto</code>。归属绝不包含 API 密钥或端点 URL。</p>
+<p>设置 <code>OXO_FLOW_AI_FALLBACK=disabled</code> 将链限制为首个可用提供方（操作用户的，否则运行时）。这是支出边界开关：显式提供方固定后不会再用其他凭据。单独显式 <code>OXO_FLOW_AI_PROVIDER</code> <strong>不会</strong>禁用链——默认 <code>auto</code> 为韧性保留链——因此需要绝对固定时设置此开关。无法识别的值警告并保持 <code>auto</code>。归属绝不包含 API 密钥或端点 URL。单提供商 Web 操作（<code>POST /api/ai/explain</code>、<code>/api/ai/interpret</code>、<code>/api/ai/optimize</code>）和聊天应用相同的净化提供商错误消息（提供商 + 类别，不含端点 URL 或上游响应体）；这些操作受 <code>OXO_FLOW_AI_TIMEOUT_SECS</code> 限制，到期返回 <code>504 AI_TIMEOUT</code>。</p>
 <hr />
 <h2 id="configuration">配置<a class="headerlink" href="#configuration" title="Permanent link">#</a></h2>
 <h3 id="global-config-oxo-flowai_configjson">全局配置（<code>~/.oxo-flow/ai_config.json</code>）<a class="headerlink" href="#global-config-oxo-flowai_configjson" title="Permanent link">#</a></h3>
@@ -5650,7 +5650,7 @@
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_TIMEOUT_SECS</code></td>
-<td>AI 提供方调用单次请求超时。一次运营观察中某 Anthropic 兼容端点后的 GLM 思考轮耗时 145 秒，被旧 120 秒默认中途杀死——这是证明默认值的单提供方/单主机观察，<strong>不是基准</strong>。慢端点应同时提高它与 <code>OXO_FLOW_AI_MAX_TOKENS</code>。也限制非流式 Web AI JSON 路由（<code>/api/chat/send/json</code>、<code>/api/ai/translate</code>）总预算，到期返回 <code>504 AI_TIMEOUT</code>——路由预算比提供方超时低 1 秒，超时类提供方错误映射同一 504</td>
+<td>AI 提供方调用单次请求超时。一次运营观察中某 Anthropic 兼容端点后的 GLM 思考轮耗时 145 秒，被旧 120 秒默认中途杀死——这是证明默认值的单提供方/单主机观察，<strong>不是基准</strong>。慢端点应同时提高它与 <code>OXO_FLOW_AI_MAX_TOKENS</code>。也限制非流式 Web AI JSON 路由（<code>/api/chat/send/json</code>、<code>/api/ai/translate</code>、<code>/api/ai/explain</code>、<code>/api/ai/interpret</code>、<code>/api/ai/optimize</code>）总预算，到期返回 <code>504 AI_TIMEOUT</code>——路由预算比提供方超时低 1 秒，超时类提供方错误映射同一 504</td>
 <td><code>300</code></td>
 </tr>
 <tr>

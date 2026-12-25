@@ -4388,13 +4388,13 @@
 <td><code>OXO_FLOW_AI_FALLBACK</code></td>
 <td>否</td>
 <td><code>auto</code></td>
-<td>Web <code>POST /api/ai/translate</code> 的提供商回退策略。<code>auto</code> 保留历史链（操作用户提供商 → 配置的运行时 → 环境发现的 Claude/OpenAI/Ollama），每次回退记录 WARN；<code>disabled</code> 将链限制为首个可用提供商（操作用户的，否则运行时），使显式提供商固定不会花费另一套凭据。无法识别的值警告并保持 <code>auto</code>。两种模式下计费尝试（最大轮次、空/无效响应、工具错误）均为终态——<strong>不</strong>尝试下一提供商。CLI 和 Web 聊天无跨提供商回退链——此开关仅影响 translate</td>
+<td>Web <code>POST /api/ai/translate</code> 的提供商回退策略。<code>auto</code> 保留历史链（操作用户提供商 → 配置的运行时 → 环境发现的 Claude/OpenAI/Ollama），每次回退记录 WARN；<code>disabled</code> 将链限制为首个可用提供商（操作用户的，否则运行时），使显式提供商固定不会花费另一套凭据。无法识别的值警告并保持 <code>auto</code>。两种模式下计费尝试（最大轮次、空/无效响应、工具错误）均为终态——<strong>不</strong>尝试下一提供商。无可用密钥的非禁用逐用户行会在两种模式下禁用共享层级（请求返回 <code>503 AI_NOT_CONFIGURED</code>，而不是借用共享凭据）。CLI 和 Web 聊天无跨提供商回退链——此开关仅影响 translate</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_TIMEOUT_SECS</code></td>
 <td>否</td>
 <td><code>300</code></td>
-<td>所有 AI 提供商后端的逐请求超时。一次操作员观察中，某 Anthropic 兼容端点后的 GLM 思考轮耗时 145 s（单一提供商/主机；非基准）——旧 120 s 默认值会在轮中途杀死它。较慢端点可继续调高，并配合 <code>OXO_FLOW_AI_MAX_TOKENS</code>。也是非流式 Web AI JSON 路由（<code>POST /api/chat/send/json</code>、<code>POST /api/ai/translate</code>）的<strong>总</strong>预算：路由预算比提供商超时早 1 秒触发，超时类提供商错误归类为同一 <code>504 AI_TIMEOUT</code>，因此无论哪个计时器先到期，文档化行为均成立</td>
+<td>所有 AI 提供商后端的逐请求超时。一次操作员观察中，某 Anthropic 兼容端点后的 GLM 思考轮耗时 145 s（单一提供商/主机；非基准）——旧 120 s 默认值会在轮中途杀死它。较慢端点可继续调高，并配合 <code>OXO_FLOW_AI_MAX_TOKENS</code>。也是非流式 Web AI JSON 路由（<code>POST /api/chat/send/json</code>、<code>POST /api/ai/translate</code>、<code>POST /api/ai/explain</code>、<code>POST /api/ai/interpret</code>、<code>POST /api/ai/optimize</code>）的<strong>总</strong>预算：路由预算比提供商超时早 1 秒触发，超时类提供商错误归类为同一 <code>504 AI_TIMEOUT</code>，因此无论哪个计时器先到期，文档化行为均成立</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_MASTER_KEY</code></td>
