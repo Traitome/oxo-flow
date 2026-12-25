@@ -57,6 +57,8 @@ Output: { pipeline_id, toml_content, explanation, alternatives, confidence,
 
 失败原因为清理后的类别（`network error`、`authentication failed`、`provider error (HTTP 502)` 等）——这些字段不出现 API 密钥、端点 URL、主机、路径或上游响应体。
 
+`POST /api/ai/explain`、`POST /api/ai/interpret` 和 `POST /api/ai/optimize` 使用相同的提供商失败契约：其单次提供商调用受 `OXO_FLOW_AI_TIMEOUT_SECS` 限制（到期返回 `504 AI_TIMEOUT`），任何其他提供商失败返回路由的 `400` 错误及净化消息（指明提供商与归因类别）——绝不包含端点 URL 或上游响应体。
+
 ### POST /api/ai/explain {#post-apiaiexplain}
 
 解释运行失败原因并建议修复。
@@ -99,7 +101,7 @@ caller's own provider → configured provider → env-discovered Claude →
 env-discovered OpenAI → Ollama (only when OLLAMA_HOST is set)
 ```
 
-**回退链**：没有随附默认提供商。未显式配置时，提供商按环境凭据 → 配置文件 → 自动检测解析，无法解析时为 `disabled`。候选只有实际可用时才进入链——调用方提供商可用时入选，运行时提供商已配置时入选，Claude/OpenAI 仅当可从环境发现时入选，Ollama 仅在操作者通过 `OLLAMA_HOST` 选择启用时入选（它是唯一无需凭据的后端，若无条件纳入会把“未配置”变成注定失败的 localhost 连接尝试）。候选链为空时，请求以结构化 `AI_NOT_CONFIGURED` 错误快速失败。所有候选均失败时，请求返回建议最匹配模板名的错误——没有 AI 就不会产出流水线。
+**回退链**：没有随附默认提供商。未显式配置时，提供商按环境凭据 → 配置文件 → 自动检测解析，无法解析时为 `disabled`。候选只有实际可用时才进入链——调用方提供商可用时入选，运行时提供商已配置时入选，Claude/OpenAI 仅当可从环境发现时入选，Ollama 仅在操作者通过 `OLLAMA_HOST` 选择启用时入选（它是唯一无需凭据的后端，若无条件纳入会把“未配置”变成注定失败的 localhost 连接尝试）。候选链为空时，请求以结构化 `AI_NOT_CONFIGURED` 错误快速失败。无可用密钥的非禁用逐用户行会把链压缩为空（不添加共享层级候选），因此该调用方返回 `AI_NOT_CONFIGURED`，而不是借用共享服务器密钥。所有候选均失败时，请求返回建议最匹配模板名的错误——没有 AI 就不会产出流水线。
 
 **请求去重**：相同意图 + 相同数据特征 → 缓存结果，避免冗余 API 调用。
 

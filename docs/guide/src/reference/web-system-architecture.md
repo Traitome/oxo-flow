@@ -574,7 +574,7 @@ context carries the actionable text (e.g. `429` bodies carry
 | `DB_ERROR` | 500 | A storage operation failed (query/insert/update/delete); the generic message never echoes the driver error |
 | `DB_ERROR` | 503 | No storage backend is initialized (`"Database not available"`); run endpoints answer `RUNS_REQUIRE_STORAGE_BACKEND` instead at the router gate |
 
-Domain-specific codes (all 400) include `PARSE_ERROR`, `VALIDATE_ERROR`, `PREPARE_ERROR`, `DAG_ERROR`, `LINT_ERROR`, `STATS_ERROR`, `DIFF_ERROR`, `EXPORT_ERROR`, `RUN_ERROR`, `RETRY_ERROR`, `DATA_ERROR`, `REF_ERROR`, `PLUGIN_ERROR`, `AI_TRANSLATE_ERROR`, `CHAT_ERROR`, `INVALID_URL`.
+Domain-specific codes (all 400) include `PARSE_ERROR`, `VALIDATE_ERROR`, `PREPARE_ERROR`, `DAG_ERROR`, `LINT_ERROR`, `STATS_ERROR`, `DIFF_ERROR`, `EXPORT_ERROR`, `RUN_ERROR`, `RETRY_ERROR`, `DATA_ERROR`, `REF_ERROR`, `PLUGIN_ERROR`, `AI_TRANSLATE_ERROR`, `AI_EXPLAIN_ERROR`, `AI_INTERPRET_ERROR`, `AI_OPTIMIZE_ERROR`, `CHAT_ERROR`, `INVALID_URL`.
 
 ---
 

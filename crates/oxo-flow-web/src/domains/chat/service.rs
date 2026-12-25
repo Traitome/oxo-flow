@@ -53,12 +53,51 @@ impl std::fmt::Display for ChatError {
     }
 }
 
+/// Sanitized provider-failure mapping for the chat surfaces.
+///
+/// `AiError::Display` can embed the request URL or upstream response text;
+/// client-facing chat errors must carry only the sanitized attribution
+/// category (same contract as translate and `/api/ai/test`), so every chat
+/// surface (SSE chat mode, SSE pipeline mode, JSON) shares this one mapping.
+fn chat_provider_failure(provider: &AiProvider, error: &AiError) -> ChatError {
+    if error.is_timeout() {
+        return ChatError::TimedOut;
+    }
+    ChatError::Failed(format!(
+        "AI provider request failed for {}: {}",
+        provider.name(),
+        error.attribution_reason()
+    ))
+}
+
+/// Server-side detail for a chat provider failure: the WARN carries the
+/// sanitized category and provider; the full `AiError` (key-masked where the
+/// provider builds it) is logged at DEBUG only so endpoint URLs/upstream
+/// bodies never reach WARN logs or responses.
+fn log_chat_provider_failure(provider: &AiProvider, error: &AiError) {
+    tracing::warn!(
+        provider = provider.name(),
+        reason = %error.attribution_reason(),
+        "AI chat provider request failed"
+    );
+    tracing::debug!(
+        provider = provider.name(),
+        error = %error,
+        "AI chat provider request failed (server-side detail)"
+    );
+}
+
 impl From<AiError> for ChatError {
     fn from(error: AiError) -> Self {
         if error.is_timeout() {
             Self::TimedOut
         } else {
-            Self::Failed(error.to_string())
+            // Never `Display` (it can embed the request URL / upstream body);
+            // callers that know the provider use `chat_provider_failure`.
+            Self::Failed(format!(
+                "AI provider request failed: {}",
+                error.attribution_reason()
+            ))
         }
     }
 }
@@ -152,7 +191,10 @@ async fn run_chat_generation(
     if let Ok(outcome) = &outcome {
         crate::domains::ai::session_archive::archive_agent_session(&outcome.session);
     }
-    outcome.map_err(ChatError::from)
+    outcome.map_err(|error| {
+        log_chat_provider_failure(provider, &error);
+        chat_provider_failure(provider, &error)
+    })
 }
 
 /// Answer a conversational turn with one plain-text completion.
@@ -167,15 +209,8 @@ pub async fn run_chat_reply(provider: &AiProvider, message: &str) -> Result<Stri
         .await
         .map(|text| text.trim().to_string())
         .map_err(|error| {
-            tracing::warn!("AI chat reply for {} failed: {error}", provider.name());
-            if error.is_timeout() {
-                ChatError::TimedOut
-            } else {
-                ChatError::Failed(format!(
-                    "AI provider request failed for {}: {error}",
-                    provider.name()
-                ))
-            }
+            log_chat_provider_failure(provider, &error);
+            chat_provider_failure(provider, &error)
         })
 }
 
@@ -269,17 +304,7 @@ pub async fn process_chat(
             cancel: None,
         },
     )
-    .await
-    .map_err(|error| {
-        tracing::warn!("AI provider {} request failed: {error}", provider.name());
-        match error {
-            ChatError::TimedOut => ChatError::TimedOut,
-            ChatError::Failed(_) => ChatError::Failed(format!(
-                "AI provider request failed for {}: please check the provider configuration and network connectivity",
-                provider.name()
-            )),
-        }
-    })?;
+    .await?;
     let toml_content = outcome
         .content
         .ok_or_else(|| "AI generation did not produce a valid pipeline".to_string())?;
@@ -572,6 +597,54 @@ mod tests {
         let session = chat_session(&AiProvider::Noop);
         assert_eq!(session.provider, "disabled");
         assert_eq!(session.model, "default");
+    }
+
+    #[test]
+    fn chat_provider_failures_are_sanitized_and_timeouts_stay_distinct() {
+        let provider = AiProvider::OpenAi(
+            oxo_flow_ai::provider::OpenAiBackend::new(
+                "test-key".into(),
+                Some("model-x".into()),
+                Some("http://127.0.0.1:9/v1".into()),
+            )
+            .expect("build openai test backend"),
+        );
+        let failure = AiError::Provider {
+            provider: "openai".into(),
+            message: "HTTP 500 at http://127.0.0.1:9/v1/chat/completions: synthetic upstream body"
+                .into(),
+        };
+
+        let mapped = chat_provider_failure(&provider, &failure);
+        assert!(matches!(mapped, ChatError::Failed(_)));
+        let message = mapped.to_string();
+        assert!(message.contains("openai"), "{message}");
+        assert!(message.contains("provider error (HTTP 500)"), "{message}");
+        assert!(!message.contains("127.0.0.1"), "{message}");
+        assert!(!message.contains("synthetic upstream body"), "{message}");
+
+        // The `From<AiError>` fallback used by the pipeline-intent path must
+        // apply the same sanitization.
+        let converted = ChatError::from(failure).to_string();
+        assert!(
+            converted.contains("provider error (HTTP 500)"),
+            "{converted}"
+        );
+        assert!(!converted.contains("127.0.0.1"), "{converted}");
+        assert!(
+            !converted.contains("synthetic upstream body"),
+            "{converted}"
+        );
+
+        let timeout = AiError::Timeout {
+            provider: "openai".into(),
+            message: "request to http://127.0.0.1:9/v1 timed out".into(),
+        };
+        assert!(matches!(
+            chat_provider_failure(&provider, &timeout),
+            ChatError::TimedOut
+        ));
+        assert!(matches!(ChatError::from(timeout), ChatError::TimedOut));
     }
 }
 

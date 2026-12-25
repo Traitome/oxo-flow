@@ -412,6 +412,20 @@ async fn storage_backend_contract_round_trips_on_postgres() {
         .save_ai_provider_config(&ai_config, true)
         .await
         .expect("preserve user AI key");
+    // Same-provider preserve keeps the stored key; a provider switch does
+    // not carry the old vendor's credential across (issue #1694).
+    let switched_user = models::AiProviderConfigRow {
+        id: Uuid::new_v4().to_string(),
+        provider: "claude".to_string(),
+        api_key: Some("switched-key".to_string()),
+        ..ai_config.clone()
+    };
+    let saved = backend
+        .save_ai_provider_config(&switched_user, true)
+        .await
+        .expect("switch user provider with preserve flag");
+    assert_eq!(saved.provider, "claude");
+    assert_eq!(saved.api_key.as_deref(), Some("switched-key"));
     let server_ai_config = models::AiProviderConfigRow {
         id: Uuid::new_v4().to_string(),
         user_id: None,
@@ -421,10 +435,23 @@ async fn storage_backend_contract_round_trips_on_postgres() {
         .save_ai_provider_config(&server_ai_config, false)
         .await
         .expect("insert server AI config");
-    backend
+    let preserved = backend
         .save_ai_provider_config(&server_ai_config, true)
         .await
         .expect("update server AI config");
+    assert_eq!(preserved.api_key.as_deref(), Some("secret"));
+    let switched_server = models::AiProviderConfigRow {
+        id: Uuid::new_v4().to_string(),
+        provider: "claude".to_string(),
+        api_key: Some("switched-server-key".to_string()),
+        ..server_ai_config.clone()
+    };
+    let switched = backend
+        .save_ai_provider_config(&switched_server, true)
+        .await
+        .expect("switch server provider with preserve flag");
+    assert_eq!(switched.provider, "claude");
+    assert_eq!(switched.api_key.as_deref(), Some("switched-server-key"));
 
     // ── Durable quota surface (RB-09 / issue #1133) ────────────────────
     // Same contract as the SQLite implementation: atomic admission,

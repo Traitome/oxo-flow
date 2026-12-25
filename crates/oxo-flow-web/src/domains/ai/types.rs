@@ -162,7 +162,12 @@ pub struct AiConfigRequest {
 /// the four advanced toggles the Settings form round-trips. Every field is
 /// optional; omitted fields fall back to the documented defaults (the
 /// provider name defaults to `disabled`, booleans to `true`/`true`/`false`,
-/// `max_correction_rounds` to `3`). A blank `api_key` keeps the stored key.
+/// `max_correction_rounds` to `3`).
+///
+/// A blank `api_key` only keeps the stored key when the stored row names the
+/// same provider and holds a usable credential; otherwise a key-requiring
+/// provider is refused with `400 AI_KEY_REQUIRED` (Ollama and `disabled`
+/// need no key and store an empty credential).
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct UserAiConfigRequest {
     pub provider: Option<String>,
