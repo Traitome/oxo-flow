@@ -5673,8 +5673,10 @@ document is the shared failure envelope and the command exits 1:</p>
 </span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">  </span><span class="nt">"workflow"</span><span class="p">:</span><span class="w"> </span><span class="s2">"broken.oxoflow"</span>
 </span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="p">}</span>
 </span></code></pre></div>
-<p><code>code</code> is <code>PARSE</code> for workflow parse/deserialization failures (the same code
-<code>validate --json</code> and <code>lint --json</code> report) and <code>ERROR</code> for other pre-plan
+<p><code>code</code> is <code>NOT_FOUND</code> when the workflow file does not exist (a typo'd path
+is never mislabeled as a syntax problem), <code>PARSE</code> for workflow
+parse/deserialization failures (the same codes <code>validate --json</code> and
+<code>lint --json</code> report) and <code>ERROR</code> for other pre-plan
 failures, including an unknown trailing <code>--flag</code> (the override parser's
 error is wrapped in the envelope). A <code>--json</code> placed after trailing
 override tokens is still recognized as the global flag for the envelope;

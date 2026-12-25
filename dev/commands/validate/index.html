@@ -4747,6 +4747,11 @@ unused fallback's spec is not reported; this summary itself stays static.</p>
 <h3 id="invalid-toml-syntax">Invalid TOML syntax<a class="headerlink" href="#invalid-toml-syntax" title="Permanent link">#</a></h3>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>✗ pipeline.oxoflow — parse error in pipeline.oxoflow: TOML parse error at line 15, column 1
 </span></code></pre></div>
+<p>Under <code>--json</code> the same failure is <code>valid: false</code> with a single entry in
+<code>errors</code> whose <code>code</code> is <code>PARSE</code> for a syntax/deserialization error, or
+<code>NOT_FOUND</code> when the workflow file does not exist (the same code <code>lint --json</code>
+and <code>dry-run --json</code> report, so a typo'd path is never mislabeled as a syntax
+problem). The message carries the parser's detail.</p>
 <h3 id="circular-dependency">Circular dependency<a class="headerlink" href="#circular-dependency" title="Permanent link">#</a></h3>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>  error [E006]: DAG error: cycle detected in workflow DAG: align → sort_bam → align
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    hint: check for circular dependencies between rules

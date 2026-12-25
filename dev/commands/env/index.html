@@ -4560,8 +4560,9 @@ failure envelope on stdout and exits <code>1</code>:</p>
 </span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>Reference-build environments are validated by the same gate even though the
-listing rows are per rule. Parse errors and invalid operator preference lists
-use the same envelope (<code>PARSE</code> / <code>ERROR</code>) under <code>--json</code>.</p>
+listing rows are per rule. A missing workflow file (<code>NOT_FOUND</code>), parse errors
+(<code>PARSE</code>), and invalid operator preference lists (<code>ERROR</code>) use the same
+envelope under <code>--json</code>.</p>
 <h3 id="env-check"><code>env check</code><a class="headerlink" href="#env-check" title="Permanent link">#</a></h3>
 <p>Check that all environments declared in a workflow file are valid and their backends are available. Each rule's environment is resolved with the same precedence the run uses (<code>env_group</code> → rule <code>environment</code> → <code>[defaults] environment</code>) and selected using the same <code>prefer</code> / operator preference rules as <code>run</code>, so a rule that inherits the defaults is validated against the backend that will actually execute.</p>
 <p>For the <code>modules</code> backend the check is host-aware and runs under the same rule
@@ -4630,7 +4631,15 @@ actually gets invoked:</p>
 <p><strong><code>--json</code> output</strong>: with <code>--json</code>, <code>env check</code> emits one
 document with a per-rule verdict (<code>rules[].ok</code>, and <code>rules[].error</code> when a
 rule fails) plus a top-level <code>all_ok</code> summary. The exit code is preserved: a
-failing check still exits <code>1</code>, so <code>all_ok</code> and the process status agree.</p>
+failing check still exits <code>1</code>, so <code>all_ok</code> and the process status agree. A
+workflow that cannot be loaded — a missing file (<code>NOT_FOUND</code>), a TOML syntax
+error (<code>PARSE</code>), or an invalid operator preference list (<code>ERROR</code>) — emits the
+shared failure envelope (<code>errors[]</code>) under <code>--json</code> exactly like <code>env list</code>,
+never a fabricated verdict document. Static E026 problems (multiple backends
+without <code>prefer</code>, an invalid <code>prefer</code>, <code>modules</code> combined with another
+backend, or an operator preference excluding every declared backend) stay
+per-rule check results: the affected rule carries <code>ok: false</code>, <code>all_ok</code> is
+<code>false</code>, and the exit code is <code>1</code>.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--json
 </span></code></pre></div>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="p">{</span>

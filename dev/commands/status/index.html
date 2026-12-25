@@ -4926,7 +4926,11 @@ first):</p>
 </span></code></pre></div>
 <p><code>timings</code>, <code>total_time_secs</code>, and <code>memory</code> are only present with
 <code>--timing</code>; <code>memory</code> only lists rules with a sampled peak-RSS
-measurement. <code>checkpoint_mtime</code> (RFC 3339, UTC) and <code>snapshot_age_secs</code>
+measurement. <code>timings</code> excludes synthetic <code>"outputs up-to-date"</code> placeholder
+benchmarks (the rule did not execute in this run) and keeps adopted cluster
+benchmarks (their wall time is measured); <code>total_time_secs</code> is the sum of the
+reported timings and is <code>0.0</code> when none were measured.
+<code>checkpoint_mtime</code> (RFC 3339, UTC) and <code>snapshot_age_secs</code>
 appear whenever the file's modification time can be read —
 see <a href="#snapshot-freshness">Snapshot freshness</a>. <code>staleness</code> appears
 whenever the workflow file can be loaded for classification <strong>and</strong> at
