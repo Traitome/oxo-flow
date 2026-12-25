@@ -1356,14 +1356,19 @@ pub async fn update_server_ai_config(
     }
     let keep_stored_server_key =
         request_key_blank && provider_requires_api_key(&provider) && existing_server_key_usable;
-    let stored_api_key = if !request_key_blank {
+    let stored_api_key = if !provider_requires_api_key(&provider) {
+        // Keyless Ollama / disabled never keep a credential — even when the
+        // request carries one (the Settings form may still hold a key typed
+        // for a previous provider). The row is persisted with an empty key.
+        String::new()
+    } else if !request_key_blank {
         crate::infra::crypto::seal(request_key)
     } else if keep_stored_server_key {
         // Placeholder; the backend keeps the stored row's key.
         crate::infra::crypto::seal("")
     } else {
-        // A promoted key is already in stored form; keyless providers store
-        // an empty key.
+        // Only reachable when a personal-mode save promoted the acting
+        // user's key (already in stored form).
         promoted_key.clone().unwrap_or_default()
     };
     let now = chrono::Utc::now().to_rfc3339();
@@ -1612,15 +1617,20 @@ pub async fn update_user_ai_config(
     }
     let keep_stored_user_key =
         request_key_blank && provider_requires_api_key(&provider) && existing_user_key_usable;
-    let stored_api_key = if !request_key_blank {
+    let stored_api_key = if !provider_requires_api_key(&provider) {
+        // Keyless Ollama / disabled store no credential — a stale one from a
+        // previous provider is cleared rather than kept, and a non-blank key
+        // sent with the request is discarded (never persisted at rest).
+        String::new()
+    } else if !request_key_blank {
         crate::infra::crypto::seal(request_key)
     } else if keep_stored_user_key {
         // Placeholder; the backend keeps the stored row's key (only when the
         // durable row still names the same provider).
         crate::infra::crypto::seal("")
     } else {
-        // Keyless Ollama / disabled store no credential — a stale one from a
-        // previous provider is cleared rather than kept.
+        // Unreachable: the blank-key guard above refuses every other blank
+        // save for a key-requiring provider.
         String::new()
     };
     let search_enabled = req.search_enabled.unwrap_or(true);

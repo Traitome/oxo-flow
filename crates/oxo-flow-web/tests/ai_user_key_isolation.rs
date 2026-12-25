@@ -439,6 +439,73 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
         "disabled row falls back to the shared runtime"
     );
 
+    // ── 7b. Keyless rows discard a non-blank key sent with the request ──
+    // The Settings form may still hold a key typed for a previous provider
+    // when the operator switches to Ollama or disabled; the credential must
+    // not be persisted at rest and `api_key_set` must stay false.
+    for provider in ["ollama", "disabled"] {
+        let (status, saved) = send(
+            &app,
+            "PUT",
+            "/api/ai/config/user",
+            Some(BOB_TOKEN),
+            Some(json!({
+                "provider": provider,
+                "api_key": "sk-stale-for-a-previous-provider",
+                "api_url": "http://127.0.0.1:11434",
+                "model": "llama-test",
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{provider}: {saved}");
+        assert_eq!(
+            stored_row(Some(BOB_ID)).await.expect("bob row"),
+            (
+                provider.to_string(),
+                String::new(),
+                "http://127.0.0.1:11434".to_string(),
+                "llama-test".to_string()
+            ),
+            "user-tier {provider} must store an empty credential even when the request carries a key"
+        );
+        let (_, user) = send(&app, "GET", "/api/ai/config/user", Some(BOB_TOKEN), None).await;
+        assert_eq!(
+            user["user_config"]["api_key_set"], false,
+            "{provider}: {user}"
+        );
+
+        let (status, saved) = send(
+            &app,
+            "PUT",
+            "/api/ai/config/server",
+            Some(ADMIN_TOKEN),
+            Some(json!({
+                "provider": provider,
+                "api_key": "sk-stale-for-a-previous-provider",
+                "api_url": "http://127.0.0.1:11434",
+                "model": "llama-test",
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{provider}: {saved}");
+        assert_eq!(
+            stored_row(None).await.expect("server row"),
+            (
+                provider.to_string(),
+                String::new(),
+                "http://127.0.0.1:11434".to_string(),
+                "llama-test".to_string()
+            ),
+            "server-tier {provider} must store an empty credential even when the request carries a key"
+        );
+    }
+    // The server-tier loop above left a shared row behind; step 8 seeds its
+    // own, so clear it first (the GET reads a single shared row).
+    sqlx::query("DELETE FROM ai_provider_config WHERE user_id IS NULL")
+        .execute(oxo_flow_web::infra::db::sqlite::pool())
+        .await
+        .expect("clear server rows written by 7b");
+
     // ── 8. Shared-tier GET: sealed empty key reports needs-reauth ──
     seed_row(
         None,
