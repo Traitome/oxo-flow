@@ -321,6 +321,10 @@ def discover_targets(env: dict[str, str], tmp: Path) -> list[Target]:
             seen_config.add(page.name)
             if not diagrams:
                 raise DiagramParseError(f"{page.name} is configured for the diagram gate but has no mermaid block")
+            if not includes:
+                raise DiagramParseError(
+                    f"{page.name} is configured for the diagram gate but has no examples/gallery include"
+                )
         if not includes or not diagrams:
             continue
         expanded = page.name in EXPANDED_PAGES

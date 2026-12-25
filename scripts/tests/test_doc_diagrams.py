@@ -7,8 +7,10 @@ Run: python3 -I -m unittest discover -s scripts/tests -p 'test_doc_diagrams.py'
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent
 if str(SCRIPTS) not in sys.path:
@@ -131,6 +133,21 @@ class RepositoryConfigTests(unittest.TestCase):
         docs = cdd.ROOT / cdd.DOCS_ROOT / "gallery"
         for page in tuple(cdd.EXPANDED_PAGES) + tuple(cdd.OMITTED_RULE_PREFIXES):
             self.assertTrue((docs / page).is_file(), f"stale diagram config: {page}")
+
+    def test_configured_page_without_include_is_an_error(self) -> None:
+        # A page listed in EXPANDED_PAGES / OMITTED_RULE_PREFIXES must be
+        # compared, never silently skipped when its include disappears.
+        page_name = next(iter(tuple(cdd.EXPANDED_PAGES) + tuple(cdd.OMITTED_RULE_PREFIXES)))
+        with tempfile.TemporaryDirectory() as tmp:
+            gallery = Path(tmp) / cdd.DOCS_ROOT / "gallery"
+            gallery.mkdir(parents=True)
+            (gallery / page_name).write_text(
+                "```mermaid\ngraph TD\n    A[x]\n```\n", encoding="utf-8"
+            )
+            with mock.patch.object(cdd, "ROOT", Path(tmp)):
+                with self.assertRaises(cdd.DiagramParseError) as ctx:
+                    cdd.discover_targets({}, Path(tmp))
+        self.assertIn("no examples/gallery include", str(ctx.exception))
 
 
 if __name__ == "__main__":
