@@ -12,15 +12,93 @@
 ## 要求 {#requirements}
 
 - **操作系统**：Linux（x86_64、aarch64）或 macOS（Apple Silicon、Intel）
-- **磁盘空间**：二进制约 28 MB（发布压缩包约 10–12 MB）
-- **可选**：从源码构建时需要 Rust 工具链（1.98+）
+- **磁盘空间**：v0.38.1 发布压缩包为 14–17 MB，解压后是单个约 40 MB（38.6 MiB）的 `oxo-flow` 二进制
+- **可选**：Rust 工具链（1.98+），仅在用 Cargo 安装或从源码构建时需要
 
 !!! note "运行时依赖"
-    oxo-flow 本身没有运行时依赖 —— 它是单个静态二进制。但工作流调用的*工具*（如 `bwa`、`samtools`、`GATK`）必须位于 `$PATH`，或通过 `.oxoflow` 文件中声明的环境管理器（conda、docker 等）提供。
+    oxo-flow 本身没有运行时依赖——它是单个静态二进制。但你的工作流调用的*工具*（如 `bwa`、`samtools`、`GATK`）必须位于 `$PATH` 上，或通过 `.oxoflow` 文件中声明的环境管理器（conda、docker 等）提供。
 
 ---
 
-## 方案 1 —— 使用 Cargo 安装（推荐） {#option-1-install-with-cargo-recommended}
+## 方案 1 —— 使用预构建二进制安装 {#option-1-install-from-a-pre-built-binary}
+
+预构建二进制可从 [GitHub Releases](https://github.com/Traitome/oxo-flow/releases) 页面下载。
+
+=== "Linux (x86_64)"
+
+    ```bash
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    curl -LO $BASE/oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
+    tar xzf oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
+    chmod +x oxo-flow
+    mv oxo-flow ~/.local/bin/
+    ```
+
+=== "Linux (aarch64)"
+
+    ```bash
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    curl -LO $BASE/oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
+    tar xzf oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
+    chmod +x oxo-flow
+    mv oxo-flow ~/.local/bin/
+    ```
+
+=== "macOS (Apple Silicon)"
+
+    ```bash
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    curl -LO $BASE/oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
+    tar xzf oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
+    chmod +x oxo-flow
+    mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
+    ```
+
+=== "macOS (Intel)"
+
+    ```bash
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    curl -LO $BASE/oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
+    tar xzf oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
+    chmod +x oxo-flow
+    mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
+    ```
+
+两个 `latest` 便捷资产——`oxo-flow-latest-x86_64-unknown-linux-gnu.tar.gz` 和 `oxo-flow-latest-aarch64-apple-darwin.tar.gz`——只为这两个目标平台发布；其他所有平台都使用上面的带版本号文件名。
+
+??? note "验证下载内容及其他目标平台"
+
+    **验证下载内容**（对照随每个发布版提供的 `SHA256SUMS.txt`）：
+
+    ```bash
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    curl -LO $BASE/SHA256SUMS.txt
+    sha256sum -c SHA256SUMS.txt --ignore-missing     # Linux
+    shasum -a 256 -c SHA256SUMS.txt --ignore-missing # macOS
+    ```
+
+    **其他目标平台**：`gnu` 构建需要 glibc，`musl` 构建为静态链接（Alpine、容器），`armv7` 覆盖 32 位 ARM。桌面用户可能更偏好 `.deb` / `.rpm` / `.AppImage` / `.dmg` 包——参见[桌面应用打包](../how-to/desktop-app.md)。
+
+---
+
+## 方案 2 —— 使用 Conda 安装 {#option-2-install-with-conda}
+
+oxo-flow 已在 bioconda 上打包为 `oxo-flow-cli`：
+
+```bash
+conda install -c bioconda oxo-flow-cli
+```
+
+`mamba install -c bioconda oxo-flow-cli` 的作用完全相同。
+
+> **版本提示**——在新发布版本刚发布、机器人更新配方尚未落地期间，
+> bioconda 配方可能有所滞后。请用 `conda search -c bioconda
+> oxo-flow-cli` 查看当前提供的版本；如果它落后于你需要的发布说明，
+> 请使用上面的预构建二进制或 `cargo install oxo-flow-cli`（crates.io）安装。
+
+---
+
+## 方案 3 —— 使用 Cargo 安装 {#option-3-install-with-cargo}
 
 ### 第 1 步 —— 安装 Rust 工具链 {#step-1-install-the-rust-toolchain}
 
@@ -40,8 +118,10 @@ cargo install oxo-flow-cli
 该命令会构建最新发布版本，并将 `oxo-flow` 二进制放到 `~/.cargo/bin/`。
 
 **验证 PATH**：确保 `~/.cargo/bin/` 在 `$PATH` 中。可这样检查：
+
 ```bash
-echo $PATH | grep -q ".cargo/bin" || echo 'Add to PATH: export PATH="$HOME/.cargo/bin:$PATH"'
+echo "$PATH" | grep -q '.cargo/bin' \
+  || echo 'Add to PATH: export PATH="$HOME/.cargo/bin:$PATH"'
 ```
 
 验证安装：
@@ -52,11 +132,45 @@ oxo-flow --version
 ```
 
 !!! tip "更新"
-    运行相同的 `cargo install oxo-flow-cli` 命令更新到最新版本。如果有新版本，Cargo 会重新构建。
+    运行相同的 `cargo install oxo-flow-cli` 命令即可更新到最新版本。如果有新版本，Cargo 会重新构建。
 
 ---
 
-## 方案 2 —— 从源码构建 {#option-2-build-from-source}
+## 方案 4 —— 使用 Docker 运行 {#option-4-run-with-docker}
+
+镜像在每次发布和每次推送到 `main` 时自动发布到 GitHub Container Registry。发布镜像支持多架构（`linux/amd64` + `linux/arm64`），并由经过 SHA256 验证的发布二进制组装。发布镜像通过健康冒烟测试后 `:latest` 才会移动，`:<major.minor>`（如 `:0.38`）跟踪次版本线的最新补丁，`:main` 是从源码编译的多架构开发构建：
+
+```bash
+# Web UI at http://localhost:3000
+docker run -d --name oxo-flow -p 3000:3000 ghcr.io/traitome/oxo-flow:latest
+
+# Pin a specific release (or track a minor line)
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38.1
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38
+
+# CLI one-shot usage — mount your workflow directory
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/traitome/oxo-flow:latest \
+  oxo-flow run my-pipeline.oxoflow
+```
+
+也可以从仓库检出构建镜像，并使用随附的 Compose 文件启动（服务器监听 3000，数据持久化在 `oxo-flow-data` 卷中）：
+
+```bash
+docker build -t oxo-flow .
+docker compose up -d
+```
+
+两种形式都会转发主机导出的 AI/部署环境变量（`docker-compose.yml` 将其声明为无值 `environment:` 条目），因此 `OXO_FLOW_AI_PROVIDER=claude ANTHROPIC_AUTH_TOKEN=... docker compose up -d` 可原样工作。完整变量参考（包括 Compose AI 提供商配置）见[环境变量](../reference/environment-variables.md)。
+
+!!! note "3000 与 8080 端口"
+    Docker 镜像（及其运行的独立 `oxo-flow-web` 二进制）默认在 **3000** 提供 Web UI，而原生 `oxo-flow serve` 命令默认使用 **8080**。两者都遵循 `OXO_FLOW_PORT` 环境变量和 `--port` 标志，因此同时运行时可以统一。
+
+!!! note "数据持久化"
+    服务器将数据库存储在容器内 `/app/data`。挂载卷可在重启后保留数据：`-v oxo-flow-data:/app/data`。镜像以 UID 1000 运行——请确保挂载的主机目录对该用户可写。
+
+---
+
+## 方案 5 —— 从源码构建 {#option-5-build-from-source}
 
 克隆仓库并构建工作区：
 
@@ -67,7 +181,7 @@ cargo build --release --workspace
 ```
 
 !!! note "必须使用 `--workspace`"
-    仓库根目录本身也是一个库包（供集成测试使用）。单独运行 `cargo build --release` 只编译该包，**不会**生成 `target/release/oxo-flow` —— 必须传入 `--workspace` 才能构建所有 crate。
+    仓库根目录本身也是一个库包（供集成测试使用）。单独运行 `cargo build --release` 只编译该包，**不会**生成 `target/release/oxo-flow`——必须传入 `--workspace` 才能构建所有 crate。
 
 二进制位于 `target/release/oxo-flow`。复制到 `$PATH` 中的目录：
 
@@ -83,73 +197,6 @@ cp target/release/oxo-flow ~/.local/bin/
 cargo build --workspace
 # Binary at: target/debug/oxo-flow
 ```
-
----
-
-## 方案 3 —— 下载预构建二进制 {#option-3-download-pre-built-binary}
-
-预构建二进制可从 [GitHub Releases](https://github.com/Traitome/oxo-flow/releases) 页面下载。
-
-=== "Linux (x86_64)"
-
-    ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
-    tar xzf oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
-    chmod +x oxo-flow
-    mv oxo-flow ~/.local/bin/
-    ```
-
-=== "macOS (Apple Silicon)"
-
-    ```bash
-    curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
-    tar xzf oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
-    chmod +x oxo-flow
-    mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
-    ```
-
-使用随每个发布版提供的 `SHA256SUMS.txt` **验证下载内容**：
-
-```bash
-curl -LO https://github.com/Traitome/oxo-flow/releases/download/v0.38.1/SHA256SUMS.txt
-sha256sum -c SHA256SUMS.txt --ignore-missing
-```
-
-**其他目标平台**：`gnu` 构建需要 glibc，`musl` 构建为静态链接（Alpine、容器），`armv7` 覆盖 32 位 ARM。桌面用户可能更偏好 `.deb` / `.rpm` / `.AppImage` / `.dmg` 包 —— 参见[桌面应用打包](../how-to/desktop-app.md)。
-
----
-
-## 方案 4 —— 使用 Docker 运行 {#option-4-run-with-docker}
-
-镜像在每次发布和每次推送到 `main` 时自动发布到 GitHub Container Registry。发布镜像支持多架构（`linux/amd64` + `linux/arm64`），由经过 SHA256 验证的发布二进制组装。发布镜像通过健康冒烟测试后 `:latest` 才会移动，`:<major.minor>`（如 `:0.32`）跟踪次版本线的最新补丁，`:main` 是从源码编译的多架构开发构建：
-
-```bash
-# Web UI at http://localhost:3000
-docker run -d --name oxo-flow -p 3000:3000 ghcr.io/traitome/oxo-flow:latest
-
-# Pin a specific release (or track a minor line)
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38.1
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38
-
-# CLI one-shot usage — mount your workflow directory
-docker run --rm -v "$PWD:/work" -w /work ghcr.io/traitome/oxo-flow:latest \
-  oxo-flow run my-pipeline.oxoflow
-```
-
-也可以从仓库检出构建镜像，并使用随附 Compose 文件启动（服务器监听 3000，数据持久化在 `oxo-flow-data` 卷中）：
-
-```bash
-docker build -t oxo-flow .
-docker compose up -d
-```
-
-两种形式都会转发主机导出的 AI/部署环境变量（`docker-compose.yml` 将其声明为无值 `environment:` 条目），因此 `OXO_FLOW_AI_PROVIDER=claude ANTHROPIC_AUTH_TOKEN=... docker compose up -d` 可原样工作。完整变量参考（包括 Compose AI 提供商配置）见[环境变量](../reference/environment-variables.md)。
-
-!!! note "3000 与 8080 端口"
-    Docker 镜像（及其运行的独立 `oxo-flow-web` 二进制）默认在 **3000** 提供 Web UI，而原生 `oxo-flow serve` 命令默认使用 **8080**。两者都遵循 `OXO_FLOW_PORT` 环境变量和 `--port` 标志，因此同时运行时可以统一。
-
-!!! note "数据持久化"
-    服务器将数据库存储在容器内 `/app/data`。挂载卷以在重启后保留：`-v oxo-flow-data:/app/data`。镜像以 UID 1000 运行 —— 确保挂载的主机目录对该用户可写。
 
 ---
 
@@ -206,6 +253,19 @@ oxo-flow 可为 Bash、Zsh、Fish、Elvish 和 PowerShell 生成补全：
 
     ```bash
     oxo-flow completions fish > ~/.config/fish/completions/oxo-flow.fish
+    ```
+
+=== "Elvish"
+
+    ```bash
+    oxo-flow completions elvish > ~/.config/elvish/lib/oxo-flow.elv
+    ```
+
+=== "PowerShell"
+
+    ```powershell
+    oxo-flow completions powershell > $PROFILE\..\Completions\oxo-flow.ps1
+    # Add to $PROFILE: . $PROFILE\..\Completions\oxo-flow.ps1
     ```
 
 ---

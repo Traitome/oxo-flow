@@ -5,35 +5,62 @@
 
     [阅读英文原文](https://oxo-flow-docs.invalid/latest/)
 
-**oxo-flow** 是面向可验证、AI 原生科学的 Rust 原生生物信息学流水线引擎。它将声明式 TOML 工作流编译为静态 DAG，自动管理软件环境并并行运行任务——这一切都由单个快速二进制完成，引擎本身不需要 Python 或 JVM 运行时。生物信息学工具、容器和环境管理器仍是明确的外部依赖。
+**oxo-flow** 是面向可验证、AI 原生科学的 Rust 原生生物信息学流水线引擎。它将声明式 TOML 工作流编译为静态有向无环图，自动管理软件环境，并并行运行任务——这一切都由单个快速二进制完成，引擎本身不需要 Python 或 JVM 运行时。生物信息学工具、容器和环境管理器仍是明确的外部依赖。
+
+## 立即试用 {#try-it-now}
+
+你需要把 `oxo-flow` 放在 `PATH` 上——如果还没有，请参阅[安装](./tutorials/installation.md)。然后在任意空目录中执行：
 
 ```bash
-# Define your workflow in TOML
-cat pipeline.oxoflow
-
-# Execute it
-oxo-flow run pipeline.oxoflow -j 8
+oxo-flow init my-pipeline
+cd my-pipeline
+oxo-flow validate my-pipeline.oxoflow
+oxo-flow run my-pipeline.oxoflow
 ```
 
+`init` 会搭建一个单规则入门项目，并打印它创建的内容：
+
 ```
-oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
-DAG: 5 rules in dependency order
-  1. fastqc
-  2. trim_reads
-  3. bwa_align
-  4. sort_bam
-  5. call_variants
-  Running: fastqc
-  ✓ fastqc (3.2s)
-  ⋮
-Done: 5 succeeded, 0 skipped, 0 failed
-✓ 9 output files verified (3.4GB total)
+✓ Created new project at my-pipeline
+  my-pipeline/my-pipeline.oxoflow
+  my-pipeline/envs/example.yaml
+  my-pipeline/scripts/example.sh
+  my-pipeline/data/input.txt
+  my-pipeline/.gitignore
+
+  Next steps: To run your first workflow:
+    cd my-pipeline
+    oxo-flow run my-pipeline.oxoflow
 ```
+
+`validate` 检查工作流并报告其规模：
+
+```
+✓ my-pipeline.oxoflow — 1 rule, 0 dependencies
+```
+
+`run` 执行单个 `hello_world` 规则：
+
+```
+Info: Using workflow file: my-pipeline.oxoflow
+DAG: 1 rules in dependency order
+  1. hello_world
+  Running: hello_world
+  ✓ hello_world (0.0s)
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: …/.oxo-flow/reports/report-20261224-130925.json
+```
+
+该规则把 `Hello from oxo-flow!` 写入 `results/example_output.txt`。这就是整个循环：**在 TOML 中声明规则 → 验证 → 运行**。[快速开始](./tutorials/quickstart.md)在此基础上构建一个两规则工作流，[你的第一个工作流](./tutorials/first-workflow.md)则构建一条真正的 FASTQ 质控流水线。
+
+!!! note "关于本页中的终端记录"
+    上面的输出是在 stderr 重定向到管道（CI、`nohup`、日志捕获）并移除带时间戳的 `INFO` 日志行后捕获的，以便阅读。在交互式终端中，命令还会打印版本横幅，并用动画进度条替代 `Running:` / `✓` 行。命令文本、路径和摘要行完全相同；快照路径的工作目录前缀在文中缩写为 `…`。
 
 ---
 
 !!! tip "社区目录"
-    寻找可直接运行的工作流？社区维护了一个经过精选和评分的目录 **[oxo-flow-community](https://oxo-flow-community.github.io/)**，其中包括已验证的流行 nf-core 与 Snakemake 流水线移植、原创工作流和社区投稿。
+    寻找可直接运行的工作流？社区维护了一个经过精选和评分的目录 **[oxo-flow-community](https://oxo-flow-community.github.io/)**——其中包括已验证的流行 nf-core 与 Snakemake 流水线移植、原创工作流，以及社区投稿。
 
 ---
 
@@ -46,7 +73,7 @@ oxo-flow 是完全以 Rust 从零构建的高性能工作流引擎，面向生�
 | 能力 | 说明 |
 |---|---|
 | **DAG 引擎** | 自动解析依赖、拓扑排序、环检测，以及独立规则的并行执行 |
-| **AI 助手与科学家团队** | 经引擎验证的流水线生成与改进、领域诊断模式、实验性修复建议，以及多智能体审阅配置 |
+| **AI 助手与科学家团队** | 经引擎验证的流水线生成与改进、31 个领域诊断模式、实验性修复建议，以及多智能体审阅配置 |
 | **磁盘压力与临时文件安全** | 多阶段运行时磁盘压力防护（正常 → 回收 → 暂缓 → 中止）与级联回收，加上全局 `tmp_dir` 临时空间隔离 |
 | **加密溯源** | 使用 `--provenance` 时，运行检查点在本地和集群执行路径上记录 SHA-256 输出校验和，以及配置指纹和受保护数据树审计（`protected_data_trees`）；记录的校验和优先，脆弱的文件时间戳（`mtime`）降级为有界的回退依据 |
 | **环境管理** | 对 8 种后端提供一等支持：conda、mamba、pixi、docker、singularity、venv、system、HPC 模块——按规则选择 |
@@ -56,6 +83,31 @@ oxo-flow 是完全以 Rust 从零构建的高性能工作流引擎，面向生�
 | **容器打包** | 将工作流与环境文件及容器引用打包（`publish` / `pull`）以便移植执行；构建和验证镜像本身仍由外部完成 |
 | **集群后端** | 向 SLURM、PBS、SGE、LSF、Kubernetes、AWS Batch、GCP Batch 和腾讯 Batch 集群提交任务，并采用资源感知调度；`run --profile` 在任务结束时把终态判决折入检查点，重启时重新排队被中断的规则，`cluster status --json` / `cluster logs` 将调度器 ID 映射回规则实例，`[engine] dispatch_order = "sample"` 按样本排列同优先级任务，使一个样本的各阶段相邻运行（优先级老化仍适用） |
 | **通配符展开** | 从输入或配置自动展开的 `{sample}`、`{chr}` 模式 |
+
+---
+
+## 如何使用本指南 {#how-to-use-this-guide}
+
+本文档遵循 [Diátaxis](https://diataxis.fr/) 框架。请选择与您当前需求匹配的章节：
+
+| 如果您想…… | 从这里开始 |
+|---|---|
+| 从零开始逐步学习 oxo-flow | [教程](./tutorials/index.md) —— 安装、快速开始、你的第一个工作流，以及另外三个引导式课程 |
+| 通过阅读完整示例学习 | [工作流示例库](./gallery/index.md) —— 17 个经过验证的工作流，从 hello-world 到多组学整合 |
+| 解决特定任务 | [操作指南](./how-to/index.md) —— 面向编写、运维和故障排除的任务型配方 |
+| 查阅命令、选项或退出码 | [命令参考](./commands/index.md) —— 全部 41 个 CLI 子命令，按任务分组 |
+| 理解工作原理 | [架构与设计](./reference/index.md) —— 工作流语言、DAG 引擎、环境系统、Web 平台与 AI 助手 |
+
+### 如果您是 oxo-flow 新手 {#if-you-are-new-to-oxo-flow}
+
+请按顺序从[教程](./tutorials/index.md)开始：
+
+1. [安装](./tutorials/installation.md) —— 安装二进制
+2. [快速开始](./tutorials/quickstart.md) —— 5 分钟运行首个工作流
+3. [你的第一个工作流](./tutorials/first-workflow.md) —— 从零构建流水线
+4. [编写自定义脚本](./tutorials/custom-scripts.md) —— 嵌入 Python、R 和 Bash 脚本
+5. [环境管理](./tutorials/environment-management.md) —— conda、mamba、pixi、docker、singularity、venv、system、HPC 模块
+6. [变异检测流水线](./tutorials/variant-calling.md) —— 完整的 NGS 分析
 
 ---
 
@@ -90,75 +142,16 @@ oxo-flow 从根本上重新思考生物信息学工作流编排：
 
 ## 适用人群 {#who-is-this-for}
 
-**生物信息学家**——构建和维护分析流水线的人。oxo-flow 提供快速工作流引擎、清晰的错误消息、显式的可复现性控制，且引擎本身不依赖 Python 或 JVM 运行时。
-
-**研究实验室和核心设施**——运行基因组学工作流：报告系统记录执行证据（引擎版本、工作流校验和、检查点溯源），容器/环境引用使软件栈明确且可移植。
-
-**研究者**——需要可复现科学的人。引擎记录执行证据并支持固定环境，但获得相同的生物学结果仍需要受控输入、参考、软件、命令、硬件和外部服务。
-
-**核心设施人员**——管理多样本、多检测工作负载：DAG 引擎和集群后端自动处理并行和资源调度。
-
----
-
-## 如何使用本指南 {#how-to-use-this-guide}
-
-本指南遵循 [Diátaxis](https://diataxis.fr/) 框架，分为四个部分：
-
-### 如果您是 oxo-flow 新手 {#if-you-are-new-to-oxo-flow}
-
-请按顺序学习**教程**：
-
-1. [安装](./tutorials/installation.md)——安装二进制
-2. [快速开始](./tutorials/quickstart.md)——5 分钟运行首个工作流
-3. [你的第一个工作流](./tutorials/first-workflow.md)——从零构建流水线
-4. [编写自定义脚本](./tutorials/custom-scripts.md)——嵌入 Python、R 和 Bash 脚本
-5. [变异检测流水线](./tutorials/variant-calling.md)——完整 NGS 分析
-6. [环境管理](./tutorials/environment-management.md)——conda、mamba、pixi、docker、singularity、venv、system、HPC 模块
-
-### 如果您想通过示例学习 {#if-you-want-to-learn-by-example}
-
-探索**[工作流示例库](./gallery/index.md)**——17 个精选工作流，从 hello-world 到多组学整合和应用研究设计，每个均附验证输出、DAG 可视化和科学背景：
-
-1. [Hello World](./gallery/hello-world.md) ⭐——最简规则结构
-2. [文件流水线](./gallery/file-pipeline.md) ⭐⭐——多规则依赖
-3. [并行样本](./gallery/parallel-samples.md) ⭐⭐——通配符展开
-4. [Scatter-Gather](./gallery/scatter-gather.md) ⭐⭐⭐——并行分块处理
-5. [环境管理](./gallery/environment-mgmt.md) ⭐⭐⭐——按规则隔离
-6. [RNA-seq 定量](./gallery/rnaseq.md) ⭐⭐⭐⭐——转录组流水线
-7. [WGS 生殖系变异检测](./gallery/wgs-germline.md) ⭐⭐⭐⭐⭐——GATK 最佳实践
-8. [多组学整合](./gallery/multiomics.md) ⭐⭐⭐⭐⭐——WGS + RNA-seq + 甲基化
-9. [单细胞 RNA-seq](./gallery/single-cell-rnaseq.md) ⭐⭐⭐⭐——scRNA-seq 分析
-10. [Transform 运算符](./gallery/transform-operator.md) ⭐⭐⭐——统一 scatter-gather
-11. [条件执行](./gallery/conditional-workflow.md) ⭐⭐⭐——由 `when` 门控的 WGS/WES 分支
-12. [队列分析](./gallery/cohort-analysis.md) ⭐⭐⭐⭐——多组队列和 QC 聚合
-13. [生殖系变异检测](./gallery/simple-variant-calling.md) ⭐⭐⭐⭐——逐样本 GATK 链
-14. [配对实验-对照](./gallery/paired-experiment-control.md) ⭐⭐⭐⭐⭐——单对样本体细胞变异检测
-15. [配对实验-对照（样本对）](./gallery/paired-experiment-control-pairs.md) ⭐⭐⭐⭐⭐——由 `[[pairs]]` 扩展的体细胞变异检测
-16. [16S 扩增子（QIIME2）](./gallery/16s-qiime2.md) ⭐⭐⭐⭐——扩增子去噪和多样性
-17. [类型化变异检测](./gallery/typed-variant-calling.md) ⭐⭐⭐⭐——每个交叉边上的 `[types.*]` 契约
-
-### 如果您需要完成特定任务 {#if-you-need-to-accomplish-a-specific-task}
-
-跳转至**操作指南**：
-
-- [创建工作流](./how-to/create-workflow.md)
-- [使用环境](./how-to/use-environments.md)
-- [在集群上运行](./how-to/run-on-cluster.md)
-- [生成报告](./how-to/generate-reports.md)
-
-### 如果您需要精确语法和选项 {#if-you-need-exact-syntax-and-options}
-
-参阅**命令参考**，了解全部 41 个 CLI 子命令的用法、选项和示例；或参阅 [VS Code 扩展](./reference/vscode-extension.md) 参考，了解官方编辑器集成。
-
-### 如果您需要完整技术细节 {#if-you-want-the-full-technical-details}
-
-参阅**架构与设计**，深入了解 DAG 引擎、环境系统、`.oxoflow` 格式规范和 Web API。
+- **生物信息学家**——构建和维护分析流水线的人。oxo-flow 提供快速工作流引擎、清晰的错误消息、显式的可复现性控制，且引擎本身不依赖 Python 或 JVM 运行时。
+- **研究实验室和核心设施**——运行基因组学工作流：报告系统记录执行证据（引擎版本、工作流校验和、检查点溯源），容器/环境引用使软件栈明确且可移植。
+- **研究者**——需要可复现科学的人。引擎记录执行证据并支持固定环境，但获得相同的生物学结果仍需要受控输入、参考、软件、命令、硬件和外部服务。
+- **核心设施人员**——管理多样本、多检测工作负载：DAG 引擎和集群后端自动处理并行和资源调度。
 
 ---
 
 ## 快速示例 {#quick-example}
 
-下面是一个完整工作流，对双端读段比对并排序输出：
+下面是一个完整工作流，对双端读段进行比对并对输出建立索引：
 
 ```toml
 # align.oxoflow
@@ -195,37 +188,30 @@ shell = "samtools index {input}"
 
 `{sample}` 是通配符：`sample_pattern` 告诉 oxo-flow 从匹配的读段文件中发现样本（`S1_R1.fastq.gz`、`S2_R1.fastq.gz`……每个样本生成一个 `bwa_align` 任务）。其他展开来源见[通配符](./reference/wildcards.md)。
 
-运行它：
+准备好读段文件、参考序列和 `envs/samtools.yaml` 后，运行它：
 
 ```bash
-# Validate the workflow
 oxo-flow validate align.oxoflow
-
-# Preview the execution plan
 oxo-flow dry-run align.oxoflow
-
-# Execute (dry-run prints a suggested -j; the resource pool also
-# schedules by thread capacity, so jobs queue instead of oversubscribing)
 oxo-flow run align.oxoflow -j 1
-
-# Visualize the DAG (write the dot description, then render it)
 oxo-flow graph -f dot -o dag.dot align.oxoflow
-dot -Tpng -o dag.png dag.dot
 ```
 
+`dry-run` 会打印建议的 `-j`；资源池也会按线程容量调度，因此作业会排队而不会超额订阅。`graph` 把 DOT 描述写入文件（或重定向 stdout），因此不会与运行日志混在一起。
+
 !!! note "stdout 面向机器，stderr 面向人"
-    进度、警告和日志行写入 **stderr**；**stdout** 专供机器可读输出——`--json`、`graph --format dot` 以及所有 `--format`/`-o` 交付物。因此上面的 `graph` 示例通过 `-o`（或重定向 stdout）将 DOT 写入文件，而非与运行日志混合。
+    进度、警告和日志行写入 **stderr**；**stdout** 专供机器可读输出——`--json`、`graph --format dot` 以及所有 `--format`/`-o` 交付物。
 
 ---
 
 ## 关键概念 {#key-concepts}
 
-如果您不熟悉流水线引擎，以下是 oxo-flow 使用的三个核心概念：
-
 ### 工作流 {#workflow}
+
 **工作流**是整条流水线的定义（通常为 `.oxoflow` 文件），包含规则集合、配置设置和软件需求。
 
 ### 规则 {#rule}
+
 **规则**是单个处理步骤，定义：
 
 - **输入**：运行所需文件（如原始读段）。
@@ -234,6 +220,7 @@ dot -Tpng -o dag.png dag.dot
 - **环境**：所需软件工具（如特定 Conda 环境）。
 
 ### DAG（有向无环图） {#dag-directed-acyclic-graph}
+
 **DAG** 是工作流的数学表示，是一张展示规则如何通过输入和输出连接的“地图”。oxo-flow 自动构建此图，确定哪些规则可以并行运行、哪些必须等待其他规则完成。
 
 ---

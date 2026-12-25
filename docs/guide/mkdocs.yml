@@ -65,6 +65,7 @@ theme:
     - navigation.instant.progress
     - navigation.tracking
     - navigation.indexes
+    - navigation.path
     - navigation.top
     - navigation.footer
     - search.highlight
@@ -173,23 +174,26 @@ extra:
 
 hooks:
   - hooks/docs_links.py
+  - hooks/search_guard.py
 
 plugins:
   - search:
       lang: en
+      # Material appends zero-width-space (U+200B) boundaries around jieba
+      # tokens. Splitting on it keeps Chinese terms indexed in English pages
+      # searchable (the default separator treats U+200B as part of a word).
+      separator: '[\s\u200b\-]+'
 
 nav:
   - Home: index.md
-  - Vision: vision.md
-  - AI Agent Skill: SKILL.md
-  - Community: https://oxo-flow-community.github.io/
   - Tutorials:
+      - Overview: tutorials/index.md
       - Installation: tutorials/installation.md
       - Quick Start: tutorials/quickstart.md
       - Your First Workflow: tutorials/first-workflow.md
       - Writing Custom Scripts: tutorials/custom-scripts.md
-      - Variant Calling Pipeline: tutorials/variant-calling.md
       - Environment Management: tutorials/environment-management.md
+      - Variant Calling Pipeline: tutorials/variant-calling.md
   - Workflow Gallery:
       - Overview: gallery/index.md
       - "01 — Hello World": gallery/hello-world.md
@@ -210,91 +214,107 @@ nav:
       - "16 — 16S Amplicon (QIIME2)": gallery/16s-qiime2.md
       - "17 — Typed Germline Variant Calling": gallery/typed-variant-calling.md
   - How-to Guides:
-      - Create a Workflow: how-to/create-workflow.md
-      - Build on the Web Canvas: how-to/web-editor.md
-      - Use Environments: how-to/use-environments.md
-      - Run on a Cluster: how-to/run-on-cluster.md
-      - Resource Tuning: how-to/resource-tuning.md
-      - Generate Reports: how-to/generate-reports.md
-      - Experiment-Control Pairing: how-to/experiment-control-pairing.md
-      - Cohort Sample Groups: how-to/cohort-sample-groups.md
-      - Concurrent Runs: how-to/concurrent-runs.md
-      - Conditional Rules: how-to/conditional-rules.md
-      - Migrate from Nextflow/Snakemake: how-to/migrate-from-nextflow-snakemake.md
-      - China Mirrors: how-to/china-mirrors.md
-      - Editor Setup: how-to/editor-setup.md
-      - Troubleshooting: how-to/troubleshooting.md
-      - Agent Safety & Workspace Discipline: how-to/agent-safety.md
-      - Desktop App Packaging: how-to/desktop-app.md
+      - Overview: how-to/index.md
+      - Authoring Workflows:
+          - Create a Workflow: how-to/create-workflow.md
+          - Build on the Web Canvas: how-to/web-editor.md
+          - Editor Setup: how-to/editor-setup.md
+          - Migrate from Nextflow/Snakemake: how-to/migrate-from-nextflow-snakemake.md
+          - Conditional Rules: how-to/conditional-rules.md
+          - Experiment-Control Pairing: how-to/experiment-control-pairing.md
+          - Cohort Sample Groups: how-to/cohort-sample-groups.md
+      - Running & Operating:
+          - Use Environments: how-to/use-environments.md
+          - Run on a Cluster: how-to/run-on-cluster.md
+          - Resource Tuning: how-to/resource-tuning.md
+          - Concurrent Runs: how-to/concurrent-runs.md
+          - Generate Reports: how-to/generate-reports.md
+          - Troubleshooting: how-to/troubleshooting.md
+          - China Mirrors: how-to/china-mirrors.md
+          - Agent Safety & Workspace Discipline: how-to/agent-safety.md
+          - Desktop App Packaging: how-to/desktop-app.md
   - Command Reference:
-      - agent-docs: commands/agent-docs.md
-      - audit: commands/audit.md
-      - batch: commands/batch.md
-      - clean: commands/clean.md
-      - cluster: commands/cluster.md
-      - completions: commands/completions.md
-      - config: commands/config.md
-      - debug: commands/debug.md
-      - diagnostics: commands/diagnostics.md
-      - diff: commands/diff.md
-      - dry-run: commands/dry-run.md
-      - env: commands/env.md
-      - runs: commands/runs.md
-      - export: commands/export.md
-      - export-cwl: commands/export-cwl.md
-      - export-dsl: commands/export-dsl.md
-      - format: commands/format.md
-      - graph: commands/graph.md
-      - import: commands/import.md
-      - init: commands/init.md
-      - info: commands/info.md
-      - knowledge: commands/knowledge.md
-      - license: commands/license.md
-      - lint: commands/lint.md
-      - lock: commands/lock.md
-      - provenance: commands/provenance.md
-      - publish: commands/publish.md
-      - pull: commands/pull.md
-      - report: commands/report.md
-      - resume: commands/resume.md
-      - run: commands/run.md
-      - AI: commands/ai.md
-      - schema: commands/schema.md
-      - serve: commands/serve.md
-      - status: commands/status.md
-      - wait: commands/wait.md
-      - template: commands/template.md
-      - test: commands/test.md
-      - touch: commands/touch.md
-      - validate: commands/validate.md
-      - verify-data: commands/verify-data.md
+      - Overview: commands/index.md
+      - Core Execution:
+          - run: commands/run.md
+          - dry-run: commands/dry-run.md
+          - resume: commands/resume.md
+          - status: commands/status.md
+          - wait: commands/wait.md
+          - runs: commands/runs.md
+          - clean: commands/clean.md
+          - debug: commands/debug.md
+          - completions: commands/completions.md
+      - Authoring & Validation:
+          - init: commands/init.md
+          - validate: commands/validate.md
+          - lint: commands/lint.md
+          - format: commands/format.md
+          - template: commands/template.md
+          - AI: commands/ai.md
+          - touch: commands/touch.md
+          - diff: commands/diff.md
+          - schema: commands/schema.md
+      - Environments & Cluster:
+          - env: commands/env.md
+          - cluster: commands/cluster.md
+          - batch: commands/batch.md
+      - Analysis & Reporting:
+          - report: commands/report.md
+          - provenance: commands/provenance.md
+          - audit: commands/audit.md
+          - lock: commands/lock.md
+          - diagnostics: commands/diagnostics.md
+          - knowledge: commands/knowledge.md
+      - Data & Graph:
+          - import: commands/import.md
+          - export: commands/export.md
+          - export-dsl: commands/export-dsl.md
+          - export-cwl: commands/export-cwl.md
+          - graph: commands/graph.md
+          - verify-data: commands/verify-data.md
+          - pull: commands/pull.md
+          - publish: commands/publish.md
+          - test: commands/test.md
+      - Platform & Web:
+          - serve: commands/serve.md
+          - info: commands/info.md
+          - agent-docs: commands/agent-docs.md
+          - config: commands/config.md
+          - license: commands/license.md
   - Architecture & Design:
-      - System Architecture: reference/architecture.md
-      - Workflow Format: reference/workflow-format.md
-      - VS Code Extension: reference/vscode-extension.md
-      - Workflow Versioning: reference/versioning.md
-      - Wildcards: reference/wildcards.md
-      - DAG Engine: reference/dag-engine.md
-      - Graph Subcommand Design: reference/graph-subcommand.md
-      - DAG Edit API: reference/dag-edit-api.md
-      - Environment System: reference/environment-system.md
-      - China Network Mirrors: reference/china-mirrors.md
-      - Execution Backends: reference/execution-backends.md
-      - Reporting System: reference/reporting-system.md
-      - Webhooks: reference/webhook.md
-      - Web API: reference/web-api.md
-      - GA4GH WES Surface: reference/ga4gh-wes.md
-      - Web System Architecture: reference/web-system-architecture.md
-      - AI Translation Layer: reference/ai-translation.md
-      - AI-Powered CLI: reference/ai-cli.md
-      - Evaluate the AI Features: reference/ai-eval.md
-      - Custom Skills: reference/custom-skills.md
-      - Diagnostics Engine: reference/diagnostics-engine.md
-      - Cloud Storage: reference/cloud-storage.md
-      - Plugin System: reference/plugin-system.md
-      - Glossary: reference/glossary.md
-      - Security Model: reference/security.md
-      - Licensing: reference/license.md
+      - Overview: reference/index.md
+      - Workflow Language:
+          - Workflow Format: reference/workflow-format.md
+          - Wildcards: reference/wildcards.md
+          - Workflow Versioning: reference/versioning.md
+      - Execution Engine:
+          - System Architecture: reference/architecture.md
+          - DAG Engine: reference/dag-engine.md
+          - Environment System: reference/environment-system.md
+          - Execution Backends: reference/execution-backends.md
+          - Cloud Storage: reference/cloud-storage.md
+          - Plugin System: reference/plugin-system.md
+          - Diagnostics Engine: reference/diagnostics-engine.md
+          - Reporting System: reference/reporting-system.md
+          - Graph Subcommand Design: reference/graph-subcommand.md
+      - Web, API & Editors:
+          - Web API: reference/web-api.md
+          - Web System Architecture: reference/web-system-architecture.md
+          - GA4GH WES Surface: reference/ga4gh-wes.md
+          - Webhooks: reference/webhook.md
+          - DAG Edit API: reference/dag-edit-api.md
+          - VS Code Extension: reference/vscode-extension.md
+      - AI Companion:
+          - AI-Powered CLI: reference/ai-cli.md
+          - AI Translation Layer: reference/ai-translation.md
+          - Evaluate the AI Features: reference/ai-eval.md
+          - Custom Skills: reference/custom-skills.md
+      - Security & Reference:
+          - Security Model: reference/security.md
+          - Licensing: reference/license.md
+          - Glossary: reference/glossary.md
+          - China Network Mirrors: reference/china-mirrors.md
   - Deployment:
       - Environment Variables: reference/environment-variables.md
       - Deployment Modes: how-to/deploy-modes.md
@@ -302,3 +322,7 @@ nav:
   - Development:
       - Contributing: development/contributing.md
       - Changelog: development/changelog.md
+  - Project:
+      - Vision: vision.md
+      - AI Agent Skill: SKILL.md
+      - Community: https://oxo-flow-community.github.io/

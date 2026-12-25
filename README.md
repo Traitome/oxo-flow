@@ -25,6 +25,168 @@ oxo-flow is a high-performance bioinformatics pipeline engine built in Rust. It 
 
 > 🧬 **Community:** browse curated, rated, ready-to-run workflows — ports of popular nf-core & Snakemake pipelines, original designs, and community submissions — at [oxo-flow-community](https://oxo-flow-community.github.io/).
 
+## Quick Start
+
+### 1. Install
+
+```bash
+# Linux (x86_64) — on macOS (Apple Silicon) use the aarch64-apple-darwin asset instead
+curl -LO https://github.com/Traitome/oxo-flow/releases/latest/download/oxo-flow-latest-x86_64-unknown-linux-gnu.tar.gz
+tar xzf oxo-flow-latest-x86_64-unknown-linux-gnu.tar.gz
+sudo mv oxo-flow /usr/local/bin/
+```
+
+Other one-line installs: `cargo install oxo-flow-cli`, `conda install -c bioconda oxo-flow-cli`, or the Docker image `ghcr.io/traitome/oxo-flow`. See [Installation](#installation) below for the common options, or the [Installation tutorial](https://traitome.github.io/oxo-flow/latest/tutorials/installation/) for every platform and target, SHA-256 verification, shell completions, and building from source.
+
+### 2. Run your first workflow
+
+```bash
+$ oxo-flow init my-pipeline
+✓ Created new project at my-pipeline
+  my-pipeline/my-pipeline.oxoflow
+  my-pipeline/envs/example.yaml
+  my-pipeline/scripts/example.sh
+  my-pipeline/data/input.txt
+  my-pipeline/.gitignore
+
+  Next steps: To run your first workflow:
+    cd my-pipeline
+    oxo-flow run my-pipeline.oxoflow
+
+$ cd my-pipeline
+$ oxo-flow validate my-pipeline.oxoflow
+✓ my-pipeline.oxoflow — 1 rule, 0 dependencies
+
+$ oxo-flow run my-pipeline.oxoflow
+Info: Using workflow file: my-pipeline.oxoflow
+DAG: 1 rules in dependency order
+  1. hello_world
+  Running: hello_world
+  ✓ hello_world (0.0s)
+
+Done: 1 succeeded, 0 skipped, 0 failed
+✓ Report snapshot: …/.oxo-flow/reports/report-YYYYMMDD-HHMMSS.json
+```
+
+`init` scaffolds a one-rule starter project. `run` executes `hello_world`, which writes `Hello from oxo-flow!` to `results/example_output.txt`, and records the checkpoint, log, and a JSON report snapshot under `.oxo-flow/` (the snapshot line's directory is abbreviated to `…` here). The transcript is from the v0.38.1 binary with stderr redirected to a pipe (as in CI) and timestamped `INFO` log lines elided for readability; on an interactive terminal a version banner and animated progress bar replace the `Running:` / `✓` lines.
+
+From here: `oxo-flow dry-run my-pipeline.oxoflow` shows the rule as `[skip: up to date]`, `oxo-flow graph my-pipeline.oxoflow` draws the DAG in the terminal, `oxo-flow graph my-pipeline.oxoflow -f dot -o dag.dot` writes Graphviz DOT, `oxo-flow graph my-pipeline.oxoflow -f metro -o pipeline.mmd` renders a transit-map diagram for [nf-metro](https://seqeralabs.github.io/nf-metro/latest/playground/), and `oxo-flow report my-pipeline.oxoflow -f html -o report.html` writes an HTML report.
+
+### 3. Where to go next
+
+- [Tutorials](https://traitome.github.io/oxo-flow/latest/tutorials/) — the guided learning path, from a two-rule workflow to a complete variant-calling pipeline
+- [Your First Workflow](https://traitome.github.io/oxo-flow/latest/tutorials/first-workflow/) — a FASTQ quality-control pipeline with conda environments and wildcard expansion
+- [Workflow Gallery](https://traitome.github.io/oxo-flow/latest/gallery/) — 17 complete, validated example workflows
+- [How-to Guides](https://traitome.github.io/oxo-flow/latest/how-to/) and [Command Reference](https://traitome.github.io/oxo-flow/latest/commands/) — recipes and every CLI subcommand
+
+## Installation
+
+Every option below installs the same single `oxo-flow` binary. The [Installation tutorial](https://traitome.github.io/oxo-flow/latest/tutorials/installation/) additionally covers checksum verification, shell completions, and optional tools such as Graphviz.
+
+### Install from pre-built binaries
+
+Download the latest release for your platform from [GitHub Releases](https://github.com/Traitome/oxo-flow/releases):
+
+```bash
+# Linux (x86_64)
+curl -LO https://github.com/Traitome/oxo-flow/releases/latest/download/oxo-flow-latest-x86_64-unknown-linux-gnu.tar.gz
+tar xzf oxo-flow-latest-x86_64-unknown-linux-gnu.tar.gz
+sudo mv oxo-flow /usr/local/bin/
+
+# macOS (Apple Silicon)
+curl -LO https://github.com/Traitome/oxo-flow/releases/latest/download/oxo-flow-latest-aarch64-apple-darwin.tar.gz
+tar xzf oxo-flow-latest-aarch64-apple-darwin.tar.gz
+sudo mv oxo-flow /usr/local/bin/
+```
+
+### Install with cargo
+
+```bash
+cargo install oxo-flow-cli
+```
+
+### Install with Conda
+
+```bash
+conda install -c bioconda oxo-flow-cli
+```
+
+> **Version caveat** — the bioconda recipe can lag a freshly cut release
+> while the bot recipe update lands. Check `conda search -c bioconda
+> oxo-flow-cli` for the currently delivered version; if it is behind the
+> release notes you need, install from the pre-built binaries above or
+> `cargo install oxo-flow-cli` (crates.io).
+
+### Run with Docker
+
+Pre-built images are published to GitHub Container Registry on every release (and every push to `main`). Release images are multi-arch (`linux/amd64` + `linux/arm64`, so Apple silicon and ARM servers pull a native image). `:latest` moves only after the release image passes a health smoke test; a rolling `:<major.minor>` tag (e.g. `:0.38`) tracks the newest patch of each minor line, and `:main` is a multi-arch dev build from source:
+
+```bash
+# Web UI at http://localhost:3000 (CLI is inside the same image)
+docker run -d --name oxo-flow -p 3000:3000 ghcr.io/traitome/oxo-flow:latest
+
+# Pin a release (or track a minor line)
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38.1
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38
+
+# CLI one-shot usage (workflow files mounted from the host)
+docker run --rm -v "$PWD:/work" -w /work ghcr.io/traitome/oxo-flow:latest \
+  oxo-flow run my-pipeline.oxoflow
+```
+
+Health endpoint: `GET /api/health` returns `"status":"ok"` when the database is reachable.
+
+Container configuration is env-only: the image sets `OXO_FLOW_MODE=team`, `OXO_FLOW_HOST=0.0.0.0`, and `OXO_FLOW_PORT=3000` as defaults, and the CMD carries no CLI flags — so `docker run -e OXO_FLOW_PORT=9090 …` changes the actual bind port (the built-in healthcheck follows it). Personal mode inside a container needs `--network host` instead of published ports, because personal mode always binds loopback (`docker run --network host -e OXO_FLOW_MODE=personal …`); see [Deployment Modes](docs/guide/src/how-to/deploy-modes.md). Note the published image is built **without** the `postgres` compile feature: pointing `DATABASE_URL` at a `postgres://` URL makes the container exit at startup (see the docker-compose.yml comment for how to build a feature-enabled image).
+
+### Build from source
+
+```bash
+git clone https://github.com/Traitome/oxo-flow.git
+cd oxo-flow
+cargo build --release --workspace
+
+# Build the web SPA so `oxo-flow serve` has assets to serve
+# (the committed index.html references gitignored build output):
+make frontend-build   # or: cd frontend && npm install && npm run build
+
+# Install the CLI to your local cargo bin directory:
+cargo install --path crates/oxo-flow-cli
+
+# Binaries are in target/release/
+# - oxo-flow        (CLI, includes `oxo-flow serve` for web UI)
+# - oxo-flow-web    (Standalone web server)
+```
+
+Skipping the frontend build is safe: `oxo-flow serve` detects the missing
+SPA assets and shows an actionable "SPA not built" page instead of a blank
+screen.
+
+## Documentation
+
+Full documentation is available in **[English](https://traitome.github.io/oxo-flow/latest/)** and **[简体中文](https://traitome.github.io/oxo-flow/zh/latest/)**.
+The initial Chinese edition was authored directly by coding agents from the same source; future updates can use the configured OpenAI-compatible translation provider with at most two workers. Freshness and structure checks run in CI, and every page links to its English original.
+
+### 📖 Documentation Quick Links
+
+| If you are... | Recommended Start |
+|---|---|
+| **Installing oxo-flow** | [Installation](https://traitome.github.io/oxo-flow/latest/tutorials/installation/) — binary, Conda, Cargo, Docker, or source |
+| **New to oxo-flow** | [Tutorials](https://traitome.github.io/oxo-flow/latest/tutorials/) · [Quick Start](https://traitome.github.io/oxo-flow/latest/tutorials/quickstart/) · [First Workflow](https://traitome.github.io/oxo-flow/latest/tutorials/first-workflow/) |
+| **A Bioinformatician** | [Workflow Gallery](https://traitome.github.io/oxo-flow/latest/gallery/) |
+| **Solving a specific task** | [How-to Guides](https://traitome.github.io/oxo-flow/latest/how-to/) |
+| **A Pipeline Engineer** | [Workflow Format Specification](https://traitome.github.io/oxo-flow/latest/reference/workflow-format/) · [Command Reference](https://traitome.github.io/oxo-flow/latest/commands/) |
+| **Understanding the design** | [Architecture & Design](https://traitome.github.io/oxo-flow/latest/reference/) |
+| **A DevOps/Cloud Admin** | [Environment Management](https://traitome.github.io/oxo-flow/latest/tutorials/environment-management/) · [Running on Cluster](https://traitome.github.io/oxo-flow/latest/how-to/run-on-cluster/) |
+| **A Bioinformatics Core** | [Workflow Gallery](https://traitome.github.io/oxo-flow/latest/gallery/) · [Environment Management](https://traitome.github.io/oxo-flow/latest/tutorials/environment-management/) |
+
+English MkDocs source lives under [`docs/guide/src/`](docs/guide/src/); Chinese source and the translation pipeline live under [`docs/guide/src-zh/`](docs/guide/src-zh/) and [`docs/guide/i18n/`](docs/guide/i18n/).
+
+## Workflow Gallery
+
+Learn oxo-flow incrementally with curated, validated example workflows — from a one-rule hello-world to reference-scale pipelines. Every workflow passes `oxo-flow validate` and is tested in CI. See the [Workflow Gallery](https://traitome.github.io/oxo-flow/latest/gallery/) for the full catalog with detailed explanations, DAG visualizations, and CLI output.
+
+## Capabilities
+
 - 🤖 **AI Companion & Scientist Team** — Grounded on deterministic engine APIs: engine-validated pipeline generation and refinement, 31 domain diagnostic patterns, experimental repair proposals, and an opt-in Scientist Team multi-agent review profile. Powered by Claude, OpenAI, DeepSeek, or local Ollama.
 - 🔀 **DAG-first engine** — Full static planning before compute: automatic dependency resolution, topological ordering, cycle detection, and target-driven (`-t`) minimal rule scheduling.
 - 🛡️ **Physical resource & disk guards** — Multi-stage runtime disk-pressure guard (`min_free_disk` / `reclaim_free_disk` with cascade tombstone reclamation), global scratch directory isolation (`tmp_dir` / `OXO_FLOW_TMPDIR`), concurrency-aware CPU/memory scheduling, and declared GPU/disk requirements validated and translated for cluster backends.
@@ -134,155 +296,6 @@ The trade-off is stated honestly: dynamic DSLs remain unmatched for free-form pr
 5. **Rust-native performance and safety** — no Python or JVM in the orchestration path; reproducible benchmarks and their documented limits live in [BENCHMARKS.md](crates/oxo-flow-core/benches/BENCHMARKS.md).
 6. **AI as an architectural citizen** — engine-validated generation, advisory diagnosis, and experimental repair that requires a verified rerun ([AI CLI](docs/guide/src/reference/ai-cli.md)).
 
-## Workflow Gallery
-
-Learn oxo-flow incrementally with curated, validated example workflows — from a one-rule hello-world to reference-scale pipelines. Every workflow passes `oxo-flow validate` and is tested in CI. See the [Workflow Gallery](https://traitome.github.io/oxo-flow/latest/gallery/) for the full catalog with detailed explanations, DAG visualizations, and CLI output.
-
-## Quick Start
-
-### Install from pre-built binaries
-
-Download the latest release for your platform from [GitHub Releases](https://github.com/Traitome/oxo-flow/releases):
-
-```bash
-# Linux (x86_64)
-curl -LO https://github.com/Traitome/oxo-flow/releases/latest/download/oxo-flow-latest-x86_64-unknown-linux-gnu.tar.gz
-tar xzf oxo-flow-latest-x86_64-unknown-linux-gnu.tar.gz
-sudo mv oxo-flow /usr/local/bin/
-
-# macOS (Apple Silicon)
-curl -LO https://github.com/Traitome/oxo-flow/releases/latest/download/oxo-flow-latest-aarch64-apple-darwin.tar.gz
-tar xzf oxo-flow-latest-aarch64-apple-darwin.tar.gz
-sudo mv oxo-flow /usr/local/bin/
-```
-
-### Install with cargo
-
-```bash
-cargo install oxo-flow-cli
-```
-
-### Install with Conda
-
-```bash
-conda install -c bioconda oxo-flow-cli
-```
-
-> **Version caveat** — the bioconda recipe can lag a freshly cut release
-> while the bot recipe update lands. Check `conda search -c bioconda
-> oxo-flow-cli` for the currently delivered version; if it is behind the
-> release notes you need, install from the pre-built binaries above or
-> `cargo install oxo-flow-cli` (crates.io).
-
-### Run with Docker
-
-Pre-built images are published to GitHub Container Registry on every release (and every push to `main`). Release images are multi-arch (`linux/amd64` + `linux/arm64`, so Apple silicon and ARM servers pull a native image). `:latest` moves only after the release image passes a health smoke test; a rolling `:<major.minor>` tag (e.g. `:0.32`) tracks the newest patch of each minor line, and `:main` is a multi-arch dev build from source:
-
-```bash
-# Web UI at http://localhost:3000 (CLI is inside the same image)
-docker run -d --name oxo-flow -p 3000:3000 ghcr.io/traitome/oxo-flow:latest
-
-# Pin a release (or track a minor line)
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38.1
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38
-
-# CLI one-shot usage (workflow files mounted from the host)
-docker run --rm -v "$PWD:/work" -w /work ghcr.io/traitome/oxo-flow:latest \
-  oxo-flow run my-pipeline.oxoflow
-```
-
-Health endpoint: `GET /api/health` returns `"status":"ok"` when the database is reachable.
-
-Container configuration is env-only: the image sets `OXO_FLOW_MODE=team`, `OXO_FLOW_HOST=0.0.0.0`, and `OXO_FLOW_PORT=3000` as defaults, and the CMD carries no CLI flags — so `docker run -e OXO_FLOW_PORT=9090 …` changes the actual bind port (the built-in healthcheck follows it). Personal mode inside a container needs `--network host` instead of published ports, because personal mode always binds loopback (`docker run --network host -e OXO_FLOW_MODE=personal …`); see [Deployment Modes](docs/guide/src/how-to/deploy-modes.md). Note the published image is built **without** the `postgres` compile feature: pointing `DATABASE_URL` at a `postgres://` URL makes the container exit at startup (see the docker-compose.yml comment for how to build a feature-enabled image).
-
-### Build from source
-
-```bash
-git clone https://github.com/Traitome/oxo-flow.git
-cd oxo-flow
-cargo build --release --workspace
-
-# Build the web SPA so `oxo-flow serve` has assets to serve
-# (the committed index.html references gitignored build output):
-make frontend-build   # or: cd frontend && npm install && npm run build
-
-# Install the CLI to your local cargo bin directory:
-cargo install --path crates/oxo-flow-cli
-
-# Binaries are in target/release/
-# - oxo-flow        (CLI, includes `oxo-flow serve` for web UI)
-# - oxo-flow-web    (Standalone web server)
-```
-
-Skipping the frontend build is safe: `oxo-flow serve` detects the missing
-SPA assets and shows an actionable "SPA not built" page instead of a blank
-screen.
-
-### First workflow
-
-```bash
-# Create a new pipeline project (creates my-pipeline/ directory and my-pipeline.oxoflow)
-oxo-flow init my-pipeline
-cd my-pipeline
-
-# Validate the workflow
-oxo-flow validate my-pipeline.oxoflow
-
-# Preview execution plan
-oxo-flow dry-run my-pipeline.oxoflow
-
-# Execute with 8 parallel jobs
-oxo-flow run my-pipeline.oxoflow -j 8
-
-# Visualize the DAG (use -f dot for Graphviz DOT output)
-oxo-flow graph my-pipeline.oxoflow -f dot > dag.dot
-dot -Tpng dag.dot -o dag.png
-
-# Export a transit-map-style diagram via nf-metro
-oxo-flow graph my-pipeline.oxoflow -f metro -o pipeline.mmd
-# Render locally (requires nf-metro) or paste the .mmd content into the
-# online playground: https://seqeralabs.github.io/nf-metro/latest/playground/
-nf-metro render pipeline.mmd -o pipeline.svg
-
-# Generate an HTML report
-oxo-flow report my-pipeline.oxoflow -f html -o report.html
-```
-
-## Cluster / HPC
-
-oxo-flow supports job submission to HPC and cloud batch schedulers including SLURM, PBS/PBS Pro, SGE/UGE, LSF, Kubernetes, AWS Batch, GCP Batch, and Tencent Batch. The `oxo-flow cluster` subcommand manages the full submission lifecycle.
-
-```bash
-# Submit a workflow to a SLURM cluster
-oxo-flow cluster submit workflow.oxoflow --backend slurm --queue short -o jobs/
-
-# Per-instance status for a `run --profile` deployment (newest run dir by default)
-oxo-flow cluster status
-oxo-flow cluster status --run-dir .oxo-flow/runs/2026-01-01T12-00-00-000 --json
-
-# Raw scheduler view (no ids: lists the user's jobs; --backend optional)
-oxo-flow cluster status --all
-oxo-flow cluster status --backend slurm <job-id>
-
-# Logs for an id or rule instance: captured output, then accounting, then scontrol
-oxo-flow cluster logs <job-id-or-instance> --tail 50
-
-# Cancel a submitted job
-oxo-flow cluster cancel --backend slurm <job-id>
-```
-
-**Supported backends:** `slurm`, `pbs`, `sge`, `lsf`, `kubernetes`/`k8s`, `aws-batch`, `gcp-batch`, `tencent-batch`. Cluster submissions are configured inline via `oxo-flow cluster submit` flags.
-
-`run --profile <name>` is the everyday cluster path: jobs submit as native scheduler arrays, terminal verdicts fold into the checkpoint as each job settles (a crashed driver loses no completion state), and a restarted run re-queues interrupted rules instead of trusting their partially written outputs. `[engine] dispatch_order = "sample"` orders equal-priority ties by sample so each sample's stages run adjacent instead of in global phases (priority aging still applies). See [Running on a cluster](docs/guide/src/how-to/run-on-cluster.md).
-
-Workflows can also carry reusable config supplements (e.g. per-cluster thread
-and memory defaults) in `profiles/<NAME>.toml` next to the workflow:
-
-```bash
-# Run a workflow with a config supplement profile
-oxo-flow run workflow.oxoflow --profile slurm
-```
-
 ## Workflow Format (`.oxoflow`)
 
 oxo-flow uses a TOML-based workflow format that is human-readable, composable, and declarative:
@@ -319,6 +332,41 @@ docker = "biocontainers/bwa-mem2:2.2.1"
 
 Wildcards like `{sample}` expand automatically via input file discovery. Features include reference directory conventions, environment groups, optional rules, and directory inputs. See the full [Workflow Format Specification](https://traitome.github.io/oxo-flow/latest/reference/workflow-format/) for details.
 
+## Cluster / HPC
+
+oxo-flow supports job submission to HPC and cloud batch schedulers including SLURM, PBS/PBS Pro, SGE/UGE, LSF, Kubernetes, AWS Batch, GCP Batch, and Tencent Batch. The `oxo-flow cluster` subcommand manages the full submission lifecycle.
+
+```bash
+# Submit a workflow to a SLURM cluster
+oxo-flow cluster submit workflow.oxoflow --backend slurm --queue short -o jobs/
+
+# Per-instance status for a `run --profile` deployment (newest run dir by default)
+oxo-flow cluster status
+oxo-flow cluster status --run-dir .oxo-flow/runs/2026-01-01T12-00-00-000 --json
+
+# Raw scheduler view (no ids: lists the user's jobs; --backend optional)
+oxo-flow cluster status --all
+oxo-flow cluster status --backend slurm <job-id>
+
+# Logs for an id or rule instance: captured output, then accounting, then scontrol
+oxo-flow cluster logs <job-id-or-instance> --tail 50
+
+# Cancel a submitted job
+oxo-flow cluster cancel --backend slurm <job-id>
+```
+
+**Supported backends:** `slurm`, `pbs`, `sge`, `lsf`, `kubernetes`/`k8s`, `aws-batch`, `gcp-batch`, `tencent-batch`. Cluster submissions are configured inline via `oxo-flow cluster submit` flags.
+
+`run --profile <name>` is the everyday cluster path: jobs submit as native scheduler arrays, terminal verdicts fold into the checkpoint as each job settles (a crashed driver loses no completion state), and a restarted run re-queues interrupted rules instead of trusting their partially written outputs. `[engine] dispatch_order = "sample"` orders equal-priority ties by sample so each sample's stages run adjacent instead of in global phases (priority aging still applies). See [Running on a cluster](docs/guide/src/how-to/run-on-cluster.md).
+
+Workflows can also carry reusable config supplements (e.g. per-cluster thread
+and memory defaults) in `profiles/<NAME>.toml` next to the workflow:
+
+```bash
+# Run a workflow with a config supplement profile
+oxo-flow run workflow.oxoflow --profile slurm
+```
+
 ## Editor Support (VS Code)
 
 The first-party **oxo-flow Pipeline** extension (`traitome.oxo-flow`) makes VS Code a full `.oxoflow` IDE — and it is released in lockstep with the engine (VSIX with checksum attached to every GitHub release):
@@ -334,7 +382,7 @@ It provides `[[rules]]`-aware syntax highlighting (wildcards and `{input[0]}` pl
 
 ## CLI Commands
 
-The `oxo-flow` binary provides **41 subcommands** covering the complete workflow lifecycle. See the full [CLI Reference](https://traitome.github.io/oxo-flow/latest/commands/run/) for details.
+The `oxo-flow` binary provides **41 subcommands** covering the complete workflow lifecycle. See the full [CLI Reference](https://traitome.github.io/oxo-flow/latest/commands/) for details.
 
 | Category | Commands |
 |----------|----------|
@@ -348,7 +396,7 @@ The `oxo-flow` binary provides **41 subcommands** covering the complete workflow
 
 `oxo-flow config stats` (alias `oxo-flow config check`) summarizes a workflow's configuration.
 
-See the full [CLI Reference](https://traitome.github.io/oxo-flow/latest/commands/run/) for detailed usage of each subcommand.
+See the full [CLI Reference](https://traitome.github.io/oxo-flow/latest/commands/) for detailed usage of each subcommand.
 
 ## Web API
 
@@ -450,23 +498,6 @@ Separate physical hosts, production scale, per-query network timeouts,
 database media corruption, and cross-host clock skew remain unproven; do
 not treat the trait implementation or this single-host campaign as
 production-parity evidence.
-
-## Documentation
-
-Full documentation is available in **[English](https://traitome.github.io/oxo-flow/latest/)** and **[简体中文](https://traitome.github.io/oxo-flow/zh/latest/)**.
-The initial Chinese edition was authored directly by coding agents from the same source; future updates can use the configured OpenAI-compatible translation provider with at most two workers. Freshness and structure checks run in CI, and every page links to its English original.
-
-### 📖 Documentation Quick Links
-
-| If you are... | Recommended Start |
-|---|---|
-| **New to oxo-flow** | [Quick Start](https://traitome.github.io/oxo-flow/latest/tutorials/quickstart/) · [First Workflow](https://traitome.github.io/oxo-flow/latest/tutorials/first-workflow/) |
-| **A Bioinformatician** | [Workflow Gallery](https://traitome.github.io/oxo-flow/latest/gallery/) |
-| **A Pipeline Engineer** | [Workflow Format Specification](https://traitome.github.io/oxo-flow/latest/reference/workflow-format/) · [CLI Reference](https://traitome.github.io/oxo-flow/latest/commands/run/) |
-| **A DevOps/Cloud Admin** | [Environment Management](https://traitome.github.io/oxo-flow/latest/tutorials/environment-management/) · [Running on Cluster](https://traitome.github.io/oxo-flow/latest/how-to/run-on-cluster/) |
-| **A Bioinformatics Core** | [Workflow Gallery](https://traitome.github.io/oxo-flow/latest/gallery/) · [Environment Management](https://traitome.github.io/oxo-flow/latest/tutorials/environment-management/) |
-
-English MkDocs source lives under [`docs/guide/src/`](docs/guide/src/); Chinese source and the translation pipeline live under [`docs/guide/src-zh/`](docs/guide/src-zh/) and [`docs/guide/i18n/`](docs/guide/i18n/).
 
 ## Development
 

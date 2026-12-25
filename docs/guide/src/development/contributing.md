@@ -276,6 +276,18 @@ release tag) and `OXO_FLOW_DOCS_SOURCE_STARS` (from an authenticated `gh api`
 call); `mkdocs.yml` reads them via `!ENV`. Locally both default to empty and
 the widget simply shows the icon + repository name.
 
+Chinese site search is segmented at build time by `jieba` (pinned in
+`docs/guide/requirements.txt`); `hooks/search_guard.py` fails the Chinese
+build when `jieba` is missing or the generated search index is not
+segmented, instead of letting Material degrade silently. The same hook
+demotes the changelog page in search on both sites (`page.meta.search.boost
+= 0.5`, applied before Material indexes the page) and fails either build when
+the written `search_index.json` no longer carries that boost, because the
+auto-generated changelog's repeated section titles otherwise outrank tutorial
+and contributing pages. The configuration, measured effect, and thresholds
+are documented in
+[`docs/guide/i18n/README.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/guide/i18n/README.md).
+
 ---
 
 ## Licensing
