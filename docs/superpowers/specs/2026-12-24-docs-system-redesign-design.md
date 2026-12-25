@@ -172,3 +172,26 @@ issue-id tripwire scan of README, strict `mkdocs build --strict` (EN), strict
 `mkdocs build --strict --config-file mkdocs.zh.yml` with
 `OXO_FLOW_DOCS_SOURCE_VERSION=latest`, `python3 -I
 scripts/check_docs_zh_site.py --version latest`.
+
+## Outcome (2026-12-25)
+
+Shipped in PR #1713 (`docs/redesign-docs-system-2026-12-24`):
+
+- Entry pages, hubs, nav sub-groups, transcripts and zh twins as designed.
+  `navigation.prune` was tried and removed: it rendered sub-group labels as
+  dead-end links instead of expandable toggles, which a human-visit review
+  flagged; `navigation.path` stays.
+- Round-3 human-visit findings fixed: installation download blocks wrap
+  inside the code box; Elvish/PowerShell completion tabs added; zh header
+  renders build-time version facts with no `api.github.com` request
+  (`overrides-zh/partials/source.html`); commands hub completes the
+  41-command table; README docker tag example corrected.
+- Search correctness (found by the simulated real-human visit): `jieba` is
+  pinned for the zh build and `hooks/search_guard.py` fails the build when
+  segmentation is absent or lost; zh/en separators extended; and the
+  changelog page is demoted with `page.meta.search.boost = 0.5` (applied in
+  `on_page_content`, verified in the written index by `on_post_build`), with
+  the calibration recorded in `docs/guide/i18n/README.md`.
+- Not fixed here (pre-existing, outside docs-only scope): the `dry-run`
+  checkpoint line in `tutorials/quickstart.md` is ~13 px wider than the
+  code box at a 1440 px viewport.
