@@ -1177,8 +1177,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "9e7a6a981c3012ab0fac0f5822f02ffcd9b9a8ed5914d12ceb5084bfd052d9aa",
-      "target_sha256": "493617daf39ad2418133c0ea6f9c3cb348540dcbaf7dd2731816827a0df7a9bc",
+      "source_sha256": "488ced60b2ad13156a1d66dde68ffed7c1be47b793056230d7dfec8143300620",
+      "target_sha256": "463247b37c5aae0aa331f56051be8aae1976b2d308b175c6902bd26b4740421e",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

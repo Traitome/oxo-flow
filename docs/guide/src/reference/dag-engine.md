@@ -66,7 +66,7 @@ pub struct DagNode {
 let dag = WorkflowDag::from_config(&config)?;
 ```
 
-`from_rules(&rules)` keeps the legacy no-config matching (no `{config.x}` expansion, no protected-output claims) and is used by tests and by callers that only have a bare rule list; `from_rules_with_config(&rules, &values)` expands `{config.x}` only.
+`from_rules(&rules)` keeps the legacy no-config matching (no `{config.x}` expansion, no protected-output claims) and is used by tests and by the CWL/DSL exporters; `from_rules_with_config(&rules, &values)` expands `{config.x}` only.
 
 Inference is strictly best-effort string matching: unresolved wildcards/globs that cannot be matched keep the legacy behavior (no edge, never an error) — use explicit `depends_on` when the data flow cannot be expressed by path matching.
 

@@ -71,7 +71,7 @@ pub struct DagNode {
 let dag = WorkflowDag::from_config(&config)?;
 ```
 
-`from_rules(&rules)` 保留旧版无配置匹配（不展开 `{config.x}`，也不处理受保护输出声明），供测试以及只持有裸规则列表的调用方使用；`from_rules_with_config(&rules, &values)` 只展开 `{config.x}`。
+`from_rules(&rules)` 保留旧版无配置匹配（不展开 `{config.x}`，也不处理受保护输出声明），供测试以及 CWL/DSL 导出器使用；`from_rules_with_config(&rules, &values)` 只展开 `{config.x}`。
 
 推断严格为尽力字符串匹配：无法匹配的未解析通配符/glob 保持旧行为（无边、绝不错误）——数据流无法用路径匹配表达时使用显式 `depends_on`。
 
