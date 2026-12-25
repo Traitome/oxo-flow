@@ -73,13 +73,15 @@ $ oxo-flow validate examples/gallery/03_parallel_samples.oxoflow
 
 ```mermaid
 graph TD
-    A1[preprocess<br/>sample=sampleA] --> B1[analyze<br/>sample=sampleA]
-    A2[preprocess<br/>sample=sampleB] --> B2[analyze<br/>sample=sampleB]
-    A3[preprocess<br/>sample=sampleC] --> B3[analyze<br/>sample=sampleC]
+    A1[preprocess_all_sampleA] --> B1[analyze_all_sampleA]
+    A2[preprocess_all_sampleB] --> B2[analyze_all_sampleB]
+    A3[preprocess_all_sampleC] --> B3[analyze_all_sampleC]
     B1 --> C[aggregate]
     B2 --> C
     B3 --> C
 ```
+
+本图展示的是**展开后**的运行时 DAG（`oxo-flow graph --expanded`：7 条规则、6 条依赖）—— 模板图（`oxo-flow graph`）只有 3 条规则、2 条依赖，即 `preprocess → analyze → aggregate`。实例名在规则名与样本值之间带上 `[[sample_groups]]` 的组名（`all`）：`preprocess_all_sampleA`。`aggregate` 没有通配符路径，因此保持单实例，依赖全部三个 `analyze_*` 任务。
 
 ## 接下来？ {#whats-next}
 

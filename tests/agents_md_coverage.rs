@@ -237,6 +237,7 @@ const GATES: &[&str] = &[
     "npmmirror-tripwire",
     "truthset-stamp",
     "claims-check",
+    "docs-diagrams-check",
     "secrets",
     "docs",
     "docs-lint",

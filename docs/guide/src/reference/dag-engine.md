@@ -28,36 +28,45 @@ pub struct WorkflowDag {
     graph: DiGraph<DagNode, ()>,
     name_to_node: HashMap<String, NodeIndex>,
     output_to_node: HashMap<String, Vec<NodeIndex>>,
+    exact_output_to_node: HashMap<String, Vec<NodeIndex>>,
+    protected_output_claims: HashMap<NodeIndex, HashSet<String>>,
     input_producers: HashMap<String, HashMap<String, HashSet<String>>>,
+    hard_inputs: HashMap<String, HashSet<String>>,
 }
 
 pub struct DagNode {
     pub name: String,
     pub rule_index: usize,
+    pub optional: OptionalMode,
 }
 ```
 
-- `graph` — a directed graph where nodes are `DagNode` (rule name + index) and edges are dependencies
+- `graph` — a directed graph where nodes are `DagNode` (rule name, index into the rule list, and the rule's `optional` mode) and edges are dependencies
 - `name_to_node` — maps rule names to their graph node indices for O(1) lookup
-- `output_to_node` — maps output file patterns to **all** nodes producing that output (a `Vec`, since several rules may declare the same output pattern)
+- `output_to_node` — maps output file patterns to **all** nodes producing that output (a `Vec`, since several rules may declare the same output pattern); it also carries `output_pattern` claims for dependency inference
+- `exact_output_to_node` — maps a declared `output` string to its producers only, so target resolution never mistakes a raw `output_pattern` template for a concrete artifact
+- `protected_output_claims` — per-rule `protected_output` declarations; protected claims also register in `output_to_node`, but only they may act as shell-glob patterns when matching concrete inputs
 - `input_producers` — maps consumer rule names to their expanded inputs and the producers satisfying each, enabling OR-per-output dead-node propagation
+- `hard_inputs` — the expanded paths a consumer declared in its hard `input` list; `expand_inputs` gather groups are recorded in `input_producers` but never gate dead-node propagation
 
 ---
 
 ## Building the DAG
 
-### `WorkflowDag::from_rules()` / `from_rules_with_config()`
+### `WorkflowDag::from_config()` / `from_rules()`
 
-Given a list of rules, the DAG is built by:
+`WorkflowDag::from_config(&config)` is the normal constructor — `run`, `dry-run`, `graph`, and the web entry points all build the DAG with it. Given an expanded `WorkflowConfig`, the DAG is built by:
 
 1. **Adding nodes** — one per rule, keyed by `rule.name`
-2. **Inferring edges** — for each rule B, if any of B's inputs appear in another rule A's outputs, add an edge A → B. Before matching, `{config.x}` placeholders in input/output paths are expanded against the workflow config (`from_rules_with_config`; the CLI passes the config at every build site), so the same logical path expressed through different config keys (`{config.umap_n_neighbors}` vs `{config.leiden_n_neighbors}`) still connects. `from_rules` keeps the legacy no-config matching.
+2. **Inferring edges** — for each rule B, if any of B's inputs appear in another rule A's outputs, add an edge A → B. Before matching, `{config.x}` placeholders in input/output paths are expanded against the workflow config, and each rule's `protected_output` claims are concretized with its fan-out bindings, so a consumer of a producer's protected output gets a real edge. Edges come from exact path matches, declared directory inputs, glob inputs, concrete inputs matched against producer output templates by best-effort regex, `expand_inputs` patterns, and explicit `depends_on`.
 3. **Cycle detection** — verify the graph is acyclic
 4. **Validation** — reject duplicate rule names; inputs with no producer are treated as source files
 
 ```rust
-let dag = WorkflowDag::from_rules(&config.rules)?;
+let dag = WorkflowDag::from_config(&config)?;
 ```
+
+`from_rules(&rules)` keeps the legacy no-config matching (no `{config.x}` expansion, no protected-output claims) and is used by tests and by the CWL/DSL exporters; `from_rules_with_config(&rules, &values)` expands `{config.x}` only.
 
 Inference is strictly best-effort string matching: unresolved wildcards/globs that cannot be matched keep the legacy behavior (no edge, never an error) — use explicit `depends_on` when the data flow cannot be expressed by path matching.
 
@@ -479,7 +488,7 @@ The cycle path `A → B → C → A` shows you the circular chain. To break it:
 ## Design Notes
 
 - The DAG is immutable once built — modifications require rebuilding from rules
-- Wildcard patterns are matched literally during DAG construction; expansion happens at execution time
+- Wildcard patterns are matched as templates during DAG construction (best-effort; two branches of the inference in `from_config`): a concrete consumer input with no `{` is matched against producer output templates by regex (`{...}` compiles to `\S+`, so `variants/{sample}.g.vcf.gz` covers `variants/cohort.g.vcf.gz`), while a consumer input that still contains a wildcard is unified with producer outputs by canonical template (`canonical_template`, every `{...}` → `{}`, issue #863) — so two rules whose wildcards sit at the same positions cross-link even when the wildcard names differ (`trimmed/{experiment}_R1.fq.gz` ↔ `trimmed/{control}_R1.fq.gz`). Full expansion happens at execution time, and `oxo-flow graph --expanded` shows the expanded runtime DAG
 - The petgraph `DiGraph` provides efficient graph traversal with O(V + E) topological sort
 - Cycle detection uses petgraph's DFS-based `toposort`; the DFS walk is also used to reconstruct the cycle path for error messages
 

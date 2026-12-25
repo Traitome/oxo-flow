@@ -24,10 +24,11 @@ graph TD
     M --> Q[multiqc]
     F --> Q
     H --> C[combine_gvcfs]
-    C --> G[genotype_gvcfs]
+    H --> G[genotype_gvcfs]
+    C --> G
 ```
 
-每个带 `{sample}` 占位符的规则都逐样本扇出（此处为 5 个实例：2 个 CASE + 3 个 CTRL），随后分析链收窄：`combine_gvcfs` 将逐样本 GVCF 收集为一个队列 GVCF，联合基因分型生成队列调用集，`multiqc` 以单个实例聚合质控目录。
+每个带 `{sample}` 占位符的规则都逐样本扇出（此处为 5 个实例：2 个 CASE + 3 个 CTRL），随后分析链收窄：`combine_gvcfs` 将逐样本 GVCF 收集为一个队列 GVCF，联合基因分型生成队列调用集，`multiqc` 以单个实例聚合质控目录。本图是模板 DAG（`oxo-flow graph`）；`multiqc` 同时依赖 `fastp` 和 `markdup`（由 `depends_on` 声明，且其 `qc/` 目录输入也会连接每个向 `qc/` 写入的规则），而 `haplotype_caller → genotype_gvcfs` 是仅存在于模板图中的边 —— 详见 [DAG 结构](#dag-structure)。
 
 ## 工作流定义 {#workflow-definition}
 
@@ -92,7 +93,9 @@ Depth: 6, Width: 2, Critical path: 6 steps
 Critical path: fastp → bwa_mem2 → markdup → haplotype_caller → combine_gvcfs → genotype_gvcfs
 ```
 
-`graph` 展示的是模板 DAG（展开前 —— 参见[画廊索引](index.md#quick-start)中的说明）：一条深度为 6 的线性主干，`multiqc` 在 `markdup` 之后分支出去。
+`graph` 展示的是模板 DAG（展开前 —— 参见[画廊索引](index.md#quick-start)中的说明）：一条深度为 6 的线性主干 `fastp → bwa_mem2 → markdup → haplotype_caller → combine_gvcfs → genotype_gvcfs`，`multiqc` 同时依赖 `fastp` 和 `markdup`（`qc/` 目录输入连接每个向 `qc/` 写入的生产者，`depends_on` 又显式列出了这两条规则）。
+
+模板图中还包含 `haplotype_caller → genotype_gvcfs`：`genotype_gvcfs` 读取具体路径 `gvcf/cohort.g.vcf.gz`，模板级推断会用尽力而为的正则匹配将其与逐样本输出模板 `gvcf/{sample}.g.vcf.gz` 对照。逐样本展开后，队列 GVCF 由 `combine_gvcfs` 产出，`genotype_gvcfs` 仅依赖 `combine_gvcfs`（`oxo-flow graph --expanded` 显示的是该运行时 DAG）。
 
 ## 预期输出 {#expected-outputs}
 

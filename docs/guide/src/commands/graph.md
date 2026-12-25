@@ -125,7 +125,7 @@ so on stderr instead of silently losing the topology.
 
 ### View the expanded runtime DAG
 
-By default, `graph` shows the template DAG — one node per `[[rules]]` block, with every declared dataflow edge included (`input` paths and `expand_inputs` patterns alike). Use `--expanded` to show the actual runtime DAG after wildcard, sample, and scatter expansion: each generated task becomes its own node (rule names get a `_<group>_<sample>` or `_<pair_id>` suffix). Catalog pages render the template DAG — it is the stable overview; the expanded view is the full runtime truth.
+By default, `graph` shows the template DAG — one node per `[[rules]]` block, with every declared dataflow edge included (`input` paths and `expand_inputs` patterns alike). Use `--expanded` to show the actual runtime DAG after wildcard, sample, and scatter expansion: each generated task becomes its own node (rule names get a `_<group>_<sample>` or `_<pair_id>` suffix). Most gallery pages draw the template DAG; the three pages that say their diagram shows the expanded runtime DAG (`parallel-samples`, `scatter-gather`, `transform-operator`) draw the expanded view. The tutorial overview diagrams (`first-workflow`, `variant-calling`) also show the template DAG — one box per rule.
 
 ```bash
 oxo-flow graph pipeline.oxoflow --expanded

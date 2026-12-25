@@ -93,12 +93,14 @@ $ oxo-flow validate examples/gallery/04_scatter_gather.oxoflow
 
 ```mermaid
 graph TD
-    A1[haplotype_caller<br/>chr=chr1] --> G[gather_gvcf]
-    A2[haplotype_caller<br/>chr=chr2] --> G
-    A3[haplotype_caller<br/>chr=chr3] --> G
-    A4[haplotype_caller<br/>chr=chr4] --> G
-    A5[haplotype_caller<br/>chr=chr5] --> G
+    A1[haplotype_caller_chr1] --> G[gather_gvcf]
+    A2[haplotype_caller_chr2] --> G
+    A3[haplotype_caller_chr3] --> G
+    A4[haplotype_caller_chr4] --> G
+    A5[haplotype_caller_chr5] --> G
 ```
+
+本图展示的是**展开后**的运行时 DAG（`oxo-flow graph --expanded`）：五个分块加一个汇集规则。模板图（`oxo-flow graph`）只有 `haplotype_caller` 和 `gather_gvcf` 两条规则且没有边 —— scatter 到 gather 的边只在逐染色体展开之后存在。
 
 !!! note "实时运行验证结果"
     在模拟五染色体基因组上（每条 30 kb，每条染色体注入 4 个杂合 SNV，在 15 kb 目标窗口上生成 150 bp 双端 reads，覆盖度约 15x）：5 个分散的 HaplotypeCaller 作业并行运行，汇集的 GVCF 在全部 5 个 contig 上包含 584 条记录。注入的 20 个 SNV 中有 19 个被准确调用出相同的 ref/alt；唯一漏检（chr2:12317）的 alt 比例只有 20%（3/15 reads），低于 HaplotypeCaller 的杂合阈值 —— 这是测试数据伪影，不是缺陷。

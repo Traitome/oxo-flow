@@ -17,16 +17,26 @@
 
 ```mermaid
 graph TD
-    FP[fastp_experiment / fastp_control] --> BW[bwa_mem2_experiment / bwa_mem2_control]
-    BW --> MD[markdup_experiment / markdup_control]
-    MD --> BQ[bqsr_experiment / bqsr_control]
-    BQ --> MU[mutect2]
+    FE[fastp_experiment] --> BE[bwa_mem2_experiment]
+    FE --> BC[bwa_mem2_control]
+    FC[fastp_control] --> BE
+    FC --> BC
+    BE --> ME[markdup_experiment]
+    BE --> MC[markdup_control]
+    BC --> ME
+    BC --> MC
+    ME --> RE[bqsr_experiment]
+    ME --> RC[bqsr_control]
+    MC --> RE
+    MC --> RC
+    RE --> MU[mutect2]
+    RC --> MU
     MU --> FM[filter_mutect_calls]
     FM --> AN[annotate_somatic]
     AN --> CR[clinical_report]
 ```
 
-上图每一行规则都是一个按配对扇出的模板：对于两个 `[[pairs]]` 条目（CASE_001、CASE_002），每条配对规则产生两个实例（`fastp_control_CASE_001`、`fastp_control_CASE_002` 等），`mutect2` 消耗该配对重校准后的实验和对照 BAM。配对作用域内的分析链最终生成逐配对临床报告。
+这是模板 DAG（`oxo-flow graph`：12 条规则、17 条依赖）。在模板层面，相邻阶段的 experiment 与 control 规则完全交叉连接。仍含通配符的使用方输入按*位置模板统一*（issue #863）与生产者输出匹配：每个 `{...}` 占位符都改写成 `{}`，因此 `trimmed/{experiment}_R1.fq.gz` 与 `trimmed/{control}_R1.fq.gz` 都规范化为 `trimmed/{}_R1.fq.gz`，两个通配符名称可以互换。于是 `bwa_mem2_control` 同时把 `fastp_control` 和 `fastp_experiment` 列为生产者（画廊工作流 15；`graph` 输出 `bwa_mem2_control [depends: fastp_control, fastp_experiment]`）。展开时通配符按配对解析并移除跨分支边（`oxo-flow graph --expanded`：24 条规则、22 条依赖）：`bwa_mem2_control_CASE_001` 只依赖 `fastp_control_CASE_001`，`mutect2_CASE_001` 依赖 `bqsr_experiment_CASE_001` 和 `bqsr_control_CASE_001`。对于两个 `[[pairs]]` 条目（CASE_001、CASE_002），每条配对规则产生两个实例（`fastp_control_CASE_001`、`fastp_control_CASE_002` 等），`mutect2` 消耗该配对重校准后的实验和对照 BAM。配对作用域内的分析链最终生成逐配对临床报告。
 
 ## 工作流定义 {#workflow-definition}
 
@@ -89,7 +99,7 @@ Depth: 8, Width: 2, Critical path: 8 steps
 Critical path: fastp_control → bwa_mem2_control → markdup_control → bqsr_control → mutect2 → filter_mutect_calls → annotate_somatic → clinical_report
 ```
 
-`graph` 展示的是模板 DAG（展开前 —— 参见[画廊索引](index.md#quick-start)中的说明）。与单对工作流 14 不同，配对规则在**每一层都显示跨分支依赖** —— `bwa_mem2_control [depends: fastp_control, fastp_experiment]` 和 `markdup_control [depends: bwa_mem2_control, bwa_mem2_experiment]` —— 因为每个分支的文件必须按配对唯一命名，所以每个阶段都要等待实验和对照两个上游实例完成，才能写入自己配对作用域的输出。
+`graph` 展示的是模板 DAG（展开前 —— 参见[画廊索引](index.md#quick-start)中的说明）。与单对工作流 14 不同，模板图中**每一层都显示跨分支依赖** —— `bwa_mem2_control [depends: fastp_control, fastp_experiment]` 和 `markdup_control [depends: bwa_mem2_control, bwa_mem2_experiment]`。这只是模板推断的产物，而非真实数据流：通配符尚未展开时，含通配符的输入通过规范模板（`canonical_template`：每个 `{...}` 变为 `{}`，issue #863）与生产者输出统一，因此 `trimmed/{experiment}_R1.fq.gz` 与 `trimmed/{control}_R1.fq.gz` 共享规范形式 `trimmed/{}_R1.fq.gz`，两个分支于是互相连接。（正则 `\S+` 路径只适用于使用方输入完全不含通配符的情况——即具体路径与生产者输出模板匹配，如 [cohort-analysis](cohort-analysis.md) 和 [wgs-germline](wgs-germline.md) 页面中的 `genotype_gvcfs`。）逐配对展开后跨边消失 —— 运行 `oxo-flow graph --expanded`（24 条规则、22 条依赖）可以看到每个配对的链只依赖各自的上游实例。
 
 ## 预期输出 {#expected-outputs}
 

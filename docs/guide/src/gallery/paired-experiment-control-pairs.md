@@ -12,16 +12,26 @@ The scalable version of [Paired Experiment-Control (Single Pair)](paired-experim
 
 ```mermaid
 graph TD
-    FP[fastp_experiment / fastp_control] --> BW[bwa_mem2_experiment / bwa_mem2_control]
-    BW --> MD[markdup_experiment / markdup_control]
-    MD --> BQ[bqsr_experiment / bqsr_control]
-    BQ --> MU[mutect2]
+    FE[fastp_experiment] --> BE[bwa_mem2_experiment]
+    FE --> BC[bwa_mem2_control]
+    FC[fastp_control] --> BE
+    FC --> BC
+    BE --> ME[markdup_experiment]
+    BE --> MC[markdup_control]
+    BC --> ME
+    BC --> MC
+    ME --> RE[bqsr_experiment]
+    ME --> RC[bqsr_control]
+    MC --> RE
+    MC --> RC
+    RE --> MU[mutect2]
+    RC --> MU
     MU --> FM[filter_mutect_calls]
     FM --> AN[annotate_somatic]
     AN --> CR[clinical_report]
 ```
 
-Each rule row in the diagram above is a template that fans out per pair: with the two `[[pairs]]` entries (CASE_001, CASE_002), every paired rule produces two instances (`fastp_control_CASE_001`, `fastp_control_CASE_002`, …) and `mutect2` consumes that pair's recalibrated experiment and control BAMs. The pair-scoped chain ends in a per-pair clinical report.
+This is the template DAG (`oxo-flow graph`: 12 rules, 17 dependencies). At template level the experiment and control rules of adjacent stages are fully cross-linked. A consumer input that still contains a wildcard is matched to producer outputs by *positional template unification* (issue #863): every `{...}` placeholder is rewritten to `{}`, so `trimmed/{experiment}_R1.fq.gz` and `trimmed/{control}_R1.fq.gz` both canonicalize to `trimmed/{}_R1.fq.gz` and the two wildcard names are interchangeable. `bwa_mem2_control` therefore lists both `fastp_control` and `fastp_experiment` as producers (gallery workflow 15; `graph` prints `bwa_mem2_control [depends: fastp_control, fastp_experiment]`). Expansion resolves the wildcards per pair and removes the cross-branch edges (`oxo-flow graph --expanded`: 24 rules, 22 dependencies): `bwa_mem2_control_CASE_001` depends only on `fastp_control_CASE_001`, and `mutect2_CASE_001` depends on `bqsr_experiment_CASE_001` and `bqsr_control_CASE_001`. With the two `[[pairs]]` entries (CASE_001, CASE_002), every paired rule produces two instances (`fastp_control_CASE_001`, `fastp_control_CASE_002`, …) and `mutect2` consumes that pair's recalibrated experiment and control BAMs. The pair-scoped chain ends in a per-pair clinical report.
 
 ## Workflow Definition
 
@@ -84,7 +94,7 @@ Depth: 8, Width: 2, Critical path: 8 steps
 Critical path: fastp_control → bwa_mem2_control → markdup_control → bqsr_control → mutect2 → filter_mutect_calls → annotate_somatic → clinical_report
 ```
 
-`graph` shows the template DAG (before expansion — see the [gallery index](index.md#quick-start) note). Unlike the single-pair workflow 14, the paired rules show **cross-branch dependencies at every level** — `bwa_mem2_control [depends: fastp_control, fastp_experiment]` and `markdup_control [depends: bwa_mem2_control, bwa_mem2_experiment]` — because each branch's files must be uniquely named per pair, so every stage waits on both the experiment and control upstream instances before writing its own pair-scoped outputs.
+`graph` shows the template DAG (before expansion — see the [gallery index](index.md#quick-start) note). Unlike the single-pair workflow 14, the template graph shows **cross-branch dependencies at every level** — `bwa_mem2_control [depends: fastp_control, fastp_experiment]` and `markdup_control [depends: bwa_mem2_control, bwa_mem2_experiment]`. These are a template-inference artifact, not real dataflow: with the wildcards still unexpanded, an input that contains a wildcard is unified with producer outputs by canonical template (`canonical_template`: every `{...}` becomes `{}`, issue #863), so `trimmed/{experiment}_R1.fq.gz` and `trimmed/{control}_R1.fq.gz` share the canonical form `trimmed/{}_R1.fq.gz` and both branches link to both. (The regex `\S+` path applies only when the consumer input has no wildcard at all — a concrete path matched against a producer's output template, as in `genotype_gvcfs` on the [cohort-analysis](cohort-analysis.md) and [wgs-germline](wgs-germline.md) pages.) After per-pair expansion the cross edges disappear — run `oxo-flow graph --expanded` (24 rules, 22 dependencies) to see each pair's chain depend only on its own upstream instances.
 
 ## Expected Outputs
 

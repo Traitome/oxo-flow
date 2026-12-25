@@ -26,16 +26,23 @@ graph TD
     C --> D[base_recalibration]
     D --> E[haplotype_caller]
     E --> F[combine_gvcfs]
-    F --> G[genotype_gvcfs]
+    E --> G[genotype_gvcfs]
+    F --> G
     G --> H[vqsr_snps]
     G --> I[apply_vqsr_snps]
     H --> I
     I --> J[vqsr_indels]
-    J --> K[apply_vqsr_indels]
+    I --> K[apply_vqsr_indels]
+    J --> K
     K --> L[annotate_variants]
 ```
 
-图中边展示逐样本展开后的实际状态（例如，`haplotype_caller` → `combine_gvcfs` 存在，是因为 `expand_inputs` 解析出三个逐样本 GVCF）。注意，未展开的模板 DAG（`oxo-flow graph`）已包含此边 —— 规则声明 `combine_gvcfs [depends: haplotype_caller]` 表明 `expand_inputs` 模式在逐样本路径生成之前就注册了模板级数据流。两种展开机制的区别见[扇出与扇入](../reference/wildcards.md#fan-out-vs-fan-in)。
+这是**模板 DAG** —— 即 `oxo-flow graph` 打印的未展开图（每个 `[[rules]]` 条目一个节点）。边来自输入/输出匹配、`combine_gvcfs` 的 `expand_inputs` 模式以及 `depends_on`；逐样本展开后的运行时 DAG 请运行 `oxo-flow graph --expanded` 或 `dry-run` 查看。有两点值得细读：
+
+- `haplotype_caller` → `genotype_gvcfs` **只存在于模板图中**。`genotype_gvcfs` 读取具体路径 `variants/cohort.g.vcf.gz`，而模板级推断会用尽力而为的正则匹配，将具体输入与每个生产者的输出模板 `variants/{sample}.g.vcf.gz` 对照，因此把它直接连到逐样本 caller。逐样本展开后，队列 GVCF 由 `combine_gvcfs` 产出，`genotype_gvcfs` 仅依赖 `combine_gvcfs`。
+- `apply_vqsr_snps` → `vqsr_indels` 和 `apply_vqsr_snps` → `apply_vqsr_indels` 直接边同时存在：`vqsr_indels` 读取 SNP 过滤后的 VCF（`apply_vqsr_snps`），`apply_vqsr_indels` 则读取该 VCF 加上 `vqsr_indels` 构建的 INDEL 模型。
+
+两种展开机制的区别见[扇出与扇入](../reference/wildcards.md#fan-out-vs-fan-in)。
 
 **步骤：**
 

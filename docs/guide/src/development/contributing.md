@@ -62,7 +62,7 @@ make ci
 #       truthset-stamp, secrets scan, docs build, docs-lint,
 #       frontend-lint (eslint + `tsc -b` SPA typecheck),
 #       eval-tests, eval-lint, provenance-check, reports-regen, claims-check,
-#       bench-docs-check, extension-test
+#       docs-diagrams-check, bench-docs-check, extension-test
 ```
 
 ---
@@ -144,6 +144,7 @@ All required checks must pass:
 - [x] `provenance-check` (publication artifacts carry provenance)
 - [x] `reports-regen` (checked-in reports regenerate from their harnesses)
 - [x] `claims-check` (quantitative and maturity claims — including the governed BioType, cross-architecture, AI-ablation, and import primary results — match their machine-readable sources, registry in `docs/claims.json`)
+- [x] `docs-diagrams-check` (every pipeline Mermaid diagram in the gallery and tutorial pages matches the DAG the built CLI prints — `oxo-flow graph -f mermaid`, or `--expanded` where the page documents the expanded runtime DAG)
 - [x] `extension-test` (VS Code extension fast gate)
 
 ### 4. Commit with Conventional Commits
@@ -275,6 +276,18 @@ source facts` step in the `deploy-pages` CI job), not fetched from
 release tag) and `OXO_FLOW_DOCS_SOURCE_STARS` (from an authenticated `gh api`
 call); `mkdocs.yml` reads them via `!ENV`. Locally both default to empty and
 the widget simply shows the icon + repository name.
+
+Chinese site search is segmented at build time by `jieba` (pinned in
+`docs/guide/requirements.txt`); `hooks/search_guard.py` fails the Chinese
+build when `jieba` is missing or the generated search index is not
+segmented, instead of letting Material degrade silently. The same hook
+demotes the changelog page in search on both sites (`page.meta.search.boost
+= 0.5`, applied before Material indexes the page) and fails either build when
+the written `search_index.json` no longer carries that boost, because the
+auto-generated changelog's repeated section titles otherwise outrank tutorial
+and contributing pages. The configuration, measured effect, and thresholds
+are documented in
+[`docs/guide/i18n/README.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/guide/i18n/README.md).
 
 ---
 

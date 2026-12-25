@@ -71,7 +71,7 @@ flowchart LR
         fs["Working directory<br/>inputs / outputs / logs"]
         env["Environment engines<br/>conda · mamba · pixi<br/>docker · singularity<br/>venv · modules · system"]
         hpc["HPC schedulers<br/>SLURM · PBS · SGE · LSF<br/>k8s · AWS Batch · GCP Batch · Tencent Batch"]
-        obj["Object storage<br/>S3 · GCS"]
+        obj["Object storage<br/>S3 · GCS · Azure (opt-in)"]
         llm["LLM providers<br/>DeepSeek · Claude<br/>OpenAI-compatible · Ollama"]
         git["Git remotes<br/>workflow repositories"]
     end
@@ -177,7 +177,7 @@ flowchart TB
     subgraph L5["L5 · Platform services"]
         direction LR
         envm["environment.rs<br/>8 backends"]
-        storm["storage/<br/>local · s3 · gcs"]
+        storm["storage/<br/>local · s3 · gcs<br/>azure (opt-in)"]
         clum["cluster.rs<br/>8 backends: SLURM · PBS · SGE · LSF<br/>k8s · AWS Batch · GCP Batch · Tencent Batch"]
         misc["report · container<br/>webhook · git · format"]
     end
@@ -234,7 +234,7 @@ flowchart TB
 | Module | Responsibility |
 |---|---|
 | `environment.rs` | Backend trait + resolver for 8 environment kinds; content-hash env naming; setup-state cache |
-| `storage/` | Staging and remote storage: `local`, `s3`, `gcs` behind one trait |
+| `storage/` | Staging and remote storage: `local`, `s3`, `gcs` (feature-gated), `azure` (opt-in `azure-storage` feature) behind one trait |
 | `cluster.rs` | SLURM / PBS / SGE / LSF job-script generation with environment wrapping |
 | `container.rs` | Dockerfile / Singularity definition generation |
 | `report.rs`, `report_metrics/` | HTML + JSON run reports; per-rule metrics sections |
@@ -348,7 +348,7 @@ sequenceDiagram
     U->>C: oxo-flow run wf.oxoflow -j 8
     C->>E: parse → validate → expand_wildcards
     E-->>C: concrete rule instances
-    C->>D: WorkflowDag::from_rules
+    C->>D: WorkflowDag::from_config
     D-->>C: topological execution order
     C->>K: restore checkpoint (resume) / init
 
@@ -430,9 +430,11 @@ stateDiagram-v2
     [*] --> Pending
     Pending --> Running: deps satisfied, resources reserved
     Running --> Success: exit 0, outputs verified
-    Running --> Failed: nonzero exit, timeout, residual placeholder
+    Running --> Failed: nonzero exit, residual placeholder, missing declared output
     Failed --> Running: resume retries
     Pending --> Skipped: upstream when-gate false or target pruned
+    Running --> TimedOut: timeout, process subtree killed (exit 124)
+    Running --> Cancelled: run aborted, e.g. fail-fast sibling killed or when-gate interrupted
     Success --> Invalidated: input mtime/content change, config edit, workflow ref change
     Invalidated --> Running: re-expansion re-runs only the invalid set
     Success --> [*]
@@ -461,8 +463,13 @@ cache.
 classDiagram
     class EnvironmentBackend {
         <<trait>>
-        +wrap_command(cmd, spec) String
-        +setup_command(spec) String
+        +name() &str
+        +is_available() bool
+        +wrap_command(command, spec, resources, workdir) Result~String~
+        +setup_command(spec) Result~String~
+        +teardown_command(spec) Result~Option~String~~
+        +verify_command(spec) Result~Option~String~~
+        +cache_key(spec) String
     }
     class Conda
     class Mamba

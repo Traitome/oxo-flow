@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import re
 import sys
 import tempfile
@@ -6,11 +7,17 @@ import unittest
 from collections import UserDict
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 try:
     import jinja2
 except ImportError:
     jinja2 = None
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,6 +34,15 @@ HOOK_SPEC = importlib.util.spec_from_file_location("docs_links_hook", HOOK_PATH)
 HOOK = importlib.util.module_from_spec(HOOK_SPEC)
 sys.modules[HOOK_SPEC.name] = HOOK
 HOOK_SPEC.loader.exec_module(HOOK)
+
+GUARD_PATH = GUIDE / "hooks/search_guard.py"
+GUARD_SPEC = importlib.util.spec_from_file_location("search_guard_hook", GUARD_PATH)
+GUARD = importlib.util.module_from_spec(GUARD_SPEC)
+sys.modules[GUARD_SPEC.name] = GUARD
+GUARD_SPEC.loader.exec_module(GUARD)
+
+ZH_SEPARATOR = "[\\s\\u200b\\u3000\\-、。，．？！；：（）《》「」『』【】〔〕—…·“”‘’/]+"
+EN_SEPARATOR = "[\\s\\u200b\\-]+"
 
 ALTERNATE_TEMPLATES = (
     GUIDE / "overrides/partials/alternate.html",
@@ -927,6 +943,293 @@ class NotFoundTemplateRenderTests(unittest.TestCase):
         self.assertIn("index.html", hrefs)
         self.assertIn("https://github.com/Traitome/oxo-flow", hrefs)
         self.assertFalse(any("example.org" in href for href in hrefs))
+
+
+class SearchGuardTests(unittest.TestCase):
+    def setUp(self):
+        self.config = UserDict(
+            {
+                "plugins": {
+                    "material/search": SimpleNamespace(
+                        config=SimpleNamespace(lang=["zh"])
+                    ),
+                    "hooks/search_guard.py": SimpleNamespace(config=None),
+                },
+                "theme": {"language": "zh"},
+                "site_dir": None,
+            }
+        )
+
+    def test_requires_jieba_only_for_chinese_builds(self):
+        self.assertTrue(GUARD.requires_jieba(["zh"]))
+        self.assertTrue(GUARD.requires_jieba([], "zh"))
+        self.assertTrue(GUARD.requires_jieba(["zh", "en"]))
+        self.assertFalse(GUARD.requires_jieba(["en"]))
+        self.assertFalse(GUARD.requires_jieba([], "en"))
+        self.assertFalse(GUARD.requires_jieba([]))
+
+    def test_config_problem_reports_missing_jieba_for_zh_only(self):
+        self.assertIsNone(GUARD.config_problem(["zh"], "zh", True))
+        self.assertIsNone(GUARD.config_problem(["en"], "en", False))
+        message = GUARD.config_problem(["zh"], "zh", False)
+        self.assertIn("jieba", message)
+        self.assertIn("requirements.txt", message)
+
+    def test_on_config_fails_closed_when_jieba_is_missing(self):
+        with mock.patch.object(GUARD, "_jieba_available", return_value=False):
+            with self.assertRaises(Exception) as caught:
+                GUARD.on_config(self.config)
+        self.assertIn("jieba", str(caught.exception))
+
+    def test_on_config_accepts_english_build_without_jieba(self):
+        config = UserDict(
+            {
+                "plugins": {
+                    "material/search": SimpleNamespace(
+                        config=SimpleNamespace(lang=["en"])
+                    )
+                },
+                "theme": {"language": "en"},
+            }
+        )
+        with mock.patch.object(GUARD, "_jieba_available", return_value=False):
+            self.assertIsNone(GUARD.on_config(config))
+
+    def test_han_pair_counts_distinguish_segmented_and_unsegmented(self):
+        self.assertEqual(GUARD.han_pair_counts("工作流"), (0, 2))
+        self.assertEqual(GUARD.han_pair_counts("工作\u200b流"), (1, 1))
+        self.assertEqual(GUARD.han_pair_counts("工作\u200b流 处理"), (1, 2))
+        self.assertEqual(GUARD.han_pair_counts("oxo-flow"), (0, 0))
+        self.assertEqual(GUARD.han_pair_counts(""), (0, 0))
+
+    def test_check_search_index_rejects_unsegmented_and_empty_indexes(self):
+        unsegmented = {"docs": [{"title": "快速开始", "text": "工作流与规则"}]}
+        segmented = {
+            "docs": [{"title": "快速\u200b开始", "text": "工作\u200b流\u200b与\u200b规则"}]
+        }
+        self.assertIsNone(GUARD.check_search_index(segmented))
+        message = GUARD.check_search_index(unsegmented)
+        self.assertIn("not Han-segmented", message)
+        self.assertIn("no Han text", GUARD.check_search_index({"docs": []}))
+
+    def test_on_post_build_rejects_unsegmented_zh_index(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            (site / "search").mkdir()
+            index = site / "search" / "search_index.json"
+            index.write_text(
+                json.dumps({"docs": [{"title": "快速开始", "text": "工作流"}]}),
+                encoding="utf-8",
+            )
+            config = UserDict(dict(self.config, site_dir=str(site)))
+            with self.assertRaises(Exception) as caught:
+                GUARD.on_post_build(config=config)
+            self.assertIn("not Han-segmented", str(caught.exception))
+            index.write_text(
+                json.dumps(
+                    {
+                        "docs": [
+                            {"title": "快速\u200b开始", "text": "工作\u200b流"},
+                            self.changelog_entry(GUARD.CHANGELOG_SEARCH_BOOST),
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertIsNone(GUARD.on_post_build(config=config))
+
+    def test_on_post_build_rejects_missing_changelog_boost_in_both_builds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            site = Path(temporary)
+            (site / "search").mkdir()
+            index = site / "search" / "search_index.json"
+            config = UserDict(dict(self.config, site_dir=str(site)))
+            index.write_text(
+                json.dumps(
+                    {
+                        "docs": [
+                            {"title": "快速\u200b开始", "text": "工作\u200b流"},
+                            {"location": "development/changelog/", "title": "更新\u200b日志", "text": "x"},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(Exception) as caught:
+                GUARD.on_post_build(config=config)
+            self.assertIn("search.boost", str(caught.exception))
+
+            english = UserDict(
+                {
+                    "plugins": {
+                        "material/search": SimpleNamespace(
+                            config=SimpleNamespace(lang=["en"])
+                        )
+                    },
+                    "theme": {"language": "en"},
+                    "site_dir": str(site),
+                }
+            )
+            with self.assertRaises(Exception) as caught:
+                GUARD.on_post_build(config=english)
+            self.assertIn("search.boost", str(caught.exception))
+
+            index.write_text(
+                json.dumps({"docs": [self.changelog_entry(GUARD.CHANGELOG_SEARCH_BOOST)]}),
+                encoding="utf-8",
+            )
+            self.assertIsNone(GUARD.on_post_build(config=english))
+
+    def test_on_post_build_reports_missing_index_for_both_builds(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            config = UserDict(
+                {
+                    "plugins": {
+                        "material/search": SimpleNamespace(
+                            config=SimpleNamespace(lang=["en"])
+                        )
+                    },
+                    "theme": {"language": "en"},
+                    "site_dir": temporary,
+                }
+            )
+            with self.assertRaises(Exception) as caught:
+                GUARD.on_post_build(config=config)
+            self.assertIn("cannot verify search index", str(caught.exception))
+            zh = UserDict(dict(config))
+            zh["theme"] = {"language": "zh"}
+            with self.assertRaises(Exception) as caught:
+                GUARD.on_post_build(config=zh)
+            self.assertIn("cannot verify search index", str(caught.exception))
+
+    @staticmethod
+    def changelog_entry(boost):
+        return {
+            "location": "development/changelog/",
+            "title": "Changelog",
+            "text": "x",
+            "boost": boost,
+        }
+
+    def test_is_changelog_page_matches_the_source_path_in_either_tree(self):
+        def page(src):
+            return SimpleNamespace(file=SimpleNamespace(src_uri=src))
+
+        self.assertTrue(GUARD.is_changelog_page(page("development/changelog.md")))
+        self.assertFalse(GUARD.is_changelog_page(page("development/contributing.md")))
+        self.assertFalse(GUARD.is_changelog_page(page("development/changelog-notes.md")))
+        self.assertFalse(GUARD.is_changelog_page(SimpleNamespace(
+            file=SimpleNamespace(src_path="tutorials/quickstart.md")
+        )))
+        self.assertFalse(GUARD.is_changelog_page(SimpleNamespace()))
+
+    def test_on_page_content_boosts_changelog_page_without_mutating_meta(self):
+        meta = {"title": "Changelog"}
+        page = SimpleNamespace(
+            file=SimpleNamespace(src_uri="development/changelog.md"), meta=meta
+        )
+        html = "<h1>Changelog</h1>"
+        self.assertEqual(
+            GUARD.on_page_content(html, page=page, config=None, files=None), html
+        )
+        self.assertEqual(page.meta["search"], {"boost": GUARD.CHANGELOG_SEARCH_BOOST})
+        self.assertEqual(meta, {"title": "Changelog"})
+        self.assertEqual(page.meta["title"], "Changelog")
+
+    def test_on_page_content_preserves_other_search_options(self):
+        page = SimpleNamespace(
+            file=SimpleNamespace(src_uri="development/changelog.md"),
+            meta={"search": {"boost": 1.0, "exclude": False}},
+        )
+        GUARD.on_page_content("<h1>x</h1>", page=page, config=None, files=None)
+        self.assertEqual(
+            page.meta["search"],
+            {"boost": GUARD.CHANGELOG_SEARCH_BOOST, "exclude": False},
+        )
+
+    def test_on_page_content_leaves_other_pages_untouched(self):
+        page = SimpleNamespace(
+            file=SimpleNamespace(src_uri="tutorials/quickstart.md"), meta={}
+        )
+        html = "<h1>Quick Start</h1>"
+        self.assertEqual(
+            GUARD.on_page_content(html, page=page, config=None, files=None), html
+        )
+        self.assertEqual(page.meta, {})
+
+    def test_changelog_boost_problem_covers_missing_and_wrong_boosts(self):
+        self.assertIn(
+            "no docs list", GUARD.changelog_boost_problem({"docs": "nope"})
+        )
+        self.assertIn(
+            "no entries under development/changelog/",
+            GUARD.changelog_boost_problem({"docs": [{"location": "index/"}]}),
+        )
+        message = GUARD.changelog_boost_problem(
+            {
+                "docs": [
+                    {"location": "development/changelog/", "boost": 0.5},
+                    {"location": "development/changelog/#bug-fixes", "boost": 1.0},
+                    {"location": "development/changelog/#features"},
+                ]
+            }
+        )
+        self.assertIn("2 of 3", message)
+        self.assertIsNone(
+            GUARD.changelog_boost_problem(
+                {
+                    "docs": [
+                        self.changelog_entry(GUARD.CHANGELOG_SEARCH_BOOST),
+                        dict(
+                            self.changelog_entry(GUARD.CHANGELOG_SEARCH_BOOST),
+                            location="development/changelog/#bug-fixes",
+                        ),
+                    ]
+                }
+            )
+        )
+
+
+@unittest.skipUnless(yaml is not None, "PyYAML is not installed")
+class SearchConfigTests(unittest.TestCase):
+    def load(self, name):
+        return yaml.load((GUIDE / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+
+    def search(self, config):
+        for plugin in config["plugins"]:
+            if "search" in plugin:
+                return plugin["search"]
+        return None
+
+    def test_configs_register_guard_and_separators(self):
+        english = self.load("mkdocs.yml")
+        chinese = self.load("mkdocs.zh.yml")
+        self.assertIn("hooks/search_guard.py", english["hooks"])
+        # mkdocs.zh.yml inherits the hook list from mkdocs.yml via INHERIT, so
+        # the zh build applies the same guard and changelog demotion.
+        self.assertEqual(chinese["INHERIT"], "mkdocs.yml")
+        self.assertEqual(self.search(english)["lang"], "en")
+        self.assertEqual(self.search(english)["separator"], EN_SEPARATOR)
+        self.assertEqual(self.search(chinese)["lang"], "zh")
+        self.assertEqual(self.search(chinese)["separator"], ZH_SEPARATOR)
+
+    def test_separators_split_zero_width_space_and_cjk_punctuation(self):
+        en = re.compile(EN_SEPARATOR)
+        zh = re.compile(ZH_SEPARATOR)
+        self.assertEqual(en.split("工作\u200b流"), ["工作", "流"])
+        self.assertEqual(zh.split("工作\u200b流、调度"), ["工作", "流", "调度"])
+        self.assertEqual(zh.split("环境（conda）"), ["环境", "conda", ""])
+        self.assertEqual(en.split("oxo-flow"), ["oxo", "flow"])
+
+    def test_search_language_requires_jieba_only_for_chinese(self):
+        english = self.load("mkdocs.yml")
+        chinese = self.load("mkdocs.zh.yml")
+        self.assertFalse(GUARD.requires_jieba([self.search(english)["lang"]]))
+        self.assertTrue(GUARD.requires_jieba([self.search(chinese)["lang"]]))
+
+    def test_requirements_pin_jieba(self):
+        requirements = (GUIDE / "requirements.txt").read_text(encoding="utf-8")
+        self.assertRegex(requirements, r"(?m)^jieba==[0-9][^\s]*$")
 
 
 if __name__ == "__main__":
