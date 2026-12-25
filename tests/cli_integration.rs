@@ -5393,6 +5393,153 @@ fn cli_quiet_suppresses_run_narration_but_keeps_the_run_log() {
         log.contains("Running:") && log.contains("Done:"),
         "the archived run log must keep the narration --quiet only silences the console:\n{log}"
     );
+    // Issue #1691: the console copy of the remaining run chatter is dropped
+    // too — the Info preamble, the structured execution-event JSON lines, and
+    // the Report snapshot confirmation — while the log keeps the events and
+    // the snapshot file is still written.
+    for noise in [
+        "Using workflow file:",
+        "\"event\":\"workflow_started\"",
+        "\"event\":\"rule_completed\"",
+        "\"event\":\"workflow_completed\"",
+        "Report snapshot:",
+    ] {
+        assert!(
+            !stderr.contains(noise),
+            "quiet mode must not print {noise:?} to the console:\n{stderr}"
+        );
+    }
+    assert!(
+        log.contains("\"event\":\"workflow_started\"")
+            && log.contains("\"event\":\"rule_completed\"")
+            && log.contains("\"event\":\"workflow_completed\""),
+        "the archived run log must keep the execution events under --quiet:\n{log}"
+    );
+    let reports = fs::read_dir(dir.path().join(".oxo-flow/reports"))
+        .expect("report snapshots directory exists under --quiet")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("report-"))
+        .count();
+    assert!(
+        reports >= 1,
+        "the report snapshot must still be written under --quiet"
+    );
+}
+
+/// Issue #1689: `debug --quiet` suppresses the per-rule debug listing
+/// (docs/commands/debug.md); resolution errors stay visible.
+#[test]
+fn cli_debug_quiet_suppresses_rule_listing() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("two.oxoflow");
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"two\"\n\n[[rules]]\nname = \"a\"\nshell = \"echo a\"\n\n[[rules]]\nname = \"b\"\noutput = [\"out.txt\"]\nshell = \"echo b > {output}\"\ndepends_on = [\"a\"]\n",
+    )
+    .unwrap();
+
+    let loud = oxo_flow_cmd()
+        .args(["debug", wf.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(loud.status.success());
+    let loud_stderr = String::from_utf8_lossy(&loud.stderr);
+    assert!(
+        loud_stderr.contains("Debug: Debugging 2 rules") && loud_stderr.contains("── Rule: a ──"),
+        "non-quiet debug must keep the listing:\n{loud_stderr}"
+    );
+
+    let quiet = oxo_flow_cmd()
+        .args(["debug", wf.to_str().unwrap(), "--quiet"])
+        .output()
+        .unwrap();
+    assert!(quiet.status.success());
+    let quiet_stderr = String::from_utf8_lossy(&quiet.stderr);
+    assert!(
+        !quiet_stderr.contains("Debug: Debugging") && !quiet_stderr.contains("── Rule:"),
+        "quiet debug must omit the listing:\n{quiet_stderr}"
+    );
+
+    let missing_rule = oxo_flow_cmd()
+        .args(["debug", wf.to_str().unwrap(), "--quiet", "-r", "nope"])
+        .output()
+        .unwrap();
+    assert!(!missing_rule.status.success());
+    let missing_stderr = String::from_utf8_lossy(&missing_rule.stderr);
+    assert!(
+        missing_stderr.contains("not found"),
+        "quiet debug must keep rule-resolution errors:\n{missing_stderr}"
+    );
+}
+
+/// Issue #1690: `init --quiet` and `agent-docs --quiet` omit the scaffold
+/// listings while still creating every file.
+#[test]
+fn cli_init_and_agent_docs_quiet_suppress_scaffold_listings() {
+    let dir = tempfile::tempdir().unwrap();
+    let project_dir = dir.path().join("quiet-demo");
+
+    let init = oxo_flow_cmd()
+        .args([
+            "init",
+            "quiet-demo",
+            "-d",
+            project_dir.to_str().unwrap(),
+            "--quiet",
+            "--agent",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        init.status.success(),
+        "quiet init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    let init_stderr = String::from_utf8_lossy(&init.stderr);
+    for noise in [
+        "Created new project at",
+        "Next steps:",
+        "Agent docs:",
+        "envs/example.yaml",
+        "AGENTS.md",
+    ] {
+        assert!(
+            !init_stderr.contains(noise),
+            "quiet init must not print {noise:?}:\n{init_stderr}"
+        );
+    }
+    assert!(project_dir.join("quiet-demo.oxoflow").exists());
+    assert!(project_dir.join("envs/example.yaml").exists());
+    assert!(project_dir.join("AGENTS.md").exists());
+    assert!(project_dir.join("CLAUDE.md").exists());
+    assert!(project_dir.join("SKILL.md").exists());
+
+    let docs = oxo_flow_cmd()
+        .args(["agent-docs", "--quiet", "-d", project_dir.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(docs.status.success());
+    let docs_stderr = String::from_utf8_lossy(&docs.stderr);
+    assert!(
+        !docs_stderr.contains("existing kept") && !docs_stderr.contains("AGENTS.md"),
+        "quiet agent-docs must omit the per-file lines:\n{docs_stderr}"
+    );
+
+    let loud = oxo_flow_cmd()
+        .args([
+            "init",
+            "loud-demo",
+            "-d",
+            dir.path().join("loud-demo").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(loud.status.success());
+    let loud_stderr = String::from_utf8_lossy(&loud.stderr);
+    assert!(
+        loud_stderr.contains("Created new project at") && loud_stderr.contains("Next steps:"),
+        "non-quiet init must keep its listing:\n{loud_stderr}"
+    );
 }
 
 #[test]

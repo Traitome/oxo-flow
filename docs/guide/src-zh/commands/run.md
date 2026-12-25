@@ -68,7 +68,7 @@ oxo-flow run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 | `--strict-envs` | — | — | 环境设置错误时硬失败，而非使用优雅 pixi 陈旧锁回退（见[陈旧 pixi.lock 回退](#stale-pixilock-fallback)）——适用于绝不能运行重新求解环境的 GxP 风格部署 |
 | `--locked` | — | — | 强制工作流锁：任何规则执行前验证 `oxo-flow.lock`，缺失、陈旧或格式错误时失败关闭。工作流 `[engine] locked = true` 是持久形式（也覆盖 Web 启动/排队运行）；此 flag 优先。两者皆无时不读锁（见[工作流锁](#workflow-lock-locked)） |
 | `--verbose` | `-v` | — | 启用调试级日志 |
-| `--quiet` | — | — | 抑制信息性输出——省略进度渲染、DAG 列表和逐规则完成行；错误、警告和机器可读输出（`--json`）不受影响 |
+| `--quiet` | — | — | 抑制信息性输出——控制台省略进度渲染、DAG 列表、逐规则完成行、工作流信息前言、执行事件 JSON 行和报告快照确认行；错误、警告和机器可读输出（`--json`）不受影响，归档的运行日志仍保留完整叙述与事件 |
 | `--no-color` | — | — | 禁用彩色输出（同时遵循 `NO_COLOR` 环境变量） |
 
 !!! note "集群驱动器不遵循的标志"

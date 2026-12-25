@@ -46,6 +46,12 @@ pub fn write_agent_docs(dir: &Path, force: bool, project_name: Option<&str>) -> 
         written.push(path);
     }
 
+    // --quiet omits the per-file scaffold lines (docs/commands/agent-docs.md);
+    // the files themselves are still written.
+    if crate::commands::is_quiet() {
+        return Ok(());
+    }
+
     for path in &written {
         eprintln!("  {} {}", "✓".green().bold(), path.display());
     }

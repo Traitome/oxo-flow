@@ -145,6 +145,20 @@ impl<'a> MakeWriter<'a> for TeeWriter {
         Tee {
             stderr: io::stderr(),
             slot: slot(),
+            quiet_event: false,
+        }
+    }
+
+    /// `--quiet` drops the console copy of `execution_event` JSON lines: they
+    /// are the run log's machine-readable timeline, not console narration.
+    /// The tee still writes them into the armed run-log file; when no run
+    /// log is armed (a background child's stderr IS the log) the stderr
+    /// write is kept so the event is never lost.
+    fn make_writer_for(&'a self, meta: &tracing::Metadata<'_>) -> Self::Writer {
+        Tee {
+            stderr: io::stderr(),
+            slot: slot(),
+            quiet_event: crate::commands::is_quiet() && meta.target() == "execution_event",
         }
     }
 }
@@ -154,36 +168,53 @@ static FILE_WRITE_ERROR_REPORTED: AtomicBool = AtomicBool::new(false);
 pub struct Tee<'a> {
     stderr: io::Stderr,
     slot: &'a Arc<Mutex<Option<File>>>,
+    quiet_event: bool,
 }
 
-impl Write for Tee<'_> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        // stderr first (outside the lock): the console is the primary
-        // surface and must never wait on the log file.
-        let _ = self.stderr.write(buf);
+impl Tee<'_> {
+    /// Write `buf` into the armed run-log file (ANSI stripped). Returns
+    /// `true` when the file took the write and `false` when no run log is
+    /// armed or a write error disabled file logging.
+    fn write_file(&mut self, buf: &[u8]) -> bool {
         let mut slot = self
             .slot
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        match slot.as_mut() {
-            Some(f) => match write_plain(f, buf) {
-                Ok(()) => Ok(buf.len()),
-                Err(e) => {
-                    if !FILE_WRITE_ERROR_REPORTED.swap(true, Ordering::Relaxed) {
-                        // Inside the Tee writer: a tracing macro would re-enter
-                        // `write`, and `eprintln!` panics on a dead stderr —
-                        // mirror the tolerant stderr write above instead.
-                        let _ = writeln!(
-                            self.stderr,
-                            "warning: run log write failed ({e}); file logging disabled for this run"
-                        );
-                        *slot = None;
-                    }
-                    Ok(buf.len())
+        let Some(f) = slot.as_mut() else {
+            return false;
+        };
+        match write_plain(f, buf) {
+            Ok(()) => true,
+            Err(e) => {
+                if !FILE_WRITE_ERROR_REPORTED.swap(true, Ordering::Relaxed) {
+                    // Inside the Tee writer: a tracing macro would re-enter
+                    // `write`, and `eprintln!` panics on a dead stderr —
+                    // mirror the tolerant stderr write instead.
+                    let _ = writeln!(
+                        self.stderr,
+                        "warning: run log write failed ({e}); file logging disabled for this run"
+                    );
+                    *slot = None;
                 }
-            },
-            None => Ok(buf.len()),
+                false
+            }
         }
+    }
+}
+
+impl Write for Tee<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.quiet_event {
+            if !self.write_file(buf) {
+                let _ = self.stderr.write(buf);
+            }
+            return Ok(buf.len());
+        }
+        // stderr first (outside the lock): the console is the primary
+        // surface and must never wait on the log file.
+        let _ = self.stderr.write(buf);
+        self.write_file(buf);
+        Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -314,6 +345,7 @@ mod tests {
         let mut tee = Tee {
             stderr: io::stderr(),
             slot: slot(),
+            quiet_event: false,
         };
         tee.write_all(b"\x1b[2m2026-08-21T14:54:11Z\x1b[0m \x1b[32m INFO\x1b[0m rule started\n")
             .unwrap();
