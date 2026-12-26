@@ -473,16 +473,23 @@ fn resume_with_absent_version_marker_still_skips_completed_work() {
 //     by the SIGKILL case (which needs no handler) but not separately pinned.
 
 /// A producer whose post-run bookkeeping is slow enough to open a wide
-/// kill window (issue #1520 OPT-03): the declared 48 MiB input (under the
-/// 64 MiB manifest-hash cap) forces a real sha256 pass in the task's input
-/// re-snapshot after the child exits, so the exit-to-persist window spans
-/// hundreds of milliseconds on any host.
+/// kill window (issue #1520 OPT-03): the declared 48 MiB **output**
+/// (under the 64 MiB manifest-hash cap) forces a real sha256 pass in the
+/// task's output-manifest collection after the child exits, so the
+/// exit-to-persist window spans hundreds of milliseconds on any host.
+///
+/// The window must be opened by an OUTPUT, not an input: the per-run
+/// content-hash memo (issue #1520 OPT-04) already hashed `big.bin` in the
+/// pre-run input snapshot, so the post-run re-snapshot is a stat-identity
+/// memo hit (measured ~8 ms window, flaking this test half the time). A
+/// freshly written output is a new inode absent from the memo and is
+/// hashed fresh (measured ~220 ms window).
 fn write_slow_bookkeeping_workflow(dir: &Path) {
     std::fs::write(
         dir.join("wf.oxoflow"),
         "[workflow]\nname = \"window\"\n\n\
          [[rules]]\nname = \"producer\"\ninput = [\"big.bin\"]\noutput = [\"producer.done\"]\n\
-         shell = \"cat big.bin > /dev/null && echo p > producer.done\"\n\n\
+         shell = \"cp big.bin producer.part && mv producer.part producer.done && echo p >> producer.done\"\n\n\
          [[rules]]\nname = \"dependent\"\ninput = [\"producer.done\"]\noutput = [\"dependent.done\"]\n\
          shell = \"cat producer.done > dependent.done\"\n",
     )
