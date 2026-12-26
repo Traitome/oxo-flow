@@ -4551,6 +4551,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#per-rule-grounding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        逐规则依据
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#degraded-mode-no-model" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5808,6 +5819,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#per-rule-grounding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        逐规则依据
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#degraded-mode-no-model" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6431,12 +6453,24 @@
 </span></code></pre></div>
 <p><code>ai explain</code> 补充 <code>dry-run</code>：<strong>dry-run 展示机制</strong>（将执行什么），<strong>explain 展示原理</strong>（每步为何存在）。解释中的每个事实均由工作流定义和内嵌知识库（工具表、bioSkills、流水线图、科学预检）确定性计算。模型文字仅供参考，可能遗漏或误述；确定性骨架和发现具有权威性。确定性发现始终单独打印（stderr，或 <code>--json</code> 的 <code>review</code> 数组），使用方不得把模型文字当作证据界面。</p>
 <p><code>--json</code> 输出确定性骨架（规则元数据、I/O、资源、匹配知识、发现），模型文字置于专用字段——适合文档生成器。<code>--level</code> 默认 <code>beginner</code>，因为无法从工作流推断受众；专家主动选择。</p>
+<h3 id="per-rule-grounding">逐规则依据<a class="headerlink" href="#per-rule-grounding" title="Permanent link">#</a></h3>
+<p>确定性依据按<strong>每条规则自身</strong>的名称、描述和 shell 计算（issue #1698），而非使用一个工作流级的领域列表：</p>
+<ul>
+<li><strong>优先使用规则级领域。</strong> 在 WGS 种系 gallery 工作流中，比对阶段规则（<code>bwa_mem2_align</code>、<code>mark_duplicates</code>、<code>base_recalibration</code>）落在 <code>wgs-alignment</code>，变异检出/VQSR 规则落在 <code>variant-calling</code>，<code>annotate_variants</code> 落在 <code>variant-annotation</code>。自身领域在图中没有节点的规则（<code>fastp_qc</code>，read-qc）保持无依据，而不是继承工作流的主导节点；工作流级领域只作为未命名任何领域的规则的最后兜底。</li>
+<li><strong>短缩写按整 token 匹配。</strong> 规范化长度不超过四个字符的工具名（<code>VEP</code>、<code>STAR</code> 等）要求匹配完整的 shell token，因此 <code>--native-pair-hmm-threads</code> 不再误匹配 <code>VEP</code>；更长的名称（<code>BWA-MEM</code>、<code>GATK HaplotypeCaller</code> 等）仍按子串匹配。内置工具表包含 GATK 最佳实践步骤（<code>GATK MarkDuplicates</code>、<code>GATK BaseRecalibrator</code>、<code>GATK ApplyBQSR</code>、<code>GATK CombineGVCFs</code>、<code>GATK GenotypeGVCFs</code>、<code>GATK VariantRecalibrator</code>、<code>GATK ApplyVQSR</code>）。</li>
+<li><strong>按领域过滤技能匹配。</strong> 规则的技能限定在其自身领域族（含相关族分组，如 <code>read-qc</code>/<code>read-alignment</code>），因此 <code>base_recalibration</code> 不再附带临床 ACMG/ClinVar 技能，<code>combine_gvcfs</code> 不再附带 MAGMA；<code>annotate_variants</code> 保留 VEP 注释技能并排除 CNV 注释。</li>
+<li><strong>结构化转换行。</strong> 图转换为纯行条目（上游 <code>← {name} ({from}) via [...]</code>、下游 <code>→ ...</code>）；<code>Transitions:</code> 标签不再作为一行条目输出。</li>
+<li><strong><code>--step</code> 保留真实顺序。</strong> <code>order</code> 字段是规则在完整工作流中的执行顺序位置（不从 1 重新开始）。</li>
+</ul>
 <h3 id="degraded-mode-no-model">降级模式（无模型）<a class="headerlink" href="#degraded-mode-no-model" title="Permanent link">#</a></h3>
 <p><code>ai explain</code> 与其他 AI 任务界面解析相同提供方/模型链（包括工作流 <code>[ai]</code> 段）。模型层不可用——提供方错误、配额限制、端点失效或显式禁用——时，以确定性骨架退出 0：</p>
 <ul>
 <li><code>OXO_FLOW_AI_PROVIDER=disabled</code> 覆盖任何已保存提供方，并在加载保存配置后固定——<code>~/.oxo-flow/ai_config.json</code> 不能重新启用 AI。骨架在 stderr 附带 <code>AI_DISABLED_BY_ENV</code> 结构化说明；AI 调用以 <code>AI_NOT_CONFIGURED</code> 失败，不联系提供方。</li>
 <li>其他未解析提供方在说明中打印结构化降级原因（<code>AI_CREDENTIAL_MISSING</code>、<code>AI_PROVIDER_INVALID</code>、<code>AI_NOT_CONFIGURED</code>），骨架始终说明为何缺少模型文字。</li>
-<li>提供方调用失败以相同方式降级，说明中汇总错误；仍完整输出骨架及知识库依据（bioSkills、工具表、流水线图），<code>--json</code> 使用方仍获得 JSON 契约（文字字段为空）。</li>
+<li>提供方调用失败以相同方式降级，说明中汇总<strong>脱敏</strong>原因（<code>e.attribution_reason()</code>——形如 <code>provider error (HTTP 500)</code> 的类别，绝不含端点 URL 或上游响应体）；仍完整输出骨架及知识库依据（bioSkills、工具表、流水线图），<code>--json</code> 使用方仍获得 JSON 契约（文字字段为空）。</li>
+<li>格式错误的 <code>--json</code> 回复会得到一次纠正重试。在重试指令之前先把模型回复作为 <code>assistant</code> 轮次回显（空回复则折叠进当前 user 轮次），使 Anthropic 等严格要求角色交替的提供方接受请求而不是返回 HTTP 400（issue #1696）。Anthropic 线格式转换器还会合并连续同角色轮次并丢弃空文本轮次作为线级守卫。</li>
+<li>会话归档记录真实结果：<code>outcome: "Failed"</code>、脱敏错误、工作流路径以及对话记录（issue #1697）。</li>
+<li>在 <code>--json</code> 模式下，无论成功、降级骨架还是重试失败，stdout 都以 <code>{</code> 开头，使用方可直接解析。</li>
 </ul>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="p">{</span>
 </span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span><span class="nt">"workflow_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"wgs-germline-calling"</span><span class="p">,</span>
@@ -6738,7 +6772,7 @@
 </span></code></pre></div>
 <h3 id="archive-guarantees">归档保证<a class="headerlink" href="#archive-guarantees" title="Permanent link">#</a></h3>
 <ul>
-<li><strong>失败也归档。</strong> 中止运行（提供方错误、轮次上限、取消、客户端断开）持久化 <code>outcome: "Failed"</code>、<code>error</code> 原因和累积转录/用量——事后分析所需记录，而非空目录。成功运行归档 <code>outcome: "Success"</code>。</li>
+<li><strong>失败也归档。</strong> 中止运行（提供方错误、轮次上限、取消、客户端断开）持久化 <code>outcome: "Failed"</code>、<code>error</code> 原因和累积转录/用量——事后分析所需记录，而非空目录。成功运行归档 <code>outcome: "Success"</code>。对于 CLI 分析界面（<code>ai explain</code>、<code>ai recover</code>、<code>validate --ai</code>、<code>dry-run --ai</code>、<code>lint --ai</code>、<code>debug --ai</code>），归档的 <code>error</code>/原因均为脱敏后的归因类别（不含端点 URL 或上游响应体），会话携带工作流路径和对话记录（issue #1697）。</li>
 <li><strong>写入防崩溃。</strong> 每会话序列化到同目录临时兄弟文件并原子 rename，并发读者（或 <code>oxo-flow ai</code> 状态扫描）始终看到完整 JSON，不会看到部分写入。</li>
 <li><strong>新归档绝不清理。</strong> 每目录保留最新 200 个会话，但十分钟内文件豁免：几秒前归档的运行——或运营者正在检查的会话——绝不会被并发写入者轮转掉。</li>
 <li><strong>测试进程不触碰运营者归档。</strong> 单测完全跳过会话写入；集成测试将 <code>OXO_FLOW_AI_SESSION_DIR</code> 指向 scratch。共享 HPC 家目录或只读项目树可设置此变量重定位归档：</li>
@@ -6814,7 +6848,7 @@
 <td><code>oxo-flow ai test</code></td>
 <td>—</td>
 <td>—</td>
-<td>完整自测：连通 + 生成 + 分析（测试 AI 集成本身，不是工作流；工作流测试用 <a href="../../commands/test/"><code>oxo-flow test</code></a>）</td>
+<td>完整自测：连通 + 生成 + 分析（测试 AI 集成本身，不是工作流；工作流测试用 <a href="../../commands/test/"><code>oxo-flow test</code></a>）。仅当三项检查全部 PASS 时以 0 退出；FAIL、WARN 或提供方错误均以非零退出</td>
 </tr>
 <tr>
 <td><code>oxo-flow ai setup</code></td>
@@ -6984,6 +7018,7 @@
 <li><strong>提议修复写入前验证，被拒绝修复使工作流逐字节不变。</strong> 补丁必须解析为完整工作流（<code>WorkflowConfig::parse</code>），且不得丢失原文件已有段——若响应是部分文档（如仅 <code>[workflow]</code> 或 <code>[[rules]]</code> 片段），会丢弃原规则、<code>[[include]]</code> 或 <code>[[references]]</code>，则以精确诊断拒绝，不写任何内容。防止模型返回“仅变更部分”而破坏完整流水线。</li>
 <li>接受的修复原子写入（同目录临时文件后 rename），修复前文件双重保留：会话归档（<code>archive_before_modify</code>）和兄弟 <code>&lt;workflow&gt;.bak</code>。只有完整工作流验证、应用 diff 审阅且重跑验证输出后，才称修复已固定。</li>
 <li><strong>验证修复</strong>：写入后引擎打印 <code>REPAIR_APPLIED session_id=&lt;id&gt;</code>，使用更新工作流尝试<strong>一次</strong>有界验证重跑（<code>run &lt;workflow&gt; --resume-failed --no-ai-recover</code>——成功规则保持跳过，失败规则重跑）。重跑结果以稳定 <code>REPAIR_RERUN_SUCCEEDED</code> / <code>REPAIR_RERUN_FAILED</code> / <code>REPAIR_RERUN_SKIPPED</code> 前缀叙述，并记录到检查点 <code>repair_record</code>（<code>{applied, session_id, rerun_attempted, rerun_succeeded, detail, timestamp}</code>）；重跑完成工作流退出 0，失败保持普通失败路径。重跑带 <code>--no-ai-recover</code>，绝不能启动另一修复循环——<code>REPAIR_*</code> 前缀是机器可读契约，绝不改写。</li>
+<li><strong>纠正围栏轮次与失败提示。</strong> 诊断被接受（<code>Safe to auto-apply: yes</code>）但未带 <code>```toml</code> 围栏时，发起一次纠正轮次再次索取完整工作流：在指令之前先把诊断回复作为 <code>assistant</code> 轮次回显（空回复则折叠进 user 轮次），使严格要求角色交替的提供方接受请求（issue #1696）。诊断或纠正轮次的提供方失败只报告并归档脱敏原因——绝不含端点 URL 或上游响应体（issue #1697）；诊断会话同时归档工作流路径和对话记录。</li>
 </ol>
 <h3 id="reviewed-patch-repair-run-apply-patch">审阅补丁修复（<code>run --apply-patch</code>）<a class="headerlink" href="#reviewed-patch-repair-run-apply-patch" title="Permanent link">#</a></h3>
 <p>上述应用/验证/审计契约<strong>与界面无关</strong>：修复不必来自模型。<code>oxo-flow run workflow.oxoflow --apply-patch reviewed.oxoflow</code> 提供完整、已修复工作流文档（不是 diff），进入<em>同一</em>应用路径——相同 <code>validate_fix</code> 形状门禁、相同归档 + <code>.bak</code>、相同原子写入、相同<strong>一次</strong>有界验证重跑、相同检查点 <code>repair_record</code>。唯一差别是会话标签：审阅路径叙述 <code>REPAIR_APPLIED session_id=reviewed-patch</code>。Web UI、编辑器或人可把修复交给 CLI，并获得与 AI 决策路径相同的 <code>REPAIR_RERUN_*</code> 结果。<code>--apply-patch</code> 与 <code>--ai-recover</code> 互斥（fail-closed），<code>--no-ai-recover</code> 抑制补丁，确保验证重跑绝不应用补丁。</p>

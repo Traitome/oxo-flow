@@ -2521,6 +2521,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#self-test-exit-semantics-ai-test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        自检退出语义（ai test）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#options" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2539,6 +2550,34 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="三层解释（ai explain）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#per-rule-grounding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        逐规则依据
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#failure-archive-and-sanitized-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        失败归档与脱敏提示
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -5230,6 +5269,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#self-test-exit-semantics-ai-test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        自检退出语义（ai test）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#options" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5248,6 +5298,34 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="三层解释（ai explain）">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#per-rule-grounding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        逐规则依据
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#failure-archive-and-sanitized-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        失败归档与脱敏提示
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -5432,6 +5510,15 @@
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>oxo-flow<span class="w"> </span>ai<span class="w"> </span>setup<span class="w">           </span><span class="c1"># interactive provider configuration wizard</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>oxo-flow<span class="w"> </span>ai<span class="w"> </span>explain<span class="w"> </span>wf.oxoflow
 </span></code></pre></div>
+<h2 id="self-test-exit-semantics-ai-test">自检退出语义（<code>ai test</code>）<a class="headerlink" href="#self-test-exit-semantics-ai-test" title="Permanent link">#</a></h2>
+<p><code>ai test</code> 运行三项检查——连通性（<code>OK</code>）、工作流生成（包含 <code>[workflow]</code> 与 <code>[[rules]]</code> 的 TOML），以及对一个简单工作流的清单审计——<strong>仅当三项全部 PASS 时才以 0 退出</strong>：</p>
+<ul>
+<li>回复只有以 <code>PASS</code> 一词开头（例如 <code>PASS</code> 或 <code>PASS — ...</code>）且不包含独立的 <code>FAIL</code> token 时才算 <strong>PASS</strong>。<code>PASSED</code> 和 <code>This run did NOT PASS</code> 都<strong>不</strong>通过。</li>
+<li>显式的 <code>FAIL</code> token（清单提示词要求以 <code>FAIL: &lt;reason&gt;</code> 作答）即为失败。</li>
+<li>其他任何回复都是 <strong>WARN</strong>——不算通过。任何 FAIL、WARN 或提供方错误都会让命令以非零退出并输出 <code>Self-test failed: N/3 passed, F failed, W warning(s).</code>；只有干净通过时才输出 <code>All 3 tests passed.</code></li>
+<li>提供方调用错误会打印脱敏后的原因（仅类别——不含端点 URL 或上游响应体）并以非零退出。</li>
+</ul>
+<p>分析检查会发送一份 schema 清单（带非空 <code>name</code> 的 <code>[workflow]</code>、<code>[[rules]]</code>、每条规则的 <code>name</code>/<code>output</code>/<code>shell</code>、依赖声明，以及含 <code>threads</code>/<code>memory</code> 的 <code>[rules.resources]</code>），使模型有可审计的契约可依，而非凭空猜测。</p>
 <h2 id="options">选项<a class="headerlink" href="#options" title="Permanent link">#</a></h2>
 <table>
 <thead>
@@ -5465,11 +5552,27 @@
 <li><strong>逐步详情</strong>——说明每条规则的作用及步骤之间的连接。</li>
 <li><strong>科学审查</strong>——以规则文本为依据、由确定性证据支持的约束（与 <code>dry-run</code> 打印的预检规则相同），再加上模型撰写的说明。依据的生成过程是确定性的；模型只为机器推导出的事实撰写说明。</li>
 </ol>
+<h3 id="per-rule-grounding">逐规则依据<a class="headerlink" href="#per-rule-grounding" title="Permanent link">#</a></h3>
+<p>每条规则都从<strong>它自己</strong>的名称、描述和 shell 获得依据——而不是工作流级别的领域列表。这样各步骤保持区分：在 WGS 种系工作流中，比对规则（<code>bwa_mem2_align</code>、<code>mark_duplicates</code>、<code>base_recalibration</code>）落在 <code>wgs-alignment</code>，变异检出/VQSR 规则落在 <code>variant-calling</code>，<code>annotate_variants</code> 落在 <code>variant-annotation</code>；自身领域在图中没有节点的规则（例如 <code>fastp_qc</code>，read-qc）保持无依据，而不是继承工作流的主导节点。工作流级领域只作为未命名任何领域的规则的最后兜底。</p>
+<ul>
+<li>短缩写工具（<code>VEP</code>、<code>STAR</code>）要求匹配完整的 shell token，因此 <code>--native-pair-hmm-threads</code> 不再误匹配 <code>VEP</code>；更长的名称（<code>BWA-MEM</code>、<code>GATK HaplotypeCaller</code> 等）仍按子串匹配。工具表覆盖 GATK 最佳实践步骤（<code>GATK MarkDuplicates</code>、<code>GATK BaseRecalibrator</code>、<code>GATK ApplyBQSR</code>、<code>GATK CombineGVCFs</code>、<code>GATK GenotypeGVCFs</code>、<code>GATK VariantRecalibrator</code>、<code>GATK ApplyVQSR</code>）。</li>
+<li>技能匹配按规则自身领域族过滤（含相关族分组，如 <code>read-qc</code>/<code>read-alignment</code>），因此 <code>base_recalibration</code> 不再附带临床 ACMG/ClinVar 技能，<code>combine_gvcfs</code> 不再附带 MAGMA。</li>
+<li>图转换行仅为结构化条目（<code>← ...</code> 上游、<code>→ ...</code> 下游）——<code>Transitions:</code> 标题标签不再作为一行条目出现。</li>
+<li><code>--step RULE</code> 保留规则真实的执行顺序位置（<code>order</code> 字段不再从 1 重新开始）。</li>
+</ul>
+<h3 id="failure-archive-and-sanitized-notes">失败归档与脱敏提示<a class="headerlink" href="#failure-archive-and-sanitized-notes" title="Permanent link">#</a></h3>
+<p>提供方调用失败时，<code>ai explain</code> 仍降级到骨架并以 0 退出，但归档会话与 stderr 提示如实记录：</p>
+<ul>
+<li>会话记录 <code>outcome: "Failed"</code>，附<strong>脱敏</strong>原因（仅类别，例如 <code>provider error (HTTP 500)</code>——绝不含端点 URL 或上游响应体）、工作流路径以及对话记录。</li>
+<li>stderr 提示只写脱敏原因；JSON 重试失败时同样如此。</li>
+<li>在 <code>--json</code> 模式下，无论成功、降级还是重试失败，stdout 都以 <code>{</code> 开头（无前导换行），可直接管道给 JSON 解析器。</li>
+</ul>
 <h2 id="degraded-mode">降级模式<a class="headerlink" href="#degraded-mode" title="Permanent link">#</a></h2>
 <p><code>ai explain</code> 不会因模型问题而硬失败：当提供方不可达、报错或被显式禁用时，它会输出<strong>确定性依据骨架</strong>（工作流标识、逐步顺序/说明/工具/输入/输出/资源，以及知识库依据），并在 stderr 上附加说明，且<strong>以 0 退出</strong>。骨架与模型本应接收的数据相同——这是可核验数据，不是幻觉——因此脚本在任何状态下都可以依赖该 JSON 契约。</p>
 <ul>
 <li><code>OXO_FLOW_AI_PROVIDER=disabled</code> 显式禁用模型，并覆盖任何已保存的提供方配置：输出骨架，附带“disabled”说明，以 0 退出。</li>
-<li>提供方调用失败（端点失效、配额不足、超时）也以相同方式降级，并在说明中解释错误。</li>
+<li>提供方调用失败（端点失效、配额不足、超时）也以相同方式降级，并在说明中给出脱敏原因。</li>
+<li>格式错误的 JSON 回复会得到一次纠正重试：重试指令之前先把原回复作为 assistant 轮次回显，使严格要求角色交替的提供方（Anthropic）接受该请求。</li>
 </ul>
 <h2 id="embedded-knowledge-freshness">内置知识的新鲜度<a class="headerlink" href="#embedded-knowledge-freshness" title="Permanent link">#</a></h2>
 <p><code>oxo-flow ai</code> 在 <strong>Knowledge freshness</strong> 部分报告八个内置知识来源的新鲜度（Bioconda、bio.tools、商业工具、EDAM 本体、nf-core modules、流水线图、skillgraph 文档、bioSkills 库）：每个来源的记录数、生成日期、陈旧天数，以及来源是自动更新（<code>auto</code>）还是人工维护（<code>manual</code>）：</p>
