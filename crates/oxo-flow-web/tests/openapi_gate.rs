@@ -1302,3 +1302,177 @@ async fn public_route_predicate_matches_team_mode_middleware() {
         );
     }
 }
+
+/// Every operation must carry a human-facing summary and description from
+/// the curated table: a short single-line phrase (never the redundant
+/// `METHOD /path` placeholder and never empty), and prose free of internal
+/// issue-number references (`#123`). A route that forgets its curated entry
+/// keeps its raw handler doc comment and trips this gate.
+#[test]
+fn every_operation_has_a_descriptive_summary_and_description() {
+    const METHODS: [&str; 8] = [
+        "get", "put", "post", "delete", "patch", "options", "head", "trace",
+    ];
+
+    for mode in ["hpc", "default"] {
+        let spec: serde_json::Value = serde_json::from_str(&oxo_flow_web::openapi::spec_json(mode))
+            .expect("generated spec must parse as JSON");
+        let paths = spec["paths"].as_object().expect("paths object");
+        let mut offenders = Vec::new();
+        let mut checked = 0usize;
+
+        for (path, item) in paths {
+            for method in METHODS {
+                let Some(operation) = item.get(method) else {
+                    continue;
+                };
+                checked += 1;
+                let method_upper = method.to_uppercase();
+                let summary = operation
+                    .get("summary")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let description = operation
+                    .get("description")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+
+                if summary.trim().is_empty() {
+                    offenders.push(format!("{method_upper} {path}: empty summary"));
+                }
+                if summary.contains('\n') {
+                    offenders.push(format!("{method_upper} {path}: multi-line summary"));
+                }
+                if summary == format!("{method_upper} {path}") {
+                    offenders.push(format!(
+                        "{method_upper} {path}: summary repeats the method and path"
+                    ));
+                }
+                if description.trim().is_empty() {
+                    offenders.push(format!("{method_upper} {path}: empty description"));
+                }
+                if oxo_flow_web::openapi_docs::has_issue_reference(summary)
+                    || oxo_flow_web::openapi_docs::has_issue_reference(description)
+                {
+                    offenders.push(format!(
+                        "{method_upper} {path}: issue-number reference in summary/description"
+                    ));
+                }
+                if oxo_flow_web::openapi_docs::lookup(&method_upper, path).is_none() {
+                    offenders.push(format!(
+                        "{method_upper} {path}: no curated entry in openapi_docs::OPERATIONS"
+                    ));
+                }
+            }
+        }
+
+        let expected = if mode == "hpc" { 121 } else { 120 };
+        assert_eq!(
+            checked, expected,
+            "mode {mode}: every operation must be checked"
+        );
+        assert!(
+            offenders.is_empty(),
+            "mode {mode}: OpenAPI operation text is incomplete:\n  {}",
+            offenders.join("\n  ")
+        );
+    }
+}
+
+/// The document declares top-level `tags` metadata with one-line
+/// descriptions for every tag its operations use, and a relative `servers`
+/// entry so the spec is portable across hosts and prefixes.
+#[test]
+fn spec_declares_tag_metadata_and_relative_server() {
+    for mode in ["hpc", "default"] {
+        let spec: serde_json::Value = serde_json::from_str(&oxo_flow_web::openapi::spec_json(mode))
+            .expect("generated spec must parse as JSON");
+
+        let declared: std::collections::BTreeMap<String, String> = spec["tags"]
+            .as_array()
+            .unwrap_or_else(|| panic!("mode {mode}: top-level tags array missing"))
+            .iter()
+            .map(|tag| {
+                (
+                    tag["name"].as_str().unwrap_or("").to_owned(),
+                    tag["description"].as_str().unwrap_or("").to_owned(),
+                )
+            })
+            .collect();
+        assert!(
+            declared.len() >= 15,
+            "mode {mode}: expected the full tag set, got {:?}",
+            declared.keys().collect::<Vec<_>>()
+        );
+        for (name, description) in &declared {
+            assert!(!name.is_empty(), "mode {mode}: tag with empty name");
+            assert!(
+                !description.trim().is_empty(),
+                "mode {mode}: tag {name} has no description"
+            );
+            assert!(
+                !description.contains('\n'),
+                "mode {mode}: tag {name} description must be one line"
+            );
+        }
+
+        let mut used = std::collections::BTreeSet::new();
+        for item in spec["paths"].as_object().expect("paths object").values() {
+            for method in [
+                "get", "put", "post", "delete", "patch", "options", "head", "trace",
+            ] {
+                let Some(operation) = item.get(method) else {
+                    continue;
+                };
+                for tag in operation["tags"].as_array().cloned().unwrap_or_default() {
+                    used.insert(tag.as_str().unwrap_or("").to_owned());
+                }
+            }
+        }
+        assert!(!used.is_empty(), "mode {mode}: no operation tags found");
+        for tag in &used {
+            assert!(
+                declared.contains_key(tag),
+                "mode {mode}: operation tag {tag} is not declared in top-level tags"
+            );
+        }
+
+        let servers = spec["servers"]
+            .as_array()
+            .unwrap_or_else(|| panic!("mode {mode}: top-level servers array missing"));
+        assert_eq!(servers.len(), 1, "mode {mode}: expected one server entry");
+        assert_eq!(
+            servers[0]["url"].as_str(),
+            Some("/"),
+            "mode {mode}: server url must be the relative root"
+        );
+    }
+}
+
+/// Negative controls for the issue-reference detector the gate relies on.
+#[test]
+fn issue_reference_detector_distinguishes_numbers_from_prose() {
+    use oxo_flow_web::openapi_docs::has_issue_reference;
+
+    for leaky in [
+        "See #123 for details",
+        "issue #42",
+        "(#1040 P3-5)",
+        "fixed by #1",
+        "#7",
+    ] {
+        assert!(has_issue_reference(leaky), "{leaky:?} must be detected");
+    }
+    for clean in [
+        "C# is not used here",
+        "a #hashtag",
+        "markdown heading # Title",
+        "no references at all",
+        "C++ and #",
+    ] {
+        assert!(
+            !has_issue_reference(clean),
+            "{clean:?} must not be detected"
+        );
+    }
+}

@@ -166,7 +166,8 @@ pub(crate) async fn run() -> Result<()> {
         // from the one registry (`JSON_COMMAND_PATHS`) instead of a
         // hand-copied prose list that drifts (audit C7).
         command = command.mut_arg("json", |arg| arg.long_help(json_flag_help()));
-        command.get_matches()
+        let args = normalize_help_args(&command, std::env::args_os());
+        command.get_matches_from(args)
     };
     let mut cli = Cli::from_arg_matches(&matches)?;
     recover_swallowed_json(&mut cli);
@@ -415,6 +416,103 @@ fn json_supported(matches: &clap::ArgMatches) -> bool {
     JSON_COMMAND_PATHS.contains(&command_path(matches).as_str())
 }
 
+/// Rewrite `oxo-flow help …` invocations whose trailing tokens clap's implicit
+/// help subcommand cannot parse.
+///
+/// clap's implicit `help` subcommand (`parse_help_subcommand`) treats every
+/// token after `help` as a subcommand name and errors with
+/// `unrecognized subcommand '--help'` (exit 2) on any flag. So
+/// `oxo-flow help --help`, `oxo-flow help run --help`, `oxo-flow help -h`,
+/// and global flags after `help` (`oxo-flow help --no-color`) all fail even
+/// though `help` and `run --help` work. This pass drops flag tokens that
+/// appear after an implicit-help position, leaving the subcommand path that
+/// clap turns into help output:
+///
+/// - `help --help` → `help` (top-level help, exit 0)
+/// - `help help --help` → `help help` (help for the help subcommand)
+/// - `help run --help` / `help --no-color run` → `help run`
+/// - `cluster help --help` → `cluster help`
+/// - `help cluster logs --json` → `help cluster logs`
+///
+/// It only rewrites when an implicit `help` subcommand is actually reached:
+/// the first non-flag token at the top level, or the first non-flag token
+/// after a parent subcommand that itself has subcommands (from the clap
+/// schema, so aliases resolve). A leaf like `run help --help` is untouched —
+/// there `help` is a positional workflow path. Remaining non-flag tokens are
+/// kept verbatim, so an unknown subcommand (`help bogus`) still fails with
+/// clap's own error.
+fn normalize_help_args<I>(command: &clap::Command, args: I) -> Vec<std::ffi::OsString>
+where
+    I: IntoIterator<Item = std::ffi::OsString>,
+{
+    let raw: Vec<std::ffi::OsString> = args.into_iter().collect();
+    if raw.is_empty() {
+        return raw;
+    }
+    let rest = &raw[1..];
+
+    // Boolean global flags (all take no values) that precede the subcommand.
+    const ROOT_FLAGS: &[&str] = &["-v", "--verbose", "-q", "--quiet", "--json", "--no-color"];
+
+    // Walk the subcommand path until the implicit `help` subcommand is hit.
+    // `help_at` is the index (into `rest`) of the `help` token.
+    let mut help_at: Option<usize> = None;
+    let mut parent: Option<&clap::Command> = None;
+    let mut idx = 0;
+    while idx < rest.len() {
+        let token = &rest[idx];
+        let token_str = token.to_string_lossy();
+        if token_str.starts_with('-') {
+            // Flags before `help` are not part of the subcommand path. Stop
+            // at `--` or at a flag that could take a value (`--format json
+            // help`), because the next token might be its value rather than
+            // a subcommand.
+            if parent.is_some() || !ROOT_FLAGS.contains(&token_str.as_ref()) {
+                break;
+            }
+            idx += 1;
+            continue;
+        }
+        if token_str == "help" {
+            help_at = Some(idx);
+            break;
+        }
+        let scope = parent.unwrap_or(command);
+        let Some(sub) = scope.find_subcommand(token.as_os_str()) else {
+            // Not a known subcommand (or a positional for a leaf command):
+            // let clap report the error itself.
+            break;
+        };
+        if !sub.has_subcommands() {
+            // A leaf command has no implicit help subcommand: `help` here is
+            // an ordinary positional value.
+            break;
+        }
+        parent = Some(sub);
+        idx += 1;
+    }
+
+    let Some(help_idx) = help_at else {
+        return raw;
+    };
+
+    // Drop flag-like tokens after the implicit `help` token; keep the
+    // subcommand path (and the original argv[0] / leading global flags).
+    // `help_idx` indexes `rest`; the matching position in `raw` is +1 for
+    // argv[0].
+    let raw_help_idx = help_idx + 1;
+    let mut normalized = Vec::with_capacity(raw.len());
+    normalized.extend(raw[..=raw_help_idx].iter().cloned());
+    for token in &rest[help_idx + 1..] {
+        let s = token.to_string_lossy();
+        if s.starts_with('-') && s != "-" {
+            continue;
+        }
+        normalized.push(token.clone());
+    }
+    normalized
+}
+
 /// Migration hint for commands removed in v0.13 (issue #76).
 ///
 /// clap would otherwise answer `oxo-flow history` with a bare
@@ -622,5 +720,76 @@ mod cluster_json_tests {
         let cli = parse_cli(&args);
         assert!(cli.json);
         assert!(!json_supported(&parse_matches(&args)));
+    }
+
+    /// Issue #1708: clap's implicit help subcommand treats every token after
+    /// `help` as a subcommand name, so `oxo-flow help --help` exited 2 with
+    /// `unrecognized subcommand '--help'`. The normalizer rewrites help
+    /// invocations to the form clap turns into help output (exit 0) while
+    /// leaving leaf positionals and unknown subcommands alone.
+    #[test]
+    fn help_invocations_with_trailing_flags_are_normalized() {
+        use super::normalize_help_args;
+        use clap::CommandFactory;
+
+        let args = |raw: &[&str]| -> Vec<std::ffi::OsString> {
+            raw.iter().map(std::ffi::OsString::from).collect::<Vec<_>>()
+        };
+        let run = |raw: &[&str]| -> Vec<String> {
+            let cmd = std::thread::Builder::new()
+                .stack_size(16 * 1024 * 1024)
+                .spawn(Cli::command)
+                .expect("test thread spawns")
+                .join()
+                .expect("clap tree walk does not panic");
+            normalize_help_args(&cmd, args(raw))
+                .into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+
+        assert_eq!(run(&["oxo-flow", "help", "--help"]), ["oxo-flow", "help"]);
+        assert_eq!(run(&["oxo-flow", "help", "-h"]), ["oxo-flow", "help"]);
+        assert_eq!(
+            run(&["oxo-flow", "help", "help", "--help"]),
+            ["oxo-flow", "help", "help"]
+        );
+        assert_eq!(
+            run(&["oxo-flow", "help", "run", "--help"]),
+            ["oxo-flow", "help", "run"]
+        );
+        assert_eq!(
+            run(&["oxo-flow", "help", "--no-color", "run"]),
+            ["oxo-flow", "help", "run"]
+        );
+        assert_eq!(
+            run(&["oxo-flow", "help", "cluster", "logs", "--json"]),
+            ["oxo-flow", "help", "cluster", "logs"]
+        );
+        assert_eq!(
+            run(&["oxo-flow", "cluster", "help", "--help"]),
+            ["oxo-flow", "cluster", "help"]
+        );
+        // `plan` is a subcommand alias of `dry-run`; the schema walk resolves
+        // it to the parent with subcommands... dry-run is a leaf, so `help`
+        // after it is positional and untouched.
+        assert_eq!(
+            run(&["oxo-flow", "run", "help", "--help"]),
+            ["oxo-flow", "run", "help", "--help"]
+        );
+        // Unknown subcommands are left for clap's own error.
+        assert_eq!(
+            run(&["oxo-flow", "help", "bogus", "--help"]),
+            ["oxo-flow", "help", "bogus"]
+        );
+        // Non-help invocations pass through untouched.
+        assert_eq!(
+            run(&["oxo-flow", "run", "--help"]),
+            ["oxo-flow", "run", "--help"]
+        );
+        assert_eq!(
+            run(&["oxo-flow", "--json", "status"]),
+            ["oxo-flow", "--json", "status"]
+        );
     }
 }

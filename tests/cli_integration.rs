@@ -810,6 +810,50 @@ fn cli_quiet_help_matches_actual_behavior() {
         .stdout(predicate::str::contains("version banner"));
 }
 
+#[test]
+fn cli_help_subcommand_accepts_trailing_help_flags() {
+    // Issue #1708: clap's implicit `help` subcommand treats every token
+    // after `help` as a subcommand name, so `oxo-flow help --help` exited 2
+    // with `error: unrecognized subcommand '--help'`. Every documented help
+    // form must exit 0 and print help (not a usage error).
+    for args in [
+        vec!["help", "--help"],
+        vec!["help", "-h"],
+        vec!["help", "help", "--help"],
+        vec!["help", "run", "--help"],
+        vec!["help", "--no-color", "run"],
+        vec!["help", "cluster", "logs", "--json"],
+        vec!["cluster", "help", "--help"],
+    ] {
+        let out = oxo_flow_cmd().args(&args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "`oxo-flow {}` exited {:?}: {stderr}",
+            args.join(" "),
+            out.status.code()
+        );
+        assert!(
+            !stderr.contains("unrecognized subcommand"),
+            "`oxo-flow {}` must not report an unrecognized subcommand: {stderr}",
+            args.join(" ")
+        );
+        assert!(
+            stdout.contains("Usage:"),
+            "`oxo-flow {}` must print help text: {stdout}",
+            args.join(" ")
+        );
+    }
+
+    // An unknown subcommand after `help` still fails with clap's own error.
+    oxo_flow_cmd()
+        .args(["help", "no-such-subcommand"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("unrecognized subcommand"));
+}
+
 // ─── Non-UTF-8 arguments ────────────────────────────────────────────────────
 
 /// The banner pre-scan in main() walks argv with args_os, so arguments

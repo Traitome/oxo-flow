@@ -12,11 +12,12 @@ use colored::Colorize;
 /// enables auth only for exact "team"/"hpc" matches).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ServeMode {
-    /// Personal workstation mode (loopback bind, no auth).
+    /// Personal workstation mode (no auth; forces loopback 127.0.0.1 with a
+    /// startup warning when --host is not a loopback address).
     Personal,
-    /// Team server mode (bind any host, auth required).
+    /// Team server mode (auth required; binds --host, default 127.0.0.1).
     Team,
-    /// HPC cluster mode (bind any host, auth + scheduler routes).
+    /// HPC cluster mode (auth + scheduler routes; binds --host, default 127.0.0.1).
     Hpc,
 }
 

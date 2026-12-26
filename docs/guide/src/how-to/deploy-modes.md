@@ -40,13 +40,26 @@ open http://localhost:8080
 
 !!! warning "Personal mode in a container"
 
-    Personal mode always binds loopback (it refuses `--host 0.0.0.0`, see the
-    startup warning), so `docker run -p 3000:3000` is not reachable: the
-    container serves its own `127.0.0.1:3000` while the published port resolves
-    to the container's network IP. Run the container with `--network host`
-    (`OXO_FLOW_PORT` then names the host port), or use team mode with published
-    ports. The `docker compose` defaults already select team mode for this
-    reason.
+    Personal mode always binds loopback: it forces loopback `127.0.0.1` with a
+    startup warning instead of binding `0.0.0.0`, so `docker run -p 3000:3000`
+    in personal mode is not reachable: the container serves its own
+    `127.0.0.1:3000` while the published port resolves to the container's
+    network IP. Run the container with `--network host` (`OXO_FLOW_PORT` then
+    names the host port), or use team mode with published ports. The
+    `docker compose` defaults already select team mode for this reason (the
+    Docker image runs the standalone `oxo-flow-web` binary with
+    `OXO_FLOW_MODE=team`).
+
+!!! note "Two entry points, two default bind addresses"
+
+    `oxo-flow serve` defaults to `127.0.0.1:8080` (a local-first CLI
+    workflow); the standalone `oxo-flow-web` binary — the Docker image's
+    entrypoint — defaults to `0.0.0.0:3000` so a published container port is
+    reachable. The difference is intentional. Both entry points share the same
+    `effective_bind_host` rule: personal mode forces loopback `127.0.0.1` with
+    a startup warning when a non-loopback `--host` is given, team/HPC bind the
+    configured `--host`, and `OXO_FLOW_DEV_MODE=1` refuses to start on a
+    non-loopback host.
 
 ## Mode 2: Team
 
@@ -87,9 +100,11 @@ automatic fallback chain between mechanisms.
 **User management**: beyond the env-var credentials, accounts created on
 the **Users** page (or `POST /api/users`) carry a bcrypt-hashed password in
 the database and sign in through the same `/api/auth/login` endpoint.
-State-changing requests write an audit entry visible on the **Audit** page
-or through `GET /api/audit`, with the acting user and recorded outcome. The
-entry's durability is explicit per action:
+Audited state-changing requests write an audit entry visible on the **Audit**
+page or through `GET /api/audit`, with the acting user and recorded outcome.
+Explicitly read-only computation POSTs (pipeline validate/parse/DAG/lint/…,
+data analysis, report ask/visualize) are not recorded — they mutate nothing.
+The entry's durability is explicit per action:
 
 - **Security-relevant actions** — authentication attempts, user/role
   changes, machine-key changes, run creation and lifecycle control,
@@ -97,9 +112,10 @@ entry's durability is explicit per action:
   connection secrets, webhook configuration, and license upload — **fail
   closed**: if the row cannot be written the request answers
   `500 AUDIT_WRITE_FAILED` instead of acknowledging the action.
-- **Informational mutations** — AI generation, parsing/validation, DAG
-  edits, chat, and pipeline create/update/fork — log a warning and still
-  answer normally if the write fails.
+- **Informational mutations** — AI provider calls (translate/explain/
+  interpret/optimize/test), DAG edits, chat, and pipeline
+  create/update/fork — log a warning and still answer normally if the write
+  fails.
 
 The audit row is written **ahead** of the handler (a durable `pending` intent)
 and finalized with the observed outcome after it, so a crash
@@ -109,7 +125,7 @@ applied** — verify the affected resource before retrying, since a blind retry
 can duplicate the effect. Successful sign-ins are a handler-owned REQUIRED row
 (the middleware only sees the pre-auth request and would misattribute it);
 the session is persisted before the audit write, so a login `500` means a
-session token may already have been minted. For every mutation the
+session token may already have been minted. For every audited mutation the
 middleware handles, the structured event stream emits an `audit` event even
 when the database insert fails. Do not treat a missing entry as proof that
 no action occurred; check the structured event stream as well. The trail

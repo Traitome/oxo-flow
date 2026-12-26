@@ -1052,14 +1052,16 @@ pub enum Commands {
     },
     /// Start the web interface server.
     Serve {
-        /// Server operation mode: personal, team, or hpc.
+        /// Server operation mode: personal, team, or hpc. Personal mode
+        /// (default) forces a loopback bind; team and hpc require auth and
+        /// bind --host (pass --host 0.0.0.0 to expose the server).
         #[arg(long, value_enum, default_value_t = ServeMode::Personal, env = "OXO_FLOW_MODE")]
         mode: ServeMode,
         #[arg(
             long,
             default_value = "127.0.0.1",
             env = "OXO_FLOW_HOST",
-            help = "Address to bind"
+            help = "Address to bind (default 127.0.0.1; personal mode forces loopback 127.0.0.1 with a startup warning when a non-loopback host is given)"
         )]
         host: String,
         #[arg(

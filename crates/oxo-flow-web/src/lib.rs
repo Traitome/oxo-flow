@@ -27,6 +27,7 @@ pub mod extract;
 pub mod hpc;
 pub mod infra;
 pub mod openapi;
+pub mod openapi_docs;
 pub mod process_control;
 pub mod rate_limit;
 pub mod sandbox;

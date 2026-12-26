@@ -25,6 +25,21 @@ oxo-flow serve [OPTIONS]
 | `--quiet` | — | — | Suppress informational output — tracing `INFO`/`WARN` log lines are omitted; the `Serve: Starting …` banner, errors, and warnings are unaffected (verified live) |
 | `--no-color` | — | — | Disable colored output (also respects the `NO_COLOR` environment variable) |
 
+!!! note "Bind address and personal mode"
+
+    `oxo-flow serve` defaults to `127.0.0.1:8080`. Personal mode always binds
+    loopback: when `--host` names a non-loopback address (for example
+    `0.0.0.0`), the server **forces `127.0.0.1` and logs a startup warning**
+    instead of binding the requested address (it does not exit). Team and HPC
+    modes bind the configured `--host` — pass `--host 0.0.0.0` to expose the
+    server (authentication is required in both modes). With
+    `OXO_FLOW_DEV_MODE=1`, a non-loopback `--host` is refused at startup.
+
+    The standalone `oxo-flow-web` binary — the Docker image's entrypoint —
+    defaults to `0.0.0.0:3000` instead (intentional: a published container
+    port must be reachable), and shares the same `effective_bind_host`
+    loopback forcing for personal mode.
+
 ---
 
 ## Examples

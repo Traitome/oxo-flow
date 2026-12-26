@@ -539,7 +539,7 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
           value={input}
           onChange={e => setInput(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }}}
-          placeholder={aiConfigured ? t('chat.inputPlaceholder') : t('chat.disabled.message')}
+          placeholder={aiConfigured ? t('chat.inputPlaceholder') : t('chat.disabled.placeholder')}
           disabled={loading || !aiConfigured}
           rows={2}
           className="search-input intent-input"

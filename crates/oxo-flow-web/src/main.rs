@@ -7,11 +7,11 @@ use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 /// Server operation mode.
 #[derive(Debug, Clone, ValueEnum)]
 enum ServerMode {
-    /// Personal workstation mode (127.0.0.1, no auth required).
+    /// Personal workstation mode (no auth; forces loopback bind with a warning when --host is not loopback).
     Personal,
-    /// Team server mode (0.0.0.0, auth required).
+    /// Team server mode (auth required; binds --host, default 0.0.0.0).
     Team,
-    /// HPC cluster mode (0.0.0.0, scheduler awareness).
+    /// HPC cluster mode (auth + scheduler awareness; binds --host, default 0.0.0.0).
     Hpc,
 }
 
@@ -38,7 +38,8 @@ struct Cli {
     #[arg(long, default_value = "personal", env = "OXO_FLOW_MODE")]
     mode: ServerMode,
 
-    /// Host address to bind to.
+    /// Host address to bind to (default 0.0.0.0; personal mode forces
+    /// loopback 127.0.0.1 with a warning when a non-loopback host is given).
     #[arg(long, default_value = "0.0.0.0", env = "OXO_FLOW_HOST")]
     host: String,
 
