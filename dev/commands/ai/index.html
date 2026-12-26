@@ -5513,7 +5513,7 @@
 <h2 id="self-test-exit-semantics-ai-test">Self-test exit semantics (<code>ai test</code>)<a class="headerlink" href="#self-test-exit-semantics-ai-test" title="Permanent link">#</a></h2>
 <p><code>ai test</code> runs three checks — connectivity (<code>OK</code>), workflow generation
 (TOML containing <code>[workflow]</code> and <code>[[rules]]</code>), and a checklist audit of a
-trivial workflow — and <strong>exits 0 only when all three checks PASS</strong>:</p>
+small two-rule workflow — and <strong>exits 0 only when all three checks PASS</strong>:</p>
 <ul>
 <li>A reply is <strong>PASS</strong> only when it starts with the word <code>PASS</code> (e.g. <code>PASS</code>
   or <code>PASS — ...</code>) and contains no standalone <code>FAIL</code> token. <code>PASSED</code> and
@@ -5530,7 +5530,10 @@ trivial workflow — and <strong>exits 0 only when all three checks PASS</strong
 <p>The analysis check sends a schema checklist (<code>[workflow]</code> with <code>name</code>,
 <code>[[rules]]</code>, per-rule <code>name</code>/<code>output</code>/<code>shell</code>, dependency wiring, and
 <code>[rules.resources]</code> with <code>threads</code>/<code>memory</code>) so a model has an auditable
-contract instead of guessing.</p>
+contract instead of guessing. The audited workflow has two rules wired both
+ways — an explicit <code>depends_on</code> and a matching input/output file — so the
+dependency item is actually verifiable; a single-rule workflow has no
+dependency to declare and the checklist says so explicitly.</p>
 <h2 id="options">Options<a class="headerlink" href="#options" title="Permanent link">#</a></h2>
 <table>
 <thead>
