@@ -740,7 +740,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "POST",
         path: "/api/pipelines/prepare",
         summary: "Prepare a workflow with wildcard expansion",
-        description: "Expands wildcards and resolves environments for the workflow, returning `expanded_rules_count`, `wildcard_combinations`, and `environment_setup_cmds`.",
+        description: "Expands wildcards and resolves environments for the workflow, returning `pipeline_id` (a generated UUID identifying the prepared plan; not persisted), `expanded_rules_count`, `wildcard_combinations`, and `environment_setup_cmds`.",
     },
     OperationDoc {
         method: "POST",

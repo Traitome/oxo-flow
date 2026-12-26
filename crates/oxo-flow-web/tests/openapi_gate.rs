@@ -1449,6 +1449,55 @@ fn spec_declares_tag_metadata_and_relative_server() {
     }
 }
 
+/// Issue #1738: the Prepare response documentation lists every field of
+/// `PrepareResponse` — including the generated (non-persisted) `pipeline_id`
+/// — and the base-path-aware spec builder keeps `/` at the root mount.
+#[test]
+fn prepare_response_documents_pipeline_id_and_base_path_builder_defaults_to_root() {
+    for mode in ["hpc", "default"] {
+        let spec: serde_json::Value = serde_json::from_str(&oxo_flow_web::openapi::spec_json(mode))
+            .expect("generated spec must parse as JSON");
+        let description = spec["paths"]["/api/pipelines/prepare"]["post"]["description"]
+            .as_str()
+            .unwrap_or_else(|| panic!("mode {mode}: Prepare description missing"));
+        for field in [
+            "pipeline_id",
+            "expanded_rules_count",
+            "wildcard_combinations",
+            "environment_setup_cmds",
+        ] {
+            assert!(
+                description.contains(field),
+                "mode {mode}: Prepare description must mention `{field}`: {description}"
+            );
+        }
+        let properties = spec["components"]["schemas"]["PrepareResponse"]["properties"]
+            .as_object()
+            .unwrap_or_else(|| panic!("mode {mode}: PrepareResponse schema missing"));
+        for field in [
+            "pipeline_id",
+            "expanded_rules_count",
+            "wildcard_combinations",
+            "environment_setup_cmds",
+        ] {
+            assert!(
+                properties.contains_key(field),
+                "mode {mode}: PrepareResponse schema must declare `{field}`"
+            );
+        }
+
+        // Root mounts ("" or "/") keep the cached root document byte-for-byte.
+        for root in ["", "/"] {
+            let with_base = oxo_flow_web::openapi::spec_json_with_base_path(mode, root);
+            assert_eq!(
+                with_base,
+                oxo_flow_web::openapi::spec_json(mode),
+                "mode {mode}: root mount {root:?} must reuse the root spec"
+            );
+        }
+    }
+}
+
 /// Negative controls for the issue-reference detector the gate relies on.
 #[test]
 fn issue_reference_detector_distinguishes_numbers_from_prose() {
