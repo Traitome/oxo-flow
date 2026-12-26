@@ -6480,6 +6480,27 @@ domain list:</p>
   whose own domain has no graph node (<code>fastp_qc</code>, read-qc) stays ungrounded
   rather than inheriting the workflow's dominant node; workflow-wide domains
   are only a last resort for a rule that names no domain at all.</li>
+<li><strong>Exact rule-name match, scored tool hints, assay context.</strong> A rule name
+  only grounds by matching a node id/name exactly after normalization
+  (<code>variant_calling</code> = <code>Variant Calling</code> = <code>variant-calling</code>), never by a
+  substring hit: a rule named <code>align</code> with <code>bwa mem … | samtools sort</code>
+  grounds on <code>wgs-alignment</code> through its BWA-MEM hint instead of matching
+  <code>rnaseq-alignment</code> by accident. Tool hints are scored across <strong>all</strong>
+  matched tools rather than first-tool-wins, so <code>samtools mpileup … |
+  bcftools call</code> lands on <code>variant-calling</code> (a specialised tool outweighs
+  the generic <code>samtools</code> hint), and shared tools use assay context: <code>MACS2</code>
+  grounds on <code>atacseq</code> when the rule or workflow names ATAC (<code>atac.bam</code>,
+  "ATAC-seq") and on <code>chipseq</code> otherwise; <code>STAR</code> grounds on <code>starsolo</code>
+  with <code>--soloType</code>/<code>--soloFeatures</code> (or single-cell phrasing) and on
+  <code>rnaseq-alignment</code> otherwise (issue #1731).</li>
+<li><strong>Token-aware domain keywords.</strong> bioSkills domain matching uses whole
+  words and word stems instead of raw substrings: <code>fastqc</code> no longer
+  triggers the <code>fastq</code> alignment cue (a fastp + fastqc QC-only workflow is
+  <code>read-qc</code>, not <code>read-alignment</code>), short acronyms (<code>deg</code>, <code>star</code>, <code>cnv</code>,
+  <code>wes</code>, <code>trim</code>, <code>qc</code>) need whole tokens, STARsolo flags and
+  10x/cellranger/droplet cues add <code>single-cell</code>, <code>peak</code> is <code>chip-seq</code>
+  unless ATAC context promotes it to <code>atac-seq</code>, and the workflow intent
+  includes rule descriptions as well as names and shells (issue #1732).</li>
 <li><strong>Whole-token matching for short acronyms.</strong> Tool names of four normalized
   characters or fewer (<code>VEP</code>, <code>STAR</code>, …) match a whole shell token, so
   <code>--native-pair-hmm-threads</code> no longer false-positives <code>VEP</code>; longer names
@@ -6528,7 +6549,12 @@ errors, quota limits, dead endpoints, or explicit disable:</p>
   merges consecutive same-role turns and drops empty text turns as a
   wire-level guard.</li>
 <li>The session archive records the real outcome: <code>outcome: "Failed"</code> with
-  the sanitized error, the workflow path, and the transcript (issue #1697).</li>
+  the sanitized error, the workflow path, and the transcript (issue #1697).
+  A successful run archives the <strong>full exchanged transcript</strong>, roles
+  strictly alternating <code>system → user → assistant</code> — including the
+  accepted retry reply after the corrective turn (issue #1736). A failed
+  retry has no accepted reply, so its transcript ends on the corrective
+  user turn.</li>
 <li>In <code>--json</code> mode stdout starts with <code>{</code> on every path — success, degraded
   skeleton, or failed retry — so consumers can parse it directly.</li>
 </ul>
@@ -6984,7 +7010,11 @@ in one scratch tree inside the project.</p>
   <code>ai recover</code>, <code>validate --ai</code>, <code>dry-run --ai</code>, <code>lint --ai</code>, <code>debug --ai</code>)
   the archived <code>error</code>/reason is the sanitized attribution category (no
   endpoint URL or upstream body), and the session carries the workflow path
-  and transcript (issue #1697).</li>
+  and transcript (issue #1697) — every assistant answer actually exchanged
+  is archived in order (issue #1736): <code>[system, user, assistant]</code> for
+  normal <code>explain</code>, <code>recover</code>, <code>validate --ai</code>, <code>lint --ai</code>, <code>dry-run --ai</code>,
+  and <code>debug --ai</code>; <code>[system, user, assistant, user, assistant]</code> for the
+  explain retry-success and recover corrective paths.</li>
 <li><strong>Writes are crash-safe.</strong> Each session is serialized to a temp sibling in
   the same directory and atomically renamed into place, so a concurrent
   reader (or <code>oxo-flow ai</code> status scan) always sees a complete JSON document,
@@ -7297,7 +7327,9 @@ the type gate (no subprocess rerun, because nothing has executed yet).</p>
    failure on either the diagnosis or the corrective round is reported and
    archived with the sanitized reason only — never the endpoint URL or
    upstream body (issue #1697); the diagnosis session also archives the
-   workflow path and transcript.</li>
+   workflow path and the full transcript (the diagnosis reply as an
+   assistant turn, plus the corrective reply when that round runs, issue
+   #1736).</li>
 </ol>
 <h3 id="reviewed-patch-repair-run-apply-patch">Reviewed-patch repair (<code>run --apply-patch</code>)<a class="headerlink" href="#reviewed-patch-repair-run-apply-patch" title="Permanent link">#</a></h3>
 <p>The applied/verified/audited contract above is <strong>surface-agnostic</strong>: the fix

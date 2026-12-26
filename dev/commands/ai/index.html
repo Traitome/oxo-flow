@@ -5599,6 +5599,19 @@ names no domain at all.</p>
   <code>combine_gvcfs</code> no longer attaches MAGMA.</li>
 <li>Graph transition rows are structured entries only (<code>← ...</code> upstream,
   <code>→ ...</code> downstream) — the <code>Transitions:</code> header label is never a row.</li>
+<li>Rule names ground on an <strong>exact</strong> normalized node id/name, never a
+  substring hit, and tool hints are scored across all matched tools: a rule
+  named <code>align</code> with <code>bwa mem … | samtools sort</code> grounds on <code>wgs-alignment</code>,
+  and <code>samtools mpileup … | bcftools call</code> on <code>variant-calling</code> instead of
+  the first tool seen. Shared tools follow assay context: <code>MACS2</code> on
+  <code>atacseq</code> for ATAC-seq (else <code>chipseq</code>), and <code>STAR</code> with <code>--soloType</code> or
+  <code>--soloFeatures</code> on <code>starsolo</code> (else <code>rnaseq-alignment</code>).</li>
+<li>Domain keywords are token-aware: <code>fastqc</code> no longer implies
+  <code>read-alignment</code>, short acronyms need whole tokens, STARsolo / 10x /
+  cellranger cues add <code>single-cell</code>, <code>peak</code> is <code>chip-seq</code> unless ATAC
+  context promotes it, and workflow-level domains see rule descriptions.</li>
+<li>A pipeline-graph node without an overview renders without a dangling
+  dash (just the node name and id, no trailing separator).</li>
 <li><code>--step RULE</code> keeps the rule's real execution-order position (the
   <code>order</code> field does not restart at 1).</li>
 </ul>
@@ -5608,7 +5621,10 @@ and exits 0, but the archived session and the stderr note are honest:</p>
 <ul>
 <li>The session records <code>outcome: "Failed"</code> with the <strong>sanitized</strong> reason
   (category only, e.g. <code>provider error (HTTP 500)</code> — never the endpoint
-  URL or upstream response body), the workflow path, and the transcript.</li>
+  URL or upstream response body), the workflow path, and the transcript.
+  Successful sessions archive the full exchange — <code>[system, user,
+  assistant]</code>, or <code>[system, user, assistant, user, assistant]</code> when the
+  corrective retry ran — with roles strictly alternating.</li>
 <li>The stderr note names the sanitized reason; a failed JSON retry does the
   same.</li>
 <li>In <code>--json</code> mode stdout starts with <code>{</code> (no leading newline) on every
