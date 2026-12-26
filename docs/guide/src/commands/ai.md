@@ -16,10 +16,15 @@ oxo-flow ai explain wf.oxoflow
 small two-rule workflow — and **exits 0 only when all three checks PASS**:
 
 - A reply is **PASS** only when it starts with the word `PASS` (e.g. `PASS`
-  or `PASS — ...`) and contains no standalone `FAIL` token. `PASSED` and
-  `This run did NOT PASS` do **not** pass.
-- An explicit `FAIL` token (the checklist prompt asks for `FAIL: <reason>`)
-  is a failure.
+  or `PASS — ...`) and carries no un-negated FAIL-family verdict word.
+  `PASSED` and `This run did NOT PASS` do **not** pass.
+- A FAIL-family verdict word — `fail`, `fails`, `failed`, or `failure` as a
+  whole word, case-insensitive (the checklist prompt asks for
+  `FAIL: <reason>`) — is a failure: `FAIL: ...`, `FAILED: ...`, and
+  `Failure: ...` all classify as FAIL. `_` is a word character, so
+  identifiers such as `fail_safe` are one word and never a verdict;
+  hyphenated `fail-fast` still counts. A negation directly before the word in
+  the same clause (`PASS — no FAIL`, `no failed checks`) does not count.
 - Anything else is a **WARN** — not a pass. Any FAIL, WARN, or provider
   error makes the command exit non-zero with
   `Self-test failed: N/3 passed, F failed, W warning(s).`; only a clean run
