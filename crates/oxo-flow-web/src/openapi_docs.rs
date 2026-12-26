@@ -332,7 +332,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "POST",
         path: "/api/data/reference",
         summary: "Discover reference genome files",
-        description: "Discovers reference genome components for the requested genome build and returns the located paths.",
+        description: "Discovers reference genome components for the requested genome build and returns the found and missing component names. `genome` must be a plain build name (`[A-Za-z0-9._-]+`, no path separators or `..`) and each component a known name (`fasta`, `gtf`, `star_index`, `bowtie2_index`, `bwa_index`) or plain basename; unsafe inputs are rejected with `400 REF_ERROR` before any path is probed.",
     },
     OperationDoc {
         method: "GET",

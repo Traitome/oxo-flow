@@ -692,14 +692,81 @@ fn pair_files(files: Vec<FileInfo>) -> Vec<FileInfo> {
         .collect()
 }
 
+/// Component names `discover_reference` maps to fixed filename shapes
+/// (`{genome}.fa`, `{genome}.gtf`, `{genome}_star_index`, ...).
+const KNOWN_REFERENCE_COMPONENTS: &[&str] =
+    &["fasta", "gtf", "star_index", "bowtie2_index", "bwa_index"];
+
+/// True when `name` is a plain genome build name: non-empty, only ASCII
+/// alphanumerics plus `.`, `_`, `-`, not `.` or `..`, and no `..` substring.
+///
+/// `discover_reference` interpolates the genome into host reference paths
+/// (`/data/references/{genome}`, ...), so anything that could escape those
+/// directories or resolve elsewhere (separators, `..`, whitespace, control
+/// characters) is rejected before any path is probed.
+fn is_plain_genome_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// True when `comp` is a safe reference component: a known component name,
+/// or a legacy basename passthrough that starts with an ASCII alphanumeric
+/// and contains only `[A-Za-z0-9._-]` with no `..` substring.
+///
+/// The legacy basename is joined onto each search directory verbatim, so it
+/// must name one plain entry inside that directory — never a relative or
+/// absolute path, and never a hidden file.
+fn is_safe_reference_component(comp: &str) -> bool {
+    if KNOWN_REFERENCE_COMPONENTS.contains(&comp) {
+        return true;
+    }
+    let mut chars = comp.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    first.is_ascii_alphanumeric()
+        && !comp.contains("..")
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Validate the client-supplied `genome` and `components` for reference
+/// discovery before touching the filesystem.
+fn validate_reference_inputs(genome: &str, components: &[String]) -> Result<(), String> {
+    if !is_plain_genome_name(genome) {
+        return Err(format!(
+            "invalid genome '{genome}': expected a plain build name matching \
+             [A-Za-z0-9._-]+ (no path separators, '..', or whitespace)"
+        ));
+    }
+    for comp in components {
+        if !is_safe_reference_component(comp) {
+            return Err(format!(
+                "invalid component '{comp}': expected a known name \
+                 (fasta, gtf, star_index, bowtie2_index, bwa_index) or a plain \
+                 basename matching [A-Za-z0-9][A-Za-z0-9._-]* (no path \
+                 separators, '..', or leading '.')"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Discover reference genome components for a given genome build.
 ///
 /// Searches common reference directories and reports which components
-/// are available and which are missing.
+/// are available and which are missing. Inputs are validated first: an
+/// unsafe genome build name or component fails with an error before any
+/// path is probed.
 pub fn discover_reference(
     genome: &str,
     components: &[String],
 ) -> Result<ReferenceResponse, String> {
+    validate_reference_inputs(genome, components)?;
+
     let search_dirs = [
         format!("/data/references/{genome}"),
         format!("/reference/{genome}"),
@@ -722,7 +789,7 @@ pub fn discover_reference(
 
         let exists = search_dirs
             .iter()
-            .any(|dir| std::path::Path::new(&format!("{dir}/{basename}")).exists());
+            .any(|dir| std::path::Path::new(dir).join(&basename).exists());
 
         if exists {
             found.push(comp.clone());
@@ -1409,5 +1476,118 @@ mod tests {
                 .unwrap();
         // Most components will be missing in CI, but the function should not error
         assert_eq!(result.found.len() + result.missing.len(), 3);
+    }
+
+    #[test]
+    fn reference_genome_names_accept_plain_builds_only() {
+        for valid in [
+            "hg38",
+            "GRCh38.p14",
+            "mm10",
+            "dm6",
+            "tair10_ensembl",
+            "hg38-v2",
+        ] {
+            assert!(
+                is_plain_genome_name(valid),
+                "{valid} should be a valid genome"
+            );
+        }
+        for invalid in [
+            "",
+            " ",
+            ".",
+            "..",
+            "../etc",
+            "a/b",
+            "/abs",
+            "a\\b",
+            "hg 38",
+            "hg38\n",
+            "hg38/../../etc",
+            "..hidden",
+            "hg38..",
+            "{genome}",
+        ] {
+            assert!(
+                !is_plain_genome_name(invalid),
+                "{invalid:?} must be rejected as a genome name"
+            );
+        }
+    }
+
+    #[test]
+    fn reference_components_accept_known_or_plain_basenames() {
+        for valid in [
+            "fasta",
+            "gtf",
+            "star_index",
+            "bowtie2_index",
+            "bwa_index",
+            "hg38.dict",
+            "genome.fa",
+            "GENOME.fai",
+            "a",
+        ] {
+            assert!(
+                is_safe_reference_component(valid),
+                "{valid} should be a valid component"
+            );
+        }
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "../../etc/passwd",
+            "x/y",
+            "a\\b",
+            ".hidden",
+            "-fasta",
+            "..foo",
+            "foo..bar",
+            "foo bar",
+            "foo\n",
+            "/etc/passwd",
+        ] {
+            assert!(
+                !is_safe_reference_component(invalid),
+                "{invalid:?} must be rejected as a component"
+            );
+        }
+    }
+
+    #[test]
+    fn discover_reference_rejects_traversal_before_probing() {
+        let cases: &[(&str, &[&str])] = &[
+            ("../../etc", &["passwd"]),
+            ("../etc", &["fasta"]),
+            ("/etc", &["fasta"]),
+            ("a/b", &["fasta"]),
+            ("..", &["fasta"]),
+            ("", &["fasta"]),
+            ("hg 38", &["fasta"]),
+            ("hg38", &["../x"]),
+            ("hg38", &["x/y"]),
+            ("hg38", &[""]),
+            ("hg38", &[".hidden"]),
+            ("hg38", &["../../etc/passwd"]),
+        ];
+        for (genome, components) in cases {
+            let components: Vec<String> = components.iter().map(|c| c.to_string()).collect();
+            let error = discover_reference(genome, &components)
+                .expect_err(&format!("genome={genome:?} components={components:?}"));
+            let field = if is_plain_genome_name(genome) {
+                "component"
+            } else {
+                "genome"
+            };
+            assert!(
+                error.starts_with(&format!("invalid {field} '")),
+                "message should name the offending {field}: {error}"
+            );
+        }
+        // The legacy basename passthrough stays allowed.
+        let result = discover_reference("hg38", &["hg38.dict".into()]).unwrap();
+        assert_eq!(result.found.len() + result.missing.len(), 1);
     }
 }

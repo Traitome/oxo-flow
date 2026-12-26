@@ -1206,6 +1206,10 @@ pub async fn analyze_data(
     )
 )]
 /// POST /api/data/reference
+///
+/// `genome` and every component are validated before any path is probed; an
+/// unsafe value (path separator, `..`, absolute path, whitespace) fails with
+/// `400 REF_ERROR`.
 pub async fn discover_reference(
     ApiJson(req): ApiJson<ReferenceRequest>,
 ) -> ApiResult<ReferenceResponse> {

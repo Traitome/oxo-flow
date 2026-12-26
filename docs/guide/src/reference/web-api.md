@@ -219,17 +219,22 @@ route contract:
   event-ticket requests). A failed write is logged as a warning and the
   request answers normally.
 - **Not audited** — explicitly read-only computation POSTs that mutate no
-  state and carry no security-relevant action: `POST /api/pipelines/{parse,validate,prepare,dag,format,lint,stats,diff,export,search}`,
+  state and carry no security-relevant action: `POST /api/pipelines/{parse,validate,prepare,dag,format,lint,stats}`,
   `POST /api/plugins/validate`,
-  `POST /api/data/{analyze,reference,perceive,samplesheet/parse,verify}`,
+  `POST /api/data/{analyze,perceive,samplesheet/parse}`,
   and the deterministic run-report renderers
   `POST /api/runs/{id}/report/{ask,visualize}`. The middleware returns
   before the write-ahead intent, so they write neither an `audit_logs` row
-  nor a structured `audit` event. AI provider calls (`/api/ai/*`,
-  `/api/chat/*`), SSE ticket minting (`/api/events/ticket`), file uploads
-  and DAG edit commands stay audited: they send workflow content to an
-  external (possibly billable) provider, issue a credential, or persist
-  real state.
+  nor a structured `audit` event. Saved-pipeline reads
+  `POST /api/pipelines/{diff,export,search}` are **audited** (best-effort):
+  they resolve saved pipeline ids and return persisted tenant content.
+  `POST /api/data/reference` and `POST /api/data/verify` are audited
+  (best-effort) as well, because they probe the host reference filesystem or
+  spawn the `verify-data` subprocess over user files. AI provider calls
+  (`/api/ai/*`, `/api/chat/*`), SSE ticket minting
+  (`/api/events/ticket`), file uploads and DAG edit commands stay audited:
+  they send workflow content to an external (possibly billable) provider,
+  issue a credential, or persist real state.
 
 **Write-ahead ordering.** The audit row is
 committed **before** the handler mutates state, then finalized with the
@@ -1698,7 +1703,7 @@ Content-Type: application/json
 
 {"genome": "hg38", "components": ["fasta", "gtf", "star_index"]}
 ```
-Finds installed reference genome components and reports missing ones with download commands.
+Finds installed reference genome components and reports missing ones with download commands. `genome` must be a plain build name matching `[A-Za-z0-9._-]+` (not `.`/`..`, no `..` substring, no path separators, whitespace, or control characters); every component must be a known name (`fasta`, `gtf`, `star_index`, `bowtie2_index`, `bwa_index`) or a plain basename starting with an alphanumeric (`[A-Za-z0-9][A-Za-z0-9._-]*`, no leading `.`, no `..`, no separators). Unsafe values are rejected with `400 REF_ERROR` before any reference path is probed.
 
 ### Reference Status
 ```

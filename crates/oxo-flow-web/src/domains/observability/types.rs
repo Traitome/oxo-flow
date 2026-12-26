@@ -168,9 +168,20 @@ pub struct WorkflowSuggestion {
     pub reason: String,
 }
 
+/// Body of `POST /api/data/reference`.
+///
+/// `genome` must be a plain build name (`[A-Za-z0-9._-]+`, not `.`/`..`, no
+/// `..` substring); each component must be a known name (`fasta`, `gtf`,
+/// `star_index`, `bowtie2_index`, `bwa_index`) or a plain basename
+/// (`[A-Za-z0-9][A-Za-z0-9._-]*`). Unsafe values fail with `400 REF_ERROR`
+/// before any reference path is probed.
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct ReferenceRequest {
+    /// Genome build name (plain name, e.g. `hg38`; no path separators or
+    /// `..`).
     pub genome: String,
+    /// Component names (`fasta`, `gtf`, `star_index`, `bowtie2_index`,
+    /// `bwa_index`) or plain basenames.
     pub components: Vec<String>,
 }
 

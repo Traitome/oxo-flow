@@ -117,6 +117,29 @@ async fn required_audit_failures_fail_closed_and_best_effort_do_not() {
         "a read-only compute POST must not write an audit row"
     );
 
+    // Issue #1737: reference discovery probes the host filesystem, so it is
+    // audited (best-effort) — the invalid input answers its own 400 REF_ERROR
+    // and the row records the `failure` outcome.
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/data/reference",
+        Some(serde_json::json!({ "genome": "../../etc", "components": ["passwd"] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "REF_ERROR", "{body}");
+    let reference_rows: (String,) =
+        sqlx::query_as("SELECT result FROM audit_logs WHERE action = ? LIMIT 1")
+            .bind("POST /api/data/reference")
+            .fetch_one(pool)
+            .await
+            .expect("reference discovery must be audited");
+    assert_eq!(
+        reference_rows.0, "failure",
+        "the 400 outcome is recorded (issue #1737)"
+    );
+
     // BEST-EFFORT control: an informational mutation that IS still audited
     // records its row (the 400 MISSING answer is recorded as `failure`).
     let (status, body) = request(&app, "POST", "/api/pipelines", Some(serde_json::json!({}))).await;
