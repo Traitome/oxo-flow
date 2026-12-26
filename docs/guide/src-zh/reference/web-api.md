@@ -17,7 +17,7 @@ oxo-flow 内置 REST API 服务，用于构建、验证、运行和监控生物�
 - **列表**：`GET /api/runs` 返回游标分页封装 `{ items, next_cursor, total }`（limit ≤ 500，支持 `status`/`q` 过滤）。`GET /api/audit` 返回偏移分页封装 `{ entries, days, page, per_page, total }`（`per_page` ≤ 200）。其他列表端点均返回裸数组；大多数最多 100 项，已说明的例外为 `GET /api/chat/sessions`（20）、`GET /api/files`（1000）和流水线修订列表（50）。`GET /api/templates`（全部模板）、`GET /api/users`（全部账户）、`GET /api/clusters`（全部连接）和 `GET /api/auth/keys`（当前用户的机器凭证）按设计**不设上限**——它们都是小规模管理或自助列表。
 - **版本化**：所有端点使用 `/api/` 前缀
 - **身份验证**：在 team/hpc 模式下，受保护端点接受 `Authorization: Bearer <token>` 会话令牌或 `X-API-Key` 请求头。`GET /api/openapi.json` 生成的 OpenAPI 规范同时声明 `bearerAuth` 和 `apiKey` 安全方案，并标记每个操作的安全要求：受保护操作列出两种方案，公开操作声明 `security: []`。公开/受保护的划分与认证中间件使用同一谓词（`server::is_public_route`），因此规范和运行时门禁不会漂移。公开端点（健康检查、登录、许可证、openapi.json 等）无需认证。
-- **自描述**：`GET /api/openapi.json` 提供 OpenAPI 3.1 规范。该规范由每个路由处理器上的 `#[utoipa::path]` 注解通过 [utoipa](https://github.com/juhaku/utoipa) **自动生成**，不存在手工维护的静态文件。每个解析请求体的处理器都声明 `requestBody` schema，每个 JSON 请求体都引用具名 `ToSchema` 组件并记录属性（空 `{}` schema 会失败；目前 documented free-form 例外列表为空）。面向读者的操作文案集中在 `crates/oxo-flow-web/src/openapi_docs.rs`，由 `DocumentationAddon` 修饰器应用：每个操作都有简短的描述性摘要和至少一句话的说明（没有 `METHOD /path` 占位符，也不含内部 issue 编号引用），规范还声明顶层 `tags` 元数据（每个标签一行说明）以及相对 `servers` 条目（`/`）。`crates/oxo-flow-web/tests/openapi_gate.rs` 是漂移门禁：它断言路由器中的每条路由都出现在规范中、每个 `ApiJson<T>` 处理器都记录请求体、每个 JSON 请求体都有非空 schema、每个操作都声明安全姿态，并且每个操作都有经整理的摘要与说明及已声明标签元数据，因此缺少这些注解的新路由会使 CI 失败。
+- **自描述**：`GET /api/openapi.json` 提供 OpenAPI 3.1 规范。该规范由每个路由处理器上的 `#[utoipa::path]` 注解通过 [utoipa](https://github.com/juhaku/utoipa) **自动生成**，不存在手工维护的静态文件。每个解析请求体的处理器都声明 `requestBody` schema，每个 JSON 请求体都引用具名 `ToSchema` 组件并记录属性（空 `{}` schema 会失败；目前 documented free-form 例外列表为空）。面向读者的操作文案集中在 `crates/oxo-flow-web/src/openapi_docs.rs`，由 `DocumentationAddon` 修饰器应用：每个操作都有简短的描述性摘要和至少一句话的说明（没有 `METHOD /path` 占位符，也不含内部 issue 编号引用），规范还声明顶层 `tags` 元数据（每个标签一行说明）以及相对 `servers` 条目：实际挂载点——默认根路径为 `/`，配置了 `--base-path` 前缀（如 `/oxo-flow`）时则为该前缀。`crates/oxo-flow-web/tests/openapi_gate.rs` 是漂移门禁：它断言路由器中的每条路由都出现在规范中、每个 `ApiJson<T>` 处理器都记录请求体、每个 JSON 请求体都有非空 schema、每个操作都声明安全姿态，并且每个操作都有经整理的摘要与说明及已声明标签元数据，因此缺少这些注解的新路由会使 CI 失败。
 
 ### 结构化错误格式 {#structured-error-format}
 
@@ -368,7 +368,7 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>", "resolve_wildcards": true, "apply_defaults": true}
 ```
-展开通配符、解析环境。返回 `expanded_rules_count`、`wildcard_combinations`、`environment_setup_cmds`。
+展开通配符、解析环境。返回 `pipeline_id`（标识所准备计划的生成 UUID；不持久化）、`expanded_rules_count`、`wildcard_combinations`、`environment_setup_cmds`。
 
 ### 构建 DAG {#build-dag}
 ```

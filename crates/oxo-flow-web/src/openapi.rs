@@ -327,29 +327,94 @@ pub struct ApiDoc;
 static SPEC_HPC: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 static SPEC_DEFAULT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// Serialize the generated spec for `mode` to a JSON string (served at
-/// `GET /api/openapi.json`). The serialization is cached after the first
-/// call; each call clones the cached string.
+/// Serialize the generated spec for `mode` to a JSON string at the root
+/// mount (`servers[0].url == "/"`, served at `GET /api/openapi.json`). The
+/// serialization is cached after the first call; each call clones the
+/// cached string.
 ///
 /// `/api/hpc` is mounted only in `hpc` mode (see `server::build_router`), so
 /// other modes must not advertise it either — generated clients and the
 /// embedded Swagger UI would otherwise call a route that answers 404.
 pub fn spec_json(mode: &str) -> String {
     if mode == "hpc" {
-        SPEC_HPC.get_or_init(|| build_spec(true)).clone()
+        SPEC_HPC
+            .get_or_init(|| build_spec(true, ROOT_SERVER_URL))
+            .clone()
     } else {
-        SPEC_DEFAULT.get_or_init(|| build_spec(false)).clone()
+        SPEC_DEFAULT
+            .get_or_init(|| build_spec(false, ROOT_SERVER_URL))
+            .clone()
     }
 }
 
+/// The `servers[0].url` value for a router mounted at `base_path`: `/` at
+/// the root (`""` or `"/"`), otherwise the normalized prefix (`/oxo-flow`).
+///
+/// The served document's `servers` entry must match where the API is
+/// actually mounted, so generated clients issue requests against the mount
+/// instead of the host root (issue #1738).
+pub fn server_url_for_base_path(base_path: &str) -> String {
+    let normalized = crate::server::normalize_base_path(base_path);
+    if normalized.is_empty() {
+        ROOT_SERVER_URL.to_string()
+    } else {
+        normalized
+    }
+}
+
+/// Serialize the generated spec for `mode` with `servers[0].url` set to the
+/// served mount for `base_path`. At the root mount this is [`spec_json`];
+/// under a `--base-path` prefix the prefix-aware document is cached per
+/// `(mode, server url)` after the first request.
+pub fn spec_json_with_base_path(mode: &str, base_path: &str) -> String {
+    let server_url = server_url_for_base_path(base_path);
+    if server_url == ROOT_SERVER_URL {
+        return spec_json(mode);
+    }
+    static SPEC_BY_BASE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(String, String), String>>,
+    > = std::sync::OnceLock::new();
+    let cache =
+        SPEC_BY_BASE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard
+        .entry((mode.to_string(), server_url.clone()))
+        .or_insert_with(|| build_spec(mode == "hpc", &server_url))
+        .clone()
+}
+
+/// The relative server URL for a root mount.
+const ROOT_SERVER_URL: &str = "/";
+
 /// Build the spec once; `include_hpc` drops the hpc-only route for modes
-/// whose router does not mount it.
-fn build_spec(include_hpc: bool) -> String {
+/// whose router does not mount it, and `server_url` becomes the single
+/// `servers` entry's `url` (relative to the served mount).
+fn build_spec(include_hpc: bool, server_url: &str) -> String {
     let mut doc = ApiDoc::openapi();
     if !include_hpc {
         doc.paths.paths.remove("/api/hpc");
     }
+    if let Some(server) = doc.servers.as_mut().and_then(|servers| servers.first_mut()) {
+        server.url = server_url.to_string();
+    }
     // The schema graph is static and known-good; serialization cannot fail.
     doc.to_json()
         .expect("generated OpenAPI spec is always serializable")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_url_for_base_path_maps_root_and_prefixes() {
+        assert_eq!(server_url_for_base_path(""), "/");
+        assert_eq!(server_url_for_base_path("/"), "/");
+        assert_eq!(server_url_for_base_path("oxo-flow"), "/oxo-flow");
+        assert_eq!(server_url_for_base_path("/oxo-flow"), "/oxo-flow");
+        assert_eq!(server_url_for_base_path("/oxo-flow/"), "/oxo-flow");
+        assert_eq!(server_url_for_base_path("  oxo-flow/  "), "/oxo-flow");
+    }
 }

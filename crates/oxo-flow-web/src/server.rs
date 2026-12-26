@@ -229,7 +229,10 @@ pub async fn openapi_json() -> impl IntoResponse {
     (
         StatusCode::OK,
         [("content-type", "application/json")],
-        crate::openapi::spec_json(crate::server::running_mode()),
+        crate::openapi::spec_json_with_base_path(
+            crate::server::running_mode(),
+            crate::server::base_path(),
+        ),
     )
 }
 

@@ -13,6 +13,10 @@ export default function ApiDocs() {
   const [search, setSearch] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
   const [tagDescriptions, setTagDescriptions] = useState<Record<string, string>>({});
+  // Every tag declared in the top-level `tags` array, in declared order
+  // (including tags without a description). Used to order the tag filter
+  // while still appending used-but-undeclared tags.
+  const [declaredTags, setDeclaredTags] = useState<string[]>([]);
   // A failed spec fetch used to render as "no endpoints match" — the page
   // looked empty rather than broken.
   const [error, setError] = useState<string | null>(null);
@@ -23,11 +27,14 @@ export default function ApiDocs() {
         setSpec(data);
         const eps: Endpoint[] = [];
         const descriptions: Record<string, string> = {};
+        const declared: string[] = [];
         if (Array.isArray(data.tags)) {
           for (const tag of data.tags as Array<Record<string, unknown>>) {
             const name = typeof tag?.name === 'string' ? tag.name : '';
             const description = typeof tag?.description === 'string' ? tag.description : '';
-            if (name && description) descriptions[name] = description;
+            if (!name) continue;
+            declared.push(name);
+            if (description) descriptions[name] = description;
           }
         }
         if (data.paths) {
@@ -46,6 +53,7 @@ export default function ApiDocs() {
         }
         setEndpoints(eps);
         setTagDescriptions(descriptions);
+        setDeclaredTags(declared);
         setError(null);
       })
       .catch((err: unknown) =>
@@ -59,8 +67,14 @@ export default function ApiDocs() {
   }, [t]);
 
   const usedTags = [...new Set(endpoints.flatMap((e) => e.tags))];
-  const tags = Object.keys(tagDescriptions).length > 0
-    ? Object.keys(tagDescriptions).filter((tag) => usedTags.includes(tag))
+  // Tag filter = declared used tags (in declared order), then any
+  // used-but-undeclared tags, so an operation tag missing from the top-level
+  // `tags` array (or declared without a description) never vanishes.
+  const tags = declaredTags.length > 0
+    ? [
+        ...declaredTags.filter((tag) => usedTags.includes(tag)),
+        ...usedTags.filter((tag) => !declaredTags.includes(tag)),
+      ]
     : usedTags;
   const selectedTagDescription = selectedTag ? tagDescriptions[selectedTag] : '';
   const openApiUrl = apiUrl('/api/openapi.json');

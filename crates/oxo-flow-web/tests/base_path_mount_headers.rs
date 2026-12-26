@@ -125,3 +125,44 @@ fn mount_with_base_path_root_mount_is_identity() {
     });
     assert_eq!(resp.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn openapi_servers_url_follows_base_path() {
+    server::set_running_mode("personal");
+    server::set_base_path("/oxoflow");
+    let app = server::mount_with_base_path(server::build_router("personal"), "/oxoflow");
+
+    let resp = get(app, "/oxoflow/api/openapi.json").await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(resp.into_body(), 16 * 1024 * 1024)
+        .await
+        .expect("read openapi.json body");
+    let spec: serde_json::Value =
+        serde_json::from_slice(&body).expect("served spec must parse as JSON");
+
+    let servers = spec["servers"]
+        .as_array()
+        .expect("top-level servers array missing");
+    assert_eq!(servers.len(), 1, "expected one server entry");
+    assert_eq!(
+        servers[0]["url"].as_str(),
+        Some("/oxoflow"),
+        "servers[0].url must follow the served base path"
+    );
+    let description = servers[0]["description"]
+        .as_str()
+        .expect("servers[0].description missing");
+    assert!(
+        !description.trim().is_empty(),
+        "servers[0].description must be non-empty"
+    );
+    let tags = spec["tags"].as_array().expect("top-level tags missing");
+    assert!(
+        tags.len() >= 15,
+        "declared tag metadata must survive the base-path spec"
+    );
+    assert!(
+        spec["paths"]["/api/health"]["get"].is_object(),
+        "operations must still be documented under the base-path spec"
+    );
+}
