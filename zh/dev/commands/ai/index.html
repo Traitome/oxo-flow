@@ -5511,14 +5511,14 @@
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>oxo-flow<span class="w"> </span>ai<span class="w"> </span>explain<span class="w"> </span>wf.oxoflow
 </span></code></pre></div>
 <h2 id="self-test-exit-semantics-ai-test">自检退出语义（<code>ai test</code>）<a class="headerlink" href="#self-test-exit-semantics-ai-test" title="Permanent link">#</a></h2>
-<p><code>ai test</code> 运行三项检查——连通性（<code>OK</code>）、工作流生成（包含 <code>[workflow]</code> 与 <code>[[rules]]</code> 的 TOML），以及对一个简单工作流的清单审计——<strong>仅当三项全部 PASS 时才以 0 退出</strong>：</p>
+<p><code>ai test</code> 运行三项检查——连通性（<code>OK</code>）、工作流生成（包含 <code>[workflow]</code> 与 <code>[[rules]]</code> 的 TOML），以及对一个两规则小工作流的清单审计——<strong>仅当三项全部 PASS 时才以 0 退出</strong>：</p>
 <ul>
 <li>回复只有以 <code>PASS</code> 一词开头（例如 <code>PASS</code> 或 <code>PASS — ...</code>）且不包含独立的 <code>FAIL</code> token 时才算 <strong>PASS</strong>。<code>PASSED</code> 和 <code>This run did NOT PASS</code> 都<strong>不</strong>通过。</li>
 <li>显式的 <code>FAIL</code> token（清单提示词要求以 <code>FAIL: &lt;reason&gt;</code> 作答）即为失败。</li>
 <li>其他任何回复都是 <strong>WARN</strong>——不算通过。任何 FAIL、WARN 或提供方错误都会让命令以非零退出并输出 <code>Self-test failed: N/3 passed, F failed, W warning(s).</code>；只有干净通过时才输出 <code>All 3 tests passed.</code></li>
 <li>提供方调用错误会打印脱敏后的原因（仅类别——不含端点 URL 或上游响应体）并以非零退出。</li>
 </ul>
-<p>分析检查会发送一份 schema 清单（带非空 <code>name</code> 的 <code>[workflow]</code>、<code>[[rules]]</code>、每条规则的 <code>name</code>/<code>output</code>/<code>shell</code>、依赖声明，以及含 <code>threads</code>/<code>memory</code> 的 <code>[rules.resources]</code>），使模型有可审计的契约可依，而非凭空猜测。</p>
+<p>分析检查会发送一份 schema 清单（带非空 <code>name</code> 的 <code>[workflow]</code>、<code>[[rules]]</code>、每条规则的 <code>name</code>/<code>output</code>/<code>shell</code>、依赖声明，以及含 <code>threads</code>/<code>memory</code> 的 <code>[rules.resources]</code>），使模型有可审计的契约可依，而非凭空猜测。被审计的工作流包含两条规则，并同时用显式 <code>depends_on</code> 和匹配的 input/output 文件双向接线，使依赖项真正可验证；单规则工作流没有依赖可声明，清单对此有明确说明。</p>
 <h2 id="options">选项<a class="headerlink" href="#options" title="Permanent link">#</a></h2>
 <table>
 <thead>
