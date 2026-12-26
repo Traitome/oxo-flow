@@ -16,7 +16,7 @@ mod transform_semantics_tests;
 
 pub(crate) use expand::SplitNResolution;
 pub(crate) use known_keys::TOP_LEVEL_KEYS;
-pub use known_keys::edit_distance;
+pub use known_keys::{MAX_AI_MAX_RETRIES, MAX_AI_TEMPERATURE, MIN_AI_TEMPERATURE, edit_distance};
 pub use metadata::{
     DEFAULT_ID_COLUMN, MetadataColumn, MetadataColumnType, MetadataCoverage, MetadataFinding,
     MetadataReport, MetadataRow, MetadataSchema, MetadataSeverity, MetadataTable, compute_digest,

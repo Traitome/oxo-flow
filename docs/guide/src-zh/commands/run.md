@@ -58,7 +58,7 @@ oxo-flow run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 | `--yes` | — | — | 运行 bundle 时跳过确认（非交互会话必需：CI、脚本、重定向输入或 `--json`） |
 | `--ai-recover` | — | — | 规则失败时启用 AI 错误恢复（见 [AI 错误恢复](#ai-error-recovery-ai-recover)） |
 | `--no-ai-recover` | — | — | 本次调用禁用 AI 错误恢复，包括工作流 `[ai] enabled` 自动检测。已验证修复循环向验证重跑传此标志，防止修复后运行再次启动修复循环（见 [AI 错误恢复](#ai-error-recovery-ai-recover)） |
-| `--ai-max-retries` | — | `1` | `--ai-recover` 调用失败时最大 AI 恢复尝试次数（仅重试失败调用）。限制**恢复**尝试；[`template`](template.md) 上生成侧 `--ai-max-retries`（默认 10，限制编排轮次）是独立参数 |
+| `--ai-max-retries` | — | `1` | `--ai-recover` 调用失败时最大 AI 恢复尝试次数（仅重试失败调用；0-100 整数，超出范围的值在参数解析时被拒绝）。限制**恢复**尝试；[`template`](template.md) 上生成侧 `--ai-max-retries`（默认 10，限制编排轮次）是独立参数 |
 | `--apply-patch` | `FILE` | — | 必需规则失败时，从 `FILE` 应用**已审查**修复工作流，而非让 AI 决定修复。`FILE` 是完整 `.oxoflow` 文档（不是 diff）；通过与 AI 修复相同的 apply/validate/archive 路径写入，并获得相同一次性验证重跑和 `REPAIR_*` 契约。与 `--ai-recover` 互斥（失败关闭），被 `--no-ai-recover` 抑制（见[已审查补丁修复](#reviewed-patch-repair-apply-patch)） |
 | `--samples` | — | 所有发现样本 | 样本选择：`@path` **替换**工作流样本，`+@path` **追加**（同名组合并、新组添加），按顺序应用——后续 `@path` 重置先前追加。名称**过滤**（工作流无样本时则**声明**），`first:N`（试点）和 `ready`（入口输入完整样本）**过滤**；过滤在每次表操作后应用并取**并集**（任一过滤器选中即保留）。可重复、逗号分隔 |
 | `--rerun` | — | — | 强制重新执行本次运行规则（忽略最新检查）。本次运行外规则检查点记录保留 |

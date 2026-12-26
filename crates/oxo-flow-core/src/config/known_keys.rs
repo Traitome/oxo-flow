@@ -185,6 +185,18 @@ const AI_KEYS: &[&str] = &[
     "temperature",
 ];
 
+/// Upper bound of `[ai] max_retries` (issue #1703). Mirrored in
+/// `oxo_flow_ai::config::MAX_AI_MAX_RETRIES` (the AI crate does not depend
+/// on core); the CLI test `ai_activation` pins the two equal.
+pub const MAX_AI_MAX_RETRIES: u32 = 100;
+
+/// Inclusive bounds of `[ai] temperature` (issue #1702). A sampling
+/// temperature outside this range or non-finite (NaN/±inf) is rejected with
+/// E027; mirrored in `oxo_flow_ai::config` and pinned equal by the CLI test
+/// `ai_activation`.
+pub const MIN_AI_TEMPERATURE: f64 = 0.0;
+pub const MAX_AI_TEMPERATURE: f64 = 2.0;
+
 /// Keys of the `[webhook]` table (issue #227 item 1) — mirrors
 /// `crate::webhook::WebhookConfig`.
 const WEBHOOK_KEYS: &[&str] = &[
@@ -789,11 +801,14 @@ pub(crate) fn unknown_keys(raw: &toml::Table) -> Vec<UnknownKey> {
     out
 }
 
-/// Fail with E017 when `raw` holds any key outside the whitelists.
+/// Fail with E017 when `raw` holds any key outside the whitelists, and with
+/// E027 when `[ai] max_retries` or `[ai] temperature` is outside its range.
 ///
 /// Every offender is named (capped at five) so one validate round reports the
 /// whole typo cluster instead of one typo per run.
 pub(crate) fn check(raw: &toml::Table) -> Result<()> {
+    check_ai_max_retries(raw)?;
+    check_ai_temperature(raw)?;
     let unknown = unknown_keys(raw);
     if unknown.is_empty() {
         return Ok(());
@@ -820,6 +835,69 @@ pub(crate) fn check(raw: &toml::Table) -> Result<()> {
     }
     Err(OxoFlowError::Config {
         message: format!("E017: {message}"),
+    })
+}
+
+/// Reject `[ai] max_retries` values outside `0..=MAX_AI_MAX_RETRIES` (E027,
+/// issue #1703).
+///
+/// `AiConfig::from_workflow_toml` reads the value with `as_integer()` and
+/// casts to `u32`, so a negative value used to wrap to `u32::MAX`
+/// (effectively unbounded rounds/attempts) and an oversized value was
+/// accepted silently. The static workflow contract rejects both — and a
+/// non-integer — at parse/validate time; the AI reader additionally falls
+/// back to the default for unvalidated project config files.
+fn check_ai_max_retries(raw: &toml::Table) -> Result<()> {
+    let Some(ai) = raw.get("ai").and_then(|value| value.as_table()) else {
+        return Ok(());
+    };
+    let Some(value) = ai.get("max_retries") else {
+        return Ok(());
+    };
+    let message = match value.as_integer() {
+        Some(n) if (0..=i64::from(MAX_AI_MAX_RETRIES)).contains(&n) => return Ok(()),
+        Some(n) => format!(
+            "[ai] max_retries = {n} is out of range; it must be an integer between 0 and {MAX_AI_MAX_RETRIES}"
+        ),
+        None => format!(
+            "[ai] max_retries must be an integer between 0 and {MAX_AI_MAX_RETRIES}, got {value}"
+        ),
+    };
+    Err(OxoFlowError::Config {
+        message: format!("E027: {message}"),
+    })
+}
+
+/// Reject `[ai] temperature` values that are not finite numbers in
+/// `MIN_AI_TEMPERATURE..=MAX_AI_TEMPERATURE` (E027).
+///
+/// TOML accepts `nan`/`inf` floats; forwarding them to JSON produced `null`
+/// (serde serializes non-finite floats as null) or broke providers that
+/// require a bounded sampling temperature. Integers are accepted as their
+/// exact float value (`temperature = 1`).
+fn check_ai_temperature(raw: &toml::Table) -> Result<()> {
+    let Some(ai) = raw.get("ai").and_then(|value| value.as_table()) else {
+        return Ok(());
+    };
+    let Some(value) = ai.get("temperature") else {
+        return Ok(());
+    };
+    let parsed = value
+        .as_float()
+        .or_else(|| value.as_integer().map(|n| n as f64));
+    let message = match parsed {
+        Some(t) if t.is_finite() && (MIN_AI_TEMPERATURE..=MAX_AI_TEMPERATURE).contains(&t) => {
+            return Ok(());
+        }
+        Some(t) => format!(
+            "[ai] temperature = {t} is out of range; it must be a finite number between {MIN_AI_TEMPERATURE} and {MAX_AI_TEMPERATURE}"
+        ),
+        None => format!(
+            "[ai] temperature must be a finite number between {MIN_AI_TEMPERATURE} and {MAX_AI_TEMPERATURE}, got {value}"
+        ),
+    };
+    Err(OxoFlowError::Config {
+        message: format!("E027: {message}"),
     })
 }
 
@@ -1016,6 +1094,148 @@ mod tests {
             errs[0].contains("'enable'") && errs[0].contains("'enabled'"),
             "{errs:?}"
         );
+    }
+
+    #[test]
+    fn ai_max_retries_accepts_the_documented_range() {
+        for value in [0, 1, MAX_AI_MAX_RETRIES] {
+            let toml = format!(
+                r#"
+                [workflow]
+                name = "wf"
+
+                [ai]
+                enabled = true
+                max_retries = {value}
+
+                [[rules]]
+                name = "r"
+                shell = "true"
+                "#
+            );
+            assert!(check(&parse(&toml)).is_ok(), "max_retries = {value}");
+        }
+    }
+
+    #[test]
+    fn ai_max_retries_rejects_negative_oversized_and_non_integer() {
+        // Issue #1703: `-1` used to wrap to u32::MAX in the AI reader and the
+        // schema had no minimum; the static contract must fail closed with
+        // E027 at parse/validate time.
+        for (value, fragment) in [
+            ("-1", "out of range"),
+            (&(MAX_AI_MAX_RETRIES + 1).to_string(), "out of range"),
+            ("\"many\"", "must be an integer"),
+            ("1.5", "must be an integer"),
+        ] {
+            let toml = format!(
+                r#"
+                [workflow]
+                name = "wf"
+
+                [ai]
+                max_retries = {value}
+
+                [[rules]]
+                name = "r"
+                shell = "true"
+                "#
+            );
+            let error = check(&parse(&toml)).expect_err("invalid max_retries must fail");
+            let message = error.to_string();
+            assert!(message.contains("E027"), "{message}");
+            assert!(message.contains(fragment), "{message}");
+        }
+    }
+
+    #[test]
+    fn ai_max_retries_rejection_surfaces_through_workflow_parse() {
+        let toml = r#"
+            [workflow]
+            name = "wf"
+
+            [ai]
+            enabled = true
+            max_retries = -1
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+        "#;
+        let error = crate::config::WorkflowConfig::parse(toml)
+            .expect_err("negative max_retries must fail WorkflowConfig::parse");
+        let message = error.to_string();
+        assert!(message.contains("E027"), "{message}");
+    }
+
+    #[test]
+    fn ai_temperature_accepts_the_documented_range() {
+        for value in ["0", "0.0", "0.5", "1", "2", "2.0"] {
+            let toml = format!(
+                r#"
+                [workflow]
+                name = "wf"
+
+                [ai]
+                temperature = {value}
+
+                [[rules]]
+                name = "r"
+                shell = "true"
+                "#
+            );
+            assert!(check(&parse(&toml)).is_ok(), "temperature = {value}");
+        }
+    }
+
+    #[test]
+    fn ai_temperature_rejects_non_finite_out_of_range_and_non_number() {
+        for (value, fragment) in [
+            ("nan", "out of range"),
+            ("inf", "out of range"),
+            ("-inf", "out of range"),
+            ("-0.1", "out of range"),
+            ("2.5", "out of range"),
+            ("\"hot\"", "must be a finite number"),
+            ("true", "must be a finite number"),
+        ] {
+            let toml = format!(
+                r#"
+                [workflow]
+                name = "wf"
+
+                [ai]
+                temperature = {value}
+
+                [[rules]]
+                name = "r"
+                shell = "true"
+                "#
+            );
+            let error = check(&parse(&toml)).expect_err("invalid temperature must fail");
+            let message = error.to_string();
+            assert!(message.contains("E027"), "{message}");
+            assert!(message.contains(fragment), "{message}");
+        }
+    }
+
+    #[test]
+    fn ai_temperature_rejection_surfaces_through_workflow_parse() {
+        let toml = r#"
+            [workflow]
+            name = "wf"
+
+            [ai]
+            temperature = nan
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+        "#;
+        let error = crate::config::WorkflowConfig::parse(toml)
+            .expect_err("non-finite temperature must fail WorkflowConfig::parse");
+        let message = error.to_string();
+        assert!(message.contains("E027"), "{message}");
     }
 
     #[test]

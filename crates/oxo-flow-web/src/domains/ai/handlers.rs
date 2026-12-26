@@ -887,6 +887,9 @@ pub async fn update_ai_config(
             req.api_key.clone(),
             req.api_url.clone(),
             req.model.clone(),
+            // The settings request has no temperature field; the platform
+            // config tier forwards `[ai] temperature` (issue #1702).
+            None,
         )
         .map_err(|e| err(StatusCode::BAD_REQUEST, "AI_CONFIG_ERROR", e))?;
     let config = crate::ai_provider::AiProviderRegistry::global().get_config();
@@ -1017,8 +1020,11 @@ pub async fn restore_ai_config_from_db() {
     let Some(backend) = global_backend() else {
         return;
     };
-    // Env explicitly configured a provider and remains the top tier.
-    if std::env::var("OXO_FLOW_AI_PROVIDER").is_ok() {
+    // Env explicitly configured a provider and remains the top tier. A blank
+    // export (`OXO_FLOW_AI_PROVIDER=""`, "empty means unset", issue #1700)
+    // must not block the DB restore.
+    let env_provider = std::env::var("OXO_FLOW_AI_PROVIDER").ok();
+    if oxo_flow_ai::provider::env_value_is_set(env_provider.as_deref()) {
         return;
     }
     let user_row = backend
@@ -1064,6 +1070,7 @@ pub async fn restore_ai_config_from_db() {
         runtime_key,
         Some(row.api_url.unwrap_or_default()),
         Some(row.model.unwrap_or_default()),
+        None,
     ) {
         tracing::error!(
             provider = %row.provider,
@@ -1461,6 +1468,7 @@ pub async fn update_server_ai_config(
             runtime_api_key(saved.api_key.as_deref()),
             runtime_optional(saved.api_url.as_deref().unwrap_or_default()),
             runtime_optional(saved.model.as_deref().unwrap_or_default()),
+            None,
         ) {
             tracing::error!(
                 provider = %saved.provider,
@@ -1674,6 +1682,7 @@ pub async fn update_user_ai_config(
             runtime_api_key(saved.api_key.as_deref()),
             runtime_optional(saved.api_url.as_deref().unwrap_or_default()),
             runtime_optional(saved.model.as_deref().unwrap_or_default()),
+            None,
         )
     {
         tracing::error!(

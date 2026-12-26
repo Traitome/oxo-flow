@@ -14,7 +14,7 @@ oxo-flow ai explain wf.oxoflow
 | Option | Short | Description |
 |---|---|---|
 | `--step <RULE>` | — | Explain a single rule by name (with `explain`) |
-| `--level <LEVEL>` | — | Explanation depth: `beginner` (default — jargon is defined) or `expert` (parameter-level, efficiency-focused) |
+| `--level <LEVEL>` | — | Explanation depth (with `explain`): `beginner` (default — jargon is defined) or `expert` (parameter-level, efficiency-focused) |
 | `--json` | — | Machine-readable JSON output (with `explain`): the deterministic skeleton plus model-written prose fields |
 
 ## The three-layer explanation (`ai explain`)
@@ -136,7 +136,9 @@ loop. The steps:
   correction-round budget (default from `[ai]` config, 10 when unset —
   knowledge lookups and the correction pass share the budget, exploration-
   heavy models spend 7–10 rounds before drafting, and the loop stops as
-  soon as a draft validates). This is the **generation-side** budget; the
+  soon as a draft validates). The flag accepts an integer 0-100 and rejects
+  values outside that range at argument parsing. This is the
+  **generation-side** budget; the
   recovery-side flag of the same name on `run`/`dry-run`/`resume` defaults
   to 1 and bounds failed-call recovery attempts instead (see
   [`run`](run.md#options)). When the first half of that budget burns on

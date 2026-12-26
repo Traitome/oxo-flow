@@ -22,6 +22,25 @@ use crate::{Cli, Commands, EnvAction, ProvenanceAction};
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches};
 
+/// Parse a CLI in a thread with a generous stack.
+///
+/// Deriving the clap command tree for the full subcommand set needs more
+/// than the test harness's default 2 MiB thread stack on macOS debug
+/// builds — adding the 40th subcommand (issue #1399) tipped a previously
+/// marginal tree over the edge and aborted a test. A 16 MiB thread keeps
+/// assertions about the real parser without weakening them.
+#[cfg(test)]
+pub(crate) fn parse_cli_with_stack(args: &[&str]) -> std::result::Result<Cli, String> {
+    use clap::Parser;
+    let owned: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || Cli::try_parse_from(owned).map_err(|error| error.to_string()))
+        .expect("test thread spawns")
+        .join()
+        .expect("test thread does not panic")
+}
+
 /// Restore the platform-default SIGPIPE disposition for one-shot commands.
 ///
 /// Rust's runtime sets SIGPIPE to `SIG_IGN` at startup, so a consumer that
@@ -448,26 +467,15 @@ fn legacy_command_hint() -> Option<String> {
 
 #[cfg(test)]
 mod cluster_json_tests {
-    use super::{JSON_COMMAND_PATHS, command_path, json_commands_doc, json_supported};
+    use super::{
+        JSON_COMMAND_PATHS, command_path, json_commands_doc, json_supported, parse_cli_with_stack,
+    };
     use crate::{Cli, ClusterAction, Commands};
-    use clap::{CommandFactory, Parser};
+    use clap::CommandFactory;
 
-    /// Parse a CLI in a thread with a generous stack.
-    ///
-    /// Deriving the clap command tree for the full subcommand set needs more
-    /// than the test harness's default 2 MiB thread stack on macOS debug
-    /// builds — adding the 40th subcommand (issue #1399) tipped a previously
-    /// marginal tree over the edge and aborted this test. A 16 MiB thread
-    /// keeps the assertion about the real parser without weakening it.
+    /// Parse a CLI in a thread with a generous stack (the shared helper).
     fn parse_cli(args: &[&str]) -> Cli {
-        let owned: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
-        std::thread::Builder::new()
-            .stack_size(16 * 1024 * 1024)
-            .spawn(move || Cli::try_parse_from(owned))
-            .expect("test thread spawns")
-            .join()
-            .expect("test thread does not panic")
-            .expect("args parse")
+        parse_cli_with_stack(args).expect("args parse")
     }
 
     /// Parse clap matches (the input the dispatch-time support gate sees).

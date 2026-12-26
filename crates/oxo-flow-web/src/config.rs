@@ -3,20 +3,99 @@
 //! web Settings/Clusters pages (DB tier, wins at runtime).
 //!
 //! Resolution order for server settings: CLI flag, then env var, then
-//! config file, then built-in default. AI provider: env (registry init),
-//! then DB (user settings), then config file. Clusters: the file is
-//! imported into the DB table at startup (idempotent by id), then managed
-//! from the UI.
+//! config file, then built-in default. AI provider: an explicit
+//! `OXO_FLOW_AI_PROVIDER` pin (env) outranks every persisted tier; otherwise
+//! the `[ai]` section applies over auto-detected shell credentials at
+//! startup, and DB settings then outrank the file for provider, endpoint,
+//! model, and credential while preserving the file's temperature. Clusters:
+//! the file is imported into the DB table at startup (idempotent by id),
+//! then managed from the UI.
 
 use serde::Deserialize;
+use serde::de::{self, Visitor};
+use std::fmt;
+
+fn deserialize_temperature<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct TemperatureVisitor;
+
+    impl<'de> Visitor<'de> for TemperatureVisitor {
+        type Value = Option<f64>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            write!(
+                formatter,
+                "a finite number between {} and {}",
+                oxo_flow_ai::config::MIN_AI_TEMPERATURE,
+                oxo_flow_ai::config::MAX_AI_TEMPERATURE
+            )
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(None)
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            Ok(None)
+        }
+
+        fn visit_some<D2>(self, deserializer: D2) -> Result<Self::Value, D2::Error>
+        where
+            D2: serde::Deserializer<'de>,
+        {
+            deserializer.deserialize_any(self)
+        }
+
+        fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            if oxo_flow_ai::config::is_valid_temperature(value) {
+                Ok(Some(value))
+            } else {
+                Err(E::custom(format!(
+                    "temperature {value} must be a finite number between {} and {}",
+                    oxo_flow_ai::config::MIN_AI_TEMPERATURE,
+                    oxo_flow_ai::config::MAX_AI_TEMPERATURE
+                )))
+            }
+        }
+
+        fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            self.visit_f64(value as f64)
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E>
+        where
+            E: de::Error,
+        {
+            self.visit_f64(value as f64)
+        }
+    }
+
+    deserializer.deserialize_option(TemperatureVisitor)
+}
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WebConfig {
     #[serde(default)]
     pub server: ServerSection,
+    /// The optional `[ai]` platform tier. `None` (section absent) resets any
+    /// previously applied platform temperature; `Some` applies its fields.
     #[serde(default)]
-    pub ai: AiSection,
+    pub ai: Option<AiSection>,
     #[serde(default)]
     pub clusters: Vec<ClusterDefinition>,
 }
@@ -33,10 +112,20 @@ pub struct ServerSection {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AiSection {
-    /// anthropic | openai | deepseek | ollama | disabled
+    /// claude | openai | deepseek | ollama | disabled. When absent (or
+    /// blank), `api_url`, `model`, `temperature`, and `api_key_env` are
+    /// applied on top of the provider selected by the environment,
+    /// saved-config, or auto-detection tiers instead of selecting one.
     pub provider: Option<String>,
     pub api_url: Option<String>,
     pub model: Option<String>,
+    /// Sampling temperature forwarded to the configured provider (`[ai]
+    /// temperature`, issue #1702). Must be a finite number between 0 and 2;
+    /// NaN, infinity, and out-of-range values are rejected at config load.
+    /// Absent resets a previously applied platform temperature so the
+    /// provider default applies (settings saves and DB restore keep it).
+    #[serde(default, deserialize_with = "deserialize_temperature")]
+    pub temperature: Option<f64>,
     /// Environment variable that holds the API key — secrets are never
     /// stored inline in the config file.
     pub api_key_env: Option<String>,
@@ -131,6 +220,7 @@ base_path = "/oxoflow"
 provider = "deepseek"
 api_url = "https://api.deepseek.com"
 model = "deepseek-v4-pro"
+temperature = 0.2
 api_key_env = "DEEPSEEK_API_KEY"
 
 [[clusters]]
@@ -145,8 +235,10 @@ remote_dir = "~/oxo-flow-jobs"
         let config: WebConfig = toml::from_str(toml_content).expect("valid config");
         assert_eq!(config.server.mode.as_deref(), Some("team"));
         assert_eq!(config.server.port, Some(9090));
-        assert_eq!(config.ai.provider.as_deref(), Some("deepseek"));
-        assert_eq!(config.ai.api_key_env.as_deref(), Some("DEEPSEEK_API_KEY"));
+        let ai = config.ai.as_ref().expect("ai section parses");
+        assert_eq!(ai.provider.as_deref(), Some("deepseek"));
+        assert_eq!(ai.temperature, Some(0.2));
+        assert_eq!(ai.api_key_env.as_deref(), Some("DEEPSEEK_API_KEY"));
         assert_eq!(config.clusters.len(), 1);
         let cluster = &config.clusters[0];
         assert_eq!(cluster.ssh_port, 22);
@@ -159,6 +251,24 @@ remote_dir = "~/oxo-flow-jobs"
         let config: WebConfig = toml::from_str("[server]\n").expect("valid");
         assert_eq!(config.server.port, None);
         assert!(config.clusters.is_empty());
+        assert!(
+            config.ai.is_none(),
+            "an absent [ai] section is distinguishable from a present one"
+        );
+    }
+
+    #[test]
+    fn ai_section_with_only_temperature_or_model_parses_without_provider() {
+        // The platform tier applies these fields on top of the active
+        // provider; a provider key is not required for them to take effect
+        // (issue #1702 review).
+        let config: WebConfig =
+            toml::from_str("[ai]\ntemperature = 0.35\nmodel = \"gpt-4o-mini\"\n")
+                .expect("provider-less [ai] parses");
+        let ai = config.ai.expect("ai section present");
+        assert!(ai.provider.is_none());
+        assert_eq!(ai.temperature, Some(0.35));
+        assert_eq!(ai.model.as_deref(), Some("gpt-4o-mini"));
     }
 
     #[test]
@@ -167,5 +277,23 @@ remote_dir = "~/oxo-flow-jobs"
         // failure class).
         let result = toml::from_str::<WebConfig>("[server]\nprot = 9999\n");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn ai_temperature_accepts_the_bounded_range_and_rejects_invalid_values() {
+        for value in ["0", "0.0", "0.5", "1", "2"] {
+            let config: WebConfig = toml::from_str(&format!("[ai]\ntemperature = {value}\n"))
+                .unwrap_or_else(|error| panic!("temperature {value} must parse: {error}"));
+            assert!(config.ai.and_then(|ai| ai.temperature).is_some(), "{value}");
+        }
+        for value in ["nan", "inf", "-inf", "-0.1", "2.5", "\"hot\"", "true"] {
+            let error = toml::from_str::<WebConfig>(&format!("[ai]\ntemperature = {value}\n"))
+                .expect_err("invalid temperature must fail config load");
+            let message = error.to_string();
+            assert!(
+                message.contains("temperature") || message.contains("finite number"),
+                "temperature {value}: {message}"
+            );
+        }
     }
 }

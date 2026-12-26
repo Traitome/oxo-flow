@@ -702,6 +702,56 @@ fn cli_ai_test_rejects_workflow_arg() {
         .stderr(predicate::str::contains("takes no workflow"));
 }
 
+/// Issue #1703: `--level` alone (without `explain`) is a request for an
+/// explanation, not the quick status — it must fail as a usage error
+/// instead of printing the status and exiting 0.
+#[test]
+fn cli_ai_level_without_explain_is_a_usage_error() {
+    for level in ["expert", "beginner"] {
+        let dir = tempfile::tempdir().unwrap();
+        oxo_flow_cmd_without_ai_env()
+            .env("HOME", dir.path())
+            .current_dir(dir.path())
+            .args(["ai", "--level", level])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("require the 'explain' action"))
+            .stderr(predicate::str::contains("oxo-flow ai explain"));
+    }
+}
+
+/// Issue #1703: `--level expert` with `ai explain` is accepted end to end
+/// (the degraded JSON document records the requested depth).
+#[test]
+fn cli_ai_explain_accepts_expert_level() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = oxo_flow_cmd_without_ai_env()
+        .env("HOME", dir.path())
+        .args([
+            "ai",
+            "explain",
+            "examples/gallery/13_simple_variant_calling.oxoflow",
+            "--level",
+            "expert",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("ai explain --json must emit one JSON document: {e}"));
+    assert_eq!(parsed["level"], "expert", "{parsed}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("AI degraded [AI_NOT_CONFIGURED]"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 // ─── oxo-flow CLI: basic flags ──────────────────────────────────────────────
 
 #[test]

@@ -335,9 +335,18 @@ endpoint URL or upstream body); the actions run under
 {
   "provider": "deepseek",
   "model": "deepseek-v4-pro",
-  "api_key": "sk-<YOUR-KEY>"
+  "api_key": "sk-<YOUR-KEY>",
+  "api_url": "",
+  "temperature": 0.2
 }
 ```
+
+`temperature` (optional, finite 0–2) is the sampling temperature this
+saved tier applies; absent or `null` means the provider default. The web
+server persists it and keeps it across settings saves and DB restores;
+only the platform config file's absent `temperature` resets it. When a
+save carries no API key, the stored key is kept only while the provider
+stays the same — switching providers clears it.
 
 Set `OXO_FLOW_AI_CONFIG` to an explicit file path to redirect this location
 for both reads and writes. It is the hermetic knob for tests and CI: while it
@@ -350,9 +359,11 @@ skipped, so a redirected process cannot touch the user's real config. Unset
 ```toml
 [ai]
 enabled = true
+provider = "deepseek"
 max_retries = 5
 auto_fix = "ask"    # recovery write mode: "ask" (default) | "always" | "never"
 model = "deepseek-v4-flash"
+temperature = 0.2    # sampling temperature: finite number 0.0-2.0 (E027 otherwise)
 team_profile = "compact"    # "compact" | "full"
 ```
 
@@ -406,9 +417,14 @@ and `run` — resolves one config chain before building the provider
 
 `OXO_FLOW_AI_PROVIDER=disabled` is the one exception: it is a hard pin above
 every tier and cannot be overridden by a project or workflow provider. The
-resolved `provider` and `model` are APPLIED to the backend — a workflow that
-declares `provider = "ollama"` and `model = "qwen3"` uses exactly that backend
-and model even when the shell exports a different provider.
+resolved `provider`, `model`, and `temperature` are APPLIED to the backend — a
+workflow that declares `provider = "ollama"` and `model = "qwen3"` uses exactly
+that backend and model even when the shell exports a different provider.
+`[ai] temperature` must be a finite number between 0 and 2: the workflow
+parser rejects any other value as E027, and the global/project file readers
+ignore an invalid stored temperature with a warning. The Full profile of
+`template --ai` intentionally overrides it to `0.2` for its two bounded
+contract/review helper calls.
 
 Provider-specific values are resolved for the final provider kind, not carried
 over from a lower tier: environment credentials for that provider (or
@@ -470,8 +486,8 @@ record is in `eval/frontier/`.
 |----------|-------------|---------|
 | `OXO_FLOW_AI_PROVIDER` | Provider: `deepseek`, `claude`, `openai`, `ollama`, or `disabled`. An explicit `disabled` is pinned: it outranks saved config and, in the web server, refuses the runtime-only AI config endpoint (`409 AI_DISABLED_BY_ENV`), saves persisted settings without applying them (`applied_to_runtime: false`), and answers the connectivity test with `disabled` without dialing out | unset: auto-detect from credentials; `disabled` only when none resolve |
 | `OXO_FLOW_AI_API_KEY` | Generic API key (fallback for all providers) | — |
-| `OXO_FLOW_AI_API_URL` | Custom API endpoint URL | (provider default) |
-| `OXO_FLOW_AI_MODEL` | Model name override | (provider default) |
+| `OXO_FLOW_AI_API_URL` | Custom API endpoint URL. Empty or whitespace-only is treated as unset, so the provider default applies (issue #1700) | (provider default) |
+| `OXO_FLOW_AI_MODEL` | Model name override. Empty or whitespace-only is treated as unset, so the provider default applies (issue #1700) | (provider default) |
 | `OXO_FLOW_AI_CONFIG` | Explicit AI config file path, used for BOTH reads and writes. When set it is authoritative: the legacy `~/.config/oxo-flow/ai_config.json` migration fallback is skipped, so a redirected process can never read or rewrite the `$HOME`-scoped file. An empty value is ignored; a relative path anchors to the process cwd, and parent directories are created on save. This is the hermetic knob for tests and CI (a web integration test once overwrote the operator's real config) | `$HOME/.oxo-flow/ai_config.json` |
 | `OXO_FLOW_AI_SESSION_DIR` | Directory for archived AI sessions (CLI AI commands and web chat/translate agent-loop runs). Empty = unset. Tests and CI set it to a scratch directory for hermetic runs, so a session archive never lands in the operator's real archive | `<cwd>/.oxo-flow/ai_sessions` when a project-local `.oxo-flow` exists, else `$HOME/.oxo-flow/ai_sessions` |
 | `OXO_FLOW_AI_MAX_TOKENS` | Output-token ceiling. The Anthropic Messages backend always sends it; calibrated for thinking-style backends whose reasoning blocks count against `max_tokens` (e.g. DeepSeek or GLM behind an Anthropic-compatible endpoint) — the old 4096 default truncated before any text was produced. OpenAI-compatible requests send it as `max_tokens` ONLY when this variable is explicitly set (unset = omit the field and use the endpoint's default; invalid values warn once and stay omitted). The field is deliberately `max_tokens` — the shape every tested gateway accepts; endpoints that demand `max_completion_tokens` (some OpenAI reasoning models) are not auto-mapped, so leave the knob unset there. Ollama ignores it | `16384` (Claude) / unset (OpenAI-compatible) |
@@ -641,7 +657,7 @@ unchanged.
 | `oxo-flow template "X" --ai --from-url URL` | required | ❌ | Generate with web page as reference |
 | `oxo-flow template "X" --ai --from-file PATH` | required | ❌ | Generate with local file as reference |
 | `oxo-flow template "X" --ai -o PATH` | required | ❌ | Write output to specific path |
-| `oxo-flow template "X" --ai --ai-max-retries N` | required | ❌ | Override max correction rounds |
+| `oxo-flow template "X" --ai --ai-max-retries N` | required | ❌ | Override max correction rounds (integer 0-100; values outside are rejected) |
 | `oxo-flow env create "X" --ai` | required | ❌ | Natural language → pinned conda environment YAML (or pixi TOML with `--backend pixi`) |
 | `oxo-flow dry-run WORKFLOW` | optional | ✅ | AI analysis if [ai] enabled=true |
 | `oxo-flow dry-run WORKFLOW --ai` | force | — | Explicit AI override |
@@ -650,8 +666,12 @@ unchanged.
 | `oxo-flow debug WORKFLOW` | optional | ✅ | AI command explanation |
 | `oxo-flow run WORKFLOW` | optional | ✅ | AI error recovery on failure |
 | `oxo-flow run WORKFLOW --ai-recover` | force | — | Explicit recovery override |
-| `oxo-flow run WORKFLOW --ai-max-retries N` | optional | — | Max AI recovery attempts when a call fails (default 1) |
+| `oxo-flow run WORKFLOW --ai-max-retries N` | optional | — | Max AI recovery attempts when a call fails (default 1; integer 0-100) |
 | `oxo-flow resume CHECKPOINT --ai-recover` | required | — | Diagnose + fix on restart |
+
+All four `--ai-max-retries` flags (`template`, `run`, `resume`, and
+`dry-run`) accept an integer from 0 to 100; values outside that range are
+rejected at argument parsing on every command.
 
 ## AI Command Explanation (`debug --ai`)
 

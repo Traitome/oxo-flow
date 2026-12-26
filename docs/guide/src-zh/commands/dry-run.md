@@ -43,7 +43,7 @@ oxo-flow dry-run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 | `--skip-ref-build` | — | 跳过自动参考/索引构建（假定已预构建）——否则预览列出运行将执行的构建（输出缺失、来源较新，或定义/来源/配置指纹变化） |
 | `--cache-dir <PATH>` | — | 缓存环境设置状态的目录——为 run→dry-run 逐一转写而接受（预览不读环境缓存，因此忽略）。覆盖参数后错放 `--cache-dir` 会得到与 `run` 相同的顺序提示 |
 | `--ai` | — | 启用 AI 工作流分析 |
-| `--ai-max-retries <N>` | — | 调用失败时 AI 分析的最大尝试次数（默认：1；仅重试失败调用）。它限制本命令的**分析**尝试——[`template`](template.md#options) 上生成侧 `--ai-max-retries`（默认 10，限制编排轮次）是独立参数（完整双契约说明见 [`run`](run.md#options)） |
+| `--ai-max-retries <N>` | — | 调用失败时 AI 分析的最大尝试次数（默认：1；仅重试失败调用；0-100 整数，超出范围的值在参数解析时被拒绝）。它限制本命令的**分析**尝试——[`template`](template.md#options) 上生成侧 `--ai-max-retries`（默认 10，限制编排轮次）是独立参数（完整双契约说明见 [`run`](run.md#options)） |
 | `--verbose` | `-v` | 启用调试级日志 |
 | `--quiet` | — | 抑制信息性输出——省略版本横幅；计划预览及汇总仍打印（已验证：输出与 `--quiet` 字节一致） |
 | `--no-color` | — | 禁用彩色输出（同时遵循 `NO_COLOR` 环境变量） |

@@ -73,14 +73,24 @@ pub fn resolve_ai_scope(
         ..Default::default()
     });
 
-    let config = AiConfig::resolve_chain_with_env(
+    let mut config = AiConfig::resolve_chain_with_env(
         global.as_ref(),
         Some(&env_layer),
         project.as_ref(),
         workflow.as_ref(),
-        None,
         cli_overrides.as_ref(),
     );
+    // A zero round budget used to make the orchestrator's very first loop
+    // check abort before any provider call ("Agent exceeded max rounds (0)",
+    // issue #1703). The chain's round budget is an agent-loop budget, so 0
+    // clamps to the minimum of one round here — the single place every CLI
+    // AI surface (runtime, template, explain) reads it from.
+    if config.max_retries == 0 {
+        tracing::warn!(
+            "AI max_retries is 0; using 1 round so the agent makes at least one provider call"
+        );
+        config.max_retries = 1;
+    }
     // The provider is built AFTER the chain resolves — the RB-14 defect was
     // building it from the environment before `[ai] provider/model` was
     // known.

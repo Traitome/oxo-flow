@@ -283,9 +283,10 @@ port = 8080
 base_path = "/oxoflow"   # sub-path mounts behind a reverse proxy
 
 [ai]
-provider = "deepseek"    # anthropic | openai | deepseek | ollama | disabled
+provider = "deepseek"    # claude | openai | deepseek | ollama | disabled
 api_url = "https://api.deepseek.com"
 model = "deepseek-v4-pro"
+temperature = 0.2        # sampling temperature: finite number 0.0-2.0
 api_key_env = "DEEPSEEK_API_KEY"   # secrets stay in env vars, never inline
 
 [[clusters]]
@@ -305,6 +306,29 @@ real SSH round-trip (BatchMode, 8 s timeout), reports the remote hostname
 and detects the scheduler (`slurm`/`pbs`/`lsf`/`sge`) with its version.
 Unknown fields in the config file are rejected loudly, not silently
 ignored.
+
+For `[ai]`, the file is applied as a startup tier after environment
+detection. Auto-detected shell credentials (`OPENAI_API_KEY`,
+`OLLAMA_HOST`, …) are not an explicit provider choice, so they do not
+prevent the file's `provider`, `api_url`, `model`, and `temperature` from
+taking effect; an explicit `OXO_FLOW_AI_PROVIDER` still outranks the file.
+Without `provider`, the file's `api_url`, `model`, `temperature`, and
+`api_key_env` override whichever provider the environment, saved config,
+or auto-detection selected (nothing is built when none is active).
+The platform file owns the sampling temperature: removing `temperature`
+(or the whole `[ai]` section) resets the runtime and persisted value to
+the provider default, so a later settings save or DB restore cannot
+resurrect it. DB-persisted settings apply after the file and override its
+`provider`, `api_url`, `model`, and credential, while preserving the
+applied temperature — DB rows have no temperature column, and settings
+saves pass no temperature either. A provider switch never carries the
+previous provider's stored API key forward; `api_key_env` must name a
+credential for the new provider. `temperature` must be a finite number
+from 0 to 2; an invalid value fails platform-config parsing (the file is
+logged and ignored). Blank optional values follow the empty-means-unset
+contract: a whitespace-only `api_key_env` is ignored, an unset/blank
+referenced env value supplies no key, and blank `api_url`/`model` become
+unset.
 
 ## Multi-Tenancy
 

@@ -41,10 +41,16 @@ fn persist_setup_config(provider_name: &str, api_key: Option<&str>, model: Optio
     let api_url = keep_saved_api_url(
         provider_name,
         None,
-        saved.as_ref().map(|(kind, ..)| kind.as_str()),
-        saved.as_ref().map(|(_, _, url, _)| url.as_str()),
+        saved.as_ref().map(|saved| saved.provider.as_str()),
+        saved.as_ref().map(|saved| saved.api_url.as_str()),
     );
-    provider::save_ai_config(provider_name, api_key, api_url.as_deref(), model);
+    provider::save_ai_config(
+        provider_name,
+        api_key,
+        api_url.as_deref(),
+        model,
+        saved.as_ref().and_then(|saved| saved.temperature),
+    );
 }
 
 /// The quick-status exit contract: the connectivity probe is a real network

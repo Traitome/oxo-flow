@@ -190,14 +190,19 @@ fn scan_skill_md_dir(dir: &std::path::Path) -> Vec<SkillManifest> {
 /// followed by a markdown body. Returns None if the frontmatter lacks the
 /// required `name`/`description` fields.
 pub fn parse_skill_md(content: &str) -> Option<SkillManifest> {
+    // Normalize a leading UTF-8 BOM and Windows/legacy line endings before
+    // locating either fence (issues #1701/#1702): a SKILL.md saved on
+    // Windows may carry a BOM before the opening `---`, CRLF on both fences,
+    // or legacy CR-only endings. Without normalization the fence prefix
+    // never matches and the skill is skipped as malformed. CRLF and CR-only
+    // → `\n` is lossless for the markdown body (it is trimmed anyway) and
+    // leaves LF input untouched.
+    let without_bom = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let normalized = without_bom.replace("\r\n", "\n").replace('\r', "\n");
     // Fence split must be line-anchored: a `---` inside a frontmatter
     // value (e.g. `description: A --- B`) is content, not the closing
     // fence — splitting on the first substring truncates the header.
-    // Tolerate CRLF: a SKILL.md edited on Windows opens with "---\r\n",
-    // and a silent parse failure there meant the skill never loaded.
-    let rest = content
-        .strip_prefix("---\r\n")
-        .or_else(|| content.strip_prefix("---\n"))?;
+    let rest = normalized.strip_prefix("---\n")?;
     // Closing fence must be a whole line: a `---` inside a frontmatter
     // value is content, not the terminator. The degenerate `---\n---`
     // (empty header, no trailing newline) has no body either — treat both
@@ -421,6 +426,86 @@ prompt_additions = [
         assert!(parse_skill_md("---\n---").is_none());
         assert!(parse_skill_md("---\n---\n").is_none());
         assert!(parse_skill_md("---\n---\nbody").is_none());
+    }
+
+    #[test]
+    fn parse_skill_md_accepts_crlf_line_endings() {
+        // Issue #1701: a SKILL.md saved on Windows opens AND closes with
+        // `---\r\n`; the old closing-fence search only matched `\n---\n` and
+        // rejected the whole skill as malformed.
+        let content = "---\r\nname: crlf-skill\r\ndescription: CRLF skill\r\nversion: 2.0.0\r\n---\r\nUse CRLF guidance.\r\n";
+        let manifest = parse_skill_md(content).expect("CRLF SKILL.md must parse");
+        assert_eq!(manifest.name, "crlf-skill");
+        assert_eq!(manifest.description, "CRLF skill");
+        assert_eq!(manifest.version, "2.0.0");
+        let additions = manifest.prompt_additions.as_ref().unwrap();
+        assert_eq!(additions, &vec!["Use CRLF guidance.".to_string()]);
+        assert!(!additions[0].contains('\r'));
+    }
+
+    #[test]
+    fn parse_skill_md_accepts_bom_and_cr_only_line_endings() {
+        // BOM before the opening fence and CR-only endings (classic Mac /
+        // some Windows editors) must parse like plain LF.
+        let cases = [
+            (
+                "\u{feff}---\nname: bom-lf\ndescription: BOM LF\n---\nUse BOM LF guidance.\n",
+                "bom-lf",
+                "BOM LF",
+                "Use BOM LF guidance.",
+            ),
+            (
+                "\u{feff}---\r\nname: bom-crlf\ndescription: BOM CRLF\r\n---\r\nUse BOM CRLF guidance.\r\n",
+                "bom-crlf",
+                "BOM CRLF",
+                "Use BOM CRLF guidance.",
+            ),
+            (
+                "---\rname: cr-only\rdescription: CR only\r---\rUse CR guidance.\r",
+                "cr-only",
+                "CR only",
+                "Use CR guidance.",
+            ),
+            (
+                "\u{feff}---\rname: bom-cr\rdescription: BOM CR\r---\rUse BOM CR guidance.\r",
+                "bom-cr",
+                "BOM CR",
+                "Use BOM CR guidance.",
+            ),
+        ];
+        for (content, expected_name, expected_description, expected_body) in cases {
+            let manifest = parse_skill_md(content)
+                .unwrap_or_else(|| panic!("must parse: {:?}", content.escape_debug()));
+            assert_eq!(manifest.name, expected_name);
+            assert_eq!(manifest.description, expected_description);
+            assert_eq!(
+                manifest.prompt_additions,
+                Some(vec![expected_body.to_string()])
+            );
+        }
+    }
+
+    #[test]
+    fn discover_skills_from_loads_crlf_skill_md() {
+        let home = tempfile::tempdir().unwrap();
+        let skill_dir = home
+            .path()
+            .join(".oxo-flow")
+            .join("skills")
+            .join("windows-skill");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\r\nname: windows-skill\r\ndescription: Written on Windows\r\n---\r\nCheck CRLF inputs.\r\n",
+        )
+        .unwrap();
+
+        let found = discover_skills_from(Some(home.path().to_path_buf()), None);
+        let names: Vec<&str> = found.iter().map(|s| s.name.as_str()).collect();
+        assert!(
+            names.contains(&"windows-skill"),
+            "CRLF SKILL.md must be discovered, got {names:?}"
+        );
     }
 
     #[test]

@@ -762,3 +762,198 @@ inputs = { default = "BAM" }
         "the degraded artifact must be written"
     );
 }
+
+/// Issue #1700: exported-but-empty `OXO_FLOW_AI_MODEL` / `OXO_FLOW_AI_API_URL`
+/// must mean "unset" — the provider falls back to its defaults instead of a
+/// blank model and a relative endpoint (`/v1/chat/completions`) that fails
+/// with a builder error before any request is made.
+#[test]
+fn blank_env_model_and_api_url_fall_back_to_provider_defaults() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = Stub::spawn(DEEPSEEK_BODY, None);
+
+    let output = run(cli(dir.path())
+        .args(["ai"])
+        .env("OXO_FLOW_AI_PROVIDER", "openai")
+        .env("OXO_FLOW_AI_MODEL", "")
+        .env("OXO_FLOW_AI_API_URL", "")
+        .env("OPENAI_API_KEY", "sk-test-blank-env")
+        .env("OPENAI_BASE_URL", &stub.url));
+    let out = stdout(&output);
+    let err = stderr(&output);
+
+    assert!(
+        output.status.success(),
+        "ai status must succeed against the loopback stub; stdout:\n{out}\nstderr:\n{err}"
+    );
+    assert!(
+        out.contains("Model:     gpt-4o"),
+        "an empty OXO_FLOW_AI_MODEL must fall back to the openai default model; stdout:\n{out}"
+    );
+    assert!(
+        out.contains(&format!("Endpoint:  {}/v1/chat/completions", stub.url)),
+        "an empty OXO_FLOW_AI_API_URL must fall back to OPENAI_BASE_URL; stdout:\n{out}"
+    );
+    assert!(
+        stub.wait_for_hits(1, Duration::from_secs(10)),
+        "the status probe must reach the loopback stub"
+    );
+    assert!(
+        stub.wait_for_request_containing("/v1/chat/completions", Duration::from_secs(10)),
+        "the request must target the chat completions path, not a relative URL"
+    );
+}
+
+/// Issue #1703: `--level` alone (with no workflow or `--step`) is a request
+/// for `ai explain` — it must be rejected as a usage error instead of
+/// silently printing the status and exiting 0.
+#[test]
+fn ai_level_alone_is_not_the_status_command() {
+    for level in ["expert", "beginner"] {
+        let dir = tempfile::tempdir().unwrap();
+        let output = run(cli(dir.path()).args(["ai", "--level", level]));
+        let err = stderr(&output);
+        assert!(
+            !output.status.success(),
+            "ai --level {level} without a workflow must be a usage error; stdout:\n{}\nstderr:\n{err}",
+            stdout(&output)
+        );
+        assert!(
+            err.contains("require the 'explain' action") && err.contains("oxo-flow ai explain"),
+            "the error must point at the explain action; stderr:\n{err}"
+        );
+    }
+}
+
+/// Issue #1703: `--level` WITH `explain` is accepted and selects the depth.
+#[test]
+fn ai_explain_accepts_the_level_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = Stub::spawn(OLLAMA_BODY, None);
+    let workflow = dir.path().join("w.oxoflow");
+    std::fs::write(
+        &workflow,
+        format!(
+            "[workflow]\nname = \"ai-level\"\nversion = \"1.0.0\"\n\n\
+             [ai]\nenabled = true\nprovider = \"ollama\"\nmodel = \"level-model\"\n{AI_WORKFLOW_BODY}"
+        ),
+    )
+    .unwrap();
+
+    let output = run(cli(dir.path())
+        .args([
+            "ai",
+            "explain",
+            workflow.to_str().unwrap(),
+            "--level",
+            "expert",
+        ])
+        .env("OLLAMA_HOST", &stub.url));
+    let out = stdout(&output);
+    let err = stderr(&output);
+    assert!(
+        output.status.success(),
+        "ai explain --level expert must run; stderr:\n{err}"
+    );
+    assert!(
+        out.contains("Level: expert"),
+        "the requested depth must be shown; stdout:\n{out}"
+    );
+    assert!(stub.wait_for_hits(1, Duration::from_secs(10)));
+}
+
+/// Issue #1703: `ai --json` (no action) still answers with the provider
+/// status document — `--level` presence must not take that shortcut away.
+#[test]
+fn ai_json_without_action_keeps_the_status_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = run(cli(dir.path()).args(["ai", "--json"]));
+    let out = stdout(&output);
+    let err = stderr(&output);
+    assert!(
+        output.status.success(),
+        "ai --json must exit 0 with a status document; stderr:\n{err}"
+    );
+    let doc: serde_json::Value = serde_json::from_str(&out).expect("ai --json emits JSON");
+    assert_eq!(doc["command"], "ai", "{doc}");
+}
+
+/// Issue #1703: `template --ai --ai-max-retries 0` must still make at least
+/// one provider call (the zero round budget used to abort the agent before
+/// the first request).
+#[test]
+fn template_ai_zero_max_retries_makes_a_provider_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let toml = r#"
+[workflow]
+name = "zero-retries"
+version = "1.0.0"
+
+[[rules]]
+name = "step1"
+output = ["out1.txt"]
+shell = "echo done > out1.txt"
+"#;
+    let stub = Stub::spawn(ollama_generation_body(toml), None);
+    let destination = dir.path().join("zero.oxoflow");
+
+    let output = run(cli(dir.path())
+        .args([
+            "template",
+            "zero retries workflow",
+            "--ai",
+            "--ai-max-retries",
+            "0",
+            "-o",
+            destination.to_str().unwrap(),
+        ])
+        .env("OXO_FLOW_AI_PROVIDER", "ollama")
+        .env("OLLAMA_HOST", &stub.url));
+    let out = stdout(&output);
+    let err = stderr(&output);
+
+    assert!(
+        output.status.success(),
+        "template --ai must succeed with a zero retry budget; stdout:\n{out}\nstderr:\n{err}"
+    );
+    assert!(
+        stub.wait_for_hits(1, Duration::from_secs(10)),
+        "at least one provider call must be made; hits={}",
+        stub.hits()
+    );
+    assert!(
+        destination.exists(),
+        "the generated workflow must be written"
+    );
+}
+
+/// Issue #1702: `[ai] temperature` reaches the provider used by the request
+/// (`ai`, `ai explain`, `template --ai`).
+#[test]
+fn workflow_temperature_reaches_the_provider_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = Stub::spawn(OLLAMA_BODY, None);
+    let workflow = dir.path().join("w.oxoflow");
+    std::fs::write(
+        &workflow,
+        format!(
+            "[workflow]\nname = \"ai-temp\"\nversion = \"1.0.0\"\n\n\
+             [ai]\nenabled = true\nprovider = \"ollama\"\nmodel = \"temp-model\"\ntemperature = 0.25\n{AI_WORKFLOW_BODY}"
+        ),
+    )
+    .unwrap();
+
+    let output = run(cli(dir.path())
+        .args(["ai", "explain", workflow.to_str().unwrap()])
+        .env("OLLAMA_HOST", &stub.url));
+    let err = stderr(&output);
+    assert!(
+        output.status.success(),
+        "ai explain must succeed against the Ollama stub; stderr:\n{err}"
+    );
+    assert!(
+        stub.wait_for_request_containing("\"temperature\":0.25", Duration::from_secs(10)),
+        "the configured [ai] temperature must be sent in the request body; requests:\n{:?}",
+        stub.requests_lower()
+    );
+}

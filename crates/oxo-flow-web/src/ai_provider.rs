@@ -13,6 +13,16 @@ pub use oxo_flow_ai::provider::{
     create_provider_from_env, save_ai_config,
 };
 
+/// Sampling temperature currently configured on the shared runtime, if any.
+/// Per-user and env-fallback providers must honor the configured/platform
+/// temperature too (issue #1702).
+fn configured_temperature() -> Option<f64> {
+    oxo_flow_ai::AI
+        .config()
+        .ok()
+        .and_then(|config| config.temperature)
+}
+
 /// Per-user provider cache (issue #82 follow-up): non-admin users' saved
 /// AI keys resolve to THEIR provider, never reconfiguring the shared
 /// runtime. Entries are invalidated whenever a config write lands.
@@ -180,7 +190,8 @@ pub async fn resolve_provider_for(
     } else {
         None
     };
-    let provider = create_provider(kind, key, row.api_url, row.model)?;
+    let provider = create_provider(kind, key, row.api_url, row.model)?
+        .with_temperature(configured_temperature());
     // Only per-user ROW hits are cached: shared-runtime fallbacks are read
     // live on every call.
     if let Ok(mut map) = PER_USER_PROVIDERS.lock() {
@@ -266,6 +277,30 @@ fn reported_configured(
     }
 }
 
+fn ai_config_for(
+    kind: &str,
+    api_key: Option<String>,
+    api_url: Option<String>,
+    model: Option<String>,
+    temperature: Option<f64>,
+) -> Result<oxo_flow_ai::config::AiConfig, String> {
+    let kind_parsed = parse_provider_kind(kind)?;
+    Ok(oxo_flow_ai::config::AiConfig {
+        enabled: true,
+        provider: kind_parsed,
+        // A reconfigure call names its provider explicitly.
+        provider_explicit: true,
+        model,
+        api_key,
+        api_url,
+        max_retries: oxo_flow_ai::config::default_max_retries(),
+        auto_fix: AutoFixMode::Ask,
+        temperature,
+        skills: Vec::new(),
+        team_profile: None,
+    })
+}
+
 impl AiProviderRegistry {
     pub fn global() -> Self {
         Self
@@ -307,34 +342,76 @@ impl AiProviderRegistry {
             })
     }
 
+    /// Replace the shared runtime provider.
+    ///
+    /// `temperature` is the configured sampling temperature (`[ai]
+    /// temperature`, issue #1702). `None` preserves the active runtime
+    /// temperature (falling back to the persisted config file), because the
+    /// settings endpoints have no temperature field of their own and must
+    /// not reset the platform value; use [`reconfigure_authoritative`]
+    /// when `None` must instead clear it.
+    ///
+    /// [`reconfigure_authoritative`]: Self::reconfigure_authoritative
     pub fn reconfigure(
         &self,
         kind: &str,
         api_key: Option<String>,
         api_url: Option<String>,
         model: Option<String>,
+        temperature: Option<f64>,
     ) -> Result<(), String> {
         if kind.eq_ignore_ascii_case("disabled") {
             return oxo_flow_ai::AI.disable().map_err(|error| error.to_string());
         }
-        let kind_parsed = parse_provider_kind(kind)?;
-
-        let cfg = oxo_flow_ai::config::AiConfig {
-            enabled: true,
-            provider: kind_parsed,
-            // A reconfigure call names its provider explicitly.
-            provider_explicit: true,
-            model,
-            api_key,
-            api_url,
-            max_retries: oxo_flow_ai::config::default_max_retries(),
-            auto_fix: AutoFixMode::Ask,
-            temperature: None,
-            skills: Vec::new(),
-            team_profile: None,
-        };
-
+        let cfg = ai_config_for(kind, api_key, api_url, model, temperature)?;
         oxo_flow_ai::AI.reconfigure(cfg).map_err(|e| e.to_string())
+    }
+
+    /// [`reconfigure`](Self::reconfigure) with an authoritative temperature:
+    /// `Some` sets it and `None` clears the previous and persisted value so
+    /// the provider default applies. The platform-config tier uses this so
+    /// removing `[ai] temperature` resets the server's sampling temperature
+    /// (issue #1702 review).
+    pub fn reconfigure_authoritative(
+        &self,
+        kind: &str,
+        api_key: Option<String>,
+        api_url: Option<String>,
+        model: Option<String>,
+        temperature: Option<f64>,
+    ) -> Result<(), String> {
+        if kind.eq_ignore_ascii_case("disabled") {
+            return oxo_flow_ai::AI.disable().map_err(|error| error.to_string());
+        }
+        let cfg = ai_config_for(kind, api_key, api_url, model, temperature)?;
+        oxo_flow_ai::AI
+            .reconfigure_authoritative(cfg)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Apply `[ai] api_key_env` / `api_url` / `model` / `temperature` on top
+    /// of the provider chosen by the environment, saved-config, or
+    /// auto-detection tiers when the platform file names no provider
+    /// (issue #1702 review). Returns whether a provider was overridden.
+    pub fn override_active_provider(
+        &self,
+        api_key: Option<String>,
+        api_url: Option<String>,
+        model: Option<String>,
+        temperature: Option<f64>,
+    ) -> Result<bool, String> {
+        oxo_flow_ai::AI
+            .override_active_provider(api_key, api_url, model, temperature)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Clear the active provider's sampling temperature and the persisted
+    /// temperature so the provider default applies (platform file without an
+    /// `[ai]` section).
+    pub fn clear_temperature(&self) -> Result<(), String> {
+        oxo_flow_ai::AI
+            .clear_temperature()
+            .map_err(|e| e.to_string())
     }
 
     pub fn create_claude_from_env() -> Result<AiProvider, anyhow::Error> {
@@ -344,7 +421,8 @@ impl AiProviderRegistry {
         // create_provider applies the same env tiers as the CLI factory;
         // an unconfigured provider is surfaced as Err so the fallback
         // chain in `provider_candidates` skips it.
-        let provider = create_provider(ProviderKind::Claude, None, None, None)?;
+        let provider = create_provider(ProviderKind::Claude, None, None, None)?
+            .with_temperature(configured_temperature());
         if !provider.is_usable() {
             return Err(anyhow::anyhow!(
                 "ANTHROPIC_AUTH_TOKEN (or ANTHROPIC_API_KEY) not set"
@@ -354,7 +432,8 @@ impl AiProviderRegistry {
     }
 
     pub fn create_openai_from_env() -> Result<AiProvider, anyhow::Error> {
-        let provider = create_provider(ProviderKind::OpenAi, None, None, None)?;
+        let provider = create_provider(ProviderKind::OpenAi, None, None, None)?
+            .with_temperature(configured_temperature());
         if !provider.is_usable() {
             return Err(anyhow::anyhow!("OPENAI_API_KEY not set"));
         }
@@ -366,7 +445,8 @@ impl AiProviderRegistry {
         // the caller (`provider_candidates`). OLLAMA_HOST / OLLAMA_MODEL ride
         // the canonical env snapshot now; only the shared HTTP client build
         // can fail here (issue #1609).
-        Ok(create_provider(ProviderKind::Ollama, None, None, None)?)
+        Ok(create_provider(ProviderKind::Ollama, None, None, None)?
+            .with_temperature(configured_temperature()))
     }
 }
 

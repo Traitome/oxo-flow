@@ -8,8 +8,7 @@
 //! 3. Environment variables (`OXO_FLOW_AI_*`, `DEEPSEEK_API_KEY`, etc.)
 //! 4. Project `.oxo-flow/ai.toml`
 //! 5. Workflow `[ai]` section in `.oxoflow` file
-//! 6. Per-rule `[rules.ai]` overrides
-//! 7. CLI flags (`--ai`, `--ai-recover`, `--ai-max-retries N`)
+//! 6. CLI flags (`--ai`, `--ai-recover`, `--ai-max-retries N`)
 //!
 //! `OXO_FLOW_AI_PROVIDER=disabled` is a hard pin that outranks every tier
 //! (see [`crate::provider::provider_pinned_disabled`]).
@@ -117,23 +116,100 @@ pub fn default_max_retries() -> u32 {
     10
 }
 
-/// Fields parsed identically by every `[ai]` scope level (audit F8):
-/// `max_retries` (integer, falling back to the shipped round-budget
-/// default) and `auto_fix` (string enum, falling back to its default).
-/// `enabled` is intentionally NOT shared — the workflow and rule scopes
-/// disagree on its default (false vs true), and each constructor owns that.
+/// Upper bound for `[ai] max_retries` (issue #1703). Mirrors
+/// `oxo_flow_core::config::MAX_AI_MAX_RETRIES` (this crate does not depend on
+/// core); the CLI test `ai_activation` pins the two equal. A negative or
+/// wildly large value is rejected by workflow validation (`E027`) and falls
+/// back to the default in the unvalidated project/platform config tiers.
+pub const MAX_AI_MAX_RETRIES: u32 = 100;
+
+/// Inclusive bounds for `[ai] temperature` (issue #1702). Mirrors
+/// `oxo_flow_core::config::{MIN,MAX}_AI_TEMPERATURE`; the CLI test
+/// `ai_activation` pins the pairs equal. Non-finite or out-of-range values
+/// are rejected by workflow validation (`E027`) and ignored in the
+/// unvalidated project/platform tiers.
+pub const MIN_AI_TEMPERATURE: f64 = 0.0;
+pub const MAX_AI_TEMPERATURE: f64 = 2.0;
+
+/// Whether a sampling temperature is finite and inside
+/// `MIN_AI_TEMPERATURE..=MAX_AI_TEMPERATURE`. Single predicate shared by
+/// the config readers, provider builders, and persisted-config loader.
+pub fn is_valid_temperature(value: f64) -> bool {
+    value.is_finite() && (MIN_AI_TEMPERATURE..=MAX_AI_TEMPERATURE).contains(&value)
+}
+
+/// Trim whitespace and treat a blank value as `None`.
+///
+/// Every configuration source shares the "empty means unset" contract: a shell
+/// export like `OXO_FLOW_AI_MODEL=` or a blank saved field names no override
+/// and must fall through to the provider default instead of becoming a blank
+/// model or a relative endpoint URL (issue #1700).
+pub(crate) fn trimmed_non_empty(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Fields parsed identically by every `[ai]` content scope (workflow `[ai]`
+/// and project `.oxo-flow/ai.toml`): `max_retries` (integer within
+/// `0..=MAX_AI_MAX_RETRIES`, falling back to the shipped round-budget default
+/// when absent or invalid) and `auto_fix` (string enum, falling back to its
+/// default). `enabled` is intentionally NOT shared — the caller owns that
+/// default.
 fn parse_common_ai_fields(ai_table: &toml::Table) -> (u32, AutoFixMode) {
-    let max_retries = ai_table
-        .get("max_retries")
-        .and_then(|v| v.as_integer())
-        .map(|n| n as u32)
-        .unwrap_or_else(default_max_retries);
+    let max_retries = match ai_table.get("max_retries") {
+        None => default_max_retries(),
+        Some(value) => value
+            .as_integer()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n <= MAX_AI_MAX_RETRIES)
+            .unwrap_or_else(|| {
+                // Validated workflows never reach this arm (core rejects the
+                // value with E027 first); the project `.oxo-flow/ai.toml`
+                // tier is unvalidated, so surface the ignored value.
+                tracing::warn!(
+                    "[ai] max_retries must be an integer between 0 and {MAX_AI_MAX_RETRIES}; \
+                     using the default of {}",
+                    default_max_retries()
+                );
+                default_max_retries()
+            }),
+    };
     let auto_fix = ai_table
         .get("auto_fix")
         .and_then(|v| v.as_str())
         .and_then(|s| s.parse().ok())
         .unwrap_or_default();
     (max_retries, auto_fix)
+}
+
+/// Parse `[ai] temperature` from a TOML table, accepting an integer as its
+/// exact float value (`temperature = 1`). A non-finite, out-of-range, or
+/// non-numeric value is ignored (the provider default applies) with a
+/// warning: validated workflows never reach this with an invalid value
+/// (core rejects it with E027 first), while the unvalidated project
+/// `.oxo-flow/ai.toml` tier does.
+fn parse_ai_temperature(ai_table: &toml::Table) -> Option<f64> {
+    let value = ai_table.get("temperature")?;
+    let parsed = value
+        .as_float()
+        .or_else(|| value.as_integer().map(|n| n as f64));
+    match parsed {
+        Some(t) if is_valid_temperature(t) => Some(t),
+        Some(t) => {
+            tracing::warn!(
+                "[ai] temperature = {t} is out of range; it must be a finite number between \
+                 {MIN_AI_TEMPERATURE} and {MAX_AI_TEMPERATURE}; using the provider default"
+            );
+            None
+        }
+        None => {
+            tracing::warn!(
+                "[ai] temperature must be a finite number between {MIN_AI_TEMPERATURE} and \
+                 {MAX_AI_TEMPERATURE}, got {value}; using the provider default"
+            );
+            None
+        }
+    }
 }
 
 impl Default for AiConfig {
@@ -224,8 +300,8 @@ impl AiConfig {
 
     /// Create a config parsed from the global config file (`~/.oxo-flow/ai_config.json`).
     pub fn from_global_file() -> Option<Self> {
-        let (provider_str, api_key, api_url, model) = crate::provider::load_ai_config()?;
-        let provider: ProviderKind = match provider_str.parse() {
+        let saved = crate::provider::load_ai_config()?;
+        let provider: ProviderKind = match saved.provider.parse() {
             Ok(provider) => provider,
             // An empty or typo'd name must not silently drop the whole
             // saved tier — say what was ignored and why.
@@ -234,7 +310,7 @@ impl AiConfig {
                     "AI config file names provider '{}' which is not a known provider \
                      (expected claude, openai, deepseek, or ollama); ignoring the saved \
                      config — re-run 'oxo-flow ai setup' to fix it",
-                    provider_str
+                    saved.provider
                 );
                 return None;
             }
@@ -244,18 +320,25 @@ impl AiConfig {
             provider,
             // A saved config file always names its provider explicitly.
             provider_explicit: true,
-            model: (!model.is_empty()).then_some(model),
-            api_key: (!api_key.is_empty()).then_some(api_key),
-            api_url: (!api_url.is_empty()).then_some(api_url),
+            model: trimmed_non_empty(&saved.model),
+            api_key: trimmed_non_empty(&saved.api_key),
+            api_url: trimmed_non_empty(&saved.api_url),
+            // Persisted sampling temperature (issue #1702); validated when
+            // loaded so a hand-edited bad value is ignored with a warning.
+            temperature: saved.temperature,
             ..Default::default()
         })
     }
 
     /// Create a config from environment variables.
     pub fn from_env() -> Self {
-        let provider_str = std::env::var("OXO_FLOW_AI_PROVIDER").unwrap_or_default();
+        let provider_raw = std::env::var("OXO_FLOW_AI_PROVIDER").unwrap_or_default();
+        // Whitespace around the provider name is ignored, matching the
+        // "empty means unset" contract (issue #1700): a padded `disabled`
+        // must still switch AI off, and a blank value selects nothing.
+        let provider_str = provider_raw.trim();
         let enabled =
-            !provider_str.is_empty() && !crate::provider::provider_name_is_disabled(&provider_str);
+            !provider_str.is_empty() && !crate::provider::provider_name_is_disabled(provider_str);
 
         // An unparseable (typo'd) or `disabled` value selects nothing — the
         // documented fall-through to the saved config / detection tiers.
@@ -264,8 +347,17 @@ impl AiConfig {
             .flatten();
         let provider = parsed.unwrap_or(ProviderKind::DeepSeek);
 
-        let model = std::env::var("OXO_FLOW_AI_MODEL").ok();
-        let api_url = std::env::var("OXO_FLOW_AI_API_URL").ok();
+        // Blank ("empty means unset", issue #1700): an exported-but-empty
+        // `OXO_FLOW_AI_MODEL=` / `OXO_FLOW_AI_API_URL=` must name no override,
+        // not a blank model or a relative endpoint.
+        let model = std::env::var("OXO_FLOW_AI_MODEL")
+            .ok()
+            .as_deref()
+            .and_then(trimmed_non_empty);
+        let api_url = std::env::var("OXO_FLOW_AI_API_URL")
+            .ok()
+            .as_deref()
+            .and_then(trimmed_non_empty);
         // Canonical credential chain (#948 P2-3) — used to be a private
         // retype here (`resolve_api_key_from_env`) with no trim and no
         // blank-as-absent contract.
@@ -302,10 +394,8 @@ impl AiConfig {
         let model = ai_table
             .get("model")
             .and_then(|v| v.as_str())
-            .map(String::from);
-        let temperature = ai_table
-            .get("temperature")
-            .and_then(|v| v.as_float().or_else(|| v.as_integer().map(|n| n as f64)));
+            .and_then(trimmed_non_empty);
+        let temperature = parse_ai_temperature(ai_table);
 
         let skills = ai_table
             .get("skills")
@@ -345,23 +435,6 @@ impl AiConfig {
         Self::from_workflow_toml(&table)
     }
 
-    /// Create a config parsed from a rule-level `[rules.ai]` TOML section.
-    pub fn from_rule_table(rule_table: &toml::Table) -> Option<Self> {
-        let ai_table = rule_table.get("ai")?.as_table()?;
-        let (max_retries, auto_fix) = parse_common_ai_fields(ai_table);
-        let enabled = ai_table
-            .get("enabled")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(true);
-
-        Some(Self {
-            enabled,
-            max_retries,
-            auto_fix,
-            ..Default::default()
-        })
-    }
-
     /// Resolve configuration across all scope levels.
     ///
     /// Priority (later overrides earlier):
@@ -369,8 +442,7 @@ impl AiConfig {
     /// 2. Global config file
     /// 3. Project `.oxo-flow/ai.toml`
     /// 4. Workflow `[ai]` section
-    /// 5. Per-rule `[rules.ai]` overrides
-    /// 6. CLI flags
+    /// 5. CLI flags
     ///
     /// This is the file/flag chain. Use
     /// [`resolve_chain_with_env`](Self::resolve_chain_with_env) when the
@@ -379,10 +451,9 @@ impl AiConfig {
         global: Option<&Self>,
         project: Option<&Self>,
         workflow: Option<&Self>,
-        rule: Option<&Self>,
         cli_overrides: Option<&Self>,
     ) -> Self {
-        Self::resolve_chain_with_env(global, None, project, workflow, rule, cli_overrides)
+        Self::resolve_chain_with_env(global, None, project, workflow, cli_overrides)
     }
 
     /// Resolve configuration across every documented tier, including the
@@ -390,19 +461,18 @@ impl AiConfig {
     ///
     /// Priority (later overrides earlier): defaults → global config file →
     /// environment variables → project `.oxo-flow/ai.toml` → workflow `[ai]`
-    /// → per-rule `[rules.ai]` → CLI flags. `OXO_FLOW_AI_PROVIDER=disabled`
-    /// remains a hard pin above all of them; it is enforced when the provider
-    /// is built, not by this merge.
+    /// → CLI flags. `OXO_FLOW_AI_PROVIDER=disabled` remains a hard pin above
+    /// all of them; it is enforced when the provider is built, not by this
+    /// merge.
     pub fn resolve_chain_with_env(
         global: Option<&Self>,
         env: Option<&Self>,
         project: Option<&Self>,
         workflow: Option<&Self>,
-        rule: Option<&Self>,
         cli_overrides: Option<&Self>,
     ) -> Self {
         let mut resolved = Self::default();
-        for tier in [global, env, project, workflow, rule, cli_overrides]
+        for tier in [global, env, project, workflow, cli_overrides]
             .into_iter()
             .flatten()
         {
@@ -641,24 +711,24 @@ name = "test"
             ..AiConfig::default()
         };
 
-        let resolved = AiConfig::resolve_chain(Some(&global), None, Some(&workflow), None, None);
+        let resolved = AiConfig::resolve_chain(Some(&global), None, Some(&workflow), None);
         assert!(resolved.enabled);
         assert_eq!(resolved.max_retries, 5); // workflow overrides global
     }
 
     #[test]
-    fn resolve_chain_rule_disables() {
+    fn resolve_chain_enabled_is_sticky() {
         let global = AiConfig {
             enabled: true,
             ..AiConfig::default()
         };
 
-        let rule = AiConfig {
+        let workflow = AiConfig {
             enabled: false,
             ..AiConfig::default()
         };
 
-        let resolved = AiConfig::resolve_chain(Some(&global), None, None, Some(&rule), None);
+        let resolved = AiConfig::resolve_chain(Some(&global), None, Some(&workflow), None);
         assert!(resolved.enabled); // merge doesn't disable — enabled is sticky
     }
 
@@ -672,7 +742,7 @@ name = "test"
             max_retries: 12,
             ..Default::default()
         };
-        let resolved = AiConfig::resolve_chain(Some(&global), None, None, None, Some(&cli));
+        let resolved = AiConfig::resolve_chain(Some(&global), None, None, Some(&cli));
         assert_eq!(resolved.max_retries, 12);
     }
 
@@ -688,7 +758,7 @@ name = "test"
             ..AiConfig::default()
         };
         let cli = AiConfig::default();
-        let resolved = AiConfig::resolve_chain(None, None, Some(&workflow), None, Some(&cli));
+        let resolved = AiConfig::resolve_chain(None, None, Some(&workflow), Some(&cli));
         assert_eq!(resolved.max_retries, 4);
     }
 
@@ -723,7 +793,6 @@ name = "test"
             None,
             Some(&explicit),
             None,
-            None,
         );
         assert_eq!(resolved.provider, ProviderKind::DeepSeek);
         assert!(resolved.provider_explicit);
@@ -737,7 +806,6 @@ name = "test"
             }),
             None,
             Some(&absent),
-            None,
             None,
         );
         assert_eq!(resolved.provider, ProviderKind::Claude);
@@ -768,7 +836,7 @@ name = "test"
             ..AiConfig::default()
         };
         let resolved =
-            AiConfig::resolve_chain_with_env(Some(&global), Some(&env), None, None, None, None);
+            AiConfig::resolve_chain_with_env(Some(&global), Some(&env), None, None, None);
         assert_eq!(resolved.provider, ProviderKind::Claude);
         assert_eq!(resolved.api_url, None, "saved endpoint must not leak");
         assert_eq!(resolved.model, None, "saved model must not leak");
@@ -790,7 +858,6 @@ name = "test"
             None,
             None,
             None,
-            None,
         );
         assert_eq!(resolved.model.as_deref(), Some("claude-env-model"));
         assert_eq!(
@@ -808,7 +875,7 @@ name = "test"
             ..AiConfig::default()
         };
         let resolved =
-            AiConfig::resolve_chain_with_env(Some(&global), Some(&same), None, None, None, None);
+            AiConfig::resolve_chain_with_env(Some(&global), Some(&same), None, None, None);
         assert_eq!(resolved.provider, ProviderKind::DeepSeek);
         assert_eq!(resolved.model.as_deref(), Some("workflow-model"));
         assert_eq!(
@@ -839,27 +906,20 @@ name = "test"
             Some(&env),
             Some(&project),
             Some(&workflow),
-            None,
             Some(&cli),
         );
         assert_eq!(resolved.provider, ProviderKind::OpenAi);
         assert_eq!(resolved.model.as_deref(), Some("cli-model"));
 
         // Without the CLI and workflow tiers, the project wins over env.
-        let resolved = AiConfig::resolve_chain_with_env(
-            Some(&global),
-            Some(&env),
-            Some(&project),
-            None,
-            None,
-            None,
-        );
+        let resolved =
+            AiConfig::resolve_chain_with_env(Some(&global), Some(&env), Some(&project), None, None);
         assert_eq!(resolved.provider, ProviderKind::OpenAi);
         assert_eq!(resolved.model.as_deref(), Some("project-model"));
 
         // Env wins over the global file.
         let resolved =
-            AiConfig::resolve_chain_with_env(Some(&global), Some(&env), None, None, None, None);
+            AiConfig::resolve_chain_with_env(Some(&global), Some(&env), None, None, None);
         assert_eq!(resolved.provider, ProviderKind::DeepSeek);
         assert_eq!(resolved.model.as_deref(), Some("env-model"));
 
@@ -870,25 +930,93 @@ name = "test"
             Some(&project),
             Some(&workflow),
             None,
-            None,
         );
         assert_eq!(resolved.provider, ProviderKind::Ollama);
         assert_eq!(resolved.model.as_deref(), Some("workflow-model"));
     }
 
     #[test]
-    fn from_rule_table_parses() {
-        let toml_str = r#"
-[ai]
-enabled = false
-max_retries = 1
-auto_fix = "never"
-"#;
-        let table: toml::Table = toml::from_str(toml_str).unwrap();
-        let config = AiConfig::from_rule_table(&table).unwrap();
-        assert!(!config.enabled);
-        assert_eq!(config.max_retries, 1);
-        assert_eq!(config.auto_fix, AutoFixMode::Never);
+    fn parse_common_ai_fields_accepts_the_documented_max_retries_range() {
+        for value in [0, 1, MAX_AI_MAX_RETRIES] {
+            let table: toml::Table =
+                toml::from_str(&format!("[ai]\nmax_retries = {value}\n")).unwrap();
+            let config = AiConfig::from_workflow_toml(&table).unwrap();
+            assert_eq!(config.max_retries, value);
+        }
+    }
+
+    #[test]
+    fn parse_common_ai_fields_rejects_negative_and_oversized_max_retries() {
+        // Issue #1703: `-1` used to wrap through `n as u32` to u32::MAX.
+        for text in [
+            "[ai]\nmax_retries = -1\n",
+            &format!("[ai]\nmax_retries = {}\n", MAX_AI_MAX_RETRIES + 1),
+            "[ai]\nmax_retries = \"many\"\n",
+            "[ai]\nmax_retries = 1.5\n",
+        ] {
+            let table: toml::Table = toml::from_str(text).unwrap();
+            let config = AiConfig::from_workflow_toml(&table).unwrap();
+            assert_eq!(
+                config.max_retries,
+                default_max_retries(),
+                "invalid value in {text:?} must fall back to the default"
+            );
+        }
+    }
+
+    #[test]
+    fn trimmed_non_empty_treats_blank_as_unset() {
+        assert_eq!(trimmed_non_empty(""), None);
+        assert_eq!(trimmed_non_empty("   \t "), None);
+        assert_eq!(trimmed_non_empty("  gpt-4o  "), Some("gpt-4o".to_string()));
+    }
+
+    #[test]
+    fn from_workflow_toml_trims_model_and_ignores_invalid_temperature() {
+        for (text, expected_model) in [
+            ("[ai]\nmodel = \"   \"\n", None),
+            ("[ai]\nmodel = \"  llama3  \"\n", Some("llama3")),
+        ] {
+            let table: toml::Table = toml::from_str(text).unwrap();
+            let config = AiConfig::from_workflow_toml(&table).unwrap();
+            assert_eq!(config.model.as_deref(), expected_model);
+        }
+        for text in [
+            "[ai]\ntemperature = nan\n",
+            "[ai]\ntemperature = inf\n",
+            "[ai]\ntemperature = -0.1\n",
+            "[ai]\ntemperature = 2.5\n",
+            "[ai]\ntemperature = \"hot\"\n",
+        ] {
+            let table: toml::Table = toml::from_str(text).unwrap();
+            let config = AiConfig::from_workflow_toml(&table).unwrap();
+            assert_eq!(
+                config.temperature, None,
+                "invalid temperature in {text:?} must fall back to the provider default"
+            );
+        }
+        // Integer temperatures are accepted as their exact float value.
+        let table: toml::Table = toml::from_str("[ai]\ntemperature = 1\n").unwrap();
+        assert_eq!(
+            AiConfig::from_workflow_toml(&table).unwrap().temperature,
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn temperature_predicate_accepts_only_finite_values_in_range() {
+        for value in [0.0, 0.2, 1.0, MAX_AI_TEMPERATURE] {
+            assert!(is_valid_temperature(value), "{value}");
+        }
+        for value in [
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            -0.01,
+            MAX_AI_TEMPERATURE + 0.01,
+        ] {
+            assert!(!is_valid_temperature(value), "{value}");
+        }
     }
 
     #[test]

@@ -113,7 +113,6 @@ pub(crate) fn resolve_auto_fix_mode(workflow_path: &Path) -> AutoFixMode {
         project.as_ref(),
         workflow.as_ref(),
         None,
-        None,
     )
     .auto_fix
 }
