@@ -1004,7 +1004,9 @@
           "type": "string"
         },
         "max_retries": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
         },
         "auto_fix": {
           "type": "string",
@@ -1017,7 +1019,10 @@
           "default": "ask"
         },
         "temperature": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 2.0,
+          "description": "Sampling temperature forwarded to the provider; must be a finite number between 0 and 2 (E027 otherwise)"
         },
         "skills": {
           "type": "array",
