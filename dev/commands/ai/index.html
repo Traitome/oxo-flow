@@ -2521,6 +2521,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#self-test-exit-semantics-ai-test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Self-test exit semantics (ai test)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#options" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2539,6 +2550,34 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="The three-layer explanation (ai explain)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#per-rule-grounding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-rule grounding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#failure-archive-and-sanitized-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Failure archive and sanitized notes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -5230,6 +5269,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#self-test-exit-semantics-ai-test" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Self-test exit semantics (ai test)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#options" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5248,6 +5298,34 @@
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="The three-layer explanation (ai explain)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#per-rule-grounding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-rule grounding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#failure-archive-and-sanitized-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Failure archive and sanitized notes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -5432,6 +5510,27 @@
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>oxo-flow<span class="w"> </span>ai<span class="w"> </span>setup<span class="w">           </span><span class="c1"># interactive provider configuration wizard</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>oxo-flow<span class="w"> </span>ai<span class="w"> </span>explain<span class="w"> </span>wf.oxoflow
 </span></code></pre></div>
+<h2 id="self-test-exit-semantics-ai-test">Self-test exit semantics (<code>ai test</code>)<a class="headerlink" href="#self-test-exit-semantics-ai-test" title="Permanent link">#</a></h2>
+<p><code>ai test</code> runs three checks — connectivity (<code>OK</code>), workflow generation
+(TOML containing <code>[workflow]</code> and <code>[[rules]]</code>), and a checklist audit of a
+trivial workflow — and <strong>exits 0 only when all three checks PASS</strong>:</p>
+<ul>
+<li>A reply is <strong>PASS</strong> only when it starts with the word <code>PASS</code> (e.g. <code>PASS</code>
+  or <code>PASS — ...</code>) and contains no standalone <code>FAIL</code> token. <code>PASSED</code> and
+  <code>This run did NOT PASS</code> do <strong>not</strong> pass.</li>
+<li>An explicit <code>FAIL</code> token (the checklist prompt asks for <code>FAIL: &lt;reason&gt;</code>)
+  is a failure.</li>
+<li>Anything else is a <strong>WARN</strong> — not a pass. Any FAIL, WARN, or provider
+  error makes the command exit non-zero with
+  <code>Self-test failed: N/3 passed, F failed, W warning(s).</code>; only a clean run
+  prints <code>All 3 tests passed.</code></li>
+<li>A provider call error prints the sanitized reason (category only — no
+  endpoint URL or upstream body) and exits non-zero.</li>
+</ul>
+<p>The analysis check sends a schema checklist (<code>[workflow]</code> with <code>name</code>,
+<code>[[rules]]</code>, per-rule <code>name</code>/<code>output</code>/<code>shell</code>, dependency wiring, and
+<code>[rules.resources]</code> with <code>threads</code>/<code>memory</code>) so a model has an auditable
+contract instead of guessing.</p>
 <h2 id="options">Options<a class="headerlink" href="#options" title="Permanent link">#</a></h2>
 <table>
 <thead>
@@ -5468,6 +5567,46 @@
    model-written prose. The grounding is deterministic — the model only
    writes prose around machine-derived facts.</li>
 </ol>
+<h3 id="per-rule-grounding">Per-rule grounding<a class="headerlink" href="#per-rule-grounding" title="Permanent link">#</a></h3>
+<p>Each rule is grounded from <strong>its own</strong> name, description, and shell — not
+from the workflow-wide domain list. That keeps the steps distinct: in a
+WGS germline workflow, alignment rules (<code>bwa_mem2_align</code>,
+<code>mark_duplicates</code>, <code>base_recalibration</code>) ground on <code>wgs-alignment</code>,
+calling/VQSR rules on <code>variant-calling</code>, and <code>annotate_variants</code> on
+<code>variant-annotation</code>; a rule whose own domain has no graph node (e.g.
+<code>fastp_qc</code>, read-qc) stays ungrounded instead of inheriting the workflow's
+dominant node. Workflow-wide domains are only a last resort for a rule that
+names no domain at all.</p>
+<ul>
+<li>Tool matching requires <strong>whole shell tokens</strong> for short acronyms
+  (<code>VEP</code>, <code>STAR</code>), so <code>--native-pair-hmm-threads</code> no longer matches <code>VEP</code>,
+  while longer names (<code>BWA-MEM</code>, <code>GATK HaplotypeCaller</code>, …) match as
+  substrings. The tool table covers the GATK best-practice steps
+  (<code>GATK MarkDuplicates</code>, <code>GATK BaseRecalibrator</code>, <code>GATK ApplyBQSR</code>,
+  <code>GATK CombineGVCFs</code>, <code>GATK GenotypeGVCFs</code>, <code>GATK VariantRecalibrator</code>,
+  <code>GATK ApplyVQSR</code>).</li>
+<li>Skill matches are filtered to the rule's own domain family (with
+  related-family groups such as <code>read-qc</code>/<code>read-alignment</code>), so
+  <code>base_recalibration</code> no longer attaches clinical ACMG/ClinVar skills and
+  <code>combine_gvcfs</code> no longer attaches MAGMA.</li>
+<li>Graph transition rows are structured entries only (<code>← ...</code> upstream,
+  <code>→ ...</code> downstream) — the <code>Transitions:</code> header label is never a row.</li>
+<li><code>--step RULE</code> keeps the rule's real execution-order position (the
+  <code>order</code> field does not restart at 1).</li>
+</ul>
+<h3 id="failure-archive-and-sanitized-notes">Failure archive and sanitized notes<a class="headerlink" href="#failure-archive-and-sanitized-notes" title="Permanent link">#</a></h3>
+<p>When the provider call fails, <code>ai explain</code> still degrades to the skeleton
+and exits 0, but the archived session and the stderr note are honest:</p>
+<ul>
+<li>The session records <code>outcome: "Failed"</code> with the <strong>sanitized</strong> reason
+  (category only, e.g. <code>provider error (HTTP 500)</code> — never the endpoint
+  URL or upstream response body), the workflow path, and the transcript.</li>
+<li>The stderr note names the sanitized reason; a failed JSON retry does the
+  same.</li>
+<li>In <code>--json</code> mode stdout starts with <code>{</code> (no leading newline) on every
+  path — success, degraded, or failed retry — so it pipes straight into a
+  JSON parser.</li>
+</ul>
 <h2 id="degraded-mode">Degraded mode<a class="headerlink" href="#degraded-mode" title="Permanent link">#</a></h2>
 <p><code>ai explain</code> never hard-fails on the model: when the provider is
 unreachable, errors, or is explicitly disabled, it emits the
@@ -5481,7 +5620,10 @@ hallucination — so scripts can rely on the JSON contract in every state.</p>
   overrides any saved provider configuration: the skeleton is emitted
   with a "disabled" note and exit 0.</li>
 <li>A failed provider call (dead endpoint, quota, timeout) degrades the
-  same way, with the error explained in the note.</li>
+  same way, with the sanitized reason in the note.</li>
+<li>A malformed JSON reply gets one corrective retry: the reply is echoed
+  back as an assistant turn before the retry directive, so strict
+  role-alternation providers (Anthropic) accept the request.</li>
 </ul>
 <h2 id="embedded-knowledge-freshness">Embedded knowledge freshness<a class="headerlink" href="#embedded-knowledge-freshness" title="Permanent link">#</a></h2>
 <p><code>oxo-flow ai</code> reports how fresh the eight embedded knowledge sources are

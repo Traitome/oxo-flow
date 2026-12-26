@@ -4551,6 +4551,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#per-rule-grounding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-rule grounding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#degraded-mode-no-model" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5808,6 +5819,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#per-rule-grounding" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Per-rule grounding
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#degraded-mode-no-model" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6446,6 +6468,38 @@ surface.</p>
 matched knowledge, findings) with model-written prose in dedicated fields —
 safe for documentation generators. <code>--level</code> defaults to <code>beginner</code> because
 the audience cannot be inferred from the workflow itself; experts opt in.</p>
+<h3 id="per-rule-grounding">Per-rule grounding<a class="headerlink" href="#per-rule-grounding" title="Permanent link">#</a></h3>
+<p>The deterministic grounding is computed <strong>per rule</strong> from that rule's own
+name, description, and shell (issue #1698), not from one workflow-wide
+domain list:</p>
+<ul>
+<li><strong>Rule-scoped domains first.</strong> In the WGS germline gallery workflow, the
+  alignment-stage rules (<code>bwa_mem2_align</code>, <code>mark_duplicates</code>,
+  <code>base_recalibration</code>) ground on <code>wgs-alignment</code>, the calling/VQSR rules on
+  <code>variant-calling</code>, and <code>annotate_variants</code> on <code>variant-annotation</code>. A rule
+  whose own domain has no graph node (<code>fastp_qc</code>, read-qc) stays ungrounded
+  rather than inheriting the workflow's dominant node; workflow-wide domains
+  are only a last resort for a rule that names no domain at all.</li>
+<li><strong>Whole-token matching for short acronyms.</strong> Tool names of four normalized
+  characters or fewer (<code>VEP</code>, <code>STAR</code>, …) match a whole shell token, so
+  <code>--native-pair-hmm-threads</code> no longer false-positives <code>VEP</code>; longer names
+  (<code>BWA-MEM</code>, <code>GATK HaplotypeCaller</code>, …) still match as substrings. The
+  builtin tool table includes the GATK best-practice steps (<code>GATK
+  MarkDuplicates</code>, <code>GATK BaseRecalibrator</code>, <code>GATK ApplyBQSR</code>, <code>GATK
+  CombineGVCFs</code>, <code>GATK GenotypeGVCFs</code>, <code>GATK VariantRecalibrator</code>, <code>GATK
+  ApplyVQSR</code>).</li>
+<li><strong>Domain-filtered skill matches.</strong> A rule's skills are limited to its own
+  domain family (with related-family groups such as
+  <code>read-qc</code>/<code>read-alignment</code>), so <code>base_recalibration</code> no longer attaches
+  clinical ACMG/ClinVar skills and <code>combine_gvcfs</code> no longer attaches MAGMA;
+  <code>annotate_variants</code> keeps the VEP annotation skill and drops CNV
+  annotation.</li>
+<li><strong>Structured transition rows.</strong> Graph transitions are rows only
+  (<code>← {name} ({from}) via [...]</code> upstream, <code>→ ...</code> downstream); the
+  <code>Transitions:</code> label is never emitted as a row.</li>
+<li><strong><code>--step</code> keeps the real order.</strong> The <code>order</code> field holds the rule's
+  execution-order position in the full workflow (it does not restart at 1).</li>
+</ul>
 <h3 id="degraded-mode-no-model">Degraded mode (no model)<a class="headerlink" href="#degraded-mode-no-model" title="Permanent link">#</a></h3>
 <p><code>ai explain</code> resolves the same provider/model chain as the other AI task
 surfaces (including the workflow <code>[ai]</code> section) and exits 0 with the
@@ -6460,10 +6514,23 @@ errors, quota limits, dead endpoints, or explicit disable:</p>
 <li>Any other unresolved provider prints the structured degraded reason
   (<code>AI_CREDENTIAL_MISSING</code>, <code>AI_PROVIDER_INVALID</code>, <code>AI_NOT_CONFIGURED</code>) in
   the note, so the skeleton always says why model prose is missing.</li>
-<li>A failed provider call degrades the same way, with the error summarized
-  in the note; the skeleton and its knowledge-base grounding (bioSkills,
+<li>A failed provider call degrades the same way, with the <strong>sanitized</strong>
+  reason summarized in the note (<code>e.attribution_reason()</code> — a category such
+  as <code>provider error (HTTP 500)</code>, never the endpoint URL or upstream
+  response body); the skeleton and its knowledge-base grounding (bioSkills,
   tool table, pipeline graph) are still emitted in full, and <code>--json</code>
   consumers still get the JSON contract (prose fields empty).</li>
+<li>A malformed <code>--json</code> reply gets one corrective retry. The model's reply
+  is echoed back as an <code>assistant</code> turn before the retry directive (an
+  empty reply is folded into the standing user turn), so strict
+  role-alternation providers such as Anthropic accept the request instead
+  of returning HTTP 400 (issue #1696). The Anthropic wire converter also
+  merges consecutive same-role turns and drops empty text turns as a
+  wire-level guard.</li>
+<li>The session archive records the real outcome: <code>outcome: "Failed"</code> with
+  the sanitized error, the workflow path, and the transcript (issue #1697).</li>
+<li>In <code>--json</code> mode stdout starts with <code>{</code> on every path — success, degraded
+  skeleton, or failed retry — so consumers can parse it directly.</li>
 </ul>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="p">{</span>
 </span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span><span class="nt">"workflow_name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"wgs-germline-calling"</span><span class="p">,</span>
@@ -6913,7 +6980,11 @@ in one scratch tree inside the project.</p>
   cancellation, client disconnect) persists <code>outcome: "Failed"</code> with an
   <code>error</code> reason and the accumulated transcript/usage — the record you need
   for a post-mortem instead of an empty directory. Successful runs archive
-  <code>outcome: "Success"</code>.</li>
+  <code>outcome: "Success"</code>. For the CLI analysis surfaces (<code>ai explain</code>,
+  <code>ai recover</code>, <code>validate --ai</code>, <code>dry-run --ai</code>, <code>lint --ai</code>, <code>debug --ai</code>)
+  the archived <code>error</code>/reason is the sanitized attribution category (no
+  endpoint URL or upstream body), and the session carries the workflow path
+  and transcript (issue #1697).</li>
 <li><strong>Writes are crash-safe.</strong> Each session is serialized to a temp sibling in
   the same directory and atomically renamed into place, so a concurrent
   reader (or <code>oxo-flow ai</code> status scan) always sees a complete JSON document,
@@ -7014,7 +7085,7 @@ unchanged.</p>
 <td><code>oxo-flow ai test</code></td>
 <td>—</td>
 <td style="text-align: center;">—</td>
-<td>Full self-test: connectivity + generation + analysis (tests the AI integration itself — not a workflow; for workflow testing use <a href="../../commands/test/"><code>oxo-flow test</code></a>)</td>
+<td>Full self-test: connectivity + generation + analysis (tests the AI integration itself — not a workflow; for workflow testing use <a href="../../commands/test/"><code>oxo-flow test</code></a>). Exits 0 only when all three checks PASS; a FAIL, WARN, or provider error exits non-zero</td>
 </tr>
 <tr>
 <td><code>oxo-flow ai setup</code></td>
@@ -7217,6 +7288,16 @@ the type gate (no subprocess rerun, because nothing has executed yet).</p>
    failed one keeps the ordinary failure path. The rerun carries
    <code>--no-ai-recover</code>, so it can never start another repair cycle — the
    <code>REPAIR_*</code> prefixes are a machine-readable contract, never reworded</li>
+<li><strong>Corrective fence round and failure notes.</strong> When the diagnosis is
+   accepted (<code>Safe to auto-apply: yes</code>) but carried no <code>```toml</code> fence,
+   one corrective round asks for the complete workflow again: the
+   diagnosis reply is echoed back as an <code>assistant</code> turn before the
+   directive (an empty reply folds into the user turn), so strict
+   role-alternation providers accept the request (issue #1696). A provider
+   failure on either the diagnosis or the corrective round is reported and
+   archived with the sanitized reason only — never the endpoint URL or
+   upstream body (issue #1697); the diagnosis session also archives the
+   workflow path and transcript.</li>
 </ol>
 <h3 id="reviewed-patch-repair-run-apply-patch">Reviewed-patch repair (<code>run --apply-patch</code>)<a class="headerlink" href="#reviewed-patch-repair-run-apply-patch" title="Permanent link">#</a></h3>
 <p>The applied/verified/audited contract above is <strong>surface-agnostic</strong>: the fix
