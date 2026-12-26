@@ -97,6 +97,33 @@ pub fn find_node(query: &str) -> Option<&'static GraphNode> {
         })
 }
 
+/// Normalize a node key: lowercase alphanumerics only, so `variant-calling`,
+/// `Variant Calling`, and `variant_calling` compare equal.
+fn normalize_node_key(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_lowercase()
+}
+
+/// Look up a skill node by exact normalized id or name (`variant_calling`
+/// and `Variant Calling` both match `variant-calling`, and the bioSkills
+/// domain `atac-seq` matches the `atacseq` node).
+///
+/// Unlike [`find_node`], there is no substring fallback: callers scoring
+/// candidates (e.g. `ai explain` grounding) must not let a partial rule name
+/// like `align` outrank a tool hint.
+pub fn find_node_exact(query: &str) -> Option<&'static GraphNode> {
+    let q = normalize_node_key(query);
+    if q.is_empty() {
+        return None;
+    }
+    GRAPH
+        .nodes
+        .iter()
+        .find(|n| normalize_node_key(&n.id) == q || normalize_node_key(&n.name) == q)
+}
+
 /// Upstream transitions (skills that feed into this one).
 pub fn upstream(skill_id: &str) -> Vec<&'static GraphEdge> {
     let id = find_node(skill_id)
@@ -359,6 +386,31 @@ mod tests {
     fn path_annotated_with_data_types() {
         let path = find_path("wgs-alignment", "variant-calling").unwrap();
         assert!(path[0].1.contains("BAM") || path[0].1.contains("CRAM"));
+    }
+
+    #[test]
+    fn find_node_exact_requires_the_full_normalized_id_or_name() {
+        assert_eq!(
+            find_node_exact("variant-calling").unwrap().id,
+            "variant-calling"
+        );
+        assert_eq!(
+            find_node_exact("Variant Calling").unwrap().id,
+            "variant-calling"
+        );
+        assert_eq!(
+            find_node_exact("variant_calling").unwrap().id,
+            "variant-calling"
+        );
+        // Substrings that `find_node`'s fallback resolves (or that share a
+        // stem) must not match: `align` is a rule name, not a node.
+        assert!(find_node_exact("align").is_none());
+        assert!(find_node_exact("star").is_none());
+        assert!(find_node_exact("").is_none());
+        assert!(find_node_exact("   ").is_none());
+        // bioSkills domain spellings normalize onto node ids.
+        assert_eq!(find_node_exact("atac-seq").unwrap().id, "atacseq");
+        assert_eq!(find_node_exact("chip-seq").unwrap().id, "chipseq");
     }
 
     #[test]

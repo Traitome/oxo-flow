@@ -299,6 +299,56 @@ fn explain_retry_echoes_assistant_turn_and_strict_roles_accept() {
     let doc: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(doc["overview_summary"], "sum");
     assert_eq!(doc["steps"][0]["explanation"], "does it");
+
+    // Issue #1736: the archive holds the full exchange, ending with the
+    // accepted retry reply as the closing assistant turn.
+    let session = only_session(dir.path());
+    let archived = session["messages"].as_array().unwrap();
+    assert_eq!(
+        archived
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["system", "user", "assistant", "user", "assistant"],
+        "retry-success transcript must alternate through the accepted reply: {session}"
+    );
+    assert_eq!(archived[2]["content_preview"], "not json at all");
+    assert!(
+        archived[4]["content_preview"]
+            .as_str()
+            .is_some_and(|c| c.contains("overview_summary")),
+        "accepted JSON reply must be archived: {}",
+        archived[4]
+    );
+    assert_eq!(session["outcome"], "Success", "{session}");
+}
+
+#[test]
+fn explain_single_round_archives_assistant_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("w.oxoflow");
+    std::fs::write(&wf, SIMPLE_WORKFLOW).unwrap();
+    let mock = ScriptedMock::spawn(vec![Reply::Text(EXPLAIN_JSON_REPLY.into())]);
+
+    let out = run(cli(dir.path(), &mock).args(["ai", "explain", wf.to_str().unwrap(), "--json"]));
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(mock.violations().is_empty(), "{:?}", mock.violations());
+    let session = only_session(dir.path());
+    let archived = session["messages"].as_array().unwrap();
+    assert_eq!(
+        archived
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["system", "user", "assistant"],
+        "{session}"
+    );
+    assert!(
+        archived[2]["content_preview"]
+            .as_str()
+            .is_some_and(|c| c.contains("overview_summary")),
+        "{session}"
+    );
 }
 
 #[test]
@@ -620,4 +670,122 @@ fn ai_recover_corrective_round_keeps_alternating_roles() {
             .is_some_and(|c| c.contains("Safe to auto-apply: yes")),
         "{msgs:?}"
     );
+
+    // Issue #1736: both assistant turns are archived, in order.
+    let session = only_session(dir.path());
+    let archived = session["messages"].as_array().unwrap();
+    assert_eq!(
+        archived
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["system", "user", "assistant", "user", "assistant"],
+        "corrective recovery must archive both assistant turns: {session}"
+    );
+    assert!(
+        archived[2]["content_preview"]
+            .as_str()
+            .is_some_and(|c| c.contains("Safe to auto-apply: yes")),
+        "{session}"
+    );
+    assert!(
+        archived[4]["content_preview"]
+            .as_str()
+            .is_some_and(|c| c.contains("```toml")),
+        "retry reply with the fenced workflow must be archived: {session}"
+    );
+}
+
+const RECOVER_NORMAL_REPLY: &str = "Root Cause: boom fails.\nFix: change the shell.\nSafe to auto-apply: yes\n\n```toml\n[workflow]\nname = \"recover-e2e\"\nversion = \"1.0.0\"\n\n[ai]\nenabled = true\nauto_fix = \"never\"\n\n[[rules]]\nname = \"boom\"\noutput = [\"out.txt\"]\nshell = \"echo ok > out.txt\"\n```";
+
+#[test]
+fn ai_recover_normal_diagnosis_archives_assistant_reply() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("w.oxoflow");
+    std::fs::write(&wf, RECOVER_WORKFLOW).unwrap();
+    let mock = ScriptedMock::spawn(vec![Reply::Text(RECOVER_NORMAL_REPLY.into())]);
+
+    let out = run(cli(dir.path(), &mock).args(["run", wf.to_str().unwrap(), "--ai-recover"]));
+    let err = stderr(&out);
+    assert!(
+        mock.violations().is_empty(),
+        "strict roles violated: {:?}\n{err}",
+        mock.violations()
+    );
+    assert_eq!(
+        mock.requests().len(),
+        1,
+        "a fenced/unsafe diagnosis needs no corrective round:\n{err}"
+    );
+    let session = only_session(dir.path());
+    let archived = session["messages"].as_array().unwrap();
+    assert_eq!(
+        archived
+            .iter()
+            .map(|m| m["role"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["system", "user", "assistant"],
+        "normal recovery must archive the diagnosis reply: {session}"
+    );
+    assert!(
+        archived[2]["content_preview"]
+            .as_str()
+            .is_some_and(|c| c.contains("Root Cause: boom fails.")),
+        "{session}"
+    );
+}
+
+/// Issue #1736: `validate --ai`, `lint --ai`, `dry-run --ai`, and
+/// `debug --ai` archive the assistant answer, not just the prompt.
+const CHECK_REPLY: &str = "[INFO] global: Looks fine -> No change needed";
+
+#[test]
+fn ai_check_and_debug_archive_assistant_reply() {
+    let cases: &[(&[&str], &str)] = &[
+        (&["validate", "w.oxoflow", "--ai"], "validate"),
+        (&["lint", "w.oxoflow", "--ai"], "lint"),
+        (&["dry-run", "w.oxoflow", "--ai"], "dry-run"),
+        (&["debug", "w.oxoflow", "--ai"], "debug"),
+    ];
+    for (args, name) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("w.oxoflow");
+        std::fs::write(
+            &wf,
+            "[workflow]\nname = \"check-e2e\"\nversion = \"1.0.0\"\n\n[[rules]]\nname = \"step1\"\noutput = [\"out.txt\"]\nshell = \"echo hi > out.txt\"\n",
+        )
+        .unwrap();
+        let mock = ScriptedMock::spawn(vec![Reply::Text(CHECK_REPLY.into())]);
+        let mut cmd = cli(dir.path(), &mock);
+        cmd.env("OXO_FLOW_AI_CONFIG", dir.path().join("no-saved-ai.json"));
+        let out = run(cmd.args(*args));
+        let combined = format!("{}{}", stdout(&out), stderr(&out));
+        assert!(
+            mock.violations().is_empty(),
+            "{name}: strict roles violated: {:?}\n{combined}",
+            mock.violations()
+        );
+        assert_eq!(
+            mock.requests().len(),
+            1,
+            "{name}: expected one provider call:\n{combined}"
+        );
+        let session = only_session(dir.path());
+        assert_eq!(session["command"], *name, "{session}");
+        let archived = session["messages"].as_array().unwrap();
+        assert_eq!(
+            archived
+                .iter()
+                .map(|m| m["role"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["system", "user", "assistant"],
+            "{name}: transcript must archive the assistant reply: {session}"
+        );
+        assert!(
+            archived[2]["content_preview"]
+                .as_str()
+                .is_some_and(|c| c.contains("Looks fine")),
+            "{name}: archived assistant reply missing: {session}"
+        );
+    }
 }

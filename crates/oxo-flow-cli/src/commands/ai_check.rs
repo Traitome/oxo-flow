@@ -80,7 +80,7 @@ pub async fn analyze_workflow(
     eprintln!("{}", "  Analyzing...".bold().cyan());
 
     use oxo_flow_ai::types::Message;
-    let messages = vec![Message::system(&system), Message::user(&user)];
+    let mut messages = vec![Message::system(&system), Message::user(&user)];
     session.record_messages(&messages);
     let response = match provider.chat_with_tools_overflow_safe(&messages, &[]).await {
         Ok(response) => response,
@@ -97,6 +97,12 @@ pub async fn analyze_workflow(
     };
     session.record_usage(&response.usage);
     let response_text = response.content.unwrap_or_default();
+    // Archive the model's answer as the assistant turn (issue #1736): the
+    // transcript must be the full exchange, not just the prompt.
+    if !response_text.trim().is_empty() {
+        messages.push(Message::assistant(&response_text));
+        session.record_messages(&messages);
+    }
 
     // Record token usage for observability
     tracing::info!(

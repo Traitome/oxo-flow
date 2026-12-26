@@ -41,13 +41,16 @@ oxo-flow ai explain wf.oxoflow
 - 短缩写工具（`VEP`、`STAR`）要求匹配完整的 shell token，因此 `--native-pair-hmm-threads` 不再误匹配 `VEP`；更长的名称（`BWA-MEM`、`GATK HaplotypeCaller` 等）仍按子串匹配。工具表覆盖 GATK 最佳实践步骤（`GATK MarkDuplicates`、`GATK BaseRecalibrator`、`GATK ApplyBQSR`、`GATK CombineGVCFs`、`GATK GenotypeGVCFs`、`GATK VariantRecalibrator`、`GATK ApplyVQSR`）。
 - 技能匹配按规则自身领域族过滤（含相关族分组，如 `read-qc`/`read-alignment`），因此 `base_recalibration` 不再附带临床 ACMG/ClinVar 技能，`combine_gvcfs` 不再附带 MAGMA。
 - 图转换行仅为结构化条目（`← ...` 上游、`→ ...` 下游）——`Transitions:` 标题标签不再作为一行条目出现。
+- 规则名按**精确**规范化节点 id/名称匹配，绝不做子串命中；工具提示会跨所有匹配到的工具打分：名为 `align`、执行 `bwa mem … | samtools sort` 的规则落在 `wgs-alignment`，`samtools mpileup … | bcftools call` 落在 `variant-calling`，而不是先遇到的工具。共享工具随测定语境解析：`MACS2` 在 ATAC-seq 中落在 `atacseq`（否则 `chipseq`），带 `--soloType` 或 `--soloFeatures` 的 `STAR` 落在 `starsolo`（否则 `rnaseq-alignment`）。
+- 领域关键词按 token 匹配：`fastqc` 不再暗示 `read-alignment`，短缩写需要完整 token，STARsolo / 10x / cellranger 线索会追加 `single-cell`，`peak` 默认是 `chip-seq`（除非 ATAC 语境提升为 `atac-seq`），且工作流级领域会看到规则描述。
+- 没有概览的流水线图节点渲染时不再出现悬空破折号（只留节点名和 id，没有尾部间隔符）。
 - `--step RULE` 保留规则真实的执行顺序位置（`order` 字段不再从 1 重新开始）。
 
 ### 失败归档与脱敏提示 {#failure-archive-and-sanitized-notes}
 
 提供方调用失败时，`ai explain` 仍降级到骨架并以 0 退出，但归档会话与 stderr 提示如实记录：
 
-- 会话记录 `outcome: "Failed"`，附**脱敏**原因（仅类别，例如 `provider error (HTTP 500)`——绝不含端点 URL 或上游响应体）、工作流路径以及对话记录。
+- 会话记录 `outcome: "Failed"`，附**脱敏**原因（仅类别，例如 `provider error (HTTP 500)`——绝不含端点 URL 或上游响应体）、工作流路径以及对话记录。成功会话归档完整对话——`[system, user, assistant]`，重试纠正轮次执行时为 `[system, user, assistant, user, assistant]`——角色严格交替。
 - stderr 提示只写脱敏原因；JSON 重试失败时同样如此。
 - 在 `--json` 模式下，无论成功、降级还是重试失败，stdout 都以 `{` 开头（无前导换行），可直接管道给 JSON 解析器。
 

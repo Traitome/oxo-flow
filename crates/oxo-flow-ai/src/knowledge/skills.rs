@@ -265,77 +265,314 @@ pub fn format_skills(query: &str, limit: usize) -> String {
     s
 }
 
+/// How a domain keyword is matched against the intent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeywordMatch {
+    /// The keyword must be a whole alphanumeric token (`fastq` does not
+    /// match inside `fastqc`; `bwa` still matches `bwa-mem`).
+    Word,
+    /// The keyword matches as a prefix of an intent token (`align` matches
+    /// `alignment`; `trim` matches `trimmed`).
+    Stem,
+    /// The keyword matches anywhere in the text — for affix fragments that
+    /// are not words themselves (`transcriptom`, `16s`, `chip-seq`).
+    Substring,
+}
+
+/// A keyword rule: needle, matching mode, and optional context guards for
+/// short acronyms that are also ordinary tool names or words.
+struct KeywordRule {
+    needle: &'static str,
+    mode: KeywordMatch,
+    /// When set, the keyword only counts if the intent also carries this
+    /// token (`peak` reaches `atac-seq` only alongside `atac`; `solo`
+    /// reaches `single-cell` only alongside `star`).
+    requires_token: Option<&'static str>,
+    /// When set, the keyword is skipped if any intent token starts with this
+    /// prefix (`star` is alignment, but STARsolo `solotype` tokens are
+    /// single-cell).
+    unless_token_prefix: Option<&'static str>,
+}
+
+impl KeywordRule {
+    const fn word(needle: &'static str) -> Self {
+        Self {
+            needle,
+            mode: KeywordMatch::Word,
+            requires_token: None,
+            unless_token_prefix: None,
+        }
+    }
+    const fn stem(needle: &'static str) -> Self {
+        Self {
+            needle,
+            mode: KeywordMatch::Stem,
+            requires_token: None,
+            unless_token_prefix: None,
+        }
+    }
+    const fn substring(needle: &'static str) -> Self {
+        Self {
+            needle,
+            mode: KeywordMatch::Substring,
+            requires_token: None,
+            unless_token_prefix: None,
+        }
+    }
+    const fn word_with_token(needle: &'static str, requires_token: &'static str) -> Self {
+        Self {
+            needle,
+            mode: KeywordMatch::Word,
+            requires_token: Some(requires_token),
+            unless_token_prefix: None,
+        }
+    }
+    const fn word_unless_token_prefix(
+        needle: &'static str,
+        unless_token_prefix: &'static str,
+    ) -> Self {
+        Self {
+            needle,
+            mode: KeywordMatch::Word,
+            requires_token: None,
+            unless_token_prefix: Some(unless_token_prefix),
+        }
+    }
+
+    fn matches(&self, lower: &str, tokens: &[&str]) -> bool {
+        if let Some(requires) = self.requires_token
+            && !tokens.contains(&requires)
+        {
+            return false;
+        }
+        if let Some(prefix) = self.unless_token_prefix
+            && tokens.iter().any(|t| t.starts_with(prefix))
+        {
+            return false;
+        }
+        match self.mode {
+            KeywordMatch::Word => tokens.contains(&self.needle),
+            KeywordMatch::Stem => tokens.iter().any(|t| t.starts_with(self.needle)),
+            KeywordMatch::Substring => lower.contains(self.needle),
+        }
+    }
+}
+
 /// Map a free-text assay/domain description to matching skill domains.
 /// Used by workflow generation to select relevant expertise.
+///
+/// Keywords are matched with token awareness (issue #1732): a whole word or
+/// a word stem never matches inside an unrelated longer word (`fastqc` no
+/// longer triggers `fastq`, `deg` no longer fires inside `degree`), and
+/// STARsolo/ATAC context redirects shared tools (`star` with `--soloType`
+/// is single-cell, `peak` with `atac` is atac-seq). Domain order is the
+/// fixed order of the table below, so output is deterministic.
 pub fn domains_for_intent(intent: &str) -> Vec<String> {
     let lower = intent.to_lowercase();
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
     let mut matched = Vec::new();
 
     // Domain keyword → bioSkills domain mapping (uses the library's actual
-    // domain names). A keyword may map to multiple domains.
-    let keyword_map: &[(&str, &[&str])] = &[
+    // domain names). A domain matches when any of its keywords matches.
+    let keyword_map: &[(&str, &[KeywordRule])] = &[
         (
             "rna-quantification",
             &[
-                "rna-seq",
-                "rnaseq",
-                "transcriptom",
-                "quantif",
-                "featurecounts",
-                "salmon",
-                "kallisto",
+                KeywordRule::substring("rna-seq"),
+                KeywordRule::substring("rnaseq"),
+                KeywordRule::substring("transcriptom"),
+                KeywordRule::stem("quantif"),
+                KeywordRule::word("featurecounts"),
+                KeywordRule::word("salmon"),
+                KeywordRule::word("kallisto"),
             ],
         ),
         (
             "read-alignment",
             &[
-                "align", "bwa", "star", "hisat", "bowtie", "wgs", "wes", "bam", "fastq", "mapping",
+                KeywordRule::stem("align"),
+                KeywordRule::word("bwa"),
+                KeywordRule::stem("hisat"),
+                KeywordRule::stem("bowtie"),
+                KeywordRule::word("minimap2"),
+                KeywordRule::stem("mapping"),
+                KeywordRule::word("wgs"),
+                KeywordRule::word("wes"),
+                // `STAR` is an alignment tool — except in STARsolo, where
+                // the `single-cell` domain owns the intent. Raw FASTQ/FASTQC
+                // QC alone never implies alignment (#1732).
+                KeywordRule::word_unless_token_prefix("star", "solo"),
             ],
         ),
         (
             "read-qc",
             &[
-                "qc",
-                "quality control",
-                "fastqc",
-                "multiqc",
-                "fastp",
-                "trim",
+                KeywordRule::word("qc"),
+                KeywordRule::substring("quality control"),
+                KeywordRule::word("fastqc"),
+                KeywordRule::word("multiqc"),
+                KeywordRule::word("fastp"),
+                KeywordRule::stem("trim"),
             ],
         ),
         (
             "differential-expression",
-            &["deseq", "differential expression", "deg"],
+            &[
+                KeywordRule::stem("deseq"),
+                KeywordRule::substring("differential expression"),
+                KeywordRule::word("deg"),
+            ],
         ),
         (
             "variant-calling",
-            &["variant", "gatk", "mutect", "snp", "freebayes"],
+            &[
+                KeywordRule::stem("variant"),
+                KeywordRule::word("gatk"),
+                KeywordRule::stem("mutect"),
+                KeywordRule::word("snp"),
+                KeywordRule::word("snps"),
+                KeywordRule::word("freebayes"),
+            ],
         ),
-        ("chip-seq", &["chip-seq", "chip seq", "peak"]),
-        ("atac-seq", &["atac"]),
-        ("genome-assembly", &["assembl", "spades", "canu", "megahit"]),
-        ("metagenomics", &["metagenom", "16s", "kraken"]),
+        (
+            "chip-seq",
+            &[
+                KeywordRule::substring("chip-seq"),
+                KeywordRule::substring("chip seq"),
+                KeywordRule::word("chipseq"),
+                // `peak` means ChIP-seq unless the intent is ATAC-seq.
+                KeywordRule::word_unless_token_prefix("peak", "atac"),
+                KeywordRule::word_unless_token_prefix("peaks", "atac"),
+            ],
+        ),
+        (
+            "atac-seq",
+            &[
+                KeywordRule::stem("atac"),
+                KeywordRule::word("atacseq"),
+                // ATAC context promotes peak calling to ATAC-seq.
+                KeywordRule::word_with_token("peak", "atac"),
+                KeywordRule::word_with_token("peaks", "atac"),
+            ],
+        ),
+        (
+            "genome-assembly",
+            &[
+                KeywordRule::stem("assembl"),
+                KeywordRule::word("spades"),
+                KeywordRule::word("canu"),
+                KeywordRule::word("megahit"),
+            ],
+        ),
+        (
+            "metagenomics",
+            &[
+                KeywordRule::stem("metagenom"),
+                KeywordRule::word("16s"),
+                KeywordRule::stem("kraken"),
+            ],
+        ),
         (
             "single-cell",
-            &["single-cell", "single cell", "scrna", "scanpy", "seurat"],
+            &[
+                KeywordRule::substring("single-cell"),
+                KeywordRule::substring("single cell"),
+                KeywordRule::word("scrna"),
+                KeywordRule::word("scanpy"),
+                KeywordRule::word("seurat"),
+                KeywordRule::substring("--solo"),
+                KeywordRule::word("starsolo"),
+                KeywordRule::word("cellranger"),
+                KeywordRule::word("cellranger-arc"),
+                KeywordRule::word("10x"),
+                KeywordRule::word("droplet"),
+                KeywordRule::word_with_token("solo", "star"),
+            ],
         ),
-        ("spatial-transcriptomics", &["spatial", "visium"]),
-        ("copy-number", &["copy number", "cnv"]),
-        ("structural-biology", &["structural", "protein structure"]),
-        ("genome-annotation", &["annotat", "vep", "snpeff"]),
-        ("methylation-analysis", &["methyl", "bisulfite", "bs-seq"]),
-        ("long-read-sequencing", &["nanopore", "pacbio", "long-read"]),
+        (
+            "spatial-transcriptomics",
+            &[
+                KeywordRule::word("spatial"),
+                KeywordRule::word("visium"),
+                KeywordRule::word("spaceranger"),
+            ],
+        ),
+        (
+            "copy-number",
+            &[
+                KeywordRule::substring("copy number"),
+                KeywordRule::word("cnv"),
+                KeywordRule::word("cnvkit"),
+            ],
+        ),
+        (
+            "structural-biology",
+            &[
+                KeywordRule::stem("structural"),
+                KeywordRule::substring("protein structure"),
+            ],
+        ),
+        (
+            "genome-annotation",
+            &[
+                KeywordRule::stem("annotat"),
+                KeywordRule::word("vep"),
+                KeywordRule::word("snpeff"),
+            ],
+        ),
+        (
+            "methylation-analysis",
+            &[
+                KeywordRule::stem("methyl"),
+                KeywordRule::word("bisulfite"),
+                KeywordRule::substring("bs-seq"),
+            ],
+        ),
+        (
+            "long-read-sequencing",
+            &[
+                KeywordRule::word("nanopore"),
+                KeywordRule::word("pacbio"),
+                KeywordRule::substring("long-read"),
+            ],
+        ),
         (
             "pathway-analysis",
-            &["pathway", "go term", "enrichment", "gsea"],
+            &[
+                KeywordRule::word("pathway"),
+                KeywordRule::substring("go term"),
+                KeywordRule::stem("enrichment"),
+                KeywordRule::word("gsea"),
+            ],
         ),
-        ("small-rna-seq", &["mirna", "small rna"]),
-        ("proteomics", &["proteom", "mass spec"]),
-        ("phylogenetics", &["phylogen", "evolutionary tree"]),
+        (
+            "small-rna-seq",
+            &[
+                KeywordRule::word("mirna"),
+                KeywordRule::substring("small rna"),
+            ],
+        ),
+        (
+            "proteomics",
+            &[
+                KeywordRule::stem("proteom"),
+                KeywordRule::substring("mass spec"),
+            ],
+        ),
+        (
+            "phylogenetics",
+            &[
+                KeywordRule::stem("phylogen"),
+                KeywordRule::substring("evolutionary tree"),
+            ],
+        ),
     ];
 
     for (domain, keywords) in keyword_map {
-        if keywords.iter().any(|k| lower.contains(k)) {
+        if keywords.iter().any(|k| k.matches(&lower, &tokens)) {
             // Only include if the domain actually exists in the library
             if SKILL_DB.iter().any(|s| s.domain == *domain) {
                 matched.push((*domain).to_string());
@@ -552,6 +789,109 @@ mod tests {
         // Unrelated text should match nothing
         let domains = domains_for_intent("hello world");
         assert!(domains.is_empty());
+    }
+
+    #[test]
+    fn keyword_boundaries_stop_fastqc_matching_fastq_alignment() {
+        // Issue #1732: `fastqc` contains `fastq`, so raw-read QC alone used
+        // to tag `read-alignment`.
+        let domains = domains_for_intent(
+            "qc_trim fastp -i raw.fq -o clean.fq && fastqc clean.fq Trim adapters and run quality control",
+        );
+        assert!(
+            domains.iter().any(|d| d == "read-qc"),
+            "fastp/fastqc QC should tag read-qc: {domains:?}"
+        );
+        assert!(
+            !domains.iter().any(|d| d == "read-alignment"),
+            "raw-read QC must not tag read-alignment: {domains:?}"
+        );
+    }
+
+    #[test]
+    fn short_keywords_need_whole_tokens() {
+        // Issue #1732: short acronyms (`deg`, `star`, `cnv`, `wes`, `trim`,
+        // `qc`) must not fire inside unrelated words.
+        for intent in [
+            "degree pathway enrichment",
+            "starting a pathway analysis",
+            "west coast protein structure",
+        ] {
+            let domains = domains_for_intent(intent);
+            assert!(
+                !domains.iter().any(|d| d == "read-alignment"),
+                "{intent:?} must not tag read-alignment: {domains:?}"
+            );
+            assert!(
+                !domains.iter().any(|d| d == "differential-expression"),
+                "{intent:?} must not tag differential-expression: {domains:?}"
+            );
+            assert!(
+                !domains.iter().any(|d| d == "read-qc"),
+                "{intent:?} must not tag read-qc: {domains:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn starsolo_and_single_cell_cues_tag_single_cell() {
+        // Issue #1732: STARsolo flags and 10x/droplet/cellranger vocabulary
+        // add the single-cell domain at workflow level, and a STARsolo
+        // invocation is not plain read-alignment.
+        for intent in [
+            "solo_count STAR --soloType CB_UMI_Simple --soloFeatures Gene --genomeDir idx",
+            "Single-cell RNA counting",
+            "cellranger count --id=sample",
+            "10x droplet scRNA-seq",
+            "STARsolo quantification",
+        ] {
+            let domains = domains_for_intent(intent);
+            assert!(
+                domains.iter().any(|d| d == "single-cell"),
+                "{intent:?} should tag single-cell: {domains:?}"
+            );
+        }
+        let solo = domains_for_intent(
+            "solo_count STAR --soloType CB_UMI_Simple --soloFeatures Gene --genomeDir idx",
+        );
+        assert!(
+            !solo.iter().any(|d| d == "read-alignment"),
+            "STAR --soloType is STARsolo, not plain alignment: {solo:?}"
+        );
+        // Plain STAR alignment keeps read-alignment.
+        let plain = domains_for_intent("STAR alignment with --genomeDir idx --readFilesIn r1.fq");
+        assert!(
+            plain.iter().any(|d| d == "read-alignment"),
+            "plain STAR alignment should tag read-alignment: {plain:?}"
+        );
+        assert!(
+            !plain.iter().any(|d| d == "single-cell"),
+            "plain STAR alignment is not single-cell: {plain:?}"
+        );
+    }
+
+    #[test]
+    fn peak_calling_is_chip_seq_unless_atac_context() {
+        // Issue #1732: `peak` maps to chip-seq by default and to atac-seq
+        // when the intent is ATAC.
+        let chip = domains_for_intent("ChIP-seq peak calling with MACS2");
+        assert!(chip.iter().any(|d| d == "chip-seq"), "{chip:?}");
+        assert!(!chip.iter().any(|d| d == "atac-seq"), "{chip:?}");
+
+        let atac = domains_for_intent("ATAC-seq peak calling with MACS2");
+        assert!(atac.iter().any(|d| d == "atac-seq"), "{atac:?}");
+        assert!(
+            !atac.iter().any(|d| d == "chip-seq"),
+            "ATAC peaks must not tag chip-seq: {atac:?}"
+        );
+    }
+
+    #[test]
+    fn domain_order_is_deterministic() {
+        let intent = "fastp fastqc STAR --soloType CB_UMI_Simple single-cell";
+        let first = domains_for_intent(intent);
+        assert_eq!(first, domains_for_intent(intent));
+        assert_eq!(first, vec!["read-qc", "single-cell"]);
     }
 
     #[test]

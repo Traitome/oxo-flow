@@ -133,9 +133,11 @@ pub fn build_explain_plan(config: &WorkflowConfig, step: Option<&str>) -> Result
     let rule_count = config.rules.len();
 
     // Assay identification: matched bioSkills domains from the workflow's
-    // own text (name + description + rule names + shells). These are the
-    // workflow-level domain summary; per-rule grounding uses rule-scoped
-    // domains only (issue #1698).
+    // own text (name + description + rule names, descriptions, and shells).
+    // These are the workflow-level domain summary; per-rule grounding uses
+    // rule-scoped domains only (issue #1698). Rule descriptions are part of
+    // the intent (issue #1732): a "Single-cell RNA counting" step must tag
+    // the workflow `single-cell` even when only its description says so.
     let intent = {
         let mut text = format!(
             "{} {}",
@@ -145,6 +147,10 @@ pub fn build_explain_plan(config: &WorkflowConfig, step: Option<&str>) -> Result
         for rule in &config.rules {
             text.push(' ');
             text.push_str(&rule.name);
+            if let Some(desc) = rule.description.as_deref() {
+                text.push(' ');
+                text.push_str(desc);
+            }
             if let Some(shell) = rule.shell.as_deref() {
                 text.push(' ');
                 text.push_str(shell);
@@ -153,6 +159,7 @@ pub fn build_explain_plan(config: &WorkflowConfig, step: Option<&str>) -> Result
         text
     };
     let domains = oxo_flow_ai::knowledge::skills::domains_for_intent(&intent);
+    let workflow_context = intent.to_lowercase();
 
     // --step keeps the rule's real execution-order position instead of
     // restarting at 1 (issue #1698); the filter runs after the order index
@@ -171,7 +178,16 @@ pub fn build_explain_plan(config: &WorkflowConfig, step: Option<&str>) -> Result
             let tools = match_tools(shell);
             let rule_domains = rule_domains(&name, rule.description.as_deref(), shell);
             let skills = match_skills(&name, &tools, &rule_domains);
-            let graph = match_graph(&name, &tools, &rule_domains, &domains, &skills);
+            let rule_context = rule_context(rule.description.as_deref(), shell);
+            let graph = match_graph(
+                &name,
+                &tools,
+                &rule_domains,
+                &domains,
+                &skills,
+                &rule_context,
+                &workflow_context,
+            );
             StepPlan {
                 order: i + 1,
                 name: name.clone(),
@@ -332,58 +348,81 @@ fn match_skills(rule_name: &str, tools: &[String], domains: &[String]) -> Vec<Sk
     out
 }
 
+/// Rule text used to disambiguate shared tools: description + shell,
+/// lowercased. Workflow-level cues (e.g. "ATAC" in the workflow name) are
+/// added separately when the rule names no assay of its own.
+fn rule_context(description: Option<&str>, shell: &str) -> String {
+    format!("{} {}", description.unwrap_or(""), shell).to_lowercase()
+}
+
+/// True when `text` (already lowercased) carries an ATAC-seq cue — the
+/// substring `atac` (`atac.bam`, "ATAC-seq", a workflow named
+/// `probe-wgs-atac`). MACS2 is shared by ChIP-seq and ATAC-seq peak calling,
+/// so the rule's own description/shell decides first and the workflow-wide
+/// text only when the rule names no cue.
+fn has_atac_context(text: &str) -> bool {
+    text.contains("atac")
+}
+
+/// True when `text` carries a STARsolo / single-cell cue: a `--solo*` flag
+/// (STARsolo's `--soloType`, `--soloFeatures`, …), the word `starsolo` or
+/// `solo`, or explicit single-cell phrasing. STAR is both bulk RNA-seq
+/// alignment and STARsolo counting, so the rule's own text decides first.
+fn has_solo_context(text: &str) -> bool {
+    text.contains("--solo")
+        || text.contains("starsolo")
+        || text.contains("single-cell")
+        || text.contains("single cell")
+        || text
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|t| t == "solo")
+}
+
 /// Ground a rule in the pipeline knowledge graph, if any node matches.
 ///
-/// Candidate order is rule-scoped: the rule's own name/tool hints first,
-/// then its own tool names, then its own domains, then a matched skill's
-/// primary tool, and only as a last resort the workflow-wide domains
-/// (issue #1698 — previously the workflow domains sat ahead of everything
-/// but rule name and tools, collapsing every WGS rule onto `variant-calling`).
+/// Candidate order is rule-scoped (issue #1698) and evidence is scored
+/// across everything the rule matched rather than first-hit-wins
+/// (issue #1731):
+///
+/// 1. an exact normalized rule-name match against a node id/name (never a
+///    substring hit — `align` is a rule name, not a graph node);
+/// 2. curated tool → node hints, scored across ALL matched tools and
+///    resolved for assay context (MACS2 + ATAC → `atacseq`; STAR +
+///    `--solo*` → `starsolo`; `bcftools` outranks `samtools` in a
+///    variant-calling pipeline, `bwa`/`GATK` outrank `samtools` in an
+///    alignment one);
+/// 3. the rule's own domains, then a matched skill's primary tool, both
+///    exact (no substring fallback);
+/// 4. workflow-wide domains, only for a rule that named no domain at all.
 fn match_graph(
     rule_name: &str,
     tools: &[String],
     rule_domains: &[String],
     workflow_domains: &[String],
     skills: &[SkillRef],
+    rule_context: &str,
+    workflow_context: &str,
 ) -> Option<GraphRef> {
-    // Rule name itself, and its hyphenated/underscored variants.
-    let candidates: Vec<String> = vec![
-        rule_name.to_string(),
-        rule_name.replace('_', "-"),
-        rule_name.replace('-', "_"),
-    ];
-    if let Some(node) = candidates
-        .iter()
-        .find_map(|c| oxo_flow_ai::knowledge::pipeline_graph::find_node(c))
+    use oxo_flow_ai::knowledge::pipeline_graph::{find_node, find_node_exact};
+
+    if let Some(node) = find_node_exact(rule_name) {
+        return Some(graph_ref(node));
+    }
+    // Tool hints are scored across all matched tools: a variant-calling
+    // shell runs `samtools mpileup | bcftools call`, so `samtools` (an
+    // alignment-stage tool) must not win just because it appears first.
+    // Each hint has a specificity weight; ties break in table order and
+    // then by the order tools were matched (deterministic).
+    let tool_hint = best_tool_hint(tools, rule_context, workflow_context);
+    if let Some(node_id) = tool_hint
+        && let Some(node) = find_node(node_id)
     {
         return Some(graph_ref(node));
     }
-    // Curated tool → graph node hints come before fuzzy lookups: the graph's
-    // substring `find_node` would otherwise map e.g. `STAR` to `starsolo`.
-    for tool in tools {
-        if let Some(node_id) = tool_graph_hint(tool)
-            && let Some(node) = oxo_flow_ai::knowledge::pipeline_graph::find_node(node_id)
-        {
-            return Some(graph_ref(node));
-        }
-    }
-    if let Some(node) = tools
-        .iter()
-        .filter(|t| !matches!(t.as_str(), "STAR"))
-        .find_map(|t| oxo_flow_ai::knowledge::pipeline_graph::find_node(t))
-    {
+    if let Some(node) = rule_domains.iter().find_map(|d| find_node_exact(d)) {
         return Some(graph_ref(node));
     }
-    if let Some(node) = rule_domains
-        .iter()
-        .find_map(|d| oxo_flow_ai::knowledge::pipeline_graph::find_node(d))
-    {
-        return Some(graph_ref(node));
-    }
-    if let Some(node) = skills
-        .iter()
-        .find_map(|s| oxo_flow_ai::knowledge::pipeline_graph::find_node(&s.primary_tool))
-    {
+    if let Some(node) = skills.iter().find_map(|s| find_node_exact(&s.primary_tool)) {
         return Some(graph_ref(node));
     }
     // Workflow-wide domains are the last resort — and only for a rule whose
@@ -393,17 +432,69 @@ fn match_graph(
     if rule_domains.is_empty() {
         return workflow_domains
             .iter()
-            .find_map(|d| oxo_flow_ai::knowledge::pipeline_graph::find_node(d))
+            .find_map(|d| find_node_exact(d))
             .map(graph_ref);
     }
     None
+}
+
+/// Pick the graph node hinted by the rule's matched tools.
+///
+/// Hints are weighted by how specific the tool-to-node link is:
+/// `samtools` is a generic BAM utility that appears in both alignment and
+/// variant-calling shells, so it carries weight 1 while whichever
+/// specialised tool is also present (`bcftools`, `bwa`, `GATK …`) carries
+/// weight 2. The highest total wins; ties keep the first tool in table
+/// order. Assay-specific tools resolve their node from context:
+///
+/// - `MACS2` → `chipseq`, or `atacseq` in an ATAC-seq rule/workflow;
+/// - `STAR` → `starsolo` with a `--solo*` flag (STARsolo), else
+///   `rnaseq-alignment`.
+fn best_tool_hint(
+    tools: &[String],
+    rule_context: &str,
+    workflow_context: &str,
+) -> Option<&'static str> {
+    let mut scores: Vec<(&'static str, u32)> = Vec::new();
+    for tool in tools {
+        let Some(node_id) = tool_graph_hint(tool, rule_context, workflow_context) else {
+            continue;
+        };
+        let weight = tool_hint_weight(tool);
+        if let Some(entry) = scores.iter_mut().find(|(id, _)| *id == node_id) {
+            entry.1 += weight;
+        } else {
+            scores.push((node_id, weight));
+        }
+    }
+    // Highest total score wins; `max_by_key` keeps the last maximum, so
+    // reverse first to preserve the first-seen table order on ties.
+    scores
+        .into_iter()
+        .rev()
+        .max_by_key(|(_, score)| *score)
+        .map(|(node_id, _)| node_id)
+}
+
+/// Specificity weight of a tool's graph hint. Generic utilities that run
+/// steps of several pipelines (`samtools`, `picard`, `vcftools`) weigh less
+/// than tools that name one stage (`bwa` alignment, `bcftools` calling,
+/// any GATK step).
+fn tool_hint_weight(tool: &str) -> u32 {
+    match tool {
+        "samtools" | "picard" | "vcftools" | "bedtools" | "htslib" => 1,
+        _ => 2,
+    }
 }
 
 /// Curated mapping from a builtin tool name to its pipeline-graph node.
 ///
 /// The graph's `find_node` is a substring matcher over node ids/names, so
 /// short acronyms and multi-word GATK subcommands need explicit anchors.
-fn tool_graph_hint(tool: &str) -> Option<&'static str> {
+/// `MACS2` and `STAR` are assay-specific: `rule_context` (the rule's own
+/// description + shell) wins, then `workflow_context` (workflow name +
+/// description + rule text) when the rule names no cue itself.
+fn tool_graph_hint(tool: &str, rule_context: &str, workflow_context: &str) -> Option<&'static str> {
     let hint = match tool {
         "BWA-MEM"
         | "bowtie2"
@@ -413,7 +504,14 @@ fn tool_graph_hint(tool: &str) -> Option<&'static str> {
         | "GATK MarkDuplicates"
         | "GATK BaseRecalibrator"
         | "GATK ApplyBQSR" => "wgs-alignment",
-        "STAR" | "hisat2" => "rnaseq-alignment",
+        "STAR" => {
+            if has_solo_context(rule_context) || has_solo_context(workflow_context) {
+                "starsolo"
+            } else {
+                "rnaseq-alignment"
+            }
+        }
+        "hisat2" => "rnaseq-alignment",
         "GATK HaplotypeCaller"
         | "GATK CombineGVCFs"
         | "GATK GenotypeGVCFs"
@@ -427,7 +525,13 @@ fn tool_graph_hint(tool: &str) -> Option<&'static str> {
         "GATK Mutect2" | "DELLY" | "smoove" => "somatic-variants",
         "VEP" | "SnpEff" => "variant-annotation",
         "featureCounts" | "salmon" | "kallisto" | "StringTie" | "Cufflinks" => "isoform-analysis",
-        "MACS2" => "chipseq",
+        "MACS2" => {
+            if has_atac_context(rule_context) || has_atac_context(workflow_context) {
+                "atacseq"
+            } else {
+                "chipseq"
+            }
+        }
         "CNVkit" => "cnv-analysis",
         "kraken2" => "microbiome-profiling",
         "spaceranger" | "spacexr" => "spatial-transcriptomics",
@@ -595,6 +699,13 @@ pub async fn ai_explain_command(
                     explanation = parse_ai_explanation(&text);
                     if explanation.is_none() {
                         retry_failed = Some("AI response was not valid JSON".into());
+                    } else if !text.trim().is_empty() {
+                        // Archive the accepted retry reply as the closing
+                        // assistant turn (issue #1736): before this, the
+                        // transcript ended on the corrective user directive.
+                        // An empty reply is never pushed (Anthropic rejects
+                        // empty assistant text blocks, issue #1696).
+                        messages.push(Message::assistant(&text));
                     }
                 }
                 Err(e) => {
@@ -603,6 +714,10 @@ pub async fn ai_explain_command(
                     retry_failed = Some(format!("AI retry failed: {reason}"));
                 }
             }
+        } else if !text.trim().is_empty() {
+            // No retry needed: archive the model's valid reply before
+            // marking the session complete (issue #1736).
+            messages.push(Message::assistant(&text));
         }
         session.record_messages(&messages);
         match explanation {
@@ -631,6 +746,10 @@ pub async fn ai_explain_command(
         // newline) so consumers can pipe straight into a JSON parser.
         println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
+        if !text.trim().is_empty() {
+            messages.push(Message::assistant(&text));
+        }
+        session.record_messages(&messages);
         println!("\n{text}");
     }
 
@@ -982,10 +1101,17 @@ fn build_grounding_prompt(plan: &ExplainPlan) -> String {
             }
         }
         if let Some(graph) = &step.graph {
-            text.push_str(&format!(
-                "Pipeline graph: {} (`{}`) — {}\n",
-                graph.node_name, graph.node_id, graph.overview
-            ));
+            if graph.overview.is_empty() {
+                text.push_str(&format!(
+                    "Pipeline graph: {} (`{}`)\n",
+                    graph.node_name, graph.node_id
+                ));
+            } else {
+                text.push_str(&format!(
+                    "Pipeline graph: {} (`{}`) — {}\n",
+                    graph.node_name, graph.node_id, graph.overview
+                ));
+            }
             for transition in &graph.transitions {
                 text.push_str(&format!("  {transition}\n"));
             }
@@ -1659,6 +1785,206 @@ shell = "gatk VariantRecalibrator -V {input} -O {output[0]}"
         assert_eq!(
             plan.steps[0].graph.as_ref().map(|g| g.node_id.as_str()),
             Some("variant-annotation")
+        );
+    }
+
+    // ── Issue #1731: grounded graph lookup without fuzzy/first-tool wins ──
+
+    /// Issue #1731 probes: a WGS/ATAC mix where fuzzy rule-name matching and
+    /// first-tool-wins both picked unrelated nodes.
+    fn grounding_probe_config() -> WorkflowConfig {
+        let toml = r#"
+[workflow]
+name = "probe-wgs-atac"
+version = "1.0.0"
+description = "Probe workflow for AI explain grounding"
+
+[[rules]]
+name = "align"
+input = ["reads/{sample}_R1.fastq.gz"]
+output = ["aligned/{sample}.bam"]
+shell = "bwa mem -t {threads} ref.fa reads/{sample}_R1.fastq.gz | samtools sort -o aligned/{sample}.bam"
+
+[[rules]]
+name = "call_variants"
+input = ["aligned/{sample}.bam"]
+output = ["calls/{sample}.vcf"]
+depends_on = ["align"]
+shell = "samtools mpileup -f ref.fa aligned/{sample}.bam | bcftools call -mv -o calls/{sample}.vcf"
+
+[[rules]]
+name = "peak_atac"
+description = "Call peaks with MACS2 on ATAC-seq data"
+input = ["atac/{sample}.bam"]
+output = ["peaks/{sample}_peaks.narrowPeak"]
+depends_on = ["call_variants"]
+shell = "macs2 callpeak -t atac/{sample}.bam -f BAMPE -g hs -n peaks --outdir ."
+"#;
+        WorkflowConfig::parse(toml).unwrap()
+    }
+
+    #[test]
+    fn rule_name_match_is_exact_and_does_not_outrank_tool_hints() {
+        // `align` is a substring of rnaseq-alignment/wgs-alignment; the old
+        // fuzzy `find_node` hit `rnaseq-alignment` first. With exact matching
+        // the aliasing rule is unsearched, and the BWA-MEM tool hint wins.
+        let plan = build_explain_plan(&grounding_probe_config(), None).unwrap();
+        let align = plan.steps.iter().find(|s| s.name == "align").unwrap();
+        assert_eq!(
+            align.graph.as_ref().map(|g| g.node_id.as_str()),
+            Some("wgs-alignment"),
+            "align (bwa mem | samtools sort) must ground on wgs-alignment"
+        );
+    }
+
+    #[test]
+    fn tool_hints_are_scored_across_all_tools_not_first_wins() {
+        // `samtools mpileup | bcftools call` matched samtools first (a
+        // wgs-alignment hint) and ignored bcftools (variant-calling).
+        let plan = build_explain_plan(&grounding_probe_config(), None).unwrap();
+        let call = plan
+            .steps
+            .iter()
+            .find(|s| s.name == "call_variants")
+            .unwrap();
+        assert_eq!(
+            call.graph.as_ref().map(|g| g.node_id.as_str()),
+            Some("variant-calling"),
+            "bcftools call must outrank the generic samtools hint"
+        );
+    }
+
+    #[test]
+    fn macs2_grounds_on_atacseq_in_atac_context() {
+        let plan = build_explain_plan(&grounding_probe_config(), None).unwrap();
+        let peak = plan.steps.iter().find(|s| s.name == "peak_atac").unwrap();
+        assert_eq!(
+            peak.graph.as_ref().map(|g| g.node_id.as_str()),
+            Some("atacseq"),
+            "MACS2 on ATAC-seq data must ground on atacseq"
+        );
+    }
+
+    #[test]
+    fn macs2_without_atac_context_keeps_chipseq() {
+        let toml = r#"
+[workflow]
+name = "chip-probe"
+version = "1.0.0"
+description = "ChIP-seq peak calling"
+
+[[rules]]
+name = "peak_chip"
+description = "Call peaks with MACS2 on ChIP-seq data"
+input = ["chip/{sample}.bam"]
+output = ["peaks/{sample}.narrowPeak"]
+shell = "macs2 callpeak -t chip/{sample}.bam -f BAMPE -g hs -n peaks --outdir ."
+"#;
+        let plan = build_explain_plan(&WorkflowConfig::parse(toml).unwrap(), None).unwrap();
+        assert_eq!(
+            plan.steps[0].graph.as_ref().map(|g| g.node_id.as_str()),
+            Some("chipseq"),
+            "ChIP-seq MACS2 retains chipseq grounding"
+        );
+    }
+
+    #[test]
+    fn star_solo_grounds_on_starsolo() {
+        let toml = r#"
+[workflow]
+name = "probe-single-cell"
+version = "1.0.0"
+description = "Single-cell RNA counting workflow"
+
+[[rules]]
+name = "solo_count"
+description = "Single-cell RNA counting"
+output = ["matrix/"]
+shell = "STAR --soloType CB_UMI_Simple --soloFeatures Gene --genomeDir idx --readFilesIn r1.fq r2.fq --outFileNamePrefix matrix/"
+"#;
+        let plan = build_explain_plan(&WorkflowConfig::parse(toml).unwrap(), None).unwrap();
+        assert_eq!(
+            plan.steps[0].graph.as_ref().map(|g| g.node_id.as_str()),
+            Some("starsolo"),
+            "STARsolo flags must ground on starsolo"
+        );
+    }
+
+    #[test]
+    fn plain_star_still_grounds_on_rnaseq_alignment() {
+        let toml = r#"
+[workflow]
+name = "rna-probe"
+version = "1.0.0"
+
+[[rules]]
+name = "align_rna"
+description = "Splice-aware alignment with STAR"
+output = ["aligned/"]
+shell = "STAR --runThreadN {threads} --genomeDir idx --readFilesIn r1.fq --outSAMtype BAM"
+"#;
+        let plan = build_explain_plan(&WorkflowConfig::parse(toml).unwrap(), None).unwrap();
+        assert_eq!(
+            plan.steps[0].graph.as_ref().map(|g| g.node_id.as_str()),
+            Some("rnaseq-alignment"),
+            "bulk STAR alignment keeps rnaseq-alignment"
+        );
+    }
+
+    #[test]
+    fn grounding_prompt_omits_dangling_dash_for_empty_overview() {
+        // 24 of 78 graph nodes (atacseq, starsolo, wgs-alignment, …) carry
+        // no overview; the prompt line must not end in "— ".
+        let plan = build_explain_plan(&grounding_probe_config(), None).unwrap();
+        let (_, user) = build_explain_prompt(&plan, ExplainLevel::Beginner, true);
+        assert!(
+            !user.contains("— \n") && !user.lines().any(|l| l.trim_end().ends_with('—')),
+            "prompt has a dangling dash: {user}"
+        );
+        assert!(
+            user.contains("Pipeline graph: Wgs Alignment (`wgs-alignment`)\n"),
+            "empty-overview node renders without a dash: {user}"
+        );
+        assert!(
+            user.contains("Pipeline graph: Variant Calling (`variant-calling`) — "),
+            "overview-bearing node keeps its overview: {user}"
+        );
+    }
+
+    #[test]
+    fn workflow_domains_include_rule_descriptions_and_starsolo_cues() {
+        // Issue #1732: "Single-cell RNA counting" lives only in the rule
+        // description, and STARsolo flags must tag the workflow single-cell
+        // without false read-alignment from fastqc/fastq.
+        let toml = r#"
+[workflow]
+name = "qc-single-cell"
+version = "1.0.0"
+description = "Trim adapters and count single cells"
+
+[[rules]]
+name = "qc_trim"
+description = "Trim adapters and run quality control"
+output = ["clean/"]
+shell = "fastp -i raw.fq -o clean.fq && fastqc clean.fq"
+
+[[rules]]
+name = "solo_count"
+description = "Single-cell RNA counting"
+output = ["matrix/"]
+depends_on = ["qc_trim"]
+shell = "STAR --soloType CB_UMI_Simple --soloFeatures Gene --genomeDir idx --readFilesIn r1.fq r2.fq --outFileNamePrefix matrix/"
+"#;
+        let plan = build_explain_plan(&WorkflowConfig::parse(toml).unwrap(), None).unwrap();
+        assert!(
+            !plan.domains.iter().any(|d| d == "read-alignment"),
+            "fastp+fastqc+solo must not tag read-alignment: {:?}",
+            plan.domains
+        );
+        assert!(
+            plan.domains.iter().any(|d| d == "single-cell"),
+            "solo workflow must tag single-cell: {:?}",
+            plan.domains
         );
     }
 }

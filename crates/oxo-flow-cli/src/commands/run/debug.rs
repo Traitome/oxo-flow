@@ -84,13 +84,18 @@ logical errors. Output format per rule:
         // plus the token counts the archive needs. An empty reply keeps the
         // old `chat` semantics (EmptyResponse → fall through).
         use oxo_flow_ai::types::Message;
-        let messages = vec![Message::system(&system), Message::user(&user)];
+        let mut messages = vec![Message::system(&system), Message::user(&user)];
         session.record_messages(&messages);
         match provider.chat_with_tools(&messages, &[]).await {
             Ok(response) => {
                 session.record_usage(&response.usage);
                 match response.content {
                     Some(text) if !text.trim().is_empty() => {
+                        // Archive the model's answer as the assistant turn
+                        // (issue #1736): the transcript must be the full
+                        // exchange, not just the prompt.
+                        messages.push(Message::assistant(&text));
+                        session.record_messages(&messages);
                         println!("\n{}\n{text}", "AI Analysis".bold().green().underline());
                         session.complete(0.9);
                         return Ok(());
