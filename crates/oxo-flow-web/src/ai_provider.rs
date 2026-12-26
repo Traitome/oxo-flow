@@ -277,6 +277,30 @@ fn reported_configured(
     }
 }
 
+fn ai_config_for(
+    kind: &str,
+    api_key: Option<String>,
+    api_url: Option<String>,
+    model: Option<String>,
+    temperature: Option<f64>,
+) -> Result<oxo_flow_ai::config::AiConfig, String> {
+    let kind_parsed = parse_provider_kind(kind)?;
+    Ok(oxo_flow_ai::config::AiConfig {
+        enabled: true,
+        provider: kind_parsed,
+        // A reconfigure call names its provider explicitly.
+        provider_explicit: true,
+        model,
+        api_key,
+        api_url,
+        max_retries: oxo_flow_ai::config::default_max_retries(),
+        auto_fix: AutoFixMode::Ask,
+        temperature,
+        skills: Vec::new(),
+        team_profile: None,
+    })
+}
+
 impl AiProviderRegistry {
     pub fn global() -> Self {
         Self
@@ -321,9 +345,13 @@ impl AiProviderRegistry {
     /// Replace the shared runtime provider.
     ///
     /// `temperature` is the configured sampling temperature (`[ai]
-    /// temperature`, issue #1702); `None` keeps the provider default. The
-    /// settings endpoints have no temperature field of their own, so they
-    /// pass `None`; the platform-config tier forwards its configured value.
+    /// temperature`, issue #1702). `None` preserves the active runtime
+    /// temperature (falling back to the persisted config file), because the
+    /// settings endpoints have no temperature field of their own and must
+    /// not reset the platform value; use [`reconfigure_authoritative`]
+    /// when `None` must instead clear it.
+    ///
+    /// [`reconfigure_authoritative`]: Self::reconfigure_authoritative
     pub fn reconfigure(
         &self,
         kind: &str,
@@ -335,24 +363,55 @@ impl AiProviderRegistry {
         if kind.eq_ignore_ascii_case("disabled") {
             return oxo_flow_ai::AI.disable().map_err(|error| error.to_string());
         }
-        let kind_parsed = parse_provider_kind(kind)?;
-
-        let cfg = oxo_flow_ai::config::AiConfig {
-            enabled: true,
-            provider: kind_parsed,
-            // A reconfigure call names its provider explicitly.
-            provider_explicit: true,
-            model,
-            api_key,
-            api_url,
-            max_retries: oxo_flow_ai::config::default_max_retries(),
-            auto_fix: AutoFixMode::Ask,
-            temperature,
-            skills: Vec::new(),
-            team_profile: None,
-        };
-
+        let cfg = ai_config_for(kind, api_key, api_url, model, temperature)?;
         oxo_flow_ai::AI.reconfigure(cfg).map_err(|e| e.to_string())
+    }
+
+    /// [`reconfigure`](Self::reconfigure) with an authoritative temperature:
+    /// `Some` sets it and `None` clears the previous and persisted value so
+    /// the provider default applies. The platform-config tier uses this so
+    /// removing `[ai] temperature` resets the server's sampling temperature
+    /// (issue #1702 review).
+    pub fn reconfigure_authoritative(
+        &self,
+        kind: &str,
+        api_key: Option<String>,
+        api_url: Option<String>,
+        model: Option<String>,
+        temperature: Option<f64>,
+    ) -> Result<(), String> {
+        if kind.eq_ignore_ascii_case("disabled") {
+            return oxo_flow_ai::AI.disable().map_err(|error| error.to_string());
+        }
+        let cfg = ai_config_for(kind, api_key, api_url, model, temperature)?;
+        oxo_flow_ai::AI
+            .reconfigure_authoritative(cfg)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Apply `[ai] api_key_env` / `api_url` / `model` / `temperature` on top
+    /// of the provider chosen by the environment, saved-config, or
+    /// auto-detection tiers when the platform file names no provider
+    /// (issue #1702 review). Returns whether a provider was overridden.
+    pub fn override_active_provider(
+        &self,
+        api_key: Option<String>,
+        api_url: Option<String>,
+        model: Option<String>,
+        temperature: Option<f64>,
+    ) -> Result<bool, String> {
+        oxo_flow_ai::AI
+            .override_active_provider(api_key, api_url, model, temperature)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Clear the active provider's sampling temperature and the persisted
+    /// temperature so the provider default applies (platform file without an
+    /// `[ai]` section).
+    pub fn clear_temperature(&self) -> Result<(), String> {
+        oxo_flow_ai::AI
+            .clear_temperature()
+            .map_err(|e| e.to_string())
     }
 
     pub fn create_claude_from_env() -> Result<AiProvider, anyhow::Error> {

@@ -254,9 +254,13 @@ oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 {
   "provider": "deepseek",
   "model": "deepseek-v4-pro",
-  "api_key": "sk-<YOUR-KEY>"
+  "api_key": "sk-<YOUR-KEY>",
+  "api_url": "",
+  "temperature": 0.2
 }
 ```
+
+`temperature`（可选，0–2 的有限数字）是该保存层应用的采样温度；缺省或 `null` 表示采用提供方默认值。Web 服务器会持久化该值，并在设置保存和 DB 恢复时保留；只有平台配置文件缺少 `temperature` 时才会将其重置。保存未携带 API 密钥时，仅在提供方不变的前提下保留已存密钥——切换提供方会清空它。
 
 设置 `OXO_FLOW_AI_CONFIG` 可同时重定向读写位置。它是测试和 CI 的隔离开关：设置期间跳过旧版 `~/.config/oxo-flow/ai_config.json` 迁移回退，重定向进程不能触碰用户真实配置。未设置（默认）保持上述 `$HOME` 路径。
 

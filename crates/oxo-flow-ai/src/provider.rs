@@ -539,26 +539,30 @@ impl AiProvider {
         }
     }
 
-    /// Apply a resolved config-chain model / endpoint override to a backend
-    /// that was chosen by the environment/saved-config/detection tiers.
-    /// `None` keeps the backend's current value (the env-tier default), so
-    /// an absent config key never clobbers a working environment setting.
-    /// Blank/whitespace overrides are treated as absent ("empty means
-    /// unset", issue #1700) so a whitespace `[ai] model` cannot leak
-    /// verbatim into the request body.
-    fn with_config_overrides(
+    /// Apply resolved overrides to an already-built backend: the config-chain
+    /// model / endpoint overrides (issue #1702) and the web platform tier's
+    /// `api_key_env` / `api_url` / `model` overrides on a provider selected
+    /// by environment detection or the saved config file. `None` keeps the
+    /// backend's current value (the env-tier default), so an absent config
+    /// key never clobbers a working environment setting. Blank/whitespace
+    /// overrides are treated as absent ("empty means unset", issue #1700) so
+    /// a whitespace `[ai] model` cannot leak verbatim into the request body.
+    /// Ollama is keyless and ignores `api_key`.
+    pub(crate) fn with_config_overrides(
         self,
-        model: Option<String>,
+        api_key: Option<String>,
         api_url: Option<String>,
+        model: Option<String>,
     ) -> Result<Self, AiError> {
-        let model = model.and_then(|value| trimmed_non_empty(&value));
+        let api_key = api_key.and_then(|value| trimmed_non_empty(&value));
         let api_url = api_url.and_then(|value| trimmed_non_empty(&value));
+        let model = model.and_then(|value| trimmed_non_empty(&value));
         Ok(match self {
             Self::Claude(p) => {
                 let temperature = p.temperature;
                 Self::Claude(
                     ClaudeBackend::new(
-                        p.api_key,
+                        api_key.unwrap_or(p.api_key),
                         model.or(Some(p.model)),
                         api_url.or(Some(p.api_url)),
                     )?
@@ -569,7 +573,7 @@ impl AiProvider {
                 let temperature = p.temperature;
                 Self::OpenAi(
                     OpenAiBackend::new_labeled(
-                        p.api_key,
+                        api_key.unwrap_or(p.api_key),
                         model.or(Some(p.model)),
                         api_url.or(Some(p.api_url)),
                         &p.label,
@@ -581,7 +585,7 @@ impl AiProvider {
                 let temperature = p.temperature;
                 Self::DeepSeek(
                     OpenAiBackend::new_labeled(
-                        p.api_key,
+                        api_key.unwrap_or(p.api_key),
                         model.or(Some(p.model)),
                         api_url.or(Some(p.api_url)),
                         &p.label,
@@ -2352,7 +2356,7 @@ fn create_provider_from_config_in(
     let saved_temperature = saved.and_then(|s| s.temperature);
     let provider =
         resolve_provider_with_temperature(provider_env, saved_tuple, saved_temperature, env)?
-            .with_config_overrides(config.model.clone(), config.api_url.clone())?;
+            .with_config_overrides(None, config.api_url.clone(), config.model.clone())?;
     Ok(match config.temperature {
         Some(temperature) => provider.with_temperature(Some(temperature)),
         None => provider,
@@ -2812,25 +2816,51 @@ pub fn save_ai_config(
     );
 }
 
+/// Persist a config whose temperature is authoritative: `Some` writes it and
+/// `None` clears the stored temperature (writes JSON `null`) so resolution
+/// falls back to the provider default. [`save_ai_config`] keeps the stored
+/// value on `None` instead, because settings saves and DB restore carry no
+/// temperature field (issue #1702).
+pub(crate) fn save_ai_config_authoritative(
+    kind: &str,
+    api_key: Option<&str>,
+    api_url: Option<&str>,
+    model: Option<&str>,
+    temperature: Option<f64>,
+) {
+    save_ai_config_to_with(
+        &ai_config_path(),
+        kind,
+        api_key,
+        api_url,
+        model,
+        StoredTemperature::Replace(temperature),
+    );
+}
+
+/// How a persisted config write treats the stored sampling temperature.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum StoredTemperature {
+    /// Keep the persisted temperature (a field-less save).
+    Keep,
+    /// Write this value; `None` clears it (`null`).
+    Replace(Option<f64>),
+}
+
 /// [`save_ai_config`] against an explicit path (testable without touching
 /// `$HOME`).
 ///
-/// `api_key: None` means "keep the stored key": a runtime reconfiguration
-/// (`POST /api/ai/config`, `AI::reconfigure`) that carries no key must not
-/// destroy a credential the user saved earlier. Pass `Some("")` to clear it
-/// deliberately.
+/// `api_key: None` keeps the stored key only while the stored config names
+/// the same provider: a runtime reconfiguration (`AI::reconfigure`) that
+/// carries no key must not destroy a credential the user saved earlier for
+/// that provider, but switching providers must never leave one vendor's
+/// credential under another provider's name (issue #1702 review). Pass
+/// `Some("")` to clear it deliberately.
 ///
-/// `temperature: None` similarly keeps the stored temperature (issue #1702:
-/// web settings/DB restore have no temperature field and must not reset the
+/// `temperature: None` keeps the stored temperature (issue #1702: web
+/// settings/DB restore have no temperature field and must not reset the
 /// platform/workflow value). An invalid temperature is ignored with a
 /// warning and also keeps the stored value.
-///
-/// The write is atomic (issue #1703): the JSON is written to a sibling temp
-/// file created owner-only and exclusively (`O_CREAT|O_EXCL`, so a
-/// pre-planted symlink/file is never opened) and then renamed over `path`,
-/// so a crash or a concurrent reader never observes a truncated config (the
-/// failure mode `load_ai_config` warns about). On Unix the parent directory
-/// is fsynced after the rename to make the replacement durable.
 fn save_ai_config_to(
     path: &std::path::Path,
     kind: &str,
@@ -2839,15 +2869,8 @@ fn save_ai_config_to(
     model: Option<&str>,
     temperature: Option<f64>,
 ) {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).ok();
-    }
-    let api_key = match api_key {
-        Some(key) => key.to_string(),
-        None => read_stored_api_key(path),
-    };
-    let temperature = match temperature {
-        Some(value) if is_valid_temperature(value) => Some(value),
+    let stored_temperature = match temperature {
+        Some(value) if is_valid_temperature(value) => StoredTemperature::Replace(Some(value)),
         Some(value) => {
             tracing::warn!(
                 "Ignoring invalid AI temperature {value} for {} (must be a finite number between {} and {})",
@@ -2855,9 +2878,41 @@ fn save_ai_config_to(
                 crate::config::MIN_AI_TEMPERATURE,
                 crate::config::MAX_AI_TEMPERATURE
             );
-            read_stored_temperature(path)
+            StoredTemperature::Keep
         }
-        None => read_stored_temperature(path),
+        None => StoredTemperature::Keep,
+    };
+    save_ai_config_to_with(path, kind, api_key, api_url, model, stored_temperature);
+}
+
+/// Atomic config write shared by [`save_ai_config_to`] and
+/// [`save_ai_config_authoritative`].
+///
+/// The JSON is written to a sibling temp file created owner-only and
+/// exclusively (`O_CREAT|O_EXCL`, so a pre-planted symlink/file is never
+/// opened) and then renamed over `path`, so a crash or a concurrent reader
+/// never observes a truncated config (the failure mode `load_ai_config`
+/// warns about; issue #1703). On Unix the parent directory is fsynced after
+/// the rename to make the replacement durable.
+fn save_ai_config_to_with(
+    path: &std::path::Path,
+    kind: &str,
+    api_key: Option<&str>,
+    api_url: Option<&str>,
+    model: Option<&str>,
+    temperature: StoredTemperature,
+) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    let api_key = match api_key {
+        Some(key) => key.to_string(),
+        None if stored_provider_matches(path, kind) => read_stored_api_key(path),
+        None => String::new(),
+    };
+    let temperature = match temperature {
+        StoredTemperature::Keep => read_stored_temperature(path),
+        StoredTemperature::Replace(value) => value.filter(|value| is_valid_temperature(*value)),
     };
     let config = serde_json::json!({
         "provider": kind,
@@ -2935,10 +2990,21 @@ fn replace_existing_config(tmp: &std::path::Path, path: &std::path::Path) -> std
     }
 }
 
-#[cfg(windows)]
+/// Restore `bytes` to `path` after a failed replace: write a fresh owner-only
+/// temp file and rename it into place, so a failed write or rename never
+/// leaves an empty or truncated config at the destination (issue #1702
+/// review). The destination is absent when the Windows fallback calls this
+/// (`replace_existing_config` removed it), so the rename lands in one step.
+#[cfg(any(windows, test))]
 fn restore_config_bytes(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = create_private_file(path)?;
-    write_private_bytes(&mut file, path, bytes)
+    let tmp = write_private_temp_config(path, bytes)?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            remove_temp_file(&tmp);
+            Err(error)
+        }
+    }
 }
 
 /// Fsync the directory entry holding `path` after a rename on Unix, so the
@@ -3092,11 +3158,52 @@ fn read_stored_api_key(path: &std::path::Path) -> String {
         .unwrap_or_default()
 }
 
+/// The provider name currently stored at `path` (empty when absent/unreadable).
+fn read_stored_provider(path: &std::path::Path) -> String {
+    read_stored_json(path)
+        .and_then(|json| json["provider"].as_str().map(String::from))
+        .unwrap_or_default()
+}
+
+/// Whether a keyless save may keep the stored key: only when the stored
+/// config names the same provider (trimmed, case-insensitive). A provider
+/// switch must never persist one vendor's credential under another
+/// provider's name (issue #1702 review).
+fn stored_provider_matches(path: &std::path::Path, kind: &str) -> bool {
+    let stored = read_stored_provider(path);
+    let stored = stored.trim();
+    !stored.is_empty() && stored.eq_ignore_ascii_case(kind.trim())
+}
+
 /// The valid temperature currently stored at `path`, if any.
 fn read_stored_temperature(path: &std::path::Path) -> Option<f64> {
     read_stored_json(path)
         .and_then(|json| json.get("temperature").and_then(|value| value.as_f64()))
         .filter(|temperature| is_valid_temperature(*temperature))
+}
+
+/// Clear a persisted temperature while leaving provider, credential,
+/// endpoint, and model untouched. A no-op when the file has no temperature
+/// or does not name a known provider (never rewrite a config we cannot
+/// attribute). The platform config tier calls this when its authoritative
+/// temperature is unset while no provider is active (issue #1702 review).
+pub(crate) fn clear_persisted_temperature() {
+    let Some(saved) = load_ai_config() else {
+        return;
+    };
+    if saved.temperature.is_none() {
+        return;
+    }
+    let Ok(kind) = saved.provider.trim().parse::<ProviderKind>() else {
+        return;
+    };
+    save_ai_config_authoritative(
+        kind.as_str(),
+        None,
+        Some(&saved.api_url),
+        Some(&saved.model),
+        None,
+    );
 }
 
 /// The config file to read: the canonical path when it exists, else the
@@ -6384,7 +6491,7 @@ mod tests {
     }
 
     #[test]
-    fn save_ai_config_none_key_preserves_stored_key() {
+    fn save_ai_config_none_key_preserves_stored_key_only_for_the_same_provider() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ai_config.json");
         save_ai_config_to(
@@ -6395,22 +6502,131 @@ mod tests {
             Some("m1"),
             None,
         );
-        // Runtime reconfiguration without a key must not wipe the credential.
-        save_ai_config_to(&path, "openai", None, Some("https://y"), Some("m2"), None);
         let read = |p: &std::path::Path| -> serde_json::Value {
             serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
         };
+        // Runtime reconfiguration without a key must not wipe the credential
+        // while the provider stays the same.
+        save_ai_config_to(&path, "claude", None, Some("https://y"), Some("m2"), None);
         let after = read(&path);
-        assert_eq!(after["provider"], "openai");
+        assert_eq!(after["provider"], "claude");
         assert_eq!(
             after["api_key"], "sk-original",
-            "stored key must survive a keyless save"
+            "stored key must survive a keyless save for the same provider"
         );
         assert_eq!(after["api_url"], "https://y");
         assert_eq!(after["model"], "m2");
-        // An explicit empty key clears it.
+
+        // Switching providers without a key must never leave the old
+        // provider's credential under the new provider's name (issue #1702
+        // review): a later CLI run would send it to the new endpoint.
+        save_ai_config_to(&path, "openai", None, Some("https://gw"), Some("m3"), None);
+        let after = read(&path);
+        assert_eq!(after["provider"], "openai");
+        assert_eq!(
+            after["api_key"], "",
+            "a keyless save for another provider must clear the stored key"
+        );
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("sk-original")
+        );
+
+        // An explicit empty key clears it as well.
+        save_ai_config_to(&path, "openai", Some("sk-openai"), None, None, None);
         save_ai_config_to(&path, "openai", Some(""), None, None, None);
         assert_eq!(read(&path)["api_key"], "");
+    }
+
+    #[test]
+    fn save_ai_config_provider_match_is_trimmed_and_case_insensitive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai_config.json");
+        save_ai_config_to(&path, " Claude ", Some("sk-ant"), None, None, None);
+        assert_eq!(read_stored_provider(&path), " Claude ");
+        save_ai_config_to(&path, "claude", None, None, None, None);
+        assert_eq!(
+            read_stored_api_key(&path),
+            "sk-ant",
+            "case and surrounding whitespace are the same provider"
+        );
+        // An unreadable/empty stored provider never counts as a match.
+        std::fs::write(&path, r#"{"api_key":"sk-orphan"}"#).unwrap();
+        assert!(!stored_provider_matches(&path, "openai"));
+        save_ai_config_to(&path, "openai", None, None, None, None);
+        assert_eq!(read_stored_api_key(&path), "");
+        assert_eq!(read_stored_provider(&path), "openai");
+    }
+
+    #[test]
+    fn save_ai_config_authoritative_clears_temperature_on_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai_config.json");
+        save_ai_config_to(
+            &path,
+            "deepseek",
+            Some("sk-test"),
+            Some("https://api.example"),
+            Some("model-1"),
+            Some(0.25),
+        );
+        assert_eq!(load_ai_config_from(&path).unwrap().temperature, Some(0.25));
+
+        // Authoritative None clears the persisted temperature and keeps the
+        // same-provider credential, endpoint, and model.
+        save_ai_config_to_with(
+            &path,
+            "deepseek",
+            None,
+            Some("https://api.example"),
+            Some("model-1"),
+            StoredTemperature::Replace(None),
+        );
+        let loaded = load_ai_config_from(&path).unwrap();
+        assert_eq!(loaded.temperature, None);
+        assert_eq!(loaded.api_key, "sk-test");
+        assert_eq!(loaded.model, "model-1");
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(json["temperature"].is_null(), "cleared temperature is null");
+
+        // Authoritative Some writes the value.
+        save_ai_config_to_with(
+            &path,
+            "deepseek",
+            None,
+            None,
+            None,
+            StoredTemperature::Replace(Some(0.75)),
+        );
+        assert_eq!(load_ai_config_from(&path).unwrap().temperature, Some(0.75));
+    }
+
+    #[test]
+    fn restore_config_bytes_round_trips_and_leaves_no_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai_config.json");
+        let bytes = br#"{"provider":"claude","api_key":"sk-restore"}"#;
+        restore_config_bytes(&path, bytes).expect("restore writes the destination");
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .expect("read temp dir")
+            .map(|entry| {
+                entry
+                    .expect("dir entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, vec!["ai_config.json".to_string()]);
+
+        // A failed restore (unwritable location) reports the error and never
+        // leaves an empty or partial file at the destination.
+        let missing = dir.path().join("no-such-dir").join("ai_config.json");
+        assert!(restore_config_bytes(&missing, bytes).is_err());
+        assert!(!missing.exists());
     }
 
     #[cfg(unix)]
@@ -6455,7 +6671,7 @@ mod tests {
         );
         save_ai_config_to(
             &path,
-            "openai",
+            "claude",
             None,
             Some("https://second.example"),
             Some("model-2"),
@@ -6481,7 +6697,7 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).expect("read config"))
                 .expect("saved config is valid JSON");
-        assert_eq!(json["provider"], "openai");
+        assert_eq!(json["provider"], "claude");
         assert_eq!(json["api_key"], "sk-first");
         assert_eq!(json["api_url"], "https://second.example");
         assert_eq!(json["model"], "model-2");

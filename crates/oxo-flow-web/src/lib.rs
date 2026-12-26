@@ -332,10 +332,11 @@ pub async fn init_database() -> anyhow::Result<()> {
 
 /// Initialize the AI provider stack — shared startup step.
 ///
-/// Tier order: explicitly selected environment variables → at-rest-encryption
-/// notice → platform config file `[ai]` defaults → DB-persisted settings
-/// (highest durable tier; secrets in the file stay in env vars referenced by
-/// `api_key_env`, never inline). Issue #569: this sequence was previously
+/// Tier order: at-rest-encryption notice → environment registry init →
+/// platform config file `[ai]` defaults → DB-persisted settings (highest
+/// durable tier; secrets in the file stay in env vars referenced by
+/// `api_key_env`, never inline). An explicit `OXO_FLOW_AI_PROVIDER` wins over
+/// both persisted tiers. Issue #569: this sequence was previously
 /// standalone-binary-only, so `oxo-flow serve` and the desktop shell lost
 /// saved provider keys on every restart.
 ///
@@ -347,6 +348,11 @@ pub async fn init_database() -> anyhow::Result<()> {
 /// selection, so they no longer prevent the platform provider/model/temperature
 /// from applying (the bug fixed here); an explicit `OXO_FLOW_AI_PROVIDER`
 /// still wins over both persisted tiers.
+///
+/// The platform tier owns the sampling temperature: removing `[ai]` (or its
+/// `temperature` key) resets the runtime and persisted temperature to the
+/// provider default instead of resurrecting the previous value (issue #1702
+/// review).
 ///
 /// `OXO_FLOW_AI_PROVIDER=disabled` is pinned before any persisted tier
 /// runs: the DB and platform-config tiers may reconfigure credentials for
@@ -383,24 +389,27 @@ pub async fn init_ai_provider(platform_config: Option<&crate::config::WebConfig>
 /// the "empty means unset" contract (issue #1700): a whitespace-only
 /// `api_key_env` name is ignored, an unset/blank env value supplies no key,
 /// and blank `api_url`/`model` fields become `None`.
+///
+/// - `[ai] provider` set: that provider is configured with the file's
+///   endpoint, model, credential env, and authoritative temperature.
+/// - `[ai]` present without `provider`: the file's `api_key_env`, `api_url`,
+///   `model`, and authoritative temperature are applied on top of whichever
+///   provider the environment, saved-config, or auto-detection tiers
+///   selected (nothing is built when none is active).
+/// - no `[ai]` section at all: the previously applied platform temperature
+///   is cleared so resolution returns to the provider default.
 fn apply_platform_ai_config_tier(platform_config: Option<&crate::config::WebConfig>) {
-    let Some(cfg) = platform_config else {
-        return;
-    };
     if oxo_flow_ai::provider::explicit_env_provider().is_some() {
         return;
     }
-    let Some(provider) = cfg
-        .ai
-        .provider
-        .as_deref()
-        .map(str::trim)
-        .filter(|provider| !provider.is_empty())
-    else {
+    let registry = crate::ai_provider::AiProviderRegistry::global();
+    let Some(ai) = platform_config.and_then(|cfg| cfg.ai.as_ref()) else {
+        if let Err(e) = registry.clear_temperature() {
+            tracing::warn!("AI config file tier temperature reset rejected: {e}");
+        }
         return;
     };
-    let api_key = cfg
-        .ai
+    let api_key = ai
         .api_key_env
         .as_deref()
         .map(str::trim)
@@ -417,16 +426,25 @@ fn apply_platform_ai_config_tier(platform_config: Option<&crate::config::WebConf
             .filter(|value| !value.is_empty())
             .map(String::from)
     };
-    let api_url = trimmed_optional(&cfg.ai.api_url);
-    let model = trimmed_optional(&cfg.ai.model);
-    if let Err(e) = crate::ai_provider::AiProviderRegistry::global().reconfigure(
-        provider,
-        api_key,
-        api_url,
-        model,
-        cfg.ai.temperature,
-    ) {
-        tracing::warn!("AI config file tier rejected: {e}");
+    let api_url = trimmed_optional(&ai.api_url);
+    let model = trimmed_optional(&ai.model);
+    let provider = ai
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|provider| !provider.is_empty());
+    let applied = match provider {
+        Some(provider) => registry
+            .reconfigure_authoritative(provider, api_key, api_url, model, ai.temperature)
+            .map(|()| true),
+        None => registry.override_active_provider(api_key, api_url, model, ai.temperature),
+    };
+    match applied {
+        Ok(false) => tracing::info!(
+            "AI config file tier has no provider and no provider is active — [ai] endpoint/model/temperature overrides were not applied"
+        ),
+        Ok(true) => {}
+        Err(e) => tracing::warn!("AI config file tier rejected: {e}"),
     }
 }
 
@@ -458,8 +476,8 @@ pub async fn start_server_with_mode(
         tracing::warn!("Failed to initialize structured logging: {e}");
     }
 
-    // Initialize AI provider (env → DB → config file tiers; shared with the
-    // standalone binary via the hoisted helper — issue #569).
+    // Initialize AI provider (env → platform config file → DB tiers; shared
+    // with the standalone binary via the hoisted helper — issue #569).
     crate::init_ai_provider(platform_config.as_ref()).await;
 
     // Normalize defensively: axum's nest() panics on a mount path without a

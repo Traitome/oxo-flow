@@ -9,6 +9,13 @@
 //! export must not block DB restore, and blank platform fields follow the
 //! "empty means unset" contract.
 //!
+//! Review findings pinned by steps 9–12: a provider-less `[ai]` still
+//! applies its endpoint/model/temperature/credential over the active
+//! provider; removing `[ai] temperature` or the whole `[ai]` section resets
+//! the runtime and persisted temperature to the provider default (settings
+//! saves never resurrect it); and a platform provider switch never persists
+//! one provider's API key under another provider's name.
+//!
 //! One test in a dedicated binary: env mutation, the storage backend, and
 //! the AI registry are process-global.
 
@@ -409,6 +416,270 @@ temperature = 0.9
     assert_eq!(active.name(), "deepseek");
     assert_eq!(active.model().as_deref(), Some("explicit-env-model"));
     assert_eq!(active.temperature(), None);
+
+    // ── 9. Provider-less [ai] applies over the auto-detected provider ──
+    // Review finding: `[ai] temperature` (and api_url/model/api_key_env) used
+    // to be silently ignored unless `[ai].provider` was also set.
+    // SAFETY: single-threaded test process.
+    unsafe {
+        std::env::remove_var("OXO_FLOW_AI_PROVIDER");
+        std::env::remove_var("DEEPSEEK_API_KEY");
+        std::env::remove_var("OXO_FLOW_AI_MODEL");
+        std::env::remove_var("ANTHROPIC_AUTH_TOKEN");
+        std::env::remove_var("OLLAMA_HOST");
+    }
+    clear_config_rows().await;
+    let providerless: WebConfig = toml::from_str(
+        r#"
+[ai]
+api_url = "https://platform-auto.example/v1"
+model = "auto-model"
+temperature = 0.4
+api_key_env = "PLATFORM_AI_KEY"
+"#,
+    )
+    .expect("provider-less platform config parses");
+    oxo_flow_web::init_ai_provider(Some(&providerless)).await;
+    let config = oxo_flow_ai::AI
+        .config()
+        .expect("registry config after provider-less tier");
+    assert_eq!(
+        config.provider,
+        ProviderKind::OpenAi,
+        "the auto-detected OPENAI_API_KEY provider stays selected"
+    );
+    assert_eq!(config.model.as_deref(), Some("auto-model"));
+    assert_eq!(
+        config.api_url.as_deref(),
+        Some("https://platform-auto.example/v1")
+    );
+    assert_eq!(config.api_key.as_deref(), Some("sk-platform-key"));
+    assert_eq!(
+        config.temperature,
+        Some(0.4),
+        "provider-less [ai] temperature must apply"
+    );
+    let active = oxo_flow_ai::AI
+        .provider()
+        .expect("active provider after provider-less tier");
+    assert_eq!(active.name(), "openai");
+    assert_eq!(active.model().as_deref(), Some("auto-model"));
+    assert_eq!(active.temperature(), Some(0.4));
+    match &active {
+        oxo_flow_ai::provider::AiProvider::OpenAi(backend) => {
+            assert_eq!(
+                backend.api_key, "sk-platform-key",
+                "api_key_env overrides the auto-detected credential"
+            );
+            assert_eq!(
+                backend.api_url, "https://platform-auto.example/v1/chat/completions",
+                "provider-less api_url override is normalized to the chat endpoint"
+            );
+        }
+        other => panic!("expected an OpenAI backend, got {}", other.name()),
+    }
+    let persisted = read_persisted_ai_config();
+    assert_eq!(persisted["provider"], "openai");
+    assert_eq!(persisted["temperature"], 0.4);
+
+    // ── 10. Removing [ai] temperature clears the persisted temperature ──
+    // Review finding: an unset platform temperature used to fall back to the
+    // old persisted value, so there was no reset path short of hand-editing
+    // the JSON file. A persisted CLI config with its own key + temperature
+    // makes the saved tier active on restart (init_from_env).
+    std::fs::write(
+        common::ai_config_path(),
+        serde_json::to_string_pretty(&json!({
+            "provider": "openai",
+            "api_key": "sk-persisted-cli",
+            "api_url": "",
+            "model": "cli-model",
+            "temperature": 0.35,
+        }))
+        .expect("serialize persisted config"),
+    )
+    .expect("seed persisted config");
+    let with_temperature: WebConfig =
+        toml::from_str("[ai]\ntemperature = 0.6\n").expect("temperature-only [ai] parses");
+    oxo_flow_web::init_ai_provider(Some(&with_temperature)).await;
+    let config = oxo_flow_ai::AI
+        .config()
+        .expect("registry config after temperature-only tier");
+    assert_eq!(config.provider, ProviderKind::OpenAi);
+    assert_eq!(config.temperature, Some(0.6));
+    let active = oxo_flow_ai::AI.provider().expect("active provider");
+    assert_eq!(active.temperature(), Some(0.6));
+    match &active {
+        oxo_flow_ai::provider::AiProvider::OpenAi(backend) => {
+            assert_eq!(
+                backend.api_key, "sk-persisted-cli",
+                "the saved-config credential stays active"
+            );
+            assert_eq!(backend.model, "cli-model");
+        }
+        other => panic!("expected an OpenAI backend, got {}", other.name()),
+    }
+    let persisted = read_persisted_ai_config();
+    assert_eq!(persisted["temperature"], 0.6);
+    assert_eq!(
+        persisted["api_key"], "sk-persisted-cli",
+        "same-provider persistence keeps the stored key"
+    );
+    assert_eq!(
+        persisted["model"], "cli-model",
+        "absent model overrides keep the stored model"
+    );
+
+    // Removing the `temperature` key resets runtime and persisted values.
+    let provider_only: WebConfig =
+        toml::from_str("[ai]\nprovider = \"openai\"\n").expect("provider-only [ai] parses");
+    oxo_flow_web::init_ai_provider(Some(&provider_only)).await;
+    let config = oxo_flow_ai::AI
+        .config()
+        .expect("registry config after reset");
+    assert_eq!(
+        config.temperature, None,
+        "removing [ai] temperature must reset the runtime temperature"
+    );
+    assert_eq!(
+        oxo_flow_ai::AI
+            .provider()
+            .expect("active provider after reset")
+            .temperature(),
+        None
+    );
+    let persisted = read_persisted_ai_config();
+    assert!(
+        persisted["temperature"].is_null(),
+        "removing [ai] temperature must clear the persisted value: {persisted}"
+    );
+    assert_eq!(persisted["api_key"], "sk-persisted-cli");
+
+    // A later settings save (field-less temperature) must not resurrect it.
+    let app = server::build_router("personal");
+    let (status, saved) = request_json(
+        &app,
+        "PUT",
+        "/api/ai/config/server",
+        json!({
+            "provider": "openai",
+            "api_key": "sk-settings-after-reset",
+            "api_url": "https://reset.example/v1",
+            "model": "reset-model",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let config = oxo_flow_ai::AI
+        .config()
+        .expect("registry config after settings save");
+    assert_eq!(
+        config.temperature, None,
+        "settings save must not resurrect a cleared temperature"
+    );
+    assert!(read_persisted_ai_config()["temperature"].is_null());
+
+    // Removing the whole [ai] section clears the temperature too, even when
+    // the persisted file (CLI tier) still carries the old value.
+    std::fs::write(
+        common::ai_config_path(),
+        serde_json::to_string_pretty(&json!({
+            "provider": "openai",
+            "api_key": "sk-persisted-cli",
+            "api_url": "",
+            "model": "cli-model",
+            "temperature": 0.35,
+        }))
+        .expect("serialize persisted config"),
+    )
+    .expect("seed persisted config");
+    let with_temperature: WebConfig =
+        toml::from_str("[ai]\nprovider = \"openai\"\ntemperature = 0.55\n")
+            .expect("provider+temperature [ai] parses");
+    oxo_flow_web::init_ai_provider(Some(&with_temperature)).await;
+    assert_eq!(
+        oxo_flow_ai::AI.config().expect("config").temperature,
+        Some(0.55)
+    );
+    let no_ai_section: WebConfig =
+        toml::from_str("[server]\nport = 3000\n").expect("server-only config parses");
+    oxo_flow_web::init_ai_provider(Some(&no_ai_section)).await;
+    assert_eq!(
+        oxo_flow_ai::AI.config().expect("config").temperature,
+        None,
+        "an absent [ai] section resets the platform temperature"
+    );
+    assert_eq!(
+        oxo_flow_ai::AI
+            .provider()
+            .expect("active provider")
+            .temperature(),
+        None
+    );
+    assert!(read_persisted_ai_config()["temperature"].is_null());
+
+    // ── 11. A platform provider switch never persists another provider's key ──
+    // Review finding: the platform tier reconfigured with `api_key: None`,
+    // and the writer kept the stored key regardless of provider, leaving a
+    // Claude credential under `"provider": "openai"` where a later CLI run
+    // would send it to the gateway.
+    // Clear the DB row saved in step 10 so the platform tier is the only
+    // persisted tier for this scenario (DB restore intentionally outranks it).
+    clear_config_rows().await;
+    std::fs::write(
+        common::ai_config_path(),
+        serde_json::to_string_pretty(&json!({
+            "provider": "claude",
+            "api_key": "sk-ant-stored",
+            "api_url": "",
+            "model": "",
+            "temperature": null,
+        }))
+        .expect("serialize persisted config"),
+    )
+    .expect("seed persisted config");
+    let switched: WebConfig = toml::from_str(
+        r#"
+[ai]
+provider = "openai"
+api_url = "https://gateway.example/v1"
+api_key_env = "PLATFORM_AI_KEY"
+temperature = 0.3
+"#,
+    )
+    .expect("switching platform config parses");
+    oxo_flow_web::init_ai_provider(Some(&switched)).await;
+    let config = oxo_flow_ai::AI
+        .config()
+        .expect("registry config after provider switch");
+    assert_eq!(config.provider, ProviderKind::OpenAi);
+    assert_eq!(
+        config.api_key.as_deref(),
+        Some("sk-platform-key"),
+        "the platform credential comes from api_key_env"
+    );
+    let active = oxo_flow_ai::AI.provider().expect("active provider");
+    match &active {
+        oxo_flow_ai::provider::AiProvider::OpenAi(backend) => {
+            assert_eq!(backend.api_key, "sk-platform-key");
+        }
+        other => panic!("expected an OpenAI backend, got {}", other.name()),
+    }
+    let persisted = read_persisted_ai_config();
+    assert_eq!(persisted["provider"], "openai");
+    assert_eq!(persisted["temperature"], 0.3);
+    assert_eq!(
+        persisted["api_key"], "",
+        "a provider switch must clear the stored key: {persisted}"
+    );
+    let file_text = std::fs::read_to_string(common::ai_config_path()).expect("persisted config");
+    assert!(
+        !file_text.contains("sk-ant-stored"),
+        "the Claude credential must not survive under the openai provider: {file_text}"
+    );
+    let loaded = oxo_flow_ai::provider::load_ai_config().expect("persisted config loads");
+    assert_eq!(loaded.provider, "openai");
+    assert_eq!(loaded.api_key, "");
 
     let _ = std::fs::remove_dir_all(&home);
 }

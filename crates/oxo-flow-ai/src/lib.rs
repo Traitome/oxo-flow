@@ -203,22 +203,40 @@ impl AiRegistry {
     ///
     /// Useful for web-based settings pages that persist AI config.
     ///
+    /// `config.temperature: None` preserves the active runtime temperature,
+    /// falling back to the persisted config file when this registry has none
+    /// yet — settings saves and DB restore have no temperature field (issue
+    /// #1702). Use [`reconfigure_authoritative`](Self::reconfigure_authoritative)
+    /// when an absent temperature must instead clear the previous value.
+    ///
     /// An explicit `OXO_FLOW_AI_PROVIDER=disabled` pin outranks every
     /// runtime tier, so reconfiguration is refused while it is set — no
     /// settings save, startup tier, or future caller can resurrect a
     /// disabled registry (and the refusal happens before
     /// `~/.oxo-flow/ai_config.json` is rewritten).
     pub fn reconfigure(&self, config: AiConfig) -> Result<(), AiError> {
-        self.reconfigure_with_pin(config, provider_pinned_disabled())
+        self.reconfigure_with_pin(config, provider_pinned_disabled(), false)
+    }
+
+    /// Reconfigure with an authoritative temperature: `Some(t)` sets it and
+    /// `None` clears the active and persisted temperature so the provider
+    /// default applies. Used by the web platform-config tier, where removing
+    /// `[ai] temperature` is the documented reset (issue #1702 review);
+    /// [`reconfigure`](Self::reconfigure) keeps the previous value instead.
+    pub fn reconfigure_authoritative(&self, config: AiConfig) -> Result<(), AiError> {
+        self.reconfigure_with_pin(config, provider_pinned_disabled(), true)
     }
 
     /// [`reconfigure`](Self::reconfigure) against an explicit pin state —
     /// the testable core. `oxo-flow-ai` forbids `unsafe`, so the pin is
     /// injected instead of mutating the process environment in tests.
+    /// `authoritative_temperature` selects the temperature policy: `false`
+    /// preserves a previous/persisted value on `None`, `true` clears it.
     fn reconfigure_with_pin(
         &self,
         mut config: AiConfig,
         pinned_disabled: bool,
+        authoritative_temperature: bool,
     ) -> Result<(), AiError> {
         if pinned_disabled {
             return Err(AiError::DisabledByEnv);
@@ -235,7 +253,7 @@ impl AiRegistry {
                     ),
                 });
             }
-        } else {
+        } else if !authoritative_temperature {
             // Web settings/DB restore reconfigure with no temperature field
             // (issue #1702). Preserve the active runtime value, falling back
             // to the persisted config file when this registry has none yet
@@ -265,17 +283,169 @@ impl AiRegistry {
 
         // Persist to disk for survival across restarts
         if let Ok(cfg) = self.config() {
-            provider::save_ai_config(
-                &format!("{:?}", cfg.provider).to_lowercase(),
-                // `None` keeps the key already on disk: runtime reconfiguration
-                // must not destroy a credential the user saved earlier.
-                None,
-                cfg.api_url.as_deref(),
-                cfg.model.as_deref(),
-                cfg.temperature,
-            );
+            let kind = cfg.provider.as_str();
+            // `None` keeps the key already on disk only while the stored
+            // config names the same provider: runtime reconfiguration must
+            // not destroy a credential the user saved earlier, and must
+            // never leave one provider's key under another provider's name.
+            if authoritative_temperature {
+                provider::save_ai_config_authoritative(
+                    kind,
+                    None,
+                    cfg.api_url.as_deref(),
+                    cfg.model.as_deref(),
+                    cfg.temperature,
+                );
+            } else {
+                provider::save_ai_config(
+                    kind,
+                    None,
+                    cfg.api_url.as_deref(),
+                    cfg.model.as_deref(),
+                    cfg.temperature,
+                );
+            }
         }
 
+        Ok(())
+    }
+
+    /// Apply config-tier overrides (`api_key`, `api_url`, `model`) on top of
+    /// the provider selected by the environment, saved-config, or detection
+    /// tiers, without naming a provider kind — the platform `[ai]` section
+    /// with no `provider` (issue #1702 review). The temperature is
+    /// authoritative, as in
+    /// [`reconfigure_authoritative`](Self::reconfigure_authoritative).
+    ///
+    /// Returns `Ok(true)` when a usable provider was overridden. `Ok(false)`
+    /// means no overridable provider is active (Noop or a scripted test
+    /// backend): the overrides name no provider, so nothing is built, but an
+    /// authoritative `None` temperature still clears the persisted value.
+    /// Refused while `OXO_FLOW_AI_PROVIDER=disabled` pins the process (and
+    /// the pin guard runs before any state change or config write).
+    pub fn override_active_provider(
+        &self,
+        api_key: Option<String>,
+        api_url: Option<String>,
+        model: Option<String>,
+        temperature: Option<f64>,
+    ) -> Result<bool, AiError> {
+        self.override_active_provider_with(
+            api_key,
+            api_url,
+            model,
+            temperature,
+            provider_pinned_disabled(),
+        )
+    }
+
+    /// [`override_active_provider`](Self::override_active_provider) against
+    /// an explicit pin state — the testable core.
+    fn override_active_provider_with(
+        &self,
+        api_key: Option<String>,
+        api_url: Option<String>,
+        model: Option<String>,
+        temperature: Option<f64>,
+        pinned_disabled: bool,
+    ) -> Result<bool, AiError> {
+        if pinned_disabled {
+            return Err(AiError::DisabledByEnv);
+        }
+        if let Some(value) = temperature
+            && !is_valid_temperature(value)
+        {
+            return Err(AiError::Config {
+                message: format!(
+                    "AI temperature {value} must be a finite number between {} and {}",
+                    config::MIN_AI_TEMPERATURE,
+                    config::MAX_AI_TEMPERATURE
+                ),
+            });
+        }
+        let active = self.provider().unwrap_or(AiProvider::Noop);
+        // Only a real backend (claude/openai/deepseek/ollama) can be
+        // overridden; Noop has nothing to build from and a scripted test
+        // provider stays untouched.
+        let Ok(kind) = active.name().parse::<ProviderKind>() else {
+            // An authoritative unset temperature still resets the persisted
+            // value when no provider is active. The persisted config belongs
+            // to the saved/CLI tier here (not a provider this call overrode),
+            // so its credential, endpoint, and model stay untouched.
+            if temperature.is_none() {
+                provider::clear_persisted_temperature();
+            }
+            return Ok(false);
+        };
+        let provider = active
+            .with_config_overrides(api_key.clone(), api_url.clone(), model.clone())?
+            .with_temperature(temperature);
+        let mut config = self.config().unwrap_or_default();
+        config.enabled = true;
+        config.provider = kind;
+        config.api_key = api_key;
+        // The snapshot records the overrides as configured (not the
+        // backend's resolved defaults), matching the explicit-provider path;
+        // status surfaces still report the active backend's model.
+        config.model = model.clone();
+        config.api_url = api_url.clone();
+        config.temperature = temperature;
+        if let Ok(mut p) = self.provider.write() {
+            *p = Some(provider);
+        }
+        if let Ok(mut c) = self.config.write() {
+            *c = config;
+        }
+        // Absent overrides keep the stored endpoint/model of the SAME
+        // provider; the stored key is kept by the writer under the same rule.
+        let same_provider = provider::load_ai_config()
+            .filter(|saved| saved.provider.trim().eq_ignore_ascii_case(kind.as_str()));
+        let persisted_url =
+            api_url.or_else(|| same_provider.as_ref().map(|saved| saved.api_url.clone()));
+        let persisted_model =
+            model.or_else(|| same_provider.as_ref().map(|saved| saved.model.clone()));
+        provider::save_ai_config_authoritative(
+            kind.as_str(),
+            None,
+            persisted_url.as_deref(),
+            persisted_model.as_deref(),
+            temperature,
+        );
+        Ok(true)
+    }
+
+    /// Clear the sampling temperature on the active provider without
+    /// touching its provider, credential, endpoint, or model, and drop any
+    /// persisted temperature so the provider default applies. Used when the
+    /// web platform config has no `[ai]` section at all: the platform tier
+    /// owns the server's temperature, so its absence resets the previous
+    /// platform value (issue #1702 review).
+    ///
+    /// Returns `Err(AiError::DisabledByEnv)` while
+    /// `OXO_FLOW_AI_PROVIDER=disabled` pins the process (before any write).
+    pub fn clear_temperature(&self) -> Result<(), AiError> {
+        self.clear_temperature_with_pin(provider_pinned_disabled())
+    }
+
+    /// [`clear_temperature`](Self::clear_temperature) against an explicit
+    /// pin state — the testable core.
+    fn clear_temperature_with_pin(&self, pinned_disabled: bool) -> Result<(), AiError> {
+        if pinned_disabled {
+            return Err(AiError::DisabledByEnv);
+        }
+        let active = self.provider().unwrap_or(AiProvider::Noop);
+        if let Ok(kind) = active.name().parse::<ProviderKind>() {
+            let provider = active.with_temperature(None);
+            if let Ok(mut p) = self.provider.write() {
+                *p = Some(provider);
+            }
+            if let Ok(mut c) = self.config.write() {
+                c.enabled = true;
+                c.provider = kind;
+                c.temperature = None;
+            }
+        }
+        provider::clear_persisted_temperature();
         Ok(())
     }
 
@@ -369,7 +539,7 @@ mod tests {
             ..AiConfig::default()
         };
         assert!(matches!(
-            reg.reconfigure_with_pin(config, true),
+            reg.reconfigure_with_pin(config.clone(), true, false),
             Err(AiError::DisabledByEnv)
         ));
         assert!(!reg.is_enabled());
@@ -377,5 +547,61 @@ mod tests {
             reg.provider().unwrap_or(AiProvider::Noop).name(),
             "disabled"
         );
+        // The authoritative variant obeys the same pin guard, and
+        // override_active_provider refuses before any state change too.
+        assert!(matches!(
+            reg.reconfigure_with_pin(config.clone(), true, true),
+            Err(AiError::DisabledByEnv)
+        ));
+        assert!(matches!(
+            reg.override_active_provider_with(
+                Some("sk-must-not-activate".into()),
+                None,
+                Some("gpt-4o".into()),
+                Some(0.5),
+                true,
+            ),
+            Err(AiError::DisabledByEnv)
+        ));
+        assert!(!reg.is_enabled());
+    }
+
+    #[test]
+    fn override_active_provider_rejects_invalid_temperature_without_persisting() {
+        // A non-finite temperature must be refused at the boundary before
+        // any provider/config write (the registry is empty and stays so).
+        let reg = AiRegistry::new();
+        assert!(matches!(
+            reg.override_active_provider_with(None, None, None, Some(f64::NAN), false),
+            Err(AiError::Config { .. })
+        ));
+        assert!(matches!(
+            reg.reconfigure_with_pin(
+                AiConfig {
+                    enabled: true,
+                    provider: ProviderKind::Ollama,
+                    provider_explicit: true,
+                    temperature: Some(3.5),
+                    ..AiConfig::default()
+                },
+                false,
+                true,
+            ),
+            Err(AiError::Config { .. })
+        ));
+        assert!(!reg.is_enabled());
+    }
+
+    #[test]
+    fn clear_temperature_refuses_a_pinned_registry() {
+        let reg = AiRegistry::new();
+        assert!(matches!(
+            reg.clear_temperature_with_pin(true),
+            Err(AiError::DisabledByEnv)
+        ));
+        assert!(!reg.is_enabled());
+        // Unpinned, an unconfigured registry clears without error.
+        reg.clear_temperature_with_pin(false)
+            .expect("clear on an empty registry is a no-op");
     }
 }

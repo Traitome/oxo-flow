@@ -335,9 +335,18 @@ endpoint URL or upstream body); the actions run under
 {
   "provider": "deepseek",
   "model": "deepseek-v4-pro",
-  "api_key": "sk-<YOUR-KEY>"
+  "api_key": "sk-<YOUR-KEY>",
+  "api_url": "",
+  "temperature": 0.2
 }
 ```
+
+`temperature` (optional, finite 0–2) is the sampling temperature this
+saved tier applies; absent or `null` means the provider default. The web
+server persists it and keeps it across settings saves and DB restores;
+only the platform config file's absent `temperature` resets it. When a
+save carries no API key, the stored key is kept only while the provider
+stays the same — switching providers clears it.
 
 Set `OXO_FLOW_AI_CONFIG` to an explicit file path to redirect this location
 for both reads and writes. It is the hermetic knob for tests and CI: while it
