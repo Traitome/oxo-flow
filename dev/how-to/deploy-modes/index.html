@@ -5689,13 +5689,26 @@ Choose the mode that fits your team size and infrastructure.</p>
 </span></code></pre></div>
 <div class="admonition warning">
 <p class="admonition-title">Personal mode in a container</p>
-<p>Personal mode always binds loopback (it refuses <code>--host 0.0.0.0</code>, see the
-startup warning), so <code>docker run -p 3000:3000</code> is not reachable: the
-container serves its own <code>127.0.0.1:3000</code> while the published port resolves
-to the container's network IP. Run the container with <code>--network host</code>
-(<code>OXO_FLOW_PORT</code> then names the host port), or use team mode with published
-ports. The <code>docker compose</code> defaults already select team mode for this
-reason.</p>
+<p>Personal mode always binds loopback: it forces loopback <code>127.0.0.1</code> with a
+startup warning instead of binding <code>0.0.0.0</code>, so <code>docker run -p 3000:3000</code>
+in personal mode is not reachable: the container serves its own
+<code>127.0.0.1:3000</code> while the published port resolves to the container's
+network IP. Run the container with <code>--network host</code> (<code>OXO_FLOW_PORT</code> then
+names the host port), or use team mode with published ports. The
+<code>docker compose</code> defaults already select team mode for this reason (the
+Docker image runs the standalone <code>oxo-flow-web</code> binary with
+<code>OXO_FLOW_MODE=team</code>).</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title">Two entry points, two default bind addresses</p>
+<p><code>oxo-flow serve</code> defaults to <code>127.0.0.1:8080</code> (a local-first CLI
+workflow); the standalone <code>oxo-flow-web</code> binary — the Docker image's
+entrypoint — defaults to <code>0.0.0.0:3000</code> so a published container port is
+reachable. The difference is intentional. Both entry points share the same
+<code>effective_bind_host</code> rule: personal mode forces loopback <code>127.0.0.1</code> with
+a startup warning when a non-loopback <code>--host</code> is given, team/HPC bind the
+configured <code>--host</code>, and <code>OXO_FLOW_DEV_MODE=1</code> refuses to start on a
+non-loopback host.</p>
 </div>
 <h2 id="mode-2-team">Mode 2: Team<a class="headerlink" href="#mode-2-team" title="Permanent link">#</a></h2>
 <p><strong>Use when</strong>: Multiple users share a server or cloud instance.</p>
@@ -5753,9 +5766,11 @@ automatic fallback chain between mechanisms.</p>
 <p><strong>User management</strong>: beyond the env-var credentials, accounts created on
 the <strong>Users</strong> page (or <code>POST /api/users</code>) carry a bcrypt-hashed password in
 the database and sign in through the same <code>/api/auth/login</code> endpoint.
-State-changing requests write an audit entry visible on the <strong>Audit</strong> page
-or through <code>GET /api/audit</code>, with the acting user and recorded outcome. The
-entry's durability is explicit per action:</p>
+Audited state-changing requests write an audit entry visible on the <strong>Audit</strong>
+page or through <code>GET /api/audit</code>, with the acting user and recorded outcome.
+Explicitly read-only computation POSTs (pipeline validate/parse/DAG/lint/…,
+data analysis, report ask/visualize) are not recorded — they mutate nothing.
+The entry's durability is explicit per action:</p>
 <ul>
 <li><strong>Security-relevant actions</strong> — authentication attempts, user/role
   changes, machine-key changes, run creation and lifecycle control,
@@ -5763,9 +5778,10 @@ entry's durability is explicit per action:</p>
   connection secrets, webhook configuration, and license upload — <strong>fail
   closed</strong>: if the row cannot be written the request answers
   <code>500 AUDIT_WRITE_FAILED</code> instead of acknowledging the action.</li>
-<li><strong>Informational mutations</strong> — AI generation, parsing/validation, DAG
-  edits, chat, and pipeline create/update/fork — log a warning and still
-  answer normally if the write fails.</li>
+<li><strong>Informational mutations</strong> — AI provider calls (translate/explain/
+  interpret/optimize/test), DAG edits, chat, and pipeline
+  create/update/fork — log a warning and still answer normally if the write
+  fails.</li>
 </ul>
 <p>The audit row is written <strong>ahead</strong> of the handler (a durable <code>pending</code> intent)
 and finalized with the observed outcome after it, so a crash
@@ -5775,7 +5791,7 @@ applied</strong> — verify the affected resource before retrying, since a blind
 can duplicate the effect. Successful sign-ins are a handler-owned REQUIRED row
 (the middleware only sees the pre-auth request and would misattribute it);
 the session is persisted before the audit write, so a login <code>500</code> means a
-session token may already have been minted. For every mutation the
+session token may already have been minted. For every audited mutation the
 middleware handles, the structured event stream emits an <code>audit</code> event even
 when the database insert fails. Do not treat a missing entry as proof that
 no action occurred; check the structured event stream as well. The trail

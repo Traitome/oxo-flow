@@ -5659,6 +5659,20 @@
 </tr>
 </tbody>
 </table>
+<div class="admonition note">
+<p class="admonition-title">Bind address and personal mode</p>
+<p><code>oxo-flow serve</code> defaults to <code>127.0.0.1:8080</code>. Personal mode always binds
+loopback: when <code>--host</code> names a non-loopback address (for example
+<code>0.0.0.0</code>), the server <strong>forces <code>127.0.0.1</code> and logs a startup warning</strong>
+instead of binding the requested address (it does not exit). Team and HPC
+modes bind the configured <code>--host</code> — pass <code>--host 0.0.0.0</code> to expose the
+server (authentication is required in both modes). With
+<code>OXO_FLOW_DEV_MODE=1</code>, a non-loopback <code>--host</code> is refused at startup.</p>
+<p>The standalone <code>oxo-flow-web</code> binary — the Docker image's entrypoint —
+defaults to <code>0.0.0.0:3000</code> instead (intentional: a published container
+port must be reachable), and shares the same <code>effective_bind_host</code>
+loopback forcing for personal mode.</p>
+</div>
 <hr />
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <h3 id="start-with-defaults">Start with defaults<a class="headerlink" href="#start-with-defaults" title="Permanent link">#</a></h3>

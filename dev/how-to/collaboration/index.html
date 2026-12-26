@@ -5566,9 +5566,11 @@ revisions). In the editor's History tab you can load any snapshot into
 the editor or roll back — rollback preserves the current version as a new
 revision, so nothing is ever lost.</p>
 <h2 id="audit-trail">Audit Trail<a class="headerlink" href="#audit-trail" title="Permanent link">#</a></h2>
-<p>Every state-changing API call (fork, share, import, run, …) is recorded by
-the audit middleware — any non-GET request lands in <code>audit_logs</code> with the
-acting user, method+path, and result. View audit logs via
+<p>Every audited state-changing API call (fork, share, import, run, …) is
+recorded by the audit middleware — an audited non-GET request lands in
+<code>audit_logs</code> with the acting user, method+path, and result. Read-only
+computation POSTs (pipeline validate/parse/DAG/lint/…, data analysis, report
+ask/visualize) are not recorded. View audit logs via
 <code>GET /api/audit?days=7</code>.</p>
 
 

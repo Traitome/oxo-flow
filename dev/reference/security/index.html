@@ -5942,7 +5942,7 @@ app, pinned by the <code>base_path_mount_headers</code> integration test.</p>
 <hr />
 <h2 id="layer-6-audit-trail-integrity">Layer 6 — Audit Trail Integrity<a class="headerlink" href="#layer-6-audit-trail-integrity" title="Permanent link">#</a></h2>
 <p>The web server's audit trail is tamper-evident, not just append-intended.
-Every state-changing request writes its <code>pending</code> audit row
+Every audited state-changing request writes its <code>pending</code> audit row
 ahead of the mutation and finalizes it afterwards; each of those writes also
 appends an immutable event to a SHA-256 hash chain (<code>audit_chain</code> plus a
 one-row head) <strong>in the same transaction</strong>. Each event links to its
