@@ -11,14 +11,14 @@ oxo-flow ai explain wf.oxoflow
 
 ## 自检退出语义（`ai test`） {#self-test-exit-semantics-ai-test}
 
-`ai test` 运行三项检查——连通性（`OK`）、工作流生成（包含 `[workflow]` 与 `[[rules]]` 的 TOML），以及对一个简单工作流的清单审计——**仅当三项全部 PASS 时才以 0 退出**：
+`ai test` 运行三项检查——连通性（`OK`）、工作流生成（包含 `[workflow]` 与 `[[rules]]` 的 TOML），以及对一个两规则小工作流的清单审计——**仅当三项全部 PASS 时才以 0 退出**：
 
 - 回复只有以 `PASS` 一词开头（例如 `PASS` 或 `PASS — ...`）且不包含独立的 `FAIL` token 时才算 **PASS**。`PASSED` 和 `This run did NOT PASS` 都**不**通过。
 - 显式的 `FAIL` token（清单提示词要求以 `FAIL: <reason>` 作答）即为失败。
 - 其他任何回复都是 **WARN**——不算通过。任何 FAIL、WARN 或提供方错误都会让命令以非零退出并输出 `Self-test failed: N/3 passed, F failed, W warning(s).`；只有干净通过时才输出 `All 3 tests passed.`
 - 提供方调用错误会打印脱敏后的原因（仅类别——不含端点 URL 或上游响应体）并以非零退出。
 
-分析检查会发送一份 schema 清单（带非空 `name` 的 `[workflow]`、`[[rules]]`、每条规则的 `name`/`output`/`shell`、依赖声明，以及含 `threads`/`memory` 的 `[rules.resources]`），使模型有可审计的契约可依，而非凭空猜测。
+分析检查会发送一份 schema 清单（带非空 `name` 的 `[workflow]`、`[[rules]]`、每条规则的 `name`/`output`/`shell`、依赖声明，以及含 `threads`/`memory` 的 `[rules.resources]`），使模型有可审计的契约可依，而非凭空猜测。被审计的工作流包含两条规则，并同时用显式 `depends_on` 和匹配的 input/output 文件双向接线，使依赖项真正可验证；单规则工作流没有依赖可声明，清单对此有明确说明。
 
 ## 选项 {#options}
 

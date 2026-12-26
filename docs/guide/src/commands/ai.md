@@ -13,7 +13,7 @@ oxo-flow ai explain wf.oxoflow
 
 `ai test` runs three checks — connectivity (`OK`), workflow generation
 (TOML containing `[workflow]` and `[[rules]]`), and a checklist audit of a
-trivial workflow — and **exits 0 only when all three checks PASS**:
+small two-rule workflow — and **exits 0 only when all three checks PASS**:
 
 - A reply is **PASS** only when it starts with the word `PASS` (e.g. `PASS`
   or `PASS — ...`) and contains no standalone `FAIL` token. `PASSED` and
@@ -30,7 +30,10 @@ trivial workflow — and **exits 0 only when all three checks PASS**:
 The analysis check sends a schema checklist (`[workflow]` with `name`,
 `[[rules]]`, per-rule `name`/`output`/`shell`, dependency wiring, and
 `[rules.resources]` with `threads`/`memory`) so a model has an auditable
-contract instead of guessing.
+contract instead of guessing. The audited workflow has two rules wired both
+ways — an explicit `depends_on` and a matching input/output file — so the
+dependency item is actually verifiable; a single-rule workflow has no
+dependency to declare and the checklist says so explicitly.
 
 ## Options
 
