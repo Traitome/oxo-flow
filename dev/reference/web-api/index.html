@@ -7437,7 +7437,7 @@
 <li><strong>Lists</strong>: <code>GET /api/runs</code> returns a cursor-paginated envelope <code>{ items, next_cursor, total }</code> (limit ≤ 500, <code>status</code>/<code>q</code> filters). <code>GET /api/audit</code> returns an offset-paginated envelope <code>{ entries, days, page, per_page, total }</code> (<code>per_page</code> ≤ 200). Every other list endpoint returns a bare array; most are capped at 100 items, with the documented exceptions <code>GET /api/chat/sessions</code> (20), <code>GET /api/files</code> (1000), and the pipeline revision list (50). <code>GET /api/templates</code> (all templates), <code>GET /api/users</code> (all accounts), <code>GET /api/clusters</code> (all connections), and <code>GET /api/auth/keys</code> (the acting user's machine credentials) are <strong>not</strong> capped — they are small administrative/self-service lists by design.</li>
 <li><strong>Versioning</strong>: <code>/api/</code> prefix for all endpoints</li>
 <li><strong>Authentication</strong>: in team/hpc mode, protected endpoints accept an <code>Authorization: Bearer &lt;token&gt;</code> session token or an <code>X-API-Key</code> header. The generated OpenAPI spec at <code>GET /api/openapi.json</code> declares both <code>bearerAuth</code> and <code>apiKey</code> security schemes and marks every operation's security: protected operations list both schemes, public operations declare <code>security: []</code>. The protected/public split is the same predicate the auth middleware uses (<code>server::is_public_route</code>), so the spec and the runtime gate cannot drift. Public endpoints (health, login, license, openapi.json, etc.) require no auth.</li>
-<li><strong>Self-discoverable</strong>: OpenAPI 3.1 spec at <code>GET /api/openapi.json</code>. The spec is <strong>code-generated</strong> via <a href="https://github.com/juhaku/utoipa">utoipa</a> from the <code>#[utoipa::path]</code> annotations on every route handler — there is no hand-maintained static file. Every body-parsing handler declares its <code>requestBody</code> schema, and every JSON request body references a named <code>ToSchema</code> component with documented properties (an empty <code>{}</code> schema fails the gate; the documented free-form exception list is currently empty). Human-facing operation text is curated in <code>crates/oxo-flow-web/src/openapi_docs.rs</code> and applied by the <code>DocumentationAddon</code> modifier: every operation carries a short descriptive summary and a one-sentence-or-longer description (no <code>METHOD /path</code> placeholders and no internal issue-number references), and the document declares top-level <code>tags</code> metadata with a one-line description per tag plus a relative <code>servers</code> entry (<code>/</code>). <code>crates/oxo-flow-web/tests/openapi_gate.rs</code> is the drift gate: it asserts every route in the router appears in the generated spec, every <code>ApiJson&lt;T&gt;</code> handler documents a request body, every JSON body documents a non-empty schema, every operation declares its security posture, and every operation has a curated summary and description with declared tag metadata, so a new route without those annotations fails CI.</li>
+<li><strong>Self-discoverable</strong>: OpenAPI 3.1 spec at <code>GET /api/openapi.json</code>. The spec is <strong>code-generated</strong> via <a href="https://github.com/juhaku/utoipa">utoipa</a> from the <code>#[utoipa::path]</code> annotations on every route handler — there is no hand-maintained static file. Every body-parsing handler declares its <code>requestBody</code> schema, and every JSON request body references a named <code>ToSchema</code> component with documented properties (an empty <code>{}</code> schema fails the gate; the documented free-form exception list is currently empty). Human-facing operation text is curated in <code>crates/oxo-flow-web/src/openapi_docs.rs</code> and applied by the <code>DocumentationAddon</code> modifier: every operation carries a short descriptive summary and a one-sentence-or-longer description (no <code>METHOD /path</code> placeholders and no internal issue-number references), and the document declares top-level <code>tags</code> metadata with a one-line description per tag plus a relative <code>servers</code> entry: the served mount — <code>/</code> at the default root, the configured <code>--base-path</code> prefix (e.g. <code>/oxo-flow</code>) otherwise. <code>crates/oxo-flow-web/tests/openapi_gate.rs</code> is the drift gate: it asserts every route in the router appears in the generated spec, every <code>ApiJson&lt;T&gt;</code> handler documents a request body, every JSON body documents a non-empty schema, every operation declares its security posture, and every operation has a curated summary and description with declared tag metadata, so a new route without those annotations fails CI.</li>
 </ul>
 <h3 id="structured-error-format">Structured Error Format<a class="headerlink" href="#structured-error-format" title="Permanent link">#</a></h3>
 <p>All errors return a unified JSON format:</p>
@@ -7608,17 +7608,22 @@ route contract:</p>
   event-ticket requests). A failed write is logged as a warning and the
   request answers normally.</li>
 <li><strong>Not audited</strong> — explicitly read-only computation POSTs that mutate no
-  state and carry no security-relevant action: <code>POST /api/pipelines/{parse,validate,prepare,dag,format,lint,stats,diff,export,search}</code>,
+  state and carry no security-relevant action: <code>POST /api/pipelines/{parse,validate,prepare,dag,format,lint,stats}</code>,
   <code>POST /api/plugins/validate</code>,
-  <code>POST /api/data/{analyze,reference,perceive,samplesheet/parse,verify}</code>,
+  <code>POST /api/data/{analyze,perceive,samplesheet/parse}</code>,
   and the deterministic run-report renderers
   <code>POST /api/runs/{id}/report/{ask,visualize}</code>. The middleware returns
   before the write-ahead intent, so they write neither an <code>audit_logs</code> row
-  nor a structured <code>audit</code> event. AI provider calls (<code>/api/ai/*</code>,
-  <code>/api/chat/*</code>), SSE ticket minting (<code>/api/events/ticket</code>), file uploads
-  and DAG edit commands stay audited: they send workflow content to an
-  external (possibly billable) provider, issue a credential, or persist
-  real state.</li>
+  nor a structured <code>audit</code> event. Saved-pipeline reads
+  <code>POST /api/pipelines/{diff,export,search}</code> are <strong>audited</strong> (best-effort):
+  they resolve saved pipeline ids and return persisted tenant content.
+  <code>POST /api/data/reference</code> and <code>POST /api/data/verify</code> are audited
+  (best-effort) as well, because they probe the host reference filesystem or
+  spawn the <code>verify-data</code> subprocess over user files. AI provider calls
+  (<code>/api/ai/*</code>, <code>/api/chat/*</code>), SSE ticket minting
+  (<code>/api/events/ticket</code>), file uploads and DAG edit commands stay audited:
+  they send workflow content to an external (possibly billable) provider,
+  issue a credential, or persist real state.</li>
 </ul>
 <p><strong>Write-ahead ordering.</strong> The audit row is
 committed <strong>before</strong> the handler mutates state, then finalized with the
@@ -7958,7 +7963,7 @@ BioTypes violation, issue #1322) and <code>line</code> (1-based TOML line, set o
 </span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>
 </span><span id="__span-22-4"><a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>{"toml_content": "&lt;TOML&gt;", "resolve_wildcards": true, "apply_defaults": true}
 </span></code></pre></div>
-Expands wildcards, resolves environments. Returns <code>expanded_rules_count</code>, <code>wildcard_combinations</code>, <code>environment_setup_cmds</code>.</p>
+Expands wildcards, resolves environments. Returns <code>pipeline_id</code> (a generated UUID identifying the prepared plan; not persisted), <code>expanded_rules_count</code>, <code>wildcard_combinations</code>, <code>environment_setup_cmds</code>.</p>
 <h3 id="build-dag">Build DAG<a class="headerlink" href="#build-dag" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a>POST /api/pipelines/dag
 </span><span id="__span-23-2"><a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>Content-Type: application/json
@@ -8913,7 +8918,7 @@ Deterministic file scanning + format inference + pipeline recommendation. Return
 </span><span id="__span-61-3"><a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a>
 </span><span id="__span-61-4"><a id="__codelineno-61-4" name="__codelineno-61-4" href="#__codelineno-61-4"></a>{"genome": "hg38", "components": ["fasta", "gtf", "star_index"]}
 </span></code></pre></div>
-Finds installed reference genome components and reports missing ones with download commands.</p>
+Finds installed reference genome components and reports missing ones with download commands. <code>genome</code> must be a plain build name matching <code>[A-Za-z0-9._-]+</code> (not <code>.</code>/<code>..</code>, no <code>..</code> substring, no path separators, whitespace, or control characters); every component must be a known name (<code>fasta</code>, <code>gtf</code>, <code>star_index</code>, <code>bowtie2_index</code>, <code>bwa_index</code>) or a plain basename starting with an alphanumeric (<code>[A-Za-z0-9][A-Za-z0-9._-]*</code>, no leading <code>.</code>, no <code>..</code>, no separators). Unsafe values are rejected with <code>400 REF_ERROR</code> before any reference path is probed.</p>
 <h3 id="reference-status">Reference Status<a class="headerlink" href="#reference-status" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-62-1"><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a>GET /api/data/reference/status
 </span></code></pre></div>

@@ -5570,8 +5570,9 @@ revision, so nothing is ever lost.</p>
 recorded by the audit middleware — an audited non-GET request lands in
 <code>audit_logs</code> with the acting user, method+path, and result. Read-only
 computation POSTs (pipeline validate/parse/DAG/lint/…, data analysis, report
-ask/visualize) are not recorded. View audit logs via
-<code>GET /api/audit?days=7</code>.</p>
+ask/visualize) are not recorded; saved-pipeline reads (<code>diff</code>/<code>export</code>/<code>search</code>),
+reference discovery, and data verification are recorded (best-effort). View
+audit logs via <code>GET /api/audit?days=7</code>.</p>
 
 
 
