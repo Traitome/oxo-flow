@@ -52,6 +52,15 @@ impl AiCommandSession {
         self.session.add_usage(usage);
     }
 
+    /// Record the conversation transcript (system + user + any follow-up
+    /// turns) on the session so the archive is not empty (issue #1697).
+    pub fn record_messages(&mut self, messages: &[oxo_flow_ai::types::Message]) {
+        self.session.messages = messages
+            .iter()
+            .map(oxo_flow_ai::session::SessionMessage::from_message)
+            .collect();
+    }
+
     /// Record a tool invocation made during the agent loop.
     pub fn record_tool_call(
         &mut self,
@@ -132,5 +141,22 @@ mod tests {
         let provider = AiProvider::Noop;
         let cmd = AiCommandSession::begin("test", "intent", &provider);
         assert_eq!(cmd.session.command, "test");
+    }
+
+    #[test]
+    fn record_messages_populates_the_archived_transcript() {
+        use oxo_flow_ai::types::Message;
+        let mut cmd = AiCommandSession::begin("explain", "wgs", &AiProvider::Noop);
+        assert!(cmd.session().messages.is_empty());
+        cmd.record_messages(&[
+            Message::system("system prompt"),
+            Message::user("user prompt"),
+        ]);
+        let archived = &cmd.session().messages;
+        assert_eq!(archived.len(), 2);
+        assert_eq!(archived[0].role, "system");
+        assert_eq!(archived[1].role, "user");
+        assert!(archived[1].content_preview.contains("user prompt"));
+        assert!(!archived[1].content_hash.is_empty());
     }
 }

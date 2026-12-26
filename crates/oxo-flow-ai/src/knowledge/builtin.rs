@@ -125,6 +125,76 @@ pub static TOOL_TABLE: &[ToolRef] = &[
         notes: "Paired tumor-normal mode requires -normal and af-only-gnomad germline resource. Pair with FilterMutectCalls.",
     },
     ToolRef {
+        name: "GATK MarkDuplicates",
+        domain: "BAM preprocessing (duplicate marking)",
+        key_params: "--INPUT, --OUTPUT, --METRICS_FILE, --CREATE_INDEX, --VALIDATION_STRINGENCY",
+        recommended_threads: "4",
+        recommended_memory: "16GB",
+        input_types: "BAM (coordinate-sorted), reference genome",
+        output_types: "BAM (duplicate-marked), metrics file, .bai index",
+        notes: "First GATK best-practices preprocessing step: marks PCR/optical duplicates before base recalibration. Set --VALIDATION_STRINGENCY SILENT to tolerate non-strict records.",
+    },
+    ToolRef {
+        name: "GATK BaseRecalibrator",
+        domain: "BAM preprocessing (base quality recalibration)",
+        key_params: "-R reference, -I input.bam, --known-sites dbsnp.vcf, --known-sites indels.vcf, -O recal.table",
+        recommended_threads: "4",
+        recommended_memory: "16GB",
+        input_types: "BAM (duplicate-marked), reference genome, known-sites VCFs (dbSNP, known indels)",
+        output_types: "recalibration table (.table)",
+        notes: "Builds the empirical base-quality error model for ApplyBQSR. Requires known-sites VCFs; without them GATK errors out.",
+    },
+    ToolRef {
+        name: "GATK ApplyBQSR",
+        domain: "BAM preprocessing (base quality recalibration)",
+        key_params: "-R reference, -I input.bam, --bqsr-recal-file recal.table, -O recalibrated.bam",
+        recommended_threads: "4",
+        recommended_memory: "16GB",
+        input_types: "BAM (duplicate-marked), reference genome, recalibration table",
+        output_types: "BAM (recalibrated), .bai index",
+        notes: "Applies the BaseRecalibrator table. Output BAM feeds HaplotypeCaller for germline calling.",
+    },
+    ToolRef {
+        name: "GATK CombineGVCFs",
+        domain: "Variant calling (joint genotyping)",
+        key_params: "-R reference, -V sample.g.vcf.gz (repeatable), -O combined.g.vcf.gz",
+        recommended_threads: "4",
+        recommended_memory: "16GB",
+        input_types: "per-sample GVCFs, reference genome",
+        output_types: "combined GVCF",
+        notes: "Cohort combine step for GATK joint genotyping (GenomicsDBImport is the scalable alternative). Pass one -V per sample GVCF.",
+    },
+    ToolRef {
+        name: "GATK GenotypeGVCFs",
+        domain: "Variant calling (joint genotyping)",
+        key_params: "-R reference, -V combined.g.vcf.gz, -O cohort.vcf.gz",
+        recommended_threads: "4",
+        recommended_memory: "16GB",
+        input_types: "combined GVCF (or GenomicsDB), reference genome",
+        output_types: "VCF (joint-genotyped cohort)",
+        notes: "Joint-genotypes the combined GVCF. Output VCF feeds VariantRecalibrator / VQSR.",
+    },
+    ToolRef {
+        name: "GATK VariantRecalibrator",
+        domain: "Variant filtering (VQSR)",
+        key_params: "-R reference, -V cohort.vcf.gz, --resource:name,known=false,training=true,truth=true,prior=15.0 file, -mode SNP|INDEL, -O recal, --tranches-file tranches",
+        recommended_threads: "4",
+        recommended_memory: "32GB",
+        input_types: "joint-genotyped VCF, reference genome, truth/known resource VCFs (hapmap, omni, 1000G, dbsnp)",
+        output_types: "recalibration object, tranches file",
+        notes: "VQSR model fitting — needs a cohort of roughly 30+ exomes or 1+ WGS samples to be meaningful. Run SNPs and indels separately (-mode SNP / -mode INDEL); ApplyVQSR applies the result.",
+    },
+    ToolRef {
+        name: "GATK ApplyVQSR",
+        domain: "Variant filtering (VQSR)",
+        key_params: "-R reference, -V cohort.vcf.gz, --recal-file recal, --tranches-file tranches, -mode SNP|INDEL, -O filtered.vcf.gz",
+        recommended_threads: "4",
+        recommended_memory: "16GB",
+        input_types: "VCF, recalibration object + tranches file from VariantRecalibrator",
+        output_types: "VCF (VQSR-filtered), .tbi index",
+        notes: "Applies the VariantRecalibrator model. Mode must match the calibration run; run once per mode for a SNP-then-indel workflow.",
+    },
+    ToolRef {
         name: "MACS2",
         domain: "Peak calling (ChIP-seq/ATAC-seq)",
         key_params: "-f BAMPE, -g genome_size, -q 0.05, --nomodel",
@@ -658,6 +728,31 @@ mod tests {
     #[test]
     fn find_nonexistent_tool() {
         assert!(ToolRef::find("nonexistent").is_none());
+    }
+
+    #[test]
+    fn gatk_best_practices_steps_are_in_the_tool_table() {
+        // Issue #1698: the GATK preprocessing / joint-genotyping / VQSR
+        // steps were missing from the tool table, so `ai explain` matched no
+        // tools for mark_duplicates / base_recalibration / vqsr rules.
+        for name in [
+            "GATK MarkDuplicates",
+            "GATK BaseRecalibrator",
+            "GATK ApplyBQSR",
+            "GATK CombineGVCFs",
+            "GATK GenotypeGVCFs",
+            "GATK VariantRecalibrator",
+            "GATK ApplyVQSR",
+        ] {
+            let tool = ToolRef::find(name)
+                .unwrap_or_else(|| panic!("{name} must be in the tool reference table"));
+            assert!(!tool.domain.is_empty(), "{name} needs a domain");
+            assert!(!tool.key_params.is_empty(), "{name} needs key params");
+            assert!(
+                tool.name.starts_with("GATK") && tool.key_params.starts_with('-'),
+                "{name} must describe the GATK command line"
+            );
+        }
     }
 
     #[test]

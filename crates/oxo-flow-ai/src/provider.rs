@@ -1073,13 +1073,82 @@ impl ClaudeBackend {
     }
 }
 
+/// Append a block to the last message when it already has `role` and its
+/// content is a block array; otherwise start a new array-content message.
+fn append_block_to_last_or_push(
+    anthropic_msgs: &mut Vec<serde_json::Value>,
+    role: &str,
+    block: serde_json::Value,
+) {
+    if let Some(last) = anthropic_msgs.last_mut()
+        && last["role"] == role
+    {
+        match last["content"].as_array_mut() {
+            Some(blocks) => {
+                blocks.push(block);
+                return;
+            }
+            None => {
+                // A plain string-content message of the same role: promote it
+                // to a text block so the blocks can share one turn.
+                let text = last["content"].as_str().unwrap_or("").to_string();
+                last["content"] = serde_json::json!([{"type": "text", "text": text}, block]);
+                return;
+            }
+        }
+    }
+    anthropic_msgs.push(serde_json::json!({
+        "role": role,
+        "content": [block],
+    }));
+}
+
+/// Merge a plain text turn into the last message of the same role.
+///
+/// Anthropic requires strictly alternating `user` / `assistant` roles and
+/// rejects consecutive turns of the same role with HTTP 400 — and an empty
+/// text block is rejected too. Any transcript the CLI builds may carry
+/// consecutive user turns (a retry directive pushed after a failed
+/// extraction) or consecutive assistant turns (an echoed reply then a
+/// tool-call round); this is the single wire-level guard that turns them
+/// into one valid message instead of failing the request.
+fn push_text_turn(anthropic_msgs: &mut Vec<serde_json::Value>, role: &str, text: &str) {
+    if text.trim().is_empty() {
+        // Nothing to say — an empty text block is a protocol error.
+        return;
+    }
+    if let Some(last) = anthropic_msgs.last_mut()
+        && last["role"] == role
+    {
+        match last["content"].as_array_mut() {
+            Some(blocks) => {
+                if let Some(block) = blocks.iter_mut().find(|b| b["type"] == "text") {
+                    if let Some(existing) = block["text"].as_str() {
+                        block["text"] = serde_json::json!(format!("{existing}\n\n{text}"));
+                    }
+                } else {
+                    blocks.push(serde_json::json!({"type": "text", "text": text}));
+                }
+            }
+            None => {
+                let existing = last["content"].as_str().unwrap_or("");
+                last["content"] = serde_json::json!(format!("{existing}\n\n{text}"));
+            }
+        }
+        return;
+    }
+    anthropic_msgs.push(serde_json::json!({"role": role, "content": text}));
+}
+
 /// Convert internal messages to Anthropic's wire format.
 ///
 /// Returns (system, messages). Assistant turns that carry tool calls emit
 /// explicit `tool_use` blocks, and `tool_result` blocks whose `tool_use_id`
 /// was never declared are dropped — Anthropic rejects such a request
 /// outright (400), so a transcript that lost its declaring turn (compressed
-/// or otherwise) must not be sent verbatim.
+/// or otherwise) must not be sent verbatim. Consecutive turns of the same
+/// role are merged and empty text turns are skipped so the emitted roles
+/// always alternate (issue #1696).
 fn to_anthropic_messages(messages: &[Message]) -> (String, Vec<serde_json::Value>) {
     let system = messages
         .iter()
@@ -1095,12 +1164,6 @@ fn to_anthropic_messages(messages: &[Message]) -> (String, Vec<serde_json::Value
     let mut declared_tool_use_ids: std::collections::HashSet<&str> =
         std::collections::HashSet::new();
     for m in messages.iter().filter(|m| m.role != MessageRole::System) {
-        let role = match m.role {
-            MessageRole::User => "user",
-            MessageRole::Assistant => "assistant",
-            MessageRole::Tool => "user", // Anthropic flattens tool results
-            MessageRole::System => unreachable!("filtered above"),
-        };
         // Assistant messages with tool calls must emit the tool_use
         // blocks — Anthropic rejects tool_result blocks whose
         // tool_use_id was never declared in a prior assistant turn.
@@ -1109,7 +1172,7 @@ fn to_anthropic_messages(messages: &[Message]) -> (String, Vec<serde_json::Value
             && !tool_calls.is_empty()
         {
             let mut blocks: Vec<serde_json::Value> = Vec::new();
-            if !m.content.is_empty() {
+            if !m.content.trim().is_empty() {
                 blocks.push(serde_json::json!({"type": "text", "text": m.content}));
             }
             for tc in tool_calls {
@@ -1128,7 +1191,30 @@ fn to_anthropic_messages(messages: &[Message]) -> (String, Vec<serde_json::Value
                 }));
                 declared_tool_use_ids.insert(tc.id.as_str());
             }
-            anthropic_msgs.push(serde_json::json!({"role": role, "content": blocks}));
+            // A tool_use turn after a plain assistant turn (or an echoed
+            // reply) is the same role: merge the blocks into one assistant
+            // message so the roles alternate.
+            if let Some(last) = anthropic_msgs.last_mut()
+                && last["role"] == "assistant"
+            {
+                match last["content"].as_array_mut() {
+                    Some(existing) => existing.extend(blocks),
+                    None => {
+                        let text = last["content"].as_str().unwrap_or("").to_string();
+                        let mut merged = Vec::with_capacity(blocks.len() + 1);
+                        if !text.trim().is_empty() {
+                            merged.push(serde_json::json!({"type": "text", "text": text}));
+                        }
+                        merged.extend(blocks);
+                        last["content"] = serde_json::Value::Array(merged);
+                    }
+                }
+            } else {
+                anthropic_msgs.push(serde_json::json!({
+                    "role": "assistant",
+                    "content": blocks,
+                }));
+            }
             continue;
         }
         // Tool result: append to the previous user message when it is a
@@ -1154,28 +1240,19 @@ fn to_anthropic_messages(messages: &[Message]) -> (String, Vec<serde_json::Value
                     "text": m.content,
                 }),
             };
-            if let Some(last) = anthropic_msgs.last_mut()
-                && last["role"] == "user"
-                && last["content"]
-                    .as_array()
-                    .is_some_and(|a| a.iter().all(|b| b["type"] == "tool_result"))
-            {
-                last["content"]
-                    .as_array_mut()
-                    .expect("guard above confirmed content is a JSON array")
-                    .push(block);
-            } else {
-                anthropic_msgs.push(serde_json::json!({
-                    "role": "user",
-                    "content": [block],
-                }));
-            }
+            append_block_to_last_or_push(&mut anthropic_msgs, "user", block);
             continue;
         }
-        anthropic_msgs.push(serde_json::json!({
-            "role": role,
-            "content": m.content,
-        }));
+        push_text_turn(
+            &mut anthropic_msgs,
+            match m.role {
+                MessageRole::User => "user",
+                MessageRole::Assistant => "assistant",
+                MessageRole::System => unreachable!("filtered above"),
+                MessageRole::Tool => unreachable!("handled above"),
+            },
+            &m.content,
+        );
     }
 
     (system, anthropic_msgs)
@@ -5948,7 +6025,9 @@ mod tests {
         // A transcript that lost its declaring assistant turn (compressed,
         // reloaded from a session, or hand-built) must not be sent verbatim:
         // Anthropic rejects a tool_result whose tool_use_id was never
-        // declared and the whole request fails with a 400.
+        // declared and the whole request fails with a 400. The two user
+        // turns left behind (u1 and u2) coalesce into ONE message, because
+        // Anthropic also rejects consecutive same-role turns (issue #1696).
         let messages = vec![
             Message::system("sys"),
             Message::user("u1"),
@@ -5958,13 +6037,14 @@ mod tests {
         let (_system, msgs) = to_anthropic_messages(&messages);
         assert_eq!(
             msgs.len(),
-            2,
-            "the orphan tool_result turn is dropped: {msgs:#?}"
+            1,
+            "the orphan tool_result turn is dropped and the user turns merge: {msgs:#?}"
         );
         assert!(
             msgs.iter().all(|m| m["content"].as_array().is_none()),
             "no block array may remain: {msgs:#?}"
         );
+        assert_eq!(msgs[0]["content"], "u1\n\nu2");
 
         // A declared result still passes through unchanged.
         let paired = vec![
@@ -5980,6 +6060,146 @@ mod tests {
         let (_system, msgs) = to_anthropic_messages(&paired);
         assert_eq!(msgs.len(), 3);
         assert_eq!(msgs[2]["content"][0]["tool_use_id"], "call_ok");
+    }
+
+    #[test]
+    fn to_anthropic_messages_merges_consecutive_user_turns() {
+        // `ai explain`'s JSON retry used to push a bare user directive after
+        // the initial user message; Anthropic rejects non-alternating roles
+        // with 400. The wire guard must merge them instead.
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("explain this"),
+            Message::user("reply with JSON"),
+        ];
+        let (_system, msgs) = to_anthropic_messages(&messages);
+        assert_eq!(msgs.len(), 1, "consecutive user turns merge: {msgs:#?}");
+        assert_eq!(msgs[0]["role"], "user");
+        assert_eq!(msgs[0]["content"], "explain this\n\nreply with JSON");
+    }
+
+    #[test]
+    fn to_anthropic_messages_merges_consecutive_assistant_turns() {
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("hi"),
+            Message::assistant("part one"),
+            Message::assistant("part two"),
+        ];
+        let (_system, msgs) = to_anthropic_messages(&messages);
+        assert_eq!(
+            msgs.len(),
+            2,
+            "consecutive assistant turns merge: {msgs:#?}"
+        );
+        assert_eq!(msgs[1]["role"], "assistant");
+        assert_eq!(msgs[1]["content"], "part one\n\npart two");
+    }
+
+    #[test]
+    fn to_anthropic_messages_merges_text_into_tool_result_user_message() {
+        // A plain user turn after a tool_result message is still a `user`
+        // turn on the wire — it must join the same message as a text block
+        // so roles stay alternating and the tool_result stays paired.
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("hi"),
+            Message::assistant_with_tools(vec![ToolCall {
+                id: "call_1".into(),
+                name: "lookup_tool".into(),
+                arguments: "{}".into(),
+            }]),
+            Message::tool("call_1", "lookup_tool", "found 8"),
+            Message::user("now summarize"),
+        ];
+        let (_system, msgs) = to_anthropic_messages(&messages);
+        assert_eq!(
+            msgs.len(),
+            3,
+            "text merges into the user message: {msgs:#?}"
+        );
+        assert_eq!(msgs[2]["role"], "user");
+        let blocks = msgs[2]["content"].as_array().expect("block array");
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "tool_result");
+        assert_eq!(blocks[0]["tool_use_id"], "call_1");
+        assert_eq!(blocks[1]["type"], "text");
+        assert_eq!(blocks[1]["text"], "now summarize");
+    }
+
+    #[test]
+    fn to_anthropic_messages_skips_empty_assistant_text() {
+        // An empty or whitespace-only assistant reply is not prose: emitting
+        // an empty text block would be rejected by Anthropic.
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("hi"),
+            Message::assistant("   "),
+            Message::user("try again"),
+        ];
+        let (_system, msgs) = to_anthropic_messages(&messages);
+        assert_eq!(msgs.len(), 1, "empty assistant turn is skipped: {msgs:#?}");
+        assert_eq!(msgs[0]["content"], "hi\n\ntry again");
+    }
+
+    #[test]
+    fn to_anthropic_messages_roles_always_alternate() {
+        // Every messy transcript the CLI can build must come out as strictly
+        // alternating user/assistant roles (Anthropic 400 guard).
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("u1"),
+            Message::user("u2"),
+            Message::assistant("a1"),
+            Message::assistant("a2"),
+            Message::user("u3"),
+            Message::assistant_with_tools(vec![ToolCall {
+                id: "call_a".into(),
+                name: "lookup_tool".into(),
+                arguments: "{}".into(),
+            }]),
+            Message::assistant_with_tools(vec![ToolCall {
+                id: "call_b".into(),
+                name: "lookup_tool".into(),
+                arguments: "{}".into(),
+            }]),
+            Message::tool("call_a", "lookup_tool", "r1"),
+            Message::tool("call_b", "lookup_tool", "r2"),
+            Message::user("u4"),
+            Message::assistant("a3"),
+        ];
+        let (_system, msgs) = to_anthropic_messages(&messages);
+        for pair in msgs.windows(2) {
+            assert_ne!(
+                pair[0]["role"], pair[1]["role"],
+                "roles must alternate: {msgs:#?}"
+            );
+        }
+        // u1+u2 merge into one user turn, a1+a2 into one assistant turn, u3
+        // is a standalone user turn, then the two tool-call rounds merge into
+        // ONE assistant turn so their tool_results share the next user turn,
+        // and `u4` joins that same user turn as a text block.
+        assert_eq!(msgs.len(), 6, "unexpected turn count: {msgs:#?}");
+        let assistant = &msgs[3];
+        assert_eq!(assistant["role"], "assistant");
+        let uses = assistant["content"]
+            .as_array()
+            .expect("assistant block array")
+            .iter()
+            .filter(|b| b["type"] == "tool_use")
+            .count();
+        assert_eq!(
+            uses, 2,
+            "both tool calls in one assistant turn: {assistant}"
+        );
+        let results = &msgs[4];
+        assert_eq!(results["role"], "user");
+        let results = results["content"].as_array().expect("user block array");
+        assert_eq!(results[0]["tool_use_id"], "call_a");
+        assert_eq!(results[1]["tool_use_id"], "call_b");
+        assert_eq!(results[2]["type"], "text");
+        assert_eq!(results[2]["text"], "u4");
+        assert_eq!(msgs[5]["role"], "assistant");
     }
 
     #[test]

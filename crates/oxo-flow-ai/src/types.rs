@@ -111,6 +111,30 @@ impl Message {
     }
 }
 
+/// Append a follow-up user instruction after a model reply, keeping the
+/// transcript wire-safe for providers with strict role alternation
+/// (Anthropic Messages rejects two consecutive user turns with HTTP 400).
+///
+/// A non-whitespace reply is echoed as an assistant turn before the
+/// instruction. An empty or whitespace-only reply is never echoed — an
+/// empty assistant text block is itself rejected by Anthropic — instead the
+/// instruction is folded into the trailing user or tool message, mirroring
+/// the orchestrator's exploration nudge (issue #1696).
+pub fn push_followup_user_turn(messages: &mut Vec<Message>, model_reply: &str, instruction: &str) {
+    if !model_reply.trim().is_empty() {
+        messages.push(Message::assistant(model_reply));
+        messages.push(Message::user(instruction));
+        return;
+    }
+    match messages.last_mut() {
+        Some(last) if last.role == MessageRole::User || last.role == MessageRole::Tool => {
+            last.content.push_str("\n\n");
+            last.content.push_str(instruction);
+        }
+        _ => messages.push(Message::user(instruction)),
+    }
+}
+
 /// Maximum bytes a single tool result may occupy in a transcript.
 pub const MAX_TOOL_RESULT_BYTES: usize = 16 * 1024;
 
@@ -404,5 +428,54 @@ mod tests {
             plain.cost_deepseek_v4_pro(),
             "cache writes bill at input price on this estimator"
         );
+    }
+
+    #[test]
+    fn followup_turn_echoes_a_nonempty_reply_as_assistant() {
+        let mut messages = vec![Message::user("initial")];
+        push_followup_user_turn(&mut messages, "not JSON", "reply with JSON");
+        let roles: Vec<MessageRole> = messages.iter().map(|m| m.role.clone()).collect();
+        assert_eq!(
+            roles,
+            vec![MessageRole::User, MessageRole::Assistant, MessageRole::User]
+        );
+        assert_eq!(messages[1].content, "not JSON");
+        assert_eq!(messages[2].content, "reply with JSON");
+    }
+
+    #[test]
+    fn followup_turn_folds_whitespace_reply_into_last_user_message() {
+        // An empty reply must not become an empty assistant text block
+        // (Anthropic rejects it), and a bare user push would create two
+        // consecutive user turns (also 400).
+        let mut messages = vec![Message::user("initial")];
+        push_followup_user_turn(&mut messages, "", "retry");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].role, MessageRole::User);
+        assert_eq!(messages[0].content, "initial\n\nretry");
+
+        // Whitespace-only behaves like empty.
+        let mut messages = vec![Message::user("initial")];
+        push_followup_user_turn(&mut messages, "  \n\t", "retry");
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].content.ends_with("retry"));
+    }
+
+    #[test]
+    fn followup_turn_folds_whitespace_reply_into_last_tool_message() {
+        let mut messages = vec![Message::tool("call_1", "lookup_tool", "found 8")];
+        push_followup_user_turn(&mut messages, "   ", "retry");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].role, MessageRole::Tool);
+        assert!(messages[0].content.contains("found 8\n\nretry"));
+    }
+
+    #[test]
+    fn followup_turn_with_empty_history_pushes_a_user_message() {
+        let mut messages = Vec::new();
+        push_followup_user_turn(&mut messages, "", "retry");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].role, MessageRole::User);
+        assert_eq!(messages[0].content, "retry");
     }
 }

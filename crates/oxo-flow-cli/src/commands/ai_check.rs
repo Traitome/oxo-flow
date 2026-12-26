@@ -81,14 +81,18 @@ pub async fn analyze_workflow(
 
     use oxo_flow_ai::types::Message;
     let messages = vec![Message::system(&system), Message::user(&user)];
+    session.record_messages(&messages);
     let response = match provider.chat_with_tools_overflow_safe(&messages, &[]).await {
         Ok(response) => response,
         // The session must record the failure before the error propagates —
         // a provider timeout/network error is exactly the run you want to
-        // find in the archive afterwards.
+        // find in the archive afterwards. The archived/propagated reason is
+        // the sanitized attribution string, never the raw error with its
+        // endpoint URL and upstream body (issue #1697).
         Err(e) => {
-            session.fail(&e.to_string());
-            return Err(e.into());
+            let reason = e.attribution_reason();
+            session.fail(&reason);
+            return Err(anyhow::anyhow!("{reason}"));
         }
     };
     session.record_usage(&response.usage);

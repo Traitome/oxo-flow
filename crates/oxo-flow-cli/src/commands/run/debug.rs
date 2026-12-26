@@ -85,6 +85,7 @@ logical errors. Output format per rule:
         // old `chat` semantics (EmptyResponse → fall through).
         use oxo_flow_ai::types::Message;
         let messages = vec![Message::system(&system), Message::user(&user)];
+        session.record_messages(&messages);
         match provider.chat_with_tools(&messages, &[]).await {
             Ok(response) => {
                 session.record_usage(&response.usage);
@@ -101,8 +102,11 @@ logical errors. Output format per rule:
                 }
             }
             Err(e) => {
-                session.fail(&e.to_string());
-                eprintln!("  AI analysis failed: {e}");
+                // Sanitized reason: never echo the endpoint URL or upstream
+                // response body to the terminal or the session archive.
+                let reason = e.attribution_reason();
+                session.fail(&reason);
+                eprintln!("  AI analysis failed: {reason}");
             }
         }
     }

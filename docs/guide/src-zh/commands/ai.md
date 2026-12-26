@@ -9,6 +9,17 @@ oxo-flow ai setup           # interactive provider configuration wizard
 oxo-flow ai explain wf.oxoflow
 ```
 
+## 自检退出语义（`ai test`） {#self-test-exit-semantics-ai-test}
+
+`ai test` 运行三项检查——连通性（`OK`）、工作流生成（包含 `[workflow]` 与 `[[rules]]` 的 TOML），以及对一个简单工作流的清单审计——**仅当三项全部 PASS 时才以 0 退出**：
+
+- 回复只有以 `PASS` 一词开头（例如 `PASS` 或 `PASS — ...`）且不包含独立的 `FAIL` token 时才算 **PASS**。`PASSED` 和 `This run did NOT PASS` 都**不**通过。
+- 显式的 `FAIL` token（清单提示词要求以 `FAIL: <reason>` 作答）即为失败。
+- 其他任何回复都是 **WARN**——不算通过。任何 FAIL、WARN 或提供方错误都会让命令以非零退出并输出 `Self-test failed: N/3 passed, F failed, W warning(s).`；只有干净通过时才输出 `All 3 tests passed.`
+- 提供方调用错误会打印脱敏后的原因（仅类别——不含端点 URL 或上游响应体）并以非零退出。
+
+分析检查会发送一份 schema 清单（带非空 `name` 的 `[workflow]`、`[[rules]]`、每条规则的 `name`/`output`/`shell`、依赖声明，以及含 `threads`/`memory` 的 `[rules.resources]`），使模型有可审计的契约可依，而非凭空猜测。
+
 ## 选项 {#options}
 
 | 选项 | 简写 | 说明 |
@@ -23,12 +34,30 @@ oxo-flow ai explain wf.oxoflow
 2. **逐步详情**——说明每条规则的作用及步骤之间的连接。
 3. **科学审查**——以规则文本为依据、由确定性证据支持的约束（与 `dry-run` 打印的预检规则相同），再加上模型撰写的说明。依据的生成过程是确定性的；模型只为机器推导出的事实撰写说明。
 
+### 逐规则依据 {#per-rule-grounding}
+
+每条规则都从**它自己**的名称、描述和 shell 获得依据——而不是工作流级别的领域列表。这样各步骤保持区分：在 WGS 种系工作流中，比对规则（`bwa_mem2_align`、`mark_duplicates`、`base_recalibration`）落在 `wgs-alignment`，变异检出/VQSR 规则落在 `variant-calling`，`annotate_variants` 落在 `variant-annotation`；自身领域在图中没有节点的规则（例如 `fastp_qc`，read-qc）保持无依据，而不是继承工作流的主导节点。工作流级领域只作为未命名任何领域的规则的最后兜底。
+
+- 短缩写工具（`VEP`、`STAR`）要求匹配完整的 shell token，因此 `--native-pair-hmm-threads` 不再误匹配 `VEP`；更长的名称（`BWA-MEM`、`GATK HaplotypeCaller` 等）仍按子串匹配。工具表覆盖 GATK 最佳实践步骤（`GATK MarkDuplicates`、`GATK BaseRecalibrator`、`GATK ApplyBQSR`、`GATK CombineGVCFs`、`GATK GenotypeGVCFs`、`GATK VariantRecalibrator`、`GATK ApplyVQSR`）。
+- 技能匹配按规则自身领域族过滤（含相关族分组，如 `read-qc`/`read-alignment`），因此 `base_recalibration` 不再附带临床 ACMG/ClinVar 技能，`combine_gvcfs` 不再附带 MAGMA。
+- 图转换行仅为结构化条目（`← ...` 上游、`→ ...` 下游）——`Transitions:` 标题标签不再作为一行条目出现。
+- `--step RULE` 保留规则真实的执行顺序位置（`order` 字段不再从 1 重新开始）。
+
+### 失败归档与脱敏提示 {#failure-archive-and-sanitized-notes}
+
+提供方调用失败时，`ai explain` 仍降级到骨架并以 0 退出，但归档会话与 stderr 提示如实记录：
+
+- 会话记录 `outcome: "Failed"`，附**脱敏**原因（仅类别，例如 `provider error (HTTP 500)`——绝不含端点 URL 或上游响应体）、工作流路径以及对话记录。
+- stderr 提示只写脱敏原因；JSON 重试失败时同样如此。
+- 在 `--json` 模式下，无论成功、降级还是重试失败，stdout 都以 `{` 开头（无前导换行），可直接管道给 JSON 解析器。
+
 ## 降级模式 {#degraded-mode}
 
 `ai explain` 不会因模型问题而硬失败：当提供方不可达、报错或被显式禁用时，它会输出**确定性依据骨架**（工作流标识、逐步顺序/说明/工具/输入/输出/资源，以及知识库依据），并在 stderr 上附加说明，且**以 0 退出**。骨架与模型本应接收的数据相同——这是可核验数据，不是幻觉——因此脚本在任何状态下都可以依赖该 JSON 契约。
 
 - `OXO_FLOW_AI_PROVIDER=disabled` 显式禁用模型，并覆盖任何已保存的提供方配置：输出骨架，附带“disabled”说明，以 0 退出。
-- 提供方调用失败（端点失效、配额不足、超时）也以相同方式降级，并在说明中解释错误。
+- 提供方调用失败（端点失效、配额不足、超时）也以相同方式降级，并在说明中给出脱敏原因。
+- 格式错误的 JSON 回复会得到一次纠正重试：重试指令之前先把原回复作为 assistant 轮次回显，使严格要求角色交替的提供方（Anthropic）接受该请求。
 
 ## 内置知识的新鲜度 {#embedded-knowledge-freshness}
 
