@@ -5945,20 +5945,21 @@ var &gt; config file &gt; built-in default). The file is looked up at
 </span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="n">base_path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/oxoflow"</span><span class="w">   </span><span class="c1"># sub-path mounts behind a reverse proxy</span>
 </span><span id="__span-9-6"><a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
 </span><span id="__span-9-7"><a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="k">[ai]</span>
-</span><span id="__span-9-8"><a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek"</span><span class="w">    </span><span class="c1"># anthropic | openai | deepseek | ollama | disabled</span>
+</span><span id="__span-9-8"><a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek"</span><span class="w">    </span><span class="c1"># claude | openai | deepseek | ollama | disabled</span>
 </span><span id="__span-9-9"><a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="n">api_url</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://api.deepseek.com"</span>
 </span><span id="__span-9-10"><a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek-v4-pro"</span>
-</span><span id="__span-9-11"><a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="n">api_key_env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"DEEPSEEK_API_KEY"</span><span class="w">   </span><span class="c1"># secrets stay in env vars, never inline</span>
-</span><span id="__span-9-12"><a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>
-</span><span id="__span-9-13"><a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="k">[[clusters]]</span>
-</span><span id="__span-9-14"><a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"lab-slurm"</span><span class="w">                  </span><span class="c1"># stable key (import is idempotent)</span>
-</span><span id="__span-9-15"><a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Lab SLURM cluster"</span>
-</span><span id="__span-9-16"><a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a><span class="n">ssh_host</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"login.lab.example.edu"</span>
-</span><span id="__span-9-17"><a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a><span class="n">ssh_port</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">22</span>
-</span><span id="__span-9-18"><a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a><span class="n">ssh_user</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"bioinf"</span>
-</span><span id="__span-9-19"><a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a><span class="n">ssh_key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/.ssh/id_ed25519"</span>
-</span><span id="__span-9-20"><a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a><span class="n">scheduler</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"slurm"</span><span class="w">               </span><span class="c1"># auto | slurm | pbs | lsf | sge</span>
-</span><span id="__span-9-21"><a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a><span class="n">remote_dir</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/oxo-flow-jobs"</span>
+</span><span id="__span-9-11"><a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="n">temperature</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.2</span><span class="w">        </span><span class="c1"># sampling temperature: finite number 0.0-2.0</span>
+</span><span id="__span-9-12"><a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a><span class="n">api_key_env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"DEEPSEEK_API_KEY"</span><span class="w">   </span><span class="c1"># secrets stay in env vars, never inline</span>
+</span><span id="__span-9-13"><a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>
+</span><span id="__span-9-14"><a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a><span class="k">[[clusters]]</span>
+</span><span id="__span-9-15"><a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a><span class="n">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"lab-slurm"</span><span class="w">                  </span><span class="c1"># stable key (import is idempotent)</span>
+</span><span id="__span-9-16"><a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Lab SLURM cluster"</span>
+</span><span id="__span-9-17"><a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a><span class="n">ssh_host</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"login.lab.example.edu"</span>
+</span><span id="__span-9-18"><a id="__codelineno-9-18" name="__codelineno-9-18" href="#__codelineno-9-18"></a><span class="n">ssh_port</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">22</span>
+</span><span id="__span-9-19"><a id="__codelineno-9-19" name="__codelineno-9-19" href="#__codelineno-9-19"></a><span class="n">ssh_user</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"bioinf"</span>
+</span><span id="__span-9-20"><a id="__codelineno-9-20" name="__codelineno-9-20" href="#__codelineno-9-20"></a><span class="n">ssh_key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/.ssh/id_ed25519"</span>
+</span><span id="__span-9-21"><a id="__codelineno-9-21" name="__codelineno-9-21" href="#__codelineno-9-21"></a><span class="n">scheduler</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"slurm"</span><span class="w">               </span><span class="c1"># auto | slurm | pbs | lsf | sge</span>
+</span><span id="__span-9-22"><a id="__codelineno-9-22" name="__codelineno-9-22" href="#__codelineno-9-22"></a><span class="n">remote_dir</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/oxo-flow-jobs"</span>
 </span></code></pre></div>
 <p>The same choices are editable at runtime on the <strong>Clusters &amp; Servers</strong>
 page: add an SSH endpoint and press <strong>Probe</strong> — the server performs a
@@ -5966,6 +5967,28 @@ real SSH round-trip (BatchMode, 8 s timeout), reports the remote hostname
 and detects the scheduler (<code>slurm</code>/<code>pbs</code>/<code>lsf</code>/<code>sge</code>) with its version.
 Unknown fields in the config file are rejected loudly, not silently
 ignored.</p>
+<p>For <code>[ai]</code>, the file is applied as a startup tier after environment
+detection. Auto-detected shell credentials (<code>OPENAI_API_KEY</code>,
+<code>OLLAMA_HOST</code>, …) are not an explicit provider choice, so they do not
+prevent the file's <code>provider</code>, <code>api_url</code>, <code>model</code>, and <code>temperature</code> from
+taking effect; an explicit <code>OXO_FLOW_AI_PROVIDER</code> still outranks the file.
+Without <code>provider</code>, the file's <code>api_url</code>, <code>model</code>, <code>temperature</code>, and
+<code>api_key_env</code> override whichever provider the environment, saved config,
+or auto-detection selected (nothing is built when none is active).
+The platform file owns the sampling temperature: removing <code>temperature</code>
+(or the whole <code>[ai]</code> section) resets the runtime and persisted value to
+the provider default, so a later settings save or DB restore cannot
+resurrect it. DB-persisted settings apply after the file and override its
+<code>provider</code>, <code>api_url</code>, <code>model</code>, and credential, while preserving the
+applied temperature — DB rows have no temperature column, and settings
+saves pass no temperature either. A provider switch never carries the
+previous provider's stored API key forward; <code>api_key_env</code> must name a
+credential for the new provider. <code>temperature</code> must be a finite number
+from 0 to 2; an invalid value fails platform-config parsing (the file is
+logged and ignored). Blank optional values follow the empty-means-unset
+contract: a whitespace-only <code>api_key_env</code> is ignored, an unset/blank
+referenced env value supplies no key, and blank <code>api_url</code>/<code>model</code> become
+unset.</p>
 <h2 id="multi-tenancy">Multi-Tenancy<a class="headerlink" href="#multi-tenancy" title="Permanent link">#</a></h2>
 <p>Team/HPC modes scope every resource to the acting user:</p>
 <ul>

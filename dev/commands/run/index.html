@@ -6336,7 +6336,7 @@ keys matching nothing declared keep the literal spelling.</p>
 <td><code>--ai-max-retries</code></td>
 <td>—</td>
 <td><code>1</code></td>
-<td>Maximum AI recovery attempts when a <code>--ai-recover</code> call fails (only a failed call is retried). This bounds <strong>recovery</strong> attempts; the generation-side <code>--ai-max-retries</code> on <a href="../template/"><code>template</code></a> (default 10, bounding orchestrator rounds) is a separate knob</td>
+<td>Maximum AI recovery attempts when a <code>--ai-recover</code> call fails (only a failed call is retried; integer 0-100, values outside that range are rejected at argument parsing). This bounds <strong>recovery</strong> attempts; the generation-side <code>--ai-max-retries</code> on <a href="../template/"><code>template</code></a> (default 10, bounding orchestrator rounds) is a separate knob</td>
 </tr>
 <tr>
 <td><code>--apply-patch</code></td>

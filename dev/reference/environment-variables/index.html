@@ -5285,7 +5285,7 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_CONFIG</code></td>
 <td>No</td>
 <td>unset (falls back to <code>./oxo-flow.web.toml</code>, then <code>~/.config/oxo-flow/web.toml</code>)</td>
-<td>Path to the platform config TOML file. Candidate lookup order: this variable, then <code>oxo-flow.web.toml</code> in the process working directory, then <code>~/.config/oxo-flow/web.toml</code> (<code>$HOME</code>); candidates are tried in order, unreadable paths are skipped, and a parse error in the first readable file warns and leaves the platform config unloaded (no fall-through to later candidates). Supplies the lowest-precedence layer for <code>oxo-flow serve</code> and <code>oxo-flow-web</code> server settings (<code>[server]</code>: <code>mode</code>, <code>host</code>, <code>port</code>, <code>base_path</code>; CLI flag &gt; env var where an env binding exists &gt; file &gt; built-in default — the standalone <code>oxo-flow-web</code> binary binds no env var to <code>--base-path</code>, while <code>oxo-flow serve</code> reads <code>OXO_FLOW_BASE_PATH</code>), <code>[ai]</code> defaults (env registry init &gt; DB settings &gt; file; secrets stay in env vars via <code>api_key_env</code>), and <code>[[clusters]]</code> SSH definitions imported idempotently into the DB at startup (existing DB rows win). Unknown fields are rejected loudly. See <a href="../../how-to/deploy-modes/#platform-configuration">Platform Configuration</a></td>
+<td>Path to the platform config TOML file. Candidate lookup order: this variable, then <code>oxo-flow.web.toml</code> in the process working directory, then <code>~/.config/oxo-flow/web.toml</code> (<code>$HOME</code>); candidates are tried in order, unreadable paths are skipped, and a parse error in the first readable file warns and leaves the platform config unloaded (no fall-through to later candidates). Supplies the lowest-precedence layer for <code>oxo-flow serve</code> and <code>oxo-flow-web</code> server settings (<code>[server]</code>: <code>mode</code>, <code>host</code>, <code>port</code>, <code>base_path</code>; CLI flag &gt; env var where an env binding exists &gt; file &gt; built-in default — the standalone <code>oxo-flow-web</code> binary binds no env var to <code>--base-path</code>, while <code>oxo-flow serve</code> reads <code>OXO_FLOW_BASE_PATH</code>), <code>[ai]</code> defaults (<code>provider</code>, <code>api_url</code>, <code>model</code>, <code>temperature</code>, <code>api_key_env</code>; an explicit <code>OXO_FLOW_AI_PROVIDER</code> outranks the file, otherwise the file applies over auto-detected shell credentials — fields set without <code>provider</code> override the active provider — and DB settings outrank the file for provider/api_url/model/key while preserving <code>temperature</code>, which only the file resets by removing it; secrets stay in env vars via <code>api_key_env</code>), and <code>[[clusters]]</code> SSH definitions imported idempotently into the DB at startup (existing DB rows win). Unknown fields are rejected loudly. See <a href="../../how-to/deploy-modes/#platform-configuration">Platform Configuration</a></td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_ALLOWED_ORIGINS</code></td>
@@ -5309,13 +5309,13 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_AI_API_URL</code></td>
 <td>No</td>
 <td>(provider default)</td>
-<td>Custom API endpoint URL</td>
+<td>Custom API endpoint URL. Empty or whitespace-only = unset, so the provider default applies (issue #1700)</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_MODEL</code></td>
 <td>No</td>
 <td>(provider default)</td>
-<td>Model name override</td>
+<td>Model name override. Empty or whitespace-only = unset, so the provider default applies (issue #1700)</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_CONFIG</code></td>
@@ -5360,6 +5360,18 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td>Claude/Anthropic API key (overrides OXO_FLOW_AI_API_KEY)</td>
 </tr>
 <tr>
+<td><code>ANTHROPIC_API_KEY</code></td>
+<td>No</td>
+<td>—</td>
+<td>Alias for <code>ANTHROPIC_AUTH_TOKEN</code> (same credential chain and precedence)</td>
+</tr>
+<tr>
+<td><code>CLAUDE_API_KEY</code></td>
+<td>No</td>
+<td>—</td>
+<td>Alias for <code>ANTHROPIC_AUTH_TOKEN</code> (same credential chain and precedence)</td>
+</tr>
+<tr>
 <td><code>ANTHROPIC_BASE_URL</code></td>
 <td>No</td>
 <td><code>https://api.anthropic.com/v1/messages</code> (endpoint; base <code>https://api.anthropic.com</code>)</td>
@@ -5388,6 +5400,18 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td>No</td>
 <td><code>gpt-4o</code></td>
 <td>OpenAI-compatible model name</td>
+</tr>
+<tr>
+<td><code>DEEPSEEK_API_KEY</code></td>
+<td>No</td>
+<td>—</td>
+<td>DeepSeek (OpenAI-compatible) API key (overrides OXO_FLOW_AI_API_KEY)</td>
+</tr>
+<tr>
+<td><code>DEEPSEEK_BASE_URL</code></td>
+<td>No</td>
+<td><code>https://api.deepseek.com/v1/chat/completions</code></td>
+<td>Custom DeepSeek endpoint URL</td>
 </tr>
 <tr>
 <td><code>OLLAMA_HOST</code></td>

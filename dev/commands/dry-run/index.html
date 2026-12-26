@@ -5822,7 +5822,7 @@ are up to date is predicted as skipped, exactly as <code>run</code> would skip i
 <tr>
 <td><code>--ai-max-retries &lt;N&gt;</code></td>
 <td>—</td>
-<td>Maximum AI analysis attempts when a call fails (default: 1; only a failed call is retried). This bounds <strong>analysis</strong> attempts on this command — the generation-side <code>--ai-max-retries</code> on <a href="../template/#options"><code>template</code></a> (default 10, bounding orchestrator rounds) is a separate knob (see <a href="../run/#options"><code>run</code></a> for the full dual-contract note)</td>
+<td>Maximum AI analysis attempts when a call fails (default: 1; only a failed call is retried; integer 0-100, values outside that range are rejected at argument parsing). This bounds <strong>analysis</strong> attempts on this command — the generation-side <code>--ai-max-retries</code> on <a href="../template/#options"><code>template</code></a> (default 10, bounding orchestrator rounds) is a separate knob (see <a href="../run/#options"><code>run</code></a> for the full dual-contract note)</td>
 </tr>
 <tr>
 <td><code>--verbose</code></td>

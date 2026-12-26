@@ -5450,7 +5450,7 @@
 <tr>
 <td><code>--level &lt;LEVEL&gt;</code></td>
 <td>—</td>
-<td>Explanation depth: <code>beginner</code> (default — jargon is defined) or <code>expert</code> (parameter-level, efficiency-focused)</td>
+<td>Explanation depth (with <code>explain</code>): <code>beginner</code> (default — jargon is defined) or <code>expert</code> (parameter-level, efficiency-focused)</td>
 </tr>
 <tr>
 <td><code>--json</code></td>
@@ -5601,7 +5601,9 @@ loop. The steps:</p>
   correction-round budget (default from <code>[ai]</code> config, 10 when unset —
   knowledge lookups and the correction pass share the budget, exploration-
   heavy models spend 7–10 rounds before drafting, and the loop stops as
-  soon as a draft validates). This is the <strong>generation-side</strong> budget; the
+  soon as a draft validates). The flag accepts an integer 0-100 and rejects
+  values outside that range at argument parsing. This is the
+  <strong>generation-side</strong> budget; the
   recovery-side flag of the same name on <code>run</code>/<code>dry-run</code>/<code>resume</code> defaults
   to 1 and bounds failed-call recovery attempts instead (see
   <a href="../run/#options"><code>run</code></a>). When the first half of that budget burns on

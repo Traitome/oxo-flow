@@ -6566,9 +6566,17 @@ endpoint URL or upstream body); the actions run under
 <div class="language-json highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="p">{</span>
 </span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deepseek"</span><span class="p">,</span>
 </span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deepseek-v4-pro"</span><span class="p">,</span>
-</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span><span class="nt">"api_key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sk-&lt;YOUR-KEY&gt;"</span>
-</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="p">}</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span><span class="nt">"api_key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sk-&lt;YOUR-KEY&gt;"</span><span class="p">,</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">  </span><span class="nt">"api_url"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
+</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">  </span><span class="nt">"temperature"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.2</span>
+</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="p">}</span>
 </span></code></pre></div>
+<p><code>temperature</code> (optional, finite 0–2) is the sampling temperature this
+saved tier applies; absent or <code>null</code> means the provider default. The web
+server persists it and keeps it across settings saves and DB restores;
+only the platform config file's absent <code>temperature</code> resets it. When a
+save carries no API key, the stored key is kept only while the provider
+stays the same — switching providers clears it.</p>
 <p>Set <code>OXO_FLOW_AI_CONFIG</code> to an explicit file path to redirect this location
 for both reads and writes. It is the hermetic knob for tests and CI: while it
 is set the legacy <code>~/.config/oxo-flow/ai_config.json</code> migration fallback is
@@ -6577,10 +6585,12 @@ skipped, so a redirected process cannot touch the user's real config. Unset
 <h3 id="workflow-level-config-ai-section-in-oxoflow">Workflow-Level Config (<code>[ai]</code> section in <code>.oxoflow</code>)<a class="headerlink" href="#workflow-level-config-ai-section-in-oxoflow" title="Permanent link">#</a></h3>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">[ai]</span>
 </span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
-</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">max_retries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span>
-</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="n">auto_fix</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"ask"</span><span class="w">    </span><span class="c1"># recovery write mode: "ask" (default) | "always" | "never"</span>
-</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek-v4-flash"</span>
-</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="n">team_profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"compact"</span><span class="w">    </span><span class="c1"># "compact" | "full"</span>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek"</span>
+</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="n">max_retries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span>
+</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="n">auto_fix</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"ask"</span><span class="w">    </span><span class="c1"># recovery write mode: "ask" (default) | "always" | "never"</span>
+</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek-v4-flash"</span>
+</span><span id="__span-14-7"><a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="n">temperature</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.2</span><span class="w">    </span><span class="c1"># sampling temperature: finite number 0.0-2.0 (E027 otherwise)</span>
+</span><span id="__span-14-8"><a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="n">team_profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"compact"</span><span class="w">    </span><span class="c1"># "compact" | "full"</span>
 </span></code></pre></div>
 <p><code>auto_fix</code> controls what the recovery path may do with an AI-proposed workflow
 patch. The mode gates on top of the model's own safety verdict and TOML
@@ -6630,9 +6640,14 @@ and <code>run</code> — resolves one config chain before building the provider
 </ol>
 <p><code>OXO_FLOW_AI_PROVIDER=disabled</code> is the one exception: it is a hard pin above
 every tier and cannot be overridden by a project or workflow provider. The
-resolved <code>provider</code> and <code>model</code> are APPLIED to the backend — a workflow that
-declares <code>provider = "ollama"</code> and <code>model = "qwen3"</code> uses exactly that backend
-and model even when the shell exports a different provider.</p>
+resolved <code>provider</code>, <code>model</code>, and <code>temperature</code> are APPLIED to the backend — a
+workflow that declares <code>provider = "ollama"</code> and <code>model = "qwen3"</code> uses exactly
+that backend and model even when the shell exports a different provider.
+<code>[ai] temperature</code> must be a finite number between 0 and 2: the workflow
+parser rejects any other value as E027, and the global/project file readers
+ignore an invalid stored temperature with a warning. The Full profile of
+<code>template --ai</code> intentionally overrides it to <code>0.2</code> for its two bounded
+contract/review helper calls.</p>
 <p>Provider-specific values are resolved for the final provider kind, not carried
 over from a lower tier: environment credentials for that provider (or
 <code>OXO_FLOW_AI_API_KEY</code>) outrank a saved config key, and a saved config's
@@ -6723,12 +6738,12 @@ record is in <code>eval/frontier/</code>.</p>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_API_URL</code></td>
-<td>Custom API endpoint URL</td>
+<td>Custom API endpoint URL. Empty or whitespace-only is treated as unset, so the provider default applies (issue #1700)</td>
 <td>(provider default)</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_MODEL</code></td>
-<td>Model name override</td>
+<td>Model name override. Empty or whitespace-only is treated as unset, so the provider default applies (issue #1700)</td>
 <td>(provider default)</td>
 </tr>
 <tr>
@@ -7059,7 +7074,7 @@ unchanged.</p>
 <td><code>oxo-flow template "X" --ai --ai-max-retries N</code></td>
 <td>required</td>
 <td style="text-align: center;">❌</td>
-<td>Override max correction rounds</td>
+<td>Override max correction rounds (integer 0-100; values outside are rejected)</td>
 </tr>
 <tr>
 <td><code>oxo-flow env create "X" --ai</code></td>
@@ -7113,7 +7128,7 @@ unchanged.</p>
 <td><code>oxo-flow run WORKFLOW --ai-max-retries N</code></td>
 <td>optional</td>
 <td style="text-align: center;">—</td>
-<td>Max AI recovery attempts when a call fails (default 1)</td>
+<td>Max AI recovery attempts when a call fails (default 1; integer 0-100)</td>
 </tr>
 <tr>
 <td><code>oxo-flow resume CHECKPOINT --ai-recover</code></td>
@@ -7123,6 +7138,9 @@ unchanged.</p>
 </tr>
 </tbody>
 </table>
+<p>All four <code>--ai-max-retries</code> flags (<code>template</code>, <code>run</code>, <code>resume</code>, and
+<code>dry-run</code>) accept an integer from 0 to 100; values outside that range are
+rejected at argument parsing on every command.</p>
 <h2 id="ai-command-explanation-debug-ai">AI Command Explanation (<code>debug --ai</code>)<a class="headerlink" href="#ai-command-explanation-debug-ai" title="Permanent link">#</a></h2>
 <p>Analyze expanded shell commands with AI:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>oxo-flow<span class="w"> </span>debug<span class="w"> </span>workflow.oxoflow<span class="w"> </span>--ai

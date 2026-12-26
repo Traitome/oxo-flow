@@ -15025,8 +15025,10 @@ included.</p>
 </span><span id="__span-126-3"><a id="__codelineno-126-3" name="__codelineno-126-3" href="#__codelineno-126-3"></a><span class="n">auto_fix</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"ask"</span><span class="w">            </span><span class="c1"># recovery write mode: "ask" (default) | "always" | "never"</span>
 </span><span id="__span-126-4"><a id="__codelineno-126-4" name="__codelineno-126-4" href="#__codelineno-126-4"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek"</span><span class="w">       </span><span class="c1"># applied to the CLI runtime (see the AI CLI reference)</span>
 </span><span id="__span-126-5"><a id="__codelineno-126-5" name="__codelineno-126-5" href="#__codelineno-126-5"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek-v4-flash"</span>
-</span><span id="__span-126-6"><a id="__codelineno-126-6" name="__codelineno-126-6" href="#__codelineno-126-6"></a><span class="n">max_retries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span>
-</span><span id="__span-126-7"><a id="__codelineno-126-7" name="__codelineno-126-7" href="#__codelineno-126-7"></a><span class="n">team_profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"compact"</span><span class="w">    </span><span class="c1"># template --ai generation profile: "compact" | "full"</span>
+</span><span id="__span-126-6"><a id="__codelineno-126-6" name="__codelineno-126-6" href="#__codelineno-126-6"></a><span class="n">max_retries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span><span class="w">             </span><span class="c1"># agent-loop round budget: integer 0-100 (E027 otherwise)</span>
+</span><span id="__span-126-7"><a id="__codelineno-126-7" name="__codelineno-126-7" href="#__codelineno-126-7"></a><span class="n">temperature</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.2</span><span class="w">           </span><span class="c1"># sampling temperature: finite number 0.0-2.0 (E027 otherwise)</span>
+</span><span id="__span-126-8"><a id="__codelineno-126-8" name="__codelineno-126-8" href="#__codelineno-126-8"></a><span class="n">skills</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"my-skill"</span><span class="p">]</span><span class="w">       </span><span class="c1"># activate user-defined skills (see Custom Skills)</span>
+</span><span id="__span-126-9"><a id="__codelineno-126-9" name="__codelineno-126-9" href="#__codelineno-126-9"></a><span class="n">team_profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"compact"</span><span class="w">    </span><span class="c1"># template --ai generation profile: "compact" | "full"</span>
 </span></code></pre></div>
 <p>Optional AI companion configuration. With <code>enabled = true</code>, AI surfaces
 activate without CLI flags — including the error-recovery loop that <code>run</code>
@@ -15037,6 +15039,25 @@ workflow section outranks the environment and the global config file for
 <code>OXO_FLOW_AI_PROVIDER=disabled</code> remains a hard pin). The full
 provider/model/skills reference and the exact precedence table live in
 <a href="../ai-cli/#provider-and-model-precedence">the AI CLI reference</a>.</p>
+<p><code>max_retries</code> is the agent-loop round budget for every AI surface
+(default 10) and must be an integer between 0 and 100 — any other value is
+rejected at parse time as <a href="../glossary/#diagnostic-codes">E027</a>.
+A resolved budget of <code>0</code> is clamped to one round by the CLI so the agent
+still makes at least one provider call. <code>temperature</code> is the sampling
+temperature for the configured provider's requests and must be a finite
+number between 0 and 2 — any other value is rejected at parse time as
+<a href="../glossary/#diagnostic-codes">E027</a>. When set, the Claude and
+OpenAI-compatible backends send it as <code>temperature</code> and Ollama as
+<code>options.temperature</code>; when unset the provider default applies. The Full
+profile of <code>template --ai</code> overrides it to <code>0.2</code> for its two bounded
+contract/review helper calls (generation itself still uses the configured
+value). In the web server, <code>[ai] temperature</code> from the platform config file
+is persisted with the saved AI config and preserved across settings saves
+and DB restores (which have no temperature column); removing the key (or
+the whole <code>[ai]</code> section) from the platform file resets the persisted
+value to the provider default. <code>skills</code> activates the
+named user-defined skills discovered from <code>~/.oxo-flow/skills</code> and
+<code>&lt;project&gt;/.oxo-flow/skills</code> (see <a href="../custom-skills/">Custom Skills</a>).</p>
 <p><code>auto_fix</code> controls what the recovery path may do with an AI-proposed
 workflow patch: <code>ask</code> (the documented default) prompts y/N on an interactive
 terminal and is denied headless, <code>always</code> applies safe fixes automatically,
