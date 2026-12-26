@@ -5516,10 +5516,15 @@
 small two-rule workflow — and <strong>exits 0 only when all three checks PASS</strong>:</p>
 <ul>
 <li>A reply is <strong>PASS</strong> only when it starts with the word <code>PASS</code> (e.g. <code>PASS</code>
-  or <code>PASS — ...</code>) and contains no standalone <code>FAIL</code> token. <code>PASSED</code> and
-  <code>This run did NOT PASS</code> do <strong>not</strong> pass.</li>
-<li>An explicit <code>FAIL</code> token (the checklist prompt asks for <code>FAIL: &lt;reason&gt;</code>)
-  is a failure.</li>
+  or <code>PASS — ...</code>) and carries no un-negated FAIL-family verdict word.
+  <code>PASSED</code> and <code>This run did NOT PASS</code> do <strong>not</strong> pass.</li>
+<li>A FAIL-family verdict word — <code>fail</code>, <code>fails</code>, <code>failed</code>, or <code>failure</code> as a
+  whole word, case-insensitive (the checklist prompt asks for
+  <code>FAIL: &lt;reason&gt;</code>) — is a failure: <code>FAIL: ...</code>, <code>FAILED: ...</code>, and
+  <code>Failure: ...</code> all classify as FAIL. <code>_</code> is a word character, so
+  identifiers such as <code>fail_safe</code> are one word and never a verdict;
+  hyphenated <code>fail-fast</code> still counts. A negation directly before the word in
+  the same clause (<code>PASS — no FAIL</code>, <code>no failed checks</code>) does not count.</li>
 <li>Anything else is a <strong>WARN</strong> — not a pass. Any FAIL, WARN, or provider
   error makes the command exit non-zero with
   <code>Self-test failed: N/3 passed, F failed, W warning(s).</code>; only a clean run
