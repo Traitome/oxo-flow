@@ -215,6 +215,27 @@ domain list:
   whose own domain has no graph node (`fastp_qc`, read-qc) stays ungrounded
   rather than inheriting the workflow's dominant node; workflow-wide domains
   are only a last resort for a rule that names no domain at all.
+- **Exact rule-name match, scored tool hints, assay context.** A rule name
+  only grounds by matching a node id/name exactly after normalization
+  (`variant_calling` = `Variant Calling` = `variant-calling`), never by a
+  substring hit: a rule named `align` with `bwa mem … | samtools sort`
+  grounds on `wgs-alignment` through its BWA-MEM hint instead of matching
+  `rnaseq-alignment` by accident. Tool hints are scored across **all**
+  matched tools rather than first-tool-wins, so `samtools mpileup … |
+  bcftools call` lands on `variant-calling` (a specialised tool outweighs
+  the generic `samtools` hint), and shared tools use assay context: `MACS2`
+  grounds on `atacseq` when the rule or workflow names ATAC (`atac.bam`,
+  "ATAC-seq") and on `chipseq` otherwise; `STAR` grounds on `starsolo`
+  with `--soloType`/`--soloFeatures` (or single-cell phrasing) and on
+  `rnaseq-alignment` otherwise (issue #1731).
+- **Token-aware domain keywords.** bioSkills domain matching uses whole
+  words and word stems instead of raw substrings: `fastqc` no longer
+  triggers the `fastq` alignment cue (a fastp + fastqc QC-only workflow is
+  `read-qc`, not `read-alignment`), short acronyms (`deg`, `star`, `cnv`,
+  `wes`, `trim`, `qc`) need whole tokens, STARsolo flags and
+  10x/cellranger/droplet cues add `single-cell`, `peak` is `chip-seq`
+  unless ATAC context promotes it to `atac-seq`, and the workflow intent
+  includes rule descriptions as well as names and shells (issue #1732).
 - **Whole-token matching for short acronyms.** Tool names of four normalized
   characters or fewer (`VEP`, `STAR`, …) match a whole shell token, so
   `--native-pair-hmm-threads` no longer false-positives `VEP`; longer names
@@ -265,6 +286,11 @@ errors, quota limits, dead endpoints, or explicit disable:
   wire-level guard.
 - The session archive records the real outcome: `outcome: "Failed"` with
   the sanitized error, the workflow path, and the transcript (issue #1697).
+  A successful run archives the **full exchanged transcript**, roles
+  strictly alternating `system → user → assistant` — including the
+  accepted retry reply after the corrective turn (issue #1736). A failed
+  retry has no accepted reply, so its transcript ends on the corrective
+  user turn.
 - In `--json` mode stdout starts with `{` on every path — success, degraded
   skeleton, or failed retry — so consumers can parse it directly.
 
@@ -641,7 +667,11 @@ Every AI interaction is logged to `.oxo-flow/ai_sessions/` for audit and debuggi
   `ai recover`, `validate --ai`, `dry-run --ai`, `lint --ai`, `debug --ai`)
   the archived `error`/reason is the sanitized attribution category (no
   endpoint URL or upstream body), and the session carries the workflow path
-  and transcript (issue #1697).
+  and transcript (issue #1697) — every assistant answer actually exchanged
+  is archived in order (issue #1736): `[system, user, assistant]` for
+  normal `explain`, `recover`, `validate --ai`, `lint --ai`, `dry-run --ai`,
+  and `debug --ai`; `[system, user, assistant, user, assistant]` for the
+  explain retry-success and recover corrective paths.
 - **Writes are crash-safe.** Each session is serialized to a temp sibling in
   the same directory and atomically renamed into place, so a concurrent
   reader (or `oxo-flow ai` status scan) always sees a complete JSON document,
@@ -835,7 +865,9 @@ the type gate (no subprocess rerun, because nothing has executed yet).
    failure on either the diagnosis or the corrective round is reported and
    archived with the sanitized reason only — never the endpoint URL or
    upstream body (issue #1697); the diagnosis session also archives the
-   workflow path and transcript.
+   workflow path and the full transcript (the diagnosis reply as an
+   assistant turn, plus the corrective reply when that round runs, issue
+   #1736).
 
 ### Reviewed-patch repair (`run --apply-patch`)
 

@@ -82,6 +82,19 @@ names no domain at all.
   `combine_gvcfs` no longer attaches MAGMA.
 - Graph transition rows are structured entries only (`← ...` upstream,
   `→ ...` downstream) — the `Transitions:` header label is never a row.
+- Rule names ground on an **exact** normalized node id/name, never a
+  substring hit, and tool hints are scored across all matched tools: a rule
+  named `align` with `bwa mem … | samtools sort` grounds on `wgs-alignment`,
+  and `samtools mpileup … | bcftools call` on `variant-calling` instead of
+  the first tool seen. Shared tools follow assay context: `MACS2` on
+  `atacseq` for ATAC-seq (else `chipseq`), and `STAR` with `--soloType` or
+  `--soloFeatures` on `starsolo` (else `rnaseq-alignment`).
+- Domain keywords are token-aware: `fastqc` no longer implies
+  `read-alignment`, short acronyms need whole tokens, STARsolo / 10x /
+  cellranger cues add `single-cell`, `peak` is `chip-seq` unless ATAC
+  context promotes it, and workflow-level domains see rule descriptions.
+- A pipeline-graph node without an overview renders without a dangling
+  dash (just the node name and id, no trailing separator).
 - `--step RULE` keeps the rule's real execution-order position (the
   `order` field does not restart at 1).
 
@@ -93,6 +106,9 @@ and exits 0, but the archived session and the stderr note are honest:
 - The session records `outcome: "Failed"` with the **sanitized** reason
   (category only, e.g. `provider error (HTTP 500)` — never the endpoint
   URL or upstream response body), the workflow path, and the transcript.
+  Successful sessions archive the full exchange — `[system, user,
+  assistant]`, or `[system, user, assistant, user, assistant]` when the
+  corrective retry ran — with roles strictly alternating.
 - The stderr note names the sanitized reason; a failed JSON retry does the
   same.
 - In `--json` mode stdout starts with `{` (no leading newline) on every

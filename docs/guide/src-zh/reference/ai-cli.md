@@ -192,6 +192,8 @@ oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 确定性依据按**每条规则自身**的名称、描述和 shell 计算（issue #1698），而非使用一个工作流级的领域列表：
 
 - **优先使用规则级领域。** 在 WGS 种系 gallery 工作流中，比对阶段规则（`bwa_mem2_align`、`mark_duplicates`、`base_recalibration`）落在 `wgs-alignment`，变异检出/VQSR 规则落在 `variant-calling`，`annotate_variants` 落在 `variant-annotation`。自身领域在图中没有节点的规则（`fastp_qc`，read-qc）保持无依据，而不是继承工作流的主导节点；工作流级领域只作为未命名任何领域的规则的最后兜底。
+- **精确规则名匹配、带分工具提示与测定语境。** 规则名只按规范化后的节点 id/名称精确匹配来建立依据（`variant_calling` = `Variant Calling` = `variant-calling`），绝不按子串命中：名为 `align`、执行 `bwa mem … | samtools sort` 的规则通过 BWA-MEM 提示落在 `wgs-alignment`，而不是碰巧匹配到 `rnaseq-alignment`。工具提示会跨**所有**匹配到的工具打分，而非先到先得，因此 `samtools mpileup … | bcftools call` 落在 `variant-calling`（专用工具权重高于通用的 `samtools` 提示）；共享工具按测定语境解析：`MACS2` 在规则或工作流提及 ATAC（`atac.bam`、"ATAC-seq"）时落在 `atacseq`，否则落在 `chipseq`；`STAR` 带 `--soloType`/`--soloFeatures`（或单细胞措辞）时落在 `starsolo`，否则落在 `rnaseq-alignment`（issue #1731）。
+- **按 token 匹配的领域关键词。** bioSkills 领域匹配使用整词和词干，而不是原始子串：`fastqc` 不再触发 `fastq` 比对线索（仅含 fastp + fastqc 的 QC 工作流是 `read-qc`，不是 `read-alignment`），短缩写（`deg`、`star`、`cnv`、`wes`、`trim`、`qc`）需要完整 token，STARsolo 标志与 10x/cellranger/droplet 线索会追加 `single-cell`，`peak` 默认是 `chip-seq`（除非 ATAC 语境提升为 `atac-seq`），且工作流意图同时包含规则描述，不只是名称和 shell（issue #1732）。
 - **短缩写按整 token 匹配。** 规范化长度不超过四个字符的工具名（`VEP`、`STAR` 等）要求匹配完整的 shell token，因此 `--native-pair-hmm-threads` 不再误匹配 `VEP`；更长的名称（`BWA-MEM`、`GATK HaplotypeCaller` 等）仍按子串匹配。内置工具表包含 GATK 最佳实践步骤（`GATK MarkDuplicates`、`GATK BaseRecalibrator`、`GATK ApplyBQSR`、`GATK CombineGVCFs`、`GATK GenotypeGVCFs`、`GATK VariantRecalibrator`、`GATK ApplyVQSR`）。
 - **按领域过滤技能匹配。** 规则的技能限定在其自身领域族（含相关族分组，如 `read-qc`/`read-alignment`），因此 `base_recalibration` 不再附带临床 ACMG/ClinVar 技能，`combine_gvcfs` 不再附带 MAGMA；`annotate_variants` 保留 VEP 注释技能并排除 CNV 注释。
 - **结构化转换行。** 图转换为纯行条目（上游 `← {name} ({from}) via [...]`、下游 `→ ...`）；`Transitions:` 标签不再作为一行条目输出。
@@ -205,7 +207,7 @@ oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 - 其他未解析提供方在说明中打印结构化降级原因（`AI_CREDENTIAL_MISSING`、`AI_PROVIDER_INVALID`、`AI_NOT_CONFIGURED`），骨架始终说明为何缺少模型文字。
 - 提供方调用失败以相同方式降级，说明中汇总**脱敏**原因（`e.attribution_reason()`——形如 `provider error (HTTP 500)` 的类别，绝不含端点 URL 或上游响应体）；仍完整输出骨架及知识库依据（bioSkills、工具表、流水线图），`--json` 使用方仍获得 JSON 契约（文字字段为空）。
 - 格式错误的 `--json` 回复会得到一次纠正重试。在重试指令之前先把模型回复作为 `assistant` 轮次回显（空回复则折叠进当前 user 轮次），使 Anthropic 等严格要求角色交替的提供方接受请求而不是返回 HTTP 400（issue #1696）。Anthropic 线格式转换器还会合并连续同角色轮次并丢弃空文本轮次作为线级守卫。
-- 会话归档记录真实结果：`outcome: "Failed"`、脱敏错误、工作流路径以及对话记录（issue #1697）。
+- 会话归档记录真实结果：`outcome: "Failed"`、脱敏错误、工作流路径以及对话记录（issue #1697）。成功运行归档**完整交换的对话记录**，角色严格交替 `system → user → assistant`——包含纠正轮次后被接受的 retry 回复（issue #1736）。重试失败则没有可接受的回复，其对话记录以纠正 user 轮次结束。
 - 在 `--json` 模式下，无论成功、降级骨架还是重试失败，stdout 都以 `{` 开头，使用方可直接解析。
 
 ```json
@@ -429,7 +431,7 @@ token 效率：内嵌数据**绝不整体加入 LLM 上下文**。只注入按�
 
 ### 归档保证 {#archive-guarantees}
 
-- **失败也归档。** 中止运行（提供方错误、轮次上限、取消、客户端断开）持久化 `outcome: "Failed"`、`error` 原因和累积转录/用量——事后分析所需记录，而非空目录。成功运行归档 `outcome: "Success"`。对于 CLI 分析界面（`ai explain`、`ai recover`、`validate --ai`、`dry-run --ai`、`lint --ai`、`debug --ai`），归档的 `error`/原因均为脱敏后的归因类别（不含端点 URL 或上游响应体），会话携带工作流路径和对话记录（issue #1697）。
+- **失败也归档。** 中止运行（提供方错误、轮次上限、取消、客户端断开）持久化 `outcome: "Failed"`、`error` 原因和累积转录/用量——事后分析所需记录，而非空目录。成功运行归档 `outcome: "Success"`。对于 CLI 分析界面（`ai explain`、`ai recover`、`validate --ai`、`dry-run --ai`、`lint --ai`、`debug --ai`），归档的 `error`/原因均为脱敏后的归因类别（不含端点 URL 或上游响应体），会话携带工作流路径和对话记录（issue #1697）——每次实际交换的 assistant 回答都按顺序归档（issue #1736）：普通 `explain`、`recover`、`validate --ai`、`lint --ai`、`dry-run --ai` 与 `debug --ai` 为 `[system, user, assistant]`；explain 重试成功与 recover 纠正路径为 `[system, user, assistant, user, assistant]`。
 - **写入防崩溃。** 每会话序列化到同目录临时兄弟文件并原子 rename，并发读者（或 `oxo-flow ai` 状态扫描）始终看到完整 JSON，不会看到部分写入。
 - **新归档绝不清理。** 每目录保留最新 200 个会话，但十分钟内文件豁免：几秒前归档的运行——或运营者正在检查的会话——绝不会被并发写入者轮转掉。
 - **测试进程不触碰运营者归档。** 单测完全跳过会话写入；集成测试将 `OXO_FLOW_AI_SESSION_DIR` 指向 scratch。共享 HPC 家目录或只读项目树可设置此变量重定位归档：
@@ -556,7 +558,7 @@ oxo-flow run workflow.oxoflow --ai-recover
 5. **提议修复写入前验证，被拒绝修复使工作流逐字节不变。** 补丁必须解析为完整工作流（`WorkflowConfig::parse`），且不得丢失原文件已有段——若响应是部分文档（如仅 `[workflow]` 或 `[[rules]]` 片段），会丢弃原规则、`[[include]]` 或 `[[references]]`，则以精确诊断拒绝，不写任何内容。防止模型返回“仅变更部分”而破坏完整流水线。
 6. 接受的修复原子写入（同目录临时文件后 rename），修复前文件双重保留：会话归档（`archive_before_modify`）和兄弟 `<workflow>.bak`。只有完整工作流验证、应用 diff 审阅且重跑验证输出后，才称修复已固定。
 7. **验证修复**：写入后引擎打印 `REPAIR_APPLIED session_id=<id>`，使用更新工作流尝试**一次**有界验证重跑（`run <workflow> --resume-failed --no-ai-recover`——成功规则保持跳过，失败规则重跑）。重跑结果以稳定 `REPAIR_RERUN_SUCCEEDED` / `REPAIR_RERUN_FAILED` / `REPAIR_RERUN_SKIPPED` 前缀叙述，并记录到检查点 `repair_record`（`{applied, session_id, rerun_attempted, rerun_succeeded, detail, timestamp}`）；重跑完成工作流退出 0，失败保持普通失败路径。重跑带 `--no-ai-recover`，绝不能启动另一修复循环——`REPAIR_*` 前缀是机器可读契约，绝不改写。
-8. **纠正围栏轮次与失败提示。** 诊断被接受（`Safe to auto-apply: yes`）但未带 ` ```toml ` 围栏时，发起一次纠正轮次再次索取完整工作流：在指令之前先把诊断回复作为 `assistant` 轮次回显（空回复则折叠进 user 轮次），使严格要求角色交替的提供方接受请求（issue #1696）。诊断或纠正轮次的提供方失败只报告并归档脱敏原因——绝不含端点 URL 或上游响应体（issue #1697）；诊断会话同时归档工作流路径和对话记录。
+8. **纠正围栏轮次与失败提示。** 诊断被接受（`Safe to auto-apply: yes`）但未带 ` ```toml ` 围栏时，发起一次纠正轮次再次索取完整工作流：在指令之前先把诊断回复作为 `assistant` 轮次回显（空回复则折叠进 user 轮次），使严格要求角色交替的提供方接受请求（issue #1696）。诊断或纠正轮次的提供方失败只报告并归档脱敏原因——绝不含端点 URL 或上游响应体（issue #1697）；诊断会话同时归档工作流路径和完整对话记录（诊断回复作为 assistant 轮次，以及纠正轮次执行时的纠正回复，issue #1736）。
 
 ### 审阅补丁修复（`run --apply-patch`） {#reviewed-patch-repair-run-apply-patch}
 

@@ -248,7 +248,11 @@ fence.";
             Ok(retry) => {
                 session.record_usage(&retry.usage);
                 let retry_text = retry.content.unwrap_or_default();
-                messages.push(Message::assistant(&retry_text));
+                // Archive the retry reply as the closing assistant turn
+                // (issue #1736); an empty reply is never pushed.
+                if !retry_text.trim().is_empty() {
+                    messages.push(Message::assistant(&retry_text));
+                }
                 root_cause = root_cause.or_else(|| extract_section(&retry_text, "Root Cause"));
                 fix_action = fix_action.or_else(|| extract_section(&retry_text, "Fix"));
                 if retry_text
@@ -264,6 +268,10 @@ fence.";
                 tracing::warn!(error = %reason, "corrective fence round failed; keeping the first-round diagnosis");
             }
         }
+    } else if !response_text.trim().is_empty() {
+        // No corrective round: archive the diagnosis reply as the assistant
+        // turn so the session transcript is the full exchange (issue #1736).
+        messages.push(Message::assistant(&response_text));
     }
     session.record_messages(&messages);
 
