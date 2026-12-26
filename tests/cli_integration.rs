@@ -824,6 +824,14 @@ fn cli_help_subcommand_accepts_trailing_help_flags() {
         vec!["help", "--no-color", "run"],
         vec!["help", "cluster", "logs", "--json"],
         vec!["cluster", "help", "--help"],
+        // Issue #1734: global boolean flags between a parent subcommand and
+        // `help`, and the `--` separator after `help`.
+        vec!["cluster", "--json", "help", "--help"],
+        vec!["cluster", "--verbose", "help", "--help"],
+        vec!["config", "--json", "help", "--help"],
+        vec!["provenance", "--json", "help", "--help"],
+        vec!["help", "--", "run"],
+        vec!["help", "--", "cluster", "logs"],
     ] {
         let out = oxo_flow_cmd().args(&args).output().unwrap();
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -852,6 +860,61 @@ fn cli_help_subcommand_accepts_trailing_help_flags() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("unrecognized subcommand"));
+
+    // Issue #1734: an unknown flag after `help` is rejected by clap instead
+    // of silently printing the top-level banner with exit 0.
+    for args in [
+        vec!["help", "--weird"],
+        vec!["help", "-x"],
+        vec!["help", "--", "--weird"],
+    ] {
+        let out = oxo_flow_cmd().args(&args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "`oxo-flow {}` must fail: {stderr}",
+            args.join(" ")
+        );
+        assert!(
+            stderr.contains("unrecognized subcommand"),
+            "`oxo-flow {}` must report an unrecognized subcommand: {stderr}",
+            args.join(" ")
+        );
+    }
+
+    // Issue #1734: `-q` is not a root flag (only `cluster submit --queue`),
+    // so `oxo-flow -q help` reports the same clap error as `-q --help`.
+    for args in [vec!["-q", "help"], vec!["-q", "--help"]] {
+        let out = oxo_flow_cmd().args(&args).output().unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success(),
+            "`oxo-flow {}` must fail: {stderr}",
+            args.join(" ")
+        );
+        assert!(
+            stderr.contains("unexpected argument '-q'"),
+            "`oxo-flow {}` must report `-q` as unexpected: {stderr}",
+            args.join(" ")
+        );
+    }
+
+    // Issue #1734: a value-taking option stops the help walk, so `-q` on
+    // `cluster submit` stays the queue option and clap reports the missing
+    // positional (not a help rewrite).
+    let out = oxo_flow_cmd()
+        .args(["cluster", "submit", "-q", "help"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "cluster submit -q help must fail: {stderr}"
+    );
+    assert!(
+        stderr.contains("--queue <QUEUE>"),
+        "cluster submit -q help must treat `help` as the missing WORKFLOW, not a help path: {stderr}"
+    );
 }
 
 // ─── Non-UTF-8 arguments ────────────────────────────────────────────────────

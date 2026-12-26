@@ -13,8 +13,8 @@ oxo-flow ai explain wf.oxoflow
 
 `ai test` 运行三项检查——连通性（`OK`）、工作流生成（包含 `[workflow]` 与 `[[rules]]` 的 TOML），以及对一个两规则小工作流的清单审计——**仅当三项全部 PASS 时才以 0 退出**：
 
-- 回复只有以 `PASS` 一词开头（例如 `PASS` 或 `PASS — ...`）且不包含独立的 `FAIL` token 时才算 **PASS**。`PASSED` 和 `This run did NOT PASS` 都**不**通过。
-- 显式的 `FAIL` token（清单提示词要求以 `FAIL: <reason>` 作答）即为失败。
+- 回复只有以 `PASS` 一词开头（例如 `PASS` 或 `PASS — ...`）且不携带未经否定的 FAIL 词族判定词时才算 **PASS**。`PASSED` 和 `This run did NOT PASS` 都**不**通过。
+- FAIL 词族判定词——整词、大小写不敏感的 `fail`、`fails`、`failed` 或 `failure`（清单提示词要求以 `FAIL: <reason>` 作答）——即为失败：`FAIL: ...`、`FAILED: ...` 和 `Failure: ...` 都判为 FAIL。`_` 算作词字符，因此 `fail_safe` 这类标识符是单个词、绝不构成判定词；连字符分隔的 `fail-fast` 仍会被识别。同一分句内紧邻其前的否定（`PASS — no FAIL`、`no failed checks`）不计入。
 - 其他任何回复都是 **WARN**——不算通过。任何 FAIL、WARN 或提供方错误都会让命令以非零退出并输出 `Self-test failed: N/3 passed, F failed, W warning(s).`；只有干净通过时才输出 `All 3 tests passed.`
 - 提供方调用错误会打印脱敏后的原因（仅类别——不含端点 URL 或上游响应体）并以非零退出。
 

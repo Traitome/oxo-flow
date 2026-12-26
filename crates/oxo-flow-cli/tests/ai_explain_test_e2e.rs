@@ -445,6 +445,53 @@ fn ai_test_fails_on_model_fail_reply() {
     );
 }
 
+/// Issue #1733: `FAILED:` / `Failure:` replies are FAIL verdicts (not WARN),
+/// while a PASS reply naming a `fail_safe` identifier or negating FAIL stays
+/// PASS.
+#[test]
+fn ai_test_classifies_fail_family_and_ignores_fail_safe_identifiers() {
+    for third in [
+        "FAILED: missing [workflow] table",
+        "Failure: checklist item 2 violated",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mock = ScriptedMock::spawn(vec![
+            Reply::Text("OK".into()),
+            Reply::Text(TOML_REPLY.into()),
+            Reply::Text(third.into()),
+        ]);
+        let out = run(cli(dir.path(), &mock).args(["ai", "test"]));
+        let text = stdout(&out);
+        assert!(
+            !out.status.success(),
+            "{third:?} must exit non-zero:\n{text}"
+        );
+        assert!(
+            text.contains(&format!("FAIL ({third})")),
+            "{third:?} must be reported as FAIL, not WARN:\n{text}"
+        );
+        assert!(
+            text.contains("Self-test failed: 2/3 passed, 1 failed, 0 warning(s)"),
+            "{text}"
+        );
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mock = ScriptedMock::spawn(vec![
+        Reply::Text("OK".into()),
+        Reply::Text(TOML_REPLY.into()),
+        Reply::Text("PASS — fail_safe mode not used; no FAIL found.".into()),
+    ]);
+    let out = run(cli(dir.path(), &mock).args(["ai", "test"]));
+    let text = stdout(&out);
+    assert!(
+        out.status.success(),
+        "PASS reply with fail_safe/no FAIL wording must pass:\n{text}\n{}",
+        stderr(&out)
+    );
+    assert!(text.contains("All 3 tests passed."), "{text}");
+}
+
 #[test]
 fn ai_test_treats_embedded_pass_and_negated_pass_as_not_pass() {
     let dir = tempfile::tempdir().unwrap();

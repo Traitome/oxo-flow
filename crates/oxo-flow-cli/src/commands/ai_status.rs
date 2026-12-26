@@ -80,21 +80,101 @@ fn first_line_preview(reply: &str) -> String {
     line.chars().take(80).collect()
 }
 
-/// Does the reply contain the word `fail` as a standalone token
-/// (case-insensitive)? `FAIL`, `FAIL:`, `Fail.` all count; `prefailed` does
-/// not.
-fn contains_fail_word(reply: &str) -> bool {
-    reply
-        .split(|c: char| !c.is_alphanumeric())
-        .any(|token| token.eq_ignore_ascii_case("fail"))
+/// One word token of a model reply with the clause-boundary context needed to
+/// tell whether a FAIL-family word is negated (`no FAIL`, `no failed checks`).
+struct ReplyWord<'a> {
+    text: &'a str,
+    /// True when punctuation (`:`, `.`, `,`, `-`, `—`, ...) separates this
+    /// word from the preceding one — i.e. this word opens a new clause.
+    starts_clause: bool,
+}
+
+/// Tokenize a reply into words. A word is a maximal run of alphanumeric
+/// characters or `_`, so identifiers like `fail_safe` stay ONE token; every
+/// non-whitespace separator (including `-`, `:`, `,`, `(`, em dashes, `_` is
+/// NOT a separator) ends the word and marks the start of a new clause.
+fn reply_words(reply: &str) -> Vec<ReplyWord<'_>> {
+    let is_word_char = |c: char| c.is_alphanumeric() || c == '_';
+    let mut words = Vec::new();
+    let mut clipboard: Option<usize> = None; // start byte index of current word
+    let mut saw_boundary = false;
+    for (idx, ch) in reply.char_indices() {
+        if is_word_char(ch) {
+            if clipboard.is_none() {
+                clipboard = Some(idx);
+            }
+        } else {
+            if let Some(start) = clipboard.take() {
+                words.push(ReplyWord {
+                    text: &reply[start..idx],
+                    starts_clause: std::mem::take(&mut saw_boundary),
+                });
+            }
+            if !ch.is_whitespace() {
+                saw_boundary = true;
+            }
+        }
+    }
+    if let Some(start) = clipboard {
+        words.push(ReplyWord {
+            text: &reply[start..],
+            starts_clause: saw_boundary,
+        });
+    }
+    words
+}
+
+/// Whole-word FAIL verdict tokens (issue #1733): `FAIL`, `FAILS`, `FAILED`,
+/// and `FAILURE` all report a failing audit. `fail_safe` is a single token and
+/// never matches; `fail-fast` splits on `-` and does match.
+const FAIL_VERDICT_WORDS: &[&str] = &["fail", "fails", "failed", "failure"];
+
+/// Negation words that cancel a FAIL token when they precede it in the same
+/// clause (e.g. `PASS — no FAIL`, `no failed checks`).
+const NEGATION_WORDS: &[&str] = &[
+    "no", "not", "never", "without", "none", "zero", "nor", "neither",
+];
+
+/// How many preceding words in the same clause are scanned for a negation.
+const NEGATION_LOOKBACK_WORDS: usize = 3;
+
+/// Is the word at `index` negated within its clause?
+fn is_negated(words: &[ReplyWord<'_>], index: usize) -> bool {
+    for (checked, j) in (0..index).rev().enumerate() {
+        if checked >= NEGATION_LOOKBACK_WORDS || words[j + 1].starts_clause {
+            break;
+        }
+        let prev = &words[j];
+        if NEGATION_WORDS
+            .iter()
+            .any(|neg| prev.text.eq_ignore_ascii_case(neg))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Does the reply carry an un-negated FAIL-family verdict token (whole word,
+/// case-insensitive; issue #1733)? `FAIL`, `FAIL:`, `FAILED: ...`, `Failure:`
+/// and `PASS but actually FAIL` all count; `fail_safe` does not (it is one
+/// word), and `PASS — no FAIL` / `no failed checks` are negated. A hyphen still
+/// separates words, so `fail-fast` remains detectable.
+fn has_fail_verdict(reply: &str) -> bool {
+    let words = reply_words(reply);
+    words.iter().enumerate().any(|(index, word)| {
+        FAIL_VERDICT_WORDS
+            .iter()
+            .any(|verdict| word.text.eq_ignore_ascii_case(verdict))
+            && !is_negated(&words, index)
+    })
 }
 
 /// Does the reply START with the word `PASS` (as its first token)?
 fn starts_with_pass_word(reply: &str) -> bool {
-    reply
-        .split(|c: char| !c.is_alphanumeric())
-        .find(|token| !token.is_empty())
-        .is_some_and(|token| token.eq_ignore_ascii_case("pass"))
+    reply_words(reply)
+        .first()
+        .is_some_and(|word| word.text.eq_ignore_ascii_case("pass"))
 }
 
 /// Classify the analysis-test reply (issue #1699).
@@ -102,12 +182,13 @@ fn starts_with_pass_word(reply: &str) -> bool {
 /// Before: any reply containing the substring `PASS` passed, so
 /// `This run did NOT PASS: cannot PASS the check` and even
 /// `FAIL: cannot audit` (which quoted "PASS or FAIL" in prose) were PASS.
-/// Contract: a reply with a standalone `FAIL` token is a FAIL; a PASS must
-/// START with the word `PASS` (equals `PASS` or `PASS ...`) and contain no
-/// `FAIL` token; anything else is a WARN — and WARN is not a pass.
+/// Contract: a reply carrying a non-negated FAIL-family verdict word
+/// (`fail`/`fails`/`failed`/`failure`, see [`has_fail_verdict`]) is a FAIL; a
+/// PASS must START with the word `PASS` (equals `PASS` or `PASS ...`) and
+/// carry no such verdict; anything else is a WARN — and WARN is not a pass.
 fn classify_audit_reply(reply: &str) -> TestVerdict {
     let trimmed = reply.trim();
-    if contains_fail_word(trimmed) {
+    if has_fail_verdict(trimmed) {
         return TestVerdict::Fail(first_line_preview(trimmed));
     }
     if starts_with_pass_word(trimmed) {
@@ -117,11 +198,11 @@ fn classify_audit_reply(reply: &str) -> TestVerdict {
 }
 
 /// Classify the connectivity-test reply: `OK` (trimmed) passes, a reply with
-/// a standalone `FAIL` token is a failure (models refusing the probe), and
+/// a FAIL-family verdict word is a failure (models refusing the probe), and
 /// anything else is an unexpected WARN.
 fn classify_connectivity_reply(reply: &str) -> TestVerdict {
     let trimmed = reply.trim();
-    if contains_fail_word(trimmed) {
+    if has_fail_verdict(trimmed) {
         return TestVerdict::Fail(first_line_preview(trimmed));
     }
     if trimmed == "OK" {
@@ -134,10 +215,10 @@ fn classify_connectivity_reply(reply: &str) -> TestVerdict {
     ))
 }
 
-/// Classify the generation-test reply: TOML markers pass, an explicit
-/// `FAIL` token fails, anything else lacks TOML (WARN).
+/// Classify the generation-test reply: TOML markers pass, a FAIL-family
+/// verdict word fails, anything else lacks TOML (WARN).
 fn classify_generation_reply(reply: &str) -> TestVerdict {
-    if contains_fail_word(reply) {
+    if has_fail_verdict(reply) {
         return TestVerdict::Fail(first_line_preview(reply));
     }
     if reply.contains("[workflow]") && reply.contains("[[rules]]") {
@@ -699,6 +780,80 @@ mod tests {
             classify_generation_reply("[workflow]\nname = \"test\""),
             TestVerdict::Warn(_)
         ));
+    }
+
+    /// Issue #1733: the FAIL verdict is a whole-word family
+    /// (`fail`/`fails`/`failed`/`failure`) so `FAILED: ...` and `Failure: ...`
+    /// are failures, identifiers like `fail_safe` stay one word and do not
+    /// fail a PASS reply, and an explicit negation (`no FAIL`, `no failed
+    /// checks`) does not flip a PASS reply to FAIL.
+    #[test]
+    fn audit_reply_fail_family_tokens_and_negation() {
+        // FAILED / Failure / FAILS are FAIL verdicts, not WARN.
+        for reply in [
+            "FAILED: missing [workflow] table",
+            "Failure: rule step1 has no shell",
+            "fails: item 4 (dependency cycle)",
+            "FAILURE — item 3 violated",
+            "FAIL - missing depends_on",
+            "(FAIL) missing output",
+            "FAIL, item 5",
+        ] {
+            assert!(
+                matches!(classify_audit_reply(reply), TestVerdict::Fail(_)),
+                "{reply:?} must classify as Fail"
+            );
+        }
+
+        // fail_safe-style identifiers are ONE word and never a verdict; a
+        // PASS-leading reply that mentions them still passes.
+        for reply in [
+            "PASS — the workflow uses a fail_safe mode.",
+            "PASS: fail_safe and fail_fast are not used; workflow is valid.",
+            "PASS — no FAIL.",
+            "PASS — no failed checks; every checklist item holds.",
+            "PASS: the workflow does not fail any item.",
+            "PASS — without failure, all items hold.",
+            "PASS. Zero fails recorded.",
+        ] {
+            assert_eq!(
+                classify_audit_reply(reply),
+                TestVerdict::Pass,
+                "{reply:?} must stay Pass"
+            );
+        }
+
+        // Hyphens still separate words: fail-fast remains detectable.
+        assert!(matches!(
+            classify_audit_reply("PASS — fail-fast mode breaks item 4"),
+            TestVerdict::Fail(_)
+        ));
+        // Negation does not carry across a clause boundary: a later
+        // un-negated FAIL is still a failure.
+        assert!(matches!(
+            classify_audit_reply("PASS — no problem. FAIL: missing shell"),
+            TestVerdict::Fail(_)
+        ));
+
+        // Connectivity and generation share the classifier.
+        assert!(matches!(
+            classify_connectivity_reply("FAILED: refused"),
+            TestVerdict::Fail(_)
+        ));
+        assert!(matches!(
+            classify_connectivity_reply("OK — fail_safe is irrelevant"),
+            TestVerdict::Warn(_)
+        ));
+        assert!(matches!(
+            classify_generation_reply("Failure: cannot generate that"),
+            TestVerdict::Fail(_)
+        ));
+        assert_eq!(
+            classify_generation_reply(
+                "[workflow]\nname = \"test\"\n[[rules]]\nname = \"hello\"\n# fail_safe"
+            ),
+            TestVerdict::Pass
+        );
     }
 
     #[test]

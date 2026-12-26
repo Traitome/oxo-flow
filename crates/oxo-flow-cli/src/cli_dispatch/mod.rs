@@ -416,31 +416,79 @@ fn json_supported(matches: &clap::ArgMatches) -> bool {
     JSON_COMMAND_PATHS.contains(&command_path(matches).as_str())
 }
 
+/// The boolean global flags defined on the root command (`--verbose`/`-v`,
+/// `--quiet`, `--no-color`, `--json`), read from the clap schema so the help
+/// normalizer cannot drift from the real CLI (issue #1734: the old hard-coded
+/// list included `-q`, which the root does not define — `-q` exists only on
+/// `cluster submit` as `--queue`). Returns `(long spellings, short chars)`.
+fn global_bool_flags(command: &clap::Command) -> (Vec<String>, Vec<char>) {
+    let mut longs = Vec::new();
+    let mut shorts = Vec::new();
+    for arg in command
+        .get_arguments()
+        .filter(|arg| arg.is_global_set() && !arg.get_action().takes_values())
+    {
+        if let Some(aliases) = arg.get_long_and_visible_aliases() {
+            longs.extend(aliases.into_iter().map(|long| format!("--{long}")));
+        }
+        if let Some(aliases) = arg.get_short_and_visible_aliases() {
+            shorts.extend(aliases);
+        }
+    }
+    (longs, shorts)
+}
+
+/// Is `token` a boolean global flag (long name, or a short cluster whose
+/// every char is a global boolean short flag, e.g. `-v`/`-vv`)?
+fn is_global_bool_token(token: &str, longs: &[String], shorts: &[char]) -> bool {
+    if longs.iter().any(|flag| flag == token) {
+        return true;
+    }
+    let Some(cluster) = token
+        .strip_prefix('-')
+        .filter(|rest| !rest.is_empty() && !rest.starts_with('-'))
+    else {
+        return false;
+    };
+    cluster.chars().all(|c| shorts.contains(&c))
+}
+
 /// Rewrite `oxo-flow help …` invocations whose trailing tokens clap's implicit
 /// help subcommand cannot parse.
 ///
 /// clap's implicit `help` subcommand (`parse_help_subcommand`) treats every
 /// token after `help` as a subcommand name and errors with
-/// `unrecognized subcommand '--help'` (exit 2) on any flag. So
-/// `oxo-flow help --help`, `oxo-flow help run --help`, `oxo-flow help -h`,
-/// and global flags after `help` (`oxo-flow help --no-color`) all fail even
-/// though `help` and `run --help` work. This pass drops flag tokens that
-/// appear after an implicit-help position, leaving the subcommand path that
-/// clap turns into help output:
+/// `unrecognized subcommand '--help'` (exit 2) on any flag. Exact rules
+/// (issue #1708, tightened by issue #1734):
+///
+/// - **Walking to `help`**: a `help` token is the implicit help subcommand
+///   when it appears as the first non-flag token at the top level, or after a
+///   parent subcommand that itself has subcommands (resolved from the clap
+///   schema, so aliases work). Boolean global flags (`-v`/`--verbose`,
+///   `--quiet`, `--no-color`, `--json`; from the schema, at the top level or
+///   between a parent subcommand and `help`) are skipped. Anything else — a
+///   value-taking option (`--format json help`, `-q` on `cluster submit`), an
+///   unknown flag, or `--` — stops the walk, so clap reports its own error
+///   and the argv is returned unchanged. A leaf like `run help --help` is
+///   untouched (there `help` is a positional workflow path).
+/// - **After `help`**: `-h`, `--help`, and boolean global flags are dropped
+///   (clap's help subcommand would read them as subcommand names). A `--`
+///   separator is dropped and everything after it is kept verbatim
+///   (literal subcommand names). Any other token, including an unknown flag
+///   such as `--weird` or `-x`, is kept verbatim so clap fails with
+///   `unrecognized subcommand` instead of silently printing the root banner.
+///
+/// Examples:
 ///
 /// - `help --help` → `help` (top-level help, exit 0)
 /// - `help help --help` → `help help` (help for the help subcommand)
 /// - `help run --help` / `help --no-color run` → `help run`
+/// - `help -- run` → `help run` (`--` separator dropped)
+/// - `help --weird` → `help --weird` (clap: unrecognized subcommand)
 /// - `cluster help --help` → `cluster help`
+/// - `cluster --json help --help` → `cluster --json help`
 /// - `help cluster logs --json` → `help cluster logs`
-///
-/// It only rewrites when an implicit `help` subcommand is actually reached:
-/// the first non-flag token at the top level, or the first non-flag token
-/// after a parent subcommand that itself has subcommands (from the clap
-/// schema, so aliases resolve). A leaf like `run help --help` is untouched —
-/// there `help` is a positional workflow path. Remaining non-flag tokens are
-/// kept verbatim, so an unknown subcommand (`help bogus`) still fails with
-/// clap's own error.
+/// - `-q help` / `cluster submit -q help` → unchanged (clap errors)
 fn normalize_help_args<I>(command: &clap::Command, args: I) -> Vec<std::ffi::OsString>
 where
     I: IntoIterator<Item = std::ffi::OsString>,
@@ -450,9 +498,7 @@ where
         return raw;
     }
     let rest = &raw[1..];
-
-    // Boolean global flags (all take no values) that precede the subcommand.
-    const ROOT_FLAGS: &[&str] = &["-v", "--verbose", "-q", "--quiet", "--json", "--no-color"];
+    let (global_longs, global_shorts) = global_bool_flags(command);
 
     // Walk the subcommand path until the implicit `help` subcommand is hit.
     // `help_at` is the index (into `rest`) of the `help` token.
@@ -462,12 +508,14 @@ where
     while idx < rest.len() {
         let token = &rest[idx];
         let token_str = token.to_string_lossy();
-        if token_str.starts_with('-') {
-            // Flags before `help` are not part of the subcommand path. Stop
-            // at `--` or at a flag that could take a value (`--format json
-            // help`), because the next token might be its value rather than
-            // a subcommand.
-            if parent.is_some() || !ROOT_FLAGS.contains(&token_str.as_ref()) {
+        if token_str.starts_with('-') && token_str != "-" {
+            // Flags before `help` are not part of the subcommand path.
+            // Tolerate boolean global flags at any depth; stop at `--` or at
+            // a flag that could take a value (`--format json help`,
+            // `cluster submit -q help`), because the next token might be its
+            // value rather than a subcommand.
+            if token_str == "--" || !is_global_bool_token(&token_str, &global_longs, &global_shorts)
+            {
                 break;
             }
             idx += 1;
@@ -496,16 +544,31 @@ where
         return raw;
     };
 
-    // Drop flag-like tokens after the implicit `help` token; keep the
-    // subcommand path (and the original argv[0] / leading global flags).
+    // Keep the subcommand path (and the original argv[0] / leading flags);
+    // filter the tokens after the implicit `help` token per the doc comment.
     // `help_idx` indexes `rest`; the matching position in `raw` is +1 for
     // argv[0].
     let raw_help_idx = help_idx + 1;
     let mut normalized = Vec::with_capacity(raw.len());
     normalized.extend(raw[..=raw_help_idx].iter().cloned());
+    let mut literal = false;
     for token in &rest[help_idx + 1..] {
         let s = token.to_string_lossy();
-        if s.starts_with('-') && s != "-" {
+        if literal || s == "-" {
+            normalized.push(token.clone());
+            continue;
+        }
+        if s == "--" {
+            // `--` ends option parsing: drop the separator, keep what
+            // follows literally (`help -- run` → `help run`;
+            // `help -- --weird` → `help --weird`, a clap error).
+            literal = true;
+            continue;
+        }
+        if s.starts_with('-')
+            && ((s == "-h" || s == "--help")
+                || is_global_bool_token(&s, &global_longs, &global_shorts))
+        {
             continue;
         }
         normalized.push(token.clone());
@@ -790,6 +853,78 @@ mod cluster_json_tests {
         assert_eq!(
             run(&["oxo-flow", "--json", "status"]),
             ["oxo-flow", "--json", "status"]
+        );
+
+        // Issue #1734: global boolean flags between a parent subcommand and
+        // `help` are tolerated (still normalized), and `-v` is a global bool.
+        assert_eq!(
+            run(&["oxo-flow", "cluster", "--json", "help", "--help"]),
+            ["oxo-flow", "cluster", "--json", "help"]
+        );
+        assert_eq!(
+            run(&["oxo-flow", "cluster", "--verbose", "help", "--help"]),
+            ["oxo-flow", "cluster", "--verbose", "help"]
+        );
+        assert_eq!(
+            run(&["oxo-flow", "config", "--json", "help", "--help"]),
+            ["oxo-flow", "config", "--json", "help"]
+        );
+        assert_eq!(
+            run(&["oxo-flow", "provenance", "--json", "help", "--help"]),
+            ["oxo-flow", "provenance", "--json", "help"]
+        );
+        assert_eq!(
+            run(&["oxo-flow", "cluster", "-v", "help", "-h"]),
+            ["oxo-flow", "cluster", "-v", "help"]
+        );
+        // `-q` is NOT a root flag (only `cluster submit --queue`): the walk
+        // stops and the argv is unchanged, so clap reports the error.
+        assert_eq!(run(&["oxo-flow", "-q", "help"]), ["oxo-flow", "-q", "help"]);
+        // A value-taking option stops the walk (`--format json help` is a
+        // subcommand path, not help; `cluster submit -q help` is clap's
+        // missing-WORKFLOW error).
+        assert_eq!(
+            run(&[
+                "oxo-flow",
+                "knowledge",
+                "--format",
+                "json",
+                "help",
+                "--help"
+            ]),
+            [
+                "oxo-flow",
+                "knowledge",
+                "--format",
+                "json",
+                "help",
+                "--help"
+            ]
+        );
+        assert_eq!(
+            run(&["oxo-flow", "cluster", "submit", "-q", "help"]),
+            ["oxo-flow", "cluster", "submit", "-q", "help"]
+        );
+        // `--` is a separator: dropped, with what follows kept literally.
+        assert_eq!(
+            run(&["oxo-flow", "help", "--", "run"]),
+            ["oxo-flow", "help", "run"]
+        );
+        // Unknown flags after `help` are kept so clap rejects them instead
+        // of silently printing the top-level banner.
+        assert_eq!(
+            run(&["oxo-flow", "help", "--weird"]),
+            ["oxo-flow", "help", "--weird"]
+        );
+        assert_eq!(run(&["oxo-flow", "help", "-x"]), ["oxo-flow", "help", "-x"]);
+        assert_eq!(
+            run(&["oxo-flow", "help", "--", "--weird"]),
+            ["oxo-flow", "help", "--weird"]
+        );
+        // Known trailing help/global flags are still dropped.
+        assert_eq!(
+            run(&["oxo-flow", "help", "--json", "run"]),
+            ["oxo-flow", "help", "run"]
         );
     }
 }
