@@ -177,19 +177,35 @@ const AUDIT_CHECKLIST_PROMPT: &str = r#"You are an oxo-flow workflow auditor. Au
 1. A `[workflow]` table exists with a non-empty `name`.
 2. At least one `[[rules]]` table exists.
 3. Every rule has a non-empty `name`, an `output` list, and a `shell`.
-4. Dependencies between rules are declared (`depends_on` or input/output file wiring) and do not form a cycle.
+4. Dependencies between rules are declared with `depends_on`, and a rule that reads another rule's output also lists that file under `input`; the dependency graph must not form a cycle. A single-rule workflow has no dependency to declare and satisfies this item.
 5. Every rule declares resources under `[rules.resources]` with `threads` (integer) and `memory` (string such as "1G"). Top-level `threads`/`memory` on a rule is deprecated shorthand.
 Reply ONLY with 'PASS' if the workflow satisfies every checklist item, or 'FAIL: <reason>' naming the first violated item."#;
 
-/// Trivial workflow audited by Test 3, written in canonical (non-deprecated)
-/// `[rules.resources]` form.
+/// Small workflow audited by Test 3, written in canonical (non-deprecated)
+/// `[rules.resources]` form. It has two rules wired both ways — an explicit
+/// `depends_on` and a matching input/output file — so checklist item 4 has
+/// something real to verify: a single unwired rule made strict models answer
+/// `FAIL: missing depends_on` against a workflow that satisfied the checklist.
 const AUDIT_SAMPLE_WORKFLOW: &str = r#"[workflow]
 name = "self-test"
 
 [[rules]]
 name = "step1"
+description = "Write the intermediate file"
 output = ["out.txt"]
 shell = "echo ok > out.txt"
+
+[rules.resources]
+threads = 1
+memory = "1G"
+
+[[rules]]
+name = "step2"
+description = "Consume the intermediate file"
+depends_on = ["step1"]
+input = ["out.txt"]
+output = ["final.txt"]
+shell = "cat {input[0]} > {output[0]}"
 
 [rules.resources]
 threads = 1
@@ -706,5 +722,37 @@ mod tests {
         let config = oxo_flow_core::config::WorkflowConfig::parse(AUDIT_SAMPLE_WORKFLOW)
             .expect("self-test sample workflow must parse");
         assert_eq!(config.workflow.name, "self-test");
+        // Item 4 must be verifiable in the sample: a second rule that
+        // declares `depends_on` AND reads the first rule's output as input.
+        // Without that, strict models answer `FAIL: missing depends_on`
+        // against a workflow that satisfies the checklist.
+        assert_eq!(config.rules.len(), 2, "sample must have a wired pair");
+        let producer = &config.rules[0];
+        let consumer = &config.rules[1];
+        assert_eq!(producer.name, "step1");
+        assert_eq!(consumer.name, "step2");
+        assert!(
+            consumer.depends_on.iter().any(|d| d == &producer.name),
+            "consumer must declare depends_on = [\"step1\"]"
+        );
+        let producer_outputs = producer.output.to_vec();
+        let consumer_inputs = consumer.input.to_vec();
+        assert!(
+            consumer_inputs
+                .iter()
+                .any(|i| producer_outputs.iter().any(|o| o == i)),
+            "consumer input must read the producer output: {consumer_inputs:?} vs {producer_outputs:?}"
+        );
+        for rule in &config.rules {
+            assert!(rule.resources.threads >= 1, "{} needs threads", rule.name);
+            assert!(
+                rule.resources.memory.is_some(),
+                "{} needs memory",
+                rule.name
+            );
+        }
+        // The checklist wording must state that a single-rule workflow
+        // satisfies the dependency item (it has no dependency to declare).
+        assert!(AUDIT_CHECKLIST_PROMPT.contains("A single-rule workflow"));
     }
 }
