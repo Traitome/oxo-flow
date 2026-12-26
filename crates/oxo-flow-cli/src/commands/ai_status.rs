@@ -60,10 +60,141 @@ fn connectivity_outcome(probe: &Result<String, AiError>) -> Result<()> {
     match probe {
         Ok(_) => Ok(()),
         Err(e) => anyhow::bail!(
-            "Connectivity check failed: {e} — run 'oxo-flow ai test' for the full self-test"
+            "Connectivity check failed: {} — run 'oxo-flow ai test' for the full self-test",
+            e.attribution_reason()
         ),
     }
 }
+
+/// Verdict of one `ai test` check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TestVerdict {
+    Pass,
+    Warn(String),
+    Fail(String),
+}
+
+/// First line of a reply, truncated for one-line console output (char-safe).
+fn first_line_preview(reply: &str) -> String {
+    let line = reply.lines().next().unwrap_or("").trim();
+    line.chars().take(80).collect()
+}
+
+/// Does the reply contain the word `fail` as a standalone token
+/// (case-insensitive)? `FAIL`, `FAIL:`, `Fail.` all count; `prefailed` does
+/// not.
+fn contains_fail_word(reply: &str) -> bool {
+    reply
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|token| token.eq_ignore_ascii_case("fail"))
+}
+
+/// Does the reply START with the word `PASS` (as its first token)?
+fn starts_with_pass_word(reply: &str) -> bool {
+    reply
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|token| !token.is_empty())
+        .is_some_and(|token| token.eq_ignore_ascii_case("pass"))
+}
+
+/// Classify the analysis-test reply (issue #1699).
+///
+/// Before: any reply containing the substring `PASS` passed, so
+/// `This run did NOT PASS: cannot PASS the check` and even
+/// `FAIL: cannot audit` (which quoted "PASS or FAIL" in prose) were PASS.
+/// Contract: a reply with a standalone `FAIL` token is a FAIL; a PASS must
+/// START with the word `PASS` (equals `PASS` or `PASS ...`) and contain no
+/// `FAIL` token; anything else is a WARN — and WARN is not a pass.
+fn classify_audit_reply(reply: &str) -> TestVerdict {
+    let trimmed = reply.trim();
+    if contains_fail_word(trimmed) {
+        return TestVerdict::Fail(first_line_preview(trimmed));
+    }
+    if starts_with_pass_word(trimmed) {
+        return TestVerdict::Pass;
+    }
+    TestVerdict::Warn(first_line_preview(trimmed))
+}
+
+/// Classify the connectivity-test reply: `OK` (trimmed) passes, a reply with
+/// a standalone `FAIL` token is a failure (models refusing the probe), and
+/// anything else is an unexpected WARN.
+fn classify_connectivity_reply(reply: &str) -> TestVerdict {
+    let trimmed = reply.trim();
+    if contains_fail_word(trimmed) {
+        return TestVerdict::Fail(first_line_preview(trimmed));
+    }
+    if trimmed == "OK" {
+        return TestVerdict::Pass;
+    }
+    TestVerdict::Warn(format!(
+        "unexpected: {}",
+        // #541: byte slicing panicked on multi-byte replies (CJK).
+        trimmed.chars().take(20).collect::<String>()
+    ))
+}
+
+/// Classify the generation-test reply: TOML markers pass, an explicit
+/// `FAIL` token fails, anything else lacks TOML (WARN).
+fn classify_generation_reply(reply: &str) -> TestVerdict {
+    if contains_fail_word(reply) {
+        return TestVerdict::Fail(first_line_preview(reply));
+    }
+    if reply.contains("[workflow]") && reply.contains("[[rules]]") {
+        return TestVerdict::Pass;
+    }
+    TestVerdict::Warn("no TOML in response".into())
+}
+
+/// Print the verdict for one check and fold it into the running counts.
+fn record_verdict(
+    verdict: TestVerdict,
+    passed: &mut usize,
+    failed: &mut usize,
+    warned: &mut usize,
+) {
+    match verdict {
+        TestVerdict::Pass => {
+            *passed += 1;
+            println!("{}", "PASS".green());
+        }
+        TestVerdict::Warn(detail) => {
+            *warned += 1;
+            println!("{} ({detail})", "WARN".yellow());
+        }
+        TestVerdict::Fail(detail) => {
+            *failed += 1;
+            println!("{} ({detail})", "FAIL".red());
+        }
+    }
+}
+
+/// The checklist Test 3 asks the model to audit against. Before (issue
+/// #1699) the prompt handed the model a workflow and asked PASS/FAIL with
+/// no schema at all, so a model legitimately answered
+/// `FAIL: cannot audit — no workflow schema/spec`.
+const AUDIT_CHECKLIST_PROMPT: &str = r#"You are an oxo-flow workflow auditor. Audit the .oxoflow TOML below against this schema checklist:
+1. A `[workflow]` table exists with a non-empty `name`.
+2. At least one `[[rules]]` table exists.
+3. Every rule has a non-empty `name`, an `output` list, and a `shell`.
+4. Dependencies between rules are declared (`depends_on` or input/output file wiring) and do not form a cycle.
+5. Every rule declares resources under `[rules.resources]` with `threads` (integer) and `memory` (string such as "1G"). Top-level `threads`/`memory` on a rule is deprecated shorthand.
+Reply ONLY with 'PASS' if the workflow satisfies every checklist item, or 'FAIL: <reason>' naming the first violated item."#;
+
+/// Trivial workflow audited by Test 3, written in canonical (non-deprecated)
+/// `[rules.resources]` form.
+const AUDIT_SAMPLE_WORKFLOW: &str = r#"[workflow]
+name = "self-test"
+
+[[rules]]
+name = "step1"
+output = ["out.txt"]
+shell = "echo ok > out.txt"
+
+[rules.resources]
+threads = 1
+memory = "1G"
+"#;
 
 /// Quick AI status + connectivity test.
 pub async fn ai_status_command() -> Result<()> {
@@ -165,7 +296,7 @@ pub async fn ai_status_command() -> Result<()> {
     let connectivity = provider.chat("You are helpful.", "Say OK").await;
     match &connectivity {
         Ok(_) => println!("{}", "OK".green()),
-        Err(e) => println!("{} ({})", "FAIL".red(), e),
+        Err(e) => println!("{} ({})", "FAIL".red(), e.attribution_reason()),
     }
 
     // Sessions
@@ -197,22 +328,27 @@ pub async fn ai_test_command() -> Result<()> {
         anyhow::bail!("AI is disabled. Run 'oxo-flow ai setup' first.");
     }
 
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut warned = 0usize;
+    let total = 3usize;
+
     // Test 1: Connectivity
     print!("  [1/3] Connectivity ... ");
     match provider
         .chat("You are helpful.", "Reply with just the word OK")
         .await
     {
-        Ok(r) if r.trim() == "OK" => println!("{}", "PASS".green()),
-        Ok(r) => println!(
-            "{} (unexpected: {})",
-            "WARN".yellow(),
-            // #541: byte slicing panicked on multi-byte replies (CJK).
-            r.chars().take(20).collect::<String>()
+        Ok(r) => record_verdict(
+            classify_connectivity_reply(&r),
+            &mut passed,
+            &mut failed,
+            &mut warned,
         ),
         Err(e) => {
-            println!("{} ({})", "FAIL".red(), e);
-            anyhow::bail!("Connectivity test failed — check API key and network");
+            let reason = e.attribution_reason();
+            println!("{} ({})", "FAIL".red(), reason);
+            anyhow::bail!("Connectivity test failed ({reason}) — check API key and network");
         }
     }
 
@@ -225,57 +361,61 @@ threads=1, memory="1G", shell="echo hello > hello.txt".
 No explanation, just the TOML."#;
     let user_msg = format!("Generate: {test_intent}");
     match provider.chat(system, &user_msg).await {
-        Ok(response) => {
-            if response.contains("[workflow]") && response.contains("[[rules]]") {
-                println!("{}", "PASS".green());
-            } else {
-                println!("{} (no TOML in response)", "WARN".yellow());
-            }
-        }
+        Ok(response) => record_verdict(
+            classify_generation_reply(&response),
+            &mut passed,
+            &mut failed,
+            &mut warned,
+        ),
         Err(e) => {
-            println!("{} ({})", "FAIL".red(), e);
-            anyhow::bail!("Generation test failed");
+            let reason = e.attribution_reason();
+            println!("{} ({})", "FAIL".red(), reason);
+            anyhow::bail!("Generation test failed ({reason})");
         }
     }
 
     // Test 3: Analysis (dry-run) on a trivial workflow
     print!("  [3/3] Analysis ... ");
-    let test_toml = r#"[workflow]
-name = "self-test"
-[[rules]]
-name = "step1"
-output = ["out.txt"]
-threads = 1
-memory = "1G"
-shell = "echo ok > out.txt"
-"#;
-    let system = "You are a workflow auditor. Reply ONLY with 'PASS' or 'FAIL: <reason>'.";
-    let user = format!("Audit this workflow:\n```toml\n{test_toml}\n```");
+    let system = AUDIT_CHECKLIST_PROMPT;
+    let user = format!("Audit this workflow:\n```toml\n{AUDIT_SAMPLE_WORKFLOW}\n```");
     match provider.chat(system, &user).await {
-        Ok(response) => {
-            if response.contains("PASS") {
-                println!("{}", "PASS".green());
-            } else {
-                println!(
-                    "{} ({})",
-                    "WARN".yellow(),
-                    response.lines().next().unwrap_or("")
-                );
-            }
-        }
+        Ok(response) => record_verdict(
+            classify_audit_reply(&response),
+            &mut passed,
+            &mut failed,
+            &mut warned,
+        ),
         Err(e) => {
             // A FAIL must end the command non-zero: it used to print FAIL
             // and then "All tests completed." with exit 0, so CI and scripts
             // read a broken provider as healthy (audit finding).
-            println!("{} ({})", "FAIL".red(), e);
-            anyhow::bail!("AI self-test failed — the analysis test could not reach the provider");
+            let reason = e.attribution_reason();
+            println!("{} ({})", "FAIL".red(), reason);
+            anyhow::bail!(
+                "AI self-test failed ({reason}) — the analysis test could not reach the provider"
+            );
         }
     }
 
+    // Issue #1699: exit 0 means every check PASSED. Any FAIL or WARN makes
+    // the self-test exit non-zero and the summary says so — it no longer
+    // printed "All tests completed." on a broken run.
     println!();
-    println!("{}", "All tests completed.".bold().green());
-    println!("  Run 'oxo-flow ai' for quick status anytime.");
-    Ok(())
+    if failed == 0 && warned == 0 && passed == total {
+        println!("{}", format!("All {total} tests passed.").bold().green());
+        println!("  Run 'oxo-flow ai' for quick status anytime.");
+        return Ok(());
+    }
+    println!(
+        "{}",
+        format!("Self-test failed: {passed}/{total} passed, {failed} failed, {warned} warning(s).")
+            .red()
+            .bold()
+    );
+    println!("  Fix the failing checks above, then re-run 'oxo-flow ai test'.");
+    anyhow::bail!(
+        "AI self-test failed: {passed}/{total} checks passed ({failed} failed, {warned} warning(s))"
+    );
 }
 
 /// Interactive setup wizard.
@@ -461,12 +601,110 @@ mod tests {
 
         let err = AiError::Auth {
             provider: "openai".into(),
-            message: "HTTP 401: bad key".into(),
+            message: "HTTP 401: bad key at https://internal.example/secret".into(),
         };
         let outcome = connectivity_outcome(&Err(err)).unwrap_err().to_string();
         assert!(
             outcome.contains("Connectivity check failed"),
             "unexpected message: {outcome}"
         );
+        // Issue #1697: the failure line names the category, never the URL.
+        assert!(outcome.contains("authentication failed"), "{outcome}");
+        assert!(!outcome.contains("internal.example"), "{outcome}");
+    }
+
+    #[test]
+    fn audit_reply_requires_leading_pass_and_no_fail_token() {
+        assert_eq!(classify_audit_reply("PASS"), TestVerdict::Pass);
+        assert_eq!(classify_audit_reply("  pass  "), TestVerdict::Pass);
+        assert_eq!(
+            classify_audit_reply("PASS — the workflow is valid."),
+            TestVerdict::Pass
+        );
+        assert!(matches!(
+            classify_audit_reply("FAIL: no [workflow] table"),
+            TestVerdict::Fail(_)
+        ));
+        assert!(matches!(
+            classify_audit_reply("fail: missing shell"),
+            TestVerdict::Fail(_)
+        ));
+        // Issue #1699 evidence: neither of these may be a PASS.
+        assert!(matches!(
+            classify_audit_reply("This run did NOT PASS: cannot PASS the check"),
+            TestVerdict::Warn(_)
+        ));
+        assert!(matches!(
+            classify_audit_reply("FAIL: synthetic connectivity reason"),
+            TestVerdict::Fail(_)
+        ));
+        // A FAIL token anywhere beats a PASS prefix.
+        assert!(matches!(
+            classify_audit_reply("PASS but actually FAIL"),
+            TestVerdict::Fail(_)
+        ));
+        // PASSED is not the PASS verdict word.
+        assert!(matches!(
+            classify_audit_reply("PASSED"),
+            TestVerdict::Warn(_)
+        ));
+        assert!(matches!(classify_audit_reply(""), TestVerdict::Warn(_)));
+    }
+
+    #[test]
+    fn connectivity_reply_classification() {
+        assert_eq!(classify_connectivity_reply("OK"), TestVerdict::Pass);
+        assert_eq!(classify_connectivity_reply("  OK\n"), TestVerdict::Pass);
+        assert!(matches!(
+            classify_connectivity_reply("ok"),
+            TestVerdict::Warn(_)
+        ));
+        assert!(matches!(
+            classify_connectivity_reply("FAIL: synthetic connectivity reason"),
+            TestVerdict::Fail(_)
+        ));
+        assert!(matches!(
+            classify_connectivity_reply("hello there"),
+            TestVerdict::Warn(_)
+        ));
+    }
+
+    #[test]
+    fn generation_reply_classification() {
+        assert_eq!(
+            classify_generation_reply("[workflow]\nname = \"test\"\n[[rules]]\nname = \"hello\""),
+            TestVerdict::Pass
+        );
+        assert!(matches!(
+            classify_generation_reply("FAIL: I cannot generate that"),
+            TestVerdict::Fail(_)
+        ));
+        assert!(matches!(
+            classify_generation_reply("[workflow]\nname = \"test\""),
+            TestVerdict::Warn(_)
+        ));
+    }
+
+    #[test]
+    fn audit_prompt_carries_the_schema_checklist() {
+        for needle in [
+            "[workflow]",
+            "[[rules]]",
+            "depends_on",
+            "[rules.resources]",
+            "threads",
+            "memory",
+            "FAIL: <reason>",
+        ] {
+            assert!(
+                AUDIT_CHECKLIST_PROMPT.contains(needle),
+                "audit prompt must mention {needle}"
+            );
+        }
+        // The sample workflow is canonical (non-deprecated) TOML and parses
+        // as a real oxo-flow workflow.
+        let config = oxo_flow_core::config::WorkflowConfig::parse(AUDIT_SAMPLE_WORKFLOW)
+            .expect("self-test sample workflow must parse");
+        assert_eq!(config.workflow.name, "self-test");
     }
 }

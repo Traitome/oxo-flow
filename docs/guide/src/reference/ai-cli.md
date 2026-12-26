@@ -202,6 +202,39 @@ matched knowledge, findings) with model-written prose in dedicated fields —
 safe for documentation generators. `--level` defaults to `beginner` because
 the audience cannot be inferred from the workflow itself; experts opt in.
 
+### Per-rule grounding
+
+The deterministic grounding is computed **per rule** from that rule's own
+name, description, and shell (issue #1698), not from one workflow-wide
+domain list:
+
+- **Rule-scoped domains first.** In the WGS germline gallery workflow, the
+  alignment-stage rules (`bwa_mem2_align`, `mark_duplicates`,
+  `base_recalibration`) ground on `wgs-alignment`, the calling/VQSR rules on
+  `variant-calling`, and `annotate_variants` on `variant-annotation`. A rule
+  whose own domain has no graph node (`fastp_qc`, read-qc) stays ungrounded
+  rather than inheriting the workflow's dominant node; workflow-wide domains
+  are only a last resort for a rule that names no domain at all.
+- **Whole-token matching for short acronyms.** Tool names of four normalized
+  characters or fewer (`VEP`, `STAR`, …) match a whole shell token, so
+  `--native-pair-hmm-threads` no longer false-positives `VEP`; longer names
+  (`BWA-MEM`, `GATK HaplotypeCaller`, …) still match as substrings. The
+  builtin tool table includes the GATK best-practice steps (`GATK
+  MarkDuplicates`, `GATK BaseRecalibrator`, `GATK ApplyBQSR`, `GATK
+  CombineGVCFs`, `GATK GenotypeGVCFs`, `GATK VariantRecalibrator`, `GATK
+  ApplyVQSR`).
+- **Domain-filtered skill matches.** A rule's skills are limited to its own
+  domain family (with related-family groups such as
+  `read-qc`/`read-alignment`), so `base_recalibration` no longer attaches
+  clinical ACMG/ClinVar skills and `combine_gvcfs` no longer attaches MAGMA;
+  `annotate_variants` keeps the VEP annotation skill and drops CNV
+  annotation.
+- **Structured transition rows.** Graph transitions are rows only
+  (`← {name} ({from}) via [...]` upstream, `→ ...` downstream); the
+  `Transitions:` label is never emitted as a row.
+- **`--step` keeps the real order.** The `order` field holds the rule's
+  execution-order position in the full workflow (it does not restart at 1).
+
 ### Degraded mode (no model)
 
 `ai explain` resolves the same provider/model chain as the other AI task
@@ -217,10 +250,23 @@ errors, quota limits, dead endpoints, or explicit disable:
 - Any other unresolved provider prints the structured degraded reason
   (`AI_CREDENTIAL_MISSING`, `AI_PROVIDER_INVALID`, `AI_NOT_CONFIGURED`) in
   the note, so the skeleton always says why model prose is missing.
-- A failed provider call degrades the same way, with the error summarized
-  in the note; the skeleton and its knowledge-base grounding (bioSkills,
+- A failed provider call degrades the same way, with the **sanitized**
+  reason summarized in the note (`e.attribution_reason()` — a category such
+  as `provider error (HTTP 500)`, never the endpoint URL or upstream
+  response body); the skeleton and its knowledge-base grounding (bioSkills,
   tool table, pipeline graph) are still emitted in full, and `--json`
   consumers still get the JSON contract (prose fields empty).
+- A malformed `--json` reply gets one corrective retry. The model's reply
+  is echoed back as an `assistant` turn before the retry directive (an
+  empty reply is folded into the standing user turn), so strict
+  role-alternation providers such as Anthropic accept the request instead
+  of returning HTTP 400 (issue #1696). The Anthropic wire converter also
+  merges consecutive same-role turns and drops empty text turns as a
+  wire-level guard.
+- The session archive records the real outcome: `outcome: "Failed"` with
+  the sanitized error, the workflow path, and the transcript (issue #1697).
+- In `--json` mode stdout starts with `{` on every path — success, degraded
+  skeleton, or failed retry — so consumers can parse it directly.
 
 ```json
 {
@@ -591,7 +637,11 @@ Every AI interaction is logged to `.oxo-flow/ai_sessions/` for audit and debuggi
   cancellation, client disconnect) persists `outcome: "Failed"` with an
   `error` reason and the accumulated transcript/usage — the record you need
   for a post-mortem instead of an empty directory. Successful runs archive
-  `outcome: "Success"`.
+  `outcome: "Success"`. For the CLI analysis surfaces (`ai explain`,
+  `ai recover`, `validate --ai`, `dry-run --ai`, `lint --ai`, `debug --ai`)
+  the archived `error`/reason is the sanitized attribution category (no
+  endpoint URL or upstream body), and the session carries the workflow path
+  and transcript (issue #1697).
 - **Writes are crash-safe.** Each session is serialized to a temp sibling in
   the same directory and atomically renamed into place, so a concurrent
   reader (or `oxo-flow ai` status scan) always sees a complete JSON document,
@@ -647,7 +697,7 @@ unchanged.
 | Command | AI Flag | Auto-Detect | What It Does |
 |---------|---------|:-----------:|--------------|
 | `oxo-flow ai` | — | — | Quick status: provider, model, endpoint, connectivity, session count |
-| `oxo-flow ai test` | — | — | Full self-test: connectivity + generation + analysis (tests the AI integration itself — not a workflow; for workflow testing use [`oxo-flow test`](../commands/test.md)) |
+| `oxo-flow ai test` | — | — | Full self-test: connectivity + generation + analysis (tests the AI integration itself — not a workflow; for workflow testing use [`oxo-flow test`](../commands/test.md)). Exits 0 only when all three checks PASS; a FAIL, WARN, or provider error exits non-zero |
 | `oxo-flow ai setup` | — | — | Interactive wizard: choose provider, enter key, save config |
 | `oxo-flow ai explain WORKFLOW` | — | — | Three-layer workflow explanation (overview → steps → scientific review) |
 | `oxo-flow ai explain WORKFLOW --step RULE` | — | — | Focus the explanation on one rule |
@@ -776,6 +826,16 @@ the type gate (no subprocess rerun, because nothing has executed yet).
    failed one keeps the ordinary failure path. The rerun carries
    `--no-ai-recover`, so it can never start another repair cycle — the
    `REPAIR_*` prefixes are a machine-readable contract, never reworded
+8. **Corrective fence round and failure notes.** When the diagnosis is
+   accepted (`Safe to auto-apply: yes`) but carried no ` ```toml ` fence,
+   one corrective round asks for the complete workflow again: the
+   diagnosis reply is echoed back as an `assistant` turn before the
+   directive (an empty reply folds into the user turn), so strict
+   role-alternation providers accept the request (issue #1696). A provider
+   failure on either the diagnosis or the corrective round is reported and
+   archived with the sanitized reason only — never the endpoint URL or
+   upstream body (issue #1697); the diagnosis session also archives the
+   workflow path and transcript.
 
 ### Reviewed-patch repair (`run --apply-patch`)
 

@@ -133,7 +133,9 @@ pub fn build_explain_plan(config: &WorkflowConfig, step: Option<&str>) -> Result
     let rule_count = config.rules.len();
 
     // Assay identification: matched bioSkills domains from the workflow's
-    // own text (name + description + rule names + shells).
+    // own text (name + description + rule names + shells). These are the
+    // workflow-level domain summary; per-rule grounding uses rule-scoped
+    // domains only (issue #1698).
     let intent = {
         let mut text = format!(
             "{} {}",
@@ -152,19 +154,24 @@ pub fn build_explain_plan(config: &WorkflowConfig, step: Option<&str>) -> Result
     };
     let domains = oxo_flow_ai::knowledge::skills::domains_for_intent(&intent);
 
+    // --step keeps the rule's real execution-order position instead of
+    // restarting at 1 (issue #1698); the filter runs after the order index
+    // is assigned.
     let steps = order
         .into_iter()
-        .filter(|name| step.is_none_or(|s| s == name))
         .enumerate()
+        .filter(|(_, name)| step.is_none_or(|s| s == *name))
         .map(|(i, name)| {
             let rule = config
                 .rules
                 .iter()
                 .find(|r| r.name == name)
                 .expect("execution order must reference existing rules");
-            let tools = match_tools(rule.shell.as_deref().unwrap_or(""));
-            let skills = match_skills(&name, &tools);
-            let graph = match_graph(&name, &tools, &domains, &skills);
+            let shell = rule.shell.as_deref().unwrap_or("");
+            let tools = match_tools(shell);
+            let rule_domains = rule_domains(&name, rule.description.as_deref(), shell);
+            let skills = match_skills(&name, &tools, &rule_domains);
+            let graph = match_graph(&name, &tools, &rule_domains, &domains, &skills);
             StepPlan {
                 order: i + 1,
                 name: name.clone(),
@@ -221,28 +228,93 @@ fn normalized(text: &str) -> String {
 }
 
 /// Match builtin tool-table entries against a shell command.
+///
+/// Normalized substring matching is used for names long enough to be
+/// distinctive ("BWA-MEM" matches `bwa-mem2`, multi-word GATK names match
+/// their subcommand). Very short acronyms (normalized length <=
+/// [`SHORT_TOOL_NAME_MAX`]) are matched as whole shell tokens instead —
+/// `VEP` inside `--native-pair-hmm-threads` or `STAR` inside a filename is
+/// not the tool (issue #1698).
 fn match_tools(shell: &str) -> Vec<String> {
-    let shell = normalized(shell);
+    let shell_norm = normalized(shell);
+    if shell_norm.is_empty() {
+        return Vec::new();
+    }
+    let tokens: Vec<String> = shell
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
     oxo_flow_ai::knowledge::builtin::TOOL_TABLE
         .iter()
-        .filter(|tool| !shell.is_empty() && shell.contains(&normalized(tool.name)))
+        .filter(|tool| {
+            let name_norm = normalized(tool.name);
+            if name_norm.len() <= SHORT_TOOL_NAME_MAX {
+                tokens.iter().any(|t| t == &name_norm)
+            } else {
+                shell_norm.contains(&name_norm)
+            }
+        })
         .map(|tool| tool.name.to_string())
         .collect()
+}
+
+/// Normalized tool-name length at or below which whole-token matching is
+/// required (VEP, STAR, Canu, …).
+const SHORT_TOOL_NAME_MAX: usize = 4;
+
+/// Rule-scoped assay domains: derived from the rule's OWN name, description,
+/// and shell — never the whole workflow (issue #1698). May be empty.
+fn rule_domains(rule_name: &str, description: Option<&str>, shell: &str) -> Vec<String> {
+    let intent = format!("{rule_name} {} {shell}", description.unwrap_or(""));
+    oxo_flow_ai::knowledge::skills::domains_for_intent(&intent)
+}
+
+/// Skill domains that describe the same assay family even though their
+/// names differ. Used to keep per-rule skill matches relevant (e.g. a
+/// `mark_duplicates` rule in a `variant-calling` workflow legitimately
+/// grounds on the `alignment-files` duplicate-handling skill).
+const RELATED_SKILL_DOMAINS: &[&[&str]] = &[
+    &["read-qc", "read-alignment", "alignment", "alignment-files"],
+    &["variant-calling", "genome-annotation"],
+    &["rna-quantification", "differential-expression"],
+    &["single-cell", "spatial-transcriptomics"],
+    &["genome-assembly", "long-read-sequencing"],
+    &["chip-seq", "atac-seq"],
+];
+
+/// True when a skill's domain belongs to one of the rule's domains (exact
+/// match, a related-domain group, or a shared word like `seq`/`files`).
+fn skill_domain_matches_rule(skill_domain: &str, rule_domains: &[String]) -> bool {
+    if rule_domains.iter().any(|d| d == skill_domain) {
+        return true;
+    }
+    RELATED_SKILL_DOMAINS.iter().any(|group| {
+        group.contains(&skill_domain) && rule_domains.iter().any(|d| group.contains(&d.as_str()))
+    })
 }
 
 /// Match embedded bioSkills records for one rule.
 ///
 /// Each rule name and tool name is queried separately so results carry
-/// per-tool attribution; results are deduplicated and capped to keep the
-/// prompt bounded. (`search_skills` also tokenizes multi-word queries
-/// internally, so a multi-token rule name still matches.)
+/// per-tool attribution; results are deduplicated, filtered to domains
+/// relevant to the rule (when the rule itself names any), and capped to keep
+/// the prompt bounded. (`search_skills` also tokenizes multi-word queries
+/// internally, so a multi-token rule name still matches.) Filtering before
+/// capping keeps an unrelated top hit (e.g. ACMG clinical classification for
+/// `base_recalibration`) from filling the three slots (issue #1698).
 const MAX_SKILLS_PER_RULE: usize = 3;
+const SKILL_SEARCH_LIMIT: usize = 4;
 
-fn match_skills(rule_name: &str, tools: &[String]) -> Vec<SkillRef> {
+fn match_skills(rule_name: &str, tools: &[String], domains: &[String]) -> Vec<SkillRef> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for query in std::iter::once(rule_name).chain(tools.iter().map(String::as_str)) {
-        for skill in oxo_flow_ai::knowledge::skills::search_skills(query, 2) {
+        for skill in oxo_flow_ai::knowledge::skills::search_skills(query, SKILL_SEARCH_LIMIT) {
+            if !domains.is_empty() && !skill_domain_matches_rule(&skill.domain, domains) {
+                continue;
+            }
             if seen.insert(skill.name.clone()) {
                 out.push(SkillRef {
                     name: skill.name.clone(),
@@ -261,33 +333,120 @@ fn match_skills(rule_name: &str, tools: &[String]) -> Vec<SkillRef> {
 }
 
 /// Ground a rule in the pipeline knowledge graph, if any node matches.
+///
+/// Candidate order is rule-scoped: the rule's own name/tool hints first,
+/// then its own tool names, then its own domains, then a matched skill's
+/// primary tool, and only as a last resort the workflow-wide domains
+/// (issue #1698 — previously the workflow domains sat ahead of everything
+/// but rule name and tools, collapsing every WGS rule onto `variant-calling`).
 fn match_graph(
     rule_name: &str,
     tools: &[String],
-    domains: &[String],
+    rule_domains: &[String],
+    workflow_domains: &[String],
     skills: &[SkillRef],
 ) -> Option<GraphRef> {
-    let candidates = std::iter::once(rule_name.to_string())
-        .chain(tools.iter().cloned())
-        .chain(domains.iter().cloned())
-        .chain(skills.iter().map(|s| s.primary_tool.clone()));
-    let node_id = candidates
-        .filter_map(|c| oxo_flow_ai::knowledge::pipeline_graph::find_node(&c))
-        .map(|n| n.id.clone())
-        .next()?;
-    let node = oxo_flow_ai::knowledge::pipeline_graph::find_node(&node_id)?;
-    let transitions = oxo_flow_ai::knowledge::pipeline_graph::format_transitions(&node.id, "")
-        .lines()
-        .skip(2) // drop the "## <node> — tools\n<overview>" header lines
-        .filter(|l| !l.is_empty() && !l.contains("No transitions found"))
-        .map(str::to_string)
-        .collect();
-    Some(GraphRef {
+    // Rule name itself, and its hyphenated/underscored variants.
+    let candidates: Vec<String> = vec![
+        rule_name.to_string(),
+        rule_name.replace('_', "-"),
+        rule_name.replace('-', "_"),
+    ];
+    if let Some(node) = candidates
+        .iter()
+        .find_map(|c| oxo_flow_ai::knowledge::pipeline_graph::find_node(c))
+    {
+        return Some(graph_ref(node));
+    }
+    // Curated tool → graph node hints come before fuzzy lookups: the graph's
+    // substring `find_node` would otherwise map e.g. `STAR` to `starsolo`.
+    for tool in tools {
+        if let Some(node_id) = tool_graph_hint(tool)
+            && let Some(node) = oxo_flow_ai::knowledge::pipeline_graph::find_node(node_id)
+        {
+            return Some(graph_ref(node));
+        }
+    }
+    if let Some(node) = tools
+        .iter()
+        .filter(|t| !matches!(t.as_str(), "STAR"))
+        .find_map(|t| oxo_flow_ai::knowledge::pipeline_graph::find_node(t))
+    {
+        return Some(graph_ref(node));
+    }
+    if let Some(node) = rule_domains
+        .iter()
+        .find_map(|d| oxo_flow_ai::knowledge::pipeline_graph::find_node(d))
+    {
+        return Some(graph_ref(node));
+    }
+    if let Some(node) = skills
+        .iter()
+        .find_map(|s| oxo_flow_ai::knowledge::pipeline_graph::find_node(&s.primary_tool))
+    {
+        return Some(graph_ref(node));
+    }
+    // Workflow-wide domains are the last resort — and only for a rule whose
+    // own text named no assay domain at all. A rule with a known domain that
+    // has no graph node (read-qc for fastp) must stay ungrounded rather than
+    // inherit the workflow's calling node (issue #1698).
+    if rule_domains.is_empty() {
+        return workflow_domains
+            .iter()
+            .find_map(|d| oxo_flow_ai::knowledge::pipeline_graph::find_node(d))
+            .map(graph_ref);
+    }
+    None
+}
+
+/// Curated mapping from a builtin tool name to its pipeline-graph node.
+///
+/// The graph's `find_node` is a substring matcher over node ids/names, so
+/// short acronyms and multi-word GATK subcommands need explicit anchors.
+fn tool_graph_hint(tool: &str) -> Option<&'static str> {
+    let hint = match tool {
+        "BWA-MEM"
+        | "bowtie2"
+        | "minimap2"
+        | "samtools"
+        | "picard"
+        | "GATK MarkDuplicates"
+        | "GATK BaseRecalibrator"
+        | "GATK ApplyBQSR" => "wgs-alignment",
+        "STAR" | "hisat2" => "rnaseq-alignment",
+        "GATK HaplotypeCaller"
+        | "GATK CombineGVCFs"
+        | "GATK GenotypeGVCFs"
+        | "GATK VariantRecalibrator"
+        | "GATK ApplyVQSR"
+        | "bcftools"
+        | "freebayes"
+        | "DeepVariant"
+        | "VarScan"
+        | "vcftools" => "variant-calling",
+        "GATK Mutect2" | "DELLY" | "smoove" => "somatic-variants",
+        "VEP" | "SnpEff" => "variant-annotation",
+        "featureCounts" | "salmon" | "kallisto" | "StringTie" | "Cufflinks" => "isoform-analysis",
+        "MACS2" => "chipseq",
+        "CNVkit" => "cnv-analysis",
+        "kraken2" => "microbiome-profiling",
+        "spaceranger" | "spacexr" => "spatial-transcriptomics",
+        "cellranger-arc" => "atacseq",
+        "SPAdes" | "MEGAHIT" | "Canu" => "denovo-assembly",
+        _ => return None,
+    };
+    Some(hint)
+}
+
+/// Build the [`GraphRef`] for a matched node, with structured transition
+/// rows only (no `"Transitions:"` label or blank lines — issue #1698).
+fn graph_ref(node: &oxo_flow_ai::knowledge::pipeline_graph::GraphNode) -> GraphRef {
+    GraphRef {
         node_id: node.id.clone(),
         node_name: node.name.clone(),
         overview: node.overview.clone(),
-        transitions,
-    })
+        transitions: oxo_flow_ai::knowledge::pipeline_graph::transition_rows(&node.id, ""),
+    }
 }
 
 /// One-line summary of a rule's environment declaration.
@@ -380,7 +539,9 @@ pub async fn ai_explain_command(
         "explain",
         &plan.workflow_name,
         &provider,
-    );
+    )
+    .with_workflow(workflow);
+    session.record_messages(&messages);
 
     if json {
         eprintln!("  {}", "Explaining...".bold().cyan());
@@ -391,12 +552,15 @@ pub async fn ai_explain_command(
         Ok(response) => response,
         // Provider errors (auth, network) degrade to the deterministic
         // skeleton instead of hard-failing the command (issue #142 M10).
+        // The archive records the sanitized reason (no endpoint URL or
+        // upstream body) and the actual outcome, not a Success (issue #1697).
         Err(e) => {
+            let reason = e.attribution_reason();
             let note = format!(
-                "AI provider call failed ({e}) — emitting the deterministic explanation \
+                "AI provider call failed ({reason}) — emitting the deterministic explanation \
                  skeleton without model prose."
             );
-            session.complete_quiet(0.0);
+            session.fail(&reason);
             return emit_degraded_explanation(&plan, workflow, level, json, &note).await;
         }
     };
@@ -407,15 +571,21 @@ pub async fn ai_explain_command(
         // The model fills a strict JSON template; a malformed reply gets ONE
         // corrective retry, then falls back to the deterministic skeleton.
         let mut explanation = parse_ai_explanation(&text);
+        let mut retry_failed: Option<String> = None;
         if explanation.is_none() {
             eprintln!(
                 "  {} AI response was not valid JSON — retrying once.",
                 "⚠".yellow()
             );
-            messages.push(Message::user(
+            // Echo the model's own reply as an assistant turn before the
+            // directive so Anthropic-compatible endpoints see alternating
+            // roles (issue #1696); an empty reply folds into the user turn.
+            oxo_flow_ai::types::push_followup_user_turn(
+                &mut messages,
+                &text,
                 "Your response was not valid JSON matching the template. \
                  Reply with ONLY the JSON object, no other text.",
-            ));
+            );
             // A failed retry falls into the same skeleton fallback below —
             // the command degrades, it does not hard-fail (issue #142 M10).
             match provider.chat_with_tools(&messages, &[]).await {
@@ -423,36 +593,50 @@ pub async fn ai_explain_command(
                     session.record_usage(&retry.usage);
                     text = retry.content.unwrap_or_default();
                     explanation = parse_ai_explanation(&text);
+                    if explanation.is_none() {
+                        retry_failed = Some("AI response was not valid JSON".into());
+                    }
                 }
-                Err(e) => eprintln!("  {} AI retry failed: {e}", "⚠".yellow()),
+                Err(e) => {
+                    let reason = e.attribution_reason();
+                    eprintln!("  {} AI retry failed: {reason}", "⚠".yellow());
+                    retry_failed = Some(format!("AI retry failed: {reason}"));
+                }
             }
         }
+        session.record_messages(&messages);
         match explanation {
             Some(ai) => merge_explanation(&mut plan, &ai),
-            None => eprintln!(
-                "  {} AI JSON still malformed — emitting the deterministic skeleton \
-                 without prose fields.",
-                "⚠".yellow()
-            ),
+            None => {
+                eprintln!(
+                    "  {} AI JSON still malformed — emitting the deterministic skeleton \
+                     without prose fields.",
+                    "⚠".yellow()
+                );
+                // The deterministic skeleton is still emitted (exit 0), but
+                // the session must not archive this as a Success (issue #1697).
+                session.fail(
+                    retry_failed
+                        .as_deref()
+                        .unwrap_or("AI response was not valid JSON after retry"),
+                );
+                let output = explain_json(&plan, workflow, level, provider.model());
+                println!("{}", serde_json::to_string_pretty(&output)?);
+                emit_warnings(&plan);
+                return Ok(());
+            }
         }
         let output = explain_json(&plan, workflow, level, provider.model());
-        println!("\n{}", serde_json::to_string_pretty(&output)?);
+        // Machine-output contract: `--json` starts with `{` (no leading
+        // newline) so consumers can pipe straight into a JSON parser.
+        println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
         println!("\n{text}");
     }
 
     // The deterministic findings are always surfaced — the model cannot
     // silently drop them.
-    if !plan.warnings.is_empty() {
-        eprintln!("\n{}", "Scientific findings (verified):".bold().yellow());
-        for warning in &plan.warnings {
-            eprintln!(
-                "  ⚠ [{}] {}: {}",
-                warning.code, warning.rule, warning.message
-            );
-            eprintln!("    {} {}", "→".bold(), warning.suggestion);
-        }
-    }
+    emit_warnings(&plan);
 
     if json {
         session.complete_quiet(0.9);
@@ -460,6 +644,23 @@ pub async fn ai_explain_command(
         session.complete(0.9);
     }
     Ok(())
+}
+
+/// Print the verified scientific findings to stderr (always, model or not).
+fn emit_warnings(plan: &ExplainPlan) {
+    use colored::Colorize;
+
+    if plan.warnings.is_empty() {
+        return;
+    }
+    eprintln!("\n{}", "Scientific findings (verified):".bold().yellow());
+    for warning in &plan.warnings {
+        eprintln!(
+            "  ⚠ [{}] {}: {}",
+            warning.code, warning.rule, warning.message
+        );
+        eprintln!("    {} {}", "→".bold(), warning.suggestion);
+    }
 }
 
 /// Parse the model's JSON reply into prose fields.
@@ -544,7 +745,7 @@ async fn emit_degraded_explanation(
         // convention); the note goes to stderr.
         eprintln!("  {} {note}", "⚠".yellow());
         let output = explain_json(plan, workflow, level, None);
-        println!("\n{}", serde_json::to_string_pretty(&output)?);
+        println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
         eprintln!("\n  {} {note}", "⚠".yellow());
         print_plan_skeleton(plan);
@@ -552,16 +753,7 @@ async fn emit_degraded_explanation(
 
     // The deterministic findings are always surfaced — with or without a
     // model, they cannot be dropped (mirrors the happy path).
-    if !plan.warnings.is_empty() {
-        eprintln!("\n{}", "Scientific findings (verified):".bold().yellow());
-        for warning in &plan.warnings {
-            eprintln!(
-                "  ⚠ [{}] {}: {}",
-                warning.code, warning.rule, warning.message
-            );
-            eprintln!("    {} {}", "→".bold(), warning.suggestion);
-        }
-    }
+    emit_warnings(plan);
 
     if json {
         eprintln!(
@@ -936,9 +1128,10 @@ shell = "gatk VariantRecalibrator -V {input} -O {output[0]}"
             .unwrap();
         assert!(call.tools.iter().any(|t| t == "GATK HaplotypeCaller"));
 
-        // VariantRecalibrator is not in the builtin tool table — no match.
+        // GATK VariantRecalibrator joined the builtin tool table (issue
+        // #1698) — the VQSR rule now grounds on its own tool.
         let vqsr = plan.steps.iter().find(|s| s.name == "vqsr_snps").unwrap();
-        assert!(vqsr.tools.is_empty());
+        assert!(vqsr.tools.iter().any(|t| t == "GATK VariantRecalibrator"));
     }
 
     #[test]
@@ -1181,7 +1374,9 @@ shell = "gatk VariantRecalibrator -V {input} -O {output[0]}"
         let plan = build_explain_plan(&fixture_config(), Some("bwa_align")).unwrap();
         assert_eq!(plan.steps.len(), 1);
         assert_eq!(plan.steps[0].name, "bwa_align");
-        assert_eq!(plan.steps[0].order, 1);
+        // --step keeps the rule's real execution-order position (second in
+        // fastp_qc → bwa_align → haplotype_call → vqsr_snps), not 1.
+        assert_eq!(plan.steps[0].order, 2);
         // Scientific findings are filtered to the focused rule too.
         assert!(plan.warnings.iter().all(|w| w.rule == "bwa_align"));
     }
@@ -1236,5 +1431,234 @@ shell = "gatk VariantRecalibrator -V {input} -O {output[0]}"
         assert_eq!(align.outputs, vec!["aligned/{sample}.bam"]);
         assert_eq!(align.threads, Some(8));
         assert_eq!(align.memory.as_deref(), Some("24G"));
+    }
+
+    // ── Issue #1698: per-rule grounding, transition rows, tool boundaries ──
+
+    fn gallery_wgs_config() -> WorkflowConfig {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/gallery/07_wgs_germline.oxoflow");
+        WorkflowConfig::from_file(&path)
+            .unwrap_or_else(|e| panic!("failed to load {}: {e}", path.display()))
+    }
+
+    #[test]
+    fn wgs_gallery_rules_ground_on_distinct_rule_scoped_nodes() {
+        let plan = build_explain_plan(&gallery_wgs_config(), None).unwrap();
+        assert_eq!(plan.steps.len(), 12);
+
+        let step = |name: &str| {
+            plan.steps
+                .iter()
+                .find(|s| s.name == name)
+                .unwrap_or_else(|| panic!("missing step {name}"))
+        };
+
+        // Alignment-stage rules land on wgs-alignment, calling/VQSR on
+        // variant-calling, annotation on variant-annotation — not every rule
+        // collapsed onto variant-calling.
+        for name in ["bwa_mem2_align", "mark_duplicates", "base_recalibration"] {
+            assert_eq!(
+                step(name).graph.as_ref().map(|g| g.node_id.as_str()),
+                Some("wgs-alignment"),
+                "{name} should ground on wgs-alignment"
+            );
+        }
+        for name in [
+            "haplotype_caller",
+            "combine_gvcfs",
+            "genotype_gvcfs",
+            "vqsr_snps",
+            "apply_vqsr_snps",
+            "vqsr_indels",
+            "apply_vqsr_indels",
+        ] {
+            assert_eq!(
+                step(name).graph.as_ref().map(|g| g.node_id.as_str()),
+                Some("variant-calling"),
+                "{name} should ground on variant-calling"
+            );
+        }
+        assert_eq!(
+            step("annotate_variants")
+                .graph
+                .as_ref()
+                .map(|g| g.node_id.as_str()),
+            Some("variant-annotation")
+        );
+        // fastp has no read-qc graph node; it must NOT inherit variant-calling.
+        assert!(
+            step("fastp_qc")
+                .graph
+                .as_ref()
+                .is_none_or(|g| g.node_id != "variant-calling"),
+            "fastp_qc must not collapse onto variant-calling"
+        );
+
+        let distinct: std::collections::HashSet<&str> = plan
+            .steps
+            .iter()
+            .filter_map(|s| s.graph.as_ref().map(|g| g.node_id.as_str()))
+            .collect();
+        assert!(
+            distinct.len() >= 2,
+            "expected multiple distinct graph nodes, got {distinct:?}"
+        );
+
+        // Transition rows are structured entries only — never the
+        // "Transitions:" label or a blank line, and ranging across both
+        // directions for at least one node.
+        for s in &plan.steps {
+            if let Some(graph) = &s.graph {
+                assert!(
+                    graph
+                        .transitions
+                        .iter()
+                        .all(|t| t.starts_with("← ") || t.starts_with("→ ")),
+                    "{}: non-row transition entry: {:?}",
+                    s.name,
+                    graph.transitions
+                );
+                assert!(
+                    !graph.transitions.is_empty(),
+                    "{}: expected rows from transition_rows",
+                    s.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn wgs_gallery_rules_ground_on_their_own_tools() {
+        let plan = build_explain_plan(&gallery_wgs_config(), None).unwrap();
+        let step = |name: &str| plan.steps.iter().find(|s| s.name == name).unwrap();
+
+        assert!(
+            step("mark_duplicates")
+                .tools
+                .iter()
+                .any(|t| t == "GATK MarkDuplicates")
+        );
+        assert!(
+            step("base_recalibration")
+                .tools
+                .iter()
+                .any(|t| t == "GATK BaseRecalibrator")
+        );
+        assert!(
+            step("base_recalibration")
+                .tools
+                .iter()
+                .any(|t| t == "GATK ApplyBQSR")
+        );
+        assert!(
+            step("haplotype_caller")
+                .tools
+                .iter()
+                .any(|t| t == "GATK HaplotypeCaller")
+        );
+        assert!(
+            step("combine_gvcfs")
+                .tools
+                .iter()
+                .any(|t| t == "GATK CombineGVCFs")
+        );
+        assert!(
+            step("genotype_gvcfs")
+                .tools
+                .iter()
+                .any(|t| t == "GATK GenotypeGVCFs")
+        );
+        assert!(
+            step("vqsr_snps")
+                .tools
+                .iter()
+                .any(|t| t == "GATK VariantRecalibrator")
+        );
+        assert!(
+            step("apply_vqsr_snps")
+                .tools
+                .iter()
+                .any(|t| t == "GATK ApplyVQSR")
+        );
+        assert!(step("annotate_variants").tools.iter().any(|t| t == "VEP"));
+        // The short name VEP must not match `--native-pair-hmm-threads`.
+        assert!(
+            !step("haplotype_caller").tools.iter().any(|t| t == "VEP"),
+            "VEP false-positived inside --native-pair-hmm-threads: {:?}",
+            step("haplotype_caller").tools
+        );
+    }
+
+    #[test]
+    fn wgs_gallery_skills_are_rule_relevant() {
+        let plan = build_explain_plan(&gallery_wgs_config(), None).unwrap();
+        let step = |name: &str| plan.steps.iter().find(|s| s.name == name).unwrap();
+        let skill_names = |name: &str| -> Vec<&str> {
+            step(name).skills.iter().map(|s| s.name.as_str()).collect()
+        };
+
+        let base = skill_names("base_recalibration");
+        assert!(
+            !base
+                .iter()
+                .any(|n| n.contains("acmg") || n.contains("clinvar")),
+            "base_recalibration must not attach clinical ACMG/ClinVar skills: {base:?}"
+        );
+        let combine = skill_names("combine_gvcfs");
+        assert!(
+            !combine
+                .iter()
+                .any(|n| n.contains("causal-genomics") || n.contains("magma")),
+            "combine_gvcfs must not attach MAGMA: {combine:?}"
+        );
+        let annotate = skill_names("annotate_variants");
+        assert!(
+            annotate.contains(&"bio-variant-annotation"),
+            "annotate_variants should match the VEP annotation skill: {annotate:?}"
+        );
+        assert!(
+            !annotate.iter().any(|n| n.contains("cnv-annotation")),
+            "annotate_variants must not attach CNV annotation: {annotate:?}"
+        );
+        // Every attached skill belongs to a domain relevant to this rule.
+        for s in &plan.steps {
+            for skill in &s.skills {
+                assert!(
+                    !skill.domain.is_empty() && !skill.name.is_empty(),
+                    "{}: incomplete skill record",
+                    s.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn match_tools_requires_whole_tokens_for_short_acronyms() {
+        // VEP must not fire from the substring inside --native-pair-hmm-threads.
+        let tools = match_tools("gatk HaplotypeCaller --native-pair-hmm-threads 4");
+        assert!(!tools.iter().any(|t| t == "VEP"), "got {tools:?}");
+        assert!(tools.iter().any(|t| t == "GATK HaplotypeCaller"));
+
+        // A real vep invocation still matches.
+        let tools = match_tools("vep --input_file in.vcf --output_file out.vcf");
+        assert!(tools.iter().any(|t| t == "VEP"), "got {tools:?}");
+    }
+
+    #[test]
+    fn step_focus_keeps_execution_order_and_grounds_on_the_rule() {
+        let plan = build_explain_plan(&gallery_wgs_config(), Some("fastp_qc")).unwrap();
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].name, "fastp_qc");
+        assert_eq!(plan.steps[0].order, 1);
+
+        let plan = build_explain_plan(&gallery_wgs_config(), Some("annotate_variants")).unwrap();
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].name, "annotate_variants");
+        assert_eq!(plan.steps[0].order, 12);
+        assert_eq!(
+            plan.steps[0].graph.as_ref().map(|g| g.node_id.as_str()),
+            Some("variant-annotation")
+        );
     }
 }

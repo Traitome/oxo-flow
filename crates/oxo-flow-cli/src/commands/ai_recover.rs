@@ -189,11 +189,15 @@ pub async fn diagnose_failure(
 
     use oxo_flow_ai::types::Message;
     let mut messages = vec![Message::system(&system), Message::user(&user)];
+    session.record_messages(&messages);
     let response = match provider.chat_with_tools(&messages, &[]).await {
         Ok(response) => response,
         Err(e) => {
-            session.fail(&e.to_string());
-            return Err(e.into());
+            // Archive the sanitized reason (no endpoint URL / upstream body)
+            // and propagate the same category string (issue #1697).
+            let reason = e.attribution_reason();
+            session.fail(&reason);
+            return Err(anyhow::anyhow!("{reason}"));
         }
     };
     session.record_usage(&response.usage);
@@ -235,11 +239,16 @@ no corrected workflow inside a ```toml fence, so no fix can be applied. Reply \
 AGAIN: same verdict, then the COMPLETE corrected workflow — the entire file, \
 unchanged parts included — inside a single ```toml fence. No prose after the \
 fence.";
-        messages.push(Message::user(corrective));
+        // Echo the model's own reply as an assistant turn before the
+        // corrective directive: a bare user push put two consecutive user
+        // turns on the Anthropic wire (400 roles must alternate, issue
+        // #1696). An empty reply is folded into the standing user turn.
+        oxo_flow_ai::types::push_followup_user_turn(&mut messages, &response_text, corrective);
         match provider.chat_with_tools(&messages, &[]).await {
             Ok(retry) => {
                 session.record_usage(&retry.usage);
                 let retry_text = retry.content.unwrap_or_default();
+                messages.push(Message::assistant(&retry_text));
                 root_cause = root_cause.or_else(|| extract_section(&retry_text, "Root Cause"));
                 fix_action = fix_action.or_else(|| extract_section(&retry_text, "Fix"));
                 if retry_text
@@ -251,10 +260,12 @@ fence.";
                 modified_toml = extract_toml_block(&retry_text, &toml_content);
             }
             Err(e) => {
-                tracing::warn!(error = %e, "corrective fence round failed; keeping the first-round diagnosis");
+                let reason = e.attribution_reason();
+                tracing::warn!(error = %reason, "corrective fence round failed; keeping the first-round diagnosis");
             }
         }
     }
+    session.record_messages(&messages);
 
     // Capture the session id before `complete` consumes the tracker, so the
     // caller can link the before-fix workflow archive to this session.

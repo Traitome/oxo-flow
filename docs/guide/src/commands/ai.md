@@ -9,6 +9,29 @@ oxo-flow ai setup           # interactive provider configuration wizard
 oxo-flow ai explain wf.oxoflow
 ```
 
+## Self-test exit semantics (`ai test`)
+
+`ai test` runs three checks — connectivity (`OK`), workflow generation
+(TOML containing `[workflow]` and `[[rules]]`), and a checklist audit of a
+trivial workflow — and **exits 0 only when all three checks PASS**:
+
+- A reply is **PASS** only when it starts with the word `PASS` (e.g. `PASS`
+  or `PASS — ...`) and contains no standalone `FAIL` token. `PASSED` and
+  `This run did NOT PASS` do **not** pass.
+- An explicit `FAIL` token (the checklist prompt asks for `FAIL: <reason>`)
+  is a failure.
+- Anything else is a **WARN** — not a pass. Any FAIL, WARN, or provider
+  error makes the command exit non-zero with
+  `Self-test failed: N/3 passed, F failed, W warning(s).`; only a clean run
+  prints `All 3 tests passed.`
+- A provider call error prints the sanitized reason (category only — no
+  endpoint URL or upstream body) and exits non-zero.
+
+The analysis check sends a schema checklist (`[workflow]` with `name`,
+`[[rules]]`, per-rule `name`/`output`/`shell`, dependency wiring, and
+`[rules.resources]` with `threads`/`memory`) so a model has an auditable
+contract instead of guessing.
+
 ## Options
 
 | Option | Short | Description |
@@ -26,6 +49,48 @@ oxo-flow ai explain wf.oxoflow
    model-written prose. The grounding is deterministic — the model only
    writes prose around machine-derived facts.
 
+### Per-rule grounding
+
+Each rule is grounded from **its own** name, description, and shell — not
+from the workflow-wide domain list. That keeps the steps distinct: in a
+WGS germline workflow, alignment rules (`bwa_mem2_align`,
+`mark_duplicates`, `base_recalibration`) ground on `wgs-alignment`,
+calling/VQSR rules on `variant-calling`, and `annotate_variants` on
+`variant-annotation`; a rule whose own domain has no graph node (e.g.
+`fastp_qc`, read-qc) stays ungrounded instead of inheriting the workflow's
+dominant node. Workflow-wide domains are only a last resort for a rule that
+names no domain at all.
+
+- Tool matching requires **whole shell tokens** for short acronyms
+  (`VEP`, `STAR`), so `--native-pair-hmm-threads` no longer matches `VEP`,
+  while longer names (`BWA-MEM`, `GATK HaplotypeCaller`, …) match as
+  substrings. The tool table covers the GATK best-practice steps
+  (`GATK MarkDuplicates`, `GATK BaseRecalibrator`, `GATK ApplyBQSR`,
+  `GATK CombineGVCFs`, `GATK GenotypeGVCFs`, `GATK VariantRecalibrator`,
+  `GATK ApplyVQSR`).
+- Skill matches are filtered to the rule's own domain family (with
+  related-family groups such as `read-qc`/`read-alignment`), so
+  `base_recalibration` no longer attaches clinical ACMG/ClinVar skills and
+  `combine_gvcfs` no longer attaches MAGMA.
+- Graph transition rows are structured entries only (`← ...` upstream,
+  `→ ...` downstream) — the `Transitions:` header label is never a row.
+- `--step RULE` keeps the rule's real execution-order position (the
+  `order` field does not restart at 1).
+
+### Failure archive and sanitized notes
+
+When the provider call fails, `ai explain` still degrades to the skeleton
+and exits 0, but the archived session and the stderr note are honest:
+
+- The session records `outcome: "Failed"` with the **sanitized** reason
+  (category only, e.g. `provider error (HTTP 500)` — never the endpoint
+  URL or upstream response body), the workflow path, and the transcript.
+- The stderr note names the sanitized reason; a failed JSON retry does the
+  same.
+- In `--json` mode stdout starts with `{` (no leading newline) on every
+  path — success, degraded, or failed retry — so it pipes straight into a
+  JSON parser.
+
 ## Degraded mode
 
 `ai explain` never hard-fails on the model: when the provider is
@@ -40,7 +105,10 @@ hallucination — so scripts can rely on the JSON contract in every state.
   overrides any saved provider configuration: the skeleton is emitted
   with a "disabled" note and exit 0.
 - A failed provider call (dead endpoint, quota, timeout) degrades the
-  same way, with the error explained in the note.
+  same way, with the sanitized reason in the note.
+- A malformed JSON reply gets one corrective retry: the reply is echoed
+  back as an assistant turn before the retry directive, so strict
+  role-alternation providers (Anthropic) accept the request.
 
 ## Embedded knowledge freshness
 

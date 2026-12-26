@@ -77,8 +77,14 @@ pub fn graph_stats() -> (usize, usize) {
 }
 
 /// Look up a skill node by ID (case-insensitive) or name fragment.
+///
+/// An empty or whitespace-only query matches nothing — before the guard,
+/// `contains("")` matched the first node in the graph.
 pub fn find_node(query: &str) -> Option<&'static GraphNode> {
-    let q = query.to_lowercase();
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return None;
+    }
     GRAPH
         .nodes
         .iter()
@@ -166,21 +172,18 @@ pub fn find_path(from: &str, to: &str) -> Option<Vec<(String, String, u64)>> {
     None
 }
 
-/// Format graph query results for AI prompts.
+/// Structured transition rows for one skill node: upstream rows first, then
+/// downstream rows, filtered by `direction` (`"upstream"`, `"downstream"`,
+/// or anything else for both).
 ///
-/// Upstream rows name the feeding skill (`← X via [BAM]`), downstream rows
-/// name the consuming skill (`→ X via [VCF]`) — the queried node itself is
-/// never repeated.
-pub fn format_transitions(skill_id: &str, direction: &str) -> String {
-    let node = match find_node(skill_id) {
-        Some(n) => n,
-        None => return format!("Skill '{}' not found in the pipeline graph.", skill_id),
+/// Rows carry no header, label, or blank lines — callers that embed the
+/// transitions (e.g. `ai explain`'s JSON graph ref) render them directly,
+/// while [`format_transitions`] wraps the same rows with its prompt layout.
+/// An unknown skill yields an empty vector.
+pub fn transition_rows(skill_id: &str, direction: &str) -> Vec<String> {
+    let Some(node) = find_node(skill_id) else {
+        return Vec::new();
     };
-    let mut s = format!(
-        "## {} (`{}`) — {} tools\n{}\n\n",
-        node.name, node.id, node.tools, node.overview
-    );
-
     let show_upstream = direction != "downstream";
     let show_downstream = direction != "upstream";
     let mut rows: Vec<String> = Vec::new();
@@ -206,6 +209,25 @@ pub fn format_transitions(skill_id: &str, direction: &str) -> String {
             ));
         }
     }
+    rows
+}
+
+/// Format graph query results for AI prompts.
+///
+/// Upstream rows name the feeding skill (`← X via [BAM]`), downstream rows
+/// name the consuming skill (`→ X via [VCF]`) — the queried node itself is
+/// never repeated.
+pub fn format_transitions(skill_id: &str, direction: &str) -> String {
+    let node = match find_node(skill_id) {
+        Some(n) => n,
+        None => return format!("Skill '{}' not found in the pipeline graph.", skill_id),
+    };
+    let mut s = format!(
+        "## {} (`{}`) — {} tools\n{}\n\n",
+        node.name, node.id, node.tools, node.overview
+    );
+
+    let rows = transition_rows(&node.id, direction);
     if rows.is_empty() {
         s.push_str("No transitions found.\n");
         return s;
@@ -337,5 +359,61 @@ mod tests {
     fn path_annotated_with_data_types() {
         let path = find_path("wgs-alignment", "variant-calling").unwrap();
         assert!(path[0].1.contains("BAM") || path[0].1.contains("CRAM"));
+    }
+
+    #[test]
+    fn find_node_rejects_empty_and_whitespace_queries() {
+        // `contains("")` matched the first node in the graph (admet-prediction)
+        // before the guard: an empty grounding candidate must resolve to None.
+        assert!(find_node("").is_none());
+        assert!(find_node("   ").is_none());
+        assert!(find_node("\t\n").is_none());
+    }
+
+    #[test]
+    fn transition_rows_are_structured_without_labels() {
+        let rows = transition_rows("variant-calling", "");
+        assert!(!rows.is_empty());
+        assert!(
+            rows.iter()
+                .all(|r| r.starts_with("← ") || r.starts_with("→ ")),
+            "every row is a transition entry, no label/header: {rows:#?}"
+        );
+        assert!(
+            rows.iter()
+                .all(|r| !r.contains("Transitions:") && !r.is_empty()),
+            "no label or blank entry may survive: {rows:#?}"
+        );
+        assert!(
+            rows.iter().any(|r| r.contains("wgs-alignment")),
+            "both directions include upstream: {rows:#?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("variant-annotation") || r.contains("somatic-variants")),
+            "both directions include downstream: {rows:#?}"
+        );
+    }
+
+    #[test]
+    fn transition_rows_respect_direction_and_unknown_skill() {
+        let up = transition_rows("variant-calling", "upstream");
+        let down = transition_rows("variant-calling", "downstream");
+        assert!(!up.is_empty() && !down.is_empty());
+        assert!(up.iter().all(|r| r.starts_with("← ")));
+        assert!(down.iter().all(|r| r.starts_with("→ ")));
+        assert!(up.iter().any(|r| r.contains("wgs-alignment")));
+        assert!(!down.iter().any(|r| r.contains("wgs-alignment")));
+        assert!(transition_rows("no-such-node", "").is_empty());
+        assert!(transition_rows("", "").is_empty());
+    }
+
+    #[test]
+    fn format_transitions_keeps_its_prompt_layout() {
+        let text = format_transitions("variant-calling", "");
+        assert!(text.contains("Transitions:\n"));
+        assert!(text.contains("← "));
+        assert!(text.contains("→ "));
+        assert!(format_transitions("no-such-node", "").contains("not found"));
     }
 }
