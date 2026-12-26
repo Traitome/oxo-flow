@@ -5664,6 +5664,11 @@
 </tr>
 </tbody>
 </table>
+<div class="admonition note">
+<p class="admonition-title">绑定地址与个人模式</p>
+<p><code>oxo-flow serve</code> 默认 <code>127.0.0.1:8080</code>。个人模式始终绑定回环地址：当 <code>--host</code> 指定非回环地址（例如 <code>0.0.0.0</code>）时，服务器会<strong>强制使用 <code>127.0.0.1</code> 并输出启动警告</strong>，而不是绑定请求的地址（不会退出）。团队和 HPC 模式绑定配置的 <code>--host</code>——传入 <code>--host 0.0.0.0</code> 即可对外暴露服务（两种模式都要求身份验证）。设置 <code>OXO_FLOW_DEV_MODE=1</code> 时，非回环 <code>--host</code> 会在启动时被拒绝。</p>
+<p>独立二进制 <code>oxo-flow-web</code>——Docker 镜像的入口——默认 <code>0.0.0.0:3000</code>（有意为之：发布的容器端口必须可达），并与 <code>oxo-flow serve</code> 共用同一 <code>effective_bind_host</code> 个人模式回环强制规则。</p>
+</div>
 <hr />
 <h2 id="examples">示例<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <h3 id="start-with-defaults">使用默认值启动<a class="headerlink" href="#start-with-defaults" title="Permanent link">#</a></h3>

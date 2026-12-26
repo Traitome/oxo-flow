@@ -5536,7 +5536,7 @@
 <h2 id="version-history">版本历史<a class="headerlink" href="#version-history" title="Permanent link">#</a></h2>
 <p>每次保存/更新都会快照上一版流水线内容（最多 50 个修订）。在编辑器 History 选项卡中，可将任何快照载入编辑器或回滚 —— 回滚会保留当前版本为新修订，因此内容绝不会丢失。</p>
 <h2 id="audit-trail">审计轨迹<a class="headerlink" href="#audit-trail" title="Permanent link">#</a></h2>
-<p>每个改变状态的 API 调用（fork、share、import、run 等）都会由审计中间件记录 —— 任何非 GET 请求都会进入 <code>audit_logs</code>，记录当前用户、方法+路径和结果。通过 <code>GET /api/audit?days=7</code> 查看审计日志。</p>
+<p>每个被审计的改变状态的 API 调用（fork、share、import、run 等）都会由审计中间件记录 —— 被审计的非 GET 请求会进入 <code>audit_logs</code>，记录当前用户、方法+路径和结果。只读计算 POST（流水线验证/解析/DAG/Lint/…、数据分析、报告提问/可视化）不会被记录。通过 <code>GET /api/audit?days=7</code> 查看审计日志。</p>
 
 
 

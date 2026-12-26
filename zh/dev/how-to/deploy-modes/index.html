@@ -5693,7 +5693,11 @@
 </span></code></pre></div>
 <div class="admonition warning">
 <p class="admonition-title">容器中的个人模式</p>
-<p>个人模式始终绑定回环地址（它拒绝 <code>--host 0.0.0.0</code>，见启动警告），因此 <code>docker run -p 3000:3000</code> 无法访问：容器服务于自身的 <code>127.0.0.1:3000</code>，而发布的端口解析到容器的网络 IP。请使用 <code>--network host</code> 运行容器（此时 <code>OXO_FLOW_PORT</code> 指定主机端口），或使用团队模式并发布端口。出于这个原因，<code>docker compose</code> 默认已选择团队模式。</p>
+<p>个人模式始终绑定回环地址：它会强制回环 <code>127.0.0.1</code> 并在启动时发出警告，而不是绑定 <code>0.0.0.0</code>，因此个人模式下 <code>docker run -p 3000:3000</code> 无法访问：容器服务于自身的 <code>127.0.0.1:3000</code>，而发布的端口解析到容器的网络 IP。请使用 <code>--network host</code> 运行容器（此时 <code>OXO_FLOW_PORT</code> 指定主机端口），或使用团队模式并发布端口。出于这个原因，<code>docker compose</code> 默认已选择团队模式（Docker 镜像以 <code>OXO_FLOW_MODE=team</code> 运行独立的 <code>oxo-flow-web</code> 二进制）。</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title">两个入口，两个默认绑定地址</p>
+<p><code>oxo-flow serve</code> 默认 <code>127.0.0.1:8080</code>（本地优先的 CLI 工作流）；独立二进制 <code>oxo-flow-web</code>——Docker 镜像的入口——默认 <code>0.0.0.0:3000</code>，使发布的容器端口可达。这一差异是有意为之。两个入口共用同一 <code>effective_bind_host</code> 规则：个人模式在给定非回环 <code>--host</code> 时强制回环 <code>127.0.0.1</code> 并输出启动警告，团队/HPC 绑定配置的 <code>--host</code>，<code>OXO_FLOW_DEV_MODE=1</code> 在非回环主机上拒绝启动。</p>
 </div>
 <h2 id="mode-2-team">模式 2：团队<a class="headerlink" href="#mode-2-team" title="Permanent link">#</a></h2>
 <p><strong>适用场景</strong>：多个用户共享一台服务器或云实例。</p>
@@ -5744,12 +5748,12 @@
 </span><span id="__span-2-15"><a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a>oxo-flow<span class="w"> </span>serve<span class="w"> </span>--mode<span class="w"> </span>team
 </span></code></pre></div>
 <p><strong>身份验证</strong>：基于角色的密码身份验证来自 <code>OXO_FLOW_*_PASSWORD</code> 环境变量（<code>OXO_FLOW_DEV_MODE=1</code> 时有开发模式回退）。配置客户端凭据后，ORCID 和 GitHub OAuth 可作为独立登录端点使用——这些机制之间没有自动回退链。</p>
-<p><strong>用户管理</strong>：除环境变量凭据外，在<strong>用户</strong>页面（或通过 <code>POST /api/users</code>）创建的账户会在数据库中保存 bcrypt 哈希密码，并通过同一个 <code>/api/auth/login</code> 端点登录。改变状态的请求会写入审计条目，可在<strong>审计</strong>页面或通过 <code>GET /api/audit</code> 查看，其中记录操作用户和结果。条目的持久性因操作而异：</p>
+<p><strong>用户管理</strong>：除环境变量凭据外，在<strong>用户</strong>页面（或通过 <code>POST /api/users</code>）创建的账户会在数据库中保存 bcrypt 哈希密码，并通过同一个 <code>/api/auth/login</code> 端点登录。被审计的状态变更请求会写入审计条目，可在<strong>审计</strong>页面或通过 <code>GET /api/audit</code> 查看，其中记录操作用户和结果。显式只读计算 POST（流水线验证/解析/DAG/Lint/…、数据分析、报告提问/可视化）不记录——它们不改变任何状态。条目的持久性因操作而异：</p>
 <ul>
 <li><strong>安全相关操作</strong>——身份验证尝试、用户/角色变更、机器密钥变更、运行创建和生命周期控制、流水线删除和共享授权、AI 提供方密钥变更、集群连接密钥、webhook 配置和许可证上传——<strong>失败关闭</strong>：如果无法写入行，请求返回 <code>500 AUDIT_WRITE_FAILED</code>，而不是确认操作成功。</li>
-<li><strong>信息性变更</strong>——AI 生成、解析/验证、DAG 编辑、聊天，以及流水线创建/更新/分叉——写入失败时记录警告，但仍正常响应。</li>
+<li><strong>信息性变更</strong>——AI 提供方调用（翻译/解释/解读/优化/测试）、DAG 编辑、聊天，以及流水线创建/更新/分叉——写入失败时记录警告，但仍正常响应。</li>
 </ul>
-<p>审计行在处理器<strong>之前</strong>写入（持久化的 <code>pending</code> 意图），并在处理器之后以观察到的结果完成，因此在变更与结果写入之间崩溃时，会留下 <code>pending</code> 行而不是没有行。REQUIRED-audit 的 <code>500</code> 仍表示操作<strong>可能已经应用</strong>——重试前请验证受影响资源，因为盲目重试可能重复产生效果。成功登录是由处理器拥有的 REQUIRED 行（中间件只能看到身份验证前的请求，若由它处理会错误归因）；会话在审计写入前持久化，因此登录 <code>500</code> 表示会话令牌可能已签发。对于中间件处理的每次变更，即使数据库插入失败，结构化事件流也会发出 <code>audit</code> 事件。不要将缺少条目视为操作未发生的证明；也要检查结构化事件流。审计轨迹涵盖所有用户，在个人模式之外仅管理员可访问。</p>
+<p>审计行在处理器<strong>之前</strong>写入（持久化的 <code>pending</code> 意图），并在处理器之后以观察到的结果完成，因此在变更与结果写入之间崩溃时，会留下 <code>pending</code> 行而不是没有行。REQUIRED-audit 的 <code>500</code> 仍表示操作<strong>可能已经应用</strong>——重试前请验证受影响资源，因为盲目重试可能重复产生效果。成功登录是由处理器拥有的 REQUIRED 行（中间件只能看到身份验证前的请求，若由它处理会错误归因）；会话在审计写入前持久化，因此登录 <code>500</code> 表示会话令牌可能已签发。对于中间件处理的每次被审计变更，即使数据库插入失败，结构化事件流也会发出 <code>audit</code> 事件。不要将缺少条目视为操作未发生的证明；也要检查结构化事件流。审计轨迹涵盖所有用户，在个人模式之外仅管理员可访问。</p>
 <p><strong>审计链备份/恢复注意事项。</strong> 每次审计写入还会在同一事务中追加不可变的 SHA-256 链式事件（<code>audit_chain</code> + 单行 <code>audit_chain_head</code>），而 <code>GET /api/audit/chain/verify</code> 会将篡改报告为 <code>ok:false</code> 发现。链与 <code>audit_logs</code> 存储在同一数据库中：</p>
 <ul>
 <li>对整个数据库进行<strong>一致性</strong>备份/恢复会保留链，并能干净验证。</li>
