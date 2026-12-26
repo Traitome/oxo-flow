@@ -163,5 +163,6 @@ Every audited state-changing API call (fork, share, import, run, …) is
 recorded by the audit middleware — an audited non-GET request lands in
 `audit_logs` with the acting user, method+path, and result. Read-only
 computation POSTs (pipeline validate/parse/DAG/lint/…, data analysis, report
-ask/visualize) are not recorded. View audit logs via
-`GET /api/audit?days=7`.
+ask/visualize) are not recorded; saved-pipeline reads (`diff`/`export`/`search`),
+reference discovery, and data verification are recorded (best-effort). View
+audit logs via `GET /api/audit?days=7`.

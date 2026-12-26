@@ -148,7 +148,7 @@ GET /api/audit?days=7&page=1&per_page=50
 
 - **Required**——安全相关操作：认证尝试（`POST /api/auth/login`、登出、OAuth）、用户/角色管理（`POST /api/users`、`DELETE /api/users/{id}`）、机器密钥变更（`POST /api/auth/keys`、`DELETE /api/auth/keys/{id}`）、运行生命周期控制（`POST /api/runs` 及 `/{cancel,pause,resume,retry,resume-checkpoint,clean,apply-repair}`）、流水线删除和共享授权（`DELETE /api/pipelines/{id}`、`POST /api/pipelines/{id}/share`）、AI 提供商密钥变更（`POST /api/ai/config`、`PUT /api/ai/config/server`、`PUT /api/ai/config/user`）、集群连接密钥（`POST /api/clusters`、`DELETE /api/clusters/{id}`）、webhook 配置（`PUT /api/webhook`）和许可证上传（`POST /api/license/upload`）。无法写入该行时，请求**失败关闭**，返回 `500 {code: "AUDIT_WRITE_FAILED"}`，`detail` 携带存储错误，`suggestion` 给出补救措施。例外：本身已是服务端错误（5xx）的响应会被保留，因此未初始化存储后端的部署仍向客户端呈现已记录的 runs 领域 `503 RUNS_REQUIRE_STORAGE_BACKEND` 边界。
 - **Best-effort**——信息性变更（AI 提供商调用，如翻译/解释/解读/优化/测试，DAG 编辑、聊天、流水线创建/更新/派生/回滚、模板写入、配额和事件票据请求）。写入失败记录为警告，请求正常返回。
-- **不审计**——不改变任何状态、也不涉及安全相关动作的显式只读计算 POST：`POST /api/pipelines/{parse,validate,prepare,dag,format,lint,stats,diff,export,search}`、`POST /api/plugins/validate`、`POST /api/data/{analyze,reference,perceive,samplesheet/parse,verify}`，以及确定性的运行报告渲染器 `POST /api/runs/{id}/report/{ask,visualize}`。中间件在写前意图之前即返回，因此它们既不写入 `audit_logs` 行，也不发出结构化 `audit` 事件。AI 提供商调用（`/api/ai/*`、`/api/chat/*`）、SSE 票据签发（`/api/events/ticket`）、文件上传和 DAG 编辑命令保持审计：它们会把工作流内容发送给外部（可能计费）的提供商、签发凭证，或持久化真实状态。
+- **不审计**——不改变任何状态、也不涉及安全相关动作的显式只读计算 POST：`POST /api/pipelines/{parse,validate,prepare,dag,format,lint,stats}`、`POST /api/plugins/validate`、`POST /api/data/{analyze,perceive,samplesheet/parse}`，以及确定性的运行报告渲染器 `POST /api/runs/{id}/report/{ask,visualize}`。中间件在写前意图之前即返回，因此它们既不写入 `audit_logs` 行，也不发出结构化 `audit` 事件。已保存流水线的读取 `POST /api/pipelines/{diff,export,search}` **会被审计**（best-effort）：它们解析已保存的流水线 id 并返回持久化的租户内容。`POST /api/data/reference` 和 `POST /api/data/verify` 也保持审计（best-effort），因为它们会探测主机参考基因组文件系统，或对用户文件启动 `verify-data` 子进程。AI 提供商调用（`/api/ai/*`、`/api/chat/*`）、SSE 票据签发（`/api/events/ticket`）、文件上传和 DAG 编辑命令保持审计：它们会把工作流内容发送给外部（可能计费）的提供商、签发凭证，或持久化真实状态。
 
 **写前排序。** 审计行在处理器变更状态**之前**提交，并在操作后根据观察到的结果**终结**：对每个被审计的状态变更请求，中间件先持久插入 `result = "pending"` 的审计行，运行处理器，最后将同一行更新为 `success` 或 `failure`。因此，变更与结果写入之间的崩溃或存储失败会留下持久的 `pending` 行，而不是没有行——审计轨迹绝不会短于已提交的变更集合。合成的 `users` 种子与审计行在同一事务中提交，因此种子也不会在没有对应行的情况下残留。如果写前插入本身无法持久化，请求会退化为早先的排序（先运行处理器，再写行）——阻止头部写入的存储故障与处理器自身变更遇到的故障相同，下文失败关闭/保留 5xx 的契约不变。`pending` 行绝不会被清理器或恢复终结器重写——按设计它保持原样：持久记录请求在中途死亡且结果未知。应通过检查受影响资源来核对此类行，而不是假设任何一种结果。
 
@@ -849,7 +849,7 @@ Content-Type: application/json
 
 {"genome": "hg38", "components": ["fasta", "gtf", "star_index"]}
 ```
-查找已安装的参考基因组组件，并报告缺失组件及下载命令。
+查找已安装的参考基因组组件，并报告缺失组件及下载命令。`genome` 必须是匹配 `[A-Za-z0-9._-]+` 的纯构建名（不能是 `.`/`..`，不得包含 `..` 子串、路径分隔符、空白或控制字符）；每个组件必须是已知名称（`fasta`、`gtf`、`star_index`、`bowtie2_index`、`bwa_index`）或以字母数字开头的纯文件名（`[A-Za-z0-9][A-Za-z0-9._-]*`，不能以 `.` 开头，不得包含 `..` 或分隔符）。不安全的值会在探测任何参考基因组路径之前以 `400 REF_ERROR` 拒绝。
 
 ### 参考基因组状态 {#reference-status}
 ```

@@ -150,6 +150,62 @@ async fn test_data_reference_bad_request() {
     assert!(resp.status().is_client_error());
 }
 
+#[tokio::test]
+async fn test_data_reference_rejects_traversal_genome() {
+    common::ensure_db().await;
+    for genome in ["../../etc", "/etc", "a/b", "..", "", "hg 38"] {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/data/reference")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"genome": genome, "components": ["passwd"]}).to_string(),
+            ))
+            .unwrap();
+        let resp = app().oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "genome {genome:?} must be rejected"
+        );
+        let body: Value = json_body(resp.into_body()).await;
+        assert_eq!(body["code"], "REF_ERROR", "genome {genome:?}: {body}");
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("invalid genome"),
+            "genome {genome:?}: {body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_data_reference_rejects_unsafe_component() {
+    common::ensure_db().await;
+    for component in ["../x", "../../etc/passwd", "x/y", ".hidden", ""] {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/data/reference")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"genome": "hg38", "components": [component]}).to_string(),
+            ))
+            .unwrap();
+        let resp = app().oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "component {component:?} must be rejected"
+        );
+        let body: Value = json_body(resp.into_body()).await;
+        assert_eq!(body["code"], "REF_ERROR", "component {component:?}: {body}");
+        let message = body["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("invalid component"),
+            "component {component:?}: {body}"
+        );
+    }
+}
+
 // ── POST /api/plugins/validate ──
 
 #[tokio::test]

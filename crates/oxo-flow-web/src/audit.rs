@@ -19,9 +19,12 @@
 //! Explicitly read-only computation POSTs are NOT audited at all
 //! ([`audit_exempt`]): they mutate nothing and carry no security-relevant
 //! action, so they write neither an `audit_logs` row nor a structured `audit`
-//! event. AI provider calls (`/api/ai/*`, `/api/chat/*`) and SSE ticket
-//! minting stay audited — they send workflow content to an external
-//! (possibly billable) provider or issue a credential.
+//! event. Saved-pipeline content reads (`diff`/`export`/`search`), reference
+//! discovery, and data verification stay audited (best-effort): they read
+//! persisted tenant data, probe the host filesystem, or spawn a subprocess.
+//! AI provider calls (`/api/ai/*`, `/api/chat/*`) and SSE ticket minting stay
+//! audited — they send workflow content to an external (possibly billable)
+//! provider or issue a credential.
 //!
 //! Both classes share ONE writer — `write_audit`, which calls
 //! [`StorageBackend::record_audit_log`](crate::infra::db::StorageBackend::record_audit_log).
@@ -63,20 +66,25 @@ pub enum AuditDurability {
 /// The editor debounces `POST /api/pipelines/dag` + `/validate` on every
 /// edit, so recording pure engine computations flooded the audit trail with
 /// rows that describe no state change and no security-relevant action. The
-/// allow-list below is exactly the pure compute surface:
+/// allow-list below is exactly the pure compute surface (request-only
+/// transforms and deterministic local renderers):
 ///
 /// - workflow computation: parse, validate, prepare, DAG build, format,
-///   lint, stats, diff, export, search, plugin-manifest validation;
-/// - data inspection: analyze, reference discovery, perception, samplesheet
-///   parsing, md5 sidecar verification;
+///   lint, stats, plugin-manifest validation;
+/// - data inspection of the request body / client paths: analyze,
+///   perception, samplesheet parsing;
 /// - deterministic run-report answer/chart rendering
 ///   (`/api/runs/{id}/report/ask`, `/api/runs/{id}/report/visualize`).
 ///
-/// Deliberately NOT exempt: anything that mutates state (pipeline/template
-/// writes, file uploads, DAG edit history, cluster probes), mints a
-/// credential (`/api/events/ticket`), persists chat (`/api/chat/*`), or
-/// calls an external/billable AI provider (`/api/ai/*`) — those stay in the
-/// audit trail (REQUIRED or BEST-EFFORT per [`audit_durability_for`]).
+/// Deliberately NOT exempt (issue #1737): saved-pipeline content reads
+/// (`/api/pipelines/diff`, `/api/pipelines/export`, `/api/pipelines/search`)
+/// because they return persisted tenant data; `/api/data/reference` and
+/// `/api/data/verify` because they probe the host filesystem or spawn a
+/// subprocess; anything that mutates state (pipeline/template writes, file
+/// uploads, DAG edit history, cluster probes), mints a credential
+/// (`/api/events/ticket`), persists chat (`/api/chat/*`), or calls an
+/// external/billable AI provider (`/api/ai/*`) — those stay in the audit
+/// trail (REQUIRED or BEST-EFFORT per [`audit_durability_for`]).
 pub fn audit_exempt(method: &str, path: &str) -> bool {
     if method != "POST" {
         return false;
@@ -93,15 +101,10 @@ pub fn audit_exempt(method: &str, path: &str) -> bool {
             | "/api/pipelines/format"
             | "/api/pipelines/lint"
             | "/api/pipelines/stats"
-            | "/api/pipelines/diff"
-            | "/api/pipelines/export"
-            | "/api/pipelines/search"
             | "/api/plugins/validate"
             | "/api/data/analyze"
-            | "/api/data/reference"
             | "/api/data/perceive"
             | "/api/data/samplesheet/parse"
-            | "/api/data/verify"
     ) || run_report_read_path(path)
 }
 
@@ -734,15 +737,10 @@ mod tests {
             "/api/pipelines/format",
             "/api/pipelines/lint",
             "/api/pipelines/stats",
-            "/api/pipelines/diff",
-            "/api/pipelines/export",
-            "/api/pipelines/search",
             "/api/plugins/validate",
             "/api/data/analyze",
-            "/api/data/reference",
             "/api/data/perceive",
             "/api/data/samplesheet/parse",
-            "/api/data/verify",
             "/api/runs/abc/report/ask",
             "/api/runs/abc/report/visualize",
             // Trailing slash is the same route.
@@ -764,6 +762,14 @@ mod tests {
             ("POST", "/api/pipelines/abc/fork"),
             ("POST", "/api/pipelines/abc/rollback"),
             ("POST", "/api/pipelines/import"),
+            // Issue #1737: saved-pipeline content reads return persisted
+            // tenant data (diff/export/search); reference discovery and data
+            // verification probe the host filesystem / spawn a subprocess.
+            ("POST", "/api/pipelines/diff"),
+            ("POST", "/api/pipelines/export"),
+            ("POST", "/api/pipelines/search"),
+            ("POST", "/api/data/reference"),
+            ("POST", "/api/data/verify"),
             // Shape, not prefix: an id segment is not a compute endpoint.
             ("POST", "/api/pipelines/abc/validate"),
             ("POST", "/api/pipelines/abc/export"),

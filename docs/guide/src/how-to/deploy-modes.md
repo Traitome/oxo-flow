@@ -104,6 +104,9 @@ Audited state-changing requests write an audit entry visible on the **Audit**
 page or through `GET /api/audit`, with the acting user and recorded outcome.
 Explicitly read-only computation POSTs (pipeline validate/parse/DAG/lint/…,
 data analysis, report ask/visualize) are not recorded — they mutate nothing.
+Saved-pipeline content reads (`diff`/`export`/`search`), reference discovery,
+and data verification are recorded (best-effort): they return persisted tenant
+data, probe the host filesystem, or spawn a subprocess.
 The entry's durability is explicit per action:
 
 - **Security-relevant actions** — authentication attempts, user/role
