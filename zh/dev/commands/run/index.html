@@ -6946,7 +6946,7 @@
 <td><code>--ai-max-retries</code></td>
 <td>—</td>
 <td><code>1</code></td>
-<td><code>--ai-recover</code> 调用失败时最大 AI 恢复尝试次数（仅重试失败调用）。限制<strong>恢复</strong>尝试；<a href="../template/"><code>template</code></a> 上生成侧 <code>--ai-max-retries</code>（默认 10，限制编排轮次）是独立参数</td>
+<td><code>--ai-recover</code> 调用失败时最大 AI 恢复尝试次数（仅重试失败调用；0-100 整数，超出范围的值在参数解析时被拒绝）。限制<strong>恢复</strong>尝试；<a href="../template/"><code>template</code></a> 上生成侧 <code>--ai-max-retries</code>（默认 10，限制编排轮次）是独立参数</td>
 </tr>
 <tr>
 <td><code>--apply-patch</code></td>

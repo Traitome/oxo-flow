@@ -6485,17 +6485,22 @@
 <div class="language-json highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="p">{</span>
 </span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span><span class="nt">"provider"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deepseek"</span><span class="p">,</span>
 </span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span><span class="nt">"model"</span><span class="p">:</span><span class="w"> </span><span class="s2">"deepseek-v4-pro"</span><span class="p">,</span>
-</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span><span class="nt">"api_key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sk-&lt;YOUR-KEY&gt;"</span>
-</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="p">}</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span><span class="nt">"api_key"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sk-&lt;YOUR-KEY&gt;"</span><span class="p">,</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">  </span><span class="nt">"api_url"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
+</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">  </span><span class="nt">"temperature"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.2</span>
+</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="p">}</span>
 </span></code></pre></div>
+<p><code>temperature</code>（可选，0–2 的有限数字）是该保存层应用的采样温度；缺省或 <code>null</code> 表示采用提供方默认值。Web 服务器会持久化该值，并在设置保存和 DB 恢复时保留；只有平台配置文件缺少 <code>temperature</code> 时才会将其重置。保存未携带 API 密钥时，仅在提供方不变的前提下保留已存密钥——切换提供方会清空它。</p>
 <p>设置 <code>OXO_FLOW_AI_CONFIG</code> 可同时重定向读写位置。它是测试和 CI 的隔离开关：设置期间跳过旧版 <code>~/.config/oxo-flow/ai_config.json</code> 迁移回退，重定向进程不能触碰用户真实配置。未设置（默认）保持上述 <code>$HOME</code> 路径。</p>
 <h3 id="workflow-level-config-ai-section-in-oxoflow">工作流级配置（<code>.oxoflow</code> 的 <code>[ai]</code> 段）<a class="headerlink" href="#workflow-level-config-ai-section-in-oxoflow" title="Permanent link">#</a></h3>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">[ai]</span>
 </span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
-</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">max_retries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span>
-</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="n">auto_fix</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"ask"</span><span class="w">    </span><span class="c1"># recovery write mode: "ask" (default) | "always" | "never"</span>
-</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek-v4-flash"</span>
-</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="n">team_profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"compact"</span><span class="w">    </span><span class="c1"># "compact" | "full"</span>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek"</span>
+</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="n">max_retries</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">5</span>
+</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="n">auto_fix</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"ask"</span><span class="w">    </span><span class="c1"># recovery write mode: "ask" (default) | "always" | "never"</span>
+</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek-v4-flash"</span>
+</span><span id="__span-14-7"><a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="n">temperature</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.2</span><span class="w">    </span><span class="c1"># sampling temperature: finite number 0.0-2.0 (E027 otherwise)</span>
+</span><span id="__span-14-8"><a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="n">team_profile</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"compact"</span><span class="w">    </span><span class="c1"># "compact" | "full"</span>
 </span></code></pre></div>
 <p><code>auto_fix</code> 控制恢复路径可对 AI 提议的工作流补丁执行何种写入。该模式叠加在模型自身安全判决和 TOML 验证之上，绝不绕过二者。无论模式如何，每个补丁写入前都验证：必须解析为完整工作流，且不得丢失原文件声明的任何内容，因此部分“变更部分”响应会被拒绝，而非作为完整替代写入。“必须保留”集合从解析后的工作流模型读取，不手工计数：</p>
 <ul>
@@ -6520,7 +6525,7 @@
 <li>工作流 <code>[ai]</code> 段</li>
 <li>CLI 标志——当前无标志选择提供方或模型；<code>--ai-max-retries</code> 和 <code>--ai-team-profile</code> 在此层覆盖各自设置</li>
 </ol>
-<p><code>OXO_FLOW_AI_PROVIDER=disabled</code> 是唯一例外：它固定在所有层之上，项目或工作流提供方不能覆盖。解析出的 <code>provider</code> 和 <code>model</code> 会<strong>应用</strong>到后端——声明 <code>provider = "ollama"</code> 和 <code>model = "qwen3"</code> 的工作流精确使用该后端和模型，即使 shell 导出其他提供方。</p>
+<p><code>OXO_FLOW_AI_PROVIDER=disabled</code> 是唯一例外：它固定在所有层之上，项目或工作流提供方不能覆盖。解析出的 <code>provider</code>、<code>model</code> 和 <code>temperature</code> 会<strong>应用</strong>到后端——声明 <code>provider = "ollama"</code> 和 <code>model = "qwen3"</code> 的工作流精确使用该后端和模型，即使 shell 导出其他提供方。<code>[ai] temperature</code> 必须是 0 到 2 之间的有限数字：工作流解析器将其他值拒绝为 E027，全局/项目文件读取器则警告并忽略无效的已存温度。<code>template --ai</code> 的 Full profile 会在两个有界契约/审阅辅助调用中刻意将其覆盖为 <code>0.2</code>。</p>
 <p>提供方专属值按最终提供方类型解析，不从低层携带：该提供方的环境凭据（或 <code>OXO_FLOW_AI_API_KEY</code>）优先于保存配置密钥；保存配置的<strong>密钥、端点、模型</strong>仅在同属一个提供方时复用。因此切换到 <code>claude</code> 的工作流绝不会把保存的 DeepSeek 密钥、端点或模型发给 Anthropic。无任何层选择提供方时，按规范的环境 → 保存配置 → 自动检测链选择后端，零配置 shell 继续可用；工作流/项目 <code>model</code> 仍在上层应用。</p>
 <p>状态/检查界面（<code>oxo-flow ai</code>、<code>oxo-flow ai test</code>）只报告进程环境 + 保存配置——它们不接收工作流，因此无项目/工作流层。</p>
 <h3 id="degraded-mode-and-structured-reasons">降级模式与结构化原因<a class="headerlink" href="#degraded-mode-and-structured-reasons" title="Permanent link">#</a></h3>
@@ -6585,12 +6590,12 @@
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_API_URL</code></td>
-<td>自定义 API 端点 URL</td>
+<td>自定义 API 端点 URL。空值或纯空白视为未设置，采用提供方默认值（issue #1700）</td>
 <td>（提供方默认）</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_MODEL</code></td>
-<td>模型名称覆盖</td>
+<td>模型名称覆盖。空值或纯空白视为未设置，采用提供方默认值（issue #1700）</td>
 <td>（提供方默认）</td>
 </tr>
 <tr>
@@ -6869,7 +6874,7 @@
 <td><code>oxo-flow template "X" --ai --ai-max-retries N</code></td>
 <td>必需</td>
 <td>❌</td>
-<td>覆盖最大纠正轮次</td>
+<td>覆盖最大纠正轮次（0-100 整数；超出范围被拒绝）</td>
 </tr>
 <tr>
 <td><code>oxo-flow env create "X" --ai</code></td>
@@ -6923,7 +6928,7 @@
 <td><code>oxo-flow run WORKFLOW --ai-max-retries N</code></td>
 <td>可选</td>
 <td>—</td>
-<td>调用失败时最大 AI 恢复尝试数（默认 1）</td>
+<td>调用失败时最大 AI 恢复尝试数（默认 1；0-100 整数）</td>
 </tr>
 <tr>
 <td><code>oxo-flow resume CHECKPOINT --ai-recover</code></td>
@@ -6933,6 +6938,7 @@
 </tr>
 </tbody>
 </table>
+<p>四个 <code>--ai-max-retries</code> 标志（<code>template</code>、<code>run</code>、<code>resume</code> 和 <code>dry-run</code>）都接受 0 到 100 的整数；每个命令都会在参数解析阶段拒绝超出该范围的值。</p>
 <h2 id="ai-command-explanation-debug-ai">AI 命令解释（<code>debug --ai</code>）<a class="headerlink" href="#ai-command-explanation-debug-ai" title="Permanent link">#</a></h2>
 <p>用 AI 分析展开后的 shell 命令：</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a>oxo-flow<span class="w"> </span>debug<span class="w"> </span>workflow.oxoflow<span class="w"> </span>--ai

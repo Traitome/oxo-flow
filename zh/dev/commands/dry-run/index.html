@@ -5813,7 +5813,7 @@
 <tr>
 <td><code>--ai-max-retries &lt;N&gt;</code></td>
 <td>—</td>
-<td>调用失败时 AI 分析的最大尝试次数（默认：1；仅重试失败调用）。它限制本命令的<strong>分析</strong>尝试——<a href="../template/#options"><code>template</code></a> 上生成侧 <code>--ai-max-retries</code>（默认 10，限制编排轮次）是独立参数（完整双契约说明见 <a href="../run/#options"><code>run</code></a>）</td>
+<td>调用失败时 AI 分析的最大尝试次数（默认：1；仅重试失败调用；0-100 整数，超出范围的值在参数解析时被拒绝）。它限制本命令的<strong>分析</strong>尝试——<a href="../template/#options"><code>template</code></a> 上生成侧 <code>--ai-max-retries</code>（默认 10，限制编排轮次）是独立参数（完整双契约说明见 <a href="../run/#options"><code>run</code></a>）</td>
 </tr>
 <tr>
 <td><code>--verbose</code></td>

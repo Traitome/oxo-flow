@@ -5548,7 +5548,7 @@
 <tr>
 <td><code>--ai-max-retries &lt;N&gt;</code></td>
 <td>—</td>
-<td>调用失败时 AI 恢复的最大尝试次数（默认：1；仅重试失败调用）。与 <a href="../run/#options"><code>run</code></a> 的恢复侧契约相同——<a href="../template/#options"><code>template</code></a> 上生成侧的 <code>--ai-max-retries</code>（默认 10）是独立参数</td>
+<td>调用失败时 AI 恢复的最大尝试次数（默认：1；仅重试失败调用；0-100 整数，超出范围的值在参数解析时被拒绝）。与 <a href="../run/#options"><code>run</code></a> 的恢复侧契约相同——<a href="../template/#options"><code>template</code></a> 上生成侧的 <code>--ai-max-retries</code>（默认 10）是独立参数</td>
 </tr>
 <tr>
 <td><code>--workdir &lt;DIR&gt;</code></td>

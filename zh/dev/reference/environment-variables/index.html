@@ -5284,7 +5284,7 @@
 <td><code>OXO_FLOW_CONFIG</code></td>
 <td>否</td>
 <td>未设置（回退至 <code>./oxo-flow.web.toml</code>，再至 <code>~/.config/oxo-flow/web.toml</code>）</td>
-<td>平台配置 TOML 路径。候选查找顺序：此变量、进程工作目录中的 <code>oxo-flow.web.toml</code>、<code>~/.config/oxo-flow/web.toml</code>（<code>$HOME</code>）；按序尝试，不可读路径跳过，首个可读文件解析错误时警告并保持平台配置未加载（不回退至后续候选）。为 <code>oxo-flow serve</code> 和 <code>oxo-flow-web</code> 服务器设置提供最低优先级层（<code>[server]</code>：<code>mode</code>、<code>host</code>、<code>port</code>、<code>base_path</code>；CLI 标志 &gt; 存在环境绑定的环境变量 &gt; 文件 &gt; 内置默认值——独立 <code>oxo-flow-web</code> 不为 <code>--base-path</code> 绑定环境变量，而 <code>oxo-flow serve</code> 读取 <code>OXO_FLOW_BASE_PATH</code>），<code>[ai]</code> 默认值（环境注册表初始化 &gt; DB 设置 &gt; 文件；密钥通过 <code>api_key_env</code> 留在环境变量中），以及启动时幂等导入 DB 的 <code>[[clusters]]</code> SSH 定义（既有 DB 行优先）。未知字段会被明确拒绝。参见<a href="../../how-to/deploy-modes/#platform-configuration">平台配置</a></td>
+<td>平台配置 TOML 路径。候选查找顺序：此变量、进程工作目录中的 <code>oxo-flow.web.toml</code>、<code>~/.config/oxo-flow/web.toml</code>（<code>$HOME</code>）；按序尝试，不可读路径跳过，首个可读文件解析错误时警告并保持平台配置未加载（不回退至后续候选）。为 <code>oxo-flow serve</code> 和 <code>oxo-flow-web</code> 服务器设置提供最低优先级层（<code>[server]</code>：<code>mode</code>、<code>host</code>、<code>port</code>、<code>base_path</code>；CLI 标志 &gt; 存在环境绑定的环境变量 &gt; 文件 &gt; 内置默认值——独立 <code>oxo-flow-web</code> 不为 <code>--base-path</code> 绑定环境变量，而 <code>oxo-flow serve</code> 读取 <code>OXO_FLOW_BASE_PATH</code>），<code>[ai]</code> 默认值（<code>provider</code>、<code>api_url</code>、<code>model</code>、<code>temperature</code>、<code>api_key_env</code>；显式 <code>OXO_FLOW_AI_PROVIDER</code> 优先于文件，否则文件覆盖自动检测的 shell 凭据——未设置 <code>provider</code> 时其字段覆盖当前活动的提供方——而 DB 设置在 provider/api_url/model/密钥上优先于文件并保留 <code>temperature</code>，只有移除该字段的平台文件才能将其重置；密钥通过 <code>api_key_env</code> 留在环境变量中），以及启动时幂等导入 DB 的 <code>[[clusters]]</code> SSH 定义（既有 DB 行优先）。未知字段会被明确拒绝。参见<a href="../../how-to/deploy-modes/#platform-configuration">平台配置</a></td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_ALLOWED_ORIGINS</code></td>
@@ -5308,13 +5308,13 @@
 <td><code>OXO_FLOW_AI_API_URL</code></td>
 <td>否</td>
 <td>（提供商默认值）</td>
-<td>自定义 API 端点 URL</td>
+<td>自定义 API 端点 URL。空值或纯空白 = 未设置，采用提供商默认值（issue #1700）</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_MODEL</code></td>
 <td>否</td>
 <td>（提供商默认值）</td>
-<td>模型名称覆盖</td>
+<td>模型名称覆盖。空值或纯空白 = 未设置，采用提供商默认值（issue #1700）</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_CONFIG</code></td>
@@ -5359,6 +5359,18 @@
 <td>Claude/Anthropic API 密钥（覆盖 OXO_FLOW_AI_API_KEY）</td>
 </tr>
 <tr>
+<td><code>ANTHROPIC_API_KEY</code></td>
+<td>否</td>
+<td>—</td>
+<td><code>ANTHROPIC_AUTH_TOKEN</code> 的别名（同一凭据链与优先级）</td>
+</tr>
+<tr>
+<td><code>CLAUDE_API_KEY</code></td>
+<td>否</td>
+<td>—</td>
+<td><code>ANTHROPIC_AUTH_TOKEN</code> 的别名（同一凭据链与优先级）</td>
+</tr>
+<tr>
 <td><code>ANTHROPIC_BASE_URL</code></td>
 <td>否</td>
 <td><code>https://api.anthropic.com/v1/messages</code>（端点；基址 <code>https://api.anthropic.com</code>）</td>
@@ -5387,6 +5399,18 @@
 <td>否</td>
 <td><code>gpt-4o</code></td>
 <td>OpenAI 兼容模型名称</td>
+</tr>
+<tr>
+<td><code>DEEPSEEK_API_KEY</code></td>
+<td>否</td>
+<td>—</td>
+<td>DeepSeek（OpenAI 兼容）API 密钥（覆盖 OXO_FLOW_AI_API_KEY）</td>
+</tr>
+<tr>
+<td><code>DEEPSEEK_BASE_URL</code></td>
+<td>否</td>
+<td><code>https://api.deepseek.com/v1/chat/completions</code></td>
+<td>自定义 DeepSeek 端点 URL</td>
 </tr>
 <tr>
 <td><code>OLLAMA_HOST</code></td>

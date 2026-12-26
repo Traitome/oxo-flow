@@ -5393,7 +5393,7 @@
 </tr>
 <tr>
 <td><code>--ai-max-retries &lt;N&gt;</code></td>
-<td>生成编排器的最大 AI 纠正轮数——知识查找和纠正过程共享此预算（默认 10，可通过配置中的 <code>[ai] max_retries</code> 覆盖）。它限制<strong>生成</strong>轮数；<a href="../run/#options"><code>run</code></a>/<a href="../dry-run/#options"><code>dry-run</code></a>/<a href="../resume/#options"><code>resume</code></a> 上恢复侧的 <code>--ai-max-retries</code>（默认 1，失败调用恢复尝试次数）是独立参数</td>
+<td>生成编排器的最大 AI 纠正轮数——知识查找和纠正过程共享此预算（默认 10，可通过配置中的 <code>[ai] max_retries</code> 覆盖；该标志接受 0-100 整数并在参数解析时拒绝超出范围的值，配置值必须是 0 到 100 之间的整数，解析后的预算为 <code>0</code> 时钳制为一轮，因此首次提供商调用仍会发生）。它限制<strong>生成</strong>轮数；<a href="../run/#options"><code>run</code></a>/<a href="../dry-run/#options"><code>dry-run</code></a>/<a href="../resume/#options"><code>resume</code></a> 上恢复侧的 <code>--ai-max-retries</code>（默认 1，失败调用恢复尝试次数）是独立参数</td>
 </tr>
 <tr>
 <td><code>--ai-team-profile &lt;PROFILE&gt;</code></td>

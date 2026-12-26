@@ -7206,6 +7206,10 @@
 <td><code>E026</code></td>
 <td>环境后端规格歧义或无效（issue #1605）。规则有效环境（或 <code>env_groups</code>/<code>[defaults]</code>/<code>[[references]]</code> 环境）声明多个可运行后端而无非空 <code>prefer = [...]</code>；<code>prefer</code> 含未知/重复后端；<code>prefer</code> 未命名任何声明后端且非 <code>system</code>；<code>modules</code> 与其他后端组合；或操作员偏好（<code>OXO_FLOW_ENV_PREFER</code>/<code>[cluster] environment_prefer</code>）排除规则/引用所有后端。修复为单后端或显式顺序如 <code>prefer = ["pixi", "conda"]</code>（首个主机可用候选胜出，回退 opt-in）。<code>run</code>/<code>dry-run</code>/<code>cluster submit</code> 和锁生成/<code>run --locked</code> 在构建 DAG/脚本前以计划期门禁应用；<code>env list &lt;workflow&gt;</code> 应用同一静态/操作员 E026 门禁，文本和 <code>--json</code> 均 fail-closed；解析器所有入口对配置错误以同一诊断 fail-closed</td>
 </tr>
+<tr>
+<td><code>E027</code></td>
+<td><code>[ai]</code> 数值设置超出允许范围（issue #1702、#1703）。<code>[ai] max_retries</code> 必须是 0 到 100 之间的整数——负值过去会回绕为极大的无符号轮数预算，更大的值会被拒绝而非静默钳制；<code>[ai] temperature</code> 必须是 0 到 2 之间的有限数字，因此 <code>nan</code>、<code>inf</code> 和超范围值在配置边界被拒绝，而不会到达提供商请求。检查在工作流解析时运行（先于命令自身的检查），因此 <code>run</code>、<code>dry-run</code>、<code>validate</code>、<code>lint</code> 以及其他每个加载工作流的命令都以相同消息失败；CLI <code>--ai-max-retries</code> 标志在 0-100 之外同样被参数解析拒绝。代理循环将解析后的预算 <code>0</code> 钳制为一轮，确保首次提供商调用仍会发起</td>
+</tr>
 </tbody>
 </table>
 <h3 id="metadata-contract-findings-meta-">元数据契约发现（<code>META-*</code>）<a class="headerlink" href="#metadata-contract-findings-meta-" title="Permanent link">#</a></h3>
