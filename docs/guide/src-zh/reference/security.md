@@ -144,7 +144,7 @@ img-src 'self' data: blob:; connect-src 'self'
 
 ## 第 6 层——审计轨迹完整性 {#layer-6-audit-trail-integrity}
 
-Web 服务器审计轨迹具有防篡改可见性，而非仅设计为追加。每个状态变更请求在修改前写入 `pending` 审计行，之后 finalized；每次写入还在**同一事务**中向 SHA-256 哈希链（`audit_chain` 加单行 head）追加不可变事件。每个事件链接前驱；head 指明链尾（genesis = seq 0，64 个十六进制零）。追加在后端串行化（SQLite `BEGIN IMMEDIATE`，PostgreSQL 对 head `FOR UPDATE`），因此并发写入下序列不会缺口或重复。这是构造保证（锁即串行点）；PostgreSQL 实测证据仅限单主机——该主机两实例及独立 Linux 网络命名空间产生逐字节相同导出，非对称分区加未提交事务期间崩溃仍留下可验证链。独立物理主机、生产规模、数据库介质损坏和跨主机时钟偏差仍未测量。
+Web 服务器审计轨迹具有防篡改可见性，而非仅设计为追加。每个被审计的状态变更请求在修改前写入 `pending` 审计行，之后 finalized；每次写入还在**同一事务**中向 SHA-256 哈希链（`audit_chain` 加单行 head）追加不可变事件。每个事件链接前驱；head 指明链尾（genesis = seq 0，64 个十六进制零）。追加在后端串行化（SQLite `BEGIN IMMEDIATE`，PostgreSQL 对 head `FOR UPDATE`），因此并发写入下序列不会缺口或重复。这是构造保证（锁即串行点）；PostgreSQL 实测证据仅限单主机——该主机两实例及独立 Linux 网络命名空间产生逐字节相同导出，非对称分区加未提交事务期间崩溃仍留下可验证链。独立物理主机、生产规模、数据库介质损坏和跨主机时钟偏差仍未测量。
 
 两个仅管理员端点暴露此能力：
 

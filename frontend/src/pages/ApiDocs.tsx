@@ -3,7 +3,7 @@ import { api, apiUrl, describeApiError } from '../api/client';
 import { useI18n } from '../context/I18n';
 
 interface Endpoint {
-  method: string; path: string; summary: string; tags: string[];
+  method: string; path: string; summary: string; description: string; tags: string[];
 }
 
 export default function ApiDocs() {
@@ -12,6 +12,7 @@ export default function ApiDocs() {
   const [endpoints, setEndpoints] = useState<Endpoint[]>([]);
   const [search, setSearch] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
+  const [tagDescriptions, setTagDescriptions] = useState<Record<string, string>>({});
   // A failed spec fetch used to render as "no endpoints match" — the page
   // looked empty rather than broken.
   const [error, setError] = useState<string | null>(null);
@@ -21,6 +22,14 @@ export default function ApiDocs() {
       .then((data) => {
         setSpec(data);
         const eps: Endpoint[] = [];
+        const descriptions: Record<string, string> = {};
+        if (Array.isArray(data.tags)) {
+          for (const tag of data.tags as Array<Record<string, unknown>>) {
+            const name = typeof tag?.name === 'string' ? tag.name : '';
+            const description = typeof tag?.description === 'string' ? tag.description : '';
+            if (name && description) descriptions[name] = description;
+          }
+        }
         if (data.paths) {
           for (const [path, methods] of Object.entries(data.paths as Record<string, Record<string, unknown>>)) {
             for (const [method, detail] of Object.entries(methods)) {
@@ -29,12 +38,14 @@ export default function ApiDocs() {
                 method: method.toUpperCase(),
                 path,
                 summary: (detail as Record<string, unknown>)?.summary as string || '',
+                description: (detail as Record<string, unknown>)?.description as string || '',
                 tags: ((detail as Record<string, unknown>)?.tags as string[]) || [],
               });
             }
           }
         }
         setEndpoints(eps);
+        setTagDescriptions(descriptions);
         setError(null);
       })
       .catch((err: unknown) =>
@@ -47,7 +58,11 @@ export default function ApiDocs() {
       );
   }, [t]);
 
-  const tags = [...new Set(endpoints.flatMap((e) => e.tags))];
+  const usedTags = [...new Set(endpoints.flatMap((e) => e.tags))];
+  const tags = Object.keys(tagDescriptions).length > 0
+    ? Object.keys(tagDescriptions).filter((tag) => usedTags.includes(tag))
+    : usedTags;
+  const selectedTagDescription = selectedTag ? tagDescriptions[selectedTag] : '';
   const openApiUrl = apiUrl('/api/openapi.json');
   const filtered = endpoints.filter(
     (e) =>
@@ -75,20 +90,32 @@ export default function ApiDocs() {
           style={{ flex: 1, minWidth: '200px', padding: '0.5rem 0.75rem', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', fontSize: '0.9rem', background: 'var(--color-bg)', color: 'var(--color-text)' }}
         />
         <select value={selectedTag} onChange={(e) => setSelectedTag(e.target.value)}
+          title={selectedTagDescription || undefined}
           style={{ padding: '0.5rem', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', fontSize: '0.9rem', background: 'var(--color-bg)', color: 'var(--color-text)' }}>
           <option value="">{t('apiDocs.allDomains')}</option>
-          {tags.map((tag) => (<option key={tag} value={tag}>{tag}</option>))}
+          {tags.map((tag) => (<option key={tag} value={tag} title={tagDescriptions[tag] || undefined}>{tag}</option>))}
         </select>
       </div>
 
+      {selectedTagDescription && (
+        <p style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)', marginBottom: '0.75rem' }}>
+          {selectedTagDescription}
+        </p>
+      )}
+
       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
         {filtered.map((ep, i) => (
-          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.5rem 0.75rem', border: '1px solid var(--color-border-light)', borderRadius: 'var(--radius-sm)', background: 'var(--color-bg)' }}>
-            <span style={{ fontWeight: 700, fontSize: '0.75rem', color: methodColor(ep.method), minWidth: '52px', fontFamily: 'var(--font-mono)' }}>{ep.method}</span>
-            <code style={{ fontSize: '0.82rem', fontFamily: 'var(--font-mono)', flex: 1 }}>{ep.path}</code>
-            <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)', minWidth: '80px', textAlign: 'right' }}>{ep.tags.join(', ')}</span>
-            <span style={{ fontSize: '0.78rem', color: 'var(--color-text-tertiary)', minWidth: '120px', textAlign: 'right' }}>{ep.summary}</span>
-          </div>
+          <details key={i} style={{ border: '1px solid var(--color-border-light)', borderRadius: 'var(--radius-sm)', background: 'var(--color-bg)' }}>
+            <summary style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.5rem 0.75rem', cursor: 'pointer', listStyle: 'none' }}>
+              <span style={{ fontWeight: 700, fontSize: '0.75rem', color: methodColor(ep.method), minWidth: '52px', fontFamily: 'var(--font-mono)' }}>{ep.method}</span>
+              <code style={{ fontSize: '0.82rem', fontFamily: 'var(--font-mono)', flex: 1 }}>{ep.path}</code>
+              <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)', minWidth: '80px', textAlign: 'right' }}>{ep.tags.join(', ')}</span>
+              <span style={{ fontSize: '0.78rem', color: 'var(--color-text-tertiary)', minWidth: '140px', textAlign: 'right' }}>{ep.summary}</span>
+            </summary>
+            {ep.description && (
+              <p style={{ margin: '0 0.75rem 0.6rem', fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>{ep.description}</p>
+            )}
+          </details>
         ))}
       </div>
 

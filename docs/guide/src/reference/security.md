@@ -260,7 +260,7 @@ app, pinned by the `base_path_mount_headers` integration test.
 ## Layer 6 — Audit Trail Integrity
 
 The web server's audit trail is tamper-evident, not just append-intended.
-Every state-changing request writes its `pending` audit row
+Every audited state-changing request writes its `pending` audit row
 ahead of the mutation and finalizes it afterwards; each of those writes also
 appends an immutable event to a SHA-256 hash chain (`audit_chain` plus a
 one-row head) **in the same transaction**. Each event links to its

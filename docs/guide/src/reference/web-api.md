@@ -11,7 +11,7 @@ oxo-flow includes a built-in REST API server for building, validating, running, 
 - **Lists**: `GET /api/runs` returns a cursor-paginated envelope `{ items, next_cursor, total }` (limit ≤ 500, `status`/`q` filters). `GET /api/audit` returns an offset-paginated envelope `{ entries, days, page, per_page, total }` (`per_page` ≤ 200). Every other list endpoint returns a bare array; most are capped at 100 items, with the documented exceptions `GET /api/chat/sessions` (20), `GET /api/files` (1000), and the pipeline revision list (50). `GET /api/templates` (all templates), `GET /api/users` (all accounts), `GET /api/clusters` (all connections), and `GET /api/auth/keys` (the acting user's machine credentials) are **not** capped — they are small administrative/self-service lists by design.
 - **Versioning**: `/api/` prefix for all endpoints
 - **Authentication**: in team/hpc mode, protected endpoints accept an `Authorization: Bearer <token>` session token or an `X-API-Key` header. The generated OpenAPI spec at `GET /api/openapi.json` declares both `bearerAuth` and `apiKey` security schemes and marks every operation's security: protected operations list both schemes, public operations declare `security: []`. The protected/public split is the same predicate the auth middleware uses (`server::is_public_route`), so the spec and the runtime gate cannot drift. Public endpoints (health, login, license, openapi.json, etc.) require no auth.
-- **Self-discoverable**: OpenAPI 3.1 spec at `GET /api/openapi.json`. The spec is **code-generated** via [utoipa](https://github.com/juhaku/utoipa) from the `#[utoipa::path]` annotations on every route handler — there is no hand-maintained static file. Every body-parsing handler declares its `requestBody` schema, and every JSON request body references a named `ToSchema` component with documented properties (an empty `{}` schema fails the gate; the documented free-form exception list is currently empty). `crates/oxo-flow-web/tests/openapi_gate.rs` is the drift gate: it asserts every route in the router appears in the generated spec, every `ApiJson<T>` handler documents a request body, every JSON body documents a non-empty schema, and every operation declares its security posture, so a new route without those annotations fails CI.
+- **Self-discoverable**: OpenAPI 3.1 spec at `GET /api/openapi.json`. The spec is **code-generated** via [utoipa](https://github.com/juhaku/utoipa) from the `#[utoipa::path]` annotations on every route handler — there is no hand-maintained static file. Every body-parsing handler declares its `requestBody` schema, and every JSON request body references a named `ToSchema` component with documented properties (an empty `{}` schema fails the gate; the documented free-form exception list is currently empty). Human-facing operation text is curated in `crates/oxo-flow-web/src/openapi_docs.rs` and applied by the `DocumentationAddon` modifier: every operation carries a short descriptive summary and a one-sentence-or-longer description (no `METHOD /path` placeholders and no internal issue-number references), and the document declares top-level `tags` metadata with a one-line description per tag plus a relative `servers` entry (`/`). `crates/oxo-flow-web/tests/openapi_gate.rs` is the drift gate: it asserts every route in the router appears in the generated spec, every `ApiJson<T>` handler documents a request body, every JSON body documents a non-empty schema, every operation declares its security posture, and every operation has a curated summary and description with declared tag metadata, so a new route without those annotations fails CI.
 
 ### Structured Error Format
 
@@ -193,7 +193,7 @@ Returns paginated structured audit entries:
 
 #### Audit durability
 
-Every audit write is explicitly classified, and the class is part of the
+Audited writes are explicitly classified, and the class is part of the
 route contract:
 
 - **Required** — security-relevant actions: authentication attempts
@@ -213,28 +213,42 @@ route contract:
   already a server error (5xx) is preserved, so the documented runs-domain
   `503 RUNS_REQUIRE_STORAGE_BACKEND` boundary still reaches the client on a
   deployment with no initialized storage backend.
-- **Best-effort** — informational mutations (AI generation, parsing,
-  validation, DAG edits, chat, pipeline create/update/fork/rollback,
-  template writes, quota and event-ticket requests). A failed write is
-  logged as a warning and the request answers normally.
+- **Best-effort** — informational mutations (AI provider calls such as
+  translation/explain/interpret/optimize/test, DAG edits, chat,
+  pipeline create/update/fork/rollback, template writes, quota and
+  event-ticket requests). A failed write is logged as a warning and the
+  request answers normally.
+- **Not audited** — explicitly read-only computation POSTs that mutate no
+  state and carry no security-relevant action: `POST /api/pipelines/{parse,validate,prepare,dag,format,lint,stats,diff,export,search}`,
+  `POST /api/plugins/validate`,
+  `POST /api/data/{analyze,reference,perceive,samplesheet/parse,verify}`,
+  and the deterministic run-report renderers
+  `POST /api/runs/{id}/report/{ask,visualize}`. The middleware returns
+  before the write-ahead intent, so they write neither an `audit_logs` row
+  nor a structured `audit` event. AI provider calls (`/api/ai/*`,
+  `/api/chat/*`), SSE ticket minting (`/api/events/ticket`), file uploads
+  and DAG edit commands stay audited: they send workflow content to an
+  external (possibly billable) provider, issue a credential, or persist
+  real state.
 
 **Write-ahead ordering.** The audit row is
 committed **before** the handler mutates state, then finalized with the
-observed outcome **after**: for every state-changing request the middleware
-first durably inserts the audit row with `result = "pending"`, runs the
-handler, and finally updates that same row to `success` or `failure`. A crash
-or storage failure between the mutation and its outcome write therefore leaves
-a durable `pending` row rather than no row — the trail is never shorter than
-the set of committed mutations. The synthetic `users` seed and the audit row
-commit in one transaction, so the seed cannot survive without its row either.
-If the write-ahead insert itself cannot be persisted the request degrades to
-the earlier ordering (the handler runs, then the row is written) — a
-storage outage that blocks the header write is the same outage the handler's
-own mutation hits, and the fail-closed / 5xx-preservation contract below is
-unchanged. A `pending` row is never rewritten by any sweeper or recovery
-finalizer — by design it stays exactly what it is: the durable record that
-the request died mid-flight and its outcome is unknown. Reconcile such rows
-by inspecting the affected resource, not by assuming either outcome.
+observed outcome **after**: for every audited state-changing request the
+middleware first durably inserts the audit row with `result = "pending"`,
+runs the handler, and finally updates that same row to `success` or
+`failure`. A crash or storage failure between the mutation and its outcome
+write therefore leaves a durable `pending` row rather than no row — the
+trail is never shorter than the set of committed mutations. The synthetic
+`users` seed and the audit row commit in one transaction, so the seed cannot
+survive without its row either. If the write-ahead insert itself cannot be
+persisted the request degrades to the earlier ordering (the handler runs,
+then the row is written) — a storage outage that blocks the header write is
+the same outage the handler's own mutation hits, and the fail-closed /
+5xx-preservation contract below is unchanged. A `pending` row is never
+rewritten by any sweeper or recovery finalizer — by design it stays exactly
+what it is: the durable record that the request died mid-flight and its
+outcome is unknown. Reconcile such rows by inspecting the affected resource,
+not by assuming either outcome.
 
 A REQUIRED-audit failure still does **not** roll the action back: the pipeline
 may already be deleted, the run retry may already have spawned, the key
@@ -250,8 +264,8 @@ happened".
 Both classes share one writer (the storage backend's `record_audit_log`)
 behind the named `audit_required` / `audit_best_effort` helpers; no handler
 writes the table directly. The middleware emits a structured `audit` event
-for every mutation it handles, including when the database insert fails, so
-machine consumers still see the attempt.
+for every audited mutation it handles, including when the database insert
+fails, so machine consumers still see the attempt.
 
 Successful sign-ins are the one handler-owned REQUIRED row: the middleware sees only the pre-auth request and would
 misattribute the row to the `default` pseudo-user, so `POST /api/auth/login`

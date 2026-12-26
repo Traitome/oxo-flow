@@ -12,11 +12,22 @@
 //! generated spec, every handler parsing `ApiJson<T>` declares a
 //! `request_body`, and every operation declares its security posture
 //! (Task 7b / I3), so a new route missing those annotations fails CI.
+//!
+//! Human-facing text (operation summaries and descriptions, top-level tag
+//! metadata, and the relative server entry) is curated in
+//! [`crate::openapi_docs`] and applied by [`DocumentationAddon`], so the
+//! served document carries descriptive prose instead of the raw handler doc
+//! comments (which hold development notes and issue references). The same
+//! gate asserts that every operation has a descriptive summary and
+//! description, no issue-number references leak, and every tag used is
+//! declared with a description.
 
 use utoipa::openapi::path::{Operation, PathItem};
 use utoipa::openapi::security::{
     ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme,
 };
+use utoipa::openapi::server::ServerBuilder;
+use utoipa::openapi::tag::TagBuilder;
 use utoipa::{Modify, OpenApi};
 
 /// Name of the session-token scheme (opaque server-issued bearer token).
@@ -67,6 +78,51 @@ impl Modify for SecurityAddon {
     }
 }
 
+/// Applies the curated operation documentation and top-level metadata
+/// (tags, relative server) from [`crate::openapi_docs`] to the generated
+/// spec.
+///
+/// The `#[utoipa::path]` annotations keep the wire contract (methods, paths,
+/// request bodies, responses, parameters, security), while the prose a human
+/// reads in an API reference comes from the single curated table. Every
+/// operation must have an entry there — an operation the table does not know
+/// is left with its raw handler doc comment, and `tests/openapi_gate.rs`
+/// fails so a new route cannot ship undocumented text.
+pub struct DocumentationAddon;
+
+impl Modify for DocumentationAddon {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        openapi.tags = Some(
+            crate::openapi_docs::TAGS
+                .iter()
+                .map(|(name, description)| {
+                    TagBuilder::new()
+                        .name(*name)
+                        .description(Some(*description))
+                        .build()
+                })
+                .collect(),
+        );
+        openapi.servers = Some(vec![
+            ServerBuilder::new()
+                .url("/")
+                .description(Some(
+                    "Paths are relative to the server that served this document.",
+                ))
+                .build(),
+        ]);
+
+        for (path, item) in openapi.paths.paths.iter_mut() {
+            for (method, operation) in path_operations(item) {
+                if let Some(doc) = crate::openapi_docs::lookup(method, path) {
+                    operation.summary = Some(doc.summary.to_owned());
+                    operation.description = Some(doc.description.to_owned());
+                }
+            }
+        }
+    }
+}
+
 /// Every operation in a [`PathItem`], paired with its uppercase HTTP method.
 fn path_operations(item: &mut PathItem) -> Vec<(&'static str, &mut Operation)> {
     [
@@ -103,7 +159,7 @@ fn operation_security(path: &str, method: &str) -> Vec<SecurityRequirement> {
 /// The complete generated OpenAPI document for the oxo-flow web API.
 #[derive(OpenApi)]
 #[openapi(
-    modifiers(&SecurityAddon),
+    modifiers(&SecurityAddon, &DocumentationAddon),
     info(
         title = "oxo-flow Web API",
         description = "REST API for the oxo-flow bioinformatics pipeline engine: pipeline authoring, run lifecycle, file service, AI assistant, cluster connections, collaboration, and observability.",

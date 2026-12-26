@@ -3,7 +3,8 @@
 //! REQUIRED audit rows (security-relevant actions) fail the request closed
 //! with a structured `500 AUDIT_WRITE_FAILED` when the write cannot be
 //! persisted; BEST-EFFORT rows log a warning and the response is returned
-//! unchanged.
+//! unchanged. Read-only compute POSTs (issue #1710) are skipped entirely —
+//! no row, no structured event.
 //!
 //! The failure is injected the way the storage layer actually fails: the
 //! `audit_logs` table is dropped from the test database after a control
@@ -95,6 +96,40 @@ async fn required_audit_failures_fail_closed_and_best_effort_do_not() {
             .expect("the REQUIRED audit row must be recorded");
     assert_eq!(recorded.0, "failure", "the 404 outcome is recorded");
 
+    // Issue #1710: an explicitly read-only compute POST is skipped entirely —
+    // the handler still answers its own 400, but no audit row is written.
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/api/pipelines/parse",
+        Some(serde_json::json!({ "toml_content": "this is not TOML" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "PARSE_ERROR", "{body}");
+    let exempt_rows: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM audit_logs WHERE action = ?")
+        .bind("POST /api/pipelines/parse")
+        .fetch_one(pool)
+        .await
+        .expect("count audit rows for the exempt compute route");
+    assert_eq!(
+        exempt_rows.0, 0,
+        "a read-only compute POST must not write an audit row"
+    );
+
+    // BEST-EFFORT control: an informational mutation that IS still audited
+    // records its row (the 400 MISSING answer is recorded as `failure`).
+    let (status, body) = request(&app, "POST", "/api/pipelines", Some(serde_json::json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "MISSING", "{body}");
+    let best_effort: (String,) =
+        sqlx::query_as("SELECT result FROM audit_logs WHERE action = ? LIMIT 1")
+            .bind("POST /api/pipelines")
+            .fetch_one(pool)
+            .await
+            .expect("the BEST-EFFORT audit row must be recorded while storage is healthy");
+    assert_eq!(best_effort.0, "failure", "the 400 outcome is recorded");
+
     // Inject the storage failure every audit write will now hit.
     sqlx::query("DROP TABLE audit_logs")
         .execute(pool)
@@ -139,8 +174,18 @@ async fn required_audit_failures_fail_closed_and_best_effort_do_not() {
         "the storage error is carried as detail: {body}"
     );
 
-    // BEST-EFFORT: an informational mutation still answers normally — the
-    // handler's 400 parse error, never the audit failure's 500.
+    // BEST-EFFORT: an audited informational mutation still answers normally —
+    // the handler's 400 MISSING, never the audit failure's 500.
+    let (status, body) = request(&app, "POST", "/api/pipelines", Some(serde_json::json!({}))).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "a lost BEST-EFFORT audit row must not change the response: {body}"
+    );
+    assert_eq!(body["code"], "MISSING", "{body}");
+
+    // Exempt (issue #1710): a read-only compute POST answers normally even
+    // with the audit table dropped — it never touches the audit store.
     let (status, body) = request(
         &app,
         "POST",
@@ -148,11 +193,7 @@ async fn required_audit_failures_fail_closed_and_best_effort_do_not() {
         Some(serde_json::json!({ "toml_content": "this is not TOML" })),
     )
     .await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "a lost BEST-EFFORT audit row must not change the response: {body}"
-    );
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(body["code"], "PARSE_ERROR", "{body}");
 
     // 5xx PRESERVATION BOUNDARY: a REQUIRED route whose handler already

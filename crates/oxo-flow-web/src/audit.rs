@@ -12,9 +12,16 @@
 //!   `500 AUDIT_WRITE_FAILED`; a security action without its audit row is
 //!   treated as an action the server may not acknowledge.
 //! - [`AuditDurability::BestEffort`] — informational mutations (AI
-//!   generation, parsing/validation, DAG edits, chat). A failed write is
-//!   logged as a warning and the already-computed response is returned; the
-//!   structured `audit` event stream remains the machine trail.
+//!   generation, DAG edits, chat, pipeline/template writes). A failed write
+//!   is logged as a warning and the already-computed response is returned;
+//!   the structured `audit` event stream remains the machine trail.
+//!
+//! Explicitly read-only computation POSTs are NOT audited at all
+//! ([`audit_exempt`]): they mutate nothing and carry no security-relevant
+//! action, so they write neither an `audit_logs` row nor a structured `audit`
+//! event. AI provider calls (`/api/ai/*`, `/api/chat/*`) and SSE ticket
+//! minting stay audited — they send workflow content to an external
+//! (possibly billable) provider or issue a credential.
 //!
 //! Both classes share ONE writer — `write_audit`, which calls
 //! [`StorageBackend::record_audit_log`](crate::infra::db::StorageBackend::record_audit_log).
@@ -49,16 +56,79 @@ pub enum AuditDurability {
     BestEffort,
 }
 
+/// True when the request is an explicitly read-only computation POST that
+/// the audit middleware skips entirely (issue #1710): no `audit_logs` row and
+/// no structured `audit` event.
+///
+/// The editor debounces `POST /api/pipelines/dag` + `/validate` on every
+/// edit, so recording pure engine computations flooded the audit trail with
+/// rows that describe no state change and no security-relevant action. The
+/// allow-list below is exactly the pure compute surface:
+///
+/// - workflow computation: parse, validate, prepare, DAG build, format,
+///   lint, stats, diff, export, search, plugin-manifest validation;
+/// - data inspection: analyze, reference discovery, perception, samplesheet
+///   parsing, md5 sidecar verification;
+/// - deterministic run-report answer/chart rendering
+///   (`/api/runs/{id}/report/ask`, `/api/runs/{id}/report/visualize`).
+///
+/// Deliberately NOT exempt: anything that mutates state (pipeline/template
+/// writes, file uploads, DAG edit history, cluster probes), mints a
+/// credential (`/api/events/ticket`), persists chat (`/api/chat/*`), or
+/// calls an external/billable AI provider (`/api/ai/*`) — those stay in the
+/// audit trail (REQUIRED or BEST-EFFORT per [`audit_durability_for`]).
+pub fn audit_exempt(method: &str, path: &str) -> bool {
+    if method != "POST" {
+        return false;
+    }
+    // Tolerate a trailing slash (`/api/pipelines/parse/` ≡
+    // `/api/pipelines/parse`).
+    let path = path.trim_end_matches('/');
+    matches!(
+        path,
+        "/api/pipelines/parse"
+            | "/api/pipelines/validate"
+            | "/api/pipelines/prepare"
+            | "/api/pipelines/dag"
+            | "/api/pipelines/format"
+            | "/api/pipelines/lint"
+            | "/api/pipelines/stats"
+            | "/api/pipelines/diff"
+            | "/api/pipelines/export"
+            | "/api/pipelines/search"
+            | "/api/plugins/validate"
+            | "/api/data/analyze"
+            | "/api/data/reference"
+            | "/api/data/perceive"
+            | "/api/data/samplesheet/parse"
+            | "/api/data/verify"
+    ) || run_report_read_path(path)
+}
+
+/// `/api/runs/{id}/report/{ask|visualize}` — deterministic report rendering
+/// from the existing checkpoint/file tree (no writes).
+fn run_report_read_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/api/runs/") else {
+        return false;
+    };
+    let Some((id, action)) = rest.split_once('/') else {
+        return false;
+    };
+    !id.is_empty() && matches!(action, "report/ask" | "report/visualize")
+}
+
 /// Classify a state-changing request for the audit middleware.
 ///
 /// REQUIRED (security-relevant) — authentication, user/role management,
 /// run lifecycle control, pipeline deletion and share grants, credential
 /// and key changes, cluster connection secrets, webhook configuration, and
-/// license upload. Everything else is BEST-EFFORT.
+/// license upload. Everything else that is audited is BEST-EFFORT;
+/// read-only compute POSTs never reach this classifier because
+/// [`audit_exempt`] skips them first.
 ///
 /// Dynamic segments are matched by shape, not by a second route table:
 /// `/api/runs/{id}/cancel` is required because *any* run-control suffix is;
-/// `/api/runs/{id}/report/ask` stays best-effort.
+/// `/api/chat/send` stays best-effort.
 pub fn audit_durability_for(method: &str, path: &str) -> AuditDurability {
     // Tolerate a trailing slash (`/api/runs/` ≡ `/api/runs`).
     let path = path.trim_end_matches('/');
@@ -156,10 +226,11 @@ fn one_segment_under(path: &str, prefix: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && !rest.contains('/'))
 }
 
-/// Middleware: record every state-changing request (non-GET/HEAD/OPTIONS) in
-/// the `audit_logs` table — the single audit write point covering all
-/// mutation handlers (issue #79 P1-05: the table had schema but zero write
-/// call sites).
+/// Middleware: record every state-changing request (non-GET/HEAD/OPTIONS,
+/// except the explicitly read-only compute POSTs skipped by
+/// [`audit_exempt`]) in the `audit_logs` table — the single audit write
+/// point covering all mutation handlers (issue #79 P1-05: the table had
+/// schema but zero write call sites).
 ///
 /// Must be layered INSIDE `require_auth` (server.rs) so the authenticated
 /// user id inserted into request extensions is visible; personal-mode
@@ -186,12 +257,14 @@ pub async fn audit_middleware(
     use axum::http::Method;
 
     let method = request.method().clone();
-    if matches!(method, Method::GET | Method::HEAD | Method::OPTIONS) {
+    let path = request.uri().path().to_string();
+    if matches!(method, Method::GET | Method::HEAD | Method::OPTIONS)
+        || audit_exempt(method.as_str(), &path)
+    {
         // Read-only: nothing is audited, so nothing to write ahead.
         return next.run(request).await;
     }
 
-    let path = request.uri().path().to_string();
     // The auth middleware (S2, issue #82 P0-4) injects a CurrentUser;
     // personal mode falls back to the 'default' pseudo-user.
     let user = audit_actor_id(
@@ -624,12 +697,10 @@ mod tests {
             // Trailing slash is the same route.
             ("POST", "/api/runs/", Required),
             // Informational mutations stay best-effort.
-            ("POST", "/api/pipelines/parse", BestEffort),
             ("POST", "/api/pipelines", BestEffort),
             ("PUT", "/api/pipelines/abc", BestEffort),
             ("POST", "/api/pipelines/abc/fork", BestEffort),
             ("POST", "/api/pipelines/abc/rollback", BestEffort),
-            ("POST", "/api/runs/abc/report/ask", BestEffort),
             ("POST", "/api/chat/send", BestEffort),
             ("POST", "/api/ai/translate", BestEffort),
             ("POST", "/api/ai/test", BestEffort),
@@ -644,6 +715,90 @@ mod tests {
                 audit_durability_for(method, path),
                 *expected,
                 "{method} {path} must be {expected:?}"
+            );
+        }
+    }
+
+    /// Issue #1710: explicitly read-only compute POSTs are skipped by the
+    /// audit middleware entirely — no row, no structured event. The table
+    /// below is a contract pin: a new pure compute POST must be added here
+    /// (and a route that mutates state or touches a credential / external
+    /// provider must NOT be).
+    #[test]
+    fn read_only_compute_posts_are_exempt_from_auditing() {
+        let exempt: &[&str] = &[
+            "/api/pipelines/parse",
+            "/api/pipelines/validate",
+            "/api/pipelines/prepare",
+            "/api/pipelines/dag",
+            "/api/pipelines/format",
+            "/api/pipelines/lint",
+            "/api/pipelines/stats",
+            "/api/pipelines/diff",
+            "/api/pipelines/export",
+            "/api/pipelines/search",
+            "/api/plugins/validate",
+            "/api/data/analyze",
+            "/api/data/reference",
+            "/api/data/perceive",
+            "/api/data/samplesheet/parse",
+            "/api/data/verify",
+            "/api/runs/abc/report/ask",
+            "/api/runs/abc/report/visualize",
+            // Trailing slash is the same route.
+            "/api/pipelines/parse/",
+            "/api/runs/abc/report/ask/",
+        ];
+        for path in exempt {
+            assert!(
+                audit_exempt("POST", path),
+                "POST {path} must be exempt from auditing"
+            );
+        }
+
+        // Negative controls: mutations, credential minting, persisted chat,
+        // external/billable AI calls, and malformed shapes stay audited.
+        let audited: &[(&str, &str)] = &[
+            ("POST", "/api/pipelines"),
+            ("POST", "/api/pipelines/abc/share"),
+            ("POST", "/api/pipelines/abc/fork"),
+            ("POST", "/api/pipelines/abc/rollback"),
+            ("POST", "/api/pipelines/import"),
+            // Shape, not prefix: an id segment is not a compute endpoint.
+            ("POST", "/api/pipelines/abc/validate"),
+            ("POST", "/api/pipelines/abc/export"),
+            ("POST", "/api/runs"),
+            ("POST", "/api/runs/abc/cancel"),
+            ("POST", "/api/runs/abc/report"),
+            ("POST", "/api/runs/abc/report/ask/extra"),
+            ("POST", "/api/runs//report/ask"),
+            ("POST", "/api/runs/abc/resume-checkpoint"),
+            ("POST", "/api/templates"),
+            ("POST", "/api/files"),
+            ("POST", "/api/pipeline/abc/command"),
+            ("POST", "/api/clusters/abc/probe"),
+            // Credentials and persisted chat.
+            ("POST", "/api/auth/login"),
+            ("POST", "/api/events/ticket"),
+            ("POST", "/api/chat/send"),
+            ("POST", "/api/chat/send/json"),
+            // AI provider calls are external (possibly billable) — audited.
+            ("POST", "/api/ai/translate"),
+            ("POST", "/api/ai/translate/stream"),
+            ("POST", "/api/ai/explain"),
+            ("POST", "/api/ai/interpret"),
+            ("POST", "/api/ai/optimize"),
+            ("POST", "/api/ai/test"),
+            // Only POST is exempt; a GET is never audited by the middleware
+            // (but `audit_exempt` itself is method-scoped).
+            ("GET", "/api/pipelines/parse"),
+            ("PUT", "/api/pipelines/abc"),
+            ("DELETE", "/api/pipelines/abc"),
+        ];
+        for (method, path) in audited {
+            assert!(
+                !audit_exempt(method, path),
+                "{method} {path} must stay audited"
             );
         }
     }

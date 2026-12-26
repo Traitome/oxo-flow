@@ -129,4 +129,4 @@ curl -X POST http://localhost:8080/api/pipelines/import \
 
 ## 审计轨迹 {#audit-trail}
 
-每个改变状态的 API 调用（fork、share、import、run 等）都会由审计中间件记录 —— 任何非 GET 请求都会进入 `audit_logs`，记录当前用户、方法+路径和结果。通过 `GET /api/audit?days=7` 查看审计日志。
+每个被审计的改变状态的 API 调用（fork、share、import、run 等）都会由审计中间件记录 —— 被审计的非 GET 请求会进入 `audit_logs`，记录当前用户、方法+路径和结果。只读计算 POST（流水线验证/解析/DAG/Lint/…、数据分析、报告提问/可视化）不会被记录。通过 `GET /api/audit?days=7` 查看审计日志。
