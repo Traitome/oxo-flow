@@ -189,9 +189,64 @@ fn strict_anthropic_violation(body: &str) -> Option<String> {
         {
             return Some(format!("empty text message at index {i}"));
         }
+        if let Some(blocks) = message["content"].as_array() {
+            let mut saw_text = false;
+            for (j, block) in blocks.iter().enumerate() {
+                match block["type"].as_str() {
+                    Some("text") => saw_text = true,
+                    Some("tool_result") if saw_text => {
+                        return Some(format!(
+                            "tool_result block after a text block at message {i} block {j}"
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
         previous = Some(role);
     }
     None
+}
+
+#[test]
+fn strict_anthropic_violation_rejects_tool_result_after_text_block() {
+    let invalid = serde_json::json!({
+        "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "c1", "name": "t", "input": {}},
+                {"type": "tool_use", "id": "c2", "name": "t", "input": {}}
+            ]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "c1", "content": "r1"},
+                {"type": "text", "text": "note"},
+                {"type": "tool_result", "tool_use_id": "c2", "content": "r2"}
+            ]}
+        ]
+    })
+    .to_string();
+    let violation = strict_anthropic_violation(&invalid).expect("ordering violation");
+    assert!(
+        violation.contains("tool_result block after a text block"),
+        "unexpected violation: {violation}"
+    );
+
+    let valid = serde_json::json!({
+        "messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "c1", "name": "t", "input": {}},
+                {"type": "tool_use", "id": "c2", "name": "t", "input": {}}
+            ]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "c1", "content": "r1"},
+                {"type": "tool_result", "tool_use_id": "c2", "content": "r2"},
+                {"type": "text", "text": "note"}
+            ]}
+        ]
+    })
+    .to_string();
+    assert_eq!(strict_anthropic_violation(&valid), None);
 }
 
 fn roles(messages: &[serde_json::Value]) -> Vec<String> {

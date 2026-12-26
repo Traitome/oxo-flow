@@ -118,8 +118,13 @@ impl Message {
 /// A non-whitespace reply is echoed as an assistant turn before the
 /// instruction. An empty or whitespace-only reply is never echoed — an
 /// empty assistant text block is itself rejected by Anthropic — instead the
-/// instruction is folded into the trailing user or tool message, mirroring
-/// the orchestrator's exploration nudge (issue #1696).
+/// instruction is folded into the trailing user message when there is one
+/// (issue #1696), and otherwise pushed as a new user turn. A `Tool` message
+/// is never rewritten: its content is the tool result, so the instruction
+/// follows it as a user turn, which the Anthropic wire converter merges
+/// into the same user message with the `tool_result` blocks first (issue
+/// #1735). The orchestrator's separate in-place nudge on a tool message
+/// (issue #542) is unchanged.
 pub fn push_followup_user_turn(messages: &mut Vec<Message>, model_reply: &str, instruction: &str) {
     if !model_reply.trim().is_empty() {
         messages.push(Message::assistant(model_reply));
@@ -127,7 +132,7 @@ pub fn push_followup_user_turn(messages: &mut Vec<Message>, model_reply: &str, i
         return;
     }
     match messages.last_mut() {
-        Some(last) if last.role == MessageRole::User || last.role == MessageRole::Tool => {
+        Some(last) if last.role == MessageRole::User => {
             last.content.push_str("\n\n");
             last.content.push_str(instruction);
         }
@@ -462,12 +467,18 @@ mod tests {
     }
 
     #[test]
-    fn followup_turn_folds_whitespace_reply_into_last_tool_message() {
+    fn followup_turn_after_tool_message_pushes_a_user_turn_not_a_tool_rewrite() {
+        // A Tool message's content is the tool result and must never be
+        // rewritten with a follow-up instruction (issue #1735). The new
+        // User turn converts to a trailing text block after the tool_result
+        // blocks on the Anthropic wire.
         let mut messages = vec![Message::tool("call_1", "lookup_tool", "found 8")];
         push_followup_user_turn(&mut messages, "   ", "retry");
-        assert_eq!(messages.len(), 1);
+        assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].role, MessageRole::Tool);
-        assert!(messages[0].content.contains("found 8\n\nretry"));
+        assert_eq!(messages[0].content, "found 8");
+        assert_eq!(messages[1].role, MessageRole::User);
+        assert_eq!(messages[1].content, "retry");
     }
 
     #[test]

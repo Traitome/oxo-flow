@@ -1075,24 +1075,52 @@ impl ClaudeBackend {
 
 /// Append a block to the last message when it already has `role` and its
 /// content is a block array; otherwise start a new array-content message.
+///
+/// Anthropic requires every `tool_result` block to lead the user turn
+/// (immediately after the assistant's `tool_use` blocks), so a `tool_result`
+/// merges after existing `tool_result` blocks and before any text block, and
+/// promoting a plain-string user message puts the `tool_result` first
+/// (issue #1735).
 fn append_block_to_last_or_push(
     anthropic_msgs: &mut Vec<serde_json::Value>,
     role: &str,
     block: serde_json::Value,
 ) {
+    let is_tool_result = block["type"] == "tool_result";
     if let Some(last) = anthropic_msgs.last_mut()
         && last["role"] == role
     {
         match last["content"].as_array_mut() {
             Some(blocks) => {
-                blocks.push(block);
+                if is_tool_result {
+                    let insert_at = blocks
+                        .iter()
+                        .position(|b| b["type"] != "tool_result")
+                        .unwrap_or(blocks.len());
+                    blocks.insert(insert_at, block);
+                } else {
+                    blocks.push(block);
+                }
                 return;
             }
             None => {
                 // A plain string-content message of the same role: promote it
                 // to a text block so the blocks can share one turn.
                 let text = last["content"].as_str().unwrap_or("").to_string();
-                last["content"] = serde_json::json!([{"type": "text", "text": text}, block]);
+                let has_text = !text.trim().is_empty();
+                let text_block = serde_json::json!({"type": "text", "text": text});
+                let promoted = if is_tool_result {
+                    let mut blocks = vec![block];
+                    if has_text {
+                        blocks.push(text_block);
+                    }
+                    blocks
+                } else if has_text {
+                    vec![text_block, block]
+                } else {
+                    vec![block]
+                };
+                last["content"] = serde_json::Value::Array(promoted);
                 return;
             }
         }
@@ -6125,6 +6153,71 @@ mod tests {
         assert_eq!(blocks[0]["tool_use_id"], "call_1");
         assert_eq!(blocks[1]["type"], "text");
         assert_eq!(blocks[1]["text"], "now summarize");
+    }
+
+    #[test]
+    fn to_anthropic_messages_places_a_later_tool_result_before_merged_text() {
+        // A user note between two tool results in the same round must not
+        // push the second tool_result behind the text block: Anthropic
+        // requires every tool_result block to lead the user turn (issue
+        // #1735).
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("hi"),
+            Message::assistant_with_tools(vec![
+                ToolCall {
+                    id: "call_1".into(),
+                    name: "lookup_tool".into(),
+                    arguments: "{}".into(),
+                },
+                ToolCall {
+                    id: "call_2".into(),
+                    name: "lookup_skill".into(),
+                    arguments: "{}".into(),
+                },
+            ]),
+            Message::tool("call_1", "lookup_tool", "found 8"),
+            Message::user("note"),
+            Message::tool("call_2", "lookup_skill", "none"),
+        ];
+        let (_system, msgs) = to_anthropic_messages(&messages);
+        assert_eq!(msgs.len(), 3, "one merged user turn: {msgs:#?}");
+        assert_eq!(msgs[2]["role"], "user");
+        let blocks = msgs[2]["content"].as_array().expect("block array");
+        assert_eq!(blocks.len(), 3, "two results and the note: {blocks:#?}");
+        assert_eq!(blocks[0]["type"], "tool_result");
+        assert_eq!(blocks[0]["tool_use_id"], "call_1");
+        assert_eq!(blocks[1]["type"], "tool_result");
+        assert_eq!(blocks[1]["tool_use_id"], "call_2");
+        assert_eq!(blocks[2]["type"], "text");
+        assert_eq!(blocks[2]["text"], "note");
+    }
+
+    #[test]
+    fn to_anthropic_messages_promotes_user_text_after_tool_result_block() {
+        // Promoting a plain-string user message because a tool_result
+        // follows it must put the tool_result FIRST, with the note as a
+        // trailing text block (issue #1735).
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("hi"),
+            Message::assistant_with_tools(vec![ToolCall {
+                id: "call_1".into(),
+                name: "lookup_tool".into(),
+                arguments: "{}".into(),
+            }]),
+            Message::user("note"),
+            Message::tool("call_1", "lookup_tool", "found 8"),
+        ];
+        let (_system, msgs) = to_anthropic_messages(&messages);
+        assert_eq!(msgs.len(), 3, "one merged user turn: {msgs:#?}");
+        assert_eq!(msgs[2]["role"], "user");
+        let blocks = msgs[2]["content"].as_array().expect("block array");
+        assert_eq!(blocks.len(), 2, "result then note: {blocks:#?}");
+        assert_eq!(blocks[0]["type"], "tool_result");
+        assert_eq!(blocks[0]["tool_use_id"], "call_1");
+        assert_eq!(blocks[1]["type"], "text");
+        assert_eq!(blocks[1]["text"], "note");
     }
 
     #[test]
