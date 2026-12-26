@@ -493,6 +493,57 @@ impl SqliteBackend {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    /// Rebuild a legacy `users` table (where `os_user` is NOT NULL) with the
+    /// current nullable schema (issue #1723). DB-created password accounts
+    /// and the audit viewer's synthetic rows carry no OS user (`os_user`
+    /// NULL); SQLite cannot relax a NOT NULL constraint in place, so the
+    /// table is rebuilt copying every row as-is. Same single-connection
+    /// `foreign_keys=OFF` pattern as [`Self::rebuild_runs_table`]; the
+    /// `username UNIQUE` and `id` primary-key constraints are recreated.
+    async fn rebuild_users_table(&self) -> Result<(), String> {
+        let mut conn = self.pool.acquire().await.map_err(|e| e.to_string())?;
+        sqlx::query("PRAGMA foreign_keys=OFF")
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query(
+            r#"CREATE TABLE users_migrated (
+                id TEXT PRIMARY KEY,
+                username TEXT UNIQUE NOT NULL,
+                role TEXT NOT NULL,
+                auth_type TEXT NOT NULL,
+                os_user TEXT,
+                password_hash TEXT,
+                created_at TEXT NOT NULL
+            )"#,
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| e.to_string())?;
+        sqlx::query(
+            r#"INSERT INTO users_migrated
+                (id, username, role, auth_type, os_user, password_hash, created_at)
+                SELECT id, username, role, auth_type, os_user, password_hash, created_at
+                FROM users"#,
+        )
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| e.to_string())?;
+        sqlx::query("DROP TABLE users")
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("ALTER TABLE users_migrated RENAME TO users")
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("PRAGMA foreign_keys=ON")
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
 }
 
 #[async_trait]
@@ -940,6 +991,33 @@ impl StorageBackend for SqliteBackend {
         // Migration (issue #79 P1-06): user password hashes for DB-created
         // accounts. Idempotent — safe to run on every init.
         self.add_column_if_missing("users", "password_hash").await;
+
+        // Migration (issue #1723): legacy DBs (v0.4–v0.28) declared
+        // `os_user TEXT NOT NULL`, so DB-created password accounts and the
+        // audit viewer's synthetic rows (os_user NULL) fail with
+        // "NOT NULL constraint failed: users.os_user". SQLite cannot relax a
+        // NOT NULL constraint in place — rebuild the table with the nullable
+        // schema, preserving every row.
+        let os_user_notnull: Option<(i64,)> = match sqlx::query_as(
+            r#"SELECT "notnull" FROM pragma_table_info('users') WHERE name = 'os_user'"#,
+        )
+        .fetch_optional(&self.pool)
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("users schema check failed ({e}); skipping users migration");
+                None
+            }
+        };
+        if os_user_notnull == Some((1,))
+            && let Err(e) = self.rebuild_users_table().await
+        {
+            tracing::warn!(
+                "users table migration failed ({}); password accounts and audit viewer rows may fail",
+                e
+            );
+        }
 
         // Vocabulary migration: legacy executors wrote `success` for completed
         // runs; the canonical terminal set is completed|failed|cancelled.
@@ -3198,6 +3276,64 @@ mod tests {
                 .unwrap();
         assert_eq!(row.0, None);
         assert_eq!(row.1.as_deref(), Some("legacy-test"));
+    }
+
+    /// A pre-fix database (v0.4–v0.28 schema) must be migrated on init():
+    /// users.os_user becomes nullable, legacy rows survive, and creating a
+    /// password account (os_user NULL) works (issue #1723).
+    #[tokio::test]
+    async fn test_legacy_users_os_user_not_null_migrated() {
+        let backend = SqliteBackend::new("sqlite::memory:")
+            .await
+            .expect("Failed to create in-memory backend");
+        // Legacy schema: os_user NOT NULL, DATETIME created_at (pre-#997).
+        for stmt in [
+            "CREATE TABLE users (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, role TEXT NOT NULL, auth_type TEXT NOT NULL, os_user TEXT NOT NULL, password_hash TEXT, created_at DATETIME NOT NULL)",
+            "INSERT INTO users (id, username, role, auth_type, os_user, created_at) VALUES ('u-legacy-admin', 'admin', 'admin', 'password', 'oxo-flow', '2026-01-01T00:00:00Z')",
+            "INSERT INTO users (id, username, role, auth_type, os_user, created_at) VALUES ('u-legacy-user', 'alice', 'user', 'password', 'alice', '2026-01-02T00:00:00Z')",
+        ] {
+            sqlx::query(stmt)
+                .execute(backend.inner_pool())
+                .await
+                .expect("legacy schema setup");
+        }
+
+        backend.init().await.expect("migration should succeed");
+
+        // users.os_user must now be nullable.
+        let (os_user_notnull,): (i64,) = sqlx::query_as(
+            r#"SELECT "notnull" FROM pragma_table_info('users') WHERE name = 'os_user'"#,
+        )
+        .fetch_one(backend.inner_pool())
+        .await
+        .unwrap();
+        assert_eq!(os_user_notnull, 0, "os_user must be nullable");
+
+        // Legacy rows survive the rebuild with their values intact.
+        let legacy = backend
+            .get_user_by_username("alice")
+            .await
+            .expect("get_user_by_username should succeed")
+            .expect("legacy user must survive the rebuild");
+        assert_eq!(legacy.id, "u-legacy-user");
+        assert_eq!(legacy.role, "user");
+        assert_eq!(legacy.os_user.as_deref(), Some("alice"));
+
+        // A DB-created password account (os_user NULL) must insert cleanly.
+        let created = backend
+            .create_user("newuser1", "user", Some("$2b$12$hash"))
+            .await
+            .expect("create_user must work after migration");
+        assert_eq!(created.username, "newuser1");
+        assert_eq!(created.auth_type, "password");
+        assert_eq!(created.os_user, None);
+        assert_eq!(created.password_hash.as_deref(), Some("$2b$12$hash"));
+
+        // The username UNIQUE constraint must be recreated: duplicates reject.
+        assert!(
+            backend.create_user("alice", "user", None).await.is_err(),
+            "duplicate username must hit the UNIQUE constraint"
+        );
     }
 
     async fn create_backend() -> SqliteBackend {
