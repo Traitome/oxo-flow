@@ -19,7 +19,7 @@ pub(crate) const SSH_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 /// probes so a dead connection is noticed mid-session (issue #1790), and
 /// argv-only arguments (no shell quoting surface). `ConnectTimeout` alone
 /// bounds only the TCP connect; the overall deadlines are applied by the
-/// callers ([`SSH_PROBE_TIMEOUT`] here, and the command/stage/pull deadlines
+/// callers (`SSH_PROBE_TIMEOUT` here, and the command/stage/pull deadlines
 /// in the remote-execution module).
 pub fn ssh_base_args(port: u16) -> Vec<String> {
     vec![
@@ -227,7 +227,7 @@ fn local_probe_error(error: &std::io::Error) -> String {
 /// Probe a cluster endpoint over SSH: connectivity, remote hostname, and
 /// scheduler detection. Best-effort — a failed probe is a structured
 /// result, never a panic. The whole round-trip is bounded by
-/// [`SSH_PROBE_TIMEOUT`].
+/// `SSH_PROBE_TIMEOUT`.
 pub async fn probe(cluster: &ClusterInfo) -> ClusterProbeResult {
     probe_with_timeout(cluster, SSH_PROBE_TIMEOUT).await
 }
