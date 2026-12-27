@@ -371,8 +371,10 @@ or run 'oxo-flow ai setup' to save one
 | `OPENAI_API_KEY` | OpenAI 兼容 API 密钥 | — |
 | `OPENAI_MODEL` | OpenAI 模型覆盖 | `gpt-4o` |
 | `OPENAI_BASE_URL` | 自定义 OpenAI 兼容端点 | `https://api.openai.com/v1/chat/completions` |
-| `OLLAMA_HOST` | Ollama 服务端地址（显式 opt-in——无需密钥） | —（未设置 = 不检测；裸主机规范化为 `<host>/api/chat`） |
+| `OLLAMA_HOST` | Ollama 服务端地址（显式 opt-in——无需密钥）；规范化仅检查 URL 路径，包含 `chat` 或 `v1` 的主机名不会被误判为路由 | —（未设置 = 不检测；裸主机规范化为 `<host>/api/chat`） |
 | `OLLAMA_MODEL` | Ollama 模型覆盖 | `llama3` |
+
+端点规范化仅检查 URL 路径（绝不检查主机名），并将查询字符串或片段保留在追加后缀之后：Claude 追加 `/v1/messages`；OpenAI/DeepSeek 在带版本段的路径后追加 `/chat/completions`（否则追加 `/v1/chat/completions`）；Ollama 追加 `/api/chat`。
 
 **零配置自动检测**：`OXO_FLOW_AI_PROVIDER` 未设置（或为空）且无保存配置时，严格按以下顺序查找标准凭据——`ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY` / `CLAUDE_API_KEY` → claude，`OPENAI_API_KEY` → openai，`DEEPSEEK_API_KEY` → deepseek，`OLLAMA_HOST` → ollama。仅导出 `ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_BASE_URL` + `ANTHROPIC_MODEL` 的网关无需任何 oxo-flow 专属配置。显式 `OXO_FLOW_AI_PROVIDER`（含 `disabled`）始终优先；保存的 Settings 配置优先于自动检测；设置提供方但无任何凭据时解析为 disabled，而非发起注定失败请求；纯空白凭据视为缺失。
 

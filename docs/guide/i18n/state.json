@@ -1073,8 +1073,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "3521ea1c0e907ed29c64c0ee3614d969d2f92d14e7c3c3dfaf5175607257f90f",
-      "target_sha256": "28f92899bae7190f8b80eed706ec117b9585fc714e84de82022ce6942b8d7a8a",
+      "source_sha256": "71cfe4c567f9ccdfd2fd0c435395a6cf10b72dc1c6b5bc707d79960fce4bbc30",
+      "target_sha256": "4401f3951ab7f08f6aa59791be1858873ccd933f979d3410934976f51a5d38d8",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

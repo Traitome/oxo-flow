@@ -32,6 +32,7 @@
 
 pub mod agent;
 pub mod config;
+mod endpoint;
 pub mod error;
 pub mod knowledge;
 pub mod mcp;

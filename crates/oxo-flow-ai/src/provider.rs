@@ -945,13 +945,9 @@ impl ClaudeBackend {
             client: provider_http_client()?,
             api_key,
             model: model.unwrap_or_else(|| CLAUDE_DEFAULT_MODEL.to_string()),
-            api_url: {
-                let mut url = api_url.unwrap_or_else(|| CLAUDE_API_URL.to_string());
-                if !url.contains("/v1/messages") {
-                    url = format!("{}/v1/messages", url.trim_end_matches('/'));
-                }
-                url
-            },
+            api_url: crate::endpoint::normalize_claude_url(
+                &api_url.unwrap_or_else(|| CLAUDE_API_URL.to_string()),
+            ),
             temperature: None,
         })
     }
@@ -1568,37 +1564,9 @@ impl OpenAiBackend {
             api_key,
             label: label.to_string(),
             model: model.unwrap_or_else(|| OPENAI_DEFAULT_MODEL.to_string()),
-            api_url: {
-                let url = api_url.unwrap_or_else(|| OPENAI_API_URL.to_string());
-                if url.contains("/chat/completions") {
-                    url
-                } else if url.contains("/v1") {
-                    format!("{}/chat/completions", url.trim_end_matches('/'))
-                } else if url.rfind("/v").is_some_and(|i| {
-                    url[i + 2..]
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.is_ascii_digit())
-                }) {
-                    // A versioned base that is not /v1 (GLM's
-                    // /api/paas/v4, /v3, …) already carries its full
-                    // prefix — appending /v1 produced garbage URLs the
-                    // gateway answered 404 with no hint why. Callers can
-                    // still append the suffix by hand if their gateway
-                    // really hosts chat/completions under a v1 path
-                    // elsewhere.
-                    let final_url = format!("{}/chat/completions", url.trim_end_matches('/'));
-                    tracing::warn!(
-                        "openai-compatible API URL '{}' looks versioned but not /v1 — \
-                         using '{}' as-is",
-                        url,
-                        final_url
-                    );
-                    final_url
-                } else {
-                    format!("{}/v1/chat/completions", url.trim_end_matches('/'))
-                }
-            },
+            api_url: crate::endpoint::normalize_openai_url(
+                &api_url.unwrap_or_else(|| OPENAI_API_URL.to_string()),
+            ),
             temperature: None,
         })
     }
@@ -1852,21 +1820,9 @@ impl OllamaBackend {
         Ok(Self {
             client: provider_http_client()?,
             model: model.unwrap_or_else(|| OLLAMA_DEFAULT_MODEL.to_string()),
-            api_url: {
-                let url = api_url.unwrap_or_else(|| OLLAMA_API_URL.to_string());
-                // The Ollama chat route is `/api/chat`. Keep any URL that
-                // already carries a chat path (`/api/chat`, a deliberate
-                // OpenAI-compatible `/v1/chat/completions`, or a custom
-                // `/chat` route); a bare host (or an `/api` root) gets the
-                // canonical daemon route appended.
-                if url.contains("/chat") {
-                    url
-                } else {
-                    let base = url.trim_end_matches('/');
-                    let base = base.strip_suffix("/api").unwrap_or(base);
-                    format!("{base}/api/chat")
-                }
-            },
+            api_url: crate::endpoint::normalize_ollama_url(
+                &api_url.unwrap_or_else(|| OLLAMA_API_URL.to_string()),
+            ),
             temperature: None,
         })
     }
@@ -5021,10 +4977,166 @@ mod tests {
                 "http://10.1.2.3:11434/v1/chat/completions",
                 "http://10.1.2.3:11434/v1/chat/completions",
             ),
+            // Issue #1747: the authority is never matched — a hostname that
+            // merely starts with `chat` (or a version-shaped label) gets the
+            // canonical daemon route appended, exactly like a bare IP host.
+            (
+                "http://chat.local:11434",
+                "http://chat.local:11434/api/chat",
+            ),
+            (
+                "http://v1-gateway.local:8000",
+                "http://v1-gateway.local:8000/api/chat",
+            ),
+            // A path segment must be exactly `chat`; `/chatbot` is not a
+            // chat route.
+            (
+                "http://10.1.2.3:11434/chatbot",
+                "http://10.1.2.3:11434/chatbot/api/chat",
+            ),
+            // Query/fragment tails are preserved verbatim, after the
+            // appended route.
+            (
+                "http://10.1.2.3:11434/api?x=1",
+                "http://10.1.2.3:11434/api/chat?x=1",
+            ),
+            (
+                "http://10.1.2.3:11434/api/chat?x=1",
+                "http://10.1.2.3:11434/api/chat?x=1",
+            ),
+            (
+                "http://10.1.2.3:11434/ollama/api/",
+                "http://10.1.2.3:11434/ollama/api/chat",
+            ),
+            ("http://10.1.2.3:11434/chat", "http://10.1.2.3:11434/chat"),
         ];
         for (input, expected) in cases {
             let backend = OllamaBackend::new(None, Some((*input).to_string()))
                 .expect("build ollama test backend");
+            assert_eq!(backend.api_url, *expected, "input {input}");
+        }
+    }
+
+    #[test]
+    fn openai_url_normalization_matrix() {
+        let cases: &[(&str, &str)] = &[
+            // Complete endpoint passes through.
+            (
+                "https://api.openai.com/v1/chat/completions",
+                "https://api.openai.com/v1/chat/completions",
+            ),
+            // A `/v1` base gains only the route suffix.
+            (
+                "http://127.0.0.1:9/v1",
+                "http://127.0.0.1:9/v1/chat/completions",
+            ),
+            (
+                "https://gateway.example.com/v1/",
+                "https://gateway.example.com/v1/chat/completions",
+            ),
+            // A bare host gains the full `/v1/chat/completions` path.
+            (
+                "https://gateway.example.com",
+                "https://gateway.example.com/v1/chat/completions",
+            ),
+            // Issue #1747: version/chat-shaped hostnames are authority text,
+            // never route matches.
+            (
+                "http://v1-gateway.local:8000",
+                "http://v1-gateway.local:8000/v1/chat/completions",
+            ),
+            (
+                "http://v2.example.com",
+                "http://v2.example.com/v1/chat/completions",
+            ),
+            (
+                "https://api.chat.example.cn",
+                "https://api.chat.example.cn/v1/chat/completions",
+            ),
+            // Path segments: exact `v1` is a v1 base; a version-shaped
+            // segment (`v1beta`, `v4`) gets only `/chat/completions`.
+            (
+                "https://gw.example/openai/v1",
+                "https://gw.example/openai/v1/chat/completions",
+            ),
+            (
+                "https://gw.example/v1beta",
+                "https://gw.example/v1beta/chat/completions",
+            ),
+            (
+                "https://open.bigmodel.cn/api/paas/v4",
+                "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            ),
+            // `/chatbot` is not `/chat/completions` — the full route is
+            // appended to the subpath.
+            (
+                "https://gw.example/chatbot",
+                "https://gw.example/chatbot/v1/chat/completions",
+            ),
+            // Query string preserved after the appended suffix.
+            ("http://h/v1?x=1", "http://h/v1/chat/completions?x=1"),
+            (
+                "http://h/v1/chat/completions?x=1",
+                "http://h/v1/chat/completions?x=1",
+            ),
+        ];
+        for (input, expected) in cases {
+            let backend =
+                OpenAiBackend::new("sk-test".to_string(), None, Some((*input).to_string()))
+                    .expect("build openai test backend");
+            assert_eq!(backend.api_url, *expected, "input {input}");
+        }
+    }
+
+    #[test]
+    fn claude_url_normalization_matrix() {
+        let cases: &[(&str, &str)] = &[
+            (
+                "https://api.anthropic.com/v1/messages",
+                "https://api.anthropic.com/v1/messages",
+            ),
+            (
+                "https://api.anthropic.com/v1/messages/",
+                "https://api.anthropic.com/v1/messages/",
+            ),
+            // Keep means untouched: the caller's spelling is preserved.
+            (
+                "https://api.anthropic.com",
+                "https://api.anthropic.com/v1/messages",
+            ),
+            (
+                "https://api.anthropic.com/",
+                "https://api.anthropic.com/v1/messages",
+            ),
+            // A subpath gateway keeps its prefix.
+            (
+                "https://gateway.example/anthropic",
+                "https://gateway.example/anthropic/v1/messages",
+            ),
+            // Issue #1747: a hostname containing `chat` is not a route.
+            (
+                "https://api.chat.example.cn",
+                "https://api.chat.example.cn/v1/messages",
+            ),
+            // Path suffix check is exact: a longer segment still appends.
+            (
+                "https://gateway.example/v1/messages-extra",
+                "https://gateway.example/v1/messages-extra/v1/messages",
+            ),
+            // Query string preserved after the appended suffix.
+            (
+                "https://gateway.example?x=1",
+                "https://gateway.example/v1/messages?x=1",
+            ),
+            (
+                "https://gateway.example/v1/messages?x=1",
+                "https://gateway.example/v1/messages?x=1",
+            ),
+        ];
+        for (input, expected) in cases {
+            let backend =
+                ClaudeBackend::new("sk-test".to_string(), None, Some((*input).to_string()))
+                    .expect("build claude test backend");
             assert_eq!(backend.api_url, *expected, "input {input}");
         }
     }
