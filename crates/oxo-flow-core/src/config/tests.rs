@@ -13729,3 +13729,152 @@ fn config_overrides_reexpand_environment_specs() {
         Some("/other/x.sif".to_string())
     );
 }
+
+#[test]
+fn config_validate_rejects_injected_cluster_directives_issue_1794() {
+    let base = r#"
+        [workflow]
+        name = "wf"
+
+        [cluster]
+        backend = "slurm"
+        partition = "gpu\n#SBATCH --wrap=evil"
+
+        [[rules]]
+        name = "r"
+        shell = "true"
+    "#;
+    let err = WorkflowConfig::parse(base).unwrap_err().to_string();
+    assert!(
+        err.contains("[cluster]") && err.contains("partition"),
+        "{err}"
+    );
+
+    let bad_account = r#"
+        [workflow]
+        name = "wf"
+
+        [cluster]
+        backend = "slurm"
+        account = "lab\n#SBATCH --wrap=evil"
+
+        [[rules]]
+        name = "r"
+        shell = "true"
+    "#;
+    let err = WorkflowConfig::parse(bad_account).unwrap_err().to_string();
+    assert!(
+        err.contains("[cluster]") && err.contains("account"),
+        "{err}"
+    );
+
+    let bad_extra = r#"
+        [workflow]
+        name = "wf"
+
+        [cluster]
+        backend = "slurm"
+        extra_args = ["--qos=normal\n#SBATCH --wrap=evil"]
+
+        [[rules]]
+        name = "r"
+        shell = "true"
+    "#;
+    let err = WorkflowConfig::parse(bad_extra).unwrap_err().to_string();
+    assert!(
+        err.contains("[cluster]") && err.contains("extra_args"),
+        "{err}"
+    );
+
+    let non_flag_extra = r#"
+        [workflow]
+        name = "wf"
+
+        [cluster]
+        backend = "slurm"
+        extra_args = ["exclusive"]
+
+        [[rules]]
+        name = "r"
+        shell = "true"
+    "#;
+    let err = WorkflowConfig::parse(non_flag_extra)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("must start with '-'"), "{err}");
+
+    let bad_rule_partition = r#"
+        [workflow]
+        name = "wf"
+
+        [[rules]]
+        name = "align"
+        shell = "true"
+        resources = { partition = "gpu\n#SBATCH --wrap=evil" }
+    "#;
+    let err = WorkflowConfig::parse(bad_rule_partition)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("rule 'align'") && err.contains("partition"),
+        "{err}"
+    );
+
+    // Existing documented fixtures still load.
+    let good = r#"
+        [workflow]
+        name = "wf"
+
+        [cluster]
+        backend = "slurm"
+        partition = "gpu"
+        account = "proj123"
+        extra_args = ["--exclusive", "--gres=gpu:1"]
+
+        [[rules]]
+        name = "r"
+        shell = "true"
+        resources = { partition = "main" }
+    "#;
+    assert!(WorkflowConfig::parse(good).is_ok());
+}
+
+#[test]
+fn merge_profile_validates_cluster_directives_issue_1794() {
+    // A workflow with no cluster block loads cleanly; the profile supplies
+    // the directive fields and must be validated at merge time.
+    let toml = r#"
+        [workflow]
+        name = "wf"
+
+        [[rules]]
+        name = "r"
+        shell = "true"
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    let bad: toml::Value = toml::from_str(
+        r#"
+        [cluster]
+        backend = "slurm"
+        extra_args = ["--exclusive\n#SBATCH --wrap=evil"]
+        "#,
+    )
+    .unwrap();
+    let err = config.merge_profile(&bad).unwrap_err().to_string();
+    assert!(err.contains("extra_args"), "{err}");
+
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    let good: toml::Value = toml::from_str(
+        r#"
+        [cluster]
+        backend = "slurm"
+        partition = "compute"
+        account = "lab01"
+        extra_args = ["--exclusive"]
+        "#,
+    )
+    .unwrap();
+    assert!(config.merge_profile(&good).is_ok());
+    let cluster = config.cluster.as_ref().expect("cluster merged");
+    assert_eq!(cluster.partition.as_deref(), Some("compute"));
+}

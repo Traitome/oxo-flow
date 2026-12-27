@@ -274,6 +274,16 @@ fn job_config(cluster: &ClusterProfile) -> Result<(ClusterBackend, ClusterJobCon
         oxo_flow_core::placement::validate_placement(placement, backend)
             .map_err(|message| anyhow::anyhow!("{message}"))?;
     }
+    // Issue #1794: `partition`, `account` and `extra_args` are interpolated
+    // into scheduler directives (`#SBATCH`/`#PBS`/`#$`/`#BSUB`); reject
+    // control characters, option-shaped values and non-flag extra args at
+    // plan time as well as in the renderers.
+    oxo_flow_core::cluster::validate_cluster_directives(
+        cluster.partition.as_deref(),
+        cluster.account.as_deref(),
+        &cluster.extra_args,
+    )
+    .map_err(|message| anyhow::anyhow!("{message}"))?;
     Ok((
         backend,
         ClusterJobConfig {

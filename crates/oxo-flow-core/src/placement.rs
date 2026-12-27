@@ -287,6 +287,47 @@ fn parse_probe_timeout(raw: &str) -> Option<Duration> {
     crate::rule::parse_duration_secs(value).map(Duration::from_secs)
 }
 
+/// Validate a single partition/queue name (issue #1794): a plain scheduler
+/// token that cannot inject options or extra script lines.
+///
+/// `context` prefixes every message (e.g. `"[cluster.placement]"`,
+/// `"[cluster]"`, `"rule 'align'"`). Shared by the `[cluster.placement]`
+/// pool entries, the `[cluster] partition` / `resources.partition` fields
+/// and the scheduler script renderers so they can never drift apart.
+pub fn validate_partition_name(value: &str, context: &str) -> Result<(), String> {
+    if value.is_empty() {
+        return Err(format!(
+            "{context} partition must not be empty — use a plain partition/queue name"
+        ));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(format!(
+            "{context} partition {value:?} contains control or ANSI escape characters — \
+             use a plain partition/queue name"
+        ));
+    }
+    if value.starts_with('-') {
+        return Err(format!(
+            "{context} partition '{value}' starts with '-' — a partition/queue name that \
+             looks like a scheduler option is rejected to prevent option injection"
+        ));
+    }
+    if value.chars().any(char::is_whitespace) {
+        return Err(format!(
+            "{context} partition '{value}' contains whitespace — each entry must be a \
+             single partition/queue name"
+        ));
+    }
+    if value.contains(',') {
+        return Err(format!(
+            "{context} partition '{value}' contains a comma — each partition/queue name \
+             must be a single token (for a pool, declare each partition as its own entry \
+             in `partitions`)"
+        ));
+    }
+    Ok(())
+}
+
 /// Validate raw `[cluster.placement]` for `backend`, filling documented
 /// defaults. Every error is a complete, actionable sentence naming the
 /// offending key/value.
@@ -311,35 +352,7 @@ pub fn validate_placement(
     }
     let mut seen = BTreeSet::new();
     for partition in &placement.partitions {
-        if partition.is_empty() {
-            return Err(
-                "[cluster.placement] partitions must not contain an empty entry".to_string(),
-            );
-        }
-        if partition.chars().any(char::is_control) {
-            return Err(format!(
-                "[cluster.placement] partition {partition:?} contains control or ANSI \
-                 escape characters — use a plain partition/queue name"
-            ));
-        }
-        if partition.starts_with('-') {
-            return Err(format!(
-                "[cluster.placement] partition '{partition}' starts with '-' — an entry \
-                 that looks like a scheduler option is rejected to prevent option injection"
-            ));
-        }
-        if partition.chars().any(char::is_whitespace) {
-            return Err(format!(
-                "[cluster.placement] partition '{partition}' contains whitespace — \
-                 each entry must be a single partition/queue name"
-            ));
-        }
-        if partition.contains(',') {
-            return Err(format!(
-                "[cluster.placement] partition '{partition}' contains a comma — declare \
-                 each partition as its own entry in `partitions`"
-            ));
-        }
+        validate_partition_name(partition, "[cluster.placement]")?;
         if !seen.insert(partition.clone()) {
             return Err(format!(
                 "[cluster.placement] duplicate partition '{partition}' in `partitions`"

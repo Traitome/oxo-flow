@@ -290,6 +290,31 @@ impl WorkflowConfig {
             rule.validate_field_formats()?;
         }
 
+        // Scheduler directive fields (issue #1794): `[cluster]` profile
+        // `partition`/`account`/`extra_args` and each rule's
+        // `resources.partition` are interpolated into `#SBATCH`/`#PBS`/`#$`/
+        // `#BSUB` lines. Reject control characters (newline injection),
+        // option-shaped values, whitespace/commas in token fields, and
+        // `extra_args` entries that are not `-`-prefixed at load time —
+        // the same shared validators the renderers and CLI flags use.
+        if let Some(cluster) = &self.cluster {
+            crate::cluster::validate_cluster_directives(
+                cluster.partition.as_deref(),
+                cluster.account.as_deref(),
+                &cluster.extra_args,
+            )
+            .map_err(|message| OxoFlowError::Config { message })?;
+        }
+        for rule in &self.rules {
+            if let Some(partition) = rule.resources.partition.as_deref() {
+                crate::placement::validate_partition_name(
+                    partition,
+                    &format!("rule '{}'", rule.name),
+                )
+                .map_err(|message| OxoFlowError::Config { message })?;
+            }
+        }
+
         // [workflow.interpreter_map] values are interpreter decisions too
         // (issue #1013/#1646): reject an unsafe path at parse/validate just
         // like an explicit rule `interpreter`, so a skipped rule or a rule

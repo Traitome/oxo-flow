@@ -72,7 +72,7 @@ export OXO_FLOW_CLUSTER_BACKEND=pbs   # or sge / lsf / kubernetes / aws-batch / 
 
 每个**规则实例**写一个脚本：通配符先展开，因此三样本 scatter 生成三个脚本，名称与 `dry-run` 规划的实例匹配。
 
-规则自身 `time_limit` 优先于 `--walltime`。`--extra-arg` 值作为调度器指令原样输出且不验证——拼写错误会按原样到达调度器。
+规则自身 `time_limit` 优先于 `--walltime`。`--extra-arg` 值作为调度器指令原样输出——拼写错误会按原样到达调度器。它们会先经过验证：每个条目非空、不含控制字符或换行，且必须以 `-` 开头（允许内部空格）。`--queue` 和 `--account` 必须是单一 token，不含控制字符、空白或逗号，且不以 `-` 开头。
 
 ---
 
@@ -448,7 +448,7 @@ fallback   = "profile-partition"       # profile-partition | fail | scheduler
 
 完整契约——验证、各调度器的状态规则、策略与决胜规则、数组行为（每个块一个决策、逐元素检查资源，预留跨正在结算的元素引用计数）、CR_CPU 内存、TORQUE/SGE/LSF 解析、回退模式、可观测性（`status.json`、`events.jsonl`、`cluster status`、检查点 `rule_runs.<rule>.placement`）以及调度器限制——见[工作流格式参考](../reference/workflow-format.md)。放置仅支持 `slurm`、`pbs`、`sge` 与 `lsf`；`CLUSTER_PLACEMENT` 计划期错误/阻断器会在云后端上拒绝它，无效值会在 `run --profile`、`cluster submit`（真实与 `--dry-run`）以及集群路由的 `dry-run --profile` 上失败关闭。静态 `cluster submit` 无法应用逐提交放置，因此它会验证该表，然后拒绝渲染带该表的脚本——请改用 `run --profile`。使用集群路由的 `dry-run --profile` 预览策略和合格池（不探测）；`dry-run --profile <NAME> --resolve-placement` 执行一次只读探测，并打印近似预览（按静态签名分批，上限为 `min(max_array_size, max_submitted)`；不模拟每轮配额/运行时 `when`/结算），以 JSON 中的 `placement.resolved` 数组给出。
 
-配置省略的键回退到驱动器默认值：`max_submitted` 50、`max_array_size` 1001、`poll_interval` 5s（`poll_interval` 接受整秒时长如 `30s`/`2m`，以及毫秒时长如 `200ms`）——完整参数列表以 [`DriverConfig` 表](../reference/execution-backends.md#backenddriver)为准。`extra_args` 条目作为调度器指令原样输出且不验证——拼写错误会按原样到达调度器。放置的命令行覆盖标志优先于这些条目写入脚本的任何分区/节点指令。
+配置省略的键回退到驱动器默认值：`max_submitted` 50、`max_array_size` 1001、`poll_interval` 5s（`poll_interval` 接受整秒时长如 `30s`/`2m`，以及毫秒时长如 `200ms`）——完整参数列表以 [`DriverConfig` 表](../reference/execution-backends.md#backenddriver)为准。`extra_args` 条目作为调度器指令原样输出——拼写错误会按原样到达调度器；它们会先经过验证（非空、无控制字符或换行、每个条目以 `-` 开头），profile 的 `partition`/`account` 必须是单一 token（不含控制字符、空白或逗号，且不以 `-` 开头）。放置的命令行覆盖标志优先于这些条目写入脚本的任何分区/节点指令。
 
 ```bash
 oxo-flow run pipeline.oxoflow --profile slurm

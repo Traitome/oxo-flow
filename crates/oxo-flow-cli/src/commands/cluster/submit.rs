@@ -379,6 +379,18 @@ pub(super) fn submit_command(
     oxo_flow_core::cluster::validate_volume_for_backend(volume.as_ref(), cluster_backend)
         .map_err(|message| anyhow::anyhow!("{message}"))?;
 
+    // Issue #1794: `--queue`, `--account` and `--extra-arg` are interpolated
+    // into scheduler directives (`#SBATCH`/`#PBS`/`#$`/`#BSUB`) — reject
+    // control characters, option-shaped values and non-flag extra args
+    // before any script is rendered (the renderers validate again at the
+    // choke point).
+    oxo_flow_core::cluster::validate_cluster_directives(
+        queue.as_deref(),
+        account.as_deref(),
+        &extra_args,
+    )
+    .map_err(|message| anyhow::anyhow!("{message}"))?;
+
     let cluster_config = oxo_flow_core::cluster::ClusterJobConfig {
         backend: cluster_backend,
         queue: queue.clone(),

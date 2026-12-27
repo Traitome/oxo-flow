@@ -1436,7 +1436,7 @@ proceeds; the warning exists so long jobs don't fail mid-pipeline).
 | `gpu` | Integer | `1` | Number of GPUs — mapped to cluster scheduler directives, but **metadata-only on the local executor unless** the run enables a local GPU capacity with `--max-gpus` / `OXO_FLOW_MAX_GPUS` (see [Local GPU capacity](#local-gpu-capacity)); `lint` reports it as `W044` |
 | `disk` | String | `"200G"` | Local disk space |
 | `time_limit` | String | `"48h"` | Wall-time limit |
-| `partition` | String | `"gpu"` | HPC partition/queue to submit to |
+| `partition` | String | `"gpu"` | HPC partition/queue to submit to. Must be a single token: non-empty, no control/ANSI escape characters, no whitespace or comma, and not starting with `-` (rejected at load time, issue #1794) |
 | `groups` | Table | `{db_conn = 1}` | Resource group consumption tracking |
 | `numa_node` | Integer | `0` | Pin the command to a specific NUMA node via `numactl` (topology is discovered at run start when any rule sets this or `numa_pin`; see [NUMA pinning](#numa-pinning)) |
 | `numa_pin` | Bool | `true` | Auto-select the optimal NUMA node for the rule's memory request and wrap the command with `numactl` |
@@ -1509,7 +1509,7 @@ is the scheduling truth.
 - `disk` — checked against the workdir volume before the run (a shortfall
   prints a warning) and monitored by the `[engine]` disk-pressure guard; it is
   never a per-rule reservation or a scheduler directive.
-- `partition` — cluster selection, ignored by the local executor.
+- `partition` — cluster selection, ignored by the local executor. Validated at load time like the profile `partition` (a plain partition/queue token: non-empty, no control/ANSI escape characters, no whitespace or comma, not starting with `-`); see the `[cluster]` section below.
 - `numa_node` / `numa_pin` — applied by wrapping the command with `numactl`
   (CPU/memory placement), not a scheduling reservation.
 
@@ -4631,6 +4631,25 @@ written in `profiles/<NAME>.toml` and merged with `run --profile` /
 The workflow-level profile reference, driver-default fallbacks, and
 precedence rules live in [Cluster submission](../commands/cluster.md#cluster-submission-run-profile);
 this section is the authoritative reference for the opt-in placement table.
+
+**Directive field validation (issue #1794).** `partition`, `account`, and
+`extra_args` are interpolated into scheduler directive lines
+(`#SBATCH`/`#PBS`/`#$`/`#BSUB`), so they are validated at workflow load,
+after a profile merge, before `cluster submit`, and again in every
+submit-script renderer — a newline or other control character cannot inject
+an arbitrary line into the job script body:
+
+- `partition` (and a rule's `resources.partition`): a plain partition/queue
+  token — non-empty, no control/ANSI escape characters, no whitespace or
+  comma, and not starting with `-`. The same validator checks
+  `[cluster.placement] partitions` entries.
+- `account`: a single token — non-empty, no control/ANSI escape characters,
+  no whitespace or comma, and not starting with `-`.
+- `extra_args` entries: non-empty, no control characters (including `\n`,
+  `\r`, and `\x1b`), and each must start with `-`; internal spaces are
+  allowed (`"-l ngpus=2:type=a100"`). Entries are still emitted verbatim —
+  a typo reaches the scheduler as written, but cannot break out of the
+  directive line.
 
 ### `[cluster.placement]` — Opt-in HPC placement (issue #1663)
 

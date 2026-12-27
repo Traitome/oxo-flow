@@ -909,7 +909,7 @@ time_limit = "48h"
 | `gpu` | Integer | `1` | GPU 数——映射到集群调度器指令，但本地执行器**仅作元数据**，除非运行通过 `--max-gpus` / `OXO_FLOW_MAX_GPUS` 启用本地 GPU 容量（见[本地 GPU 容量](#local-gpu-capacity)）；`lint` 报告 W044 |
 | `disk` | String | `"200G"` | 本地磁盘空间 |
 | `time_limit` | String | `"48h"` | Wall-time 上限 |
-| `partition` | String | `"gpu"` | 提交的 HPC 分区/队列 |
+| `partition` | String | `"gpu"` | 提交的 HPC 分区/队列。必须是单一 token：非空，不含控制/ANSI 转义字符，不含空白或逗号，且不以 `-` 开头（加载时拒绝，issue #1794） |
 | `groups` | Table | `{db_conn = 1}` | 资源组消耗跟踪 |
 | `numa_node` | Integer | `0` | 通过 `numactl` 将命令固定到特定 NUMA 节点（任一规则设置此值或 `numa_pin` 时在运行开始发现拓扑；见[NUMA 固定](#numa-pinning)） |
 | `numa_pin` | Bool | `true` | 按规则内存请求自动选择最佳 NUMA 节点，并用 `numactl` 包装命令 |
@@ -938,7 +938,7 @@ time_limit = "48h"
 
 - `gpu` / `gpu_spec`——运行未设置本地 GPU 容量时，本地路径的 GPU 声明只是元数据，不控制派发也不串行化 GPU 规则（本地执行器在规则启动时警告，`lint` 报告 `W044`）。通过 `--max-gpus N` / `OXO_FLOW_MAX_GPUS=N` 启用容量强制，或声明 `[resource_groups.<pool>]` 池并经 `resources.groups` 消费，或通过映射 GPU 指令的集群 profile 运行。
 - `disk`——运行前对照工作目录卷检查（不足打印警告），并由 `[engine]` 磁盘压力防护监控；绝不是逐规则预留或调度器指令。
-- `partition`——用于集群选择，本地执行器忽略。
+- `partition`——用于集群选择，本地执行器忽略。加载时与 profile `partition` 同样验证（普通分区/队列 token：非空，不含控制/ANSI 转义字符，不含空白或逗号，且不以 `-` 开头）；见下文 `[cluster]` 节。
 - `numa_node` / `numa_pin`——用 `numactl` 包装命令应用（CPU/内存放置），不是调度预留。
 
 **HPC 集群：**
@@ -2846,6 +2846,12 @@ shell = "cat {input} > {output}"
 ## `[cluster]` — 集群执行配置 {#cluster-cluster-execution-profile}
 
 可选的 `[cluster]` 表声明调度器部署设置（也写入 `profiles/<NAME>.toml`，并与 `run --profile` / `dry-run --profile` 合并）。其键为 `account`、`backend`、`extra_args`、`environment_prefer`、`max_array_size`、`max_submitted`、`partition`、`placement`、`poll_interval`、`singularity_sifs`、`volume` 和 `walltime`。工作流级 profile 参考、驱动默认值回退和优先级规则位于[集群提交](../commands/cluster.md#cluster-submission-run-profile)；本节是可选的放置表的权威参考。
+
+**指令字段验证（issue #1794）。** `partition`、`account` 和 `extra_args` 会被插值进调度器指令行（`#SBATCH`/`#PBS`/`#$`/`#BSUB`），因此会在工作流加载、profile 合并之后、`cluster submit` 之前，以及每个提交脚本渲染器中验证——换行或其他控制字符无法再向作业脚本正文注入任意行：
+
+- `partition`（以及规则的 `resources.partition`）：普通分区/队列 token——非空，不含控制/ANSI 转义字符，不含空白或逗号，且不以 `-` 开头。同一验证器也检查 `[cluster.placement] partitions` 条目。
+- `account`：单一 token——非空，不含控制/ANSI 转义字符，不含空白或逗号，且不以 `-` 开头。
+- `extra_args` 条目：非空，不含控制字符（包括 `\n`、`\r` 和 `\x1b`），且每个条目必须以 `-` 开头；允许内部空格（`"-l ngpus=2:type=a100"`）。条目仍原样输出——拼写错误会按原样到达调度器，但无法突破指令行。
 
 ### `[cluster.placement]` — Opt-in HPC 放置（issue #1663） {#clusterplacement-opt-in-hpc-placement-issue-1663}
 

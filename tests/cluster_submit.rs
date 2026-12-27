@@ -1399,3 +1399,80 @@ fn cluster_submit_cloud_without_volume_still_renders() {
         assert!(inspected > 0, "{backend}: no artifact rendered");
     }
 }
+
+/// Issue #1794: `--queue`, `--account` and `--extra-arg` are interpolated into
+/// scheduler directive lines — a newline or control character, an
+/// option-shaped queue/account, or a non-flag extra arg must be rejected
+/// before any script is written.
+#[test]
+fn cluster_submit_rejects_injected_directive_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    write_flat_plan(dir.path());
+
+    let cases: [(&str, &[&str], &str); 5] = [
+        (
+            "newline in --queue",
+            &["--queue", "gpu\n#SBATCH --wrap=evil"],
+            "partition",
+        ),
+        (
+            // `--queue=-p` reaches the CLI value (a space-separated value is
+            // rejected by clap itself as an unknown flag).
+            "leading dash in --queue",
+            &["--queue=-p"],
+            "starts with '-'",
+        ),
+        (
+            "newline in --account",
+            &["--account", "lab\n#SBATCH --wrap=evil"],
+            "account",
+        ),
+        (
+            "newline in --extra-arg",
+            &["--extra-arg", "--qos=normal\n#SBATCH --wrap=evil"],
+            "extra_args",
+        ),
+        (
+            "non-flag --extra-arg",
+            &["--extra-arg", "exclusive"],
+            "must start with '-'",
+        ),
+    ];
+    for (name, args, expected) in cases {
+        let out = submit_raw(dir.path(), args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{name}: must fail:\n{stderr}");
+        assert!(
+            stderr.contains(expected),
+            "{name}: error must mention {expected:?}:\n{stderr}"
+        );
+        let scripts = dir.path().join("cluster_scripts");
+        assert!(
+            !scripts.join("align.sh").exists(),
+            "{name}: no job script may be written on rejection"
+        );
+    }
+
+    // The existing documented fixtures still render.
+    let out_dir = submit(
+        dir.path(),
+        &[
+            "--queue",
+            "compute",
+            "--account",
+            "proj123",
+            "--extra-arg",
+            "--exclusive",
+            "--extra-arg",
+            "-l ngpus=2:type=a100",
+        ],
+    );
+    let body = std::fs::read_to_string(out_dir.join("align.sh")).unwrap();
+    assert!(body.contains("#SBATCH --partition=compute"), "got:\n{body}");
+    assert!(body.contains("#SBATCH --account=proj123"), "got:\n{body}");
+    assert!(body.contains("#SBATCH --exclusive"), "got:\n{body}");
+    assert!(
+        body.contains("#SBATCH -l ngpus=2:type=a100"),
+        "got:\n{body}"
+    );
+}

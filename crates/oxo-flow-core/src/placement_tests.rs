@@ -2183,3 +2183,28 @@ fn unpinned_fallback_keeps_scheduler_node_representation() {
     assert_eq!(restored.node_pin(), None);
     assert_eq!(restored.label(), "compute");
 }
+
+#[test]
+fn validate_partition_name_is_shared_by_placement_and_directives() {
+    assert!(validate_partition_name("gpu", "[cluster.placement]").is_ok());
+    assert!(validate_partition_name("all.q", "rule 'x'").is_ok());
+    for bad in ["", "a b", "cpu,gpu", "-cpu", "cpu\x1b[31m", "cpu\nname"] {
+        let err = validate_partition_name(bad, "rule 'align'").unwrap_err();
+        assert!(
+            err.starts_with("rule 'align'") && err.contains("partition"),
+            "{bad:?}: {err}"
+        );
+    }
+    // The placement context still carries the pinned placement wording.
+    let err = validate_partition_name("-cpu", "[cluster.placement]").unwrap_err();
+    assert!(
+        err.contains("[cluster.placement]")
+            && err.contains("starts with '-'")
+            && err.contains("option injection"),
+        "{err}"
+    );
+    let err = validate_partition_name("cpu,gpu", "[cluster.placement]").unwrap_err();
+    assert!(err.contains("contains a comma"), "{err}");
+    let err = validate_partition_name("cpu\x1b[31m", "[cluster.placement]").unwrap_err();
+    assert!(err.contains("control or ANSI"), "{err}");
+}

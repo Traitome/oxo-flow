@@ -93,8 +93,11 @@ scatter rule over three samples yields three scripts whose names match the
 instances `dry-run` plans.
 
 A rule's own `time_limit` beats `--walltime`. `--extra-arg` values are
-emitted as scheduler directives verbatim and are not validated — a typo
-reaches the scheduler as written.
+emitted as scheduler directives verbatim — a typo reaches the scheduler as
+written. They are validated first: each entry must be non-empty, contain no
+control characters or newlines, and start with `-` (internal spaces are
+allowed). `--queue` and `--account` must be single tokens without control
+characters, whitespace, or commas, and must not start with `-`.
 
 ---
 
@@ -623,8 +626,11 @@ whole-second durations such as `30s`/`2m` and millisecond durations such as
 `200ms`) — the authoritative
 [`DriverConfig` table](../reference/execution-backends.md#backenddriver)
 carries the complete knob list. `extra_args` entries are
-emitted as scheduler directives verbatim and are not validated — a typo
-reaches the scheduler as written. Placement's command-line override flags
+emitted as scheduler directives verbatim — a typo reaches the scheduler as
+written; they are validated first (non-empty, no control characters or
+newlines, each starting with `-`), and the profile `partition`/`account`
+must be single tokens (no control characters, whitespace, or commas, not
+starting with `-`). Placement's command-line override flags
 take precedence over any partition/node directive those entries put in the
 script.
 
