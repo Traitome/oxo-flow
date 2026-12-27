@@ -772,6 +772,16 @@ pub struct RunStaging {
     /// Continue past a failed required rule (`--keep-going`). Create-only:
     /// retry never stages a remote run, so there is no replay path here.
     pub keep_going: bool,
+    /// Preview mode (`dry-run --json`) instead of executing (issue #1744):
+    /// the remote command becomes `oxo-flow dry-run --json …` with no
+    /// run-only flags, mirroring the local `RunFlags.dry_run` branch.
+    pub dry_run: bool,
+    /// Sample filters (`--samples '<csv>'`, issue #1744). Empty = all
+    /// samples; the local `RunFlags.samples` contract, carried remotely.
+    pub samples: Vec<String>,
+    /// Explicit target rules (`-t '<name>'` each, issue #1744). Empty =
+    /// engine default; the local `RunFlags.targets` contract.
+    pub targets: Vec<String>,
     /// Declared memory ceiling in MB (issue #1221), from the workflow's
     /// `quota_usage_for` sum. `0` = unset → the remote run auto-detects, so
     /// no `--max-memory` flag is forwarded. Nonzero forwards the flag so the
@@ -786,10 +796,11 @@ pub struct RunStaging {
     pub max_threads: u32,
 }
 
-/// Build the remote `oxo-flow run …` command line embedded in the wrapper
-/// script. Pure and unit-tested so the remote flag set can never drift from
-/// the local run's: a missing flag would silently change cluster-run
-/// semantics relative to a local run.
+/// Build the remote `oxo-flow run …` (or `oxo-flow dry-run --json …`,
+/// issue #1744) command line embedded in the wrapper script. Pure and
+/// unit-tested so the remote flag set can never drift from the local run's:
+/// a missing flag would silently change cluster-run semantics relative to a
+/// local run.
 ///
 /// Enforcement map (issue #1221), so the drift-free promise states what is
 /// actually true rather than an aspiration:
@@ -811,52 +822,76 @@ pub struct RunStaging {
 /// `0` means "unset" for both (matching the CLI defaults), so no flag is
 /// emitted and the remote run auto-detects — identical to a local run with
 /// no ceiling declared.
-fn build_remote_run_cmd(
-    max_jobs: Option<usize>,
-    keep_going: bool,
-    allow_protected_drift: bool,
-    provenance: bool,
-    config_overrides: &[String],
-    max_memory_mb: u64,
-    max_threads: u32,
-) -> String {
+fn build_remote_run_cmd(staged: &RunStaging) -> String {
+    // Dry-run mirrors the local `build_cli_args` dry-run branch (issue
+    // #1744): a preview subcommand with sample/target filters and config
+    // overrides only — none of the run-only flags are valid there, and the
+    // CLI rejects them.
+    if staged.dry_run {
+        let mut cmd = String::from("oxo-flow dry-run --json workflow.oxoflow --workdir .");
+        if !staged.samples.is_empty() {
+            cmd.push_str(" --samples ");
+            cmd.push_str(&shell_quote(&staged.samples.join(",")));
+        }
+        for target in &staged.targets {
+            cmd.push_str(" -t ");
+            cmd.push_str(&shell_quote(target));
+        }
+        for kv in &staged.config_overrides {
+            cmd.push_str(" --arg=");
+            cmd.push_str(&shell_quote(kv));
+        }
+        cmd.push_str(" > execution.log 2>&1");
+        return cmd;
+    }
     let mut run_cmd = format!(
         "oxo-flow run workflow.oxoflow --workdir .{jobs}",
-        jobs = match max_jobs {
+        jobs = match staged.max_jobs {
             Some(j) => format!(" -j {j}"),
             None => String::new(),
         }
     );
     // Issue #1093 follow-up: forward the failure policy so a cluster run
     // behaves like a local one. Boolean flag (no value) — no shell quoting.
-    if keep_going {
+    if staged.keep_going {
         run_cmd.push_str(" --keep-going");
     }
     // Issue #935: forward the drift-gate escape hatch so a cluster run
     // behaves like a local one — without it, the API answers 200 queued
     // and the remote CLI gate then refuses the run on drift. The flag is
     // boolean (no value), so it needs no shell quoting.
-    if allow_protected_drift {
+    if staged.allow_protected_drift {
         run_cmd.push_str(" --allow-protected-drift");
     }
     // Record output checksums remotely too (issue #276): a cluster run
     // with provenance enabled behaves like a local one — `provenance
     // verify` can audit its outputs after the pull. Boolean flag, no
     // shell quoting.
-    if provenance {
+    if staged.provenance {
         run_cmd.push_str(" --provenance");
     }
     // Issue #1221: forward the declared ceilings so the cluster engine's
     // scheduler pool + budget-feasibility gate size against the same totals
     // the web admitted the run against. Both are numeric CLI flags (no shell
     // metacharacters), so no quoting is needed; `0` = unset → omitted.
-    if max_memory_mb > 0 {
-        run_cmd.push_str(&format!(" --max-memory {max_memory_mb}"));
+    if staged.max_memory_mb > 0 {
+        run_cmd.push_str(&format!(" --max-memory {}", staged.max_memory_mb));
     }
-    if max_threads > 0 {
-        run_cmd.push_str(&format!(" --max-threads {max_threads}"));
+    if staged.max_threads > 0 {
+        run_cmd.push_str(&format!(" --max-threads {}", staged.max_threads));
     }
-    for kv in config_overrides {
+    // Issue #1744: the sample/target filters mirror the local run argv
+    // (`--samples <csv>` / `-t <name>` each). Values are single-quoted:
+    // sample names and rule targets are author-controlled strings.
+    if !staged.samples.is_empty() {
+        run_cmd.push_str(" --samples ");
+        run_cmd.push_str(&shell_quote(&staged.samples.join(",")));
+    }
+    for target in &staged.targets {
+        run_cmd.push_str(" -t ");
+        run_cmd.push_str(&shell_quote(target));
+    }
+    for kv in &staged.config_overrides {
         run_cmd.push_str(" --arg=");
         run_cmd.push_str(&shell_quote(kv));
     }
@@ -882,16 +917,9 @@ pub fn spawn_remote_run(
         // guard unregisters on every return/cancellation.
         let _monitor = monitor;
         let remote_dir = remote_run_dir(&cluster, &run_id);
-        let RunStaging {
-            local_workdir,
-            max_jobs,
-            config_overrides,
-            allow_protected_drift,
-            provenance,
-            keep_going,
-            max_memory_mb,
-            max_threads,
-        } = staged;
+        // Clone the path so the full staging bundle can be handed to
+        // `build_remote_run_cmd` below (issue #1744).
+        let local_workdir = staged.local_workdir.clone();
 
         // The remote CLI writes no local `.exit-code`; a predecessor's
         // record in this reused local workdir must never attribute the
@@ -961,15 +989,7 @@ pub fn spawn_remote_run(
         //    caller passed — equals form survives hyphen-leading values, and
         //    the CLI's declared-key gate still applies remotely.
         let wrapper = format!("run-{run_id}.sh");
-        let run_cmd = build_remote_run_cmd(
-            max_jobs,
-            keep_going,
-            allow_protected_drift,
-            provenance,
-            &config_overrides,
-            max_memory_mb,
-            max_threads,
-        );
+        let run_cmd = build_remote_run_cmd(&staged);
         match remote_exec(&cluster, &launch_script(&remote_dir, &wrapper, &run_cmd)).await {
             Ok(out) if out.code == 0 => {
                 tracing::info!("remote launch for {run_id} (detached): {}", out.for_log())
@@ -1210,14 +1230,38 @@ mod tests {
         }
     }
 
+    /// Minimal staging bundle for the command-shape tests: only fields the
+    /// test sets are non-default.
+    fn staging() -> RunStaging {
+        RunStaging {
+            local_workdir: PathBuf::from("."),
+            max_jobs: None,
+            config_overrides: Vec::new(),
+            allow_protected_drift: false,
+            provenance: false,
+            keep_going: false,
+            dry_run: false,
+            samples: Vec::new(),
+            targets: Vec::new(),
+            max_memory_mb: 0,
+            max_threads: 0,
+        }
+    }
+
     /// Issue #1093 follow-up: the remote wrapper must forward
     /// `--keep-going` exactly when the create request asked for it — parity
     /// with the local executor's `build_cli_args`.
     #[test]
     fn remote_run_cmd_carries_keep_going_only_when_enabled() {
         // Arrange / Act
-        let abort = build_remote_run_cmd(Some(4), false, false, false, &[], 0, 0);
-        let keep = build_remote_run_cmd(Some(4), true, false, false, &[], 0, 0);
+        let abort = staging();
+        let keep = RunStaging {
+            max_jobs: Some(4),
+            keep_going: true,
+            ..staging()
+        };
+        let abort = build_remote_run_cmd(&abort);
+        let keep = build_remote_run_cmd(&keep);
 
         // Assert
         assert!(!abort.contains("--keep-going"), "got: {abort}");
@@ -1233,15 +1277,14 @@ mod tests {
     #[test]
     fn remote_run_cmd_carries_every_boolean_execution_flag() {
         // Arrange / Act — the full staged set arrives in one command.
-        let cmd = build_remote_run_cmd(
-            None,
-            true,
-            true,
-            true,
-            &["k=v".into(), "b=c d".into()],
-            0,
-            0,
-        );
+        let staged = RunStaging {
+            keep_going: true,
+            allow_protected_drift: true,
+            provenance: true,
+            config_overrides: vec!["k=v".into(), "b=c d".into()],
+            ..staging()
+        };
+        let cmd = build_remote_run_cmd(&staged);
 
         // Assert — flags and single-quoted overrides, no `-j` when unset.
         assert!(!cmd.contains(" -j "), "got: {cmd}");
@@ -1261,8 +1304,13 @@ mod tests {
     #[test]
     fn remote_run_cmd_forwards_declared_ceilings_only_when_nonzero() {
         // Arrange / Act
-        let with_ceilings = build_remote_run_cmd(None, false, false, false, &[], 4096, 16);
-        let without = build_remote_run_cmd(None, false, false, false, &[], 0, 0);
+        let with_ceilings = RunStaging {
+            max_memory_mb: 4096,
+            max_threads: 16,
+            ..staging()
+        };
+        let with_ceilings = build_remote_run_cmd(&with_ceilings);
+        let without = build_remote_run_cmd(&staging());
 
         // Assert — nonzero ceilings become numeric flags.
         assert!(
@@ -1281,6 +1329,103 @@ mod tests {
         // Assert — zero means unset: neither flag is emitted.
         assert!(!without.contains("--max-memory"), "got: {without}");
         assert!(!without.contains("--max-threads"), "got: {without}");
+    }
+
+    /// Issue #1744: a remote dry-run mirrors the local dry-run argv — the
+    /// `dry-run --json` subcommand, sample/target filters, and config
+    /// overrides only; every run-only flag is absent (the CLI rejects them
+    /// in dry-run). Values with spaces/apostrophes are single-quoted.
+    #[test]
+    fn remote_dry_run_cmd_matches_local_dry_run_surface() {
+        // Arrange / Act
+        let staged = RunStaging {
+            dry_run: true,
+            max_jobs: Some(4),
+            keep_going: true,
+            allow_protected_drift: true,
+            provenance: true,
+            max_memory_mb: 4096,
+            max_threads: 16,
+            samples: vec!["A 1".into(), "B'2".into()],
+            targets: vec!["my rule".into()],
+            config_overrides: vec!["min_quality=30".into(), "k=a'b c".into()],
+            ..staging()
+        };
+        let cmd = build_remote_run_cmd(&staged);
+
+        // Assert — exact command shape (mirrors executor::build_cli_args).
+        assert_eq!(
+            cmd,
+            "oxo-flow dry-run --json workflow.oxoflow --workdir . \
+             --samples 'A 1,B'\\''2' -t 'my rule' \
+             --arg='min_quality=30' --arg='k=a'\\''b c' \
+             > execution.log 2>&1"
+        );
+        for forbidden in [
+            " -j ",
+            "--keep-going",
+            "--allow-protected-drift",
+            "--provenance",
+            "--max-memory",
+            "--max-threads",
+        ] {
+            assert!(!cmd.contains(forbidden), "run-only flag {forbidden}: {cmd}");
+        }
+    }
+
+    /// Issue #1744: an empty staging bundle still emits a valid run command
+    /// without `--samples`/`-t`; run mode forwards both when present.
+    #[test]
+    fn remote_run_cmd_forwards_samples_and_targets_with_quoting() {
+        // Arrange / Act
+        let bare = build_remote_run_cmd(&staging());
+        let filtered = RunStaging {
+            max_jobs: Some(4),
+            samples: vec!["s1".into(), "A 1".into(), "B'2".into()],
+            targets: vec!["r1".into(), "rule two".into()],
+            ..staging()
+        };
+        let filtered = build_remote_run_cmd(&filtered);
+
+        // Assert — no empty filter flags on the bare command.
+        assert_eq!(
+            bare,
+            "oxo-flow run workflow.oxoflow --workdir . > execution.log 2>&1"
+        );
+        assert!(
+            filtered.contains(" --samples 's1,A 1,B'\\''2'"),
+            "got: {filtered}"
+        );
+        assert!(filtered.contains(" -t 'r1'"), "got: {filtered}");
+        assert!(filtered.contains(" -t 'rule two'"), "got: {filtered}");
+        assert!(filtered.contains(" -j 4"), "got: {filtered}");
+    }
+
+    /// Issue #1744: the rendered dry-run and filtered commands must parse
+    /// as POSIX shell — quoting an apostrophe is easy to break.
+    #[test]
+    fn remote_dry_run_and_filtered_scripts_parse_as_posix_shell() {
+        // Arrange / Act — feed the rendered commands through the wrapper
+        // renderer, exactly as the launch path does.
+        let staged = RunStaging {
+            dry_run: true,
+            samples: vec!["A 1".into(), "B'2".into()],
+            targets: vec!["r'1".into()],
+            config_overrides: vec!["k=a b".into()],
+            ..staging()
+        };
+        let script = launch_script(
+            "oxo-flow-runs/runs/run-1",
+            "run-run-1.sh",
+            &build_remote_run_cmd(&staged),
+        );
+
+        // Assert
+        let status = std::process::Command::new("sh")
+            .args(["-n", "-c", &script])
+            .status()
+            .expect("sh runs");
+        assert!(status.success(), "invalid POSIX shell: {script}");
     }
 
     #[test]

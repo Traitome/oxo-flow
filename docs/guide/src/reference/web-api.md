@@ -1073,10 +1073,14 @@ assets are ignored.
 Execution flags are forwarded to the CLI executor:
 
 - `dry_run: true` spawns the preview subcommand (`oxo-flow dry-run`) —
-  nothing executes; the log shows the would-be plan.
+  nothing executes; the log shows the would-be plan. Cluster (`cluster_id`)
+  runs carry the flag into the remote wrapper command the same way: the
+  remote command becomes `oxo-flow dry-run --json workflow.oxoflow --workdir .`
+  (plus sample/target filters and config overrides, with no run-only flags).
 - `max_jobs` defaults to **4** at this endpoint (the CLI flag itself
-  defaults to 1): an omitted `max_jobs` still spawns the CLI with `-j 4`,
-  which is also the value the resource estimate assumes.
+  defaults to 1): an omitted `max_jobs` still spawns the CLI with `-j 4` —
+  locally and as the remote wrapper's `-j 4` — which is also the value the
+  resource estimate assumes.
 - `keep_going` (boolean, optional, default `false`) maps to
   `--keep-going` (the CLI also accepts `-k`). The default is the
   historical abort-on-required-failure policy: when a required rule
@@ -1090,7 +1094,11 @@ Execution flags are forwarded to the CLI executor:
   and a retry re-executes under the default. Pass `keep_going` on a new
   create request instead.
 - `samples` (array of strings, optional) maps to `--samples` (comma-joined).
-- `targets` (array of strings, optional) maps to `-t` per entry.
+  Cluster (`cluster_id`) runs carry it into the remote wrapper command the
+  same way (shell-quoted).
+- `targets` (array of strings, optional) maps to `-t` per entry. Cluster
+  (`cluster_id`) runs carry it into the remote wrapper command the same way
+  (shell-quoted).
 - `include_files` (object, optional) stages **[[include]] source files**
   alongside the workflow: keys are workflow-relative paths (e.g.
   `envs/clinical/pixi.toml`), values are the file contents. Keys are
@@ -2243,7 +2251,7 @@ loop (tool rounds, validation rounds) as typed events:
 | `progress` | `{round, max_rounds, step, tool, elapsed_ms, prompt_tokens, completion_tokens}` | Structured loop progress, emitted at every phase boundary: `step` is `plan`, `generate`, `tool` (with `tool` naming the running tool), or `validate`. `elapsed_ms` is measured from loop start; token counts are cumulative. Clients render this to distinguish "slow" from "dead". Pipeline mode only. |
 | `tool_call` | `{name, args}` | The model requested a grounded tool call. Pipeline mode only. |
 | `tool_result` | `{name, summary}` | The tool finished; `summary` is a truncated preview (errors ride here too). Pipeline mode only. |
-| `text` | `{chunk}` | One complete round response (token-level streaming is not implemented). In `chat` mode this carries the whole plain-text reply. |
+| `text` | `{chunk}` | One complete round response (token-level streaming is not implemented). Pipeline mode emits it for assistant prose returned alongside tool calls — before the `executing tools` status — as well as for the final reply. In `chat` mode this carries the whole plain-text reply. |
 | `action` | `{action_type, data}` | Structured action — `pipeline_ready` carries the validated TOML and its validation result. Pipeline mode only; chat turns never emit it. |
 | `error` | `{code, message}` | Terminal failure (`CHAT_ERROR`, `AI_NOT_CONFIGURED`, `EMPTY_MESSAGE`). In pipeline mode the loop aborts and its transcript is archived with `outcome: "Failed"` and the reason. |
 | `done` | `{session_id, mode, rounds, prompt_tokens, completion_tokens}` / `{session_id, mode: "chat", message}` | Terminal success marker. Pipeline mode: always sent after `action`, clients stop reading here. Chat mode: `message` repeats the full reply (so a lost `text` frame cannot leave an empty bubble), and the token counters are omitted. The early `EMPTY_MESSAGE` / `AI_NOT_CONFIGURED` error paths also terminate with `{session_id, mode}`. |

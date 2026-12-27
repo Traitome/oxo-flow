@@ -214,14 +214,22 @@ pub(crate) async fn run() -> Result<()> {
     }
     // A background run never executes the workflow in the foreground
     // process, so there is no run summary to write: reject the combination
-    // rather than exit 0 with zero bytes on stdout (audit finding).
-    if cli.json
-        && let Commands::Run {
+    // rather than exit 0 with zero bytes on stdout (audit finding; issue
+    // #1746 extends the same guard to `resume --background`/`--detach`).
+    let background_command = match &cli.command {
+        Commands::Run {
             background: true, ..
-        } = &cli.command
+        } => Some("run --background"),
+        Commands::Resume {
+            background: true, ..
+        } => Some("resume --background"),
+        _ => None,
+    };
+    if cli.json
+        && let Some(name) = background_command
     {
         anyhow::bail!(
-            "`run --background` cannot be combined with --json: the foreground \
+            "`{name}` cannot be combined with --json: the foreground \
              invocation only launches the detached child, so no run summary \
              exists to emit.\n  Drop --json, or run in the foreground to get \
              the machine-readable summary."

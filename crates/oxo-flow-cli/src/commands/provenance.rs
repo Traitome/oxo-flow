@@ -163,6 +163,32 @@ fn with_lock_digest(
     output
 }
 
+/// Add the schema-additive `ignored` / `ignored_files` pair to a
+/// `provenance verify --json` document when the caller supplied `--ignore`
+/// (issue #1463 F3, issue #1745). A verify without the flag keeps its exact
+/// prior bytes. Applied on every JSON emission path — the normal path with
+/// the computed exclusions, and both no-checksum fallbacks with `0` / `[]`.
+fn with_ignored_outputs(
+    mut output: serde_json::Value,
+    supplied: bool,
+    ignored_files: &[String],
+) -> serde_json::Value {
+    if !supplied {
+        return output;
+    }
+    if let Some(verify) = output.get_mut("verify").and_then(|v| v.as_object_mut()) {
+        verify.insert(
+            "ignored".to_string(),
+            serde_json::json!(ignored_files.len()),
+        );
+        verify.insert(
+            "ignored_files".to_string(),
+            serde_json::json!(ignored_files),
+        );
+    }
+    output
+}
+
 /// Pure classification of recorded checksums against disk (unit-testable).
 ///
 /// `cleaned` entries are outputs the engine deleted by design at the end
@@ -883,6 +909,7 @@ pub fn provenance_verify_command(
                         "note": "No stored checksums found. Run workflow with --provenance to enable tracking.",
                     },
                 });
+                let output = with_ignored_outputs(output, !ignore.is_empty(), &[]);
                 let output = with_lock_digest(output, &checkpoint);
                 println!("{}", serde_json::to_string_pretty(&output)?);
             }
@@ -922,6 +949,7 @@ pub fn provenance_verify_command(
                     "note": "No completed rules or checksums found in the checkpoint.",
                 },
             });
+            let output = with_ignored_outputs(output, !ignore.is_empty(), &[]);
             let output = with_lock_digest(output, &checkpoint);
             println!("{}", serde_json::to_string_pretty(&output)?);
         }
@@ -1012,7 +1040,7 @@ pub fn provenance_verify_command(
     // Machine-readable verify result — stdout carries ONLY this document
     // in --json mode (the human report above stays on stderr).
     if json {
-        let mut output = serde_json::json!({
+        let output = serde_json::json!({
             "command": "provenance",
             "verify": {
                 "checkpoint": checkpoint_path.display().to_string(),
@@ -1034,23 +1062,11 @@ pub fn provenance_verify_command(
         // Schema-additive, only when the caller supplied --ignore (same
         // convention as the cost-budget block): a verify without the flag
         // keeps its exact prior bytes.
-        if !ignore.is_empty()
-            && let Some(verify) = output.get_mut("verify").and_then(|v| v.as_object_mut())
-        {
-            verify.insert(
-                "ignored".to_string(),
-                serde_json::json!(ignored_outputs.len()),
-            );
-            verify.insert(
-                "ignored_files".to_string(),
-                serde_json::json!(
-                    ignored_outputs
-                        .iter()
-                        .map(|ignored| ignored.file.clone())
-                        .collect::<Vec<_>>()
-                ),
-            );
-        }
+        let ignored_files: Vec<String> = ignored_outputs
+            .iter()
+            .map(|ignored| ignored.file.clone())
+            .collect();
+        let output = with_ignored_outputs(output, !ignore.is_empty(), &ignored_files);
         let output = with_lock_digest(output, &checkpoint);
         println!("{}", serde_json::to_string_pretty(&output)?);
     }

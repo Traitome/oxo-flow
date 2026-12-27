@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result};
 use colored::Colorize;
-use oxo_flow_ai::agent::events::AgentEvent;
+use oxo_flow_ai::agent::events::{AgentEvent, append_text_round};
 use oxo_flow_ai::agent::orchestrator::Orchestrator;
 use oxo_flow_ai::agent::pipeline_gen::{self, OutputValidator, PipelineGenAgent};
 use oxo_flow_ai::agent::team::{self, TeamProfile};
@@ -519,10 +519,7 @@ pub async fn generate_workflow(
             // Rounds concatenate: keep each round's text on its own line so
             // the line-anchored fence scan cannot glue one round's trailing
             // prose to the next round's opening ```toml fence.
-            if !buf.is_empty() && !buf.ends_with('\n') {
-                buf.push('\n');
-            }
-            buf.push_str(chunk);
+            append_text_round(&mut buf, chunk);
         }
         match e {
             AgentEvent::Status(s) => println!("{} {}", "  •".dimmed(), s),

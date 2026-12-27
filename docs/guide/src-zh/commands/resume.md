@@ -161,7 +161,7 @@ oxo-flow resume .oxo-flow/checkpoint.json --json
 - 恢复前使用 `oxo-flow status` 检查检查点。
 - `when` 门禁记录为 `false` 的规则在恢复横幅中报告为**已跳过**，而非失败；旧检查点中的陈旧失败条目不计入失败总数，而且本次恢复会重新判断门禁。
 - 检查点记录为仍**`running`** 或**中断**的规则（进程在执行中途被终止）在恢复时始终重新运行——其部分输出绝不会通过新鲜度门禁，其已完成下游随之失效。对于**集群**检查点，此规则仅适用于重新附着无法核对的调度器作业；确认完成的作业会被接纳（见 [集群运行：重新附着或放弃](#cluster-runs-re-attach-or-abandon)）。
-- `--background` / `--detach` 分离恢复运行（见 [run 的后台运行部分](run.md#background-runs-background)）。
+- `--background` / `--detach` 分离恢复运行（见 [run 的后台运行部分](run.md#background-runs-background)）。它不能与全局 `--json` 标志一起使用：前台只启动分离的子进程，因此该组合会被**拒绝**（以非零退出并在 stderr 说明原因），与 `run --background --json` 相同。
 
 ## 另见 {#see-also}
 

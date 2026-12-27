@@ -85,9 +85,28 @@ impl Message {
         tool_calls: Vec<ToolCall>,
         reasoning_content: &str,
     ) -> Self {
+        Self::assistant_with_tools_reasoning_content("", tool_calls, reasoning_content)
+    }
+
+    /// Assistant tool-call turn that also carries the model's prose (`content`)
+    /// beside any `reasoning_content` (issue #1749). Models that narrate a plan
+    /// before calling tools return both; dropping the prose weakened
+    /// multi-round coherence and left transcripts incomplete. An absent or
+    /// whitespace-only prose argument is stored as an empty string so no empty
+    /// text block is echoed back to Anthropic (see
+    /// [`push_followup_user_turn`]).
+    pub fn assistant_with_tools_reasoning_content(
+        content: &str,
+        tool_calls: Vec<ToolCall>,
+        reasoning_content: &str,
+    ) -> Self {
         Self {
             role: MessageRole::Assistant,
-            content: String::new(),
+            content: if content.trim().is_empty() {
+                String::new()
+            } else {
+                content.to_string()
+            },
             reasoning_content: Some(reasoning_content.to_string()),
             tool_calls: Some(tool_calls),
             tool_call_id: None,
@@ -304,6 +323,33 @@ pub fn tool_calls_to_openai(tool_calls: &[ToolCall]) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assistant_with_tools_reasoning_content_keeps_prose_and_normalizes_blank() {
+        let calls = vec![ToolCall {
+            id: "call_1".into(),
+            name: "lookup_tool".into(),
+            arguments: "{}".into(),
+        }];
+        let msg = Message::assistant_with_tools_reasoning_content(
+            "Checking the registry first.",
+            calls.clone(),
+            "step by step",
+        );
+        assert_eq!(msg.content, "Checking the registry first.");
+        assert_eq!(msg.reasoning_content.as_deref(), Some("step by step"));
+        assert_eq!(msg.tool_calls.as_ref().map(Vec::len), Some(1));
+
+        // Whitespace-only prose must never be stored as content — an empty
+        // assistant text block is rejected by Anthropic.
+        let blank = Message::assistant_with_tools_reasoning_content("   \n\t", calls.clone(), "");
+        assert!(blank.content.is_empty());
+
+        // Legacy signature keeps an empty content and forwards reasoning.
+        let legacy = Message::assistant_with_tools_and_reasoning(calls, "why");
+        assert!(legacy.content.is_empty());
+        assert_eq!(legacy.reasoning_content.as_deref(), Some("why"));
+    }
 
     #[test]
     fn message_serialization_roundtrip() {

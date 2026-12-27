@@ -403,7 +403,7 @@ pub fn analyze_data_paths(paths: &[String], scope: &std::path::Path) -> Option<s
 // ── Grounded agent loop (real Orchestrator + knowledge tools) ──────────────
 
 use oxo_flow_ai::agent::AgentOutcome;
-use oxo_flow_ai::agent::events::{AgentEvent, AgentEventSink};
+use oxo_flow_ai::agent::events::{AgentEvent, AgentEventSink, append_text_round};
 use oxo_flow_ai::agent::orchestrator::Orchestrator;
 
 /// A live chat-agent run: the SSE handler drains `events` while the loop
@@ -453,9 +453,13 @@ pub fn spawn_chat_agent(
         let mut sink = move |e: AgentEvent| {
             if let AgentEvent::Text(ref chunk) = e {
                 // Lock is held for a push_str only; contention is a single
-                // writer and the post-run read.
+                // writer and the post-run read. Rounds concatenate through
+                // the shared line-separating helper: narrated tool-call
+                // rounds now emit Text too (issue #1749), and a fence opener
+                // in a later round must start its own line for the
+                // line-anchored extraction scan.
                 if let Ok(mut buf) = sink_buffer.lock() {
-                    buf.push_str(chunk);
+                    append_text_round(&mut buf, chunk);
                 }
             }
             if matches!(
