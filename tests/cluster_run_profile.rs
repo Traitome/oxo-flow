@@ -3850,3 +3850,142 @@ shell = "mkdir -p out && cp {input[0]} {output[0]}"
         "cluster run must record the executed rule's input manifest: {ck}"
     );
 }
+
+/// Issue #1786: an SGE job the queue reports as deleting (`dr`) must settle
+/// from the accounting store, not from the queue word. `qacct` says
+/// `exit_status 137` → the rule fails and the run exits non-zero (never
+/// "1 succeeded" with `exit_code: 137` in status.json); the control (a clean
+/// `exit_status 0`) succeeds.
+#[test]
+fn sge_deletion_state_settles_from_qacct_accounting() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(
+        dir.path(),
+        Some(
+            r#"[cluster]
+backend = "sge"
+partition = "all.q"
+max_submitted = 2
+poll_interval = "1s"
+"#,
+        ),
+    );
+    // `setup` writes profiles/slurm.toml; the profile name is the file stem.
+    std::fs::rename(
+        dir.path().join("profiles/slurm.toml"),
+        dir.path().join("profiles/sge.toml"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "sge-deletion"
+
+[[rules]]
+name = "align"
+output = ["out/align.txt"]
+shell = "mkdir -p out && echo aligned > out/align.txt"
+"#,
+    )
+    .unwrap();
+
+    // qsub writes state `dr` and exit_status 137: the queue says "deleting",
+    // the accounting store says the job was killed (SIGKILL → 128 + 9).
+    let out = run_with_env(
+        dir.path(),
+        &["--profile", "sge"],
+        &[("MOCK_SGE_STATE", "dr"), ("MOCK_SGE_QACCT_EXIT", "137")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "a deleting job with exit_status 137 must fail the run:\n{stderr}"
+    );
+    let status = std::fs::read_to_string(
+        dir.path()
+            .join(".oxo-flow/runs/latest/jobs/align/status.json"),
+    )
+    .expect("the rule's status.json must exist");
+    assert!(
+        status.contains(r#""state":"FAILED""#),
+        "the job must not be recorded COMPLETED: {status}"
+    );
+    assert!(
+        status.contains(r#""exit_code":137"#),
+        "the accounting exit code must be preserved: {status}"
+    );
+    let ck: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.path().join(".oxo-flow/checkpoint.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        !ck["completed_rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "align"),
+        "the failed rule must not enter completed_rules: {ck}"
+    );
+
+    // Control: the same deleting state with exit_status 0 is a success.
+    let ok = tempfile::tempdir().unwrap();
+    setup(
+        ok.path(),
+        Some(
+            r#"[cluster]
+backend = "sge"
+partition = "all.q"
+max_submitted = 2
+poll_interval = "1s"
+"#,
+        ),
+    );
+    std::fs::rename(
+        ok.path().join("profiles/slurm.toml"),
+        ok.path().join("profiles/sge.toml"),
+    )
+    .unwrap();
+    std::fs::write(
+        ok.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "sge-deletion-control"
+
+[[rules]]
+name = "align"
+output = ["out/align.txt"]
+shell = "mkdir -p out && echo aligned > out/align.txt"
+"#,
+    )
+    .unwrap();
+    let out = run_with_env(
+        ok.path(),
+        &["--profile", "sge"],
+        &[("MOCK_SGE_STATE", "dr"), ("MOCK_SGE_QACCT_EXIT", "0")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "a deleting job with exit_status 0 must succeed:\n{stderr}"
+    );
+    let status = std::fs::read_to_string(
+        ok.path()
+            .join(".oxo-flow/runs/latest/jobs/align/status.json"),
+    )
+    .expect("the rule's status.json must exist");
+    assert!(
+        status.contains(r#""state":"COMPLETED""#),
+        "the accounting verdict decides the state: {status}"
+    );
+    let ck: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(ok.path().join(".oxo-flow/checkpoint.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        ck["completed_rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "align"),
+        "the completed rule must be recorded: {ck}"
+    );
+}

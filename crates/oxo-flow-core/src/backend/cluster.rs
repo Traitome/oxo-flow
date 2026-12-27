@@ -249,14 +249,16 @@ fn parse_tencent_job_states(stdout: &str) -> HashMap<String, BackendJobStatus> {
 /// (live-queue table rows, `qstat -j` positional pairing, the driver poll) —
 /// the hand-copied versions had already drifted apart (`dr` was Completed in
 /// the table but Unknown in `cluster status`; `Eqw` Failed in two of three).
+///
+/// Deletion states (`d`/`dr`/`dt`/`dR`) are deliberately `Unknown`: the job
+/// left the queue while being torn down, which is not a verdict — the poller
+/// falls through to the accounting store (`qacct`) and the driver reconciles
+/// a polled completion against it (issue #1786).
 fn sge_state(state: &str) -> BackendJobStatus {
     match state {
         "r" | "t" => BackendJobStatus::Running,
         "qw" | "hqw" | "h" | "Rq" | "P" => BackendJobStatus::Pending,
-        // Deletion states: the job left the queue (d = deleting; dr/dt/dR =
-        // deleting after running). The accounting probe refines the verdict
-        // when reachable.
-        "d" | "dr" | "dt" | "dR" => BackendJobStatus::Completed,
+        "d" | "dr" | "dt" | "dR" => BackendJobStatus::Unknown,
         "Eqw" | "E" => BackendJobStatus::Failed,
         _ => BackendJobStatus::Unknown,
     }
@@ -2395,7 +2397,10 @@ impl super::ExecutorBackend for ClusterExecutor {
                 // qstat -j pairs "job_number:" with "state:" lines. For a
                 // finished job the command exits non-zero (it left the
                 // queue) — settle it from accounting instead of aborting
-                // the whole driver on the error.
+                // the whole driver on the error. A deleting job (`d`/`dr`/
+                // `dt`/`dR`) is not a verdict either: `sge_state` maps it to
+                // Unknown and the same accounting probe decides (issue
+                // #1786).
                 let mut statuses = HashMap::new();
                 for id in job_ids {
                     let out = match self.run_cmd("qstat", &["-j", id]).await {
@@ -2422,6 +2427,17 @@ impl super::ExecutorBackend for ClusterExecutor {
                         }
                     }
                     if let Some(n) = number {
+                        if state == BackendJobStatus::Unknown {
+                            // A deletion state (or an unrecognised word):
+                            // ask the accounting store; an Unknown answer
+                            // simply leaves the job in flight for the
+                            // driver's unknown-settlement guard.
+                            if let Some(rec) = self.terminal_status(&n).await
+                                && rec.status != BackendJobStatus::Unknown
+                            {
+                                state = rec.status;
+                            }
+                        }
                         statuses.insert(n, state);
                     }
                 }
@@ -6628,10 +6644,12 @@ ru_maxrss 262144\ncpu 164\n";
         assert_eq!(sge_state("h"), BackendJobStatus::Pending);
         assert_eq!(sge_state("Rq"), BackendJobStatus::Pending);
         assert_eq!(sge_state("P"), BackendJobStatus::Pending);
-        assert_eq!(sge_state("d"), BackendJobStatus::Completed);
-        assert_eq!(sge_state("dr"), BackendJobStatus::Completed);
-        assert_eq!(sge_state("dt"), BackendJobStatus::Completed);
-        assert_eq!(sge_state("dR"), BackendJobStatus::Completed);
+        // Issue #1786: deletion states are not a verdict — the job left the
+        // queue while being torn down; the accounting probe decides.
+        assert_eq!(sge_state("d"), BackendJobStatus::Unknown);
+        assert_eq!(sge_state("dr"), BackendJobStatus::Unknown);
+        assert_eq!(sge_state("dt"), BackendJobStatus::Unknown);
+        assert_eq!(sge_state("dR"), BackendJobStatus::Unknown);
         assert_eq!(sge_state("Eqw"), BackendJobStatus::Failed);
         assert_eq!(sge_state("E"), BackendJobStatus::Failed);
         assert_eq!(sge_state("weird"), BackendJobStatus::Unknown);
@@ -6643,7 +6661,7 @@ ru_maxrss 262144\ncpu 164\n";
             &["42".to_string()],
             "job_number: 42\nstate: dr\n",
         );
-        assert_eq!(report[0].1, BackendJobStatus::Completed);
+        assert_eq!(report[0].1, BackendJobStatus::Unknown);
     }
 
     #[test]
@@ -6892,6 +6910,55 @@ ru_maxrss 262144\ncpu 164\n";
 mod placement_probe_tests {
     use super::*;
     use crate::backend::ExecutorBackend;
+
+    /// Issue #1786: a deleting SGE job (`dr`) is not settled as Completed
+    /// from the queue word — the poller consults `qacct` and reports the
+    /// accounting verdict (Failed when `exit_status` is non-zero).
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn sge_deletion_state_polls_from_accounting() {
+        let bin = tempfile::tempdir().unwrap();
+        write_scheduler_shim(
+            bin.path(),
+            "qstat",
+            "printf 'job_number: 42\\nstate: dr\\n'",
+        );
+        write_scheduler_shim(
+            bin.path(),
+            "qacct",
+            "printf 'jobnumber 42\\nexit_status 137\\nru_wallclock 2.000000\\nru_maxrss 1024.000000\\ncpu 0.500000\\n'",
+        );
+        let exec = ClusterExecutor::new(ClusterBackend::Sge, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf());
+        let statuses = exec.poll(&["42".to_string()]).await.unwrap();
+        assert_eq!(
+            statuses.get("42"),
+            Some(&BackendJobStatus::Failed),
+            "a deleting job with a non-zero accounting exit must poll as Failed: {statuses:?}"
+        );
+
+        // Control: the same deleting state with a clean accounting exit is
+        // Completed — the verdict comes from the store, not the queue word.
+        let ok_bin = tempfile::tempdir().unwrap();
+        write_scheduler_shim(
+            ok_bin.path(),
+            "qstat",
+            "printf 'job_number: 43\\nstate: dr\\n'",
+        );
+        write_scheduler_shim(
+            ok_bin.path(),
+            "qacct",
+            "printf 'jobnumber 43\\nexit_status 0\\nru_wallclock 2.000000\\n'",
+        );
+        let exec = ClusterExecutor::new(ClusterBackend::Sge, cluster_config())
+            .with_scheduler_dir(ok_bin.path().to_path_buf());
+        let statuses = exec.poll(&["43".to_string()]).await.unwrap();
+        assert_eq!(
+            statuses.get("43"),
+            Some(&BackendJobStatus::Completed),
+            "a deleting job with exit_status 0 settles Completed: {statuses:?}"
+        );
+    }
 
     fn cluster_config() -> ClusterJobConfig {
         ClusterJobConfig {

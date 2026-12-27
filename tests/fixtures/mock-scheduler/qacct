@@ -1,0 +1,32 @@
+#!/bin/bash
+# Mock SGE qacct — answers `qacct -j <id>` with the `<key><padding><value>`
+# pairs `parse_accounting` reads. Exit status and wallclock come from
+# jobs/<id>/exit_code (default MOCK_SGE_QACCT_EXIT, then 137) so a test can
+# model a killed job vs a clean one.
+#
+# Test knobs:
+#   MOCK_SGE_QACCT_EXIT  exit_status for every job (default: file, then 137)
+#   MOCK_SGE_QACCT_FAIL  non-zero to make qacct fail (unknown accounting)
+set -eu
+if [ "${MOCK_SGE_QACCT_FAIL:-0}" != "0" ]; then
+  echo "qacct: error: job not found" >&2
+  exit 1
+fi
+dir="${MOCK_SCHEDULER_DIR:?MOCK_SCHEDULER_DIR not set}"
+id=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -j) id="$2"; shift 2;;
+    *) shift;;
+  esac
+done
+code="${MOCK_SGE_QACCT_EXIT:-}"
+if [ -z "$code" ] && [ -n "$id" ] && [ -f "$dir/jobs/$id/exit_code" ]; then
+  code=$(cat "$dir/jobs/$id/exit_code")
+fi
+code="${code:-137}"
+printf 'jobnumber %s\n' "${id:-0}"
+printf 'exit_status %s\n' "$code"
+printf 'ru_wallclock 2.000000\n'
+printf 'ru_maxrss 1024.000000\n'
+printf 'cpu 0.500000\n'

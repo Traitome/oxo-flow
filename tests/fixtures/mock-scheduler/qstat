@@ -1,0 +1,28 @@
+#!/bin/bash
+# Mock SGE qstat — answers `qstat -j <id>` with the `job_number:`/`state:`
+# line pair the driver polls. The state comes from jobs/<id>/state (default
+# dr = deleting), or MOCK_SGE_STATE for every job.
+#
+# Test knobs:
+#   MOCK_SGE_STATE         state word printed for every id (default: file)
+#   MOCK_SGE_QSTAT_EXIT    exit code of the invocation (default 0)
+set -eu
+dir="${MOCK_SCHEDULER_DIR:?MOCK_SCHEDULER_DIR not set}"
+id=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -j) id="$2"; shift 2;;
+    *) shift;;
+  esac
+done
+state="${MOCK_SGE_STATE:-}"
+if [ -z "$state" ] && [ -n "$id" ] && [ -f "$dir/jobs/$id/state" ]; then
+  state=$(cat "$dir/jobs/$id/state")
+fi
+state="${state:-dr}"
+if [ -n "$id" ]; then
+  printf 'job_number: %s\nstate: %s\n' "$id" "$state"
+else
+  printf 'job-ID  prior  name  user  state\n'
+fi
+exit "${MOCK_SGE_QSTAT_EXIT:-0}"

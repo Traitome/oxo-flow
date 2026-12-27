@@ -139,6 +139,8 @@ P1 验收测试（`tests/cluster_backend.rs`）断言核心声明：
 
 会计数据在作业落定时每作业读取一次，而非每次轮询读取，同时供给运行目录和检查点基准——见[完成作业记录什么](../commands/run.md#what-a-finished-job-records)。后端只报告其存储可证明内容：SLURM 从 `sacct` 读取退出码、耗时、峰值 RSS 和总 CPU（峰值内存来自 step 行，SLURM 将其置于该处——allocation 行为空），PBS 和 SGE 报告等价 `resources_used` / `ru_*` 字段，LSF 仅报告状态。
 
+轮询得到的判决并非最终结论：驱动在落定前会把轮询到的完成态与会计存储对账。SGE 的删除状态（`d`、`dr`、`dt`、`dR`）不是判决——`qstat` 将其报告为 `unknown`，轮询器随后向 `qacct` 查询作业的终态。若作业轮询为完成但会计记录显示失败或取消（或报告了非零退出码），作业按失败/取消落定，并在 `skip_reason` 中注明会计判决——运行绝不会在会计退出码非零时记为 `Success`。`cluster status` 使用同一状态表，因此正在删除的作业在那里同样显示 `unknown`。
+
 ### 资源会计覆盖 {#resource-accounting-coverage}
 
 规范化 `oxo-flow.resource-ledger/v1` 文档（`oxo-flow report

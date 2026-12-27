@@ -3198,6 +3198,242 @@ fn completed_job_without_accounting_reports_unknown_exit_code() {
     );
 }
 
+/// Issue #1786: a polled `Completed` is reconciled against the accounting
+/// record — a Failed/Cancelled accounting verdict wins, and a Completed
+/// record carrying a non-zero exit code fails closed to Failed. Every other
+/// polled state passes through unchanged.
+#[test]
+fn reconcile_verdict_table() {
+    use super::settle::reconcile_verdict;
+    let rec = |status, exit_code| TerminalRecord {
+        status,
+        exit_code,
+        ..TerminalRecord::default()
+    };
+    // Completed + Failed → Failed (e.g. SGE deletion state with exit_status 137).
+    assert_eq!(
+        reconcile_verdict(
+            BackendJobStatus::Completed,
+            Some(&rec(BackendJobStatus::Failed, Some(137)))
+        ),
+        BackendJobStatus::Failed
+    );
+    // Completed + Failed without an exit code still fails.
+    assert_eq!(
+        reconcile_verdict(
+            BackendJobStatus::Completed,
+            Some(&rec(BackendJobStatus::Failed, None))
+        ),
+        BackendJobStatus::Failed
+    );
+    // Completed + Cancelled → Cancelled.
+    assert_eq!(
+        reconcile_verdict(
+            BackendJobStatus::Completed,
+            Some(&rec(BackendJobStatus::Cancelled, None))
+        ),
+        BackendJobStatus::Cancelled
+    );
+    // Completed + Completed(exit 0) → Completed.
+    assert_eq!(
+        reconcile_verdict(
+            BackendJobStatus::Completed,
+            Some(&rec(BackendJobStatus::Completed, Some(0)))
+        ),
+        BackendJobStatus::Completed
+    );
+    // Completed + Completed(no exit code) → Completed (unknown is not 0, but
+    // it is not evidence against the queue's completion either).
+    assert_eq!(
+        reconcile_verdict(
+            BackendJobStatus::Completed,
+            Some(&rec(BackendJobStatus::Completed, None))
+        ),
+        BackendJobStatus::Completed
+    );
+    // Completed + Completed(exit 7) → Failed: never Success with a non-zero code.
+    assert_eq!(
+        reconcile_verdict(
+            BackendJobStatus::Completed,
+            Some(&rec(BackendJobStatus::Completed, Some(7)))
+        ),
+        BackendJobStatus::Failed
+    );
+    // Completed + Unknown accounting status → Completed.
+    assert_eq!(
+        reconcile_verdict(
+            BackendJobStatus::Completed,
+            Some(&rec(BackendJobStatus::Unknown, None))
+        ),
+        BackendJobStatus::Completed
+    );
+    // Completed + no accounting record → Completed.
+    assert_eq!(
+        reconcile_verdict(BackendJobStatus::Completed, None),
+        BackendJobStatus::Completed
+    );
+    // Every other polled state is unchanged, whatever the accounting says.
+    for polled in [
+        BackendJobStatus::Failed,
+        BackendJobStatus::Cancelled,
+        BackendJobStatus::Pending,
+        BackendJobStatus::Running,
+        BackendJobStatus::Unknown,
+    ] {
+        assert_eq!(
+            reconcile_verdict(polled, Some(&rec(BackendJobStatus::Completed, Some(0)))),
+            polled,
+            "polled {polled:?} must pass through unchanged"
+        );
+        assert_eq!(
+            reconcile_verdict(polled, Some(&rec(BackendJobStatus::Failed, Some(9)))),
+            polled,
+            "polled {polled:?} must pass through unchanged"
+        );
+    }
+}
+
+/// Issue #1786: a job the poller reports `Completed` whose accounting record
+/// says `Failed` with exit code 137 must settle `Failed` (never `Success`),
+/// with the status file saying FAILED and the exit code preserved.
+#[test]
+fn polled_completed_reconciled_to_failed_by_accounting_status() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("solo", 0)]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Completed).with_accounting(
+            "job-1",
+            TerminalRecord {
+                status: BackendJobStatus::Failed,
+                exit_code: Some(137),
+                ..TerminalRecord::default()
+            },
+        ),
+    );
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 0,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: None,
+            },
+        ))
+        .unwrap();
+    let rec = records
+        .iter()
+        .find(|r| r.rule == "solo")
+        .expect("the solo record must be settled");
+    assert_eq!(rec.status, JobStatus::Failed, "{rec:?}");
+    assert_eq!(rec.exit_code, Some(137), "{rec:?}");
+    assert!(
+        rec.skip_reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("accounting verdict failed"),
+        "the skip_reason must name the accounting verdict: {rec:?}"
+    );
+    let status = std::fs::read_to_string(fx.run_dir.path().join("jobs/solo/status.json")).unwrap();
+    assert!(status.contains(r#""state":"FAILED""#), "{status}");
+    assert!(status.contains(r#""exit_code":137"#), "{status}");
+    let ev = events(&fx);
+    assert!(
+        ev.iter().any(|e| e["t"] == "FAILED" && e["rule"] == "solo"),
+        "{ev:?}"
+    );
+    assert!(
+        !ev.iter()
+            .any(|e| e["t"] == "COMPLETED" && e["rule"] == "solo"),
+        "a reconciled failure must never emit a success event: {ev:?}"
+    );
+}
+
+/// Issue #1786: `Completed` + `Completed(exit 7)` is an inconsistent store
+/// (a job that exited 7 is not a success) — fail closed to Failed and name
+/// the conflict instead of recording Success with a non-zero exit code.
+#[test]
+fn polled_completed_with_nonzero_accounting_exit_fails_closed() {
+    let fx = setup();
+    let mut plan = priority_plan(fx.workdir.path(), &[("solo", 0)]);
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let backend = Arc::new(
+        MockBackend::new(true, BackendJobStatus::Completed).with_accounting(
+            "job-1",
+            TerminalRecord {
+                status: BackendJobStatus::Completed,
+                exit_code: Some(7),
+                ..TerminalRecord::default()
+            },
+        ),
+    );
+    let d = BackendDriver::new(
+        backend,
+        DriverConfig {
+            max_submitted: 1,
+            max_array_size: 0,
+            no_arrays: true,
+            poll_interval: std::time::Duration::from_millis(5),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: false,
+        },
+    );
+    let records = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: fx.run_dir.path(),
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: None,
+            },
+        ))
+        .unwrap();
+    let rec = records
+        .iter()
+        .find(|r| r.rule == "solo")
+        .expect("the solo record must be settled");
+    assert_eq!(rec.status, JobStatus::Failed, "{rec:?}");
+    assert_eq!(rec.exit_code, Some(7), "{rec:?}");
+    assert!(
+        rec.skip_reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("conflicts with polled completed"),
+        "the skip_reason must name the accounting conflict: {rec:?}"
+    );
+}
+
 #[test]
 fn terminal_resources_carry_scheduler_cpu_and_source() {
     // Review I5/I6 + re-review N2: the resource bundle is built for

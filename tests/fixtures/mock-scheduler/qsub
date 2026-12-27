@@ -1,0 +1,37 @@
+#!/bin/bash
+# Mock SGE qsub — records the submitted script under $MOCK_SCHEDULER_DIR/jobs/<id>
+# and prints the SGE submission sentence (`Your job <id> ("<name>") has been
+# submitted`) that `parse_job_id` reads.
+#
+# Test knobs:
+#   MOCK_SGE_STATE   state written to jobs/<id>/state (default: r)
+#   MOCK_SGE_EXIT    exit_status written to jobs/<id>/exit_code (default: 0)
+#   $dir/fail-submit fail every submission with a scheduler-looking error
+set -eu
+dir="${MOCK_SCHEDULER_DIR:?MOCK_SCHEDULER_DIR not set}"
+mkdir -p "$dir/jobs"
+script=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -N|-q|-l|-m|-M|-o|-e|-S|-pe|-wd|-t) shift 2;;
+    -*) shift;;
+    *) script="$1"; shift;;
+  esac
+done
+printf '%s\n' "$*" >> "$dir/qsub-calls.log"
+if [ -f "$dir/fail-submit" ]; then
+  echo "qsub: error: submission failed: allocation failure" >&2
+  exit 1
+fi
+[ -n "$script" ] || { echo "qsub: error: no script" >&2; exit 1; }
+case "$script" in
+  /*) ;;
+  *) script="$(pwd)/$script" ;;
+esac
+id=$(find "$dir/jobs" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l | tr -d ' ')
+id=$((id + 1))
+mkdir -p "$dir/jobs/$id"
+echo "${MOCK_SGE_STATE:-r}" > "$dir/jobs/$id/state"
+echo "${MOCK_SGE_EXIT:-0}" > "$dir/jobs/$id/exit_code"
+cp "$script" "$dir/jobs/$id/job.sh"
+echo "Your job $id (\"$(basename "$script")\") has been submitted"

@@ -324,6 +324,16 @@ rows, which is where SLURM puts it — the allocation row leaves it blank), PBS
 and SGE report the equivalent `resources_used` / `ru_*` fields, and LSF
 reports state alone.
 
+A polled verdict is not the final word: the driver reconciles a polled
+completion against the accounting store before settling it. SGE deletion
+states (`d`, `dr`, `dt`, `dR`) are not a verdict — `qstat` reports them as
+`unknown`, and the poller then asks `qacct` for the job's terminal status.
+When a job polls as completed but accounting says failed or cancelled (or
+reports a non-zero exit code), the job settles as failed/cancelled with an
+`skip_reason` naming the accounting verdict — a run never records `Success`
+with a non-zero accounting exit code. `cluster status` uses the same state
+table, so a deleting job shows `unknown` there too.
+
 ### Resource accounting coverage
 
 The normalized `oxo-flow.resource-ledger/v1` document (`oxo-flow report

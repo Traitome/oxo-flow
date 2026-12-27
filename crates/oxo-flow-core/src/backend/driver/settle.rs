@@ -325,7 +325,7 @@ impl RunState<'_, '_> {
                     let _ = std::fs::remove_file(path);
                 }
             }
-            for (job_id, f, status) in settled {
+            for (job_id, f, polled_status) in settled {
                 // Issue #1663: the job is terminal — release this array
                 // element from its placement reservation (array chunk
                 // reservations are refcounted and freed after the last
@@ -333,6 +333,30 @@ impl RunState<'_, '_> {
                 if let Some(placement) = &f.placement {
                     driver.backend.release_placement(placement).await;
                 }
+                // Issue #1786: the live poller's queue word is the first
+                // verdict, not necessarily the last. A `Completed` report
+                // is reconciled against the RAW accounting record (the
+                // stripped array copy below withholds the aggregate exit
+                // code, but the store still knows the job's fate): a
+                // Failed/Cancelled accounting verdict — or a non-zero
+                // exit code — wins, so a rule is never recorded as
+                // Success alongside a non-zero accounting exit code.
+                let raw_acct = accounting.get(&job_id);
+                let status = reconcile_verdict(polled_status, raw_acct);
+                let acct_override = (status != polled_status).then(|| match raw_acct {
+                    Some(acct) if acct.status == BackendJobStatus::Completed => format!(
+                        "accounting exit code {} conflicts with polled {} — settled as {}",
+                        acct.exit_code
+                            .map_or_else(|| "unknown".to_string(), |code| code.to_string()),
+                        polled_status.label(),
+                        status.label()
+                    ),
+                    _ => format!(
+                        "accounting verdict {} overrides polled {}",
+                        status.label(),
+                        polled_status.label()
+                    ),
+                });
                 // Array elements on a base-only backend (PBS/LSF/SGE)
                 // carry an aggregate verdict, not an independently
                 // observed one: this adapter's poll invocations see only
@@ -347,12 +371,16 @@ impl RunState<'_, '_> {
                 // how long this element ran. Cloud backends poll
                 // elements directly and never set this.
                 let base_only_array = (!direct && f.array_base.is_some()).then(|| {
-                    format!(
+                    let mut reason = format!(
                         "array base {} verdict {}: per-element outcome unavailable from {}",
                         f.array_base.as_deref().unwrap_or_default(),
                         status.label(),
                         driver.backend.name()
-                    )
+                    );
+                    if let Some(note) = &acct_override {
+                        reason.push_str(&format!("; {note}"));
+                    }
+                    reason
                 });
                 // On a base-only backend the accounting record read for
                 // an ARRAY ELEMENT is the whole array's aggregate. Its
@@ -608,6 +636,15 @@ impl RunState<'_, '_> {
                         }
                     }
                     BackendJobStatus::Failed => {
+                        // Issue #1786: a Failed verdict reached by
+                        // reconciliation (a polled Completed whose
+                        // accounting record says Failed) is named in
+                        // `skip_reason` even outside the base-only array
+                        // path, so the record says why it is not Success.
+                        let skip_reason = match &base_only_array {
+                            Some(reason) => Some(reason.clone()),
+                            None => acct_override.clone(),
+                        };
                         cancel_on_error!(write_status_full(
                             &opts.run_dir.join("jobs").join(sanitize(&f.rule)),
                             &job_id,
@@ -666,7 +703,7 @@ impl RunState<'_, '_> {
                                 opts.sensitive_values,
                             )),
                             retries: 0,
-                            skip_reason: base_only_array.clone(),
+                            skip_reason,
                             max_rss_mb: acct.as_ref().and_then(|a| a.max_rss_mb),
                             cpu_seconds: acct
                                 .as_ref()
@@ -728,6 +765,7 @@ impl RunState<'_, '_> {
                             } else {
                                 base_only_array
                                     .clone()
+                                    .or_else(|| acct_override.clone())
                                     .unwrap_or_else(|| "cancelled".into())
                             }),
                             max_rss_mb: acct.as_ref().and_then(|a| a.max_rss_mb),
@@ -770,6 +808,39 @@ impl RunState<'_, '_> {
         }
 
         Ok(settled_this_round)
+    }
+}
+
+/// Reconcile the live poller's terminal verdict against the accounting
+/// store's record (issue #1786).
+///
+/// The queue word is the first verdict, not necessarily the last: SGE
+/// deletion states (`d`/`dr`/`dt`/`dR`) mean the job left the queue while
+/// being torn down, and a scheduler can report a job gone while the
+/// accounting store proves it failed (SIGKILL → `exit_status 137`) or was
+/// cancelled. A polled [`BackendJobStatus::Completed`] therefore yields to
+/// an accounting `Failed`/`Cancelled` verdict, and to a `Completed` record
+/// whose exit code is non-zero — a rule must never record `Success`
+/// alongside a non-zero accounting exit code. Every other polled state is
+/// returned unchanged. An accounting `Unknown` (or a missing record) is
+/// not evidence against a polled completion and leaves it `Completed`.
+pub(super) fn reconcile_verdict(
+    polled: BackendJobStatus,
+    acct: Option<&TerminalRecord>,
+) -> BackendJobStatus {
+    if polled != BackendJobStatus::Completed {
+        return polled;
+    }
+    let Some(acct) = acct else {
+        return polled;
+    };
+    match acct.status {
+        BackendJobStatus::Failed => BackendJobStatus::Failed,
+        BackendJobStatus::Cancelled => BackendJobStatus::Cancelled,
+        BackendJobStatus::Completed if acct.exit_code.is_some_and(|code| code != 0) => {
+            BackendJobStatus::Failed
+        }
+        _ => polled,
     }
 }
 
