@@ -68,6 +68,17 @@ pub fn parse_job_id(backend: &ClusterBackend, stdout: &str, stderr: &str) -> Res
             if !out.is_empty() && out.chars().all(|c| c.is_ascii_digit()) {
                 return Ok(out.to_string()); // --parsable
             }
+            // `--parsable` with a cluster name configured prints
+            // `<jobid>;<cluster>` (issue #1792) — the numeric head is the
+            // job id. Any other `;`-shaped text that has no all-digit field
+            // falls through to the sentence fallback / error.
+            if let Some(id) = out
+                .split(';')
+                .map(str::trim)
+                .find(|field| !field.is_empty() && field.chars().all(|c| c.is_ascii_digit()))
+            {
+                return Ok(id.to_string());
+            }
             parse_with_regex(r"Submitted batch job (\d+)", stderr.trim())
         }
         ClusterBackend::Pbs => {
@@ -3517,7 +3528,15 @@ fn parse_sacct<'a>(text: &'a str) -> Option<TerminalRecord> {
     // The same state vocabulary the live poller maps in `parse_status_line`:
     // a job must not settle as Failed through one path and Unknown through
     // the other depending on whether squeue still had it.
-    let status = match state_text.split_whitespace().next().unwrap_or(state_text) {
+    let state_word = state_text
+        .split_whitespace()
+        .next()
+        .unwrap_or(state_text)
+        // sacct marks a state whose reason was truncated with a trailing `+`
+        // (`CANCELLED+`, `COMPLETED+`; issue #1792) — mirror `parse_scontrol`'s
+        // trim so the same job does not parse as Unknown through sacct.
+        .trim_end_matches('+');
+    let status = match state_word {
         "COMPLETED" => BackendJobStatus::Completed,
         "FAILED" | "TIMEOUT" | "OUT_OF_MEMORY" | "NODE_FAIL" | "BOOT_FAIL" => {
             BackendJobStatus::Failed
@@ -4102,6 +4121,13 @@ mod tests {
             parse_job_id(&ClusterBackend::Slurm, "12345\n", "").unwrap(),
             "12345"
         );
+        // Issue #1792: `--parsable` with a cluster name prints `<id>;<cluster>`.
+        assert_eq!(
+            parse_job_id(&ClusterBackend::Slurm, "12345;clusterA\n", "").unwrap(),
+            "12345"
+        );
+        // A semicolon-shaped non-id still errors (no sentence fallback hit).
+        assert!(parse_job_id(&ClusterBackend::Slurm, "foo;bar", "").is_err());
     }
 
     #[test]
@@ -6561,9 +6587,15 @@ mod accounting_tests {
             let rec = parse_accounting(&ClusterBackend::Slurm, &row(state)).unwrap();
             assert_eq!(rec.status, BackendJobStatus::Failed, "{state}");
         }
-        for state in ["CANCELLED by 1001", "PREEMPTED"] {
+        for state in ["CANCELLED by 1001", "PREEMPTED", "CANCELLED+"] {
             let rec = parse_accounting(&ClusterBackend::Slurm, &row(state)).unwrap();
             assert_eq!(rec.status, BackendJobStatus::Cancelled, "{state}");
+        }
+        // Issue #1792: sacct truncates a state with a trailing `+` when the
+        // reason column is cut (`COMPLETED+`); the state must still settle.
+        for state in ["COMPLETED", "COMPLETED+"] {
+            let rec = parse_accounting(&ClusterBackend::Slurm, &row(state)).unwrap();
+            assert_eq!(rec.status, BackendJobStatus::Completed, "{state}");
         }
         // Non-terminal states keep the job in flight.
         for state in ["RUNNING", "PENDING"] {

@@ -52,10 +52,10 @@ pub trait ExecutorBackend: Send + Sync {
 
 首个实现 `ClusterExecutor`（SLURM/PBS/SGE/LSF，后扩展 k8s 和 AWS/GCP/腾讯 Batch 后端）使用既有指令生成器（`core/cluster.rs`，未改）渲染脚本并执行真实提交与跟踪：
 
-- `submit`——SLURM 用 `sbatch --parsable <script>`（stdout 为裸作业 ID，修复旧包装脚本的 `--dependency=afterok:Submitted batch job N` 陷阱）；PBS 输出裸 ID；SGE/LSF ID 从提交语句解析。所有 ID 捕获共用 `parse_job_id`，状态行解析共用 `parse_status_line`，包括 `12345_12` 等数组元素。
+- `submit`——SLURM 用 `sbatch --parsable <script>`（stdout 为裸作业 ID，或配置了集群名时的 `<jobid>;<cluster>`——取数字头——修复旧包装脚本的 `--dependency=afterok:Submitted batch job N` 陷阱）；PBS 输出裸 ID；SGE/LSF ID 从提交语句解析。所有 ID 捕获共用 `parse_job_id`，状态行解析共用 `parse_status_line`，包括 `12345_12` 等数组元素。
 - `poll`——`squeue -j <ids> --noheader -o "%i|%T"` 及各后端等价命令。PBS 与 LSF 的按 ID 列表与 `cluster status` 共用同一调用表（`qstat -x <ids>` / `bjobs -a <ids>`）；即使调度器以非零状态退出，轮询器也会解析 stdout 行：在运行/已结束混合 ID 列表下，OpenPBS `qstat` 会以 35 退出、`bjobs` 会以 1 退出，但仍打印在运行的行——这是正常轮询，而非空答案。只有启动失败或非零退出且无任何可解析行时，这些 ID 才对会计探测保持缺席。
 - `cancel` / `logs`——`scancel` / 调度器记录（`sacct` 及等价命令；`cluster logs` 在 SLURM 上另回退至 `scontrol show
-  job`）。
+  job`）。`sacct` 状态若带截断标记（`+`，如 `CANCELLED+` / `COMPLETED+`），按同一状态词落定。
 
 ## `BackendDriver` {#backenddriver}
 
