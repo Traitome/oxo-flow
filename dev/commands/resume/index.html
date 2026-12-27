@@ -5932,7 +5932,10 @@ empty stdout.</p>
   reconcile; a job confirmed completed is adopted instead (see
   <a href="#cluster-runs-re-attach-or-abandon">Cluster runs: re-attach or abandon</a>).</li>
 <li><code>--background</code> / <code>--detach</code> detaches the resumed run (see
-  <a href="../run/#background-runs-background">run's Background runs section</a>).</li>
+  <a href="../run/#background-runs-background">run's Background runs section</a>).
+  It cannot be combined with the global <code>--json</code> flag: the foreground only
+  launches the detached child, so the combination is <strong>rejected</strong> (nonzero
+  exit with the reason on stderr), the same as <code>run --background --json</code>.</li>
 </ul>
 <h2 id="see-also">See Also<a class="headerlink" href="#see-also" title="Permanent link">#</a></h2>
 <ul>

@@ -8370,10 +8370,14 @@ assets are ignored.</p>
 <p>Execution flags are forwarded to the CLI executor:</p>
 <ul>
 <li><code>dry_run: true</code> spawns the preview subcommand (<code>oxo-flow dry-run</code>) —
-  nothing executes; the log shows the would-be plan.</li>
+  nothing executes; the log shows the would-be plan. Cluster (<code>cluster_id</code>)
+  runs carry the flag into the remote wrapper command the same way: the
+  remote command becomes <code>oxo-flow dry-run --json workflow.oxoflow --workdir .</code>
+  (plus sample/target filters and config overrides, with no run-only flags).</li>
 <li><code>max_jobs</code> defaults to <strong>4</strong> at this endpoint (the CLI flag itself
-  defaults to 1): an omitted <code>max_jobs</code> still spawns the CLI with <code>-j 4</code>,
-  which is also the value the resource estimate assumes.</li>
+  defaults to 1): an omitted <code>max_jobs</code> still spawns the CLI with <code>-j 4</code> —
+  locally and as the remote wrapper's <code>-j 4</code> — which is also the value the
+  resource estimate assumes.</li>
 <li><code>keep_going</code> (boolean, optional, default <code>false</code>) maps to
   <code>--keep-going</code> (the CLI also accepts <code>-k</code>). The default is the
   historical abort-on-required-failure policy: when a required rule
@@ -8386,8 +8390,12 @@ assets are ignored.</p>
   does not re-apply it: the runs row does not persist the failure policy,
   and a retry re-executes under the default. Pass <code>keep_going</code> on a new
   create request instead.</li>
-<li><code>samples</code> (array of strings, optional) maps to <code>--samples</code> (comma-joined).</li>
-<li><code>targets</code> (array of strings, optional) maps to <code>-t</code> per entry.</li>
+<li><code>samples</code> (array of strings, optional) maps to <code>--samples</code> (comma-joined).
+  Cluster (<code>cluster_id</code>) runs carry it into the remote wrapper command the
+  same way (shell-quoted).</li>
+<li><code>targets</code> (array of strings, optional) maps to <code>-t</code> per entry. Cluster
+  (<code>cluster_id</code>) runs carry it into the remote wrapper command the same way
+  (shell-quoted).</li>
 <li><code>include_files</code> (object, optional) stages <strong>[[include]] source files</strong>
   alongside the workflow: keys are workflow-relative paths (e.g.
   <code>envs/clinical/pixi.toml</code>), values are the file contents. Keys are
@@ -9430,7 +9438,7 @@ loop (tool rounds, validation rounds) as typed events:</p>
 <tr>
 <td><code>text</code></td>
 <td><code>{chunk}</code></td>
-<td>One complete round response (token-level streaming is not implemented). In <code>chat</code> mode this carries the whole plain-text reply.</td>
+<td>One complete round response (token-level streaming is not implemented). Pipeline mode emits it for assistant prose returned alongside tool calls — before the <code>executing tools</code> status — as well as for the final reply. In <code>chat</code> mode this carries the whole plain-text reply.</td>
 </tr>
 <tr>
 <td><code>action</code></td>

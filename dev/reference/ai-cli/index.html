@@ -6921,7 +6921,7 @@ record is in <code>eval/frontier/</code>.</p>
 </tr>
 <tr>
 <td><code>OLLAMA_HOST</code></td>
-<td>Ollama server address (explicit opt-in — no key needed)</td>
+<td>Ollama server address (explicit opt-in — no key needed); normalization inspects the URL path only, so hostnames containing <code>chat</code> or <code>v1</code> are not mistaken for routes</td>
 <td>— (unset = no detection; a bare host normalizes to <code>&lt;host&gt;/api/chat</code>)</td>
 </tr>
 <tr>
@@ -6931,6 +6931,7 @@ record is in <code>eval/frontier/</code>.</p>
 </tr>
 </tbody>
 </table>
+<p>Endpoint normalization inspects only the URL path (never the hostname) and keeps any query string or fragment after the appended suffix: Claude appends <code>/v1/messages</code>; OpenAI/DeepSeek append <code>/chat/completions</code> to a path with a version segment (otherwise <code>/v1/chat/completions</code>); Ollama appends <code>/api/chat</code>.</p>
 <p><strong>Zero-config auto-detection</strong>: when <code>OXO_FLOW_AI_PROVIDER</code> is unset (or empty) and no saved config exists, oxo-flow looks for the standard provider credentials in this exact order — <code>ANTHROPIC_AUTH_TOKEN</code> / <code>ANTHROPIC_API_KEY</code> / <code>CLAUDE_API_KEY</code> → claude, <code>OPENAI_API_KEY</code> → openai, <code>DEEPSEEK_API_KEY</code> → deepseek, <code>OLLAMA_HOST</code> → ollama. Gateway setups that only export <code>ANTHROPIC_AUTH_TOKEN</code> + <code>ANTHROPIC_BASE_URL</code> + <code>ANTHROPIC_MODEL</code> therefore work without any oxo-flow-specific configuration. An explicit <code>OXO_FLOW_AI_PROVIDER</code> (including <code>disabled</code>) always wins; a saved Settings config beats auto-detection; setting a provider without any credential resolves to disabled instead of firing doomed requests, and a whitespace-only credential value counts as absent.</p>
 <hr />
 <h2 id="how-it-works">How It Works<a class="headerlink" href="#how-it-works" title="Permanent link">#</a></h2>

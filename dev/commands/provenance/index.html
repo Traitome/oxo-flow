@@ -6047,8 +6047,10 @@ digests and <code>provenance attest</code>/<code>diff</code> keep seeing every e
 glob is a usage error (non-zero exit) before any file is read, never a
 silent no-op. With <code>--json</code>, the <code>verify</code> document gains <code>"ignored"</code> (the
 count) and <code>"ignored_files"</code> (sorted) <strong>only when <code>--ignore</code> was supplied</strong>,
-so a verify without the flag keeps its exact prior bytes. Glob semantics are
-shell-style: <code>*</code> does not cross <code>/</code>; use <code>**</code> for recursive matches.</p>
+so a verify without the flag keeps its exact prior bytes. The fields are
+present on the no-checksum fallback paths too (count <code>0</code>, empty list). Glob
+semantics are shell-style: <code>*</code> does not cross <code>/</code>; use <code>**</code> for recursive
+matches.</p>
 <h3 id="cluster-image-identity">Cluster image identity<a class="headerlink" href="#cluster-image-identity" title="Permanent link">#</a></h3>
 <p>A cluster run on the Kubernetes backend records, per planned rule, the
 container image its job was to run as. The record is written
