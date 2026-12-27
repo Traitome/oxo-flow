@@ -206,7 +206,7 @@ impl AiRegistry {
     ///
     /// Only the sampling `temperature` is ever persisted to the CLI config
     /// file (`~/.oxo-flow/ai_config.json`) — the narrow
-    /// [`provider::persist_sampling_temperature`] writer never writes or
+    /// `provider::persist_sampling_temperature` writer never writes or
     /// clears the file's `provider`, `api_url`, `model`, or `api_key`, so a
     /// web settings save, DB restore, or platform `[ai]` tier can never
     /// overwrite the operator's `oxo-flow ai setup` configuration (issue

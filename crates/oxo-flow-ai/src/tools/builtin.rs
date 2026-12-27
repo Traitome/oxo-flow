@@ -494,7 +494,7 @@ fn screen_provider_api_url_with_allowlist(
 /// Screen a provider `api_url` for SSRF reachability (issue #1779).
 ///
 /// One shared screen for web AI-config saves and provider resolution;
-/// see [`screen_provider_api_url_with_allowlist`] for the rules. `allow_loopback`
+/// see `screen_provider_api_url_with_allowlist` for the rules. `allow_loopback`
 /// is true only in personal mode (the single-user local deployment where a
 /// loopback Ollama endpoint is legitimate). Hosts listed in
 /// `OXO_FLOW_AI_FETCH_ALLOW` are always allowed. Operator-trusted env vars

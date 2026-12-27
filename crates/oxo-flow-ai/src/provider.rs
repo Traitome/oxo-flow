@@ -2871,7 +2871,7 @@ pub struct SavedAiConfig {
 
 /// Write the CLI AI config file (`oxo-flow ai setup`). Web-originated
 /// reconfiguration never calls this — it persists only the sampling
-/// `temperature` via [`persist_sampling_temperature`] (issue #1785).
+/// `temperature` via `persist_sampling_temperature` (issue #1785).
 pub fn save_ai_config(
     kind: &str,
     api_key: Option<&str>,
