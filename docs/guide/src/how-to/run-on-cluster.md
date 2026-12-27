@@ -1010,12 +1010,18 @@ Limits worth knowing before comparing numbers:
   therefore reports a cluster no-op as `rules_executed: 0` rather than
   recycling the earlier run's benchmarks.
 - **CPU accounting is whole seconds, so a `cpu_second_rate` budget is
-  coarse here.** The schedulers' CPU fields (`TotalCPU`, `resources_used.cput`,
-  `cpu`) carry whole-second resolution — sub-second precision truncates — so a
-  rule whose CPU time is under a second reports `0` and contributes nothing to
-  a `cpu_second_rate` budget, even under a microscopic cap. Price a cluster
-  budget with `gb_second_rate` (`MaxRSS` × wall time) when short rules must be
-  counted (see [Cost budgets](resource-tuning.md#cost-budgets-max_cost)).
+  coarse here.** The scheduler accounting records read their durations
+  (`TotalCPU`, `Elapsed`, `resources_used.walltime`/`.cput`, `ru_wallclock`,
+  `cpu`) through the same shared parser the `--acct` importer uses
+  (`oxo_flow_core::backend::cluster::parse_accounting_duration_secs_f64`,
+  grammar in [`report` → Resource Accounting](../commands/report.md#resource-accounting-acct)),
+  but the checkpoint fields are whole `u64` seconds: sub-second precision
+  truncates (`00:00:04.500` → `4`), so a rule whose CPU time is under a
+  second reports `0` and contributes nothing to a `cpu_second_rate` budget,
+  even under a microscopic cap. `--acct` reconciliation keeps the fraction
+  from that same grammar. Price a cluster budget with `gb_second_rate`
+  (`MaxRSS` × wall time) when short rules must be counted (see
+  [Cost budgets](resource-tuning.md#cost-budgets-max_cost)).
 - **Reconcile with an independent export.** `--resource-ledger --acct
   <sacct.csv>` (JSON only — CSV has no reconciliation columns, so
   `-f csv` + `--acct` fails closed as a usage error) reduces the CSV to the rules that executed in this run (a
