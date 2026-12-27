@@ -1202,9 +1202,9 @@
       "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
       "model": "codex-direct",
       "provider": "coding_agent",
-      "review_status": "version_rebased_agent_authored",
-      "source_sha256": "061a68c5cb24ff01b9bb224b89d6ae76c08e0771edd10f2c5f8125bf065a4f15",
-      "target_sha256": "4339cecaf01b404f45f2e390ea679f6257a4b3e6c79c667549e080bb94a58e01",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "ccc7048aac81a7178aabcb65acc9ee3d812259d4c4d227d67c643960dbbe0cf9",
+      "target_sha256": "b137c8fd19e3729fb6bd48730cbf9c8ea52d0d6a6e7ff918cae06b5810713eb0",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1216,8 +1216,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "808ee9029db4f39de356d0483d6ba0c325d06b5e6f9fa6a545baeb125bc20aff",
-      "target_sha256": "d77355f06dc9fcfbf29c165b9f9a768d51a183d1ebe4e5bf02fa9634d498b06e",
+      "source_sha256": "143795190dc73ea7ed5b17d85f73afd02ce7816f334dc54596c3dd40d62f267f",
+      "target_sha256": "4da691ff5e71a84d65fbc8ca508073053e9b2a5870dd5fb37355b7dcb6cff868",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1228,9 +1228,9 @@
       "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
       "model": "codex-direct",
       "provider": "coding_agent",
-      "review_status": "agent_authored_unreviewed",
-      "source_sha256": "a8a04ad60a4377f89a38fd7b492622b7b051c1d08a0f601f8bfe3098d4ec21de",
-      "target_sha256": "cf82ba31398f0b7e5e8720e2fc7197b7568218e8c01fda4ba94e4375992626e7",
+      "review_status": "version_rebased_agent_authored",
+      "source_sha256": "770a59000cc034081ae13b90bb833b1e871cbf52e8877f7bb5f7cd7ad450951f",
+      "target_sha256": "1f1fcd9dd693c3ed5c903d5f45bb07ea7f842ff93a7e10ec8eb2e08f1ee2192b",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

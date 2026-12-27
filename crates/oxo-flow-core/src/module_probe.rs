@@ -78,7 +78,7 @@ const MODULE_PROLOGUE_TEMPLATE: &str = r#"
 if command -v module >/dev/null 2>&1; then
 __MARK_MODULE__
     _oxo_module() { module "$@"; }
-elif [ -n "${LMOD_CMD:-}" ] && [ -x "${LMOD_CMD}" ]; then
+elif [ -n "${LMOD_CMD:-}" ] && [ "${LMOD_CMD#/}" != "${LMOD_CMD}" ] && [ -x "${LMOD_CMD}" ]; then
 __MARK_LMOD__
     _oxo_module() {
         if [ "$1" = "--version" ]; then
@@ -1166,6 +1166,129 @@ impl ModuleProbeCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run the marker-logging prologue (plus a `--version` call) under bash
+    /// with a cleared environment: only `PATH`, `LMOD_CMD`, and the cwd are
+    /// controlled by the caller.
+    fn run_prologue(cwd: &std::path::Path, path: &str, lmod_cmd: &str) -> String {
+        let script = format!("{}\n_oxo_module --version\n", module_command_prologue(true));
+        // `env_clear` drops the parent PATH before spawn, so resolve bash to
+        // an absolute path first (Command resolves relative names via the
+        // command's own PATH).
+        let bash = ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash"]
+            .into_iter()
+            .find(|candidate| std::path::Path::new(candidate).is_file())
+            .expect("a bash binary exists for prologue tests");
+        let out = Command::new(bash)
+            .args(["--noprofile", "--norc", "-c", &script])
+            .current_dir(cwd)
+            .env_clear()
+            .env("PATH", path)
+            .env("LMOD_CMD", lmod_cmd)
+            .output()
+            .expect("run bash with the module prologue");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    }
+
+    #[cfg(unix)]
+    fn write_executable(path: &std::path::Path, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, body).expect("write script");
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod script");
+    }
+
+    /// Issue #1793: `$LMOD_CMD` must be absolute because the rule shell and
+    /// the probe run in different directories. A relative value is ignored
+    /// (the prologue falls through to `modulecmd` / the missing branch) even
+    /// when the relative path is executable from the current directory.
+    #[cfg(unix)]
+    #[test]
+    fn relative_lmod_cmd_is_ignored_while_absolute_lmod_cmd_is_used() {
+        // Arrange
+        let work = tempfile::tempdir().expect("tempdir");
+        let bin = work.path().join("bin");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        let lmod = bin.join("lmod");
+        write_executable(&lmod, "#!/bin/sh\nprintf 'LMOD_USED\\n'\n");
+        // An empty PATH guarantees no `module` function/executable and no
+        // `modulecmd` on the host leaks into the branch decision.
+        let empty_path = work.path().join("empty-path");
+        std::fs::create_dir_all(&empty_path).expect("empty path dir");
+
+        // Act — relative `LMOD_CMD` executable from the cwd.
+        let relative = run_prologue(
+            work.path(),
+            empty_path.to_str().expect("utf8 path"),
+            "bin/lmod",
+        );
+        // Act — absolute `LMOD_CMD`.
+        let absolute = run_prologue(
+            work.path(),
+            empty_path.to_str().expect("utf8 path"),
+            lmod.to_str().expect("utf8 path"),
+        );
+
+        // Assert
+        assert!(
+            !relative.contains("OXO_FLOW_MODULE_SYSTEM:lmod_cmd:"),
+            "relative LMOD_CMD must not take the Lmod branch: {relative}"
+        );
+        assert!(
+            !relative.contains("LMOD_USED"),
+            "relative LMOD_CMD must not be executed: {relative}"
+        );
+        assert!(
+            relative.contains(MARKER_MISSING),
+            "relative LMOD_CMD must fall through to the missing branch: {relative}"
+        );
+        assert!(
+            absolute.contains("OXO_FLOW_MODULE_SYSTEM:lmod_cmd:"),
+            "absolute LMOD_CMD must take the Lmod branch: {absolute}"
+        );
+        assert!(
+            absolute.contains("LMOD_USED"),
+            "absolute LMOD_CMD must be executed: {absolute}"
+        );
+    }
+
+    /// A relative `$LMOD_CMD` falls through to `modulecmd` (the next branch
+    /// in the documented chain) instead of being used directly.
+    #[cfg(unix)]
+    #[test]
+    fn relative_lmod_cmd_falls_through_to_modulecmd() {
+        // Arrange
+        let work = tempfile::tempdir().expect("tempdir");
+        let bin = work.path().join("bin");
+        std::fs::create_dir_all(&bin).expect("bin dir");
+        write_executable(&bin.join("lmod"), "#!/bin/sh\nprintf 'LMOD_USED\\n'\n");
+        write_executable(
+            &bin.join("modulecmd"),
+            "#!/bin/sh\nif [ \"$1\" = bash ]; then shift; fi\n\
+             if [ \"$1\" = --version ]; then\n\
+               echo 'Modules Release 5.0 (fake)' >&2\n\
+               exit 0\n\
+             fi\nexit 0\n",
+        );
+
+        // Act
+        let out = run_prologue(work.path(), bin.to_str().expect("utf8 path"), "bin/lmod");
+
+        // Assert
+        assert!(
+            out.contains("OXO_FLOW_MODULE_SYSTEM:modulecmd:"),
+            "relative LMOD_CMD must fall through to modulecmd: {out}"
+        );
+        assert!(
+            !out.contains("OXO_FLOW_MODULE_SYSTEM:lmod_cmd:"),
+            "relative LMOD_CMD must not take the Lmod branch: {out}"
+        );
+        assert!(!out.contains("LMOD_USED"), "{out}");
+    }
 
     #[test]
     fn default_init_sources_all_profile_scripts_with_lmod_last() {
