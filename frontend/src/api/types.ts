@@ -510,6 +510,17 @@ export interface FilePreviewResponse {
   content: string;
 }
 
+/**
+ * Discriminated result of previewing a run file (issue #1761): text files
+ * arrive as a JSON envelope, images as raw bytes converted to an object URL
+ * (the caller must revoke it), and other types as an explicit unsupported
+ * state (the server also answers 415 NO_PREVIEW, mapped to this by the hook).
+ */
+export type RunFilePreview =
+  | { kind: 'text'; preview: FilePreviewResponse }
+  | { kind: 'image'; objectUrl: string; mime: string; name: string }
+  | { kind: 'unsupported'; name: string; mime?: string };
+
 export interface SamplesheetParseResponse {
   format: string;
   samples_count: number;
