@@ -6651,9 +6651,15 @@ records them on step rows, not on the allocation row), while <code>Elapsed</code
 <code>State</code> come from the allocation row. Array elements share their base job
 id (<code>12345_1</code> belongs to <code>12345</code>), so an export that reports them under one
 submission is aggregated into one record — the maximum across elements, not
-a sum. <code>Elapsed</code>/<code>CPUTime</code> accept
-<code>MM:SS</code>, <code>HH:MM:SS</code> or <code>[D-]HH:MM:SS</code> (with optional fractional seconds);
-<code>MaxRSS</code> uses the same grammar as the scheduler adapters (one shared
+a sum. <code>Elapsed</code>/<code>CPUTime</code> are durations parsed by one shared
+<code>oxo_flow_core::backend::cluster::parse_accounting_duration_secs_f64</code>
+parser — the same one the scheduler adapters use — whose grammar is
+<code>[D-]HH:MM:SS</code>, <code>HH:MM:SS</code>, <code>MM:SS</code>, or bare seconds, with an optional
+fractional tail on the seconds field (<code>00:00:04.500</code> → <code>4.5</code>; empty,
+<code>UNLIMITED</code>, and <code>INVALID</code> are unknown). The cluster accounting records
+(<code>TerminalRecord</code> / checkpoint <code>cpu_seconds</code>) truncate that same grammar to
+whole seconds; this <code>--acct</code> reconciliation keeps the fraction. <code>MaxRSS</code>
+uses the same grammar as the scheduler adapters (one shared
 <code>oxo_flow_core::backend::cluster::parse_rss_bytes</code> parser): <code>K</code>/<code>KB</code>,
 <code>M</code>/<code>MB</code>, <code>G</code>/<code>GB</code>, <code>T</code>/<code>TB</code> suffixes (case-insensitive, base-1024), a
 trailing <code>n</code> as SLURM's per-node qualifier, and a bare number meaning
@@ -6866,15 +6872,19 @@ column group to the CSV — see <a href="#csv-format">CSV format</a>):</p>
 </span><span id="__span-21-2"><a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a>        + gb_second_rate   * sum(max_rss_bytes/1e9 * wall_time_secs)
 </span></code></pre></div>
 <p><code>gb_seconds</code> needs both <code>max_rss_bytes</code> and <code>wall_time_secs</code> for every
-executed rule; <code>cpu_seconds</code> needs the CPU metric. <strong>Unknown is never
-zero:</strong> when a configured rate depends on a metric some executed rule did
-not report, <code>accrued</code> is <code>null</code> (never <code>0</code>) and <code>unknown_rules</code> names the
-offenders — the ledger reports the unbounded residual rather than a
-fictitious number. <code>currency</code> is compared for equality only; a mismatch
-between the budget and a rule's own reported cost is fail-closed, never a
-converted figure. A legacy checkpoint without <code>resource_usage</code> has no
-measured metrics at all, so accrual is unknown and <code>unknown_rules</code> lists
-every executed rule.</p>
+executed rule; <code>cpu_seconds</code> needs the CPU metric. The summed <code>cpu_seconds</code>
+and <code>gb_seconds</code> cover the executed rules that reported the metric, so they
+are a partial sum whenever <code>unknown_rules</code> is non-empty — never treat them
+as complete. <strong>Unknown is never zero:</strong> when a configured rate depends on a
+metric some executed rule did not report, <code>accrued</code> is <code>null</code> (never <code>0</code>),
+that rate's contribution (<code>cpu_cost</code> or <code>gb_cost</code>) is omitted from
+<code>cost_accrual</code> (the run summary renders it as <code>null</code>) rather than a number
+derived from the partial sum, and <code>unknown_rules</code> names the offenders — the
+ledger reports the unbounded residual rather than a fictitious number.
+<code>currency</code> is compared for equality only; a mismatch between the budget and
+a rule's own reported cost is fail-closed, never a converted figure. A
+legacy checkpoint without <code>resource_usage</code> has no measured metrics at all,
+so accrual is unknown and <code>unknown_rules</code> lists every executed rule.</p>
 <h4 id="per-backend-sources">Per-backend sources<a class="headerlink" href="#per-backend-sources" title="Permanent link">#</a></h4>
 <table>
 <thead>

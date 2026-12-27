@@ -10599,7 +10599,7 @@ rule that is already in flight.</p>
 <td><code>on_unknown</code></td>
 <td>String</td>
 <td>No</td>
-<td>Behavior when accrual cannot be computed — <code>"refuse"</code> (the default, fail-closed) or <code>"report"</code></td>
+<td>Behavior when accrual cannot be computed — <code>"refuse"</code> (the default, fail-closed) or <code>"report"</code>. Any value other than these two is rejected at validation (a load-time config error naming both legal values), never silently treated as <code>"report"</code></td>
 </tr>
 </tbody>
 </table>
@@ -10607,7 +10607,12 @@ rule that is already in flight.</p>
 declared. A rate of <code>0</code> is allowed <em>alongside</em> a positive one (that metric
 contributes <code>0</code> to the accrual), but an absent rate means that metric is
 simply <strong>not priced</strong>, and a budget whose only rates are <code>0</code> is rejected — it
-would accrue a constant <code>0</code> and never trip.</p>
+would accrue a constant <code>0</code> and never trip. The whole table is validated at
+load time (like <code>max_threads</code>/<code>max_memory</code>), so <code>validate</code>, <code>lock</code>, <code>lint</code>,
+<code>run</code>, <code>dry-run</code>, the cluster path, and web admission all reject a malformed
+budget with the same message. Unknown keys inside <code>max_cost</code> (inline table,
+dotted keys, or a <code>[resource_budget.max_cost]</code> sub-table) are rejected with
+<code>E017</code> and a did-you-mean suggestion, like any other table.</p>
 <p>Cost is accrued from user-declared rates — never vendor billing — over the
 rules that actually executed in the current invocation:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-32-1"><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>accrued = cpu_second_rate * sum(rule.cpu_seconds)

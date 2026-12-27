@@ -7107,12 +7107,18 @@ number in the ledger can be traced back to a raw field.</p>
   therefore reports a cluster no-op as <code>rules_executed: 0</code> rather than
   recycling the earlier run's benchmarks.</li>
 <li><strong>CPU accounting is whole seconds, so a <code>cpu_second_rate</code> budget is
-  coarse here.</strong> The schedulers' CPU fields (<code>TotalCPU</code>, <code>resources_used.cput</code>,
-  <code>cpu</code>) carry whole-second resolution — sub-second precision truncates — so a
-  rule whose CPU time is under a second reports <code>0</code> and contributes nothing to
-  a <code>cpu_second_rate</code> budget, even under a microscopic cap. Price a cluster
-  budget with <code>gb_second_rate</code> (<code>MaxRSS</code> × wall time) when short rules must be
-  counted (see <a href="../resource-tuning/#cost-budgets-max_cost">Cost budgets</a>).</li>
+  coarse here.</strong> The scheduler accounting records read their durations
+  (<code>TotalCPU</code>, <code>Elapsed</code>, <code>resources_used.walltime</code>/<code>.cput</code>, <code>ru_wallclock</code>,
+  <code>cpu</code>) through the same shared parser the <code>--acct</code> importer uses
+  (<code>oxo_flow_core::backend::cluster::parse_accounting_duration_secs_f64</code>,
+  grammar in <a href="../../commands/report/#resource-accounting-acct"><code>report</code> → Resource Accounting</a>),
+  but the checkpoint fields are whole <code>u64</code> seconds: sub-second precision
+  truncates (<code>00:00:04.500</code> → <code>4</code>), so a rule whose CPU time is under a
+  second reports <code>0</code> and contributes nothing to a <code>cpu_second_rate</code> budget,
+  even under a microscopic cap. <code>--acct</code> reconciliation keeps the fraction
+  from that same grammar. Price a cluster budget with <code>gb_second_rate</code>
+  (<code>MaxRSS</code> × wall time) when short rules must be counted (see
+  <a href="../resource-tuning/#cost-budgets-max_cost">Cost budgets</a>).</li>
 <li><strong>Reconcile with an independent export.</strong> <code>--resource-ledger --acct
   &lt;sacct.csv&gt;</code> (JSON only — CSV has no reconciliation columns, so
   <code>-f csv</code> + <code>--acct</code> fails closed as a usage error) reduces the CSV to the rules that executed in this run (a
