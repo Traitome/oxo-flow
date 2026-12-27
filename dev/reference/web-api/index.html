@@ -8545,7 +8545,8 @@ Audit the output-file checksums a run recorded into its checkpoint (CLI→web pa
 <h3 id="ai-status">AI Status<a class="headerlink" href="#ai-status" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>GET /api/runs/{id}/ai-status
 </span></code></pre></div>
-Node-level execution statuses pulled from the run's checkpoint — the input the AI endpoints (explain/interpret) consume.</p>
+Node-level execution statuses pulled from the run's checkpoint — the input the AI endpoints (explain/interpret) consume.
+The monitor <code>status</code> object carries the legacy English <code>estimated_completion</code> string plus the additive structured <code>eta_state</code> (<code>"estimating"</code> | <code>"complete"</code>, absent when unknown) and <code>eta_seconds</code> (projected remaining seconds, null unless estimating) fields for localized rendering. Both structured fields are omitted when unknown and by older servers (the monitor then falls back to <code>estimated_completion</code>).</p>
 <h3 id="run-report">Run Report<a class="headerlink" href="#run-report" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>GET /api/runs/{id}/report
 </span></code></pre></div>
