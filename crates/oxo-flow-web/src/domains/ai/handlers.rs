@@ -1210,6 +1210,9 @@ pub async fn restore_ai_config_from_db() {
             "stored AI configuration could not be restored into the runtime registry"
         );
     } else {
+        // A DB restore reconfigures the shared runtime: any cached translate
+        // result reflects the previous provider (issue #1783).
+        crate::ai_provider::invalidate_provider_cache();
         tracing::info!(
             "AI registry restored from DB tier: provider={}",
             row.provider
@@ -1836,7 +1839,13 @@ pub async fn update_user_ai_config(
     // overrides all of it: never apply while `OXO_FLOW_AI_PROVIDER=disabled`.
     let applied =
         !pinned_disabled && (crate::server::running_mode() == "personal" || user.is_admin());
-    crate::ai_provider::invalidate_provider_for(&user.id);
+    if applied {
+        // Personal mode / admin: this save reconfigures the shared runtime,
+        // so every cached translate result (any user) is stale (issue #1783).
+        crate::ai_provider::invalidate_provider_cache();
+    } else {
+        crate::ai_provider::invalidate_provider_for(&user.id);
+    }
     if applied
         && let Err(error) = crate::ai_provider::AiProviderRegistry::global().reconfigure(
             &saved.provider,

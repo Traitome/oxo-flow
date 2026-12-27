@@ -1936,7 +1936,11 @@ fields next to the existing payload:
 `provider`/`model` name the backend that actually produced the returned
 pipeline, `fallback_used` is true only when an earlier provider failed, and
 `attempts` preserves order and each failure reason. A cache hit returns the
-original generation's attribution. Every fallback logs a WARN naming the
+original generation's attribution. The translate request cache is keyed by
+the structured `(user_id, intent, data_summary)` tuple and is cleared on AI
+configuration changes — a shared/runtime change clears every entry, a
+user's own change clears that user's entries — so a config change never
+keeps serving a pre-change generation (issue #1783). Every fallback logs a WARN naming the
 from/to provider, model, and prior failure. When every attempt fails, the
 `400 AI_TRANSLATE_ERROR` message names the last provider/model and the
 orchestrator cause (for example `Agent exceeded max rounds (10)`). A

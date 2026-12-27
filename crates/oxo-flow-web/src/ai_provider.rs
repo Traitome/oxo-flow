@@ -29,18 +29,24 @@ fn configured_temperature() -> Option<f64> {
 static PER_USER_PROVIDERS: LazyLock<Mutex<HashMap<String, AiProvider>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Drop every cached per-user provider (server/env config changed).
+/// Drop every cached per-user provider (server/env config changed) and every
+/// cached translate result — a pre-change generation must never keep being
+/// served after the runtime provider, endpoint, model, or credential changed
+/// (issue #1783).
 pub fn invalidate_provider_cache() {
     if let Ok(mut map) = PER_USER_PROVIDERS.lock() {
         map.clear();
     }
+    crate::domains::ai::service::clear_translate_cache();
 }
 
-/// Drop one user's cached provider (their row changed).
+/// Drop one user's cached provider (their row changed) and that user's
+/// cached translate results (issue #1783).
 pub fn invalidate_provider_for(user_id: &str) {
     if let Ok(mut map) = PER_USER_PROVIDERS.lock() {
         map.remove(user_id);
     }
+    crate::domains::ai::service::clear_translate_cache_for(user_id);
 }
 
 fn parse_provider_kind(kind: &str) -> Result<ProviderKind, String> {

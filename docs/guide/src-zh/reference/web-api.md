@@ -998,7 +998,7 @@ GET  /api/knowledge/skills      # Skill catalog the AI can follow
 }
 ```
 
-`provider`/`model` 指出实际生成返回流水线的后端，`fallback_used` 仅在前一个提供商失败时为 true，`attempts` 保留顺序和每个失败原因。缓存命中返回原生成的归因。每次回退都记录 WARN，指出源/目标提供商、模型和先前失败。所有尝试失败时，`400 AI_TRANSLATE_ERROR` 消息指出最后一个提供商/模型和编排器原因（例如 `Agent exceeded max rounds (10)`）。提供商侧超时的 `504 AI_TIMEOUT` `detail` 指出最后尝试的提供商；整个路由预算到期时返回通用 504 详情（在知道最后尝试之前链 future 已被丢弃）。
+`provider`/`model` 指出实际生成返回流水线的后端，`fallback_used` 仅在前一个提供商失败时为 true，`attempts` 保留顺序和每个失败原因。缓存命中返回原生成的归因。翻译请求缓存以结构化的 `(user_id, intent, data_summary)` 元组为键，并在 AI 配置变更时清空——共享/运行时变更清空全部条目，用户自己的变更清空该用户的条目——因此配置变更后绝不会继续提供变更前生成的流水线（issue #1783）。每次回退都记录 WARN，指出源/目标提供商、模型和先前失败。所有尝试失败时，`400 AI_TRANSLATE_ERROR` 消息指出最后一个提供商/模型和编排器原因（例如 `Agent exceeded max rounds (10)`）。提供商侧超时的 `504 AI_TIMEOUT` `detail` 指出最后尝试的提供商；整个路由预算到期时返回通用 504 详情（在知道最后尝试之前链 future 已被丢弃）。
 
 **已计费尝试是终态。** 可能已经向提供商计费的失败——超过最大轮次、空或无效响应、工具错误（`AiError::may_have_billed`）——会停止链，而不是尝试下一个候选，从而第二个凭据不会为一次生成重复付费。只有没有完成证据的失败才会继续：网络错误、认证失败、限流、HTTP 5xx 和超时。这就是上例使用 502 的原因：`Agent exceeded max rounds` 尝试之后不能接成功回退，请求以链耗尽的 `400` 结束。
 

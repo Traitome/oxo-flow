@@ -407,6 +407,10 @@ fn apply_platform_ai_config_tier(platform_config: Option<&crate::config::WebConf
     let Some(ai) = platform_config.and_then(|cfg| cfg.ai.as_ref()) else {
         if let Err(e) = registry.clear_temperature() {
             tracing::warn!("AI config file tier temperature reset rejected: {e}");
+        } else {
+            // The temperature reset reconfigured sampling: cached translate
+            // results were sampled under the old value (issue #1783).
+            crate::ai_provider::invalidate_provider_cache();
         }
         return;
     };
@@ -444,7 +448,11 @@ fn apply_platform_ai_config_tier(platform_config: Option<&crate::config::WebConf
         Ok(false) => tracing::info!(
             "AI config file tier has no provider and no provider is active — [ai] endpoint/model/temperature overrides were not applied"
         ),
-        Ok(true) => {}
+        Ok(true) => {
+            // The platform tier reconfigured the shared runtime: cached
+            // translate results reflect the previous provider (issue #1783).
+            crate::ai_provider::invalidate_provider_cache();
+        }
         Err(e) => tracing::warn!("AI config file tier rejected: {e}"),
     }
 }
