@@ -6514,7 +6514,7 @@
 <h3 id="web-translate-provider-fallback">Web translate 提供方回退<a class="headerlink" href="#web-translate-provider-fallback" title="Permanent link">#</a></h3>
 <p><code>POST /api/ai/translate</code> 是唯一具有跨提供方回退链的界面（CLI 和 Web chat 只解析一个提供方）。默认 <code>auto</code> 依次尝试：操作用户提供方、配置的运行时提供方、环境发现的 Claude/OpenAI/Ollama——同一凭据耗尽时仍能翻译意图的链。响应可归属：顶层 <code>provider</code>、<code>model</code>、<code>fallback_used</code> 和 <code>attempts[]</code>（<code>{provider, model, success, reason}</code>）说明具体哪个后端生成流水线及此前失败原因（缓存命中返回原归属）。每次回退记录含 from/to 提供方、模型和先前失败的警告。链耗尽时结构化 <code>400 AI_TRANSLATE_ERROR</code> 指明最后提供方/模型和编排原因（如 <code>Agent exceeded max rounds (10)</code>）。提供方超时的 <code>504 AI_TIMEOUT</code> <code>detail</code> 指明最后尝试提供方；整条路由预算到期返回通用 504 detail（最后尝试尚未可知时丢弃链 future）。</p>
 <p><strong>已计费尝试是终止的。</strong> 可能已向提供方计费的失败——轮次耗尽、空或无效响应、工具错误——停止回退链，而非尝试下一候选，避免第二份凭据为一次生成重复付费。只有无 completion 证据的失败（网络、认证、限流、HTTP 5xx、超时）才落到下一提供方。因此 <code>Agent exceeded max rounds</code> 尝试不能由回退挽救：<code>auto</code> 下请求仍以链耗尽的 <code>400</code> 结束，并指明最大轮次原因。</p>
-<p>设置 <code>OXO_FLOW_AI_FALLBACK=disabled</code> 将链限制为首个可用提供方（操作用户的，否则运行时）。这是支出边界开关：显式提供方固定后不会再用其他凭据。单独显式 <code>OXO_FLOW_AI_PROVIDER</code> <strong>不会</strong>禁用链——默认 <code>auto</code> 为韧性保留链——因此需要绝对固定时设置此开关。无法识别的值警告并保持 <code>auto</code>。归属绝不包含 API 密钥或端点 URL。单提供商 Web 操作（<code>POST /api/ai/explain</code>、<code>/api/ai/interpret</code>、<code>/api/ai/optimize</code>）和聊天应用相同的净化提供商错误消息（提供商 + 类别，不含端点 URL 或上游响应体）；这些操作受 <code>OXO_FLOW_AI_TIMEOUT_SECS</code> 限制，到期返回 <code>504 AI_TIMEOUT</code>。</p>
+<p>设置 <code>OXO_FLOW_AI_FALLBACK=disabled</code> 将链限制为首个可用提供方（操作用户的，否则运行时）。这是支出边界开关：显式提供方固定后不会再用其他凭据。单独显式 <code>OXO_FLOW_AI_PROVIDER</code> <strong>不会</strong>禁用链——默认 <code>auto</code> 为韧性保留链——因此需要绝对固定时设置此开关。无法识别的值警告并保持 <code>auto</code>。归属绝不包含 API 密钥或端点 URL。CLI <code>template --ai</code> 的失败（返回的错误和团队配置的 <code>task contract</code> / <code>review</code> WARN 行）使用相同的脱敏归因类别，完整错误详情仅留在 DEBUG 日志。单提供商 Web 操作（<code>POST /api/ai/explain</code>、<code>/api/ai/interpret</code>、<code>/api/ai/optimize</code>）和聊天应用相同的净化提供商错误消息（提供商 + 类别，不含端点 URL 或上游响应体）；这些操作受 <code>OXO_FLOW_AI_TIMEOUT_SECS</code> 限制，到期返回 <code>504 AI_TIMEOUT</code>。</p>
 <hr />
 <h2 id="configuration">配置<a class="headerlink" href="#configuration" title="Permanent link">#</a></h2>
 <h3 id="global-config-oxo-flowai_configjson">全局配置（<code>~/.oxo-flow/ai_config.json</code>）<a class="headerlink" href="#global-config-oxo-flowai_configjson" title="Permanent link">#</a></h3>
@@ -6526,7 +6526,7 @@
 </span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="w">  </span><span class="nt">"temperature"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.2</span>
 </span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="p">}</span>
 </span></code></pre></div>
-<p><code>temperature</code>（可选，0–2 的有限数字）是该保存层应用的采样温度；缺省或 <code>null</code> 表示采用提供方默认值。Web 服务器会持久化该值，并在设置保存和 DB 恢复时保留；只有平台配置文件缺少 <code>temperature</code> 时才会将其重置。保存未携带 API 密钥时，仅在提供方不变的前提下保留已存密钥——切换提供方会清空它。</p>
+<p><code>temperature</code>（可选，0–2 的有限数字）是该保存层应用的采样温度；缺省或 <code>null</code> 表示采用提供方默认值。Web 服务器<strong>只</strong>持久化该字段——绝不写入或清空 CLI 文件的 <code>provider</code>、<code>api_url</code>、<code>model</code> 或 <code>api_key</code>（issue #1785）。每次源自 Web 的重配置（<code>POST /api/ai/config</code>、应用到运行时的 <code>PUT /api/ai/config/*</code> 保存、DB 恢复以及平台 <code>[ai]</code> 层级）都逐字节保留 CLI 已保存的提供商、端点、模型和凭据，因此 <code>oxo-flow ai ...</code> 继续解析 <code>oxo-flow ai setup</code> 所保存的内容。Web 在设置保存和 DB 恢复时保留已持久化的温度；只有平台配置文件缺少 <code>temperature</code> 时才会将其重置。若文件原本不存在，Web 温度保存会创建仅含温度字段的配置（<code>"provider": ""</code>），读回时静默视为“无已保存提供商层级”——绝不产生未知提供商警告；文件不存在时清除温度是空操作。CLI 自身的 <code>oxo-flow ai setup</code> 是文件 provider、端点、模型和凭据字段的唯一写入者；在 CLI 内部，保存未携带 API 密钥时仅在提供方不变的前提下保留已存密钥——通过 <code>ai setup</code> 切换提供方会清空它。</p>
 <p>设置 <code>OXO_FLOW_AI_CONFIG</code> 可同时重定向读写位置。它是测试和 CI 的隔离开关：设置期间跳过旧版 <code>~/.config/oxo-flow/ai_config.json</code> 迁移回退，重定向进程不能触碰用户真实配置。未设置（默认）保持上述 <code>$HOME</code> 路径。</p>
 <h3 id="workflow-level-config-ai-section-in-oxoflow">工作流级配置（<code>.oxoflow</code> 的 <code>[ai]</code> 段）<a class="headerlink" href="#workflow-level-config-ai-section-in-oxoflow" title="Permanent link">#</a></h3>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">[ai]</span>
@@ -6636,7 +6636,7 @@
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_CONFIG</code></td>
-<td>显式 AI 配置文件路径，读写均使用。设置即权威：跳过旧版 <code>~/.config/oxo-flow/ai_config.json</code> 迁移回退，重定向进程不会读写 <code>$HOME</code> 文件。空值忽略；相对路径锚定进程 cwd，保存时创建父目录。测试和 CI 的隔离开关（某 Web 集成测试曾覆盖运营者真实配置）</td>
+<td>显式 AI 配置文件路径，读写均使用。设置即权威：跳过旧版 <code>~/.config/oxo-flow/ai_config.json</code> 迁移回退，重定向进程不会读写 <code>$HOME</code> 文件。空值忽略；相对路径锚定进程 cwd，保存时创建父目录。源自 Web 的重配置只持久化采样 <code>temperature</code> 字段，绝不写入或清空 <code>provider</code>/<code>api_url</code>/<code>model</code>/<code>api_key</code>（issue #1785）。测试和 CI 的隔离开关（某 Web 集成测试曾覆盖运营者真实配置）</td>
 <td><code>$HOME/.oxo-flow/ai_config.json</code></td>
 </tr>
 <tr>
@@ -6775,7 +6775,7 @@
 </span></code></pre></div>
 <h3 id="archive-guarantees">归档保证<a class="headerlink" href="#archive-guarantees" title="Permanent link">#</a></h3>
 <ul>
-<li><strong>失败也归档。</strong> 中止运行（提供方错误、轮次上限、取消、客户端断开）持久化 <code>outcome: "Failed"</code>、<code>error</code> 原因和累积转录/用量——事后分析所需记录，而非空目录。成功运行归档 <code>outcome: "Success"</code>。对于 CLI 分析界面（<code>ai explain</code>、<code>ai recover</code>、<code>validate --ai</code>、<code>dry-run --ai</code>、<code>lint --ai</code>、<code>debug --ai</code>），归档的 <code>error</code>/原因均为脱敏后的归因类别（不含端点 URL 或上游响应体），会话携带工作流路径和对话记录（issue #1697）——每次实际交换的 assistant 回答都按顺序归档（issue #1736）：普通 <code>explain</code>、<code>recover</code>、<code>validate --ai</code>、<code>lint --ai</code>、<code>dry-run --ai</code> 与 <code>debug --ai</code> 为 <code>[system, user, assistant]</code>；explain 重试成功与 recover 纠正路径为 <code>[system, user, assistant, user, assistant]</code>。</li>
+<li><strong>失败也归档。</strong> 中止运行（提供方错误、轮次上限、取消、客户端断开）持久化 <code>outcome: "Failed"</code>、<code>error</code> 原因和累积转录/用量——事后分析所需记录，而非空目录。成功运行归档 <code>outcome: "Success"</code>。流式 Web 路由（<code>POST /api/chat/send</code>、<code>POST /api/ai/translate/stream</code>）上的客户端断开会取消 agent 循环并恰好归档一条原因为 <code>cancelled by caller</code> 的 <code>Failed</code> 记录（issue #1782），已花费的轮次绝不会失去事后记录。在所有 agent 循环界面（CLI 与 Web）上，归档的 <code>error</code>/原因均为脱敏后的归因类别（不含端点 URL 或上游响应体；失败的工具调用保留其自身的可操作消息，绝不携带传输 URL）——完整提供方错误仅留在服务端 DEBUG 日志，会话归档写入失败会记录 WARN。对于 CLI 分析界面（<code>ai explain</code>、<code>ai recover</code>、<code>validate --ai</code>、<code>dry-run --ai</code>、<code>lint --ai</code>、<code>debug --ai</code>），会话携带工作流路径和对话记录（issue #1697）——每次实际交换的 assistant 回答都按顺序归档（issue #1736）：普通 <code>explain</code>、<code>recover</code>、<code>validate --ai</code>、<code>lint --ai</code>、<code>dry-run --ai</code> 与 <code>debug --ai</code> 为 <code>[system, user, assistant]</code>；explain 重试成功与 recover 纠正路径为 <code>[system, user, assistant, user, assistant]</code>。</li>
 <li><strong>写入防崩溃。</strong> 每会话序列化到同目录临时兄弟文件并原子 rename，并发读者（或 <code>oxo-flow ai</code> 状态扫描）始终看到完整 JSON，不会看到部分写入。</li>
 <li><strong>新归档绝不清理。</strong> 每目录保留最新 200 个会话，但十分钟内文件豁免：几秒前归档的运行——或运营者正在检查的会话——绝不会被并发写入者轮转掉。</li>
 <li><strong>测试进程不触碰运营者归档。</strong> 单测完全跳过会话写入；集成测试将 <code>OXO_FLOW_AI_SESSION_DIR</code> 指向 scratch。共享 HPC 家目录或只读项目树可设置此变量重定位归档：</li>
@@ -6857,7 +6857,7 @@
 <td><code>oxo-flow ai setup</code></td>
 <td>—</td>
 <td>—</td>
-<td>交互向导：选择提供方、输入密钥、保存配置</td>
+<td>交互向导：选择提供方、输入密钥、保存配置。保存后执行连通性探测：探测失败时打印脱敏原因（仅类别）并以非零退出</td>
 </tr>
 <tr>
 <td><code>oxo-flow ai explain WORKFLOW</code></td>

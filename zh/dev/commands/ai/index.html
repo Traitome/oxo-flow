@@ -2532,6 +2532,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#setup-probe-exit-semantics-ai-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        配置向导探测退出语义（ai setup）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#options" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5280,6 +5291,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#setup-probe-exit-semantics-ai-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        配置向导探测退出语义（ai setup）
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#options" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5519,6 +5541,8 @@
 <li>提供方调用错误会打印脱敏后的原因（仅类别——不含端点 URL 或上游响应体）并以非零退出。</li>
 </ul>
 <p>分析检查会发送一份 schema 清单（带非空 <code>name</code> 的 <code>[workflow]</code>、<code>[[rules]]</code>、每条规则的 <code>name</code>/<code>output</code>/<code>shell</code>、依赖声明，以及含 <code>threads</code>/<code>memory</code> 的 <code>[rules.resources]</code>），使模型有可审计的契约可依，而非凭空猜测。被审计的工作流包含两条规则，并同时用显式 <code>depends_on</code> 和匹配的 input/output 文件双向接线，使依赖项真正可验证；单规则工作流没有依赖可声明，清单对此有明确说明。</p>
+<h2 id="setup-probe-exit-semantics-ai-setup">配置向导探测退出语义（<code>ai setup</code>）<a class="headerlink" href="#setup-probe-exit-semantics-ai-setup" title="Permanent link">#</a></h2>
+<p>交互式 <code>ai setup</code> 向导在保存配置后会针对已保存的提供方执行一次连通性探测。探测失败时打印脱敏后的原因（仅类别——例如 <code>Failed (provider error (HTTP 502))</code>，绝不含端点 URL 或上游响应体）并<strong>以非零退出</strong>，与 <code>oxo-flow ai</code> 和 <code>oxo-flow ai test</code> 一致；配置在探测之前已保存。</p>
 <h2 id="options">选项<a class="headerlink" href="#options" title="Permanent link">#</a></h2>
 <table>
 <thead>
@@ -5655,7 +5679,7 @@
 <li><code>--ai-attempts N</code> 是<strong>跨多次生成</strong>的重新采样预算（best-of-N，可提前退出）：每次尝试都重新采样，由确定性门禁判定，只有先前尝试失败才需要为后续尝试付费。默认值为 1。</li>
 <li>在因草稿失败而消耗任何模型轮次之前，机械错误会先在代码中修复（例如缺失 <code>[config]</code> 声明——<a href="../../reference/glossary/#diagnostic-codes">E005</a>）；只有修复器无法处理的问题才交给模型。</li>
 <li>如果已起草流水线后预算耗尽，命令会<strong>降级交付而非丢弃</strong>：从对话记录中提取生成的 TOML，写入时附带醒目的审查警告——已付费的产物绝不会静默丢失。降级交付绝不会写入结构损坏的 TOML。提取时从最新到最旧扫描对话记录中由 toml 围栏包围的草稿（修正轮次会不断累积，最后一个完整草稿就是模型的最终版本）；围栏候选只有在能解析为 TOML 且通过结构底线（一个 <code>[workflow]</code> 表，以及每条规则都带有 <code>shell</code>）时才被接受。模型通过开启新围栏修正、却没有关闭旧围栏时，修正不会被遮蔽：游离的围栏行会关闭悬空草稿并重新开启。如果不存在完整草稿，可解析但不完整的围栏片段会作为尽力而为的备用内容保留（仍在审查警告下交付）。如果完全没有闭合围栏（预算在代码块中途耗尽），从第一个 <code>[workflow]</code> 行开始的原始备用内容同样只接受可解析且通过底线的前缀——未终止草稿无法提取，不写产物，错误会解释原因。</li>
-<li>提供方故障（认证、配额、网络）会快速失败并报告错误。唯一例外是瞬态传输故障：连接中断、传输中途重置、非 2xx 错误响应体被截断，或 502/503/504 等空响应体的瞬态网关状态。这类故障是健康会话中偶尔单次请求失败的典型抖动，会先以短退避重试两次，再上报错误——这与用户通常的重试行为一致。响应在 2xx 状态下到达但读取或解码失败属于终局性错误，绝不重试：提供方可能已经完成并计费，因此会将其作为已计费的无效响应（<code>InvalidResponse</code>，对 Web 备用链为终局）上报。超时不重试——超时有独立控制项（<code>OXO_FLOW_AI_TIMEOUT_SECS</code>），重试只会确定性再次超时；2xx 响应体超时仍保留超时分类。</li>
+<li>提供方故障（认证、配额、网络）会快速失败并报告<strong>脱敏</strong>原因（仅归因类别，例如 <code>AI generation failed: provider error (HTTP 502)</code>——绝不含端点 URL 或上游响应体；完整详情仅留在 DEBUG 日志）。团队配置阶段的失败（<code>task contract failed: …</code>、<code>review failed: …</code>）使用同样的仅类别 WARN 措辞。唯一例外是瞬态传输故障：连接中断、传输中途重置、非 2xx 错误响应体被截断，或 502/503/504 等空响应体的瞬态网关状态。这类故障是健康会话中偶尔单次请求失败的典型抖动，会先以短退避重试两次，再上报错误——这与用户通常的重试行为一致。响应在 2xx 状态下到达但读取或解码失败属于终局性错误，绝不重试：提供方可能已经完成并计费，因此会将其作为已计费的无效响应（<code>InvalidResponse</code>，对 Web 备用链为终局）上报。超时不重试——超时有独立控制项（<code>OXO_FLOW_AI_TIMEOUT_SECS</code>），重试只会确定性再次超时；2xx 响应体超时仍保留超时分类。</li>
 </ul>
 <h3 id="scientist-team-profile-opt-in">Scientist Team 配置（可选启用）<a class="headerlink" href="#scientist-team-profile-opt-in" title="Permanent link">#</a></h3>
 <p><code>--ai-team-profile full</code>（或 <code>[ai] team_profile = "full"</code>）在同一个生成智能体外再包装三个角色：在生成前将描述不足的请求标准化的<strong>任务契约</strong>、预先注入 Bioconda 候选、领域流程和流水线图转换的确定性 <strong>Curator</strong> 简报，以及<strong>独立审查</strong>——其阻断性发现恰好触发一次重新生成。Compact 仍为默认；实测质量/成本权衡见仓库中的 <code>eval/frontier/</code>（另见 <a href="https://traitome.github.io/oxo-flow/dev/reference/ai-cli/">AI CLI 参考 → 生成团队配置</a>）。</p>

@@ -5296,7 +5296,7 @@
 <td><code>OXO_FLOW_AI_PROVIDER</code></td>
 <td>否</td>
 <td>自动检测</td>
-<td><code>"claude"</code>、<code>"openai"</code>、<code>"deepseek"</code>、<code>"ollama"</code> 或 <code>"disabled"</code>。未设置 = 从标准提供商凭据自动检测（<code>ANTHROPIC_AUTH_TOKEN</code>、<code>OPENAI_API_KEY</code>、<code>DEEPSEEK_API_KEY</code>、<code>OLLAMA_HOST</code>……）；只有无法解析时才为 <code>disabled</code>，显式 <code>disabled</code> 始终优先——在配置文件、平台配置和 DB 层加载后固定，因此它们无法复活已禁用的注册表。此状态下 <code>GET /api/health</code> 报告 <code>components.ai_provider.status = "disabled"</code>，仅运行时的 <code>POST /api/ai/config</code> 返回 <code>409 AI_DISABLED_BY_ENV</code>，持久化的 <code>PUT /api/ai/config/server</code> 和 <code>/api/ai/config/user</code> 端点仍保存（200、<code>applied_to_runtime: false</code>，绝不重配置已固定的运行时；需要密钥的提供商若无可用存储/请求密钥则返回 <code>400 AI_KEY_REQUIRED</code>），<code>POST /api/ai/test</code> 返回 <code>success: false</code> / <code>provider: "disabled"</code>，不发起网络调用</td>
+<td><code>"claude"</code>、<code>"openai"</code>、<code>"deepseek"</code>、<code>"ollama"</code> 或 <code>"disabled"</code>。未设置 = 从标准提供商凭据自动检测（<code>ANTHROPIC_AUTH_TOKEN</code>、<code>OPENAI_API_KEY</code>、<code>DEEPSEEK_API_KEY</code>、<code>OLLAMA_HOST</code>……）；只有无法解析时才为 <code>disabled</code>，显式 <code>disabled</code> 始终优先——在配置文件、平台配置和 DB 层加载后固定，因此它们无法复活已禁用的注册表。此状态下 <code>GET /api/health</code> 报告 <code>components.ai_provider.status = "disabled"</code>，仅运行时的 <code>POST /api/ai/config</code> 返回 <code>409 AI_DISABLED_BY_ENV</code>，持久化的 <code>PUT /api/ai/config/server</code> 和 <code>/api/ai/config/user</code> 端点仍保存其数据库行（200、<code>applied_to_runtime: false</code>，绝不重配置已固定的运行时；需要密钥的提供商若无可用存储/请求密钥则返回 <code>400 AI_KEY_REQUIRED</code>），<code>POST /api/ai/test</code> 返回 <code>success: false</code> / <code>provider: "disabled"</code>，不发起网络调用</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_API_KEY</code></td>
@@ -5320,7 +5320,7 @@
 <td><code>OXO_FLOW_AI_CONFIG</code></td>
 <td>否</td>
 <td><code>$HOME/.oxo-flow/ai_config.json</code></td>
-<td>显式 AI 配置文件路径，读取和写入<strong>均</strong>使用（<code>ai_config_path()</code>）。设置后为权威路径：跳过旧版 <code>$HOME/.config/oxo-flow/ai_config.json</code> 迁移回退。空值 = 未设置；相对路径基于进程 cwd；保存时创建父目录。测试/CI 的隔离开关——此前一个进程内 Web 测试未设置它，覆盖了操作员真实配置（测试隔离事故）。测试体系在 <code>crates/oxo-flow-web/tests/common/mod.rs</code> 和 <code>tests/common/mod.rs</code> 设置它</td>
+<td>显式 AI 配置文件路径，读取和写入<strong>均</strong>使用（<code>ai_config_path()</code>）。设置后为权威路径：跳过旧版 <code>$HOME/.config/oxo-flow/ai_config.json</code> 迁移回退。空值 = 未设置；相对路径基于进程 cwd；保存时创建父目录。CLI 的 <code>ai setup</code> 是 <code>provider</code>/<code>api_url</code>/<code>model</code>/<code>api_key</code> 的唯一写入者；源自 Web 的重配置只持久化采样 <code>temperature</code> 字段，绝不写入或清空这些字段（issue #1785）。测试/CI 的隔离开关——此前一个进程内 Web 测试未设置它，覆盖了操作员真实配置（测试隔离事故）。测试体系在 <code>crates/oxo-flow-web/tests/common/mod.rs</code> 和 <code>tests/common/mod.rs</code> 设置它</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_MAX_TOKENS</code></td>
@@ -5692,7 +5692,7 @@
 <td><code>OXO_FLOW_AI_FETCH_ALLOW</code></td>
 <td>否</td>
 <td>—</td>
-<td>免受 AI fetch/MCP SSRF 防护的逗号分隔主机名/IP 字面量（#204、#518）；仅用于可信内部端点。仅控制可达性——数据释放另由 <code>OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS</code> 控制</td>
+<td>免受 AI fetch/MCP SSRF 防护的逗号分隔主机名/IP 字面量（#204、#518）；仅用于可信内部端点。也豁免通过 Web AI 配置端点保存、并在提供商解析/启动恢复时筛查的提供商 <code>api_url</code>（#1779）——team/hpc 模式否则拒绝 loopback 与内部目标。仅控制可达性——数据释放另由 <code>OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS</code> 控制</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS</code></td>
