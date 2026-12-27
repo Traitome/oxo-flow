@@ -97,6 +97,20 @@ test.describe('oxo-flow v0.9 Core User Flows', () => {
         body: JSON.stringify({ provider: 'deepseek', model: 'deepseek-chat', api_url: '', is_configured: true }),
       }),
     );
+    // Caller-effective AI state (issue #1751): the Dashboard card gates on
+    // effective_configured from /api/ai/config/user.
+    await page.route('**/api/ai/config/user', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          user_config: null,
+          configured: true,
+          effective_configured: true,
+          disabled_by_env: false,
+        }),
+      }),
+    );
     await page.goto('/');
     // The task-oriented home offers an AI card; the chat input lives on
     // the dedicated /chat page (issue #82 P1-7).

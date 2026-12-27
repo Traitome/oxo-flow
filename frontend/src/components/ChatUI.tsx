@@ -3,7 +3,7 @@ import { Send, Square, Bot, User, Loader2, Check, Wrench } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { usePipelineSession, type ChatContextType, type ChatMessage, type ChatAction, type ChatProgress } from '../context/PipelineSession';
 import { useServerVersion } from '../api/version';
-import { api, ApiError, describeApiError } from '../api/client';
+import { api, ApiError, describeApiError, fetchCallerAiConfigured } from '../api/client';
 import { useI18n } from '../context/I18n';
 
 /** Fallback inactivity budget before the server's `ready` event arrives.
@@ -145,10 +145,11 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
     setChatContext(context);
   }, [context, setChatContext]);
 
-  // Detect whether the server has a working AI provider so we can surface a
-  // friendly fallback instead of a raw env-var error.
+  // Detect whether the CALLER has a usable AI provider (their own row or the
+  // shared fallback) so we can surface a friendly fallback instead of a raw
+  // env-var error. The shared-only `is_configured` is not caller-effective.
   useEffect(() => {
-    api.aiConfig().then((c) => setAiConfigured(c.is_configured)).catch(() => setAiConfigured(false));
+    fetchCallerAiConfigured().then(setAiConfigured);
   }, []);
 
   // #550: crypto.randomUUID exists only in secure contexts — plain-HTTP

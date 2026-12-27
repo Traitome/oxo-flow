@@ -7,7 +7,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Bot, FileCode2, PlayCircle, Sparkles, Database, ShieldCheck, CheckCircle2, Cpu, FileSpreadsheet } from 'lucide-react';
-import { api, describeApiError } from '../api/client';
+import { api, describeApiError, fetchCallerAiConfigured } from '../api/client';
 import type { HealthResponse, SystemInfo, RunItem, Template, RuntimeMetrics } from '../api/types';
 import { usePipelineSession } from '../context/PipelineSession';
 import { useI18n, getLocale } from '../context/I18n';
@@ -53,7 +53,9 @@ export default function Dashboard() {
     api.metrics().then(setMetrics).catch(fail('metrics'));
     api.listRuns().then((r) => { setRuns(r.items); setRunTotal(r.total); }).catch(fail('runs'));
     api.listTemplates().then(setTemplates).catch(fail('templates'));
-    api.aiConfig().then((c) => setAiConfigured(c.is_configured)).catch(() => setAiConfigured(false));
+    // Caller-effective AI availability (issue #1751): a team non-admin's own
+    // key counts even when the shared runtime reports is_configured: false.
+    fetchCallerAiConfigured().then(setAiConfigured);
   }, []);
 
   useEffect(() => {

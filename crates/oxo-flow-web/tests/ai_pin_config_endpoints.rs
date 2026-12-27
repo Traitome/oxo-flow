@@ -216,6 +216,10 @@ async fn pinned_config_updates_are_rejected_and_every_state_surface_stays_disabl
 
     let (_, user) = get_json(&app, "/api/ai/config/user").await;
     assert_eq!(user["configured"], false, "{user:?}");
+    assert_eq!(
+        user["effective_configured"], false,
+        "the pin resolves every caller to Noop: {user:?}"
+    );
     assert_eq!(user["disabled_by_env"], true);
 
     let (_, server_config) = get_json(&app, "/api/ai/config/server").await;
@@ -342,6 +346,12 @@ async fn unpinned_config_updates_still_apply() {
             .provider,
         "deepseek"
     );
+
+    // The unpinned runtime resolves the acting user's provider, so the
+    // caller-effective state is configured alongside the stored-row state.
+    let (_, user) = get_json(&app, "/api/ai/config/user").await;
+    assert_eq!(user["configured"], true, "{user:?}");
+    assert_eq!(user["effective_configured"], true, "{user:?}");
 
     // Leave the process-global registry disabled for any subsequent test.
     oxo_flow_ai::AI.disable().expect("reset registry");

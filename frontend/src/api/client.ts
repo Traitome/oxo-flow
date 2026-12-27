@@ -356,6 +356,29 @@ export const api = {
 };
 
 /**
+ * Whether the acting caller has a usable AI provider right now.
+ *
+ * `GET /api/ai/config` reports the SHARED runtime snapshot, which is not the
+ * caller-effective state: a team non-admin's own saved key never changes the
+ * shared runtime (`is_configured: false` there), and a fail-closed per-user
+ * row stays unusable even when the shared runtime is configured.
+ * `GET /api/ai/config/user` carries `effective_configured` — the same
+ * per-user resolution `POST /api/chat/send` uses — so prefer it when the
+ * call fulfilled (falling back to `configured` for servers without the
+ * field); otherwise use the shared `is_configured`. Both calls failing
+ * answers `false` (fail closed).
+ */
+export async function fetchCallerAiConfigured(): Promise<boolean> {
+  const [sharedResult, userResult] = await Promise.allSettled([api.aiConfig(), api.aiConfigUser()]);
+  if (userResult.status === 'fulfilled') {
+    const user = userResult.value;
+    return typeof user.effective_configured === 'boolean' ? user.effective_configured : user.configured;
+  }
+  if (sharedResult.status === 'fulfilled') return sharedResult.value.is_configured;
+  return false;
+}
+
+/**
  * Mint a one-time SSE connection ticket (#522). EventSource cannot set an
  * Authorization header, so the handshake needs a URL credential — the
  * short-lived single-use ticket replaces the session token that used to

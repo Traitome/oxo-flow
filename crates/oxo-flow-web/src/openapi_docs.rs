@@ -110,7 +110,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "GET",
         path: "/api/ai/config/user",
         summary: "Get the acting user's AI configuration",
-        description: "Returns the acting user's stored AI provider row — provider, endpoint, model, feature toggles, and `api_key_set`; the API key itself never leaves the server. Without a user row the shared runtime metadata is mirrored.",
+        description: "Returns the acting user's stored AI provider row — provider, endpoint, model, feature toggles, and `api_key_set`; the API key itself never leaves the server. Without a user row the shared runtime metadata is mirrored. `configured` reports the stored-row state (pinned-disabled or unusable stored rows are false), while `effective_configured` runs the same per-user provider resolution chat uses — the caller's own usable row, else the shared runtime fallback — so it reports whether a provider is usable for this caller right now.",
     },
     OperationDoc {
         method: "PUT",

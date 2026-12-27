@@ -98,6 +98,20 @@ async function sendChat(page: Page, text: string): Promise<void> {
       body: JSON.stringify({ provider: 'stub', model: 'stub', api_url: '', is_configured: true }),
     }),
   );
+  // Caller-effective AI state (issue #1751): the chat composer gates on
+  // effective_configured from /api/ai/config/user.
+  await page.route('**/api/ai/config/user', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        user_config: null,
+        configured: true,
+        effective_configured: true,
+        disabled_by_env: false,
+      }),
+    }),
+  );
   await page.route('**/api/chat/send', (route) =>
     route.fulfill({ status: 200, contentType: 'text/event-stream', body: CHAT_SSE }),
   );
