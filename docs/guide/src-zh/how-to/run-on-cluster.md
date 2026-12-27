@@ -551,7 +551,7 @@ pbs, sge, lsf, kubernetes (k8s), aws-batch, gcp-batch, or tencent-batch
 
 `run --profile` 通过后端驱动提交和跟踪任务，其内置默认值（`max_submitted` 50、`max_array_size` 1001、`poll_interval` 5s）在 [`DriverConfig` 表](../reference/execution-backends.md#backenddriver)中统一规定；profile 的 `[cluster]` 块覆盖这三个参数。完整带注释 TOML 示例（每个键、省略时回退的驱动默认值，以及规则自身 `time_limit` 何时优先）在[集群提交](../commands/run.md#cluster-submission)中仅保留一份——该副本是权威来源。
 
-`extra_args` 条目作为调度器指令**原样且不验证**发出——拼写错误会按原样到达调度器（`cluster submit --extra-arg` 同样如此）。集群 CLI 操作按 flag > `$OXO_FLOW_CLUSTER_BACKEND` > `slurm` 解析 `--backend`（见[监控任务](#monitoring-jobs)）；profile 块的 `backend` 键仍为必填，并以相同严格方式验证。
+`extra_args` 条目作为调度器指令**原样**发出——拼写错误会按原样到达调度器（`cluster submit --extra-arg` 同样如此）。但它们会先经过验证（issue #1794）：每个条目非空、不含控制字符或换行，且必须以 `-` 开头（内部空格仍合法，例如 `"-l ngpus=2:type=a100"`）。profile 的 `partition`（以及规则的 `resources.partition`）和 `account` 同样验证：单一 token，不含控制字符、空白或逗号，且不以 `-` 开头。集群 CLI 操作按 flag > `$OXO_FLOW_CLUSTER_BACKEND` > `slurm` 解析 `--backend`（见[监控任务](#monitoring-jobs)）；profile 块的 `backend` 键仍为必填，并以相同严格方式验证。
 
 ### 放置策略（`[cluster.placement]`） {#placement-policy-clusterplacement}
 

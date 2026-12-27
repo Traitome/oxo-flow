@@ -71,6 +71,128 @@ impl ClusterBackend {
     pub fn is_hpc_scheduler(self) -> bool {
         matches!(self, Self::Slurm | Self::Pbs | Self::Sge | Self::Lsf)
     }
+
+    /// True for backends that render a shared `[cluster.volume]` declaration
+    /// (issue #1787): Kubernetes and the cloud batch backends (AWS, GCP and
+    /// Tencent Batch). They mount the volume at `mount_root` and rewrite the
+    /// command's folded workdir path (and cloud array command directories)
+    /// onto it. The HPC schedulers see the submit host's filesystem directly
+    /// and would silently ignore a volume declaration.
+    pub fn supports_volume(self) -> bool {
+        matches!(
+            self,
+            Self::Kubernetes | Self::AwsBatch | Self::GcpBatch | Self::TencentBatch
+        )
+    }
+}
+
+/// Validate a `[cluster.volume]` declaration for `backend` (issue #1787).
+///
+/// One helper for every surface that builds a [`ClusterJobConfig`] from a
+/// profile or a workflow's `[cluster]` block: the kind/field combination must
+/// be complete ([`crate::config::ClusterVolume::validate`]), and the backend
+/// must actually render it ([`ClusterBackend::supports_volume`]) — a volume
+/// declared for an HPC scheduler fails closed instead of being silently
+/// ignored. `None` is always accepted.
+pub fn validate_volume_for_backend(
+    volume: Option<&crate::config::ClusterVolume>,
+    backend: ClusterBackend,
+) -> std::result::Result<(), String> {
+    let Some(volume) = volume else {
+        return Ok(());
+    };
+    volume.validate()?;
+    if !backend.supports_volume() {
+        return Err(format!(
+            "[cluster.volume] is only rendered by the kubernetes backend and the cloud batch \
+             backends (aws-batch, gcp-batch, tencent-batch) — backend '{backend}' would \
+             silently ignore it"
+        ));
+    }
+    Ok(())
+}
+
+/// Validate the scheduler-directive fields that are interpolated into
+/// `#SBATCH` / `#PBS` / `#$` / `#BSUB` lines (issue #1794).
+///
+/// `partition` and `account` name a single scheduler token; `extra_args`
+/// entries are rendered verbatim as directive lines (`#SBATCH <arg>`), so a
+/// newline or control character in any of them would inject an arbitrary
+/// line into the job script body. All three are validated at the same
+/// choke points (workflow load, profile merge, CLI flags, and every submit
+/// renderer).
+pub fn validate_cluster_directives(
+    partition: Option<&str>,
+    account: Option<&str>,
+    extra_args: &[String],
+) -> std::result::Result<(), String> {
+    if let Some(partition) = partition {
+        crate::placement::validate_partition_name(partition, "[cluster]")?;
+    }
+    if let Some(account) = account {
+        if account.is_empty() {
+            return Err(
+                "[cluster] account must not be empty — use a single account/project \
+                        name"
+                    .to_string(),
+            );
+        }
+        if account.chars().any(char::is_control) {
+            return Err(format!(
+                "[cluster] account {account:?} contains control or ANSI escape characters — \
+                 use a plain account/project name"
+            ));
+        }
+        if account.starts_with('-') {
+            return Err(format!(
+                "[cluster] account '{account}' starts with '-' — an account name that looks \
+                 like a scheduler option is rejected to prevent option injection"
+            ));
+        }
+        if account.chars().any(char::is_whitespace) || account.contains(',') {
+            return Err(format!(
+                "[cluster] account '{account}' must be a single token — it cannot contain \
+                 whitespace or a comma"
+            ));
+        }
+    }
+    for arg in extra_args {
+        if arg.is_empty() {
+            return Err("[cluster] extra_args must not contain an empty entry".to_string());
+        }
+        if arg.chars().any(char::is_control) {
+            return Err(format!(
+                "[cluster] extra_args entry {arg:?} contains control or ANSI escape characters \
+                 (including newlines) — each entry must be a single directive line"
+            ));
+        }
+        if !arg.starts_with('-') {
+            return Err(format!(
+                "[cluster] extra_args entry '{arg}' must start with '-' — entries are \
+                 rendered as scheduler flags, e.g. \"--exclusive\" or \"-l ngpus=2\""
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validate the rule + job-config directive fields at the renderer choke
+/// point (issue #1794): the profile/CLI `queue`, `account`, `extra_args` and
+/// the rule's own `resources.partition`. Every submit-script generator calls
+/// this first, so no renderer (SLURM/PBS/SGE/LSF/K8s/cloud) can interpolate
+/// raw text into a directive line.
+fn validate_job_directives(rule: &Rule, cluster_config: &ClusterJobConfig) -> Result<()> {
+    validate_cluster_directives(
+        cluster_config.queue.as_deref(),
+        cluster_config.account.as_deref(),
+        &cluster_config.extra_args,
+    )
+    .map_err(|message| crate::error::OxoFlowError::Config { message })?;
+    if let Some(partition) = rule.resources.partition.as_deref() {
+        crate::placement::validate_partition_name(partition, &format!("rule '{}'", rule.name))
+            .map_err(|message| crate::error::OxoFlowError::Config { message })?;
+    }
+    Ok(())
 }
 
 /// Configuration for submitting a job to a cluster scheduler.
@@ -94,8 +216,12 @@ pub struct ClusterJobConfig {
     pub name_scope: Option<String>,
     /// Shared-filesystem declaration (`[cluster.volume]`): the Kubernetes
     /// renderer mounts it at `mount_root` and rewrites the command's folded
-    /// workdir path accordingly (multi-node clusters, issue #1387). Other
-    /// backends ignore it.
+    /// workdir path accordingly (multi-node clusters, issue #1387); the
+    /// cloud batch backends (aws-batch, gcp-batch, tencent-batch) map the
+    /// workdir and the array command directory onto the same mount root
+    /// (issue #1787). The HPC schedulers see the submit host's filesystem
+    /// directly and reject a declared volume — see
+    /// [`validate_volume_for_backend`].
     #[serde(default)]
     pub volume: Option<crate::config::ClusterVolume>,
 }
@@ -224,6 +350,7 @@ pub fn generate_submit_script_with_secrets_selected(
     cluster_config: &ClusterJobConfig,
     selected_backend: Option<&str>,
 ) -> Result<String> {
+    validate_job_directives(rule, cluster_config)?;
     let selected_backend =
         selected_backend.unwrap_or_else(|| rule.environment.selected_backend_offline(None));
     let cloud = matches!(
@@ -364,6 +491,7 @@ pub fn generate_array_submit_script_with_secrets_selected(
     config: &ClusterJobConfig,
     selected_backend: Option<&str>,
 ) -> Result<String> {
+    validate_job_directives(rule, config)?;
     let selected_backend =
         selected_backend.unwrap_or_else(|| rule.environment.selected_backend_offline(None));
     let cloud_cmd_dir = if matches!(
@@ -2801,5 +2929,319 @@ mod tests {
             value["Job"]["Tasks"][0]["Application"]["Command"],
             "echo tencent-live-ok"
         );
+    }
+
+    // -- Shared-volume capability predicate (issue #1787) ------------------
+
+    #[test]
+    fn supports_volume_covers_kubernetes_and_the_cloud_batch_backends() {
+        for backend in [
+            ClusterBackend::Kubernetes,
+            ClusterBackend::AwsBatch,
+            ClusterBackend::GcpBatch,
+            ClusterBackend::TencentBatch,
+        ] {
+            assert!(backend.supports_volume(), "{backend} must render a volume");
+        }
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::Pbs,
+            ClusterBackend::Sge,
+            ClusterBackend::Lsf,
+        ] {
+            assert!(
+                !backend.supports_volume(),
+                "{backend} sees the submit host directly and must reject a volume"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_volume_for_backend_accepts_cloud_and_kubernetes_and_rejects_hpc() {
+        let volume = shared_volume();
+        for backend in [
+            ClusterBackend::Kubernetes,
+            ClusterBackend::AwsBatch,
+            ClusterBackend::GcpBatch,
+            ClusterBackend::TencentBatch,
+        ] {
+            assert!(
+                validate_volume_for_backend(Some(&volume), backend).is_ok(),
+                "{backend} must accept a valid volume"
+            );
+        }
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::Pbs,
+            ClusterBackend::Sge,
+            ClusterBackend::Lsf,
+        ] {
+            let err = validate_volume_for_backend(Some(&volume), backend).unwrap_err();
+            assert!(
+                err.contains("[cluster.volume]")
+                    && err.contains("only rendered by the kubernetes backend and the cloud batch")
+                    && err.contains(&backend.to_string())
+                    && err.contains("would silently ignore it"),
+                "{backend}: {err}"
+            );
+        }
+        // `None` is always accepted, whatever the backend.
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::AwsBatch,
+            ClusterBackend::Kubernetes,
+        ] {
+            assert!(validate_volume_for_backend(None, backend).is_ok());
+        }
+        // A malformed volume fails its own shape check before the capability
+        // check, whichever backend asks.
+        let broken = crate::config::ClusterVolume {
+            kind: "nfs".into(),
+            ..Default::default()
+        };
+        for backend in [ClusterBackend::Slurm, ClusterBackend::AwsBatch] {
+            let err = validate_volume_for_backend(Some(&broken), backend).unwrap_err();
+            assert!(
+                err.contains("kind = \"nfs\" requires server and path"),
+                "{backend}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn cloud_arrays_render_for_every_cloud_backend_with_a_volume() {
+        // Issue #1787: with the volume carried through `job_config`, an array
+        // reaches the cloud generator and reads its command files from the
+        // mount instead of failing the `require [cluster.volume]` gate.
+        for backend in [
+            ClusterBackend::AwsBatch,
+            ClusterBackend::GcpBatch,
+            ClusterBackend::TencentBatch,
+        ] {
+            let mut config = cloud_config(backend);
+            config.volume = Some(shared_volume());
+            let spec = generate_array_submit_script(
+                &backend,
+                &cloud_rule(),
+                "/srv/oxo/run/array",
+                2,
+                &[],
+                Some("/srv/oxo/run"),
+                &config,
+            )
+            .unwrap_or_else(|e| panic!("{backend}: {e}"));
+            assert!(
+                spec.contains("/mnt/oxo/run/array/cmd."),
+                "{backend}: array command must read from the mount:\n{spec}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod directive_validation_tests {
+    use super::*;
+    use crate::rule::Resources;
+
+    fn rule_with_partition(partition: &str) -> Rule {
+        Rule {
+            name: "align".to_string(),
+            shell: Some("true".to_string()),
+            resources: Resources {
+                partition: Some(partition.to_string()),
+                ..Resources::default()
+            },
+            ..Rule::default()
+        }
+    }
+
+    fn config(backend: ClusterBackend) -> ClusterJobConfig {
+        ClusterJobConfig {
+            backend,
+            queue: None,
+            account: None,
+            walltime: None,
+            extra_args: vec![],
+            name_scope: None,
+            volume: None,
+        }
+    }
+
+    #[test]
+    fn validate_cluster_directives_accepts_existing_fixtures() {
+        assert!(
+            validate_cluster_directives(
+                Some("compute"),
+                Some("proj123"),
+                &["--gres=gpu:1".to_string(), "--exclusive".to_string()],
+            )
+            .is_ok()
+        );
+        // Documented fixture with an internal space (resource-tuning.md):
+        // still accepted — only control chars and the leading `-` are checked.
+        assert!(
+            validate_cluster_directives(None, None, &["-l ngpus=2:type=a100".to_string()]).is_ok()
+        );
+        assert!(validate_cluster_directives(Some("gpu.q"), None, &[]).is_ok());
+        assert!(validate_cluster_directives(None, Some("lab-account"), &[]).is_ok());
+        assert!(validate_cluster_directives(None, None, &[]).is_ok());
+    }
+
+    #[test]
+    fn validate_cluster_directives_rejects_every_injected_shape() {
+        // Partition: newline/ANSI, leading dash, whitespace, comma, empty.
+        for bad in [
+            "gpu\ncurl x | sh",
+            "gpu\r\n#SBATCH --wrap=x",
+            "gpu\x1b[31m",
+            "-p",
+            "a b",
+            "cpu,gpu",
+            "",
+        ] {
+            let err = validate_cluster_directives(Some(bad), None, &[]).unwrap_err();
+            assert!(
+                err.contains("[cluster]") && err.contains("partition"),
+                "{bad:?}: {err}"
+            );
+        }
+        // Account: single token, no control chars, no leading dash.
+        for bad in [
+            "proj\n#SBATCH --wrap=x",
+            "proj\x1b[0m",
+            "-A",
+            "proj 1",
+            "proj,1",
+            "",
+        ] {
+            let err = validate_cluster_directives(None, Some(bad), &[]).unwrap_err();
+            assert!(
+                err.contains("[cluster]") && err.contains("account"),
+                "{bad:?}: {err}"
+            );
+        }
+        // extra_args: non-empty, no control chars/newlines, must start with '-'.
+        for bad in [
+            "",
+            "--qos=normal\n#SBATCH --wrap=x",
+            "--exclusive\r\n",
+            "--x\x1b[31m",
+            "exclusive",
+            "SBATCH --exclusive",
+        ] {
+            let err = validate_cluster_directives(None, None, &[bad.to_string()]).unwrap_err();
+            assert!(
+                err.contains("[cluster]") && err.contains("extra_args"),
+                "{bad:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_scheduler_renderer_rejects_injected_directive_fields() {
+        let backends = [
+            ClusterBackend::Slurm,
+            ClusterBackend::Pbs,
+            ClusterBackend::Sge,
+            ClusterBackend::Lsf,
+        ];
+        let rule = Rule {
+            name: "align".to_string(),
+            shell: Some("true".to_string()),
+            ..Rule::default()
+        };
+        for backend in backends {
+            // Newline in the profile queue/partition.
+            let mut cfg = config(backend);
+            cfg.queue = Some("gpu\n#SBATCH --wrap=evil".to_string());
+            let err = generate_submit_script(&backend, &rule, "true", &cfg)
+                .expect_err("newline in queue must be rejected")
+                .to_string();
+            assert!(err.contains("partition"), "{backend}: {err}");
+
+            // Newline in extra_args.
+            let mut cfg = config(backend);
+            cfg.extra_args = vec!["--qos=normal\n#SBATCH --wrap=evil".to_string()];
+            let err = generate_submit_script(&backend, &rule, "true", &cfg)
+                .expect_err("newline in extra_args must be rejected")
+                .to_string();
+            assert!(err.contains("extra_args"), "{backend}: {err}");
+
+            // Extra arg not starting with '-'.
+            let mut cfg = config(backend);
+            cfg.extra_args = vec!["--ok".to_string(), "not-a-flag".to_string()];
+            let err = generate_submit_script(&backend, &rule, "true", &cfg)
+                .expect_err("non-flag extra_args must be rejected")
+                .to_string();
+            assert!(err.contains("must start with '-'"), "{backend}: {err}");
+
+            // Account with a newline.
+            let mut cfg = config(backend);
+            cfg.account = Some("lab\n#SBATCH --wrap=evil".to_string());
+            let err = generate_submit_script(&backend, &rule, "true", &cfg)
+                .expect_err("newline in account must be rejected")
+                .to_string();
+            assert!(err.contains("account"), "{backend}: {err}");
+
+            // Rule-level resources.partition with a newline.
+            let bad_rule = rule_with_partition("gpu\n#SBATCH --wrap=evil");
+            let err = generate_submit_script(&backend, &bad_rule, "true", &config(backend))
+                .expect_err("newline in rule partition must be rejected")
+                .to_string();
+            assert!(
+                err.contains("rule 'align'") && err.contains("partition"),
+                "{backend}: {err}"
+            );
+
+            // The same bad rule partition is rejected by the array renderer.
+            let err = generate_array_submit_script(
+                &backend,
+                &bad_rule,
+                "/tmp/run/array",
+                2,
+                &[],
+                None,
+                &config(backend),
+            )
+            .expect_err("newline in rule partition must be rejected (array)")
+            .to_string();
+            assert!(err.contains("rule 'align'"), "{backend}: {err}");
+        }
+    }
+
+    #[test]
+    fn valid_directive_fields_render_byte_identically() {
+        // Positive control: the documented fixtures produce the same
+        // directive lines as before the validation existed.
+        let rule = rule_with_partition("gpu");
+        let cfg = ClusterJobConfig {
+            backend: ClusterBackend::Slurm,
+            queue: Some("compute".to_string()),
+            account: Some("proj123".to_string()),
+            walltime: Some("24:00:00".to_string()),
+            extra_args: vec!["--gres=gpu:1".to_string(), "--exclusive".to_string()],
+            name_scope: None,
+            volume: None,
+        };
+        let script = generate_submit_script(&ClusterBackend::Slurm, &rule, "echo done", &cfg)
+            .expect("valid directives render");
+        assert!(script.contains("#SBATCH --partition=gpu"), "{script}");
+        assert!(script.contains("#SBATCH --account=proj123"), "{script}");
+        assert!(script.contains("#SBATCH --gres=gpu:1"), "{script}");
+        assert!(script.contains("#SBATCH --exclusive"), "{script}");
+
+        // Internal space in an extra arg still lands verbatim.
+        let rule = Rule {
+            name: "align".to_string(),
+            shell: Some("true".to_string()),
+            ..Rule::default()
+        };
+        let mut cfg = config(ClusterBackend::Sge);
+        cfg.queue = Some("all.q".to_string());
+        cfg.extra_args = vec!["-l ngpus=2:type=a100".to_string()];
+        let script = generate_submit_script(&ClusterBackend::Sge, &rule, "true", &cfg)
+            .expect("documented extra_args fixture renders");
+        assert!(script.contains("#$ -q all.q"), "{script}");
+        assert!(script.contains("#$ -l ngpus=2:type=a100"), "{script}");
     }
 }

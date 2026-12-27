@@ -368,6 +368,29 @@ pub(super) fn submit_command(
         ));
     }
 
+    // Issue #1787: a workflow's `[cluster.volume]` is carried into the job
+    // config for the backends that render it (Kubernetes and the cloud batch
+    // backends), and fails closed for an HPC scheduler that would silently
+    // ignore it. The same shared validator guards `run --profile`.
+    let volume = config
+        .cluster
+        .as_ref()
+        .and_then(|cluster| cluster.volume.clone());
+    oxo_flow_core::cluster::validate_volume_for_backend(volume.as_ref(), cluster_backend)
+        .map_err(|message| anyhow::anyhow!("{message}"))?;
+
+    // Issue #1794: `--queue`, `--account` and `--extra-arg` are interpolated
+    // into scheduler directives (`#SBATCH`/`#PBS`/`#$`/`#BSUB`) — reject
+    // control characters, option-shaped values and non-flag extra args
+    // before any script is rendered (the renderers validate again at the
+    // choke point).
+    oxo_flow_core::cluster::validate_cluster_directives(
+        queue.as_deref(),
+        account.as_deref(),
+        &extra_args,
+    )
+    .map_err(|message| anyhow::anyhow!("{message}"))?;
+
     let cluster_config = oxo_flow_core::cluster::ClusterJobConfig {
         backend: cluster_backend,
         queue: queue.clone(),
@@ -378,7 +401,7 @@ pub(super) fn submit_command(
         // into the same directory stays idempotent while a different
         // directory never collides (issue #1158).
         name_scope: Some(output.to_string_lossy().into_owned()),
-        volume: None,
+        volume,
     };
 
     // A dry run writes the very scripts a real submit would: an HPC

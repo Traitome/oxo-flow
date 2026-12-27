@@ -1049,9 +1049,14 @@ back to, and where a rule's own `time_limit` wins) lives once in
 [Cluster submission](../commands/run.md#cluster-submission) — that copy is
 authoritative.
 
-`extra_args` entries are emitted as scheduler directives **verbatim and
-unvalidated** — a typo reaches the scheduler as written (the same applies to
-`cluster submit --extra-arg`). Cluster CLI actions resolve `--backend` as
+`extra_args` entries are emitted as scheduler directives **verbatim** — a
+typo reaches the scheduler as written (the same applies to
+`cluster submit --extra-arg`). They are validated first (issue #1794): each
+entry is non-empty, contains no control characters or newlines, and must
+start with `-` (internal spaces stay legal, e.g. `"-l ngpus=2:type=a100"`).
+The profile `partition` (and a rule's `resources.partition`) and `account`
+are validated too: single tokens without control characters, whitespace, or
+commas, and not starting with `-`. Cluster CLI actions resolve `--backend` as
 flag > `$OXO_FLOW_CLUSTER_BACKEND` > `slurm` (see
 [Monitoring Jobs](#monitoring-jobs)); the profile block's `backend` key
 remains required and is validated the same strict way.

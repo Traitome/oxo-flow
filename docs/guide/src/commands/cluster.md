@@ -93,8 +93,11 @@ scatter rule over three samples yields three scripts whose names match the
 instances `dry-run` plans.
 
 A rule's own `time_limit` beats `--walltime`. `--extra-arg` values are
-emitted as scheduler directives verbatim and are not validated — a typo
-reaches the scheduler as written.
+emitted as scheduler directives verbatim — a typo reaches the scheduler as
+written. They are validated first: each entry must be non-empty, contain no
+control characters or newlines, and start with `-` (internal spaces are
+allowed). `--queue` and `--account` must be single tokens without control
+characters, whitespace, or commas, and must not start with `-`.
 
 ---
 
@@ -623,8 +626,11 @@ whole-second durations such as `30s`/`2m` and millisecond durations such as
 `200ms`) — the authoritative
 [`DriverConfig` table](../reference/execution-backends.md#backenddriver)
 carries the complete knob list. `extra_args` entries are
-emitted as scheduler directives verbatim and are not validated — a typo
-reaches the scheduler as written. Placement's command-line override flags
+emitted as scheduler directives verbatim — a typo reaches the scheduler as
+written; they are validated first (non-empty, no control characters or
+newlines, each starting with `-`), and the profile `partition`/`account`
+must be single tokens (no control characters, whitespace, or commas, not
+starting with `-`). Placement's command-line override flags
 take precedence over any partition/node directive those entries put in the
 script.
 
@@ -737,13 +743,16 @@ offending rule and field, instead of silently dropping them on the
 scheduler. See
 [Lifecycle hooks](../reference/workflow-format.md#lifecycle-hooks).
 
-### Shared volume (`[cluster.volume]`, Kubernetes)
+### Shared volume (`[cluster.volume]`, Kubernetes and cloud batch backends)
 
-The default Kubernetes renderer mounts the run workdir (and array command
-directories) as `hostPath` volumes at their submit-host absolute paths —
-correct only on a **single-node / shared-filesystem** cluster. On a
-multi-node cluster the workdir must live on a filesystem every node sees;
-declare it once in the profile:
+The shared volume declaration is rendered by Kubernetes and the three cloud
+batch backends (`aws-batch`, `gcp-batch`, `tencent-batch`); the HPC
+schedulers (`slurm`, `pbs`, `sge`, `lsf`) see the submit host's filesystem
+directly and reject it at admission. The default Kubernetes renderer mounts
+the run workdir (and array command directories) as `hostPath` volumes at
+their submit-host absolute paths — correct only on a **single-node /
+shared-filesystem** cluster. On a multi-node cluster the workdir must live on
+a filesystem every node sees; declare it once in the profile:
 
 ```toml
 # profiles/k8s.toml
@@ -786,12 +795,22 @@ What the renderer does with it:
   command is mapped.
 - Array dispatch paths map the same way: a command directory under the run
   workdir renders as `mount_root/<relative-to-volume-root>/cmd.$N.sh`.
-- `run --profile` fails at admission when the kind/field combination is
-  incomplete (`nfs` without `server`/`path`, `pvc` without `claim_name` or
-  `volume_root`, `hostpath` without `host_path`), when the volume is
-  declared for a backend that would silently ignore it (non-Kubernetes), or
-  — at render time — when the run workdir is not under the volume root
-  (that failure names both paths instead of mounting something wrong).
+- Cloud compute nodes do not share the submit host's filesystem. A cloud
+  rule without `[cluster.volume]` runs in the vendor agent's default
+  directory (the folded `cd` guard is dropped instead of failing on a
+  missing path); file inputs and outputs still need a shared mount. Cloud
+  **array** jobs require the declaration: their per-index `cmd.N.sh` files
+  are read from the command directory on every node and are not uploaded to
+  the vendor, so an array without a shared volume is rejected before
+  submission. The cloud renderer maps the command directory the same way
+  and rewrites each per-index command file's `cd` guard onto the mount.
+- `run --profile` and `cluster submit` fail at admission when the
+  kind/field combination is incomplete (`nfs` without `server`/`path`, `pvc`
+  without `claim_name` or `volume_root`, `hostpath` without `host_path`),
+  when the volume is declared for a backend that would silently ignore it
+  (an HPC scheduler — only Kubernetes and the cloud batch backends render
+  it), or — at render time — when the run workdir is not under the volume
+  root (that failure names both paths instead of mounting something wrong).
 
 Live evidence: a two-node k3s cluster (separate kernels) with a network
 NFSv4.2 export, the run workdir inside the export, an Indexed array

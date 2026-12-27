@@ -207,7 +207,7 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
   `OXO_FLOW_MODULE_INIT_PATHS` overrides the list (relative entries resolve
   against the engine cwd), and an empty value disables init sourcing. Prefers
   `command -v module` first (a sourced init-script function **or** a `module`
-  executable on PATH), then `$LMOD_CMD` (must be absolute), then `modulecmd`
+  executable on PATH), then an absolute `$LMOD_CMD` (a relative value is ignored and falls through), then `modulecmd`
   (shell-first or direct invocation; the shell-first probe's exit status and
   version shape select the mode). Requires a version-shaped probe response
   (`Modules Release`, `VERSION=`, Lmod/Lua, or a version keyword paired with

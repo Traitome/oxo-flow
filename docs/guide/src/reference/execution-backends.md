@@ -60,16 +60,24 @@ scripts with the existing directive generator (`core/cluster.rs`, unchanged)
 and performs real submission and tracking:
 
 - `submit` — `sbatch --parsable <script>` for SLURM (bare job id on stdout,
-  fixing the `--dependency=afterok:Submitted batch job N` trap the old
-  wrapper script had); PBS prints a bare id; SGE/LSF ids are parsed out of
-  their submission sentences. All id capture shares one helper
-  (`parse_job_id`), as does status-line parsing (`parse_status_line`),
+  or `<jobid>;<cluster>` when a cluster name is configured — the numeric
+  head is taken — fixing the `--dependency=afterok:Submitted batch job N`
+  trap the old wrapper script had); PBS prints a bare id; SGE/LSF ids are
+  parsed out of their submission sentences. All id capture shares one
+  helper (`parse_job_id`), as does status-line parsing (`parse_status_line`),
   including array elements like `12345_12`.
 - `poll` — `squeue -j <ids> --noheader -o "%i|%T"` and per-backend
-  equivalents.
+  equivalents. PBS and LSF by-id listings share one invocation table with
+  `cluster status` (`qstat -x <ids>` / `bjobs -a <ids>`), and the poller
+  parses stdout rows even when the scheduler exits non-zero: a mixed
+  live/finished id list makes OpenPBS `qstat` exit 35 or `bjobs` exit 1
+  while still printing the live rows, and that is a normal poll, not an
+  empty answer. Only a spawn failure or a non-zero exit with no parseable
+  rows leaves the ids absent for the accounting probe.
 - `cancel` / `logs` — `scancel` / scheduler records (`sacct` and
   equivalents; `cluster logs` additionally falls back to `scontrol show
-  job` on SLURM).
+  job` on SLURM). A `sacct` state carrying the truncation marker (`+`, as
+  in `CANCELLED+` / `COMPLETED+`) settles on the same state word.
 
 ## `BackendDriver`
 
@@ -323,6 +331,16 @@ time, peak RSS and total CPU from `sacct` (peak memory comes from the step
 rows, which is where SLURM puts it — the allocation row leaves it blank), PBS
 and SGE report the equivalent `resources_used` / `ru_*` fields, and LSF
 reports state alone.
+
+A polled verdict is not the final word: the driver reconciles a polled
+completion against the accounting store before settling it. SGE deletion
+states (`d`, `dr`, `dt`, `dR`) are not a verdict — `qstat` reports them as
+`unknown`, and the poller then asks `qacct` for the job's terminal status.
+When a job polls as completed but accounting says failed or cancelled (or
+reports a non-zero exit code), the job settles as failed/cancelled with an
+`skip_reason` naming the accounting verdict — a run never records `Success`
+with a non-zero accounting exit code. `cluster status` uses the same state
+table, so a deleting job shows `unknown` there too.
 
 ### Resource accounting coverage
 

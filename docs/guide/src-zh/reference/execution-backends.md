@@ -52,10 +52,10 @@ pub trait ExecutorBackend: Send + Sync {
 
 首个实现 `ClusterExecutor`（SLURM/PBS/SGE/LSF，后扩展 k8s 和 AWS/GCP/腾讯 Batch 后端）使用既有指令生成器（`core/cluster.rs`，未改）渲染脚本并执行真实提交与跟踪：
 
-- `submit`——SLURM 用 `sbatch --parsable <script>`（stdout 为裸作业 ID，修复旧包装脚本的 `--dependency=afterok:Submitted batch job N` 陷阱）；PBS 输出裸 ID；SGE/LSF ID 从提交语句解析。所有 ID 捕获共用 `parse_job_id`，状态行解析共用 `parse_status_line`，包括 `12345_12` 等数组元素。
-- `poll`——`squeue -j <ids> --noheader -o "%i|%T"` 及各后端等价命令。
+- `submit`——SLURM 用 `sbatch --parsable <script>`（stdout 为裸作业 ID，或配置了集群名时的 `<jobid>;<cluster>`——取数字头——修复旧包装脚本的 `--dependency=afterok:Submitted batch job N` 陷阱）；PBS 输出裸 ID；SGE/LSF ID 从提交语句解析。所有 ID 捕获共用 `parse_job_id`，状态行解析共用 `parse_status_line`，包括 `12345_12` 等数组元素。
+- `poll`——`squeue -j <ids> --noheader -o "%i|%T"` 及各后端等价命令。PBS 与 LSF 的按 ID 列表与 `cluster status` 共用同一调用表（`qstat -x <ids>` / `bjobs -a <ids>`）；即使调度器以非零状态退出，轮询器也会解析 stdout 行：在运行/已结束混合 ID 列表下，OpenPBS `qstat` 会以 35 退出、`bjobs` 会以 1 退出，但仍打印在运行的行——这是正常轮询，而非空答案。只有启动失败或非零退出且无任何可解析行时，这些 ID 才对会计探测保持缺席。
 - `cancel` / `logs`——`scancel` / 调度器记录（`sacct` 及等价命令；`cluster logs` 在 SLURM 上另回退至 `scontrol show
-  job`）。
+  job`）。`sacct` 状态若带截断标记（`+`，如 `CANCELLED+` / `COMPLETED+`），按同一状态词落定。
 
 ## `BackendDriver` {#backenddriver}
 
@@ -138,6 +138,8 @@ P1 验收测试（`tests/cluster_backend.rs`）断言核心声明：
 新鲜度说明：真实调度器矩阵是时点活动。针对当前行为引用前，本地重跑 `scripts/real-cluster-matrix/`（其运行器传播案例失败）。
 
 会计数据在作业落定时每作业读取一次，而非每次轮询读取，同时供给运行目录和检查点基准——见[完成作业记录什么](../commands/run.md#what-a-finished-job-records)。后端只报告其存储可证明内容：SLURM 从 `sacct` 读取退出码、耗时、峰值 RSS 和总 CPU（峰值内存来自 step 行，SLURM 将其置于该处——allocation 行为空），PBS 和 SGE 报告等价 `resources_used` / `ru_*` 字段，LSF 仅报告状态。
+
+轮询得到的判决并非最终结论：驱动在落定前会把轮询到的完成态与会计存储对账。SGE 的删除状态（`d`、`dr`、`dt`、`dR`）不是判决——`qstat` 将其报告为 `unknown`，轮询器随后向 `qacct` 查询作业的终态。若作业轮询为完成但会计记录显示失败或取消（或报告了非零退出码），作业按失败/取消落定，并在 `skip_reason` 中注明会计判决——运行绝不会在会计退出码非零时记为 `Success`。`cluster status` 使用同一状态表，因此正在删除的作业在那里同样显示 `unknown`。
 
 ### 资源会计覆盖 {#resource-accounting-coverage}
 

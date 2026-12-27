@@ -1416,13 +1416,13 @@ POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (
 ```
 已存 `ssh_key` 是密钥：任何响应都绝不返回它（包括 upsert 回显）——客户端只看到 `ssh_key_set: true | false`。设置 `OXO_FLOW_MASTER_KEY` 时，密钥在静态存储中用与 AI 提供商密钥相同的 AES-256-GCM 方案封装；没有它时，数据库保存明文兼容模式行。
 
-`ssh_key` 接受**路径或密钥内容**：内容会写入私有 `0600` 临时文件供 SSH 调用，因此两种形式都可用。在 `POST /api/clusters`（按 `id` upsert）上，省略 `ssh_key`（或发送空/空白值）会**保留已存的密钥**——客户端永远看不到已存密钥，因此空字段表示“不变”——发送新值则会替换它。要移除已存密钥，发送 `clear_ssh_key: true`（默认 `false`），它会无条件清除；同时发送 `clear_ssh_key: true` 与非空 `ssh_key` 会以 `400 INVALID_CLUSTER` 拒绝。upsert 回显通过 `ssh_key_set` 报告已存状态。
+`ssh_key` 接受**路径或密钥内容**：内容会写入私有 `0600` 临时文件供 SSH 调用，因此两种形式都可用。在 `POST /api/clusters`（按 `id` upsert）上，省略 `ssh_key`（或发送空/空白值）会**保留已存的密钥**——客户端永远看不到已存密钥，因此空字段表示“不变”——发送新值则会替换它。要移除已存密钥，发送 `clear_ssh_key: true`（默认 `false`），它会无条件清除；同时发送 `clear_ssh_key: true` 与非空 `ssh_key` 会以 `400 INVALID_CLUSTER` 拒绝。upsert 回显通过 `ssh_key_set` 报告已存状态。`ssh_host` 和 `ssh_user` 包含空白、以 `-` 开头或包含 `@`、`#`、`=` 时以 `400 INVALID_CLUSTER` 拒绝（`ssh_host`、`ssh_user` 和 `remote_dir` 都会拒绝 shell 元字符和控制字符）；`remote_dir` 可以包含空格。ssh 目标参数位于 `--` 之后，因此旧存的以 `-` 开头的主机名绝不会被当作 ssh 选项解析。来自 ssh 的探测失败统一报告通用消息 `"Could not reach cluster scheduler"`（会暴露主机名和密钥路径的原始 ssh 诊断只留在服务器日志中）；只有本地 `ssh` 二进制缺失才原样显示为 `failed to run ssh: ...`，超过期限的探测返回 `"SSH probe timed out"`。
 
 `POST /api/runs` 接受 `cluster_id`：运行随后把工作目录暂存到远程主机（通过 stdio 传输 tar——不用 rsync），以分离方式启动（通过 `setsid` 使用独立 session，回退为 `nohup`），使启动调用在工作流继续运行时返回，并在完成时拉回结果，使所有下游端点（日志、文件、报告）无需改变即可工作。拉回的流通过引擎的验证归档读取器解压：绝对/`..` 成员路径以及绝对或含任何 `..` 组件的链接目标按名称拒绝，每个成员都在磁盘上验证，并且必须存在 `execution.log`、`.exit-code`，以及在结果树**之后**打包的逐运行完成记录——截断流不能携带该记录。如果拉取失败，运行**不会**终结为成功——它被标记为失败并记录拉取错误，运行行写入 `artifacts_incomplete`（见[运行详情](#run-detail)），因为下游端点读取的本地工作目录可能缺失或陈旧。
 
-只有在本地重新验证声明输出后，拉回运行才终结为成功：传输完整后，服务器加载运行的解析快照工作流，按远程 CLI 的相同方式展开通配符，并通过引擎的唯一输出存在性判定器（`rule_outputs_exist_with_patterns`，因此具体覆盖 `{sample}` / `[[values]]` fan-out 和 `output_pattern` 规则）检查每条**完成**规则的每个声明输出。完成规则的声明输出在拉回树中缺失时，运行通过与损坏拉取相同的路径失败——它被标记为失败，运行行写入 `artifacts_incomplete` 并指出规则和缺失路径——因此远程引擎的退出码 0 不再是唯一契约。
+每次 SSH 调用都有整体墙钟期限，而不仅是 TCP 连接超时（`ConnectTimeout=8`，外加 `ServerAliveInterval=15` / `ServerAliveCountMax=2` 保活）：集群探测期限 30 秒（超时返回 `ok: false, error: "SSH probe timed out"`），单条远程命令（启动、轮询、取消）60 秒，暂存 300 秒，结果拉取 600 秒。超时会杀死 ssh 子进程；超时的轮询计为一次轮询错误，超时的启动/暂存/拉取走既有失败路径。只有在本地重新验证声明输出后，拉回运行才终结为成功：传输完整后，服务器加载运行的解析快照工作流，按远程 CLI 的相同方式展开通配符，并通过引擎的唯一输出存在性判定器（`rule_outputs_exist_with_patterns`，因此具体覆盖 `{sample}` / `[[values]]` fan-out 和 `output_pattern` 规则）检查每条**完成**规则的每个声明输出。完成规则的声明输出在拉回树中缺失时，运行通过与损坏拉取相同的路径失败——它被标记为失败，运行行写入 `artifacts_incomplete` 并指出规则和缺失路径——因此远程引擎的退出码 0 不再是唯一契约。
 
-工作流或检查点无法解析时，会跳过重新检查，而不是使合法运行失败。取消会杀死包装器记录的进程组，因此远程 CLI 和规则子进程会停止，而不是成为孤儿。见[在集群上运行](../how-to/run-on-cluster.md)。
+工作流或检查点无法解析时，会跳过重新检查，而不是使合法运行失败。取消会杀死包装器记录的进程组，因此远程 CLI 和规则子进程会停止，而不是成为孤儿。启动调用报告失败（非零 ssh 退出或传输错误）时，视为“分离的包装器可能仍在运行”：服务器会在运行行进入终态前尽力发出同一远程取消，避免重试与同一远程目录中仍在运行的包装器冲突。见[在集群上运行](../how-to/run-on-cluster.md)。
 
 ---
 

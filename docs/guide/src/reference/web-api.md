@@ -3149,7 +3149,17 @@ key, so a blank field means "unchanged" — and sending a new value replaces
 it. To remove a stored key, send `clear_ssh_key: true` (default `false`),
 which clears it regardless; combining `clear_ssh_key: true` with a
 non-empty `ssh_key` is rejected with `400 INVALID_CLUSTER`. The upsert echo
-reports the stored state via `ssh_key_set`.
+reports the stored state via `ssh_key_set`. `ssh_host` and `ssh_user` are
+rejected with `400 INVALID_CLUSTER` when they contain whitespace, start
+with `-`, or contain `@`, `#`, or `=` (shell metacharacters and control
+characters are rejected for `ssh_host`, `ssh_user`, and `remote_dir`
+alike); `remote_dir` may contain spaces. The ssh destination is passed
+after `--`, so a legacy stored `-`-shaped host can never be parsed as an
+ssh option. Probe failures from ssh are reported with a generic
+`"Could not reach cluster scheduler"` message (raw ssh diagnostics, which
+name hosts and key paths, stay in the server log); only a missing local
+`ssh` binary is surfaced verbatim as `failed to run ssh: ...`, and a
+probe that exceeds its deadline returns `"SSH probe timed out"`.
 `POST /api/runs` accepts `cluster_id`: the run then stages its workdir to
 the remote host (tar over stdio — no rsync), launches it detached (own
 session via `setsid`, with `nohup` fallback) so the launch call returns
@@ -3165,6 +3175,13 @@ the run is **not** finalized as a success — it is failed with the pull
 error and the run row records `artifacts_incomplete` (see
 [Run Detail](#run-detail)), because the local workdir the downstream
 endpoints read may be missing or stale.
+Every SSH call is bounded by an overall wall-clock deadline, not just the
+TCP connect (`ConnectTimeout=8`, plus `ServerAliveInterval=15` /
+`ServerAliveCountMax=2` keepalives): the cluster probe has a 30 s deadline
+(expiry returns `ok: false, error: "SSH probe timed out"`), a single remote
+command (launch, poll, cancel) 60 s, staging 300 s, and the result pull
+600 s. On expiry the ssh child is killed; a timed-out poll counts as a poll
+error, and a timed-out launch/staging/pull takes the existing failure path.
 A pulled run is finalized as a success only after its declared outputs are
 re-verified locally: once the transfer is intact, the server loads the run's
 resolved-snapshot workflow, expands its wildcards exactly as the remote CLI
@@ -3178,7 +3195,11 @@ so the remote engine's exit-0 is no longer the sole contract.
 When the workflow or checkpoint cannot be resolved the
 re-check is skipped rather than failing a legitimate run. Cancel kills the
 wrapper's recorded process group, so the remote CLI and rule subprocesses stop
-rather than being orphaned. See
+rather than being orphaned. A launch call that reports failure (non-zero ssh
+exit or transport error) is treated as "the detached wrapper may be live":
+the server best-effort issues the same remote cancel before the run row goes
+terminal, so a retry cannot collide with a still-running wrapper in the same
+remote directory. See
 [Run on a cluster](../how-to/run-on-cluster.md).
 
 ---

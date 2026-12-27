@@ -23,6 +23,8 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use crate::broadcast_event_for;
@@ -56,6 +58,25 @@ pub fn remote_cluster_of(run_id: &str) -> Option<String> {
 
 /// Seconds between `.exit-code` polls.
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Overall wall-clock deadline for one remote command (launch, poll, cancel).
+/// `ConnectTimeout` in [`ssh_base_args`] bounds only the TCP connect; a login
+/// node that accepts the connection and then stalls mid-session must still be
+/// cut off so the poll loop records an error instead of hanging forever
+/// (issue #1790). Callers already treat the resulting `TimedOut` error like
+/// any other ssh failure (poll tolerance, launch-failure cancel, fail path).
+const SSH_COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Overall wall-clock deadline for staging the run tree onto the remote host.
+/// A stalled tar-over-ssh stream is killed on expiry so the run fails
+/// instead of staying `running` with no progress (issue #1790).
+const SSH_STAGE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Overall wall-clock deadline for the result pull (tar stream over SSH plus
+/// extraction). Result trees can be large, so the window is generous; on
+/// expiry the ssh child is killed and the pull fails as `TimedOut`
+/// (issue #1790).
+const SSH_PULL_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Consecutive SSH poll failures tolerated before the run is failed
 /// (one transient login-node restart must not kill a healthy run).
@@ -111,6 +132,9 @@ fn ssh_args(
         args.push(std::ffi::OsString::from("-i"));
         args.push(identity.path().as_os_str().to_os_string());
     }
+    // `--` ends option parsing: a legacy stored host/user beginning with `-`
+    // is treated as a destination, never an ssh option (issue #1791).
+    args.push(std::ffi::OsString::from("--"));
     args.push(std::ffi::OsString::from(ssh_target_string(
         cluster.ssh_user.as_deref(),
         &cluster.ssh_host,
@@ -121,10 +145,14 @@ fn ssh_args(
 /// Build an SSH command for `cluster`. The stored `ssh_key` may be sealed
 /// (OXO_FLOW_MASTER_KEY set, #517) and may be a path or key material; both
 /// are resolved through [`SshIdentity`].
+///
+/// `kill_on_drop` is enabled so that dropping a timed-out future kills the
+/// ssh child instead of leaving it running (issue #1790).
 fn ssh(cluster: &ClusterRow) -> std::io::Result<SshCommand> {
     let (args, identity) = ssh_args(cluster)?;
     let mut cmd = tokio::process::Command::new("ssh");
     cmd.args(&args);
+    cmd.kill_on_drop(true);
     Ok(SshCommand {
         cmd,
         _identity: identity,
@@ -144,7 +172,9 @@ fn shell_quote(s: &str) -> String {
 /// and marker parsing reads `stdout` only, because OpenSSH and login shells
 /// write warnings to stderr — merging them made a successful run parse as
 /// exit code 1 (the ssh-key-material warning) and report `failed`.
-struct RemoteOutput {
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct RemoteOutput {
     code: i32,
     stdout: String,
     stderr: String,
@@ -165,10 +195,29 @@ impl RemoteOutput {
     }
 }
 
-/// Run one remote shell command, keeping stdout and stderr separate.
+/// Run one remote shell command, keeping stdout and stderr separate, within
+/// [`SSH_COMMAND_TIMEOUT`].
 async fn remote_exec(cluster: &ClusterRow, remote_cmd: &str) -> std::io::Result<RemoteOutput> {
+    remote_exec_with_timeout(cluster, remote_cmd, SSH_COMMAND_TIMEOUT).await
+}
+
+/// [`remote_exec`] with an explicit overall deadline (issue #1790). On expiry
+/// the ssh child is killed (`kill_on_drop`) and the call fails with
+/// [`std::io::ErrorKind::TimedOut`]; callers treat that like any other ssh
+/// failure (poll tolerance, launch/staging failure path). Exposed for the
+/// timeout tests; production callers use [`remote_exec`].
+#[doc(hidden)]
+pub async fn remote_exec_with_timeout(
+    cluster: &ClusterRow,
+    remote_cmd: &str,
+    timeout: Duration,
+) -> std::io::Result<RemoteOutput> {
     let mut ssh_cmd = ssh(cluster)?;
-    let output = ssh_cmd.cmd.arg(remote_cmd).output().await?;
+    let output = tokio::time::timeout(timeout, ssh_cmd.cmd.arg(remote_cmd).output())
+        .await
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "ssh command timed out")
+        })??;
     Ok(RemoteOutput {
         code: output.status.code().unwrap_or(255),
         stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -185,16 +234,30 @@ fn remote_run_dir(cluster: &ClusterRow, run_id: &str) -> String {
     format!("{}/runs/{}", root.trim_end_matches('/'), run_id)
 }
 
-/// Stage a local directory onto the remote host via tar-over-stdio.
+/// Stage a local directory onto the remote host via tar-over-stdio within
+/// [`SSH_STAGE_TIMEOUT`].
 async fn stage_directory(
     cluster: &ClusterRow,
     local_dir: &Path,
     remote_dir: &str,
 ) -> std::io::Result<()> {
+    stage_directory_with_timeout(cluster, local_dir, remote_dir, SSH_STAGE_TIMEOUT).await
+}
+
+/// [`stage_directory`] with an explicit overall deadline (issue #1790). On
+/// expiry both children are killed (`kill_on_drop`) and the call fails with
+/// [`std::io::ErrorKind::TimedOut`].
+async fn stage_directory_with_timeout(
+    cluster: &ClusterRow,
+    local_dir: &Path,
+    remote_dir: &str,
+    timeout: Duration,
+) -> std::io::Result<()> {
     // tar -C local -cf - . | ssh host "mkdir -p remote && tar -C remote -xf -"
     let mut tar = tokio::process::Command::new("tar");
     tar.arg("-C").arg(local_dir).arg("-cf").arg("-").arg(".");
     tar.stdout(Stdio::piped());
+    tar.kill_on_drop(true);
 
     let mut ssh_cmd = ssh(cluster)?;
     let remote_dir_q = shell_quote(remote_dir);
@@ -218,20 +281,29 @@ async fn stage_directory(
         let _ = tokio::io::AsyncReadExt::read_to_end(&mut ssh_stderr, &mut buf).await;
         String::from_utf8_lossy(&buf).into_owned()
     });
-    tokio::io::copy(&mut tokio::io::BufReader::new(tar_stdout), &mut ssh_stdin).await?;
-    drop(ssh_stdin);
-    let tar_status = tar_child.wait().await?;
-    let ssh_status = ssh_child.wait().await?;
-    let ssh_error = stderr_task.await.unwrap_or_default();
-    if !tar_status.success() || !ssh_status.success() {
-        return Err(std::io::Error::other(format!(
-            "staging failed (tar {} / ssh {}): {}",
-            tar_status.code().unwrap_or(-1),
-            ssh_status.code().unwrap_or(-1),
-            ssh_error.trim()
-        )));
+    let transfer = async {
+        tokio::io::copy(&mut tokio::io::BufReader::new(tar_stdout), &mut ssh_stdin).await?;
+        drop(ssh_stdin);
+        let tar_status = tar_child.wait().await?;
+        let ssh_status = ssh_child.wait().await?;
+        let ssh_error = stderr_task.await.unwrap_or_default();
+        if !tar_status.success() || !ssh_status.success() {
+            return Err(std::io::Error::other(format!(
+                "staging failed (tar {} / ssh {}): {}",
+                tar_status.code().unwrap_or(-1),
+                ssh_status.code().unwrap_or(-1),
+                ssh_error.trim()
+            )));
+        }
+        Ok(())
+    };
+    match tokio::time::timeout(timeout, transfer).await {
+        Ok(result) => result,
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "ssh staging timed out",
+        )),
     }
-    Ok(())
 }
 
 /// Run-specific completion record appended to the result stream by the
@@ -327,7 +399,8 @@ fn extract_pulled_results<R: Read>(
     Ok(())
 }
 
-/// Pull a remote directory back over tar-over-stdio.
+/// Pull a remote directory back over tar-over-stdio within
+/// [`SSH_PULL_TIMEOUT`].
 ///
 /// The tar stream is parsed and extracted by the shared pure-Rust extractor
 /// (issue #1157): the previous implementation piped it into the host `tar`,
@@ -341,14 +414,38 @@ async fn pull_directory(
     local_dir: &Path,
     run_id: &str,
 ) -> std::io::Result<()> {
+    pull_directory_with_timeout(cluster, remote_dir, local_dir, run_id, SSH_PULL_TIMEOUT).await
+}
+
+/// [`pull_directory`] with an explicit overall deadline (issue #1790).
+///
+/// The ssh child is spawned inside a blocking task (the tar stream must be
+/// consumed synchronously). Its pid is published so the async deadline can
+/// kill it on expiry; the resulting EOF unwinds the extractor and reaps the
+/// child, and the caller gets [`std::io::ErrorKind::TimedOut`] instead of a
+/// `spawn_blocking` thread stuck forever. Exposed for the timeout tests;
+/// production callers use [`pull_directory`].
+#[doc(hidden)]
+pub async fn pull_directory_with_timeout(
+    cluster: &ClusterRow,
+    remote_dir: &str,
+    local_dir: &Path,
+    run_id: &str,
+    timeout: Duration,
+) -> std::io::Result<()> {
     let (args, identity) = ssh_args(cluster)?;
     let remote_cmd = pull_command(remote_dir, run_id);
     let local_dir = local_dir.to_path_buf();
     let run_id = run_id.to_string();
+    // Pid of the ssh child for the deadline kill (0 = not spawned yet).
+    let child_pid = Arc::new(AtomicU32::new(0));
+    let pid_for_task = Arc::clone(&child_pid);
+    let timed_out = Arc::new(AtomicBool::new(false));
+    let timed_out_for_task = Arc::clone(&timed_out);
 
     // The extraction is a blocking stream parse; run the whole ssh+extract in
     // a blocking task so stdout is consumed synchronously while ssh writes.
-    tokio::task::spawn_blocking(move || {
+    let mut handle = tokio::task::spawn_blocking(move || {
         // Keep key material on disk until ssh has been reaped.
         let _identity = identity;
         let mut cmd = std::process::Command::new("ssh");
@@ -358,6 +455,12 @@ async fn pull_directory(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd.spawn()?;
+        pid_for_task.store(child.id(), Ordering::Release);
+        if timed_out_for_task.load(Ordering::Acquire) {
+            // The deadline fired before the pid was published; kill the child
+            // here so the blocked reader sees EOF instead of hanging on it.
+            let _ = child.kill();
+        }
         let stdout = child.stdout.take().expect("piped stdout");
         let stderr = child.stderr.take().expect("piped stderr");
         // Drain stderr concurrently: a full stderr pipe would otherwise block
@@ -373,6 +476,12 @@ async fn pull_directory(
         }
         let status = child.wait()?;
         let ssh_stderr = stderr_task.join().unwrap_or_default();
+        if timed_out_for_task.load(Ordering::Acquire) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "ssh pull timed out",
+            ));
+        }
         match extracted {
             Ok(()) if status.success() => Ok(()),
             Ok(()) => Err(std::io::Error::other(format!(
@@ -382,9 +491,32 @@ async fn pull_directory(
             ))),
             Err(e) => Err(e),
         }
-    })
-    .await
-    .map_err(|e| std::io::Error::other(format!("result pull task failed: {e}")))?
+    });
+
+    match tokio::time::timeout(timeout, &mut handle).await {
+        Ok(joined) => {
+            joined.map_err(|e| std::io::Error::other(format!("result pull task failed: {e}")))?
+        }
+        Err(_) => {
+            // Deadline hit: kill the ssh child so the blocking extractor sees
+            // EOF and unwinds, then join it before reporting the timeout.
+            timed_out.store(true, Ordering::Release);
+            let pid = child_pid.load(Ordering::Acquire);
+            if pid != 0
+                && let Ok(pid) = i32::try_from(pid)
+            {
+                let _ = nix::sys::signal::kill(
+                    nix::unistd::Pid::from_raw(pid),
+                    nix::sys::signal::SIGKILL,
+                );
+            }
+            let _ = handle.await;
+            Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "ssh pull timed out",
+            ))
+        }
+    }
 }
 
 /// The remote launcher for one run.
@@ -521,7 +653,7 @@ pub async fn cancel_remote(
 }
 
 /// Best-effort remote cancel + registry cleanup for terminal paths.
-async fn cancel_and_unregister(cluster: &ClusterRow, run_id: &str) {
+pub(crate) async fn cancel_and_unregister(cluster: &ClusterRow, run_id: &str) {
     match cancel_remote(cluster, run_id).await {
         Ok(RemoteCancelOutcome::Confirmed) => {}
         Ok(RemoteCancelOutcome::Unresolved) => {
@@ -532,6 +664,42 @@ async fn cancel_and_unregister(cluster: &ClusterRow, run_id: &str) {
         Err(e) => tracing::warn!("remote cancel for {run_id} failed: {e}"),
     }
     unregister_remote(run_id);
+}
+
+/// Launch the staged remote wrapper for `run_id` and report whether the
+/// launch handshake succeeded.
+///
+/// The wrapper is started detached by [`launch_script`] *before* ssh
+/// reports `launched`, so a non-zero exit or an ssh transport error on the
+/// launch call does NOT mean the remote `oxo-flow run` is absent: the
+/// handshake may have dropped after `setsid`/`nohup` already started it.
+/// Both failure branches therefore attempt a best-effort
+/// [`cancel_and_unregister`] first (so a retry cannot collide with a
+/// still-running wrapper in the same `remote_dir`) and return the original
+/// failure message, which the caller passes to `mark_failed` (issue #1789).
+async fn launch_remote(
+    cluster: &ClusterRow,
+    run_id: &str,
+    remote_dir: &str,
+    wrapper: &str,
+    run_cmd: &str,
+) -> Result<(), String> {
+    match remote_exec(cluster, &launch_script(remote_dir, wrapper, run_cmd)).await {
+        Ok(out) if out.code == 0 => {
+            tracing::info!("remote launch for {run_id} (detached): {}", out.for_log());
+            Ok(())
+        }
+        Ok(out) => {
+            let message = format!("remote launch failed ({}): {}", out.code, out.for_log());
+            cancel_and_unregister(cluster, run_id).await;
+            Err(message)
+        }
+        Err(e) => {
+            let message = format!("remote launch ssh failed: {e}");
+            cancel_and_unregister(cluster, run_id).await;
+            Err(message)
+        }
+    }
 }
 
 /// What one poll of `.exit-code` said.
@@ -995,22 +1163,11 @@ pub fn spawn_remote_run(
         //    the CLI's declared-key gate still applies remotely.
         let wrapper = format!("run-{run_id}.sh");
         let run_cmd = build_remote_run_cmd(&staged);
-        match remote_exec(&cluster, &launch_script(&remote_dir, &wrapper, &run_cmd)).await {
-            Ok(out) if out.code == 0 => {
-                tracing::info!("remote launch for {run_id} (detached): {}", out.for_log())
-            }
-            Ok(out) => {
-                mark_failed(
-                    &run_id,
-                    &format!("remote launch failed ({}): {}", out.code, out.for_log()),
-                )
-                .await;
-                return;
-            }
-            Err(e) => {
-                mark_failed(&run_id, &format!("remote launch ssh failed: {e}")).await;
-                return;
-            }
+        if let Err(message) =
+            launch_remote(&cluster, &run_id, &remote_dir, &wrapper, &run_cmd).await
+        {
+            mark_failed(&run_id, &message).await;
+            return;
         }
 
         // 3. poll .exit-code every 5s. One transient SSH error (login-node
@@ -1180,6 +1337,52 @@ async fn mark_failed(run_id: &str, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_args_ends_options_before_the_destination_and_keeps_keepalives() {
+        // Arrange
+        let cluster = ClusterRow {
+            id: "c".into(),
+            name: "C".into(),
+            ssh_host: "login.lab.edu".into(),
+            ssh_port: 2222,
+            ssh_user: Some("bioinf".into()),
+            ssh_key: None,
+            scheduler: None,
+            remote_dir: None,
+            enabled: true,
+            created_at: String::new(),
+        };
+
+        // Act
+        let (args, identity) = ssh_args(&cluster).expect("argv builds");
+
+        // Assert — the destination is preceded by `--` so a legacy
+        // `-`-shaped host is never parsed as an ssh option (#1791), and the
+        // keepalive/connect options from `ssh_base_args` are present (#1790).
+        assert!(identity.is_none());
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let dashdash = args.iter().position(|a| a == "--").expect("-- present");
+        assert_eq!(args[dashdash + 1], "bioinf@login.lab.edu");
+        assert_eq!(dashdash + 2, args.len(), "nothing follows the destination");
+        for expected in [
+            "BatchMode=yes",
+            "ConnectTimeout=8",
+            "ServerAliveInterval=15",
+            "ServerAliveCountMax=2",
+            "StrictHostKeyChecking=accept-new",
+        ] {
+            assert!(
+                args.iter().any(|a| a == expected),
+                "missing {expected}: {args:?}"
+            );
+        }
+        let port = args.iter().position(|a| a == "-p").expect("-p present");
+        assert_eq!(args[port + 1], "2222");
+    }
 
     #[test]
     fn launch_script_backgrounds_only_the_wrapper_and_detaches_stdio() {

@@ -68,6 +68,17 @@ pub fn parse_job_id(backend: &ClusterBackend, stdout: &str, stderr: &str) -> Res
             if !out.is_empty() && out.chars().all(|c| c.is_ascii_digit()) {
                 return Ok(out.to_string()); // --parsable
             }
+            // `--parsable` with a cluster name configured prints
+            // `<jobid>;<cluster>` (issue #1792) — the numeric head is the
+            // job id. Any other `;`-shaped text that has no all-digit field
+            // falls through to the sentence fallback / error.
+            if let Some(id) = out
+                .split(';')
+                .map(str::trim)
+                .find(|field| !field.is_empty() && field.chars().all(|c| c.is_ascii_digit()))
+            {
+                return Ok(id.to_string());
+            }
             parse_with_regex(r"Submitted batch job (\d+)", stderr.trim())
         }
         ClusterBackend::Pbs => {
@@ -249,14 +260,16 @@ fn parse_tencent_job_states(stdout: &str) -> HashMap<String, BackendJobStatus> {
 /// (live-queue table rows, `qstat -j` positional pairing, the driver poll) —
 /// the hand-copied versions had already drifted apart (`dr` was Completed in
 /// the table but Unknown in `cluster status`; `Eqw` Failed in two of three).
+///
+/// Deletion states (`d`/`dr`/`dt`/`dR`) are deliberately `Unknown`: the job
+/// left the queue while being torn down, which is not a verdict — the poller
+/// falls through to the accounting store (`qacct`) and the driver reconciles
+/// a polled completion against it (issue #1786).
 fn sge_state(state: &str) -> BackendJobStatus {
     match state {
         "r" | "t" => BackendJobStatus::Running,
         "qw" | "hqw" | "h" | "Rq" | "P" => BackendJobStatus::Pending,
-        // Deletion states: the job left the queue (d = deleting; dr/dt/dR =
-        // deleting after running). The accounting probe refines the verdict
-        // when reachable.
-        "d" | "dr" | "dt" | "dR" => BackendJobStatus::Completed,
+        "d" | "dr" | "dt" | "dR" => BackendJobStatus::Unknown,
         "Eqw" | "E" => BackendJobStatus::Failed,
         _ => BackendJobStatus::Unknown,
     }
@@ -573,6 +586,42 @@ pub const TENCENT_DESCRIBE_JOBS_MAX_IDS: usize = 100;
 /// SLURM is asked for the same `%i|%T` shape the poller reads, so both
 /// paths share one parser.
 ///
+/// The single by-id listing invocation for the two row-oriented schedulers
+/// the driver poller handles in one call: PBS (`qstat -x`) and LSF
+/// (`bjobs -a`).
+///
+/// One table feeds both the driver poller (`poll_pbs_lsf`) and
+/// `cluster status` (`status_invocations`) so the two cannot drift again
+/// (issue #1788): the poller used to send bare `qstat <ids>` / `bjobs <ids>`,
+/// and the bare forms make a finished element fail the whole invocation
+/// (OpenPBS exits 35 with "use -x or -H"; plain `bjobs` hides DONE rows).
+/// `None` for backends that do not use this shape.
+pub fn poll_invocation(
+    backend: &ClusterBackend,
+    job_ids: &[String],
+) -> Option<(&'static str, Vec<String>)> {
+    match backend {
+        // `-x` includes finished (history) jobs: an OpenPBS by-id listing
+        // without it refuses finished array elements outright (exit 35),
+        // which would read as "left the queue" mid-flight.
+        ClusterBackend::Pbs => {
+            let mut args = vec!["-x".to_string()];
+            args.extend(job_ids.iter().cloned());
+            Some(("qstat", args))
+        }
+        ClusterBackend::Lsf => {
+            // `-a`: plain bjobs lists only PEND/RUN, so a job that finished
+            // between polls would vanish and settlement would depend on a
+            // working `bacct` store. With `-a` the DONE/EXIT rows stay
+            // visible directly in the poll answer.
+            let mut args = vec!["-a".to_string()];
+            args.extend(job_ids.iter().cloned());
+            Some(("bjobs", args))
+        }
+        _ => None,
+    }
+}
+
 /// `queue` carries the backend's addressing selector where the CLI needs
 /// one: the GCP location for `gcloud batch jobs describe` (a bare job id is
 /// not resolvable without `--location` unless gcloud defaults carry one) and
@@ -593,23 +642,8 @@ pub fn status_invocations(
                 "%i|%T".to_string(),
             ],
         )],
-        // `-x` includes finished (history) jobs: an OpenPBS by-id listing
-        // without it refuses finished array elements outright (exit 35),
-        // which would read as "left the queue" mid-flight.
-        ClusterBackend::Pbs => {
-            let mut args = vec!["-x".to_string()];
-            args.extend(job_ids.iter().cloned());
-            vec![("qstat", args)]
-        }
-        ClusterBackend::Lsf => {
-            // `-a`: plain bjobs lists only PEND/RUN, so a job that finished
-            // between polls would vanish and settlement would depend on a
-            // working `bacct` store. With `-a` the DONE/EXIT rows stay
-            // visible directly in the poll answer.
-            let mut args = vec!["-a".to_string()];
-            args.extend(job_ids.iter().cloned());
-            vec![("bjobs", args)]
-        }
+        ClusterBackend::Pbs => poll_invocation(backend, job_ids).into_iter().collect(),
+        ClusterBackend::Lsf => poll_invocation(backend, job_ids).into_iter().collect(),
         ClusterBackend::Sge => job_ids
             .iter()
             .map(|id| ("qstat", vec!["-j".to_string(), id.clone()]))
@@ -1772,16 +1806,7 @@ impl ClusterExecutor {
     }
 
     async fn run_cmd(&self, program: &str, args: &[&str]) -> Result<std::process::Output> {
-        let resolved = self.scheduler_program(program);
-        let out = tokio::process::Command::new(&resolved)
-            .args(args)
-            .envs(self.env.iter().cloned())
-            .kill_on_drop(true)
-            .output()
-            .await
-            .map_err(|e| OxoFlowError::Config {
-                message: format!("failed to run '{}': {e}", resolved.display()),
-            })?;
+        let out = self.run_cmd_allow_failure(program, args).await?;
         if !out.status.success() {
             return Err(OxoFlowError::Config {
                 message: format!(
@@ -1792,6 +1817,31 @@ impl ClusterExecutor {
             });
         }
         Ok(out)
+    }
+
+    /// Spawn `program` and return its [`std::process::Output`] even when the
+    /// exit status is non-zero; only a spawn I/O error is `Err`.
+    ///
+    /// Scheduler listing commands have documented non-zero exits that still
+    /// print usable rows on stdout (OpenPBS `qstat` exits 35 for a mixed
+    /// live/finished id list, `bjobs` exits 1 when one id is unknown). The
+    /// poller must read those rows instead of discarding stdout as `run_cmd`
+    /// does (issue #1788).
+    async fn run_cmd_allow_failure(
+        &self,
+        program: &str,
+        args: &[&str],
+    ) -> Result<std::process::Output> {
+        let resolved = self.scheduler_program(program);
+        tokio::process::Command::new(&resolved)
+            .args(args)
+            .envs(self.env.iter().cloned())
+            .kill_on_drop(true)
+            .output()
+            .await
+            .map_err(|e| OxoFlowError::Config {
+                message: format!("failed to run '{}': {e}", resolved.display()),
+            })
     }
 
     /// `--location=…` for gcloud batch invocations (submit/describe/cancel
@@ -1825,19 +1875,22 @@ impl ClusterExecutor {
         }
     }
 
-    async fn poll_pbs_lsf(
-        &self,
-        program: &str,
-        job_ids: &[String],
-    ) -> Result<HashMap<String, BackendJobStatus>> {
-        let args: Vec<&str> = job_ids.iter().map(String::as_str).collect();
-        // A by-id listing answers for jobs still in the live queue; a job
-        // that already finished makes the whole invocation exit non-zero
-        // (OpenPBS exits 35 with "use -x or -H", LSF prints "not found").
-        // That is expected scheduler behaviour, not a driver failure — read
-        // whatever rows came back and let the accounting probe settle the
-        // missing ids (same shape as the SGE per-job path above).
-        let out = match self.run_cmd(program, &args).await {
+    async fn poll_pbs_lsf(&self, job_ids: &[String]) -> Result<HashMap<String, BackendJobStatus>> {
+        // One shared flag table with `cluster status` (issue #1788):
+        // `qstat -x` keeps history rows visible, `bjobs -a` keeps DONE/EXIT
+        // rows visible. The bare forms made a finished element fail the
+        // whole listing.
+        let Some((program, args)) = poll_invocation(&self.backend, job_ids) else {
+            return Ok(HashMap::new());
+        };
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        // A mixed live/finished id list makes these listing commands exit
+        // non-zero even when they print the live rows (OpenPBS `qstat`
+        // exits 35, `bjobs` exits 1 for an unknown id). That is expected
+        // scheduler behaviour, not a driver failure — read whatever rows came
+        // back and let the accounting probe settle the missing ids (same
+        // shape as the SGE per-job path above). A spawn I/O error only.
+        let out = match self.run_cmd_allow_failure(program, &arg_refs).await {
             Ok(out) => out,
             Err(err) => {
                 tracing::warn!(
@@ -1848,15 +1901,19 @@ impl ClusterExecutor {
                 return Ok(HashMap::new());
             }
         };
-        let mut statuses = HashMap::new();
-        for line in String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-        {
-            if let Some((id, st)) = parse_status_line(&self.backend, line) {
-                statuses.insert(id, st);
-            }
+        // Shared parser with `cluster status` (numeric-first guard drops the
+        // PBS/LSF table header row rather than inventing a "Job" entry).
+        let statuses: HashMap<String, BackendJobStatus> =
+            parse_job_listing(&self.backend, &String::from_utf8_lossy(&out.stdout))
+                .into_iter()
+                .collect();
+        if !out.status.success() && statuses.is_empty() {
+            tracing::warn!(
+                "{} exited {} and returned no parseable rows, treating ids as absent: {}",
+                program,
+                out.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
         }
         Ok(statuses)
     }
@@ -1956,7 +2013,11 @@ impl super::ExecutorBackend for ClusterExecutor {
 
     fn map_workdir_to_pod(&self, workdir: &std::path::Path) -> Option<String> {
         let volume = self.cluster.volume.as_ref()?;
-        if self.backend != ClusterBackend::Kubernetes {
+        // Issue #1787: the shared-volume predicate covers Kubernetes AND the
+        // cloud batch backends — cloud array command files fold the same
+        // submit-host `cd` guard and must be rewritten onto the in-pod mount
+        // too, or every element dies on `cd` before its first tool.
+        if !self.backend.supports_volume() {
             return None;
         }
         volume.in_pod_path(&workdir.to_string_lossy())
@@ -2389,13 +2450,15 @@ impl super::ExecutorBackend for ClusterExecutor {
                 }
                 Ok(statuses)
             }
-            ClusterBackend::Pbs => self.poll_pbs_lsf("qstat", job_ids).await,
-            ClusterBackend::Lsf => self.poll_pbs_lsf("bjobs", job_ids).await,
+            ClusterBackend::Pbs | ClusterBackend::Lsf => self.poll_pbs_lsf(job_ids).await,
             ClusterBackend::Sge => {
                 // qstat -j pairs "job_number:" with "state:" lines. For a
                 // finished job the command exits non-zero (it left the
                 // queue) — settle it from accounting instead of aborting
-                // the whole driver on the error.
+                // the whole driver on the error. A deleting job (`d`/`dr`/
+                // `dt`/`dR`) is not a verdict either: `sge_state` maps it to
+                // Unknown and the same accounting probe decides (issue
+                // #1786).
                 let mut statuses = HashMap::new();
                 for id in job_ids {
                     let out = match self.run_cmd("qstat", &["-j", id]).await {
@@ -2422,6 +2485,17 @@ impl super::ExecutorBackend for ClusterExecutor {
                         }
                     }
                     if let Some(n) = number {
+                        if state == BackendJobStatus::Unknown {
+                            // A deletion state (or an unrecognised word):
+                            // ask the accounting store; an Unknown answer
+                            // simply leaves the job in flight for the
+                            // driver's unknown-settlement guard.
+                            if let Some(rec) = self.terminal_status(&n).await
+                                && rec.status != BackendJobStatus::Unknown
+                            {
+                                state = rec.status;
+                            }
+                        }
                         statuses.insert(n, state);
                     }
                 }
@@ -3454,7 +3528,15 @@ fn parse_sacct<'a>(text: &'a str) -> Option<TerminalRecord> {
     // The same state vocabulary the live poller maps in `parse_status_line`:
     // a job must not settle as Failed through one path and Unknown through
     // the other depending on whether squeue still had it.
-    let status = match state_text.split_whitespace().next().unwrap_or(state_text) {
+    let state_word = state_text
+        .split_whitespace()
+        .next()
+        .unwrap_or(state_text)
+        // sacct marks a state whose reason was truncated with a trailing `+`
+        // (`CANCELLED+`, `COMPLETED+`; issue #1792) — mirror `parse_scontrol`'s
+        // trim so the same job does not parse as Unknown through sacct.
+        .trim_end_matches('+');
+    let status = match state_word {
         "COMPLETED" => BackendJobStatus::Completed,
         "FAILED" | "TIMEOUT" | "OUT_OF_MEMORY" | "NODE_FAIL" | "BOOT_FAIL" => {
             BackendJobStatus::Failed
@@ -4039,6 +4121,13 @@ mod tests {
             parse_job_id(&ClusterBackend::Slurm, "12345\n", "").unwrap(),
             "12345"
         );
+        // Issue #1792: `--parsable` with a cluster name prints `<id>;<cluster>`.
+        assert_eq!(
+            parse_job_id(&ClusterBackend::Slurm, "12345;clusterA\n", "").unwrap(),
+            "12345"
+        );
+        // A semicolon-shaped non-id still errors (no sentence fallback hit).
+        assert!(parse_job_id(&ClusterBackend::Slurm, "foo;bar", "").is_err());
     }
 
     #[test]
@@ -4629,6 +4718,174 @@ mod tests {
         let rec = parse_accounting(&ClusterBackend::Slurm, &logs).expect("terminal record");
         let resources = rec.resources.as_ref().expect("resource usage");
         assert_eq!(resources.scheduler_wait_secs, Some(15));
+    }
+
+    /// Issue #1788: the driver poller and `cluster status` must send the
+    /// SAME by-id listing invocation for PBS and LSF (`qstat -x`,
+    /// `bjobs -a`) — one shared table so they cannot drift.
+    #[test]
+    fn poll_invocation_matches_status_invocations() {
+        let ids = ["101".to_string(), "202".to_string()];
+        for backend in [ClusterBackend::Pbs, ClusterBackend::Lsf] {
+            let poll = poll_invocation(&backend, &ids).expect("PBS/LSF have a poll invocation");
+            assert_eq!(
+                vec![poll],
+                status_invocations(&backend, &ids, None),
+                "{backend}: poller and cluster status invocations drifted"
+            );
+        }
+        assert_eq!(
+            poll_invocation(&ClusterBackend::Pbs, &ids).unwrap().0,
+            "qstat"
+        );
+        assert_eq!(
+            poll_invocation(&ClusterBackend::Pbs, &ids).unwrap().1[0],
+            "-x"
+        );
+        assert_eq!(
+            poll_invocation(&ClusterBackend::Lsf, &ids).unwrap().0,
+            "bjobs"
+        );
+        assert_eq!(
+            poll_invocation(&ClusterBackend::Lsf, &ids).unwrap().1[0],
+            "-a"
+        );
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::Sge,
+            ClusterBackend::Kubernetes,
+            ClusterBackend::AwsBatch,
+            ClusterBackend::GcpBatch,
+            ClusterBackend::TencentBatch,
+        ] {
+            assert!(
+                poll_invocation(&backend, &ids).is_none(),
+                "{backend} does not use the single-call listing shape"
+            );
+        }
+    }
+
+    /// Issue #1788: a PBS poll where one element already finished makes
+    /// `qstat` exit non-zero (35) while still printing the live rows on
+    /// stdout. The poller must return the live id, and pass `-x`.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn pbs_poll_reads_rows_from_a_nonzero_qstat_exit() {
+        let bin = tempfile::tempdir().unwrap();
+        let args_log = bin.path().join("qstat.args");
+        write_scheduler_shim(
+            bin.path(),
+            "qstat",
+            &format!(
+                "printf '%s\\n' \"$@\" > {log}\n\
+                 echo 'Job id   Name  User  Time Use  S  Queue'\n\
+                 echo '102      align u     00:00:01  R  compute'\n\
+                 echo 'qstat: Unknown Job Id Error (Job 101)' >&2\n\
+                 exit 35",
+                log = args_log.display()
+            ),
+        );
+        let mut config = cluster_config();
+        config.backend = ClusterBackend::Pbs;
+        let exec = ClusterExecutor::new(ClusterBackend::Pbs, config)
+            .with_scheduler_dir(bin.path().to_path_buf());
+        let statuses = exec
+            .poll(&["101".to_string(), "102".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(
+            statuses.get("102"),
+            Some(&BackendJobStatus::Running),
+            "the live row must survive the non-zero exit: {statuses:?}"
+        );
+        assert!(
+            !statuses.contains_key("101"),
+            "the finished id stays absent for accounting: {statuses:?}"
+        );
+        let args: Vec<String> = std::fs::read_to_string(&args_log)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            args,
+            vec!["-x", "101", "102"],
+            "poll must pass -x: {args:?}"
+        );
+    }
+
+    /// Issue #1788: the LSF counterpart — `bjobs` exits 1 when one id is
+    /// unknown but still prints the live rows; the poll must pass `-a`.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn lsf_poll_reads_rows_from_a_nonzero_bjobs_exit() {
+        let bin = tempfile::tempdir().unwrap();
+        let args_log = bin.path().join("bjobs.args");
+        write_scheduler_shim(
+            bin.path(),
+            "bjobs",
+            &format!(
+                "printf '%s\\n' \"$@\" > {log}\n\
+                 echo 'JOBID USER STAT QUEUE FROM_HOST EXEC_HOST JOB_NAME SUBMIT_TIME'\n\
+                 echo '102   u    RUN  compute host1 host1 align Dec 27 10:00'\n\
+                 echo 'Job <101> is not found' >&2\n\
+                 exit 1",
+                log = args_log.display()
+            ),
+        );
+        let mut config = cluster_config();
+        config.backend = ClusterBackend::Lsf;
+        let exec = ClusterExecutor::new(ClusterBackend::Lsf, config)
+            .with_scheduler_dir(bin.path().to_path_buf());
+        let statuses = exec
+            .poll(&["101".to_string(), "102".to_string()])
+            .await
+            .unwrap();
+        assert_eq!(
+            statuses.get("102"),
+            Some(&BackendJobStatus::Running),
+            "the live row must survive the non-zero exit: {statuses:?}"
+        );
+        let args: Vec<String> = std::fs::read_to_string(&args_log)
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            args,
+            vec!["-a", "101", "102"],
+            "poll must pass -a: {args:?}"
+        );
+    }
+
+    /// Issue #1788 control: a non-zero listing with NO parseable rows is an
+    /// absent answer (warn-and-continue), not a driver error.
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn pbs_poll_nonzero_without_rows_returns_empty() {
+        let bin = tempfile::tempdir().unwrap();
+        write_scheduler_shim(
+            bin.path(),
+            "qstat",
+            "echo 'qstat: Unknown Job Id Error' >&2\nexit 35",
+        );
+        let mut config = cluster_config();
+        config.backend = ClusterBackend::Pbs;
+        let exec = ClusterExecutor::new(ClusterBackend::Pbs, config)
+            .with_scheduler_dir(bin.path().to_path_buf());
+        let statuses = exec.poll(&["101".to_string()]).await.unwrap();
+        assert!(statuses.is_empty(), "no rows => empty map: {statuses:?}");
+
+        // Spawn failure (missing binary) is also the absent answer.
+        let mut config = cluster_config();
+        config.backend = ClusterBackend::Pbs;
+        let exec = ClusterExecutor::new(ClusterBackend::Pbs, config)
+            .with_scheduler_dir(bin.path().join("nonexistent"));
+        let statuses = exec.poll(&["101".to_string()]).await.unwrap();
+        assert!(
+            statuses.is_empty(),
+            "spawn error => empty map: {statuses:?}"
+        );
     }
 
     #[tokio::test]
@@ -6330,9 +6587,15 @@ mod accounting_tests {
             let rec = parse_accounting(&ClusterBackend::Slurm, &row(state)).unwrap();
             assert_eq!(rec.status, BackendJobStatus::Failed, "{state}");
         }
-        for state in ["CANCELLED by 1001", "PREEMPTED"] {
+        for state in ["CANCELLED by 1001", "PREEMPTED", "CANCELLED+"] {
             let rec = parse_accounting(&ClusterBackend::Slurm, &row(state)).unwrap();
             assert_eq!(rec.status, BackendJobStatus::Cancelled, "{state}");
+        }
+        // Issue #1792: sacct truncates a state with a trailing `+` when the
+        // reason column is cut (`COMPLETED+`); the state must still settle.
+        for state in ["COMPLETED", "COMPLETED+"] {
+            let rec = parse_accounting(&ClusterBackend::Slurm, &row(state)).unwrap();
+            assert_eq!(rec.status, BackendJobStatus::Completed, "{state}");
         }
         // Non-terminal states keep the job in flight.
         for state in ["RUNNING", "PENDING"] {
@@ -6628,10 +6891,12 @@ ru_maxrss 262144\ncpu 164\n";
         assert_eq!(sge_state("h"), BackendJobStatus::Pending);
         assert_eq!(sge_state("Rq"), BackendJobStatus::Pending);
         assert_eq!(sge_state("P"), BackendJobStatus::Pending);
-        assert_eq!(sge_state("d"), BackendJobStatus::Completed);
-        assert_eq!(sge_state("dr"), BackendJobStatus::Completed);
-        assert_eq!(sge_state("dt"), BackendJobStatus::Completed);
-        assert_eq!(sge_state("dR"), BackendJobStatus::Completed);
+        // Issue #1786: deletion states are not a verdict — the job left the
+        // queue while being torn down; the accounting probe decides.
+        assert_eq!(sge_state("d"), BackendJobStatus::Unknown);
+        assert_eq!(sge_state("dr"), BackendJobStatus::Unknown);
+        assert_eq!(sge_state("dt"), BackendJobStatus::Unknown);
+        assert_eq!(sge_state("dR"), BackendJobStatus::Unknown);
         assert_eq!(sge_state("Eqw"), BackendJobStatus::Failed);
         assert_eq!(sge_state("E"), BackendJobStatus::Failed);
         assert_eq!(sge_state("weird"), BackendJobStatus::Unknown);
@@ -6643,7 +6908,7 @@ ru_maxrss 262144\ncpu 164\n";
             &["42".to_string()],
             "job_number: 42\nstate: dr\n",
         );
-        assert_eq!(report[0].1, BackendJobStatus::Completed);
+        assert_eq!(report[0].1, BackendJobStatus::Unknown);
     }
 
     #[test]
@@ -6892,6 +7157,55 @@ ru_maxrss 262144\ncpu 164\n";
 mod placement_probe_tests {
     use super::*;
     use crate::backend::ExecutorBackend;
+
+    /// Issue #1786: a deleting SGE job (`dr`) is not settled as Completed
+    /// from the queue word — the poller consults `qacct` and reports the
+    /// accounting verdict (Failed when `exit_status` is non-zero).
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn sge_deletion_state_polls_from_accounting() {
+        let bin = tempfile::tempdir().unwrap();
+        write_scheduler_shim(
+            bin.path(),
+            "qstat",
+            "printf 'job_number: 42\\nstate: dr\\n'",
+        );
+        write_scheduler_shim(
+            bin.path(),
+            "qacct",
+            "printf 'jobnumber 42\\nexit_status 137\\nru_wallclock 2.000000\\nru_maxrss 1024.000000\\ncpu 0.500000\\n'",
+        );
+        let exec = ClusterExecutor::new(ClusterBackend::Sge, cluster_config())
+            .with_scheduler_dir(bin.path().to_path_buf());
+        let statuses = exec.poll(&["42".to_string()]).await.unwrap();
+        assert_eq!(
+            statuses.get("42"),
+            Some(&BackendJobStatus::Failed),
+            "a deleting job with a non-zero accounting exit must poll as Failed: {statuses:?}"
+        );
+
+        // Control: the same deleting state with a clean accounting exit is
+        // Completed — the verdict comes from the store, not the queue word.
+        let ok_bin = tempfile::tempdir().unwrap();
+        write_scheduler_shim(
+            ok_bin.path(),
+            "qstat",
+            "printf 'job_number: 43\\nstate: dr\\n'",
+        );
+        write_scheduler_shim(
+            ok_bin.path(),
+            "qacct",
+            "printf 'jobnumber 43\\nexit_status 0\\nru_wallclock 2.000000\\n'",
+        );
+        let exec = ClusterExecutor::new(ClusterBackend::Sge, cluster_config())
+            .with_scheduler_dir(ok_bin.path().to_path_buf());
+        let statuses = exec.poll(&["43".to_string()]).await.unwrap();
+        assert_eq!(
+            statuses.get("43"),
+            Some(&BackendJobStatus::Completed),
+            "a deleting job with exit_status 0 settles Completed: {statuses:?}"
+        );
+    }
 
     fn cluster_config() -> ClusterJobConfig {
         ClusterJobConfig {

@@ -262,20 +262,28 @@ fn job_config(cluster: &ClusterProfile) -> Result<(ClusterBackend, ClusterJobCon
         )
     })?;
     let volume = cluster.volume.clone();
-    if let Some(volume) = &volume {
-        volume.validate().map_err(|e| anyhow::anyhow!("{e}"))?;
-        if backend != ClusterBackend::Kubernetes {
-            anyhow::bail!(
-                "[cluster.volume] is only rendered by the kubernetes backend — \
-                 backend '{backend_name}' would silently ignore it"
-            );
-        }
-    }
+    // Issue #1787: Kubernetes AND the cloud batch backends render
+    // `[cluster.volume]` (cloud arrays require it); HPC schedulers see the
+    // submit host's filesystem directly and fail closed instead of silently
+    // ignoring a declaration. One shared validator keeps this rule and
+    // `cluster submit` from drifting.
+    oxo_flow_core::cluster::validate_volume_for_backend(volume.as_ref(), backend)
+        .map_err(|message| anyhow::anyhow!("{message}"))?;
     validate_singularity_sifs(&cluster.singularity_sifs, backend)?;
     if let Some(placement) = &cluster.placement {
         oxo_flow_core::placement::validate_placement(placement, backend)
             .map_err(|message| anyhow::anyhow!("{message}"))?;
     }
+    // Issue #1794: `partition`, `account` and `extra_args` are interpolated
+    // into scheduler directives (`#SBATCH`/`#PBS`/`#$`/`#BSUB`); reject
+    // control characters, option-shaped values and non-flag extra args at
+    // plan time as well as in the renderers.
+    oxo_flow_core::cluster::validate_cluster_directives(
+        cluster.partition.as_deref(),
+        cluster.account.as_deref(),
+        &cluster.extra_args,
+    )
+    .map_err(|message| anyhow::anyhow!("{message}"))?;
     Ok((
         backend,
         ClusterJobConfig {
@@ -3144,6 +3152,128 @@ mod tests {
         // No mapping: kubernetes remains accepted.
         k8s.singularity_sifs.clear();
         assert!(job_config(&k8s).is_ok());
+    }
+
+    #[test]
+    fn job_config_accepts_cloud_volume_and_rejects_it_on_hpc_schedulers() {
+        use oxo_flow_core::cluster::ClusterBackend;
+        use oxo_flow_core::config::ClusterVolume;
+        let volume = ClusterVolume {
+            kind: "hostpath".into(),
+            host_path: Some("/srv/oxoflow".into()),
+            mount_root: Some("/oxoflow".into()),
+            ..Default::default()
+        };
+        // Issue #1787: Kubernetes + the three cloud batch backends carry the
+        // volume into the job config; an HPC scheduler fails closed.
+        for (name, expected) in [
+            ("kubernetes", ClusterBackend::Kubernetes),
+            ("aws-batch", ClusterBackend::AwsBatch),
+            ("gcp-batch", ClusterBackend::GcpBatch),
+            ("tencent-batch", ClusterBackend::TencentBatch),
+        ] {
+            let cluster = ClusterProfile {
+                backend: Some(name.to_string()),
+                volume: Some(volume.clone()),
+                ..Default::default()
+            };
+            let (backend, config) = job_config(&cluster).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(backend, expected);
+            assert_eq!(config.volume, Some(volume.clone()));
+        }
+        for name in ["slurm", "pbs", "sge", "lsf"] {
+            let cluster = ClusterProfile {
+                backend: Some(name.to_string()),
+                volume: Some(volume.clone()),
+                ..Default::default()
+            };
+            let err = job_config(&cluster).unwrap_err().to_string();
+            assert!(
+                err.contains("[cluster.volume]")
+                    && err.contains("only rendered by the kubernetes backend and the cloud batch")
+                    && err.contains(name)
+                    && err.contains("would silently ignore it"),
+                "{name}: {err}"
+            );
+        }
+        // Malformed volume: the shape check names the missing field before
+        // the backend check.
+        let broken = ClusterProfile {
+            backend: Some("aws-batch".to_string()),
+            volume: Some(ClusterVolume {
+                kind: "nfs".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let err = job_config(&broken).unwrap_err().to_string();
+        assert!(
+            err.contains("kind = \"nfs\" requires server and path"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn cloud_array_with_job_config_volume_reaches_the_cloud_generator() {
+        use oxo_flow_core::cluster::generate_array_submit_script;
+        use oxo_flow_core::config::ClusterVolume;
+        use oxo_flow_core::rule::Rule;
+        // Issue #1787 failure scenario: a cloud profile declaring a volume
+        // used to die in `job_config`; with the shared predicate the array
+        // path reaches the cloud generator and maps cmd.N.sh onto the mount.
+        let dir = tempfile::tempdir().unwrap();
+        let host_path = dir.path().display().to_string();
+        let cluster = ClusterProfile {
+            backend: Some("aws-batch".to_string()),
+            partition: Some("oxoflow-queue".to_string()),
+            account: Some("oxoflow-job-def".to_string()),
+            volume: Some(ClusterVolume {
+                kind: "hostpath".into(),
+                host_path: Some(host_path.clone()),
+                mount_root: Some("/oxoflow".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (backend, config) = job_config(&cluster).expect("cloud volume is accepted");
+        let rule = Rule {
+            name: "align".into(),
+            ..Default::default()
+        };
+        let cmd_dir = dir.path().join("run/array").display().to_string();
+        let spec = generate_array_submit_script(
+            &backend,
+            &rule,
+            &cmd_dir,
+            2,
+            &[],
+            Some(&host_path),
+            &config,
+        )
+        .expect("array renders with the carried volume");
+        assert!(
+            spec.contains("/oxoflow/run/array/cmd."),
+            "array command must read from the mount:\n{spec}"
+        );
+        // Without the volume the same call still fails closed: the volume is
+        // the cloud array's shared-filesystem contract.
+        let mut no_volume = config.clone();
+        no_volume.volume = None;
+        let err = generate_array_submit_script(
+            &backend,
+            &rule,
+            &cmd_dir,
+            2,
+            &[],
+            Some(&host_path),
+            &no_volume,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("cloud array jobs require [cluster.volume]"),
+            "{err}"
+        );
     }
 
     /// A plan with one rule declaring `memory` and `threads`.

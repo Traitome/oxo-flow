@@ -209,7 +209,7 @@ scheduler = "slurm"               # auto | slurm | pbs | lsf | sge
 remote_dir = "~/oxo-flow-jobs"
 ```
 
-相同的选项也可在运行时通过**集群与服务器**页面编辑：添加 SSH 端点并按**探测**——服务器会执行真实 SSH 往返（BatchMode，8 秒超时），报告远程主机名，并检测调度器（`slurm`/`pbs`/`lsf`/`sge`）及其版本。配置文件中的未知字段会被明确拒绝，而不是静默忽略。
+相同的选项也可在运行时通过**集群与服务器**页面编辑：添加 SSH 端点并按**探测**——服务器会执行真实 SSH 往返（BatchMode；8 秒连接超时、ServerAlive 保活，以及 30 秒整体探测期限），报告远程主机名，并检测调度器（`slurm`/`pbs`/`lsf`/`sge`）及其版本。其他 Web SSH 调用也有期限：单条远程命令（启动、轮询、取消）为 60 秒，暂存为 300 秒，结果拉取为 600 秒；超时会杀死 ssh 子进程，并让调用进入既有的探测/启动/拉取错误路径。配置文件中的未知字段会被明确拒绝，而不是静默忽略。
 
 对于 `[ai]`，该文件在环境检测之后作为启动层应用。自动检测的 shell 凭据（`OPENAI_API_KEY`、`OLLAMA_HOST`……）不是显式提供方选择，因此不会阻止文件中的 `provider`、`api_url`、`model` 和 `temperature` 生效；显式 `OXO_FLOW_AI_PROVIDER` 仍优先于文件。未设置 `provider` 时，文件中的 `api_url`、`model`、`temperature` 和 `api_key_env` 会覆盖环境、保存配置或自动检测所选择的提供方（无可用提供方时不构建任何后端）。平台文件拥有采样温度：移除 `temperature`（或整个 `[ai]` 段）会把运行时和持久化值重置为提供方默认值，之后设置保存或 DB 恢复都无法将其恢复。DB 持久化设置随后应用，覆盖文件的 `provider`、`api_url`、`model` 和凭据，同时保留已应用的 temperature——DB 行没有 temperature 列，设置保存也不传 temperature。切换提供方时绝不会把上一个提供方保存的 API 密钥带过去；`api_key_env` 必须指向新提供方的凭据。这些 Web 层级都不会改写 CLI 配置文件 `~/.oxo-flow/ai_config.json` 的 `provider`、`api_url`、`model` 或 `api_key`：每次源自 Web 的重配置（包括此启动 `[ai]` 层级、设置保存和 DB 恢复）只持久化该文件的采样 `temperature` 字段（issue #1785）。`temperature` 必须是 0 到 2 之间的有限数字；无效值会使平台配置解析失败（该文件记录日志后被忽略）。空白可选值遵循“空即未设置”契约：纯空白 `api_key_env` 被忽略，未设置/空白的被引用环境变量不提供密钥，空白 `api_url`/`model` 变为未设置。
 

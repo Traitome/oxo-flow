@@ -1252,3 +1252,227 @@ shell = "echo body > aln/out.txt"
         );
     }
 }
+
+/// Issue #1787: `cluster submit` used to hard-code `volume: None`, so a
+/// workflow declaring `[cluster.volume]` silently dropped it; an HPC backend
+/// silently ignored it too. Now the workflow's volume is carried into the job
+/// config for the backends that render it (Kubernetes + cloud batch) — the
+/// cloud/k8s renderers map a folded `cd '<workdir>'` onto the mount — and
+/// rejected for an HPC scheduler that would silently ignore it.
+#[test]
+fn cluster_submit_carries_the_cluster_volume_for_cloud_and_rejects_it_for_hpc() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let host_root = root.join("shared");
+    std::fs::create_dir_all(&host_root).unwrap();
+    // A leading `cd '<workdir>' &&` (the folded guard the live plan builder
+    // emits) is what the cloud/k8s renderer rewrites onto the mount; keep the
+    // output at the root so the auto-mkdir prefix does not lead the command.
+    let shell = format!("cd '{}' && echo aligned > aln.txt", host_root.display());
+    std::fs::write(
+        root.join("wf.oxoflow"),
+        format!(
+            r#"[workflow]
+name = "submit-volume"
+
+[[rules]]
+name = "align"
+output = ["aln.txt"]
+shell = {shell:?}
+
+[cluster.volume]
+kind = "hostpath"
+host_path = {host:?}
+mount_root = "/oxoflow"
+"#,
+            host = host_root.display().to_string()
+        ),
+    )
+    .unwrap();
+
+    // Tencent Batch's SubmitJob requires a zone as `queue`.
+    let cases: [(&str, &[&str]); 4] = [
+        ("aws-batch", &[]),
+        ("gcp-batch", &[]),
+        (
+            "tencent-batch",
+            &["--queue", "ap-shanghai-5", "--account", "img-test"],
+        ),
+        ("kubernetes", &[]),
+    ];
+    for (backend, extra) in cases {
+        let out_dir = root.join(format!("scripts-{backend}"));
+        let mut args = vec![
+            "cluster",
+            "submit",
+            "wf.oxoflow",
+            "-b",
+            backend,
+            "--dry-run",
+            "-o",
+            out_dir.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        let out = StdCommand::new(workspace_bin("oxo-flow"))
+            .args(&args)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{backend} must accept [cluster.volume]:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut saw_artifact = false;
+        let mut mapped = false;
+        for entry in std::fs::read_dir(&out_dir).unwrap() {
+            let body = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+            if body.contains("/oxoflow") {
+                mapped = true;
+            }
+            saw_artifact = true;
+        }
+        assert!(saw_artifact, "{backend}: no artifact rendered");
+        assert!(
+            mapped,
+            "{backend}: the rendered artifact must reference the volume mount"
+        );
+    }
+
+    // HPC scheduler: rejected with the shared message (never silently
+    // ignored).
+    for backend in ["slurm", "pbs", "sge", "lsf"] {
+        let out = submit_raw_with_backend(root, backend, &["--dry-run"]);
+        assert!(
+            !out.status.success(),
+            "{backend} must reject [cluster.volume]"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("[cluster.volume]")
+                && stderr.contains("only rendered by the kubernetes backend and the cloud batch")
+                && stderr.contains(backend)
+                && stderr.contains("would silently ignore it"),
+            "{backend}: unexpected message:\n{stderr}"
+        );
+    }
+
+    // Malformed volume fails shape validation first.
+    let bad = tempfile::tempdir().unwrap();
+    std::fs::write(
+        bad.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "submit-bad-volume"
+
+[[rules]]
+name = "align"
+output = ["aln.txt"]
+shell = "echo aligned > aln.txt"
+
+[cluster.volume]
+kind = "nfs"
+"#,
+    )
+    .unwrap();
+    let out = submit_raw_with_backend(bad.path(), "aws-batch", &["--dry-run"]);
+    assert!(!out.status.success(), "malformed volume must be rejected");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("kind = \"nfs\" requires server and path"),
+        "shape error must name the missing fields:\n{stderr}"
+    );
+}
+
+/// Issue #1787 control: a profile-free cloud submit (no `[cluster]` block at
+/// all) still renders unchanged.
+#[test]
+fn cluster_submit_cloud_without_volume_still_renders() {
+    for backend in ["aws-batch", "gcp-batch"] {
+        let dir = tempfile::tempdir().unwrap();
+        write_flat_plan(dir.path());
+        let out_dir = submit_with_backend(dir.path(), backend, &["--dry-run"]);
+        let mut inspected = 0;
+        for entry in std::fs::read_dir(&out_dir).unwrap() {
+            inspected += 1;
+            let _ = entry.unwrap();
+        }
+        assert!(inspected > 0, "{backend}: no artifact rendered");
+    }
+}
+
+/// Issue #1794: `--queue`, `--account` and `--extra-arg` are interpolated into
+/// scheduler directive lines — a newline or control character, an
+/// option-shaped queue/account, or a non-flag extra arg must be rejected
+/// before any script is written.
+#[test]
+fn cluster_submit_rejects_injected_directive_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    write_flat_plan(dir.path());
+
+    let cases: [(&str, &[&str], &str); 5] = [
+        (
+            "newline in --queue",
+            &["--queue", "gpu\n#SBATCH --wrap=evil"],
+            "partition",
+        ),
+        (
+            // `--queue=-p` reaches the CLI value (a space-separated value is
+            // rejected by clap itself as an unknown flag).
+            "leading dash in --queue",
+            &["--queue=-p"],
+            "starts with '-'",
+        ),
+        (
+            "newline in --account",
+            &["--account", "lab\n#SBATCH --wrap=evil"],
+            "account",
+        ),
+        (
+            "newline in --extra-arg",
+            &["--extra-arg", "--qos=normal\n#SBATCH --wrap=evil"],
+            "extra_args",
+        ),
+        (
+            "non-flag --extra-arg",
+            &["--extra-arg", "exclusive"],
+            "must start with '-'",
+        ),
+    ];
+    for (name, args, expected) in cases {
+        let out = submit_raw(dir.path(), args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{name}: must fail:\n{stderr}");
+        assert!(
+            stderr.contains(expected),
+            "{name}: error must mention {expected:?}:\n{stderr}"
+        );
+        let scripts = dir.path().join("cluster_scripts");
+        assert!(
+            !scripts.join("align.sh").exists(),
+            "{name}: no job script may be written on rejection"
+        );
+    }
+
+    // The existing documented fixtures still render.
+    let out_dir = submit(
+        dir.path(),
+        &[
+            "--queue",
+            "compute",
+            "--account",
+            "proj123",
+            "--extra-arg",
+            "--exclusive",
+            "--extra-arg",
+            "-l ngpus=2:type=a100",
+        ],
+    );
+    let body = std::fs::read_to_string(out_dir.join("align.sh")).unwrap();
+    assert!(body.contains("#SBATCH --partition=compute"), "got:\n{body}");
+    assert!(body.contains("#SBATCH --account=proj123"), "got:\n{body}");
+    assert!(body.contains("#SBATCH --exclusive"), "got:\n{body}");
+    assert!(
+        body.contains("#SBATCH -l ngpus=2:type=a100"),
+        "got:\n{body}"
+    );
+}

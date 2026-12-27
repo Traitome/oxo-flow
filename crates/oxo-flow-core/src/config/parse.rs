@@ -1393,6 +1393,20 @@ impl WorkflowConfig {
                 .get_or_insert_with(ClusterProfile::default)
                 .merge_from(&profile_cluster, mode == ProfileMode::Override);
         }
+        // Issue #1794: the merged `[cluster]` (workflow + profile values) is
+        // validated here too — `merge_profile` is called after
+        // `WorkflowConfig::validate` ran on the workflow file, so profile-
+        // supplied `partition`/`account`/`extra_args` would otherwise reach
+        // the renderers unchecked. The renderers validate again at the
+        // choke point; this gives the earlier, plan-time error.
+        if let Some(cluster) = &self.cluster {
+            crate::cluster::validate_cluster_directives(
+                cluster.partition.as_deref(),
+                cluster.account.as_deref(),
+                &cluster.extra_args,
+            )
+            .map_err(|message| OxoFlowError::Config { message })?;
+        }
         Ok(())
     }
 }
