@@ -5687,7 +5687,7 @@
 <li>恢复前使用 <code>oxo-flow status</code> 检查检查点。</li>
 <li><code>when</code> 门禁记录为 <code>false</code> 的规则在恢复横幅中报告为<strong>已跳过</strong>，而非失败；旧检查点中的陈旧失败条目不计入失败总数，而且本次恢复会重新判断门禁。</li>
 <li>检查点记录为仍<strong><code>running</code></strong> 或<strong>中断</strong>的规则（进程在执行中途被终止）在恢复时始终重新运行——其部分输出绝不会通过新鲜度门禁，其已完成下游随之失效。对于<strong>集群</strong>检查点，此规则仅适用于重新附着无法核对的调度器作业；确认完成的作业会被接纳（见 <a href="#cluster-runs-re-attach-or-abandon">集群运行：重新附着或放弃</a>）。</li>
-<li><code>--background</code> / <code>--detach</code> 分离恢复运行（见 <a href="../run/#background-runs-background">run 的后台运行部分</a>）。</li>
+<li><code>--background</code> / <code>--detach</code> 分离恢复运行（见 <a href="../run/#background-runs-background">run 的后台运行部分</a>）。它不能与全局 <code>--json</code> 标志一起使用：前台只启动分离的子进程，因此该组合会被<strong>拒绝</strong>（以非零退出并在 stderr 说明原因），与 <code>run --background --json</code> 相同。</li>
 </ul>
 <h2 id="see-also">另见<a class="headerlink" href="#see-also" title="Permanent link">#</a></h2>
 <ul>

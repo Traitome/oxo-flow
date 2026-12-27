@@ -5974,7 +5974,7 @@
 </span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
 </span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>Summary: 23 matched, 0 mismatched, 0 missing, 6 ignored by --ignore
 </span></code></pre></div>
-<p>排除仅在验证时生效——检查点保留记录的摘要，<code>provenance attest</code>/<code>diff</code> 仍能看到每个条目。glob 格式错误属于用法错误（非零退出），发生在读取任何文件之前，绝不会静默无效。使用 <code>--json</code> 时，<strong>仅在提供 <code>--ignore</code> 时</strong> <code>verify</code> 文档才增加 <code>"ignored"</code>（数量）和 <code>"ignored_files"</code>（已排序），因此不带该标志的验证保持原有字节。Glob 语义为 shell 风格：<code>*</code> 不跨越 <code>/</code>；递归匹配使用 <code>**</code>。</p>
+<p>排除仅在验证时生效——检查点保留记录的摘要，<code>provenance attest</code>/<code>diff</code> 仍能看到每个条目。glob 格式错误属于用法错误（非零退出），发生在读取任何文件之前，绝不会静默无效。使用 <code>--json</code> 时，<strong>仅在提供 <code>--ignore</code> 时</strong> <code>verify</code> 文档才增加 <code>"ignored"</code>（数量）和 <code>"ignored_files"</code>（已排序），因此不带该标志的验证保持原有字节。无校验和的回退路径同样包含这两个字段（数量 <code>0</code>、空列表）。Glob 语义为 shell 风格：<code>*</code> 不跨越 <code>/</code>；递归匹配使用 <code>**</code>。</p>
 <h3 id="cluster-image-identity">集群镜像身份<a class="headerlink" href="#cluster-image-identity" title="Permanent link">#</a></h3>
 <p>Kubernetes 后端上的集群运行会为每个计划内规则记录其作业应运行的容器镜像。记录在提交前写入（因此驱动器崩溃后仍会留下）；如果运行在作业离开前中止，它会指明该作业本应运行的镜像。检查点字段为 <code>cluster_images</code>；verify 打印它，<code>--json</code> 原样携带。每条记录包含：</p>
 <ul>

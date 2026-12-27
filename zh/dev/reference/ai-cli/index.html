@@ -6716,7 +6716,7 @@
 </tr>
 <tr>
 <td><code>OLLAMA_HOST</code></td>
-<td>Ollama 服务端地址（显式 opt-in——无需密钥）</td>
+<td>Ollama 服务端地址（显式 opt-in——无需密钥）；规范化仅检查 URL 路径，包含 <code>chat</code> 或 <code>v1</code> 的主机名不会被误判为路由</td>
 <td>—（未设置 = 不检测；裸主机规范化为 <code>&lt;host&gt;/api/chat</code>）</td>
 </tr>
 <tr>
@@ -6726,6 +6726,7 @@
 </tr>
 </tbody>
 </table>
+<p>端点规范化仅检查 URL 路径（绝不检查主机名），并将查询字符串或片段保留在追加后缀之后：Claude 追加 <code>/v1/messages</code>；OpenAI/DeepSeek 在带版本段的路径后追加 <code>/chat/completions</code>（否则追加 <code>/v1/chat/completions</code>）；Ollama 追加 <code>/api/chat</code>。</p>
 <p><strong>零配置自动检测</strong>：<code>OXO_FLOW_AI_PROVIDER</code> 未设置（或为空）且无保存配置时，严格按以下顺序查找标准凭据——<code>ANTHROPIC_AUTH_TOKEN</code> / <code>ANTHROPIC_API_KEY</code> / <code>CLAUDE_API_KEY</code> → claude，<code>OPENAI_API_KEY</code> → openai，<code>DEEPSEEK_API_KEY</code> → deepseek，<code>OLLAMA_HOST</code> → ollama。仅导出 <code>ANTHROPIC_AUTH_TOKEN</code> + <code>ANTHROPIC_BASE_URL</code> + <code>ANTHROPIC_MODEL</code> 的网关无需任何 oxo-flow 专属配置。显式 <code>OXO_FLOW_AI_PROVIDER</code>（含 <code>disabled</code>）始终优先；保存的 Settings 配置优先于自动检测；设置提供方但无任何凭据时解析为 disabled，而非发起注定失败请求；纯空白凭据视为缺失。</p>
 <hr />
 <h2 id="how-it-works">工作原理<a class="headerlink" href="#how-it-works" title="Permanent link">#</a></h2>
