@@ -477,11 +477,23 @@ pub async fn list_sessions(
 ) -> ApiResult<Vec<ChatSession>> {
     let user = resolve(authenticated.as_ref());
     let sessions = if let Some(backend) = crate::infra::db::global_backend() {
-        backend
-            .list_chat_sessions(&user.id, 20)
-            .await
-            .unwrap_or_default()
-            .into_iter()
+        let rows = match backend.list_chat_sessions(&user.id, 20).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                // The documented contract is a best-effort 200 `[]`, but a
+                // failed read must not vanish without a trace: the operator
+                // sees empty history in the UI and needs the log line to
+                // know storage failed (issue #1784; same class as the chat
+                // write path's WARN).
+                tracing::warn!(
+                    user_id = %user.id,
+                    error = %error,
+                    "listing chat sessions failed; returning an empty list"
+                );
+                vec![]
+            }
+        };
+        rows.into_iter()
             .map(|r| ChatSession {
                 id: r.id,
                 title: r.title,

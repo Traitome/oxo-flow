@@ -1064,7 +1064,7 @@ POST /api/chat/send/json   # Same, single JSON response
 GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 ```
 
-**聊天会话持久化为 best-effort**：完整回复会持久化到聊天会话存储，即使该写入失败端点仍成功——失败记录为警告。会话存储不可用或读取失败时，`GET /api/chat/sessions` 返回空列表，因此空历史不能证明没有发生对话。SSE/JSON 响应仍是当前轮次的事实来源；`done` 事件的 `message` 重复聊天模式回复，因此丢失流帧不会留下空气泡。
+**聊天会话持久化为 best-effort**：完整回复会持久化到聊天会话存储，即使该写入失败端点仍成功——失败记录为警告。会话存储不可用或读取失败时，`GET /api/chat/sessions` 返回空列表（并记录一条包含用户与错误的警告，issue #1784），因此空历史不能证明没有发生对话。SSE/JSON 响应仍是当前轮次的事实来源；`done` 事件的 `message` 重复聊天模式回复，因此丢失流帧不会留下空气泡。
 
 ### 意图路由 {#intent-routing}
 

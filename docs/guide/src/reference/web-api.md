@@ -2226,7 +2226,8 @@ GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 completed reply is persisted to the chat session store and the endpoint
 still succeeds if that write fails — the failure is logged as a warning.
 `GET /api/chat/sessions` returns an empty list when session storage is
-unavailable or a read fails, so an empty history is not proof that no
+unavailable or a read fails (and logs a warning naming the user and the
+error, issue #1784), so an empty history is not proof that no
 conversation happened. The SSE/JSON response remains the source of truth
 for the current turn; `message` on the `done` event repeats the chat-mode
 reply so a lost stream frame cannot leave an empty bubble.
