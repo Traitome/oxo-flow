@@ -25,7 +25,7 @@ export default function PipelineEditor() {
   const { lang, t } = useI18n();
   const locale = getLocale(lang);
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const view = useEditorView();
   const editor = useEditorSession({
@@ -33,6 +33,7 @@ export default function PipelineEditor() {
     t,
     navigate,
     searchParams,
+    setSearchParams,
     viewMode: view.viewMode,
     setShowRunDialog: view.setShowRunDialog,
   });
