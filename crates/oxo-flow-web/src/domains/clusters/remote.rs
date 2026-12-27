@@ -132,6 +132,9 @@ fn ssh_args(
         args.push(std::ffi::OsString::from("-i"));
         args.push(identity.path().as_os_str().to_os_string());
     }
+    // `--` ends option parsing: a legacy stored host/user beginning with `-`
+    // is treated as a destination, never an ssh option (issue #1791).
+    args.push(std::ffi::OsString::from("--"));
     args.push(std::ffi::OsString::from(ssh_target_string(
         cluster.ssh_user.as_deref(),
         &cluster.ssh_host,
@@ -1334,6 +1337,52 @@ async fn mark_failed(run_id: &str, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssh_args_ends_options_before_the_destination_and_keeps_keepalives() {
+        // Arrange
+        let cluster = ClusterRow {
+            id: "c".into(),
+            name: "C".into(),
+            ssh_host: "login.lab.edu".into(),
+            ssh_port: 2222,
+            ssh_user: Some("bioinf".into()),
+            ssh_key: None,
+            scheduler: None,
+            remote_dir: None,
+            enabled: true,
+            created_at: String::new(),
+        };
+
+        // Act
+        let (args, identity) = ssh_args(&cluster).expect("argv builds");
+
+        // Assert — the destination is preceded by `--` so a legacy
+        // `-`-shaped host is never parsed as an ssh option (#1791), and the
+        // keepalive/connect options from `ssh_base_args` are present (#1790).
+        assert!(identity.is_none());
+        let args: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let dashdash = args.iter().position(|a| a == "--").expect("-- present");
+        assert_eq!(args[dashdash + 1], "bioinf@login.lab.edu");
+        assert_eq!(dashdash + 2, args.len(), "nothing follows the destination");
+        for expected in [
+            "BatchMode=yes",
+            "ConnectTimeout=8",
+            "ServerAliveInterval=15",
+            "ServerAliveCountMax=2",
+            "StrictHostKeyChecking=accept-new",
+        ] {
+            assert!(
+                args.iter().any(|a| a == expected),
+                "missing {expected}: {args:?}"
+            );
+        }
+        let port = args.iter().position(|a| a == "-p").expect("-p present");
+        assert_eq!(args[port + 1], "2222");
+    }
 
     #[test]
     fn launch_script_backgrounds_only_the_wrapper_and_detaches_stdio() {

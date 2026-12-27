@@ -3149,7 +3149,17 @@ key, so a blank field means "unchanged" — and sending a new value replaces
 it. To remove a stored key, send `clear_ssh_key: true` (default `false`),
 which clears it regardless; combining `clear_ssh_key: true` with a
 non-empty `ssh_key` is rejected with `400 INVALID_CLUSTER`. The upsert echo
-reports the stored state via `ssh_key_set`.
+reports the stored state via `ssh_key_set`. `ssh_host` and `ssh_user` are
+rejected with `400 INVALID_CLUSTER` when they contain whitespace, start
+with `-`, or contain `@`, `#`, or `=` (shell metacharacters and control
+characters are rejected for `ssh_host`, `ssh_user`, and `remote_dir`
+alike); `remote_dir` may contain spaces. The ssh destination is passed
+after `--`, so a legacy stored `-`-shaped host can never be parsed as an
+ssh option. Probe failures from ssh are reported with a generic
+`"Could not reach cluster scheduler"` message (raw ssh diagnostics, which
+name hosts and key paths, stay in the server log); only a missing local
+`ssh` binary is surfaced verbatim as `failed to run ssh: ...`, and a
+probe that exceeds its deadline returns `"SSH probe timed out"`.
 `POST /api/runs` accepts `cluster_id`: the run then stages its workdir to
 the remote host (tar over stdio — no rsync), launches it detached (own
 session via `setsid`, with `nohup` fallback) so the launch call returns
