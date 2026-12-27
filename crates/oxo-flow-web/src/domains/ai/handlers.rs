@@ -217,6 +217,41 @@ fn ai_config_fields(
     }
 }
 
+/// Structured answer for an `api_url` rejected by the SSRF screen (issue
+/// #1779). `reason` is the shared screen's caller-facing text — it names a
+/// host or IP literal only, never the raw URL (which may embed credentials).
+///
+/// The suggestion names both escape hatches: `OXO_FLOW_AI_FETCH_ALLOW` for an
+/// operator-approved internal endpoint, and the personal-mode rule that
+/// keeps loopback reachable in the single-user local deployment.
+fn invalid_ai_api_url_error(reason: String) -> (StatusCode, Json<ApiError>) {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ApiError {
+            code: "INVALID_AI_API_URL".into(),
+            message: "AI API URL is not allowed".into(),
+            detail: Some(format!("The provider api_url was rejected: {reason}")),
+            suggestion: Some(
+                "Use a public http(s) endpoint. For an approved internal endpoint, list its \
+                 host in OXO_FLOW_AI_FETCH_ALLOW; loopback targets (localhost, 127.0.0.1, \
+                 ::1) are allowed only in personal mode or when allowlisted."
+                    .into(),
+            ),
+        }),
+    )
+}
+
+/// Run the shared SSRF screen for a submitted `api_url` in the current
+/// deployment mode: loopback is allowed only in personal mode (the local
+/// single-user deployment with a documented local Ollama endpoint), and an
+/// allowlisted host is always accepted (inside the screen).
+fn screen_api_url_for_mode(api_url: &str) -> Result<(), String> {
+    oxo_flow_ai::tools::builtin::screen_provider_api_url(
+        api_url,
+        crate::server::running_mode() == "personal",
+    )
+}
+
 /// The documented answer when a row was persisted but the runtime registry
 /// rejected it — shared by the server- and user-tier writers so the status,
 /// code, and message cannot drift.
@@ -879,6 +914,10 @@ pub async fn update_ai_config(
     let user = resolve(authenticated.as_ref());
     require_ai_admin(&user)?;
     reject_config_update_when_pinned(oxo_flow_ai::provider::provider_pinned_disabled())?;
+    // Syntax-only SSRF screen before touching the runtime (issue #1779).
+    if let Some(api_url) = req.api_url.as_deref() {
+        screen_api_url_for_mode(api_url).map_err(invalid_ai_api_url_error)?;
+    }
     // The shared runtime changed — every cached per-user fallback is stale.
     crate::ai_provider::invalidate_provider_cache();
     crate::ai_provider::AiProviderRegistry::global()
@@ -1069,6 +1108,19 @@ pub async fn restore_ai_config_from_db() {
     let Some(row) = choose_restore_row(mode, default_row, server_row) else {
         return;
     };
+    // Defense in depth (issue #1779): a row seeded before the save-time
+    // screen must not become a live SSRF target on startup. A rejected URL
+    // leaves env/default resolution in control and is logged without the URL.
+    if let Some(api_url) = row.api_url.as_deref()
+        && let Err(reason) = screen_api_url_for_mode(api_url)
+    {
+        tracing::warn!(
+            provider = %row.provider,
+            reason = %reason,
+            "stored AI configuration has a disallowed api_url — skipping DB restore"
+        );
+        return;
+    }
     let stored_key = row.api_key.clone().unwrap_or_default();
     // Keyless providers (Ollama/disabled) restore without a credential and
     // IGNORE any residual key — it may be a stale other-vendor credential or
@@ -1361,6 +1413,10 @@ pub async fn update_server_ai_config(
             format!("AI provider '{provider}' is not supported: {error}"),
         )
     })?;
+    // Syntax-only SSRF screen before any row is written (issue #1779):
+    // team/hpc reject loopback and internal targets unless the host is in
+    // OXO_FLOW_AI_FETCH_ALLOW.
+    screen_api_url_for_mode(&api_url).map_err(invalid_ai_api_url_error)?;
     // Blank-key contract (review round 2, Important 1): a blank request key
     // means "keep the stored server key". When no usable server key exists a
     // key-requiring provider cannot be made usable by this save — personal
@@ -1655,6 +1711,10 @@ pub async fn update_user_ai_config(
             format!("AI provider '{provider}' is not supported: {error}"),
         )
     })?;
+    // Syntax-only SSRF screen before any row is written (issue #1779): a
+    // team-mode `user` must not persist a private api_url pointing at an
+    // internal/loopback target. Personal mode keeps its local Ollama flow.
+    screen_api_url_for_mode(&api_url).map_err(invalid_ai_api_url_error)?;
     let existing = backend
         .get_ai_provider_config(Some(&user.id))
         .await

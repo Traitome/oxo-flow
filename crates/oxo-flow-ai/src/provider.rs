@@ -111,6 +111,11 @@ fn provider_http_client() -> Result<reqwest::Client, AiError> {
         reqwest::Client::builder()
             .connect_timeout(PROVIDER_CONNECT_TIMEOUT)
             .timeout(request_timeout)
+            // Never follow a redirect (issue #1779): a public endpoint
+            // answering 3xx must not turn a provider POST into a same-origin
+            // probe of an internal/loopback target. Mirrors the fetch_url
+            // client (`fetch_client`), which screens redirects manually.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
     })
 }
@@ -3696,6 +3701,65 @@ mod tests {
         assert!(
             result.is_ok(),
             "second attempt succeeds with timeouts intact"
+        );
+    }
+
+    #[tokio::test]
+    async fn provider_http_client_never_follows_redirects() {
+        // Issue #1779: a public endpoint answering 3xx must not turn a
+        // provider POST into a same-origin probe of an internal target.
+        // Serve a 302 to a second local listener and assert the provider
+        // client returns the 302 itself and the redirect target is never hit.
+        use std::io::Write;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let target = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let target_port = target.local_addr().unwrap().port();
+        let target_hits = Arc::new(AtomicUsize::new(0));
+        let hits = target_hits.clone();
+        std::thread::spawn(move || {
+            for stream in target.incoming() {
+                let Ok(mut stream) = stream else { break };
+                hits.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nOK",
+                );
+            }
+        });
+
+        let front = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let front_port = front.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in front.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut scratch = [0u8; 1024];
+                use std::io::Read;
+                let _ = stream.read(&mut scratch);
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target_port}/admin\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+
+        let client = provider_http_client().expect("provider client");
+        let response = client
+            .post(format!("http://127.0.0.1:{front_port}/v1/chat/completions"))
+            .body("{}")
+            .send()
+            .await
+            .expect("request reaches the front listener");
+        assert_eq!(
+            response.status().as_u16(),
+            302,
+            "the provider client must surface the redirect response, not follow it"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(
+            target_hits.load(Ordering::SeqCst),
+            0,
+            "the redirect target must never be contacted"
         );
     }
 

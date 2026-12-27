@@ -155,6 +155,25 @@ pub async fn resolve_provider_for(
     if row.provider.eq_ignore_ascii_case("disabled") {
         return Ok(shared());
     }
+    // Defense in depth (issue #1779): a row persisted before the save-time
+    // SSRF screen (or seeded directly) must not become a live request target.
+    // Fail closed with no shared fallback rather than dialing the URL.
+    if let Some(api_url) = row.api_url.as_deref()
+        && let Err(reason) = oxo_flow_ai::tools::builtin::screen_provider_api_url(
+            api_url,
+            crate::server::running_mode() == "personal",
+        )
+    {
+        tracing::warn!(
+            provider = %row.provider,
+            reason = %reason,
+            "stored AI provider api_url is disallowed — failing closed; re-save the AI configuration"
+        );
+        return Ok(ResolvedProvider {
+            provider: AiProvider::Noop,
+            allow_shared_fallback: false,
+        });
+    }
     let kind = match row.provider.parse::<ProviderKind>() {
         Ok(kind) => kind,
         Err(_) => {

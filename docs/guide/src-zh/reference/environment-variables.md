@@ -81,7 +81,7 @@
 | `OXO_FLOW_CGROUP_PIDS_MAX` | 否 | = `OXO_FLOW_WEB_RLIMIT_NPROC`，否则 `max` | `cgroupv2-uid` 的逐运行 cgroup `pids.max` 覆盖；运行 uid 不同时每个运行有独立进程预算（rlimit 按 uid，cgroup 上限按 cgroup——仅设置 rlimit 开关时两者数值相同） |
 | `OXO_FLOW_CGROUP_CPU_MAX` | 否 | 未设置（= 无 cpu 上限） | `cgroupv2-uid` 的逐运行 cgroup `cpu.max`，使用内核 `"$MAX $PERIOD"` 语法（如 `200000 100000`）或 `max`；仅在主机提供 `cpu` 控制器时写入——设置值但无 cpu 控制器会使生成失败（失败关闭） |
 | `OXO_FLOW_ENV_STORE` | 否 | 未设置（存储禁用） | **可选**共享 pixi/venv 环境存储（#904）：设置非空路径即激活（位置**就是**激活条件）——每个环境按内容键在该根目录下物化一次，工作流树持有符号链接；未设置 = 保持 #904 前的树内自包含环境。通过 `oxo-flow env gc` 回收（检查点引用 + 年龄门禁，先 `--dry-run`）；损坏链接在下次运行自动重建。按进程变量：多用户服务器上每个选择启用的用户各用独立存储，除非操作员让所有人指向共享路径 |
-| `OXO_FLOW_AI_FETCH_ALLOW` | 否 | — | 免受 AI fetch/MCP SSRF 防护的逗号分隔主机名/IP 字面量（#204、#518）；仅用于可信内部端点。仅控制可达性——数据释放另由 `OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS` 控制 |
+| `OXO_FLOW_AI_FETCH_ALLOW` | 否 | — | 免受 AI fetch/MCP SSRF 防护的逗号分隔主机名/IP 字面量（#204、#518）；仅用于可信内部端点。也豁免通过 Web AI 配置端点保存、并在提供商解析/启动恢复时筛查的提供商 `api_url`（#1779）——team/hpc 模式否则拒绝 loopback 与内部目标。仅控制可达性——数据释放另由 `OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS` 控制 |
 | `OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS` | 否 | 未设置（无预授权来源） | 模型发起 `fetch_url` 调用时预授权数据释放的逗号分隔精确来源（#1123，审计 AI-05），如 `https://docs.example.com,http://127.0.0.1:9000`。`scheme://host[:port]`，省略默认端口，忽略路径，无通配符/后缀别名；无法解析条目警告并忽略。未设置/空值 = 每次模型发起 fetch 均需明确人工批准，非交互会话拒绝。与 `OXO_FLOW_AI_FETCH_ALLOW` 不同（SSRF 可达性） |
 | `OXO_FLOW_AI_SESSION_DIR` | 否 | `.oxo-flow/ai_sessions`（cwd 本地，否则 `$HOME/.oxo-flow/ai_sessions`） | 重定向 AI 会话归档（issue #1040）。写入采用临时文件 + 原子重命名；失败/中止运行持久化 `outcome: "Failed"` 及原因，保留策略绝不清理不足 10 分钟的归档。测试体系及共享/只读项目树应设置它 |
 | `OXO_FLOW_MCP_TOKEN` | 否 | — | 通用 bearer token（#948 P3-7），仅作为 `Authorization: Bearer …` 发送给 `OXO_FLOW_MCP_TRUSTED_ORIGINS` 所列 MCP 来源（#1123）；对其他端点完全扣留；从环境读取，绝不从技能清单读取；绝不记录日志（连前缀也不记录） |

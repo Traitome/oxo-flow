@@ -2149,6 +2149,27 @@ runtime cannot activate the new provider, the endpoint returns
 next startup, but the caller must correct the provider settings rather
 than assuming the running process switched.
 
+`api_url` is SSRF-screened before any configuration endpoint writes to
+storage (issue #1779): `PUT /api/ai/config/user`, `PUT /api/ai/config/server`,
+and `POST /api/ai/config` reject a non-`http(s)` scheme, a `localhost`/
+`.localhost`/`.local`/`.internal` host, and any literal IP in forbidden
+address space (loopback, private, link-local, unspecified, multicast,
+broadcast, CGNAT, ULA, NAT64, 6to4, and IPv4-mapped forms) with
+`400 INVALID_AI_API_URL` — the structured `suggestion` names the
+`OXO_FLOW_AI_FETCH_ALLOW` exemption and the personal-mode rule, and the
+stored row is left unchanged. The screen is syntactic and DNS-free (a save
+never resolves the host). Team/hpc mode rejects loopback; **personal mode
+keeps allowing loopback** (the single-user local deployment and its
+documented local Ollama endpoint). Every host listed in
+`OXO_FLOW_AI_FETCH_ALLOW` is exempt in any mode. The same screen runs as
+defense in depth in `resolve_provider_for` (a disallowed stored URL fails
+closed as Noop with no shared fallback) and `restore_ai_config_from_db`
+(a disallowed stored row is skipped), and the provider HTTP client never
+follows redirects (`reqwest::redirect::Policy::none()`), so a public
+endpoint answering 3xx cannot become a same-origin probe of an internal
+target. Operator-trusted env vars (`OXO_FLOW_AI_API_URL`, `OPENAI_BASE_URL`)
+and the CLI are outside this screen.
+
 ### Pinned disabled AI (`OXO_FLOW_AI_PROVIDER=disabled`)
 
 An explicit `disabled` is an operator-level switch: it outranks every

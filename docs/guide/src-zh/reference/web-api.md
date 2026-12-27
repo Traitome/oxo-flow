@@ -1038,6 +1038,8 @@ personal 模式是 loopback 单用户（无角色），因此本地调用方保�
 
 提供商名称在任一配置端点写入存储**之前**验证。不支持的名称返回 `400 INVALID_AI_PROVIDER`，现有配置保持不变。如果存储成功但运行时无法激活新提供商，端点返回 `500 AI_RECONFIGURE_FAILED`；持久行在下次启动仍可用，但调用方必须修正提供商设置，而不是假设运行中的进程已切换。
 
+`api_url` 在任一配置端点写入存储**之前**经过 SSRF 筛查（issue #1779）：`PUT /api/ai/config/user`、`PUT /api/ai/config/server` 和 `POST /api/ai/config` 以 `400 INVALID_AI_API_URL` 拒绝非 `http(s)` 协议、`localhost`/`.localhost`/`.local`/`.internal` 主机，以及处于禁止地址空间的字面 IP（loopback、私有、链路本地、未指定、组播、广播、CGNAT、ULA、NAT64、6to4 及 IPv4 映射形式）——结构化 `suggestion` 会指出 `OXO_FLOW_AI_FETCH_ALLOW` 豁免与 personal 模式规则，且已存行保持不变。该筛查是纯语法、不做 DNS 解析的（保存绝不解析主机）。team/hpc 模式拒绝 loopback；**personal 模式继续允许 loopback**（单用户本地部署及其文档化的本地 Ollama 端点）。`OXO_FLOW_AI_FETCH_ALLOW` 中列出的每个主机在任意模式下都豁免。同一筛查作为纵深防御也运行在 `resolve_provider_for`（不允许的已存 URL 失败关闭为 Noop，不回退共享运行时）和 `restore_ai_config_from_db`（跳过不允许的已存行）中，且提供商 HTTP 客户端绝不跟随重定向（`reqwest::redirect::Policy::none()`），因此响应 3xx 的公共端点无法变成对内部目标的同源探测。操作者可信的环境变量（`OXO_FLOW_AI_API_URL`、`OPENAI_BASE_URL`）和 CLI 不在该筛查范围内。
+
 ### 固定禁用 AI（`OXO_FLOW_AI_PROVIDER=disabled`） {#pinned-disabled-ai-oxo_flow_ai_providerdisabled}
 
 显式 `disabled` 是操作者级开关：优先于所有配置层级和所有运行时更新。设置期间：

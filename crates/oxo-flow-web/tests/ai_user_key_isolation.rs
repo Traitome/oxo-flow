@@ -412,6 +412,9 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
     assert_eq!(resolved.model().as_deref(), Some("bob-model-2"));
 
     // ── 6. Keyless Ollama: no key required, row is usable and keyless ──
+    // Issue #1779: a team-mode `user` must not persist a loopback api_url
+    // (blind SSRF from the server's network position). The row stays as-is.
+    let before_row = stored_row(Some(BOB_ID)).await.expect("bob row");
     let (status, saved) = send(
         &app,
         "PUT",
@@ -424,13 +427,74 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
         })),
     )
     .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{saved}");
+    assert_eq!(saved["code"], "INVALID_AI_API_URL", "{saved}");
+    assert!(
+        saved["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("loopback")),
+        "{saved}"
+    );
+    assert!(
+        saved["suggestion"]
+            .as_str()
+            .is_some_and(|suggestion| suggestion.contains("OXO_FLOW_AI_FETCH_ALLOW")),
+        "{saved}"
+    );
+    assert_eq!(
+        stored_row(Some(BOB_ID)).await.expect("bob row"),
+        before_row,
+        "a screened api_url must not rewrite the stored row"
+    );
+
+    // An internal/private target is refused in team mode the same way.
+    for blocked in [
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5/v1",
+        "http://catalog.internal/v1",
+        "file:///etc/passwd",
+    ] {
+        let (status, saved) = send(
+            &app,
+            "PUT",
+            "/api/ai/config/user",
+            Some(BOB_TOKEN),
+            Some(json!({
+                "provider": "ollama",
+                "api_url": blocked,
+                "model": "llama-test",
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{blocked}: {saved}");
+        assert_eq!(saved["code"], "INVALID_AI_API_URL", "{blocked}: {saved}");
+        assert_eq!(
+            stored_row(Some(BOB_ID)).await.expect("bob row"),
+            before_row,
+            "{blocked}: a refused save must not rewrite the row"
+        );
+    }
+
+    // A public hostname is accepted: keyless row, empty credential.
+    let (status, saved) = send(
+        &app,
+        "PUT",
+        "/api/ai/config/user",
+        Some(BOB_TOKEN),
+        Some(json!({
+            "provider": "ollama",
+            "api_url": "http://ollama.example:11434",
+            "model": "llama-test",
+        })),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(
         stored_row(Some(BOB_ID)).await.expect("bob row"),
         (
             "ollama".to_string(),
             String::new(),
-            "http://127.0.0.1:11434".to_string(),
+            "http://ollama.example:11434".to_string(),
             "llama-test".to_string()
         ),
         "Ollama stores no credential and clears the old provider's key"
@@ -498,7 +562,8 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
     // ── 7b. Keyless rows discard a non-blank key sent with the request ──
     // The Settings form may still hold a key typed for a previous provider
     // when the operator switches to Ollama or disabled; the credential must
-    // not be persisted at rest and `api_key_set` must stay false.
+    // not be persisted at rest and `api_key_set` must stay false. A public
+    // host keeps the SSRF screen (#1779) satisfied in team mode.
     for provider in ["ollama", "disabled"] {
         let (status, saved) = send(
             &app,
@@ -508,7 +573,7 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
             Some(json!({
                 "provider": provider,
                 "api_key": "sk-stale-for-a-previous-provider",
-                "api_url": "http://127.0.0.1:11434",
+                "api_url": "http://ollama.example:11434",
                 "model": "llama-test",
             })),
         )
@@ -519,7 +584,7 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
             (
                 provider.to_string(),
                 String::new(),
-                "http://127.0.0.1:11434".to_string(),
+                "http://ollama.example:11434".to_string(),
                 "llama-test".to_string()
             ),
             "user-tier {provider} must store an empty credential even when the request carries a key"
@@ -538,7 +603,7 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
             Some(json!({
                 "provider": provider,
                 "api_key": "sk-stale-for-a-previous-provider",
-                "api_url": "http://127.0.0.1:11434",
+                "api_url": "http://ollama.example:11434",
                 "model": "llama-test",
             })),
         )
@@ -549,12 +614,50 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
             (
                 provider.to_string(),
                 String::new(),
-                "http://127.0.0.1:11434".to_string(),
+                "http://ollama.example:11434".to_string(),
                 "llama-test".to_string()
             ),
             "server-tier {provider} must store an empty credential even when the request carries a key"
         );
     }
+
+    // The server-tier endpoint refuses the same loopback api_url in team mode
+    // and leaves the stored row untouched.
+    let before_server = stored_row(None).await.expect("server row");
+    let (status, saved) = send(
+        &app,
+        "PUT",
+        "/api/ai/config/server",
+        Some(ADMIN_TOKEN),
+        Some(json!({
+            "provider": "ollama",
+            "api_url": "http://127.0.0.1:11434",
+            "model": "llama-test",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{saved}");
+    assert_eq!(saved["code"], "INVALID_AI_API_URL", "{saved}");
+    assert_eq!(
+        stored_row(None).await.expect("server row"),
+        before_server,
+        "a screened server-tier api_url must not rewrite the stored row"
+    );
+    // The admin runtime-only endpoint screens too: no reconfiguration.
+    let (status, saved) = send(
+        &app,
+        "POST",
+        "/api/ai/config",
+        Some(ADMIN_TOKEN),
+        Some(json!({
+            "provider": "ollama",
+            "api_url": "http://169.254.169.254/latest/meta-data/",
+            "model": "llama-test",
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{saved}");
+    assert_eq!(saved["code"], "INVALID_AI_API_URL", "{saved}");
     // The server-tier loop above left a shared row behind; step 8 seeds its
     // own, so clear it first (the GET reads a single shared row).
     sqlx::query("DELETE FROM ai_provider_config WHERE user_id IS NULL")
