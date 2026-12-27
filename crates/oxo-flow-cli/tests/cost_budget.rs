@@ -162,6 +162,13 @@ fn unknown_accounting_refuses_when_default() {
     assert_eq!(doc["status"], "cost_budget_exceeded", "{doc}");
     let cb = &doc["cost_budget"];
     assert!(cb["accrued"].is_null(), "unknown accrual is null: {doc}");
+    // Issue #1773: the configured GB rate's contribution is null, never a
+    // 0.0 derived from the incomplete sum, beside `accrued: null`.
+    assert!(
+        cb["gb_cost"].is_null(),
+        "gb_cost is null when its input is incomplete: {doc}"
+    );
+    assert!(cb["cpu_cost"].is_null(), "cpu rate not configured: {doc}");
     assert_eq!(cb["on_unknown"], "refuse");
     assert_eq!(
         cb["unknown_rules"],
@@ -423,6 +430,40 @@ shell = "echo after > after.txt"
     assert!(!dir.path().join("after.txt").exists());
 }
 
+// 11. Issue #1770: a typo'd `on_unknown` policy is a load-time config error —
+// it must never silently turn the fail-closed default into fail-open.
+#[test]
+fn typoed_on_unknown_policy_is_rejected_by_dry_run_and_run() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "wf.oxoflow", &unknown_workflow(Some("bogus")));
+
+    // `dry-run --json` fails the same way (load-time gate).
+    let (code, _stdout, stderr) = run_in(dir.path(), &["dry-run", "wf.oxoflow", "--json"]);
+    assert_ne!(code, 0, "typo'd on_unknown must fail dry-run: {stderr}");
+    assert!(
+        stderr.contains("on_unknown")
+            && stderr.contains("bogus")
+            && stderr.contains("refuse")
+            && stderr.contains("report"),
+        "dry-run error names the bad value and both legal policies: {stderr}"
+    );
+
+    // `run --json` refuses before any rule executes: the gate is fail-closed.
+    let (code, stdout, stderr) = run_in(dir.path(), &["run", "wf.oxoflow", "--json"]);
+    assert_ne!(code, 0, "typo'd on_unknown must not run: {stderr}");
+    assert!(
+        stderr.contains("on_unknown") && stderr.contains("bogus"),
+        "run error names the bad policy: {stderr}"
+    );
+    let doc = parse_json(&stdout);
+    assert_eq!(doc["command"], "run");
+    assert_eq!(doc["status"], "failed", "{doc}");
+    assert!(
+        !dir.path().join("a.txt").exists() && !dir.path().join("b.txt").exists(),
+        "no rule may execute under a rejected budget"
+    );
+}
+
 // 10. Review F3 (#1400): when the LAST executed rule pushes the accrual over
 // the cap, nothing is stranded — the run completes by its own counts, but the
 // summary must carry the breach detail so a cap breach is never invisible
@@ -467,4 +508,64 @@ shell = "i=0; while [ $i -lt 600000 ]; do i=$((i+1)); done; echo done > burn.txt
         "the breach detail must show the cap was reached: {doc}"
     );
     assert!(dir.path().join("burn.txt").exists());
+}
+
+// 12. Issue #1771: `validate_cost_budget` is part of `WorkflowConfig::validate`,
+// so `validate --json` and `lock` reject the same malformed budgets `dry-run`
+// rejects — not only `run`'s local preflight.
+#[test]
+fn malformed_budget_is_rejected_by_validate_and_lock() {
+    let cases: &[(&str, &str)] = &[
+        (
+            r#"max_cost = { amount = 0, currency = "USD", cpu_second_rate = 0.001 }"#,
+            "must be a finite value greater than 0",
+        ),
+        (
+            r#"max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = -1.0 }"#,
+            "must be a finite value >= 0",
+        ),
+        (
+            r#"max_cost = { amount = 10.0, currency = "USD", gb_second_rate = 0.0 }"#,
+            "at least one of cpu_second_rate",
+        ),
+    ];
+    for (budget_line, needle) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = format!(
+            "[workflow]\nname = \"bad-budget\"\nversion = \"1.0\"\n\n[resource_budget]\n{budget_line}\n\n[[rules]]\nname = \"a\"\nshell = \"echo a > a.txt\"\n"
+        );
+        write(dir.path(), "wf.oxoflow", &wf);
+
+        // `dry-run` fails (the historical baseline).
+        let (code, _stdout, stderr) = run_in(dir.path(), &["dry-run", "wf.oxoflow", "--json"]);
+        assert_ne!(code, 0, "dry-run must reject: {budget_line}: {stderr}");
+        assert!(
+            stderr.contains(needle),
+            "dry-run error names the problem: {stderr}"
+        );
+
+        // `validate --json` now reports invalid with the same message.
+        let (code, stdout, stderr) = run_in(dir.path(), &["validate", "wf.oxoflow", "--json"]);
+        assert_ne!(code, 0, "validate must reject: {budget_line}: {stderr}");
+        let doc = parse_json(&stdout);
+        assert_eq!(doc["valid"], serde_json::json!(false), "{doc}");
+        let message = doc["errors"][0]["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains(needle),
+            "validate error must carry the budget message ({needle}): {doc}"
+        );
+
+        // `lock` fails non-zero (its load error carries the parse context,
+        // like a zero `max_threads`) and writes no lock file.
+        let (code, _stdout, stderr) = run_in(dir.path(), &["lock", "wf.oxoflow"]);
+        assert_ne!(code, 0, "lock must reject: {budget_line}: {stderr}");
+        assert!(
+            stderr.contains("failed to parse"),
+            "lock reports the workflow load failure: {stderr}"
+        );
+        assert!(
+            !dir.path().join("oxo-flow.lock").exists(),
+            "a malformed budget must not be pinned into a lock file"
+        );
+    }
 }

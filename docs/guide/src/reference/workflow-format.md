@@ -1556,13 +1556,18 @@ max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001, gb_secon
 | `currency` | String | Yes | A non-empty label (ISO-ish, e.g. `"USD"`). Compared for **equality only** — there is no FX conversion |
 | `cpu_second_rate` | Number | No | Cost per accrued CPU-second |
 | `gb_second_rate` | Number | No | Cost per accrued GB-second (`max_rss_bytes / 1e9 * wall_time_secs`, summed per rule) |
-| `on_unknown` | String | No | Behavior when accrual cannot be computed — `"refuse"` (the default, fail-closed) or `"report"` |
+| `on_unknown` | String | No | Behavior when accrual cannot be computed — `"refuse"` (the default, fail-closed) or `"report"`. Any value other than these two is rejected at validation (a load-time config error naming both legal values), never silently treated as `"report"` |
 
 At least one rate must be present and **strictly positive** when `max_cost` is
 declared. A rate of `0` is allowed *alongside* a positive one (that metric
 contributes `0` to the accrual), but an absent rate means that metric is
 simply **not priced**, and a budget whose only rates are `0` is rejected — it
-would accrue a constant `0` and never trip.
+would accrue a constant `0` and never trip. The whole table is validated at
+load time (like `max_threads`/`max_memory`), so `validate`, `lock`, `lint`,
+`run`, `dry-run`, the cluster path, and web admission all reject a malformed
+budget with the same message. Unknown keys inside `max_cost` (inline table,
+dotted keys, or a `[resource_budget.max_cost]` sub-table) are rejected with
+`E017` and a did-you-mean suggestion, like any other table.
 
 Cost is accrued from user-declared rates — never vendor billing — over the
 rules that actually executed in the current invocation:

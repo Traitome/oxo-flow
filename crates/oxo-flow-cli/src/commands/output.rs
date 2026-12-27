@@ -1649,34 +1649,18 @@ struct AcctRow {
 
 /// Parse an sacct Elapsed/CPUTime string to seconds.
 ///
-/// Accepted forms (from `sacct -o Elapsed,CPUTime`): `"MM:SS"`,
-/// `"HH:MM:SS"`, `"[D-]HH:MM:SS"`, each optionally with a fractional tail
-/// (`"00:00:01.5"`). A bare number is treated as seconds.
+/// Delegates to the shared core parser
+/// ([`oxo_flow_core::backend::cluster::parse_accounting_duration_secs_f64`])
+/// so this importer and the scheduler adapters cannot disagree about a
+/// duration (issue #1774 — the two hand-copied parsers used to diverge on
+/// sub-second precision). Accepted forms are documented there:
+/// `[D-]HH:MM:SS`, `HH:MM:SS`, `MM:SS`, or bare seconds, with an optional
+/// fractional tail on the seconds field (`"00:00:01.5"` → `1.5`), empty /
+/// `UNLIMITED` / `INVALID` → `None`. The cluster accounting records truncate
+/// the same grammar to whole seconds at the `TerminalRecord` boundary; this
+/// reconciliation surface (`--acct`) keeps the fraction.
 fn parse_hms_to_secs(value: &str) -> Option<f64> {
-    let value = value.trim();
-    if value.is_empty() {
-        return None;
-    }
-    let (days, rest) = match value.split_once('-') {
-        Some((d, r)) => (d.trim().parse::<u64>().ok()?, r),
-        None => (0u64, value),
-    };
-    let (clock, frac) = match rest.split_once('.') {
-        Some((c, f)) => (c, f.parse::<f64>().ok()? / 10f64.powi(f.len() as i32)),
-        None => (rest, 0.0),
-    };
-    let parts: Vec<&str> = clock.split(':').collect();
-    let secs: f64 = match parts.len() {
-        1 => parts[0].parse::<u64>().ok()? as f64,
-        2 => (parts[0].parse::<u64>().ok()? * 60 + parts[1].parse::<u64>().ok()?) as f64,
-        3 => {
-            (parts[0].parse::<u64>().ok()? * 3600
-                + parts[1].parse::<u64>().ok()? * 60
-                + parts[2].parse::<u64>().ok()?) as f64
-        }
-        _ => return None,
-    };
-    Some(secs + frac + days as f64 * 86_400.0)
+    oxo_flow_core::backend::cluster::parse_accounting_duration_secs_f64(value)
 }
 
 /// Parse an sacct MaxRSS value to MB.
@@ -2676,6 +2660,50 @@ mod tests {
         assert_eq!(parse_hms_to_secs(""), None);
         assert_eq!(parse_hms_to_secs("abc"), None);
         assert_eq!(parse_hms_to_secs("1:2:3:4"), None);
+    }
+
+    /// Issue #1774: the `--acct` surface must not diverge from the scheduler
+    /// adapter. `parse_hms_to_secs` delegates to the shared core parser;
+    /// this table pins every grammar form on BOTH surfaces to one answer.
+    #[test]
+    fn hms_parser_matches_the_shared_core_parser() {
+        use oxo_flow_core::backend::cluster::parse_accounting_duration_secs_f64;
+        let cases = [
+            "00:02",
+            "00:02:30",
+            "01:02:03",
+            "1-00:00:00",
+            "2-12:30:15",
+            "00:00:00.5",
+            "00:00:01.25",
+            "00:00:04.500",
+            "1-00:00:00.25",
+            "  00:05  ",
+            "0",
+            "",
+            "abc",
+            "1:2:3:4",
+            "UNLIMITED",
+            "INVALID",
+            "00:00:04.",
+        ];
+        for raw in cases {
+            assert_eq!(
+                parse_hms_to_secs(raw),
+                parse_accounting_duration_secs_f64(raw),
+                "surfaces disagree for {raw:?}"
+            );
+        }
+        // Spot-check the shared answers so a simultaneous change to both
+        // surfaces cannot silently move the contract.
+        assert_eq!(parse_hms_to_secs("00:00:04.500"), Some(4.5));
+        assert_eq!(parse_hms_to_secs("00:00:00.5"), Some(0.5));
+        assert_eq!(parse_hms_to_secs("1-00:00:00.25"), Some(86_400.25));
+        assert_eq!(parse_hms_to_secs("UNLIMITED"), None);
+        assert_eq!(parse_hms_to_secs("INVALID"), None);
+        // The scheduler adapters truncate the same grammar to whole seconds
+        // at the u64 TerminalRecord boundary (issue #1774); `--acct` keeps
+        // the fraction, which is the only difference between the surfaces.
     }
 
     #[test]

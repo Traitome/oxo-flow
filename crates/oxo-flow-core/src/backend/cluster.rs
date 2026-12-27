@@ -2964,17 +2964,33 @@ fn parse_exit_code(raw: &str) -> Option<i32> {
     Some(if signal != 0 { 128 + signal } else { exit })
 }
 
-/// Parse a scheduler **accounting** duration (`[DD-]HH:MM:SS`, `MM:SS`, or
-/// bare seconds) into seconds.
+/// Parse a scheduler **accounting** duration into seconds, keeping any
+/// fractional tail.
 ///
-/// Deliberately looser than [`crate::rule::parse_walltime_secs`], which parses
-/// *user* walltime input: accounting output is a fixed machine format, so
-/// bare seconds (PBS) and `MM:SS` (LSF) are unambiguous here while the same
-/// strings are ambiguous in a user config. Sub-second precision
-/// (`00:00:05.004`, common in SLURM's `TotalCPU`) truncates. Keep this name
-/// distinct from the config parser — a future caller must choose the grammar
-/// it actually wants instead of silently inheriting the wrong one.
-fn parse_accounting_duration_secs(raw: &str) -> Option<u64> {
+/// One grammar for every scheduler adapter and for the CLI's `--acct`
+/// importer (issue #1774 — the two hand-copied parsers used to disagree on
+/// sub-second precision, and any grammar fix had to be made twice):
+///
+/// - `[D-]HH:MM:SS`, `HH:MM:SS`, `MM:SS`, or bare seconds (the optional
+///   `D-` prefix is whole days).
+/// - An optional fractional tail on the seconds field (`00:00:04.500` →
+///   `4.5`, `00:00:00.5` → `0.5`, `1-00:00:00.25` → `86400.25`).
+/// - Empty, `UNLIMITED`, and `INVALID` are `None` (queues print them for
+///   jobs without a reported duration), as are non-numeric fields and four
+///   or more colon-separated components.
+///
+/// Deliberately looser than [`crate::rule::parse_walltime_secs`], which
+/// parses *user* walltime input: accounting output is a fixed machine
+/// format, so bare seconds (PBS) and `MM:SS` (LSF) are unambiguous here
+/// while the same strings are ambiguous in a user config. Keep the two
+/// names distinct — a future caller must choose the grammar it actually
+/// wants instead of silently inheriting the wrong one.
+///
+/// The scheduler adapters' `TerminalRecord` fields are whole `u64` seconds,
+/// so they truncate this result at that boundary (sub-second precision,
+/// common in SLURM's `TotalCPU`, is dropped there); the `--acct` importer
+/// keeps the fraction.
+pub fn parse_accounting_duration_secs_f64(raw: &str) -> Option<f64> {
     let raw = raw.trim();
     if raw.is_empty() || raw == "UNLIMITED" || raw == "INVALID" {
         return None;
@@ -2983,18 +2999,36 @@ fn parse_accounting_duration_secs(raw: &str) -> Option<u64> {
         Some((d, r)) => (d.trim().parse::<u64>().ok()?, r),
         None => (0, raw),
     };
-    let mut secs = days * 86_400;
-    let parts: Vec<&str> = rest.split(':').collect();
-    // Trailing fractional seconds are dropped, not rounded: accounting
-    // resolution is not the point of this number.
-    let whole = |p: &str| p.split('.').next().unwrap_or(p).trim().parse::<u64>().ok();
+    let (clock, frac) = match rest.split_once('.') {
+        Some((c, f)) => {
+            if f.is_empty() || !f.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let scale = 10f64.powi(i32::try_from(f.len()).ok()?);
+            (c, f.parse::<f64>().ok()? / scale)
+        }
+        None => (rest, 0.0),
+    };
+    let mut secs = days as f64 * 86_400.0 + frac;
+    let unit = |p: &str| p.trim().parse::<u64>().ok();
+    let parts: Vec<&str> = clock.split(':').collect();
     match parts.as_slice() {
-        [h, m, s] => secs += whole(h)? * 3600 + whole(m)? * 60 + whole(s)?,
-        [m, s] => secs += whole(m)? * 60 + whole(s)?,
-        [s] => secs += whole(s)?,
+        [h, m, s] => secs += unit(h)? as f64 * 3600.0 + unit(m)? as f64 * 60.0 + unit(s)? as f64,
+        [m, s] => secs += unit(m)? as f64 * 60.0 + unit(s)? as f64,
+        [s] => secs += unit(s)? as f64,
         _ => return None,
     }
     Some(secs)
+}
+
+/// Parse a scheduler **accounting** duration into whole seconds.
+///
+/// Delegates to [`parse_accounting_duration_secs_f64`] (the one shared
+/// grammar, issue #1774) and truncates toward zero at the `u64`
+/// `TerminalRecord` boundary: `00:00:04.500` → `4`. Accounting resolution is
+/// not the point of these fields; the `--acct` importer keeps the fraction.
+fn parse_accounting_duration_secs(raw: &str) -> Option<u64> {
+    parse_accounting_duration_secs_f64(raw).map(|secs| secs as u64)
 }
 
 /// Parse an accounting memory figure into **bytes**.
@@ -6333,6 +6367,44 @@ mod accounting_tests {
         assert_eq!(parse_accounting_duration_secs("00:00:04.500"), Some(4));
         assert_eq!(parse_accounting_duration_secs(""), None);
         assert_eq!(parse_accounting_duration_secs("UNLIMITED"), None);
+    }
+
+    /// Issue #1774: one grammar shared by every scheduler adapter and the
+    /// CLI's `--acct` importer; the f64 form keeps the fractional tail the
+    /// integer `TerminalRecord` boundary truncates.
+    #[test]
+    fn shared_accounting_duration_parser_keeps_fractional_seconds() {
+        assert_eq!(parse_accounting_duration_secs_f64("00:00:05"), Some(5.0));
+        assert_eq!(parse_accounting_duration_secs_f64("01:02:03"), Some(3723.0));
+        assert_eq!(
+            parse_accounting_duration_secs_f64("2-00:00:00"),
+            Some(172_800.0)
+        );
+        assert_eq!(parse_accounting_duration_secs_f64("04:30"), Some(270.0));
+        assert_eq!(parse_accounting_duration_secs_f64("82"), Some(82.0));
+        assert_eq!(
+            parse_accounting_duration_secs_f64("00:00:04.500"),
+            Some(4.5)
+        );
+        assert_eq!(parse_accounting_duration_secs_f64("00:00:00.5"), Some(0.5));
+        assert_eq!(
+            parse_accounting_duration_secs_f64("1-00:00:00.25"),
+            Some(86_400.25)
+        );
+        assert_eq!(parse_accounting_duration_secs_f64("  00:05  "), Some(5.0));
+        assert_eq!(parse_accounting_duration_secs_f64("0"), Some(0.0));
+        assert_eq!(parse_accounting_duration_secs_f64(""), None);
+        assert_eq!(parse_accounting_duration_secs_f64("UNLIMITED"), None);
+        assert_eq!(parse_accounting_duration_secs_f64("INVALID"), None);
+        assert_eq!(parse_accounting_duration_secs_f64("abc"), None);
+        assert_eq!(parse_accounting_duration_secs_f64("1:2:3:4"), None);
+        assert_eq!(parse_accounting_duration_secs_f64("00:00:04."), None);
+        // The integer boundary is the same grammar, truncated toward zero.
+        assert_eq!(parse_accounting_duration_secs("00:00:04.500"), Some(4));
+        assert_eq!(
+            parse_accounting_duration_secs("1-00:00:00.25"),
+            Some(86_400)
+        );
     }
 
     /// Task-7c M-3: one parser for every scheduler adapter and the CLI's

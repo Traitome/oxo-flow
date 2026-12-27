@@ -276,6 +276,16 @@ const REFERENCE_KEYS: &[&str] = &[
 /// Keys of the `[resource_budget]` table.
 const RESOURCE_BUDGET_KEYS: &[&str] = &["max_cost", "max_jobs", "max_memory", "max_threads"];
 
+/// Keys of the `[resource_budget.max_cost]` table (issue #1400 cost budget;
+/// issue #1772 — a typo inside it used to be silently dropped by serde).
+const COST_BUDGET_KEYS: &[&str] = &[
+    "amount",
+    "currency",
+    "cpu_second_rate",
+    "gb_second_rate",
+    "on_unknown",
+];
+
 /// Keys of the `[engine]` table (issue #843 disk-pressure monitoring;
 /// issue #907 global temp-directory routing; issue #935 protected-tree
 /// drift baselines; issue #1089 dispatch tie-break).
@@ -584,6 +594,7 @@ fn nested_table(key: &str) -> Option<&'static [&'static str]> {
         "engine" => Some(ENGINE_KEYS),
         "environment" => Some(ENVIRONMENT_KEYS),
         "gpu_spec" => Some(GPU_SPEC_KEYS),
+        "max_cost" => Some(COST_BUDGET_KEYS),
         "metadata_schema" => Some(METADATA_SCHEMA_KEYS),
         "placement" => Some(PLACEMENT_KEYS),
         "plugins" => Some(PLUGINS_KEYS),
@@ -1873,6 +1884,10 @@ mod tests {
             (INCLUDE_KEYS, "/properties/include/items"),
             (ENGINE_KEYS, "/properties/engine"),
             (RESOURCE_BUDGET_KEYS, "/properties/resource_budget"),
+            (
+                COST_BUDGET_KEYS,
+                "/properties/resource_budget/properties/max_cost",
+            ),
             (PLUGINS_KEYS, "/properties/plugins"),
             (RESOURCES_KEYS, "/$defs/resources"),
             (ENVIRONMENT_KEYS, "/$defs/environmentSpec"),
@@ -1899,6 +1914,102 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn reports_typos_inside_inline_cost_budget_table() {
+        // Issue #1772: the unknown-key check must descend into
+        // `[resource_budget].max_cost` (inline-table form).
+        let toml = r#"
+            [workflow]
+            name = "wf"
+
+            [resource_budget]
+            max_cost = { amount = 5.0, currency = "USD", cpu_second_rate = 0.001, on_unkonwn = "report" }
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+        "#;
+        let errs = errors(toml);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("unknown key 'on_unkonwn' in [resource_budget].max_cost")
+                && errs[0].contains("did you mean 'on_unknown'?"),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn reports_typos_inside_dotted_cost_budget_keys() {
+        // Dotted keys land the same table shape as the inline form.
+        let toml = r#"
+            [workflow]
+            name = "wf"
+
+            [resource_budget]
+            max_cost.amount = 10.0
+            max_cost.currency = "USD"
+            max_cost.gb_seond_rate = 0.00002
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+        "#;
+        let errs = errors(toml);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("unknown key 'gb_seond_rate' in [resource_budget].max_cost")
+                && errs[0].contains("did you mean 'gb_second_rate'?"),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn reports_typos_inside_cost_budget_subtable() {
+        // Sub-table header form `[resource_budget.max_cost]`.
+        let toml = r#"
+            [workflow]
+            name = "wf"
+
+            [resource_budget.max_cost]
+            amount = 5.0
+            currency = "USD"
+            cpu_second_rate = 0.001
+            cpu_second_ratee = 0.002
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+        "#;
+        let errs = errors(toml);
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert!(
+            errs[0].contains("unknown key 'cpu_second_ratee' in [resource_budget].max_cost")
+                && errs[0].contains("did you mean 'cpu_second_rate'?"),
+            "{errs:?}"
+        );
+        // The full E017 gate rejects the same workflow.
+        let err = check(&parse(toml))
+            .expect_err("unknown max_cost key must fail E017")
+            .to_string();
+        assert!(err.contains("E017:"), "{err}");
+    }
+
+    #[test]
+    fn accepts_a_clean_cost_budget_table() {
+        let toml = r#"
+            [workflow]
+            name = "wf"
+
+            [resource_budget]
+            max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001, gb_second_rate = 0.00002, on_unknown = "report" }
+
+            [[rules]]
+            name = "r"
+            shell = "true"
+        "#;
+        assert!(errors(toml).is_empty(), "{:?}", errors(toml));
     }
 
     #[test]

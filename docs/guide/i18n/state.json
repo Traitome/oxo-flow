@@ -397,8 +397,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "f6fbf52a7464fed655349ae7023f77d3aa302aabf169468a67160fe16764af81",
-      "target_sha256": "26a89256e2fbc28dc9c2009ad927311ed28c16dd7e4249bfeb84e261ca206116",
+      "source_sha256": "622d17102b247d8e7095d1af6747cb66dfb0d88047343d148ad7750b0207ed27",
+      "target_sha256": "cbe529e962368d8d5b0ab3d787777fe2002bc995f7e1f95e3bb45326ae8a57fc",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -423,8 +423,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "95f63c863608a29c13db674d80263875565645a65e993c769035b137b8e1cb9c",
-      "target_sha256": "60723de0dd29767bf76d70ff6ace349428fc6ada21c91b864ddd04b53f3a70c7",
+      "source_sha256": "655e5082d4e1f22f1141d41278f00c58b88a12dc4238f7ce1f479d14911f4de2",
+      "target_sha256": "7fdf469822283521082d15c3561201faa76e7ea04d2102756d12eee9cf96edef",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1007,9 +1007,9 @@
       "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
       "model": "codex-direct",
       "provider": "coding_agent",
-      "review_status": "version_rebased_agent_authored",
-      "source_sha256": "ab33032d0f7fe24128ccc8beab30dc1cb5604a3d5b7f2f6603f99d7192f41808",
-      "target_sha256": "a11623b10ef9e91fd78beb95a6193074b3cc288fd94360e6f19a53ae5802dc43",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "167dd5c55de9000f4f53f1d0c8708b361d67802a060bbf7470c9dfbd9facfbf4",
+      "target_sha256": "cbb10ccd86c306f2250e46a275165cc362783000d59283f15e919f5bc7e4eb3f",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1424,8 +1424,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "ab19b9668601f986cb38fb2de9b3ce66f5abb544a04626855a1e7582d04ba2a6",
-      "target_sha256": "e29a9a842ace69e07316a1853af13e50364d8ae89050c5c8b63aca12011f8948",
+      "source_sha256": "e957565d03075aca177ca5ac9de1a92d7949ff94195e2c2b6eafc8c25b545fbe",
+      "target_sha256": "d4259efa683cfd1c7b4ca53971a602dba958db81163eb198c3bbc46e0a557b75",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

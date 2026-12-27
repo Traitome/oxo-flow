@@ -542,7 +542,7 @@ pbs, sge, lsf, kubernetes (k8s), aws-batch, gcp-batch, or tencent-batch
 - **内存是峰值。** `MaxRSS` 是任务各步骤行的最大值（分配行和 `.batch` 行描述相同工作，相加会重复计算）。账本的运行级内存取各规则最大值。
 - **PBS/LSF/SGE 数组元素是聚合判定。** 此适配器按数组基础 ID 轮询这些后端；记录在 `skip_reason` 中注明来源，并撤回聚合的退出码、内存和 CPU。账本将这些元素的测量值报告为未知，而不是把聚合值归因于单个元素。
 - **调用边界。** 每次集群运行在提交任何任务前将先前记录的规则标记为未执行；结算规则会清除标记，而无操作重跑（无提交）、子集提交或被失败阻塞的规则保持标记。因此账本将集群无操作报告为 `rules_executed: 0`，而不是复用上次运行的基准。
-- **CPU 计费以整秒为单位，因此这里的 `cpu_second_rate` 预算较粗糙。** 调度器 CPU 字段（`TotalCPU`、`resources_used.cput`、`cpu`）为整秒分辨率——亚秒精度被截断——因此 CPU 时间少于一秒的规则报告 `0`，即使上限极小，也不对 `cpu_second_rate` 预算产生贡献。需要计算短规则时，请使用 `gb_second_rate`（`MaxRSS` × 实际耗时）为集群预算定价（见[成本预算](resource-tuning.md#cost-budgets-max_cost)）。
+- **CPU 计费以整秒为单位，因此这里的 `cpu_second_rate` 预算较粗糙。** 调度器计费记录（`TotalCPU`、`Elapsed`、`resources_used.walltime`/`.cput`、`ru_wallclock`、`cpu`）通过与 `--acct` 导入器相同的共享解析器（`oxo_flow_core::backend::cluster::parse_accounting_duration_secs_f64`，语法见 [`report` → 资源核算](../commands/report.md#resource-accounting-acct)）读取时长，但检查点字段是整 `u64` 秒：亚秒精度被截断（`00:00:04.500` → `4`），因此 CPU 时间少于一秒的规则报告 `0`，即使上限极小，也不对 `cpu_second_rate` 预算产生贡献。`--acct` 对账保留同一语法的小数。需要计算短规则时，请使用 `gb_second_rate`（`MaxRSS` × 实际耗时）为集群预算定价（见[成本预算](resource-tuning.md#cost-budgets-max_cost)）。
 - **与独立导出对账。** `--resource-ledger --acct <sacct.csv>`（仅 JSON——CSV 没有对账列，因此 `-f csv` + `--acct` 会作为用法错误失败关闭）将 CSV 缩减为本次运行执行的规则（整个账户 `sacct -a` 导出中的无关任务会被忽略，并在来源说明中计数），聚合每条剩余规则的最新提交（其分配/`.batch`/步骤行合并，重试规则以数值最大的任务 ID 胜出），求和到 `run.scheduler_totals`，并在 `run.scheduler_source` 中指出原始侧自身来源。超过 5%（下限 1 秒 / 1 MiB）的差异列于 `run.conflicts`，同时指出两个数值和两个来源；`run.reconciliation` 记录比较了哪些指标、跳过哪些及原因。未覆盖每条已执行规则的 CSV 被视为覆盖缺口，而不是冲突。
 
 ---

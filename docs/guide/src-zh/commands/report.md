@@ -309,7 +309,7 @@ sections = ["universal", "workflow-info", "commands"]
 
 ### 资源核算（`--acct`） {#resource-accounting-acct}
 
-`--acct <FILE>` 将 sacct 风格 CSV 导入 **Resource Accounting** 部分：`Rule / State / Elapsed / CPU Time / Max RSS (MB)` 表，加上导入来源和如实说明的覆盖范围，列出无记录的规则。文件必须为逗号分隔；SLURM 导入前用 `sacct --parsable2 --delimiter=,` 请求逗号分隔符（或将管道输出转换为逗号）。列检测基于表头且不区分大小写；`JobName`、`State`、`Elapsed`、`CPUTime` 和 `MaxRSS` 必需。`JobID` 可选；提供时，行按调度器提交分组（分配行及其 `.batch`/`.extern`/step 行），重试规则使用最新尝试——数字 ID 最大者获胜，按数值比较，因为调度器 ID 单调分配。提交内 `MaxRSS` 和 `CPUTime` 取所有行最大值（SLURM 记录在 step 行而非分配行），`Elapsed` 和 `State` 来自分配行。数组元素共享基础作业 ID（`12345_1` 属于 `12345`），因此导出若按同一提交报告，会聚合为一条记录——取元素最大值而非求和。`Elapsed`/`CPUTime` 接受 `MM:SS`、`HH:MM:SS` 或 `[D-]HH:MM:SS`（可带小数秒）；`MaxRSS` 使用与调度器适配器相同的语法（共享 `oxo_flow_core::backend::cluster::parse_rss_bytes` 解析器）：`K`/`KB`、`M`/`MB`、`G`/`GB`、`T`/`TB` 后缀（不区分大小写、以 1024 为底）、尾部 `n` 表示 SLURM 每节点限定符，裸数字表示千字节。`c` 后缀按位置解读：单位字母后表示 SLURM 每核限定符且单位不变（`512Kc` = 512 KiB，`512Mc` = 512 MiB）；直接跟在数字后表示 SLURM 字节单位（`2048c` = 2,048 字节，即 sacct 为非整 KiB 数值打印的值）。若某存储以 `c` 表示另一含义，会与此解读不一致。数值四舍五入到整 MB，实测低于 1 MiB 的峰值报告为 1 MB——绝不编造零；`0` 是“未报告”哨兵（未知，不是实测零），无论带何后缀。缺少必需列是硬错误——静默丢弃列会伪造完整表格。
+`--acct <FILE>` 将 sacct 风格 CSV 导入 **Resource Accounting** 部分：`Rule / State / Elapsed / CPU Time / Max RSS (MB)` 表，加上导入来源和如实说明的覆盖范围，列出无记录的规则。文件必须为逗号分隔；SLURM 导入前用 `sacct --parsable2 --delimiter=,` 请求逗号分隔符（或将管道输出转换为逗号）。列检测基于表头且不区分大小写；`JobName`、`State`、`Elapsed`、`CPUTime` 和 `MaxRSS` 必需。`JobID` 可选；提供时，行按调度器提交分组（分配行及其 `.batch`/`.extern`/step 行），重试规则使用最新尝试——数字 ID 最大者获胜，按数值比较，因为调度器 ID 单调分配。提交内 `MaxRSS` 和 `CPUTime` 取所有行最大值（SLURM 记录在 step 行而非分配行），`Elapsed` 和 `State` 来自分配行。数组元素共享基础作业 ID（`12345_1` 属于 `12345`），因此导出若按同一提交报告，会聚合为一条记录——取元素最大值而非求和。`Elapsed`/`CPUTime` 是时长，由共享的 `oxo_flow_core::backend::cluster::parse_accounting_duration_secs_f64` 解析器解析——与调度器适配器同一个——其语法为 `[D-]HH:MM:SS`、`HH:MM:SS`、`MM:SS` 或裸秒数，秒字段可带小数尾（`00:00:04.500` → `4.5`；空串、`UNLIMITED` 和 `INVALID` 视为未知）。集群计费记录（`TerminalRecord` / 检查点 `cpu_seconds`）将同一语法截断为整秒；此 `--acct` 对账保留小数。`MaxRSS` 使用与调度器适配器相同的语法（共享 `oxo_flow_core::backend::cluster::parse_rss_bytes` 解析器）：`K`/`KB`、`M`/`MB`、`G`/`GB`、`T`/`TB` 后缀（不区分大小写、以 1024 为底）、尾部 `n` 表示 SLURM 每节点限定符，裸数字表示千字节。`c` 后缀按位置解读：单位字母后表示 SLURM 每核限定符且单位不变（`512Kc` = 512 KiB，`512Mc` = 512 MiB）；直接跟在数字后表示 SLURM 字节单位（`2048c` = 2,048 字节，即 sacct 为非整 KiB 数值打印的值）。若某存储以 `c` 表示另一含义，会与此解读不一致。数值四舍五入到整 MB，实测低于 1 MiB 的峰值报告为 1 MB——绝不编造零；`0` 是“未报告”哨兵（未知，不是实测零），无论带何后缀。缺少必需列是硬错误——静默丢弃列会伪造完整表格。
 
 ### 资源账本（`--resource-ledger`） {#resource-ledger-resource-ledger}
 
@@ -430,7 +430,7 @@ accrued = cpu_second_rate * sum(rule.cpu_seconds)
         + gb_second_rate   * sum(max_rss_bytes/1e9 * wall_time_secs)
 ```
 
-`gb_seconds` 需要每条执行规则的 `max_rss_bytes` 和 `wall_time_secs`；`cpu_seconds` 需要 CPU 指标。**未知绝非零：** 配置费率依赖的指标被某条执行规则漏报时，`accrued` 为 `null`（绝非 `0`），`unknown_rules` 列出问题规则——账本报告无法界定的剩余量，而非虚构数字。`currency` 仅作相等比较；预算与规则自身报告成本币种不匹配时失败关闭，绝不换算。没有 `resource_usage` 的旧检查点完全没有实测指标，因此累计未知，`unknown_rules` 列出每条执行规则。
+`gb_seconds` 需要每条执行规则的 `max_rss_bytes` 和 `wall_time_secs`；`cpu_seconds` 需要 CPU 指标。合计 `cpu_seconds` 和 `gb_seconds` 只覆盖报告了该指标的执行规则，因此只要 `unknown_rules` 非空它们就是部分和——绝不可视为完整。**未知绝非零：** 配置费率依赖的指标被某条执行规则漏报时，`accrued` 为 `null`（绝非 `0`），该费率的贡献（`cpu_cost` 或 `gb_cost`）在 `cost_accrual` 中省略（运行摘要中渲染为 `null`），绝不给出由部分和推导的数字，`unknown_rules` 列出问题规则——账本报告无法界定的剩余量，而非虚构数字。`currency` 仅作相等比较；预算与规则自身报告成本币种不匹配时失败关闭，绝不换算。没有 `resource_usage` 的旧检查点完全没有实测指标，因此累计未知，`unknown_rules` 列出每条执行规则。
 
 #### 逐后端来源 {#per-backend-sources}
 

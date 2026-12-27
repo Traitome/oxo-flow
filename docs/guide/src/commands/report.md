@@ -462,9 +462,15 @@ records them on step rows, not on the allocation row), while `Elapsed` and
 `State` come from the allocation row. Array elements share their base job
 id (`12345_1` belongs to `12345`), so an export that reports them under one
 submission is aggregated into one record — the maximum across elements, not
-a sum. `Elapsed`/`CPUTime` accept
-`MM:SS`, `HH:MM:SS` or `[D-]HH:MM:SS` (with optional fractional seconds);
-`MaxRSS` uses the same grammar as the scheduler adapters (one shared
+a sum. `Elapsed`/`CPUTime` are durations parsed by one shared
+`oxo_flow_core::backend::cluster::parse_accounting_duration_secs_f64`
+parser — the same one the scheduler adapters use — whose grammar is
+`[D-]HH:MM:SS`, `HH:MM:SS`, `MM:SS`, or bare seconds, with an optional
+fractional tail on the seconds field (`00:00:04.500` → `4.5`; empty,
+`UNLIMITED`, and `INVALID` are unknown). The cluster accounting records
+(`TerminalRecord` / checkpoint `cpu_seconds`) truncate that same grammar to
+whole seconds; this `--acct` reconciliation keeps the fraction. `MaxRSS`
+uses the same grammar as the scheduler adapters (one shared
 `oxo_flow_core::backend::cluster::parse_rss_bytes` parser): `K`/`KB`,
 `M`/`MB`, `G`/`GB`, `T`/`TB` suffixes (case-insensitive, base-1024), a
 trailing `n` as SLURM's per-node qualifier, and a bare number meaning
@@ -700,15 +706,19 @@ accrued = cpu_second_rate * sum(rule.cpu_seconds)
 ```
 
 `gb_seconds` needs both `max_rss_bytes` and `wall_time_secs` for every
-executed rule; `cpu_seconds` needs the CPU metric. **Unknown is never
-zero:** when a configured rate depends on a metric some executed rule did
-not report, `accrued` is `null` (never `0`) and `unknown_rules` names the
-offenders — the ledger reports the unbounded residual rather than a
-fictitious number. `currency` is compared for equality only; a mismatch
-between the budget and a rule's own reported cost is fail-closed, never a
-converted figure. A legacy checkpoint without `resource_usage` has no
-measured metrics at all, so accrual is unknown and `unknown_rules` lists
-every executed rule.
+executed rule; `cpu_seconds` needs the CPU metric. The summed `cpu_seconds`
+and `gb_seconds` cover the executed rules that reported the metric, so they
+are a partial sum whenever `unknown_rules` is non-empty — never treat them
+as complete. **Unknown is never zero:** when a configured rate depends on a
+metric some executed rule did not report, `accrued` is `null` (never `0`),
+that rate's contribution (`cpu_cost` or `gb_cost`) is omitted from
+`cost_accrual` (the run summary renders it as `null`) rather than a number
+derived from the partial sum, and `unknown_rules` names the offenders — the
+ledger reports the unbounded residual rather than a fictitious number.
+`currency` is compared for equality only; a mismatch between the budget and
+a rule's own reported cost is fail-closed, never a converted figure. A
+legacy checkpoint without `resource_usage` has no measured metrics at all,
+so accrual is unknown and `unknown_rules` lists every executed rule.
 
 #### Per-backend sources
 

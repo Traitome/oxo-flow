@@ -247,10 +247,17 @@ impl WorkflowConfig {
 
         // `[resource_budget]` must be executable (issue #1080 R2): an
         // unreadable or zero cap would fail every local run, so reject it
-        // at load time for validate/run/dry-run/web alike. CLI caps are
-        // validated by the same resolver on the run path.
+        // at load time for validate/run/dry-run/lock/cluster/web alike. CLI
+        // caps are validated by the same resolver on the run path. The
+        // optional `max_cost` spend cap is validated here too (issue #1771):
+        // a malformed budget must be rejected by `validate`/`lock` and the
+        // cluster path with the same message as `run`, not only by a CLI
+        // preflight wrapper on the local run path.
         if let Some(budget) = &self.resource_budget {
             budget.effective_caps(None, None)?;
+            if let Some(max_cost) = budget.max_cost.as_ref() {
+                crate::cost_budget::validate_cost_budget(max_cost)?;
+            }
         }
 
         // Check for duplicate rule names

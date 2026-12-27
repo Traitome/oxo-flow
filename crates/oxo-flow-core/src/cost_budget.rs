@@ -30,12 +30,28 @@ use std::collections::BTreeSet;
 /// Default `on_unknown` policy when the budget does not set one: fail closed.
 pub const DEFAULT_ON_UNKNOWN: &str = "refuse";
 
+/// The opt-in policy that keeps scheduling when accrual is unknown and
+/// records the unbounded residual instead of refusing.
+pub const REPORT_ON_UNKNOWN: &str = "report";
+
+/// Whether `value` is one of the two legal `on_unknown` policies
+/// (`"refuse"` or `"report"`). Any other spelling is rejected at validation
+/// (issue #1770) — a typo must never silently flip the fail-closed default.
+#[must_use]
+pub fn is_valid_on_unknown(value: &str) -> bool {
+    value == DEFAULT_ON_UNKNOWN || value == REPORT_ON_UNKNOWN
+}
+
 /// The result of accruing a [`CostBudget`] over a set of ledger rules.
 ///
 /// `accrued` is `None` when the total cannot be known (a configured rate's
 /// input metric is missing for some executed rule); [`Self::unknown_rules`]
 /// names them. `cpu_cost` / `gb_cost` are `None` when the corresponding rate is
-/// not configured. `currency_mismatch` lists executed rules whose reported
+/// not configured **or** when that rate's input is incomplete on an executed
+/// rule — a contribution is never a number derived from a partial sum (issue
+/// #1773). `cpu_seconds` / `gb_seconds` remain sums over the executed rules
+/// that reported the metric (a partial sum when `unknown_rules` is non-empty;
+/// see each field). `currency_mismatch` lists executed rules whose reported
 /// `cost.currency` differs from the budget currency — that is **always**
 /// fail-closed regardless of [`Self::on_unknown`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,15 +60,22 @@ pub struct CostAccrual {
     pub currency: String,
     /// The declared cap, in `currency`.
     pub limit: f64,
-    /// Total CPU-seconds accrued over executed rules (`0.0` when no rule
-    /// reported any and none is missing).
+    /// Sum of CPU-seconds over executed rules that reported the CPU metric —
+    /// a partial sum when [`Self::unknown_rules`] is non-empty; never treat it
+    /// as complete.
     pub cpu_seconds: f64,
-    /// Total GB-seconds accrued over executed rules.
+    /// Sum of GB-seconds over executed rules that reported both
+    /// `max_rss_bytes` and `wall_time_secs` — a partial sum when
+    /// [`Self::unknown_rules`] is non-empty; never treat it as complete.
     pub gb_seconds: f64,
-    /// `cpu_second_rate * cpu_seconds`, or `None` when no CPU rate configured.
+    /// `cpu_second_rate * cpu_seconds`, or `None` when no CPU rate is
+    /// configured **or** the CPU metric was missing on an executed rule
+    /// (never a number derived from a partial sum).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_cost: Option<f64>,
-    /// `gb_second_rate * gb_seconds`, or `None` when no GB rate configured.
+    /// `gb_second_rate * gb_seconds`, or `None` when no GB rate is configured
+    /// **or** the memory/wall-time metrics were missing on an executed rule
+    /// (never a number derived from a partial sum).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gb_cost: Option<f64>,
     /// Total accrued cost, or `None` when it cannot be known (never a partial
@@ -76,10 +99,13 @@ pub struct CostAccrual {
 }
 
 impl CostAccrual {
-    /// Whether accrual is unknown and the policy is to fail closed.
+    /// Whether accrual is unknown and the policy is to fail closed: the
+    /// policy is `"refuse"` or any unrecognised value (defense in depth for a
+    /// [`CostAccrual`] built without validation — only an explicit
+    /// `"report"` opts out of refusing).
     #[must_use]
     pub fn refuses_on_unknown(&self) -> bool {
-        self.accrued.is_none() && self.on_unknown == DEFAULT_ON_UNKNOWN
+        self.accrued.is_none() && self.on_unknown != REPORT_ON_UNKNOWN
     }
 
     /// Whether the accrued cost has reached or passed the declared limit.
@@ -100,9 +126,10 @@ impl CostAccrual {
 /// Accrue a [`CostBudget`] over `rules` (pure; no I/O).
 ///
 /// Only rules that actually executed contribute. A rate that is configured but
-/// whose input metric is missing on an executed rule makes `accrued = None` and
-/// records that rule in `unknown_rules` — the partial sum is never presented as
-/// a complete total.
+/// whose input metric is missing on an executed rule makes `accrued = None`,
+/// nulls that rate's contribution (`cpu_cost` / `gb_cost`), and records that
+/// rule in `unknown_rules` — the partial sum is never presented as a complete
+/// total, and no cost component is derived from it (issue #1773).
 #[must_use]
 pub fn accrue_cost(rules: &[LedgerRule], budget: &CostBudget) -> CostAccrual {
     let on_unknown = budget
@@ -150,8 +177,10 @@ pub fn accrue_cost(rules: &[LedgerRule], budget: &CostBudget) -> CostAccrual {
         }
     }
 
-    let cpu_cost = cpu_rate.map(|r| r * cpu_seconds);
-    let gb_cost = gb_rate.map(|r| r * gb_seconds);
+    // A configured rate's contribution is `None` when its input is incomplete
+    // on any executed rule — never a number derived from a partial sum.
+    let cpu_cost = cpu_rate.filter(|_| !cpu_unknown).map(|r| r * cpu_seconds);
+    let gb_cost = gb_rate.filter(|_| !gb_unknown).map(|r| r * gb_seconds);
     let accrued = if cpu_unknown || gb_unknown {
         None
     } else {
@@ -233,8 +262,8 @@ pub fn plan_time_budget_json(budget: &CostBudget) -> serde_json::Value {
 /// # Errors
 ///
 /// Returns [`OxoFlowError::Config`] when `amount` is not finite/positive,
-/// `currency` is empty, no rate is present, or a present rate is not a finite
-/// non-negative number.
+/// `currency` is empty, no rate is present, a present rate is not a finite
+/// non-negative number, or `on_unknown` is neither `"refuse"` nor `"report"`.
 pub fn validate_cost_budget(budget: &CostBudget) -> Result<()> {
     if !budget.amount.is_finite() || budget.amount <= 0.0 {
         return Err(OxoFlowError::Config {
@@ -247,6 +276,16 @@ pub fn validate_cost_budget(budget: &CostBudget) -> Result<()> {
     if budget.currency.trim().is_empty() {
         return Err(OxoFlowError::Config {
             message: "[resource_budget] max_cost currency must not be empty".to_string(),
+        });
+    }
+    if let Some(policy) = budget.on_unknown.as_deref()
+        && !is_valid_on_unknown(policy)
+    {
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "[resource_budget] max_cost on_unknown = \"{policy}\" must be \
+                 \"{DEFAULT_ON_UNKNOWN}\" or \"{REPORT_ON_UNKNOWN}\""
+            ),
         });
     }
     for (name, rate) in [
@@ -346,8 +385,38 @@ mod tests {
         let acc = accrue_cost(&rules, &budget(Some(0.001), None));
         assert_eq!(acc.accrued, None);
         assert_eq!(acc.unknown_rules, vec!["noc".to_string()]);
+        // Issue #1773: the configured rate's contribution is null when its
+        // input is incomplete — never a number derived from the partial sum.
+        assert_eq!(acc.cpu_cost, None);
+        assert_eq!(acc.cpu_seconds, 100.0);
         assert!(acc.refuses_on_unknown());
         assert!(acc.must_stop());
+    }
+
+    #[test]
+    fn missing_gb_input_nulls_gb_cost_and_leaves_a_complete_cpu_cost() {
+        // Issue #1773 (a)/(b): rule b misses RSS/wall; CPU is complete on
+        // both rules and GB has a configured rate. `cpu_cost` is a real
+        // number, `gb_cost` is null (not `0.0`), and `accrued` stays null.
+        let rules = vec![
+            rule("a", Some(100.0), Some(2_000_000_000), Some(50.0)),
+            rule("b", Some(50.0), Some(1_000_000_000), None),
+        ];
+        let acc = accrue_cost(&rules, &budget(Some(0.001), Some(0.01)));
+        assert_eq!(acc.cpu_seconds, 150.0);
+        assert_eq!(acc.cpu_cost, Some(0.15));
+        assert_eq!(acc.gb_cost, None);
+        assert_eq!(acc.accrued, None);
+        assert_eq!(acc.unknown_rules, vec!["b".to_string()]);
+
+        // GB-only budget with a rule missing RSS: `gb_cost` is null, never 0.0.
+        let only_gb = accrue_cost(
+            &[rule("a", Some(1.0), None, Some(10.0))],
+            &budget(None, Some(0.01)),
+        );
+        assert_eq!(only_gb.gb_cost, None);
+        assert_eq!(only_gb.accrued, None);
+        assert_eq!(only_gb.unknown_rules, vec!["a".to_string()]);
     }
 
     #[test]
@@ -374,6 +443,14 @@ mod tests {
         );
         assert!(value["accrued"].is_null(), "unknown must be null: {value}");
         assert_eq!(value["unknown_rules"], serde_json::json!(["no-cpu"]));
+        // Issue #1773: the configured CPU rate's contribution is null too,
+        // never a 0.0 derived from the empty partial sum (`cpu_cost`/
+        // `gb_cost` omit when `None`, like an unconfigured rate; the run
+        // summary renders the same `None` as an explicit `null`).
+        assert_eq!(acc.cpu_cost, None);
+        assert!(value.get("cpu_cost").is_none(), "got: {value}");
+        assert!(value.get("gb_cost").is_none(), "got: {value}");
+        assert!(value.get("accrued").is_some_and(serde_json::Value::is_null));
     }
 
     #[test]
@@ -508,5 +585,56 @@ mod tests {
         // …but a budget whose only rates are zero can never trip, so it is rejected.
         assert!(validate_cost_budget(&budget(Some(0.0), None)).is_err());
         assert!(validate_cost_budget(&budget(Some(0.0), Some(0.0))).is_err());
+    }
+
+    #[test]
+    fn validation_rejects_unknown_on_unknown_policy() {
+        // Issue #1770: only the two documented policy strings are legal; a
+        // typo must be a config error, never a silent flip to "report".
+        for bad in ["bogus", "Refuse", "refuse ", "", "report\n"] {
+            let mut b = budget(Some(0.001), None);
+            b.on_unknown = Some(bad.to_string());
+            let err = validate_cost_budget(&b)
+                .expect_err("an unrecognised on_unknown policy must be rejected");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("on_unknown")
+                    && msg.contains("\"refuse\"")
+                    && msg.contains("\"report\""),
+                "error must name the key and both accepted values for {bad:?}: {msg}"
+            );
+        }
+        for good in [DEFAULT_ON_UNKNOWN, REPORT_ON_UNKNOWN] {
+            let mut b = budget(Some(0.001), None);
+            b.on_unknown = Some(good.to_string());
+            assert!(validate_cost_budget(&b).is_ok(), "{good} is legal");
+        }
+        // An absent policy defaults to refuse (validation accepts None).
+        assert!(validate_cost_budget(&budget(Some(0.001), None)).is_ok());
+    }
+
+    #[test]
+    fn refuses_on_unknown_fails_closed_for_any_unrecognised_policy() {
+        // Issue #1770 defense in depth: a CostAccrual built without
+        // validation (direct struct construction) still refuses on unknown
+        // accrual unless the policy is exactly "report".
+        let rules = vec![rule("noc", None, None, None)];
+        for policy in ["refuse", "bogus", "Refuse", ""] {
+            let mut b = budget(Some(0.001), None);
+            b.on_unknown = Some(policy.to_string());
+            let acc = accrue_cost(&rules, &b);
+            assert_eq!(acc.accrued, None, "{policy}");
+            assert!(
+                acc.refuses_on_unknown(),
+                "unrecognised policy {policy:?} must fail closed"
+            );
+            assert!(acc.must_stop(), "{policy}");
+        }
+        // The one legal opt-out still reports without refusing.
+        let mut b = budget(Some(0.001), None);
+        b.on_unknown = Some(REPORT_ON_UNKNOWN.to_string());
+        let acc = accrue_cost(&rules, &b);
+        assert!(!acc.refuses_on_unknown());
+        assert!(!acc.must_stop());
     }
 }
