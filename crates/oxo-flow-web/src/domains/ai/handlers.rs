@@ -1123,7 +1123,7 @@ fn choose_restore_row(
 /// when env did not configure a provider. Without this, a key saved through
 /// the settings UI would be lost on restart. Personal mode prefers the
 /// pseudo-user `"default"` row (then the server row); team/hpc modes read
-/// only the server row (`user_id IS NULL`) — see [`choose_restore_row`].
+/// only the server row (`user_id IS NULL`) — see `choose_restore_row`.
 pub async fn restore_ai_config_from_db() {
     // Startup restoration is best-effort: an uninitialized database leaves
     // env/default resolution in control rather than blocking server boot.
