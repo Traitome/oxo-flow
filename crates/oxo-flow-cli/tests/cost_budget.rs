@@ -423,6 +423,40 @@ shell = "echo after > after.txt"
     assert!(!dir.path().join("after.txt").exists());
 }
 
+// 11. Issue #1770: a typo'd `on_unknown` policy is a load-time config error —
+// it must never silently turn the fail-closed default into fail-open.
+#[test]
+fn typoed_on_unknown_policy_is_rejected_by_dry_run_and_run() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "wf.oxoflow", &unknown_workflow(Some("bogus")));
+
+    // `dry-run --json` fails the same way (load-time gate).
+    let (code, _stdout, stderr) = run_in(dir.path(), &["dry-run", "wf.oxoflow", "--json"]);
+    assert_ne!(code, 0, "typo'd on_unknown must fail dry-run: {stderr}");
+    assert!(
+        stderr.contains("on_unknown")
+            && stderr.contains("bogus")
+            && stderr.contains("refuse")
+            && stderr.contains("report"),
+        "dry-run error names the bad value and both legal policies: {stderr}"
+    );
+
+    // `run --json` refuses before any rule executes: the gate is fail-closed.
+    let (code, stdout, stderr) = run_in(dir.path(), &["run", "wf.oxoflow", "--json"]);
+    assert_ne!(code, 0, "typo'd on_unknown must not run: {stderr}");
+    assert!(
+        stderr.contains("on_unknown") && stderr.contains("bogus"),
+        "run error names the bad policy: {stderr}"
+    );
+    let doc = parse_json(&stdout);
+    assert_eq!(doc["command"], "run");
+    assert_eq!(doc["status"], "failed", "{doc}");
+    assert!(
+        !dir.path().join("a.txt").exists() && !dir.path().join("b.txt").exists(),
+        "no rule may execute under a rejected budget"
+    );
+}
+
 // 10. Review F3 (#1400): when the LAST executed rule pushes the accrual over
 // the cap, nothing is stranded — the run completes by its own counts, but the
 // summary must carry the breach detail so a cap breach is never invisible

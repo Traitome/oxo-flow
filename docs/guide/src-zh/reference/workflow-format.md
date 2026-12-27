@@ -956,7 +956,7 @@ max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001, gb_secon
 | `currency` | String | 是 | 非空标签（类 ISO，如 `"USD"`）。仅做**相等**比较——不做汇率转换 |
 | `cpu_second_rate` | Number | 否 | 每累计 CPU 秒成本 |
 | `gb_second_rate` | Number | No | 每累计 GB 秒成本（逐规则求和 `max_rss_bytes / 1e9 * wall_time_secs`） |
-| `on_unknown` | String | 否 | 无法计算累计值时的行为——`"refuse"`（默认，失败关闭）或 `"report"` |
+| `on_unknown` | String | 否 | 无法计算累计值时的行为——`"refuse"`（默认，失败关闭）或 `"report"`。任何其他值都在校验时被拒绝（加载时配置错误，指明两个合法取值），绝不会被静默当作 `"report"` |
 
 声明 `max_cost` 时至少一个费率存在且**严格为正**。`0` 费率可与正费率*并存*（该指标贡献 `0`），但缺失费率表示该指标**不定价**；只有 `0` 费率的预算被拒绝——它永远累计为 `0`，绝不会触发。
 

@@ -30,6 +30,18 @@ use std::collections::BTreeSet;
 /// Default `on_unknown` policy when the budget does not set one: fail closed.
 pub const DEFAULT_ON_UNKNOWN: &str = "refuse";
 
+/// The opt-in policy that keeps scheduling when accrual is unknown and
+/// records the unbounded residual instead of refusing.
+pub const REPORT_ON_UNKNOWN: &str = "report";
+
+/// Whether `value` is one of the two legal `on_unknown` policies
+/// (`"refuse"` or `"report"`). Any other spelling is rejected at validation
+/// (issue #1770) — a typo must never silently flip the fail-closed default.
+#[must_use]
+pub fn is_valid_on_unknown(value: &str) -> bool {
+    value == DEFAULT_ON_UNKNOWN || value == REPORT_ON_UNKNOWN
+}
+
 /// The result of accruing a [`CostBudget`] over a set of ledger rules.
 ///
 /// `accrued` is `None` when the total cannot be known (a configured rate's
@@ -76,10 +88,13 @@ pub struct CostAccrual {
 }
 
 impl CostAccrual {
-    /// Whether accrual is unknown and the policy is to fail closed.
+    /// Whether accrual is unknown and the policy is to fail closed: the
+    /// policy is `"refuse"` or any unrecognised value (defense in depth for a
+    /// [`CostAccrual`] built without validation — only an explicit
+    /// `"report"` opts out of refusing).
     #[must_use]
     pub fn refuses_on_unknown(&self) -> bool {
-        self.accrued.is_none() && self.on_unknown == DEFAULT_ON_UNKNOWN
+        self.accrued.is_none() && self.on_unknown != REPORT_ON_UNKNOWN
     }
 
     /// Whether the accrued cost has reached or passed the declared limit.
@@ -233,8 +248,8 @@ pub fn plan_time_budget_json(budget: &CostBudget) -> serde_json::Value {
 /// # Errors
 ///
 /// Returns [`OxoFlowError::Config`] when `amount` is not finite/positive,
-/// `currency` is empty, no rate is present, or a present rate is not a finite
-/// non-negative number.
+/// `currency` is empty, no rate is present, a present rate is not a finite
+/// non-negative number, or `on_unknown` is neither `"refuse"` nor `"report"`.
 pub fn validate_cost_budget(budget: &CostBudget) -> Result<()> {
     if !budget.amount.is_finite() || budget.amount <= 0.0 {
         return Err(OxoFlowError::Config {
@@ -247,6 +262,16 @@ pub fn validate_cost_budget(budget: &CostBudget) -> Result<()> {
     if budget.currency.trim().is_empty() {
         return Err(OxoFlowError::Config {
             message: "[resource_budget] max_cost currency must not be empty".to_string(),
+        });
+    }
+    if let Some(policy) = budget.on_unknown.as_deref()
+        && !is_valid_on_unknown(policy)
+    {
+        return Err(OxoFlowError::Config {
+            message: format!(
+                "[resource_budget] max_cost on_unknown = \"{policy}\" must be \
+                 \"{DEFAULT_ON_UNKNOWN}\" or \"{REPORT_ON_UNKNOWN}\""
+            ),
         });
     }
     for (name, rate) in [
@@ -508,5 +533,56 @@ mod tests {
         // …but a budget whose only rates are zero can never trip, so it is rejected.
         assert!(validate_cost_budget(&budget(Some(0.0), None)).is_err());
         assert!(validate_cost_budget(&budget(Some(0.0), Some(0.0))).is_err());
+    }
+
+    #[test]
+    fn validation_rejects_unknown_on_unknown_policy() {
+        // Issue #1770: only the two documented policy strings are legal; a
+        // typo must be a config error, never a silent flip to "report".
+        for bad in ["bogus", "Refuse", "refuse ", "", "report\n"] {
+            let mut b = budget(Some(0.001), None);
+            b.on_unknown = Some(bad.to_string());
+            let err = validate_cost_budget(&b)
+                .expect_err("an unrecognised on_unknown policy must be rejected");
+            let msg = err.to_string();
+            assert!(
+                msg.contains("on_unknown")
+                    && msg.contains("\"refuse\"")
+                    && msg.contains("\"report\""),
+                "error must name the key and both accepted values for {bad:?}: {msg}"
+            );
+        }
+        for good in [DEFAULT_ON_UNKNOWN, REPORT_ON_UNKNOWN] {
+            let mut b = budget(Some(0.001), None);
+            b.on_unknown = Some(good.to_string());
+            assert!(validate_cost_budget(&b).is_ok(), "{good} is legal");
+        }
+        // An absent policy defaults to refuse (validation accepts None).
+        assert!(validate_cost_budget(&budget(Some(0.001), None)).is_ok());
+    }
+
+    #[test]
+    fn refuses_on_unknown_fails_closed_for_any_unrecognised_policy() {
+        // Issue #1770 defense in depth: a CostAccrual built without
+        // validation (direct struct construction) still refuses on unknown
+        // accrual unless the policy is exactly "report".
+        let rules = vec![rule("noc", None, None, None)];
+        for policy in ["refuse", "bogus", "Refuse", ""] {
+            let mut b = budget(Some(0.001), None);
+            b.on_unknown = Some(policy.to_string());
+            let acc = accrue_cost(&rules, &b);
+            assert_eq!(acc.accrued, None, "{policy}");
+            assert!(
+                acc.refuses_on_unknown(),
+                "unrecognised policy {policy:?} must fail closed"
+            );
+            assert!(acc.must_stop(), "{policy}");
+        }
+        // The one legal opt-out still reports without refusing.
+        let mut b = budget(Some(0.001), None);
+        b.on_unknown = Some(REPORT_ON_UNKNOWN.to_string());
+        let acc = accrue_cost(&rules, &b);
+        assert!(!acc.refuses_on_unknown());
+        assert!(!acc.must_stop());
     }
 }
