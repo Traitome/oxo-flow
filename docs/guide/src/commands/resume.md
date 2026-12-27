@@ -407,6 +407,9 @@ oxo-flow resume .oxo-flow/checkpoint.json --json
   [Cluster runs: re-attach or abandon](#cluster-runs-re-attach-or-abandon)).
 - `--background` / `--detach` detaches the resumed run (see
   [run's Background runs section](run.md#background-runs-background)).
+  It cannot be combined with the global `--json` flag: the foreground only
+  launches the detached child, so the combination is **rejected** (nonzero
+  exit with the reason on stderr), the same as `run --background --json`.
 
 ## See Also
 

@@ -324,3 +324,49 @@ fn cli_run_background_rejects_json() {
         "a rejected invocation must not start the run"
     );
 }
+
+/// Issue #1746: `resume --background` + `--json` must be rejected with the
+/// same shape as `run --background`, naming `resume` — it used to detach and
+/// exit 0 with zero bytes on stdout.
+#[test]
+fn cli_resume_background_rejects_json() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = trivial_workflow(dir.path(), "bgrj");
+    // Produce a real checkpoint first so the invocation reaches the shared
+    // dispatch guard with an existing resume target.
+    oxo_flow_cmd()
+        .args(["run", wf.to_str().unwrap()])
+        .current_dir(dir.path())
+        .assert()
+        .success();
+    let checkpoint = dir.path().join(".oxo-flow/checkpoint.json");
+
+    let output = oxo_flow_cmd()
+        .args([
+            "resume",
+            checkpoint.to_str().unwrap(),
+            "--background",
+            "--json",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+
+    assert!(
+        !output.status.success(),
+        "resume --background --json must fail fast, not exit 0 with empty stdout"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("resume --background") && stderr.contains("--json"),
+        "the error must name `resume --background` and `--json`: {stderr}"
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "a rejected invocation must not emit a document"
+    );
+    assert!(
+        !dir.path().join(".oxo-flow/background.pid").exists(),
+        "a rejected invocation must not detach a child"
+    );
+}

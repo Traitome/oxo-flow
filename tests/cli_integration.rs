@@ -13913,6 +13913,31 @@ fn run_background_rejects_json() {
 }
 
 #[test]
+fn resume_background_rejects_json() {
+    // Issue #1746: the same foreground guard covers resume — it used to
+    // detach and exit 0 with zero bytes on stdout.
+    let dir = tempfile::tempdir().unwrap();
+    let checkpoint = dir.path().join("checkpoint.json");
+    fs::write(&checkpoint, r#"{"completed_rules":[]}"#).unwrap();
+    let assert = oxo_flow_cmd()
+        .args([
+            "resume",
+            checkpoint.to_str().unwrap(),
+            "--background",
+            "--json",
+        ])
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+    assert!(stderr.contains("resume --background"), "{stderr}");
+    assert!(stderr.contains("--json"), "{stderr}");
+    assert!(
+        assert.get_output().stdout.is_empty(),
+        "a rejected invocation must not emit a document"
+    );
+}
+
+#[test]
 fn background_run_removes_its_pid_file() {
     let dir = tempfile::tempdir().unwrap();
     let wf = write_workflow(
