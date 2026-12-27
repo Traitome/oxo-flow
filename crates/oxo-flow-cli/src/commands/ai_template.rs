@@ -689,8 +689,12 @@ pub async fn generate_workflow(
             // the transcript rather than losing the paid-for artifact.
             archive_sessions(&sessions);
             let text = text_buf.lock().map(|b| b.clone()).unwrap_or_default();
-            let toml = pipeline_gen::extract_toml(&text)
-                .ok_or_else(|| anyhow::anyhow!("AI generation failed: {e}"))?;
+            let toml = pipeline_gen::extract_toml(&text).ok_or_else(|| {
+                // Full error detail stays on the DEBUG log; the CLI error
+                // carries the sanitized attribution category only (#1781).
+                tracing::debug!(error = %e, "template generation failed (full detail)");
+                anyhow::anyhow!("{}", generation_failure_message(&e))
+            })?;
             (toml, true)
         }
     };
@@ -797,7 +801,8 @@ async fn draft_task_contract(
             None
         }
         Err(e) => {
-            tracing::warn!("task contract failed: {e}");
+            tracing::debug!(error = %e, "task contract call failed (full detail)");
+            tracing::warn!("{}", team_stage_failure_message("task contract", &e));
             None
         }
     }
@@ -846,10 +851,26 @@ async fn run_review(
             None
         }
         Err(e) => {
-            tracing::warn!("review failed: {e}");
+            tracing::debug!(error = %e, "review call failed (full detail)");
+            tracing::warn!("{}", team_stage_failure_message("review", &e));
             None
         }
     }
+}
+
+/// The one user-facing template-generation failure string (issue #1781):
+/// `AI generation failed: <sanitized attribution category>`. Never the raw
+/// `AiError` Display (endpoint URL + upstream body); the full error detail
+/// is logged at DEBUG by the caller.
+fn generation_failure_message(error: &oxo_flow_ai::error::AiError) -> String {
+    format!("AI generation failed: {}", error.attribution_reason())
+}
+
+/// The one user-facing WARN summary for a failed team-profile call (task
+/// contract / review, issue #1781): `<stage> failed: <sanitized category>`,
+/// with the full error detail left to `tracing::debug!`.
+fn team_stage_failure_message(stage: &str, error: &oxo_flow_ai::error::AiError) -> String {
+    format!("{stage} failed: {}", error.attribution_reason())
 }
 
 /// Persist the orchestrator-owned session and print the token summary.
@@ -1699,5 +1720,57 @@ shell = \"oxoflow_missing_binary_xyz cat {config.ref_fasta} > {output[0]}\"
         // still accepts a TYPE-001 workflow (syntax/structural only).
         assert!(generation_validation_errors(TYPED_VIOLATION, false).is_empty());
         assert!(!generation_validation_errors(TYPED_VIOLATION, true).is_empty());
+    }
+
+    #[test]
+    fn template_ai_failure_messages_are_sanitized_not_raw_error_display() {
+        // Issue #1781: the CLI error and the team-profile WARN lines must
+        // carry the attribution category only — never the endpoint URL or
+        // the upstream response body of the raw AiError Display.
+        let error = oxo_flow_ai::error::AiError::Provider {
+            provider: "openai".into(),
+            message: "HTTP 502: <html>upstream-body-marker</html> at \
+                      http://internal-proxy:38123/csuapi/v1/chat/completions"
+                .into(),
+        };
+        let generation = generation_failure_message(&error);
+        assert!(
+            generation.starts_with("AI generation failed: "),
+            "{generation}"
+        );
+        assert!(
+            generation.contains("provider error (HTTP 502)"),
+            "{generation}"
+        );
+        let contract = team_stage_failure_message("task contract", &error);
+        assert!(contract.starts_with("task contract failed: "), "{contract}");
+        assert!(contract.contains("provider error (HTTP 502)"), "{contract}");
+        let review = team_stage_failure_message("review", &error);
+        assert!(review.starts_with("review failed: "), "{review}");
+        assert!(review.contains("provider error (HTTP 502)"), "{review}");
+
+        for line in [&generation, &contract, &review] {
+            for forbidden in [
+                "http",
+                "internal-proxy",
+                "csuapi",
+                "/v1/chat/completions",
+                "upstream-body-marker",
+            ] {
+                assert!(
+                    !line.contains(forbidden),
+                    "sanitized failure leaked {forbidden:?}: {line}"
+                );
+            }
+        }
+
+        // A dead endpoint (transport/network class) is sanitized the same way.
+        let unreachable = oxo_flow_ai::error::AiError::Network {
+            message: "error sending request for url (http://127.0.0.1:9/v1/chat)".into(),
+        };
+        let generation = generation_failure_message(&unreachable);
+        assert!(generation.contains("network error"), "{generation}");
+        assert!(!generation.contains("127.0.0.1"), "{generation}");
+        assert!(!generation.contains("http"), "{generation}");
     }
 }

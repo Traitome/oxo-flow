@@ -274,7 +274,12 @@ loop. The steps:
   first `[workflow]` line likewise only accepts a prefix that parses and
   passes the floor — an unterminated draft fails extraction, the
   artifact is not written, and the error explains why.
-- Provider failures (auth, quota, network) fail fast with the error.
+- Provider failures (auth, quota, network) fail fast with the **sanitized**
+  reason (the attribution category only, e.g. `AI generation failed:
+  provider error (HTTP 502)` — never the endpoint URL or upstream response
+  body; the full detail stays on the DEBUG log). Team-profile stage
+  failures (`task contract failed: …`, `review failed: …`) use the same
+  category-only WARN wording.
   One carve-out: a transient transport failure (dropped connection,
   mid-transfer reset, a truncated non-2xx error body, or an empty-body
   transient gateway status such as 502/503/504 — the classic flakes

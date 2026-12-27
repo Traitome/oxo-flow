@@ -257,7 +257,7 @@ oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 
 **已计费尝试是终止的。** 可能已向提供方计费的失败——轮次耗尽、空或无效响应、工具错误——停止回退链，而非尝试下一候选，避免第二份凭据为一次生成重复付费。只有无 completion 证据的失败（网络、认证、限流、HTTP 5xx、超时）才落到下一提供方。因此 `Agent exceeded max rounds` 尝试不能由回退挽救：`auto` 下请求仍以链耗尽的 `400` 结束，并指明最大轮次原因。
 
-设置 `OXO_FLOW_AI_FALLBACK=disabled` 将链限制为首个可用提供方（操作用户的，否则运行时）。这是支出边界开关：显式提供方固定后不会再用其他凭据。单独显式 `OXO_FLOW_AI_PROVIDER` **不会**禁用链——默认 `auto` 为韧性保留链——因此需要绝对固定时设置此开关。无法识别的值警告并保持 `auto`。归属绝不包含 API 密钥或端点 URL。单提供商 Web 操作（`POST /api/ai/explain`、`/api/ai/interpret`、`/api/ai/optimize`）和聊天应用相同的净化提供商错误消息（提供商 + 类别，不含端点 URL 或上游响应体）；这些操作受 `OXO_FLOW_AI_TIMEOUT_SECS` 限制，到期返回 `504 AI_TIMEOUT`。
+设置 `OXO_FLOW_AI_FALLBACK=disabled` 将链限制为首个可用提供方（操作用户的，否则运行时）。这是支出边界开关：显式提供方固定后不会再用其他凭据。单独显式 `OXO_FLOW_AI_PROVIDER` **不会**禁用链——默认 `auto` 为韧性保留链——因此需要绝对固定时设置此开关。无法识别的值警告并保持 `auto`。归属绝不包含 API 密钥或端点 URL。CLI `template --ai` 的失败（返回的错误和团队配置的 `task contract` / `review` WARN 行）使用相同的脱敏归因类别，完整错误详情仅留在 DEBUG 日志。单提供商 Web 操作（`POST /api/ai/explain`、`/api/ai/interpret`、`/api/ai/optimize`）和聊天应用相同的净化提供商错误消息（提供商 + 类别，不含端点 URL 或上游响应体）；这些操作受 `OXO_FLOW_AI_TIMEOUT_SECS` 限制，到期返回 `504 AI_TIMEOUT`。
 
 ---
 

@@ -391,7 +391,10 @@ switch: an explicit provider pin can then never run on another credential.
 An explicit `OXO_FLOW_AI_PROVIDER` alone does NOT disable the chain — the
 default `auto` keeps it for resilience — so set this knob when the pin must
 be absolute. Unrecognized values warn and keep `auto`. Attribution never
-includes an API key or endpoint URL. The single-provider web actions
+includes an API key or endpoint URL. CLI `template --ai` failures (the
+returned error and the team-profile `task contract` / `review` WARN lines)
+use the same sanitized attribution category, with the full error detail on
+the DEBUG log only. The single-provider web actions
 (`POST /api/ai/explain`, `/api/ai/interpret`, `/api/ai/optimize`) and chat
 apply the same sanitized provider-error messages (provider + category, no
 endpoint URL or upstream body); the actions run under
