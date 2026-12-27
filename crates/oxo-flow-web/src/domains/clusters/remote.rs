@@ -521,7 +521,7 @@ pub async fn cancel_remote(
 }
 
 /// Best-effort remote cancel + registry cleanup for terminal paths.
-async fn cancel_and_unregister(cluster: &ClusterRow, run_id: &str) {
+pub(crate) async fn cancel_and_unregister(cluster: &ClusterRow, run_id: &str) {
     match cancel_remote(cluster, run_id).await {
         Ok(RemoteCancelOutcome::Confirmed) => {}
         Ok(RemoteCancelOutcome::Unresolved) => {
@@ -532,6 +532,42 @@ async fn cancel_and_unregister(cluster: &ClusterRow, run_id: &str) {
         Err(e) => tracing::warn!("remote cancel for {run_id} failed: {e}"),
     }
     unregister_remote(run_id);
+}
+
+/// Launch the staged remote wrapper for `run_id` and report whether the
+/// launch handshake succeeded.
+///
+/// The wrapper is started detached by [`launch_script`] *before* ssh
+/// reports `launched`, so a non-zero exit or an ssh transport error on the
+/// launch call does NOT mean the remote `oxo-flow run` is absent: the
+/// handshake may have dropped after `setsid`/`nohup` already started it.
+/// Both failure branches therefore attempt a best-effort
+/// [`cancel_and_unregister`] first (so a retry cannot collide with a
+/// still-running wrapper in the same `remote_dir`) and return the original
+/// failure message, which the caller passes to `mark_failed` (issue #1789).
+async fn launch_remote(
+    cluster: &ClusterRow,
+    run_id: &str,
+    remote_dir: &str,
+    wrapper: &str,
+    run_cmd: &str,
+) -> Result<(), String> {
+    match remote_exec(cluster, &launch_script(remote_dir, wrapper, run_cmd)).await {
+        Ok(out) if out.code == 0 => {
+            tracing::info!("remote launch for {run_id} (detached): {}", out.for_log());
+            Ok(())
+        }
+        Ok(out) => {
+            let message = format!("remote launch failed ({}): {}", out.code, out.for_log());
+            cancel_and_unregister(cluster, run_id).await;
+            Err(message)
+        }
+        Err(e) => {
+            let message = format!("remote launch ssh failed: {e}");
+            cancel_and_unregister(cluster, run_id).await;
+            Err(message)
+        }
+    }
 }
 
 /// What one poll of `.exit-code` said.
@@ -995,22 +1031,11 @@ pub fn spawn_remote_run(
         //    the CLI's declared-key gate still applies remotely.
         let wrapper = format!("run-{run_id}.sh");
         let run_cmd = build_remote_run_cmd(&staged);
-        match remote_exec(&cluster, &launch_script(&remote_dir, &wrapper, &run_cmd)).await {
-            Ok(out) if out.code == 0 => {
-                tracing::info!("remote launch for {run_id} (detached): {}", out.for_log())
-            }
-            Ok(out) => {
-                mark_failed(
-                    &run_id,
-                    &format!("remote launch failed ({}): {}", out.code, out.for_log()),
-                )
-                .await;
-                return;
-            }
-            Err(e) => {
-                mark_failed(&run_id, &format!("remote launch ssh failed: {e}")).await;
-                return;
-            }
+        if let Err(message) =
+            launch_remote(&cluster, &run_id, &remote_dir, &wrapper, &run_cmd).await
+        {
+            mark_failed(&run_id, &message).await;
+            return;
         }
 
         // 3. poll .exit-code every 5s. One transient SSH error (login-node

@@ -3178,7 +3178,11 @@ so the remote engine's exit-0 is no longer the sole contract.
 When the workflow or checkpoint cannot be resolved the
 re-check is skipped rather than failing a legitimate run. Cancel kills the
 wrapper's recorded process group, so the remote CLI and rule subprocesses stop
-rather than being orphaned. See
+rather than being orphaned. A launch call that reports failure (non-zero ssh
+exit or transport error) is treated as "the detached wrapper may be live":
+the server best-effort issues the same remote cancel before the run row goes
+terminal, so a retry cannot collide with a still-running wrapper in the same
+remote directory. See
 [Run on a cluster](../how-to/run-on-cluster.md).
 
 ---
