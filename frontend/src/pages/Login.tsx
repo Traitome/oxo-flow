@@ -21,6 +21,7 @@ export default function Login() {
     if (reason === 'expired') return t('login.expired');
     if (reason === 'signed-out') return t('login.signedOut');
     if (reason === 'invalid') return t('login.invalidToken');
+    if (reason === 'share-import') return t('share.importFailed');
     return null;
   });
   const [username, setUsername] = useState('');

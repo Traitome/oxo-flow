@@ -52,13 +52,9 @@ export default function Share() {
       setNotice({ text: t('share.imported') });
       navigate(`/editor?pipeline=${result.pipeline_id}`);
     } catch (err: unknown) {
-      // Only a genuine auth failure belongs on the login page (team/hpc mode
-      // gates the import); routing every failure there discarded the message
-      // and mis-explained expired shares and network errors.
-      if (err instanceof ApiError && ['AUTH_REQUIRED', 'INVALID_TOKEN', 'AUTH_FAILED'].includes(err.code)) {
-        navigate('/login', { state: { notice: t('share.importFailed') } });
-        return;
-      }
+      // A 401 already navigated to /login?reason=share-import (client.ts
+      // redirectToLoginOn401), so anything that reaches here is a non-auth
+      // failure — expired share, network error — and stays inline.
       const msg = err instanceof ApiError ? err.message : t('common.unknownError');
       setNotice({ text: `${t('share.importFailed')} ${msg}`, error: true });
     } finally {

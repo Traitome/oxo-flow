@@ -67,24 +67,27 @@ async function toApiError(res: Response): Promise<ApiError> {
 // reason distinguishes "had a token, now rejected" (expired) from "called a
 // protected endpoint with no token at all" (invalid) so the login page can
 // show an honest message instead of blaming an expiry that never happened.
+// A caller may supply a phase-specific reason (e.g. `share-import`, #1759)
+// so the login page can explain what the visitor was trying to do.
 //
 // #1144: the cached identity goes with the token — a hint that outlives its
 // session would name an owner the server no longer vouches for. The
 // identity-scoped draft buckets stay put so the same user's unsaved work
 // survives a session expiry and is restored when they sign in again.
-function redirectToLoginOn401(): never {
+function redirectToLoginOn401(loginReason?: string): never {
   const hadToken = !!localStorage.getItem(AUTH_TOKEN_KEY);
   forgetSessionIdentity();
-  window.location.assign(`${oxoBase()}/login?reason=${hadToken ? 'expired' : 'invalid'}`);
+  const reason = hadToken ? 'expired' : (loginReason ?? 'invalid');
+  window.location.assign(`${oxoBase()}/login?reason=${reason}`);
   throw new ApiError('SESSION_EXPIRED', 'Session expired — sign in again');
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+async function request<T>(url: string, options?: RequestInit, loginReason?: string): Promise<T> {
   const headers = authHeaders({ 'Content-Type': 'application/json', ...(options?.headers as Record<string, string> || {}) });
 
   const res = await fetch(apiUrl(url), { ...options, headers });
   if (res.status === 401 && !url.startsWith('/api/auth/')) {
-    redirectToLoginOn401();
+    redirectToLoginOn401(loginReason);
   }
   if (!res.ok) throw await toApiError(res);
   return res.json();
@@ -338,7 +341,15 @@ export const api = {
   forkPipeline: (id: string) => post<ForkResponse>(`/api/pipelines/${id}/fork`, {}),
   sharePipeline: (id: string, visibility: string, expiresInDays?: number) =>
     post<ShareResponse>(`/api/pipelines/${id}/share`, { visibility, expires_in_days: expiresInDays }),
-  importPipeline: (url: string) => post<ImportResponse>('/api/pipelines/import', { url }),
+  // A signed-out visitor importing from a share link is sent to
+  // /login?reason=share-import so the login page shows the share-phase
+  // notice rather than blaming an invalid token (#1759).
+  importPipeline: (url: string) =>
+    request<ImportResponse>(
+      '/api/pipelines/import',
+      { method: 'POST', body: JSON.stringify({ url }) },
+      'share-import',
+    ),
   shareLanding: (token: string) => get<ShareLanding>(`/api/share/${token}`),
   listRevisions: (id: string) => get<Array<{ id: string; version: string; actor: string; created_at: string }>>(`/api/pipelines/${id}/revisions`),
   getRevision: (id: string, rev: string) => get<{ id: string; version: string; actor: string; toml_content: string }>(`/api/pipelines/${id}/revisions/${rev}`),
