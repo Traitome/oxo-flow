@@ -3738,6 +3738,108 @@ fn kubernetes_array_command_files_rewrite_mixed_symlink_workdir_spellings() {
     }
 }
 
+/// Issue #1787: a cloud batch array with `[cluster.volume]` must rewrite each
+/// per-index command file's folded `cd '<submit-host workdir>'` onto the
+/// shared-volume mount, exactly as Kubernetes does — `map_workdir_to_pod`
+/// used to answer `None` for every non-Kubernetes backend, so every cloud
+/// array element died on `cd` before its first tool.
+#[test]
+fn cloud_array_command_files_rewrite_workdir_onto_the_volume_mount() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = setup();
+    let proj = fx.workdir.path().join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let run_dir = proj.join(".oxo-flow/runs/test");
+    std::fs::create_dir_all(&run_dir).unwrap();
+    let mut plan = sibling_plan(fx.workdir.path(), 2);
+    for sr in plan.rules.values_mut() {
+        sr.workdir = proj.clone();
+        sr.shell_cmd = format!("cd '{}' && echo hi > out.txt", proj.display());
+        sr.unwrapped_shell_cmd = sr.shell_cmd.clone();
+    }
+    let to_run: HashSet<String> = plan.order.iter().cloned().collect();
+    let bin = tempfile::tempdir().unwrap();
+    // `aws batch submit-job` prints the bare id; `describe-jobs` prints one
+    // `id|SUCCEEDED` row so the array settles Completed.
+    let aws = bin.path().join("aws");
+    std::fs::write(
+        &aws,
+        "#!/bin/bash\n\
+             if [ \"$2\" = submit-job ]; then\n\
+             echo 'job-arr-1'\n\
+             else\n\
+             echo 'job-arr-1:0|SUCCEEDED'\n\
+             echo 'job-arr-1:1|SUCCEEDED'\n\
+             fi\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&aws, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let executor = Arc::new(
+        ClusterExecutor::new(
+            ClusterBackend::AwsBatch,
+            ClusterJobConfig {
+                backend: ClusterBackend::AwsBatch,
+                queue: Some("q".into()),
+                account: Some("jd".into()),
+                walltime: None,
+                extra_args: Vec::new(),
+                name_scope: None,
+                volume: Some(crate::config::ClusterVolume {
+                    kind: "hostpath".into(),
+                    host_path: Some(fx.workdir.path().display().to_string()),
+                    mount_root: Some("/oxoflow".into()),
+                    ..Default::default()
+                }),
+            },
+        )
+        .with_scheduler_dir(bin.path().to_path_buf()),
+    );
+    let d = BackendDriver::new(
+        executor,
+        DriverConfig {
+            max_submitted: 4,
+            max_array_size: 1001,
+            no_arrays: false,
+            poll_interval: std::time::Duration::from_millis(10),
+            poll_timeout: Some(std::time::Duration::from_secs(10)),
+            unknown_settle_grace: std::time::Duration::from_secs(90),
+            cancel: None,
+            keep_going: true,
+        },
+    );
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(d.run(
+            &mut plan,
+            &to_run,
+            DriverOptions {
+                run_dir: &run_dir,
+                on_checkpoint: None,
+                merge: None,
+                output_pattern: None,
+                sensitive_values: &[],
+                on_submit: None,
+                on_settle: None,
+                cost_gate: None,
+                when_gate: None,
+            },
+        ))
+        .unwrap();
+    for index in [1, 2] {
+        let cmd = std::fs::read_to_string(run_dir.join(format!("jobs/sib/chunk-1/cmd.{index}.sh")))
+            .unwrap();
+        assert_eq!(
+            cmd, "cd '/oxoflow/proj' && echo hi > out.txt",
+            "cmd.{index}.sh must fold the cloud array command onto the mount"
+        );
+    }
+    let spec = std::fs::read_to_string(run_dir.join("jobs/sib/chunk-1/job.sh")).unwrap();
+    assert!(
+        spec.contains("/oxoflow/proj/.oxo-flow/runs/test/jobs/sib/chunk-1"),
+        "cloud array dispatch must read cmd files from the mount:\n{spec}"
+    );
+}
+
 #[test]
 fn blind_unknown_jobs_settle_as_failed_instead_of_polling_forever() {
     // Issue #244: on a cluster without slurmdbd the live queue empties,

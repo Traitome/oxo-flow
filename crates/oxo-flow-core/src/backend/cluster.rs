@@ -1958,7 +1958,11 @@ impl super::ExecutorBackend for ClusterExecutor {
 
     fn map_workdir_to_pod(&self, workdir: &std::path::Path) -> Option<String> {
         let volume = self.cluster.volume.as_ref()?;
-        if self.backend != ClusterBackend::Kubernetes {
+        // Issue #1787: the shared-volume predicate covers Kubernetes AND the
+        // cloud batch backends — cloud array command files fold the same
+        // submit-host `cd` guard and must be rewritten onto the in-pod mount
+        // too, or every element dies on `cd` before its first tool.
+        if !self.backend.supports_volume() {
             return None;
         }
         volume.in_pod_path(&workdir.to_string_lossy())

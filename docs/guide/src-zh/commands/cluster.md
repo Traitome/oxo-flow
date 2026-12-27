@@ -471,9 +471,9 @@ oxo-flow run pipeline.oxoflow --profile slurm --max-submitted 100
 
 **生命周期钩子：`run --profile` 支持，`cluster submit` 部分支持。** 在 `run --profile <name>` 中，规则级 `pre_exec` 渲染进作业脚本（计算节点、规则正文前快速失败），规则级 `on_success` / `on_failure` 在作业结算时于提交主机运行（`Success` → `on_success`；`Failed`/`TimedOut` → `on_failure`；`Cancelled`/`Skipped` → 均不运行），工作流级 `on_complete` / `on_error` 在终止结果时触发一次（中断选择 `on_error`）。独立 `cluster submit` 只渲染脚本：接受 `pre_exec`（嵌入生成脚本），但在计划期**拒绝**结算钩子（`on_success` / `on_failure`）和工作流终止钩子（`on_complete` / `on_error`），指明违规规则和字段，而非在调度器上静默丢弃。见[生命周期钩子](../reference/workflow-format.md#lifecycle-hooks)。
 
-### 共享卷（`[cluster.volume]`，Kubernetes） {#shared-volume-clustervolume-kubernetes}
+### 共享卷（`[cluster.volume]`，Kubernetes 与云批处理后端） {#shared-volume-clustervolume-kubernetes-and-cloud-batch-backends}
 
-默认 Kubernetes 渲染器将运行工作目录（及数组命令目录）作为 `hostPath` 卷挂载到提交主机绝对路径——仅在**单节点/共享文件系统**集群正确。多节点集群的工作目录必须位于每个节点可见的文件系统；在配置中声明一次：
+共享卷声明由 Kubernetes 和三个云批处理后端（`aws-batch`、`gcp-batch`、`tencent-batch`）渲染；HPC 调度器（`slurm`、`pbs`、`sge`、`lsf`）直接看到提交主机的文件系统，在准入时拒绝该声明。默认 Kubernetes 渲染器将运行工作目录（及数组命令目录）作为 `hostPath` 卷挂载到提交主机绝对路径——仅在**单节点/共享文件系统**集群正确。多节点集群的工作目录必须位于每个节点可见的文件系统；在配置中声明一次：
 
 ```toml
 # profiles/k8s.toml
@@ -502,7 +502,8 @@ mount_root = "/oxoflow"   # optional, default /oxoflow — the in-pod mount
 - Pod 在 `mount_root`（默认 `/oxoflow`）挂载卷——一个 `oxoflow-shared` 卷挂载替代所有逐运行 `hostPath`。
 - 渲染命令中折叠的 `cd '<submit-host-workdir>'` 守卫和每个工作目录锚定绝对路径（docker `-v` 绑定、经展开路径的重定向）在清单渲染时重写到 Pod 内工作目录路径（`mount_root/<workdir relative to the volume root>`）。检查点保留提交主机路径——仅渲染命令映射。
 - 数组派发路径同样映射：运行工作目录下命令目录渲染为 `mount_root/<relative-to-volume-root>/cmd.$N.sh`。
-- `run --profile` 在类型/字段组合不完整（`nfs` 缺 `server`/`path`、`pvc` 缺 `claim_name` 或 `volume_root`、`hostpath` 缺 `host_path`）、为非 Kubernetes 后端声明卷（会被静默忽略），或渲染时运行工作目录不在卷根下时失败（后者注明两个路径，而非挂错）。
+- 云计算节点不与提交主机共享文件系统。没有 `[cluster.volume]` 的云规则在供应商代理的默认目录中运行（折叠的 `cd` 守卫被丢弃，而不是因路径缺失失败）；文件输入和输出仍需共享挂载。云**数组**任务要求此声明：其逐索引 `cmd.N.sh` 文件会在每个节点上从命令目录读取，不会上传给供应商，因此没有共享卷的数组会在提交前被拒绝。云渲染器同样映射命令目录，并把每个逐索引命令文件的 `cd` 守卫重写到挂载点。
+- `run --profile` 和 `cluster submit` 在类型/字段组合不完整（`nfs` 缺 `server`/`path`、`pvc` 缺 `claim_name` 或 `volume_root`、`hostpath` 缺 `host_path`）、为会静默忽略它的后端声明卷（HPC 调度器——只有 Kubernetes 和云批处理后端渲染它），或渲染时运行工作目录不在卷根下时失败（后者注明两个路径，而非挂错）。
 
 实测证据：双节点 k3s 集群（独立内核）、网络 NFSv4.2 导出、导出内运行工作目录、跨两节点逐元素结算的 Indexed 数组，以及因资源适配强制到第二节点的依赖规则——见 [`kubernetes-multinode-2026-11-26.md`](https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/kubernetes-multinode-2026-11-26.md)。该演练中 `kind = "nfs"` 已实测合格；`kind = "pvc"` 仍仅渲染测试，`kind = "hostpath"` 保持单节点语义。
 

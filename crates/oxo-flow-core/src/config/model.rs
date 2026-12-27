@@ -781,11 +781,13 @@ pub struct ClusterProfile {
     #[serde(default)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_args: Vec<String>,
-    /// Shared-filesystem declaration for Kubernetes (and future
-    /// volume-capable backends): the run workdir and the run command
-    /// directories live ON this volume, which pods mount at `mount_root`.
-    /// Absent = the historical single-node `hostPath` behavior (the
-    /// workdir's submit-host path mounted directly).
+    /// Shared-filesystem declaration rendered by Kubernetes and the cloud
+    /// batch backends (aws-batch, gcp-batch, tencent-batch): the run workdir
+    /// and the run command directories live ON this volume, which pods and
+    /// cloud nodes see at `mount_root`. Absent = the historical single-node
+    /// Kubernetes `hostPath` behavior (the workdir's submit-host path
+    /// mounted directly) and, on cloud backends, the vendor agent's default
+    /// directory. HPC schedulers reject a declared volume.
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<ClusterVolume>,

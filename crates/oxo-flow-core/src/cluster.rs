@@ -71,6 +71,45 @@ impl ClusterBackend {
     pub fn is_hpc_scheduler(self) -> bool {
         matches!(self, Self::Slurm | Self::Pbs | Self::Sge | Self::Lsf)
     }
+
+    /// True for backends that render a shared `[cluster.volume]` declaration
+    /// (issue #1787): Kubernetes and the cloud batch backends (AWS, GCP and
+    /// Tencent Batch). They mount the volume at `mount_root` and rewrite the
+    /// command's folded workdir path (and cloud array command directories)
+    /// onto it. The HPC schedulers see the submit host's filesystem directly
+    /// and would silently ignore a volume declaration.
+    pub fn supports_volume(self) -> bool {
+        matches!(
+            self,
+            Self::Kubernetes | Self::AwsBatch | Self::GcpBatch | Self::TencentBatch
+        )
+    }
+}
+
+/// Validate a `[cluster.volume]` declaration for `backend` (issue #1787).
+///
+/// One helper for every surface that builds a [`ClusterJobConfig`] from a
+/// profile or a workflow's `[cluster]` block: the kind/field combination must
+/// be complete ([`crate::config::ClusterVolume::validate`]), and the backend
+/// must actually render it ([`ClusterBackend::supports_volume`]) — a volume
+/// declared for an HPC scheduler fails closed instead of being silently
+/// ignored. `None` is always accepted.
+pub fn validate_volume_for_backend(
+    volume: Option<&crate::config::ClusterVolume>,
+    backend: ClusterBackend,
+) -> std::result::Result<(), String> {
+    let Some(volume) = volume else {
+        return Ok(());
+    };
+    volume.validate()?;
+    if !backend.supports_volume() {
+        return Err(format!(
+            "[cluster.volume] is only rendered by the kubernetes backend and the cloud batch \
+             backends (aws-batch, gcp-batch, tencent-batch) — backend '{backend}' would \
+             silently ignore it"
+        ));
+    }
+    Ok(())
 }
 
 /// Configuration for submitting a job to a cluster scheduler.
@@ -94,8 +133,12 @@ pub struct ClusterJobConfig {
     pub name_scope: Option<String>,
     /// Shared-filesystem declaration (`[cluster.volume]`): the Kubernetes
     /// renderer mounts it at `mount_root` and rewrites the command's folded
-    /// workdir path accordingly (multi-node clusters, issue #1387). Other
-    /// backends ignore it.
+    /// workdir path accordingly (multi-node clusters, issue #1387); the
+    /// cloud batch backends (aws-batch, gcp-batch, tencent-batch) map the
+    /// workdir and the array command directory onto the same mount root
+    /// (issue #1787). The HPC schedulers see the submit host's filesystem
+    /// directly and reject a declared volume — see
+    /// [`validate_volume_for_backend`].
     #[serde(default)]
     pub volume: Option<crate::config::ClusterVolume>,
 }
@@ -2801,5 +2844,111 @@ mod tests {
             value["Job"]["Tasks"][0]["Application"]["Command"],
             "echo tencent-live-ok"
         );
+    }
+
+    // -- Shared-volume capability predicate (issue #1787) ------------------
+
+    #[test]
+    fn supports_volume_covers_kubernetes_and_the_cloud_batch_backends() {
+        for backend in [
+            ClusterBackend::Kubernetes,
+            ClusterBackend::AwsBatch,
+            ClusterBackend::GcpBatch,
+            ClusterBackend::TencentBatch,
+        ] {
+            assert!(backend.supports_volume(), "{backend} must render a volume");
+        }
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::Pbs,
+            ClusterBackend::Sge,
+            ClusterBackend::Lsf,
+        ] {
+            assert!(
+                !backend.supports_volume(),
+                "{backend} sees the submit host directly and must reject a volume"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_volume_for_backend_accepts_cloud_and_kubernetes_and_rejects_hpc() {
+        let volume = shared_volume();
+        for backend in [
+            ClusterBackend::Kubernetes,
+            ClusterBackend::AwsBatch,
+            ClusterBackend::GcpBatch,
+            ClusterBackend::TencentBatch,
+        ] {
+            assert!(
+                validate_volume_for_backend(Some(&volume), backend).is_ok(),
+                "{backend} must accept a valid volume"
+            );
+        }
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::Pbs,
+            ClusterBackend::Sge,
+            ClusterBackend::Lsf,
+        ] {
+            let err = validate_volume_for_backend(Some(&volume), backend).unwrap_err();
+            assert!(
+                err.contains("[cluster.volume]")
+                    && err.contains("only rendered by the kubernetes backend and the cloud batch")
+                    && err.contains(&backend.to_string())
+                    && err.contains("would silently ignore it"),
+                "{backend}: {err}"
+            );
+        }
+        // `None` is always accepted, whatever the backend.
+        for backend in [
+            ClusterBackend::Slurm,
+            ClusterBackend::AwsBatch,
+            ClusterBackend::Kubernetes,
+        ] {
+            assert!(validate_volume_for_backend(None, backend).is_ok());
+        }
+        // A malformed volume fails its own shape check before the capability
+        // check, whichever backend asks.
+        let broken = crate::config::ClusterVolume {
+            kind: "nfs".into(),
+            ..Default::default()
+        };
+        for backend in [ClusterBackend::Slurm, ClusterBackend::AwsBatch] {
+            let err = validate_volume_for_backend(Some(&broken), backend).unwrap_err();
+            assert!(
+                err.contains("kind = \"nfs\" requires server and path"),
+                "{backend}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn cloud_arrays_render_for_every_cloud_backend_with_a_volume() {
+        // Issue #1787: with the volume carried through `job_config`, an array
+        // reaches the cloud generator and reads its command files from the
+        // mount instead of failing the `require [cluster.volume]` gate.
+        for backend in [
+            ClusterBackend::AwsBatch,
+            ClusterBackend::GcpBatch,
+            ClusterBackend::TencentBatch,
+        ] {
+            let mut config = cloud_config(backend);
+            config.volume = Some(shared_volume());
+            let spec = generate_array_submit_script(
+                &backend,
+                &cloud_rule(),
+                "/srv/oxo/run/array",
+                2,
+                &[],
+                Some("/srv/oxo/run"),
+                &config,
+            )
+            .unwrap_or_else(|e| panic!("{backend}: {e}"));
+            assert!(
+                spec.contains("/mnt/oxo/run/array/cmd."),
+                "{backend}: array command must read from the mount:\n{spec}"
+            );
+        }
     }
 }
