@@ -114,17 +114,12 @@ impl Orchestrator {
                 });
             }
             if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
-                archive_failed_generation(
+                return Err(cancelled_error(
                     session,
                     &messages,
                     tool_call_records,
                     modifications,
-                    "cancelled by caller".into(),
-                );
-                return Err(AiError::ToolError {
-                    tool: "cancelled".into(),
-                    message: "cancelled by caller".to_string(),
-                });
+                ));
             }
 
             // 2. GATHER/ACT — call AI with current messages + tools
@@ -230,6 +225,18 @@ impl Orchestrator {
                     sink(AgentEvent::Status("executing tools".into()));
                 }
                 for tc in tool_calls {
+                    // A client disconnect flips `cancel` mid-round; a
+                    // multi-tool model turn must stop before the next tool
+                    // runs (issue #1748) — before progress emission, JSON
+                    // validation, approval, or execution.
+                    if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+                        return Err(cancelled_error(
+                            session,
+                            &messages,
+                            tool_call_records,
+                            modifications,
+                        ));
+                    }
                     let start = std::time::Instant::now();
                     emit_progress(
                         &mut sink,
@@ -791,6 +798,28 @@ fn archive_failed_generation(
     let _ = crate::session::save_session(&failed);
 }
 
+/// Archive the generation as cancelled and return the error every cancel
+/// point surfaces — the round-top check and each tool-loop iteration
+/// (issue #1748) share this one shape.
+fn cancelled_error(
+    session: AiSession,
+    messages: &[Message],
+    tool_call_records: Vec<ToolCallRecord>,
+    modifications: Vec<Modification>,
+) -> AiError {
+    archive_failed_generation(
+        session,
+        messages,
+        tool_call_records,
+        modifications,
+        "cancelled by caller".into(),
+    );
+    AiError::ToolError {
+        tool: "cancelled".into(),
+        message: "cancelled by caller".to_string(),
+    }
+}
+
 /// Snapshot the loop transcript into the session (sanitized previews).
 ///
 /// Called by every exit path — loop exhaustion, cancellation, provider
@@ -903,6 +932,11 @@ mod tests {
         name: &'static str,
         read_only: bool,
     }
+    impl ScriptedTool {
+        fn new(name: &'static str, read_only: bool) -> Self {
+            Self { name, read_only }
+        }
+    }
     #[async_trait]
     impl crate::tools::Tool for ScriptedTool {
         fn def(&self) -> crate::types::ToolDef {
@@ -926,14 +960,8 @@ mod tests {
     #[test]
     fn approval_gate_policy() {
         let mut registry = crate::tools::ToolRegistry::new();
-        registry.register(Box::new(ScriptedTool {
-            name: "read_only_tool",
-            read_only: true,
-        }));
-        registry.register(Box::new(ScriptedTool {
-            name: "write_tool",
-            read_only: false,
-        }));
+        registry.register(Box::new(ScriptedTool::new("read_only_tool", true)));
+        registry.register(Box::new(ScriptedTool::new("write_tool", false)));
 
         // Read-only tools always run.
         assert!(tool_call_approved(&registry, None, "read_only_tool", "{}"));
@@ -1456,10 +1484,8 @@ mod tests {
 
     fn tool_registry_with_read_only_tool() -> AgentContext {
         let mut ctx = test_context();
-        ctx.tool_registry.register(Box::new(ScriptedTool {
-            name: "read_only_tool",
-            read_only: true,
-        }));
+        ctx.tool_registry
+            .register(Box::new(ScriptedTool::new("read_only_tool", true)));
         ctx
     }
 
@@ -1780,10 +1806,8 @@ mod tests {
         ]);
         let orch = Orchestrator::new(provider, 3);
         let mut ctx = test_context();
-        ctx.tool_registry.register(Box::new(ScriptedTool {
-            name: "read_only_tool",
-            read_only: true,
-        }));
+        ctx.tool_registry
+            .register(Box::new(ScriptedTool::new("read_only_tool", true)));
 
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<AgentEvent>::new()));
         let events_for_sink = events.clone();
@@ -1868,6 +1892,125 @@ mod tests {
             .execute_with_sink(&TestAgent, &ctx, None, Some(&cancel))
             .await;
         assert!(result.is_err(), "pre-set cancel must abort the loop");
+    }
+
+    #[tokio::test]
+    async fn cancel_mid_tool_loop_stops_remaining_tool_calls() {
+        use crate::scripted::{ScriptedTurn, scripted_provider};
+        use crate::types::ToolCall;
+
+        // Issue #1748: a single model turn can carry several tool calls.
+        // The sink flips `cancel` when the FIRST tool call is announced —
+        // the loop must notice at the top of the next iteration and stop
+        // before the second tool runs (no `ToolCall`/`ToolResult` event for
+        // it, tool body not executed) and return the shared cancelled
+        // error.
+        struct CounterTool {
+            name: &'static str,
+            executions: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        }
+        #[async_trait]
+        impl crate::tools::Tool for CounterTool {
+            fn def(&self) -> crate::types::ToolDef {
+                crate::types::ToolDef {
+                    name: self.name.to_string(),
+                    description: "counter".into(),
+                    parameters: serde_json::json!({}),
+                }
+            }
+            async fn execute(&self, _arguments: &str) -> Result<String, crate::error::AiError> {
+                self.executions
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Ok("done".into())
+            }
+            fn is_read_only(&self) -> bool {
+                true
+            }
+            fn name(&self) -> &str {
+                self.name
+            }
+        }
+
+        let provider = scripted_provider(vec![
+            ScriptedTurn {
+                content: None,
+                tool_calls: Some(vec![
+                    ToolCall {
+                        id: "tc-1".into(),
+                        name: "first_tool".into(),
+                        arguments: "{}".into(),
+                    },
+                    ToolCall {
+                        id: "tc-2".into(),
+                        name: "second_tool".into(),
+                        arguments: "{}".into(),
+                    },
+                ]),
+                error: None,
+                delay_ms: 0,
+                finish_reason: None,
+            },
+            ScriptedTurn::content("should never be reached"),
+        ]);
+        let orch = Orchestrator::new(provider, 3);
+
+        let first_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let second_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut ctx = test_context();
+        ctx.tool_registry.register(Box::new(CounterTool {
+            name: "first_tool",
+            executions: first_count.clone(),
+        }));
+        ctx.tool_registry.register(Box::new(CounterTool {
+            name: "second_tool",
+            executions: second_count.clone(),
+        }));
+
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancel_for_sink = cancel.clone();
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<AgentEvent>::new()));
+        let events_for_sink = events.clone();
+        let result = orch
+            .execute_with_sink(
+                &TestAgent,
+                &ctx,
+                Some(&mut move |event| {
+                    if matches!(&event, AgentEvent::ToolCall { name, .. } if name == "first_tool") {
+                        cancel_for_sink.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    events_for_sink.lock().unwrap().push(event);
+                }),
+                Some(cancel.as_ref()),
+            )
+            .await;
+
+        match &result {
+            Err(AiError::ToolError { tool, message })
+                if tool == "cancelled" && message == "cancelled by caller" => {}
+            Err(other) => panic!(
+                "mid-tool-loop cancel must surface the shared cancelled error, got {other:?}"
+            ),
+            Ok(_) => panic!("mid-tool-loop cancel must return an error, got Ok"),
+        }
+        assert_eq!(
+            first_count.load(std::sync::atomic::Ordering::Relaxed),
+            1,
+            "the first tool ran before the sink cancelled"
+        );
+        assert_eq!(
+            second_count.load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "the second tool must not execute after cancel"
+        );
+        let events = events.lock().unwrap();
+        assert!(
+            !events.iter().any(|e| matches!(
+                e,
+                AgentEvent::ToolCall { name, .. } | AgentEvent::ToolResult { name, .. }
+                    if name == "second_tool"
+            )),
+            "no ToolCall/ToolResult event may be emitted for the cancelled tool: {events:?}"
+        );
     }
 
     #[tokio::test]
