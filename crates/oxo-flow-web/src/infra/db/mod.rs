@@ -545,7 +545,17 @@ pub trait StorageBackend: Send + Sync {
     ) -> Result<Vec<models::ChatSessionRow>, String>;
 
     async fn list_clusters(&self) -> Result<Vec<models::ClusterRow>, String>;
-    async fn save_cluster(&self, cluster: &models::ClusterRow) -> Result<(), String>;
+    /// Upsert a cluster connection by id (issue #1769).
+    ///
+    /// On an existing row, a `None` `cluster.ssh_key` keeps the stored key
+    /// (clients never read the key back, so omission means "unchanged"), a
+    /// `Some(key)` replaces it, and `clear_ssh_key = true` removes it
+    /// regardless of the incoming value. On insert the bound value stands.
+    async fn save_cluster(
+        &self,
+        cluster: &models::ClusterRow,
+        clear_ssh_key: bool,
+    ) -> Result<(), String>;
     async fn delete_cluster(&self, id: &str) -> Result<bool, String>;
 
     async fn get_latest_terminal_run_for_pipeline(

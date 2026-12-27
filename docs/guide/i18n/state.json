@@ -1372,8 +1372,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "823b5a0503ab9c625e3a810e7db1c8a3193c5ae9cbb1ecc954b743102c98c705",
-      "target_sha256": "9e680b2e698d6ccc1afe4aed6d4b71ec1affb5633d38bf5f4917f27b566595ea",
+      "source_sha256": "f70f4cb9aeaf527e1f9b51b9cf59968aee0fb3aed93a168d4256dbf4e863877e",
+      "target_sha256": "633cb5e5df81f2922641a22d9c911c23c4c97add0b7103abe1fe1e80e2edd8cb",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

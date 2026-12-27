@@ -1385,7 +1385,7 @@ POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (
 ```
 已存 `ssh_key` 是密钥：任何响应都绝不返回它（包括 upsert 回显）——客户端只看到 `ssh_key_set: true | false`。设置 `OXO_FLOW_MASTER_KEY` 时，密钥在静态存储中用与 AI 提供商密钥相同的 AES-256-GCM 方案封装；没有它时，数据库保存明文兼容模式行。
 
-`ssh_key` 接受**路径或密钥内容**：内容会写入私有 `0600` 临时文件供 SSH 调用，因此两种形式都可用。
+`ssh_key` 接受**路径或密钥内容**：内容会写入私有 `0600` 临时文件供 SSH 调用，因此两种形式都可用。在 `POST /api/clusters`（按 `id` upsert）上，省略 `ssh_key`（或发送空/空白值）会**保留已存的密钥**——客户端永远看不到已存密钥，因此空字段表示“不变”——发送新值则会替换它。要移除已存密钥，发送 `clear_ssh_key: true`（默认 `false`），它会无条件清除；同时发送 `clear_ssh_key: true` 与非空 `ssh_key` 会以 `400 INVALID_CLUSTER` 拒绝。upsert 回显通过 `ssh_key_set` 报告已存状态。
 
 `POST /api/runs` 接受 `cluster_id`：运行随后把工作目录暂存到远程主机（通过 stdio 传输 tar——不用 rsync），以分离方式启动（通过 `setsid` 使用独立 session，回退为 `nohup`），使启动调用在工作流继续运行时返回，并在完成时拉回结果，使所有下游端点（日志、文件、报告）无需改变即可工作。拉回的流通过引擎的验证归档读取器解压：绝对/`..` 成员路径以及绝对或含任何 `..` 组件的链接目标按名称拒绝，每个成员都在磁盘上验证，并且必须存在 `execution.log`、`.exit-code`，以及在结果树**之后**打包的逐运行完成记录——截断流不能携带该记录。如果拉取失败，运行**不会**终结为成功——它被标记为失败并记录拉取错误，运行行写入 `artifacts_incomplete`（见[运行详情](#run-detail)），因为下游端点读取的本地工作目录可能缺失或陈旧。
 

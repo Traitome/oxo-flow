@@ -2983,6 +2983,13 @@ rest with the same AES-256-GCM scheme as AI provider keys; without it, the
 database stores plaintext compatibility-mode rows.
 `ssh_key` accepts a **path or key material**: material is written to a
 private `0600` temp file for the SSH invocation, so either form works.
+On `POST /api/clusters` (upsert by `id`), omitting `ssh_key` (or sending an
+empty/blank value) **keeps the stored key** — clients never see the stored
+key, so a blank field means "unchanged" — and sending a new value replaces
+it. To remove a stored key, send `clear_ssh_key: true` (default `false`),
+which clears it regardless; combining `clear_ssh_key: true` with a
+non-empty `ssh_key` is rejected with `400 INVALID_CLUSTER`. The upsert echo
+reports the stored state via `ssh_key_set`.
 `POST /api/runs` accepts `cluster_id`: the run then stages its workdir to
 the remote host (tar over stdio — no rsync), launches it detached (own
 session via `setsid`, with `nohup` fallback) so the launch call returns

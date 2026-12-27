@@ -17,7 +17,7 @@ use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
 use super::models::{self, SqlPlaceholder};
-use super::sql::{quota as quota_sql, runs as run_sql};
+use super::sql::{clusters as cluster_sql, quota as quota_sql, runs as run_sql};
 use super::{Paginated, Pagination, StorageBackend};
 
 /// Global PostgreSQL connection pool.
@@ -2575,10 +2575,14 @@ impl StorageBackend for PostgresBackend {
             .map_err(|e| e.to_string())
     }
 
-    async fn save_cluster(&self, cluster: &models::ClusterRow) -> Result<(), String> {
-        sqlx::query(
-            "INSERT INTO clusters (id, name, ssh_host, ssh_port, ssh_user, ssh_key, scheduler, remote_dir, enabled, created_at)              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)              ON CONFLICT(id) DO UPDATE SET name = EXCLUDED.name, ssh_host = EXCLUDED.ssh_host,              ssh_port = EXCLUDED.ssh_port, ssh_user = EXCLUDED.ssh_user, ssh_key = EXCLUDED.ssh_key,              scheduler = EXCLUDED.scheduler, remote_dir = EXCLUDED.remote_dir, enabled = EXCLUDED.enabled",
-        )
+    async fn save_cluster(
+        &self,
+        cluster: &models::ClusterRow,
+        clear_ssh_key: bool,
+    ) -> Result<(), String> {
+        sqlx::query(sqlx::AssertSqlSafe(cluster_sql::cluster_upsert_sql(
+            SqlPlaceholder::DollarNumber,
+        )))
         .bind(&cluster.id)
         .bind(&cluster.name)
         .bind(&cluster.ssh_host)
@@ -2589,6 +2593,7 @@ impl StorageBackend for PostgresBackend {
         .bind(&cluster.remote_dir)
         .bind(cluster.enabled)
         .bind(&cluster.created_at)
+        .bind(i64::from(clear_ssh_key))
         .execute(&self.pool)
         .await
         .map_err(|e| e.to_string())?;

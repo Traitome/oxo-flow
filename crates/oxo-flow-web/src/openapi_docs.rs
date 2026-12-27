@@ -260,7 +260,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "POST",
         path: "/api/clusters",
         summary: "Create or update a cluster connection",
-        description: "Creates or updates (upserts by id) a cluster connection after validating its definition (admin-only outside personal mode).",
+        description: "Creates or updates (upserts by id) a cluster connection after validating its definition (admin-only outside personal mode). On update, omitting `ssh_key` (or sending a blank value) keeps the stored key; `clear_ssh_key: true` removes it; combining `clear_ssh_key` with a non-empty `ssh_key` answers `400 INVALID_CLUSTER`. The response reports `ssh_key_set` for the stored state.",
     },
     OperationDoc {
         method: "DELETE",
