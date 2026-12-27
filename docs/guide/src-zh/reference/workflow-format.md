@@ -958,7 +958,7 @@ max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001, gb_secon
 | `gb_second_rate` | Number | No | 每累计 GB 秒成本（逐规则求和 `max_rss_bytes / 1e9 * wall_time_secs`） |
 | `on_unknown` | String | 否 | 无法计算累计值时的行为——`"refuse"`（默认，失败关闭）或 `"report"`。任何其他值都在校验时被拒绝（加载时配置错误，指明两个合法取值），绝不会被静默当作 `"report"` |
 
-声明 `max_cost` 时至少一个费率存在且**严格为正**。`0` 费率可与正费率*并存*（该指标贡献 `0`），但缺失费率表示该指标**不定价**；只有 `0` 费率的预算被拒绝——它永远累计为 `0`，绝不会触发。整张表在加载时校验（与 `max_threads`/`max_memory` 相同），因此 `validate`、`lock`、`lint`、`run`、`dry-run`、集群路径和 Web 准入都以相同消息拒绝畸形的预算。
+声明 `max_cost` 时至少一个费率存在且**严格为正**。`0` 费率可与正费率*并存*（该指标贡献 `0`），但缺失费率表示该指标**不定价**；只有 `0` 费率的预算被拒绝——它永远累计为 `0`，绝不会触发。整张表在加载时校验（与 `max_threads`/`max_memory` 相同），因此 `validate`、`lock`、`lint`、`run`、`dry-run`、集群路径和 Web 准入都以相同消息拒绝畸形的预算。`max_cost` 内的未知键（内联表、点分键或 `[resource_budget.max_cost]` 子表）与其他表一样以 `E017` 和拼写建议被拒绝。
 
 成本按用户声明费率计算——绝不使用供应商账单——仅针对本次调用实际执行的规则：
 

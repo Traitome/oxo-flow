@@ -13186,3 +13186,23 @@ fn max_cost_is_validated_at_config_load() {
     );
     assert!(WorkflowConfig::parse(&ok).is_ok());
 }
+
+#[test]
+fn max_cost_rejects_unknown_keys_via_e017() {
+    // Issue #1772: the unknown-key gate descends into `[resource_budget].max_cost`
+    // so a typo'd field is an E017 parse error, not a silently dropped key.
+    let toml = format!(
+        "{MINIMAL_WORKFLOW}\n[resource_budget]\nmax_cost = {{ amount = 5.0, currency = \"USD\", cpu_second_rate = 0.001, on_unkonwn = \"report\" }}\n"
+    );
+    let err = WorkflowConfig::parse(&toml)
+        .map(|_| ())
+        .expect_err("an unknown key inside max_cost must fail E017");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("E017")
+            && msg.contains("on_unkonwn")
+            && msg.contains("[resource_budget].max_cost")
+            && msg.contains("on_unknown"),
+        "parse must report E017 with the did-you-mean suggestion: {msg}"
+    );
+}
