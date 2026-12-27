@@ -1110,7 +1110,7 @@ GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 | `progress` | `{round, max_rounds, step, tool, elapsed_ms, prompt_tokens, completion_tokens}` | 结构化循环进度，在每个阶段边界发出：`step` 为 `plan`、`generate`、`tool`（`tool` 指出正在运行的工具）或 `validate`。`elapsed_ms` 从循环开始计时；token 数累计。客户端据此区分“慢”与“死”。仅流水线模式。 |
 | `tool_call` | `{name, args}` | 模型请求有依据的工具调用。仅流水线模式。 |
 | `tool_result` | `{name, summary}` | 工具完成；`summary` 是截断预览（错误也在这里传递）。仅流水线模式。 |
-| `text` | `{chunk}` | 一轮完整响应（未实现 token 级流式输出）。`chat` 模式下携带整个纯文本回复。 |
+| `text` | `{chunk}` | 一轮完整响应（未实现 token 级流式输出）。流水线模式会在助手随工具调用返回的叙述文本（位于 `executing tools` 状态之前）以及最终回复时发出；`chat` 模式下携带整个纯文本回复。 |
 | `action` | `{action_type, data}` | 结构化操作——`pipeline_ready` 携带已验证 TOML 及验证结果。仅流水线模式；聊天轮次绝不发出。 |
 | `error` | `{code, message}` | 终态失败（`CHAT_ERROR`、`AI_NOT_CONFIGURED`、`EMPTY_MESSAGE`）。流水线模式下循环中止，其记录以 `outcome: "Failed"` 和原因归档。 |
 | `done` | `{session_id, mode, rounds, prompt_tokens, completion_tokens}` / `{session_id, mode: "chat", message}` | 终态成功标记。流水线模式：始终在 `action` 后发送，客户端在此停止读取。聊天模式：`message` 重复完整回复（因此丢失 `text` 帧不会留下空气泡），并省略 token 计数。提前的 `EMPTY_MESSAGE` / `AI_NOT_CONFIGURED` 错误路径也以 `{session_id, mode}` 结束。 |

@@ -214,13 +214,28 @@ impl Orchestrator {
             {
                 // Record assistant's tool call request, preserving any
                 // reasoning content that must be echoed back on later turns
-                // (DeepSeek-style reasoning models require this).
+                // (DeepSeek-style reasoning models require this) and the
+                // prose the model wrote alongside the tool calls (issue
+                // #1749: dropping it weakened multi-round coherence and left
+                // transcripts incomplete).
+                let prose = response
+                    .content
+                    .as_deref()
+                    .filter(|text| !text.trim().is_empty());
                 let rc = response.reasoning_content.as_deref().unwrap_or("");
-                messages.push(Message::assistant_with_tools_and_reasoning(
+                messages.push(Message::assistant_with_tools_reasoning_content(
+                    prose.unwrap_or(""),
                     tool_calls.clone(),
                     rc,
                 ));
 
+                // Surface the narration before the tool status so chat SSE,
+                // CLI rendering, and the archived transcript include it.
+                if let Some(text) = prose
+                    && let Some(sink) = &mut sink
+                {
+                    sink(AgentEvent::Text(text.to_string()));
+                }
                 if let Some(sink) = &mut sink {
                     sink(AgentEvent::Status("executing tools".into()));
                 }
@@ -1871,6 +1886,158 @@ mod tests {
         assert!(
             progress.iter().any(|p| p.step == "validate"),
             "missing validate progress: {progress:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn tool_call_round_prose_is_kept_in_transcript_and_streamed_before_status() {
+        // Issue #1749: a model turn that narrates a plan alongside tool calls
+        // used to lose the prose — the assistant message was recorded with an
+        // empty content and no `Text` event reached the sink. The prose must
+        // survive into the next provider call's history AND stream to the
+        // sink before the `executing tools` status.
+        use crate::scripted::{ScriptedBackend, ScriptedTurn};
+        use crate::types::{MessageRole, ToolCall};
+
+        let prose = "Let me check the tool registry before writing the pipeline.";
+        let backend = ScriptedBackend::new(vec![
+            ScriptedTurn {
+                content: Some(prose.into()),
+                tool_calls: Some(vec![ToolCall {
+                    id: "tc-1".into(),
+                    name: "read_only_tool".into(),
+                    arguments: "{}".into(),
+                }]),
+                error: None,
+                delay_ms: 0,
+                finish_reason: None,
+            },
+            ScriptedTurn::content("```toml\n[tool]\n```"),
+        ]);
+        let orch = Orchestrator::new(AiProvider::Scripted(backend.clone()), 3);
+        let ctx = tool_registry_with_read_only_tool();
+
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<AgentEvent>::new()));
+        let events_for_sink = events.clone();
+        let outcome = orch
+            .execute_with_sink(
+                &FenceAgent,
+                &ctx,
+                Some(&mut move |e| events_for_sink.lock().unwrap().push(e)),
+                None,
+            )
+            .await
+            .expect("scripted run succeeds");
+        assert!(outcome.success);
+
+        // The second provider call must carry the narrated prose on the
+        // assistant tool-call turn.
+        let calls = backend.observed_calls().await;
+        assert_eq!(calls.len(), 2, "one provider call per round");
+        let assistant_turn = calls[1]
+            .iter()
+            .find(|m| m.role == MessageRole::Assistant && m.tool_calls.is_some())
+            .expect("tool-call assistant turn present in the second call");
+        assert_eq!(
+            assistant_turn.content, prose,
+            "assistant tool-call turn must echo the returned prose"
+        );
+        assert_eq!(
+            assistant_turn.tool_calls.as_ref().map(Vec::len),
+            Some(1),
+            "tool calls stay on the same turn as the prose"
+        );
+
+        // The sink saw the prose as a Text event BEFORE `executing tools`.
+        let events = events.lock().unwrap();
+        let text_idx = events
+            .iter()
+            .position(|e| matches!(e, AgentEvent::Text(t) if t == prose))
+            .unwrap_or_else(|| panic!("missing Text event for tool-round prose: {events:?}"));
+        let status_idx = events
+            .iter()
+            .position(|e| matches!(e, AgentEvent::Status(s) if s == "executing tools"))
+            .expect("executing tools status present");
+        assert!(
+            text_idx < status_idx,
+            "prose Text event must precede the executing tools status: {events:?}"
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::Text(t) if t == "```toml\n[tool]\n```")),
+            "the final reply is still streamed"
+        );
+
+        // The archived transcript carries the prose too (SessionMessage keeps
+        // a content preview with has_tool_calls set).
+        assert!(
+            outcome.session.messages.iter().any(|m| {
+                m.role == "assistant" && m.content_preview == prose && m.has_tool_calls
+            }),
+            "archived transcript must include the tool-round prose: {:?}",
+            outcome.session.messages
+        );
+    }
+
+    #[tokio::test]
+    async fn whitespace_only_tool_round_content_is_dropped() {
+        // Whitespace-only content is not prose: it must not become an empty
+        // Text event nor leak whitespace into the assistant tool-call turn.
+        use crate::scripted::{ScriptedBackend, ScriptedTurn};
+        use crate::types::{MessageRole, ToolCall};
+
+        let backend = ScriptedBackend::new(vec![
+            ScriptedTurn {
+                content: Some("   \n\t ".into()),
+                tool_calls: Some(vec![ToolCall {
+                    id: "tc-1".into(),
+                    name: "read_only_tool".into(),
+                    arguments: "{}".into(),
+                }]),
+                error: None,
+                delay_ms: 0,
+                finish_reason: None,
+            },
+            ScriptedTurn::content("```toml\n[tool]\n```"),
+        ]);
+        let orch = Orchestrator::new(AiProvider::Scripted(backend.clone()), 3);
+        let ctx = tool_registry_with_read_only_tool();
+
+        let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::<AgentEvent>::new()));
+        let events_for_sink = events.clone();
+        let outcome = orch
+            .execute_with_sink(
+                &FenceAgent,
+                &ctx,
+                Some(&mut move |e| events_for_sink.lock().unwrap().push(e)),
+                None,
+            )
+            .await
+            .expect("scripted run succeeds");
+        assert!(outcome.success);
+
+        let calls = backend.observed_calls().await;
+        let assistant_turn = calls[1]
+            .iter()
+            .find(|m| m.role == MessageRole::Assistant && m.tool_calls.is_some())
+            .expect("tool-call assistant turn present in the second call");
+        assert!(
+            assistant_turn.content.is_empty(),
+            "whitespace-only content must be stored as empty: {:?}",
+            assistant_turn.content
+        );
+
+        let events = events.lock().unwrap();
+        let status_idx = events
+            .iter()
+            .position(|e| matches!(e, AgentEvent::Status(s) if s == "executing tools"))
+            .expect("executing tools status present");
+        assert!(
+            !events[..status_idx]
+                .iter()
+                .any(|e| matches!(e, AgentEvent::Text(t) if t.trim().is_empty())),
+            "no whitespace-only Text event may precede the tool status: {events:?}"
         );
     }
 

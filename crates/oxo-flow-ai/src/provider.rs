@@ -6514,6 +6514,62 @@ mod tests {
         assert_eq!(msgs[3]["reasoning_content"], "step by step");
     }
 
+    #[test]
+    fn tool_call_turn_keeps_prose_on_all_three_wire_serializers() {
+        // Issue #1749: when the model narrates a plan alongside tool calls,
+        // every serializer must keep BOTH the assistant prose and the tool
+        // call on the assistant turn (Anthropic: a text block before the
+        // tool_use blocks; OpenAI/Ollama: `content` plus `tool_calls`).
+        let prose = "Checking the knowledge base for exact tool pins.";
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("make a pipeline"),
+            Message::assistant_with_tools_reasoning_content(
+                prose,
+                vec![ToolCall {
+                    id: "call_1".into(),
+                    name: "lookup_tool".into(),
+                    arguments: r#"{"query":"fastqc"}"#.into(),
+                }],
+                "reasoning step",
+            ),
+            Message::tool("call_1", "lookup_tool", "found 8"),
+        ];
+
+        // Anthropic: text block first, then the tool_use block.
+        let (_system, anthropic) = to_anthropic_messages(&messages);
+        let assistant = &anthropic[1];
+        assert_eq!(assistant["role"], "assistant");
+        let blocks = assistant["content"].as_array().unwrap();
+        assert_eq!(
+            blocks.len(),
+            2,
+            "one text block + one tool_use block: {blocks:#?}"
+        );
+        assert_eq!(blocks[0]["type"], "text");
+        assert_eq!(blocks[0]["text"], prose);
+        assert_eq!(blocks[1]["type"], "tool_use");
+        assert_eq!(blocks[1]["id"], "call_1");
+        assert_eq!(blocks[1]["name"], "lookup_tool");
+
+        // OpenAI: content and tool_calls on the same assistant message.
+        let openai = OpenAiBackend::new("k".into(), None, None)
+            .expect("build openai test backend")
+            .build_body(&messages, &[]);
+        let msgs = openai["messages"].as_array().unwrap();
+        assert_eq!(msgs[2]["role"], "assistant");
+        assert_eq!(msgs[2]["content"], prose);
+        assert_eq!(msgs[2]["tool_calls"][0]["id"], "call_1");
+        assert_eq!(msgs[2]["reasoning_content"], "reasoning step");
+
+        // Ollama: content plus tool_calls.
+        let ollama = build_ollama_body(&messages, &[], "llama3", None);
+        let msgs = ollama["messages"].as_array().unwrap();
+        assert_eq!(msgs[2]["role"], "assistant");
+        assert_eq!(msgs[2]["content"], prose);
+        assert_eq!(msgs[2]["tool_calls"][0]["function"]["name"], "lookup_tool");
+    }
+
     // ── Resolved-config-chain provider construction (RB-14) ───────────────
 
     /// A resolved chain config with an explicit provider/model selection —

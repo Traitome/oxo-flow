@@ -2,7 +2,8 @@
 //!
 //! The web chat forwards these over SSE; the CLI passes `None` and sees no
 //! behavior change. Text events carry complete round responses (the agent
-//! loop is full-response; token-level streaming is not implemented).
+//! loop is full-response; token-level streaming is not implemented) —
+//! including prose the model returns alongside tool calls (issue #1749).
 
 use serde::Serialize;
 
@@ -41,7 +42,9 @@ pub enum AgentEvent {
     ToolCall { name: String, args: String },
     /// A tool call finished; `summary` is a truncated preview.
     ToolResult { name: String, summary: String },
-    /// The model returned text this round (complete response).
+    /// The model returned text this round (complete response) — including
+    /// prose returned alongside tool calls, emitted before the
+    /// `executing tools` status (issue #1749).
     Text(String),
     /// A structured action the caller may act on (reserved).
     Action(String, serde_json::Value),
@@ -51,3 +54,41 @@ pub enum AgentEvent {
 
 /// Sink receiving orchestrator events (mutable, single-threaded by the loop).
 pub type AgentEventSink = dyn FnMut(AgentEvent) + Send;
+
+/// Append one round's text to a multi-round buffer, keeping rounds on
+/// separate lines.
+///
+/// `AgentEvent::Text` carries a complete round response and a generation
+/// emits several — narrated tool-call rounds (issue #1749) and validation
+/// retries. The line-anchored fence scan in `extract_toml` requires a fence
+/// opener to start a line, so concatenating a round that lacks a trailing
+/// newline with a following round that opens a ```toml fence would glue
+/// prose to the fence. Every accumulator that buffers rounds across
+/// `Text` events uses this instead of a bare `push_str`.
+pub fn append_text_round(buf: &mut String, chunk: &str) {
+    if !buf.is_empty() && !buf.ends_with('\n') {
+        buf.push('\n');
+    }
+    buf.push_str(chunk);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn append_text_round_keeps_rounds_on_their_own_lines() {
+        let mut buf = String::new();
+        append_text_round(&mut buf, "first round");
+        assert_eq!(buf, "first round");
+
+        // A following round that opens a fence must start on its own line.
+        append_text_round(&mut buf, "```toml\n[workflow]\n```");
+        assert_eq!(buf, "first round\n```toml\n[workflow]\n```");
+
+        // A round already ending in a newline is not padded further.
+        let mut buf = String::from("done\n");
+        append_text_round(&mut buf, "next");
+        assert_eq!(buf, "done\nnext");
+    }
+}
