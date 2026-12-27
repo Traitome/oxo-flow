@@ -268,3 +268,41 @@ test('advanced save shows the structured server error on rejection', async ({ pa
   expect(writes.user).toHaveLength(1);
   expect(writes.userBodies[0].provider).toBe('claude');
 });
+
+test('successful advanced save shows a dedicated confirmation, not the button label', async ({ page }) => {
+  await mockMode(page, 'team');
+  await mockRole(page, 'user');
+  captureWrites(page, {
+    sharedGet: MASKED_SHARED_CONFIG,
+    userGet: USER_CLAUDE_CONFIG,
+    userResponse: { status: 'updated', provider: 'claude', applied_to_runtime: false, disabled_by_env: false },
+  });
+
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Save advanced options' }).click();
+
+  const successBar = page.locator('.result-bar.success');
+  await expect(successBar).toBeVisible();
+  await expect(successBar).toContainText('Advanced options saved');
+  await expect(successBar).not.toContainText('Save advanced options');
+});
+
+test('zh locale localizes the provider option labels while keeping their values', async ({ page }) => {
+  await mockMode(page, 'team');
+  await mockRole(page, 'user');
+  captureWrites(page, {
+    sharedGet: MASKED_SHARED_CONFIG,
+    // Provider "disabled" so the selected option's zh text ("已禁用") is visible.
+    userGet: { user_config: { ...USER_CLAUDE_CONFIG.user_config, provider: 'disabled' }, configured: true, disabled_by_env: false },
+  });
+  await page.addInitScript(() => localStorage.setItem('oxo_lang', 'zh'));
+
+  await page.goto('/settings');
+  const provider = page.locator('#settings-ai-provider');
+  await expect(provider).toHaveValue('disabled');
+  expect(await provider.locator('option').evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value)))
+    .toEqual(['openai', 'deepseek', 'claude', 'ollama', 'disabled']);
+  await expect(provider.locator('option:checked')).toHaveText('已禁用');
+  await expect(page.locator('#settings-ai-provider').locator('option[value="ollama"]')).toHaveText('Ollama（本地）');
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toBeVisible();
+});

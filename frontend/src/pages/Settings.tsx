@@ -22,11 +22,11 @@ const DEFAULT_QUOTA: QuotaFormState = {
 // Values the provider <select> can render; a loaded provider outside this
 // set would leave the control blank for the caller.
 const PROVIDER_OPTIONS = [
-  { value: 'openai', label: 'OpenAI / DeepSeek / Groq' },
-  { value: 'deepseek', label: 'DeepSeek (native)' },
-  { value: 'claude', label: 'Claude (Anthropic)' },
-  { value: 'ollama', label: 'Ollama (local)' },
-  { value: 'disabled', label: 'Disabled' },
+  { value: 'openai', labelKey: 'settings.ai.providerOption.openai' },
+  { value: 'deepseek', labelKey: 'settings.ai.providerOption.deepseek' },
+  { value: 'claude', labelKey: 'settings.ai.providerOption.claude' },
+  { value: 'ollama', labelKey: 'settings.ai.providerOption.ollama' },
+  { value: 'disabled', labelKey: 'settings.ai.providerOption.disabled' },
 ] as const;
 
 /** Map a provider name onto a `<select>` value; '' when it is not one. */
@@ -266,7 +266,7 @@ export default function Settings() {
         auto_retry_enabled: adv.auto_retry_enabled,
         max_correction_rounds: adv.max_correction_rounds,
       });
-      setNotice(t('settings.ai.saveAdvanced'));
+      setNotice(t('settings.ai.saveAdvancedSuccess'));
     } catch (err: unknown) {
       // Surface the structured server error in the same result bar the
       // primary Save uses instead of a generic one-line notice.
@@ -345,7 +345,7 @@ export default function Settings() {
                 <select id="settings-ai-provider" value={provider} onChange={(e) => setProvider(e.target.value)}
                   className="search-input" style={{ width: '100%' }}>
                   {PROVIDER_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>{option.label}</option>
+                    <option key={option.value} value={option.value}>{t(option.labelKey)}</option>
                   ))}
                 </select>
               </div>
