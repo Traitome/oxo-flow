@@ -1009,11 +1009,33 @@ pub async fn test_ai_config(
 // AI Config - Three-tier priority
 // ---------------------------------------------------------------------------
 
+/// Pick the row the startup restore activates (issue #1778).
+///
+/// Only personal mode has the pseudo-user `"default"` row whose private AI
+/// config IS the single-user runtime configuration; there the row outranks
+/// the server tier (falling back to the server row when absent). Every
+/// other mode (team/hpc) reads ONLY the server row (`user_id IS NULL`): a
+/// real user literally named `default` must never become the shared runtime
+/// provider after a restart.
+fn choose_restore_row(
+    mode: &str,
+    default_row: Option<models::AiProviderConfigRow>,
+    server_row: Option<models::AiProviderConfigRow>,
+) -> Option<models::AiProviderConfigRow> {
+    if mode == "personal" {
+        default_row.or(server_row)
+    } else {
+        server_row
+    }
+}
+
 /// Restore the AI registry from the DB-persisted config at startup.
 ///
-/// Env vars (via `init_from_env`) take precedence; the DB tier (user row,
-/// then server row) fills in when env did not configure a provider. Without
-/// this, a key saved through the settings UI would be lost on restart.
+/// Env vars (via `init_from_env`) take precedence; the DB tier fills in
+/// when env did not configure a provider. Without this, a key saved through
+/// the settings UI would be lost on restart. Personal mode prefers the
+/// pseudo-user `"default"` row (then the server row); team/hpc modes read
+/// only the server row (`user_id IS NULL`) — see [`choose_restore_row`].
 pub async fn restore_ai_config_from_db() {
     // Startup restoration is best-effort: an uninitialized database leaves
     // env/default resolution in control rather than blocking server boot.
@@ -1027,16 +1049,26 @@ pub async fn restore_ai_config_from_db() {
     if oxo_flow_ai::provider::env_value_is_set(env_provider.as_deref()) {
         return;
     }
-    let user_row = backend
-        .get_ai_provider_config(Some("default"))
-        .await
-        .ok()
-        .flatten();
-    let row = match user_row {
-        Some(row) => Some(row),
-        None => backend.get_ai_provider_config(None).await.ok().flatten(),
+    // Issue #1778: only personal mode reads the pseudo-user `"default"` row;
+    // team/hpc modes read the server row alone.
+    let mode = crate::server::running_mode();
+    let default_row = if mode == "personal" {
+        backend
+            .get_ai_provider_config(Some("default"))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
     };
-    let Some(row) = row else { return };
+    let server_row = if default_row.is_none() {
+        backend.get_ai_provider_config(None).await.ok().flatten()
+    } else {
+        None
+    };
+    let Some(row) = choose_restore_row(mode, default_row, server_row) else {
+        return;
+    };
     let stored_key = row.api_key.clone().unwrap_or_default();
     // Keyless providers (Ollama/disabled) restore without a credential and
     // IGNORE any residual key — it may be a stale other-vendor credential or
@@ -1793,10 +1825,64 @@ pub async fn knowledge_skills(
 #[cfg(test)]
 mod tests {
     use super::{
-        ai_config_fields, ai_reconfigure_failed_error, pinned_test_response, probe_ai_provider,
-        provider_init_error, reject_config_update_when_pinned, runtime_api_key, runtime_optional,
+        ai_config_fields, ai_reconfigure_failed_error, choose_restore_row, pinned_test_response,
+        probe_ai_provider, provider_init_error, reject_config_update_when_pinned, runtime_api_key,
+        runtime_optional,
     };
     use axum::http::StatusCode;
+
+    fn restore_row(provider: &str, user_id: Option<&str>) -> super::models::AiProviderConfigRow {
+        super::models::AiProviderConfigRow {
+            id: format!("row-{provider}"),
+            user_id: user_id.map(str::to_string),
+            provider: provider.to_string(),
+            api_key: None,
+            api_url: None,
+            model: None,
+            search_enabled: 1,
+            monitor_enabled: 0,
+            auto_retry_enabled: 0,
+            max_correction_rounds: 0,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn choose_restore_row_reads_the_default_row_only_in_personal_mode() {
+        // Issue #1778: a team-mode user literally named `default` owns a
+        // private row that must never become the shared runtime provider on
+        // restart; team/hpc restore reads only the server (`user_id IS NULL`)
+        // row. Personal mode keeps its `"default"` preference.
+        let default_row = || Some(restore_row("openai", Some("default")));
+        let server_row = || Some(restore_row("claude", None));
+
+        // Team with both rows → the server row wins.
+        let picked =
+            choose_restore_row("team", default_row(), server_row()).expect("server row selected");
+        assert_eq!(picked.provider, "claude");
+        assert_eq!(picked.user_id, None);
+
+        // HPC behaves like team.
+        let picked =
+            choose_restore_row("hpc", default_row(), server_row()).expect("server row selected");
+        assert_eq!(picked.provider, "claude");
+
+        // Team with only the user row → nothing restores.
+        assert!(choose_restore_row("team", default_row(), None).is_none());
+
+        // Personal with both rows → the `"default"` row wins.
+        let picked = choose_restore_row("personal", default_row(), server_row())
+            .expect("default row selected");
+        assert_eq!(picked.provider, "openai");
+        assert_eq!(picked.user_id.as_deref(), Some("default"));
+
+        // Personal with only the server row → the server fallback stays.
+        let picked =
+            choose_restore_row("personal", None, server_row()).expect("server fallback selected");
+        assert_eq!(picked.provider, "claude");
+        assert!(choose_restore_row("personal", None, None).is_none());
+    }
 
     /// Task-7c M-1: the probe's documented contract is that no endpoint URL
     /// (or upstream body) is ever returned. `AiError`'s Display carries both

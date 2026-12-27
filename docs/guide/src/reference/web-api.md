@@ -2090,7 +2090,9 @@ The bundled Settings page's primary **Save** is role/state-aware: an admin
 and then syncs the acting user's private row through
 `PUT /api/ai/config/user` — because `provider_for()` prefers a private row
 for that caller's requests, and personal mode's startup restore prefers the
-pseudo-user `"default"` row. The server save itself also mirrors the shared
+pseudo-user `"default"` row (team/hpc modes read only the server row —
+`user_id IS NULL` — so a user named `default` never becomes the shared
+runtime provider on restart). The server save itself also mirrors the shared
 values into the acting user's row (the personal-mode `"default"` row, or a
 team admin's private row), preserving that row's advanced toggles, so the
 two tiers agree immediately after a shared save (API-only clients get the
