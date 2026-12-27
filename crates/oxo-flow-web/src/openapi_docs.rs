@@ -554,7 +554,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "POST",
         path: "/api/runs/{id}/clean",
         summary: "Clean a run's chunk files and stale state",
-        description: "Runs the CLI `clean` command against the run workdir (chunk files and stale state); quick, synchronous, with output echoed.",
+        description: "Runs the CLI `clean` command against the run workdir (declared outputs, chunk files and stale state); quick, synchronous, with output echoed. Terminal runs only: a non-terminal run, a terminal run whose workdir is held by another live run, or a workdir locked by an active oxo-flow process answers `409 RUN_NOT_TERMINAL`.",
     },
     OperationDoc {
         method: "GET",

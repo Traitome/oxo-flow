@@ -2474,6 +2474,20 @@ used by fork/import does not write revision rows; fork/import copies carry
 POST /api/runs/{id}/clean              # CLI clean on the run's workdir
 POST /api/runs/{id}/resume-checkpoint  # CLI resume from .oxo-flow/checkpoint.json
 ```
+`clean` is **terminal-only and never overridable from the web**: it deletes
+the workflow's declared outputs in the run workdir, and the endpoint spawns
+the CLI with `--force` (without it `clean` defaults to a dry-run listing), so
+the safety guard is the web layer's own. A non-terminal run (`queued`,
+`running`, `paused`) answers `409 RUN_NOT_TERMINAL` (the same code and shape
+as retry), and so does a terminal run whose workdir is currently held by
+**another** live run — a retry / resume-checkpoint / apply-repair successor
+reuses its predecessor's workdir, so the terminal predecessor is refused while
+that successor is live — or by a live non-web `oxo-flow` process holding the
+workdir lock. If the spawned CLI still reports the workdir locked (a `run`
+acquired the lock between the pre-checks and the spawn), the refusal maps to
+the same structured `409 RUN_NOT_TERMINAL` instead of a `200` with a non-zero
+`exit_code`. A terminal idle run answers `200` with the CLI output echoed.
+
 `resume-checkpoint` continues an unfinished run in place as a NEW run row
 (`{"max_jobs": 2}` optional). It spawns the CLI's `resume`, which re-attaches
 to the scheduler jobs the checkpoint records through the profile the original

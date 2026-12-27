@@ -1212,6 +1212,8 @@ POST /api/pipelines/{id}/rollback         # {"revision_id": ...} — restore
 POST /api/runs/{id}/clean              # CLI clean on the run's workdir
 POST /api/runs/{id}/resume-checkpoint  # CLI resume from .oxo-flow/checkpoint.json
 ```
+`clean` **仅限终态运行，且 Web 界面绝不可覆盖这一限制**：它会删除运行工作目录中工作流声明的输出，而端点以 `--force` 启动 CLI（不加时 `clean` 默认为 dry-run 列表），因此安全守卫由 Web 层自行完成。非终态运行（`queued`、`running`、`paused`）返回 `409 RUN_NOT_TERMINAL`（与 retry 相同的错误码与结构）；终态运行若其工作目录当前被**另一个**活跃运行占用（retry / resume-checkpoint / apply-repair 后继复用前驱的工作目录，因此在该后继活跃期间前驱被拒绝），或被持有工作目录锁的活跃非 Web `oxo-flow` 进程占用，同样返回该 `409`。若启动的 CLI 仍报告工作目录已锁定（某个 `run` 在预检与启动之间取得了锁），该拒绝也会映射为同一个结构化 `409 RUN_NOT_TERMINAL`，而不是带非零 `exit_code` 的 `200`。终态且空闲的运行返回 `200`，并回显 CLI 输出。
+
 `resume-checkpoint` 通过一个**新**运行行原地继续未完成的运行（可选 `{"max_jobs": 2}`）。它启动 CLI 的 `resume`，通过原集群运行记录的 profile，重新连接检查点中记录的调度器作业：等待活跃作业并采纳已验证成功。端点有意不传 `--abandon-jobs`，因此 Web 界面绝不会取消记录的作业；如果记录了未结算作业且没有可用 profile，启动的恢复会失败关闭（该行以 `failed` 结束），而不是重复工作。两者都像其他运行端点一样检查所有权。
 
 ## Webhooks {#webhooks}

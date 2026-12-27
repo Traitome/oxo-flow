@@ -1517,6 +1517,21 @@ impl StorageBackend for SqliteBackend {
         .map_err(|e| e.to_string())
     }
 
+    async fn live_run_for_workdir(
+        &self,
+        workdir: &str,
+        exclude_run_id: &str,
+    ) -> Result<Option<String>, String> {
+        sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(run_sql::live_run_for_workdir_sql(
+            SqlPlaceholder::QuestionMark,
+        )))
+        .bind(workdir)
+        .bind(exclude_run_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())
+    }
+
     async fn list_runs(
         &self,
         user_id: &str,
@@ -4566,6 +4581,89 @@ mod workdir_guard_tests {
             .await
             .expect_err("missing pipeline id must be rejected");
         assert!(err.contains("pipeline_id"), "{err}");
+    }
+
+    /// `live_run_for_workdir` finds the live successor sharing a terminal
+    /// predecessor's workdir, ignores the excluded run itself, and only
+    /// reports live (`queued`/`running`/`paused`) rows.
+    #[tokio::test]
+    async fn live_run_for_workdir_reports_the_other_live_successor() {
+        let backend = SqliteBackend::new("sqlite::memory:")
+            .await
+            .expect("in-memory backend");
+        backend.init().await.expect("schema init");
+        let pool = backend.inner_pool();
+
+        // Terminal predecessor and live successor share one workdir — the
+        // retry / resume-checkpoint / apply-repair shape.
+        assert!(
+            backend
+                .create_run_if_workdir_idle(&row("pred", "completed", "/shared"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            backend
+                .create_run_if_workdir_idle(&row("succ", "running", "/shared"))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            backend
+                .live_run_for_workdir("/shared", "pred")
+                .await
+                .unwrap(),
+            Some("succ".to_string()),
+            "the terminal predecessor must see its live successor"
+        );
+        assert_eq!(
+            backend
+                .live_run_for_workdir("/shared", "succ")
+                .await
+                .unwrap(),
+            None,
+            "a live run excluding itself has no other live run on the workdir"
+        );
+        // A different workdir never matches.
+        assert_eq!(
+            backend
+                .live_run_for_workdir("/elsewhere", "pred")
+                .await
+                .unwrap(),
+            None
+        );
+
+        // Every live status counts; terminal successors do not.
+        for status in ["queued", "paused"] {
+            sqlx::query("UPDATE runs SET status = ? WHERE id = 'succ'")
+                .bind(status)
+                .execute(pool)
+                .await
+                .unwrap();
+            assert_eq!(
+                backend
+                    .live_run_for_workdir("/shared", "pred")
+                    .await
+                    .unwrap(),
+                Some("succ".to_string()),
+                "status {status} is live"
+            );
+        }
+        for status in ["completed", "failed", "cancelled"] {
+            sqlx::query("UPDATE runs SET status = ? WHERE id = 'succ'")
+                .bind(status)
+                .execute(pool)
+                .await
+                .unwrap();
+            assert_eq!(
+                backend
+                    .live_run_for_workdir("/shared", "pred")
+                    .await
+                    .unwrap(),
+                None,
+                "status {status} is terminal and must not count as live"
+            );
+        }
     }
 }
 

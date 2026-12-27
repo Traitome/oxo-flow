@@ -1282,6 +1282,21 @@ impl StorageBackend for PostgresBackend {
         .map_err(|e| e.to_string())
     }
 
+    async fn live_run_for_workdir(
+        &self,
+        workdir: &str,
+        exclude_run_id: &str,
+    ) -> Result<Option<String>, String> {
+        sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(run_sql::live_run_for_workdir_sql(
+            SqlPlaceholder::DollarNumber,
+        )))
+        .bind(workdir)
+        .bind(exclude_run_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())
+    }
+
     async fn list_runs(
         &self,
         user_id: &str,
@@ -3561,6 +3576,78 @@ mod tests {
         .await
         .expect("count live runs");
         assert_eq!(live, 1, "only one live row may exist for the workdir");
+
+        backend.delete_user(&user.id).await.expect("cleanup user");
+    }
+
+    /// Live PostgreSQL: `live_run_for_workdir` reports the live successor
+    /// sharing a terminal predecessor's workdir and never the excluded row.
+    #[tokio::test]
+    async fn test_live_run_for_workdir_reports_the_other_live_successor() {
+        let Some(backend) = connect().await else {
+            return;
+        };
+        let user = backend
+            .create_user(&unique_username(), "user", None)
+            .await
+            .expect("create_user");
+        let shared_workdir = format!("/tmp/smoke-adm-live-{}", Uuid::new_v4().simple());
+
+        let mut pred = sample_run(&user.id);
+        pred.id = Uuid::new_v4().to_string();
+        pred.status = "completed".to_string();
+        pred.workdir = Some(shared_workdir.clone());
+        backend.create_run(&pred).await.expect("insert predecessor");
+
+        // No live successor yet.
+        assert_eq!(
+            backend
+                .live_run_for_workdir(&shared_workdir, &pred.id)
+                .await
+                .expect("lookup"),
+            None
+        );
+
+        let mut succ = sample_run(&user.id);
+        succ.id = Uuid::new_v4().to_string();
+        succ.status = "running".to_string();
+        succ.workdir = Some(shared_workdir.clone());
+        assert!(
+            backend
+                .create_run_if_workdir_idle(&succ)
+                .await
+                .expect("claim workdir"),
+            "the terminal predecessor must not hold the workdir slot"
+        );
+        assert_eq!(
+            backend
+                .live_run_for_workdir(&shared_workdir, &pred.id)
+                .await
+                .expect("lookup"),
+            Some(succ.id.clone()),
+            "the terminal predecessor must see its live successor"
+        );
+        assert_eq!(
+            backend
+                .live_run_for_workdir(&shared_workdir, &succ.id)
+                .await
+                .expect("lookup"),
+            None,
+            "a live run excluding itself has no other live run on the workdir"
+        );
+
+        backend
+            .record_run_terminal(&succ.id, "completed", "completed", "2026-01-01T00:06:00Z")
+            .await
+            .expect("finish successor");
+        assert_eq!(
+            backend
+                .live_run_for_workdir(&shared_workdir, &pred.id)
+                .await
+                .expect("lookup"),
+            None,
+            "a terminal successor no longer counts as live"
+        );
 
         backend.delete_user(&user.id).await.expect("cleanup user");
     }
