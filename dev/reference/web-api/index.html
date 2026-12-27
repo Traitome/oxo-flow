@@ -9132,7 +9132,9 @@ API keys and key prefixes are never returned.</p>
 <li><code>GET /api/ai/config/user</code> returns a row the caller saved themselves in
   full (it is their own configuration). When no per-user row exists, the
   endpoint mirrors the SHARED runtime; that mirrored <code>api_url</code> and <code>model</code>
-  are redacted for non-admins the same way.</li>
+  are redacted for non-admins the same way. Its <code>effective_configured</code> flag
+  is the caller-effective usability state (see below) and is computed from
+  the acting caller's own resolution, so it is never redacted.</li>
 <li><code>GET /api/ai/config/server</code> and <code>PUT /api/ai/config/server</code> stay
   admin-only (403 <code>ACCESS_DENIED</code> otherwise), as does the runtime-only
   <code>POST /api/ai/config</code>. <code>PUT /api/ai/config/user</code> is <strong>not</strong> admin-gated:
@@ -9150,7 +9152,19 @@ fallback candidates for that caller. A <code>disabled</code> row still falls bac
 the shared runtime. <code>GET /api/ai/config/user</code> derives <code>api_key_set</code> and
 <code>is_configured</code> from the decrypted non-blank credential (keyless <code>ollama</code>
 is configured without a key; <code>disabled</code> and an unusable key are not), and
-its no-row case mirrors the shared runtime with <code>api_key_set</code> false.
+its no-row case mirrors the shared runtime with <code>api_key_set</code> false. Its
+top-level <code>configured</code> field reports that stored-row state (the no-row
+mirror included; <code>false</code> under <code>OXO_FLOW_AI_PROVIDER=disabled</code>), whereas
+the additive <code>effective_configured</code> field answers whether a usable provider
+resolves for the acting caller right now — computed through the same
+per-user resolution <code>POST /api/chat/send</code> uses (<code>resolve_provider_for</code>:
+the caller's own usable row, else the shared runtime fallback, else Noop;
+the pin, a fail-closed keyless row, an unknown provider, or an
+unconfigured shared runtime all yield <code>false</code>). A <code>disabled</code> per-user row
+therefore reports <code>configured: false</code> while <code>effective_configured: true</code>
+when the shared runtime is usable, and a team non-admin's own saved key
+reports <code>effective_configured: true</code> while the shared runtime stays
+unconfigured.
 <code>GET /api/ai/config/server</code> reports <code>requires_reauth</code> true with an
 explanatory <code>message</code> when the stored row names a supported key-requiring
 provider whose credential is missing, blank, undecryptable, or whose
@@ -9229,7 +9243,14 @@ because startup restore skips such rows and the saved shared provider would
 be lost.</p>
 <p>A non-admin <code>user</code>/<code>viewer</code> writes only
 their own row through <code>PUT /api/ai/config/user</code> and never calls the
-admin-only runtime endpoint <code>POST /api/ai/config</code>. Both PUT responses carry
+admin-only runtime endpoint <code>POST /api/ai/config</code>. The bundled SPA gates
+its AI entry points (the Dashboard AI card and the chat composer on
+<code>/chat</code> and the editor assistant) on the caller-effective state through
+one shared helper: it reads <code>GET /api/ai/config/user</code> and prefers
+<code>effective_configured</code> (falling back to <code>configured</code> when the field is
+absent), falling back to the shared <code>is_configured</code> from
+<code>GET /api/ai/config</code> only when the user call fails, and disables the UI
+fail-closed (<code>false</code>) when both calls fail. Both PUT responses carry
 <code>{status, provider, applied_to_runtime, disabled_by_env}</code> — under
 <code>OXO_FLOW_AI_PROVIDER=disabled</code> the row persists while
 <code>applied_to_runtime</code> stays <code>false</code>, and the page reports the saved-but-
@@ -9266,8 +9287,10 @@ configuration tier and every runtime update. While it is set:</p>
 <li><code>GET /api/ai/config</code> and <code>GET /api/ai/config/effective</code> report
   <code>provider: "disabled"</code> / <code>is_configured: false</code>. The per-user and
   server reads add <code>disabled_by_env: true</code> and report the effective
-  <code>configured</code> as <code>false</code>; the stored row is still returned so the
-  Settings page can show what is saved.</li>
+  <code>configured</code> as <code>false</code> (the per-user read also reports
+  <code>effective_configured: false</code>, because the pin resolves every caller to
+  Noop); the stored row is still returned so the Settings page can show
+  what is saved.</li>
 <li>Generation, chat, explain, interpret, and optimize keep answering
   <code>503 AI_NOT_CONFIGURED</code>.</li>
 </ul>
