@@ -1711,6 +1711,20 @@ impl EngineConfig {
     pub fn protected_data_trees(&self) -> &[String] {
         self.protected_data_trees.as_deref().unwrap_or(&[])
     }
+    /// Reject `protected_data_trees` entries that are not workdir-relative
+    /// (issue #1764): an absolute path (`Path::join` would replace the
+    /// workdir and snapshot `/etc`) or a `..` component (joined and walked
+    /// as-is) escapes the run directory. Empty entries are left for the
+    /// drift detectors' ignore-with-warning path so existing workflows that
+    /// carry one keep loading.
+    pub fn validate_protected_data_trees(&self) -> Result<()> {
+        for entry in self.protected_data_trees() {
+            if let Err(message) = validate_protected_tree_entry(entry) {
+                return Err(OxoFlowError::Config { message });
+            }
+        }
+        Ok(())
+    }
     /// Resolved `(min_mb, reclaim_mb)` thresholds in MiB, or `None` when
     /// the section is absent or both keys are unset (zero behavior change).
     /// Invalid values are surfaced by [`WorkflowConfig::validate`], so this
@@ -1725,6 +1739,91 @@ impl EngineConfig {
             (min, reclaim.max(min))
         })
     }
+}
+
+/// Lexical validation of one `[engine] protected_data_trees` entry (issue
+/// #1764): the entry must be workdir-relative — no absolute path and no
+/// `..` component. Leading `./` and a trailing `/` are accepted (the
+/// detectors normalize them away). The ONE implementation shared by
+/// `WorkflowConfig::validate` and both drift detectors (CLI + web), so the
+/// config gate and the runtime skip can never drift apart.
+pub fn validate_protected_tree_entry(entry: &str) -> std::result::Result<(), String> {
+    let trimmed = entry.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    if Path::new(trimmed).is_absolute() {
+        return Err(format!(
+            "[engine] protected_data_trees entry '{entry}' must be workdir-relative \
+             (absolute paths are not allowed)"
+        ));
+    }
+    if Path::new(trimmed)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "[engine] protected_data_trees entry '{entry}' must be workdir-relative \
+             and must not contain '..'"
+        ));
+    }
+    Ok(())
+}
+
+/// Normalize a `protected_data_trees` entry into its baseline key: trim
+/// whitespace, strip a leading `./` (repeatedly) and a trailing `/`, so
+/// `raw/`, `./raw/`, and `raw` share one baseline (issue #935 / #1764).
+pub fn normalize_protected_tree_entry(entry: &str) -> String {
+    let mut rel = entry.trim();
+    while let Some(stripped) = rel.strip_prefix("./") {
+        rel = stripped;
+    }
+    rel.trim_end_matches('/').to_string()
+}
+
+/// Resolve a `protected_data_trees` entry against `workdir`, refusing an
+/// invalid entry (see [`validate_protected_tree_entry`]) or one whose
+/// canonical form escapes the canonical workdir (issue #1764, belt and
+/// braces for pre-existing checkpoints and symlinked trees — same
+/// containment style as the web data analyzer).
+///
+/// The canonical check walks up to the nearest existing ancestor when the
+/// tree does not exist yet, so a symlinked parent directory cannot redirect
+/// the eventual walk outside the workdir. Returns `Err` with a message
+/// naming the offending entry (never the resolved host path).
+pub fn resolve_protected_tree_path(
+    workdir: &Path,
+    entry: &str,
+) -> std::result::Result<std::path::PathBuf, String> {
+    validate_protected_tree_entry(entry)?;
+    let rel = normalize_protected_tree_entry(entry);
+    if rel.is_empty() {
+        return Err("empty path value".to_string());
+    }
+    let candidate = workdir.join(&rel);
+    let canonical_workdir = std::fs::canonicalize(workdir).map_err(|_| {
+        format!("protected tree '{entry}' cannot be checked: workdir is not accessible")
+    })?;
+    let mut probe = candidate.as_path();
+    let resolved = loop {
+        match std::fs::canonicalize(probe) {
+            Ok(p) => break p,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match probe.parent() {
+                Some(parent) if parent != probe => probe = parent,
+                _ => break candidate.clone(),
+            },
+            Err(_) => {
+                return Err(format!("protected tree '{entry}' is not accessible"));
+            }
+        }
+    };
+    if !resolved.starts_with(&canonical_workdir) {
+        return Err(format!(
+            "protected tree '{entry}' resolves outside the workdir — symlinks that escape \
+             the workdir are not followed"
+        ));
+    }
+    Ok(candidate)
 }
 
 /// Reference database configuration for tracking versions and provenance.

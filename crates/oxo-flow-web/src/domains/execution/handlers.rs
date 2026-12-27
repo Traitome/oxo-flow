@@ -3524,17 +3524,32 @@ pub async fn get_run_protected_drift(
 
         let mut drifted_files: Vec<String> = Vec::new();
         let mut new_trees = 0usize;
+        // Belt and braces (issue #1764): never render an escaping baseline
+        // key from an old checkpoint — skip it with a warning naming no key
+        // (the key itself may be an absolute host path).
+        for key in ck.protected_tree_baselines.keys() {
+            if oxo_flow_core::config::resolve_protected_tree_path(&workdir_path, key).is_err() {
+                warnings.push(
+                    "checkpoint baseline with an invalid protected_data_trees key ignored \
+                     (must be workdir-relative)"
+                        .to_string(),
+                );
+            }
+        }
         for tree in &tree_set {
-            let rel = tree
-                .trim()
-                .trim_start_matches("./")
-                .trim_end_matches('/')
-                .to_string();
+            let rel = oxo_flow_core::config::normalize_protected_tree_entry(tree);
             if rel.is_empty() {
                 warnings.push("protected_data_trees: empty path value ignored".to_string());
                 continue;
             }
-            let abs = workdir_path.join(&rel);
+            let abs = match oxo_flow_core::config::resolve_protected_tree_path(&workdir_path, tree)
+            {
+                Ok(path) => path,
+                Err(reason) => {
+                    warnings.push(format!("protected_data_trees: {reason} — skipped"));
+                    continue;
+                }
+            };
             match oxo_flow_core::executor::checkpoint::snapshot_protected_tree(&abs, &workdir_path)
             {
                 Ok(Some(current)) => match ck.protected_tree_baselines.get(&rel) {

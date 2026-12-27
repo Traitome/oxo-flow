@@ -1238,7 +1238,7 @@ Read-only drift audit of the run's `[engine] protected_data_trees`. The response
 
 - `drifted_files` — one human-readable line per drifted file (removed / added / changed, with `(TRUNCATED)` and `sha256:` labels — the same `ManifestChange::describe` rendering as the CLI dry-run and the run-gate refusal).
 - `new_trees` — trees declared under `[engine] protected_data_trees` that exist but have no baseline yet. The next real `oxo-flow run` adopts them; this preview never does.
-- `warnings` — per-tree problems that did not block the audit (unreadable tree, ignored empty path values).
+- `warnings` — per-tree problems that did not block the audit (unreadable tree, ignored empty path values, invalid or escaping `protected_data_trees` entries and checkpoint baseline keys that are skipped — an absolute or `..` entry, a tree that resolves outside the workdir through a symlink, or a baseline key from an older checkpoint; the skipped key itself is never echoed, so a host path cannot leak through the warning line).
 
 The preview is **read-only**: unlike `oxo-flow run`, which persists new baselines into the checkpoint, nothing is recorded here — repeated calls are stable, and the checkpoint file is never created or modified. A run that is clean but not yet baselined reports empty `drifted_files` with a non-zero `new_trees`. The audit reads the tree as it exists **now**: files can still change between this call and the next run, which is exactly the window `allow_protected_drift` on Create Run covers. The declared trees come from the workflow the run executed (the persisted resolved snapshot / the run workdir sources, with the host document as fallback for single-document runs). It **fails closed**: if no workflow source can be loaded, the endpoint answers `500 {"code": "WORKFLOW_UNREADABLE", …}` instead of reporting a clean empty result — "could not read the declaration" is never presented as "no drift". Returns `404` for unknown or foreign runs; `503` when runs are not available on this backend.
 
@@ -1649,6 +1649,12 @@ The read-only result-delivery layer:
   inline image bytes; other types return `415 NO_PREVIEW`
 - paths are sandboxed to the run's workdir (traversal rejected); sensitive
   filenames (.env, keys, credentials) are never served
+- the engine's internal `.oxo-flow/` state (checkpoint, resolved snapshot,
+  per-rule log sidecars, repair patches) is never served: a requested path
+  whose first component is `.oxo-flow` (after normalizing `.` and repeated
+  slashes — `./.oxo-flow/...` included) answers `400 INVALID_PATH`, and a
+  directory zip skips the `.oxo-flow` subtree at any depth. A user output
+  named `checkpoint.json` outside `.oxo-flow` stays served
 - symlinks are never followed: a requested path that is, or passes
   through, a symlink (terminal or intermediate, in-tree or escaping)
   answers `415 NOT_REGULAR_FILE` with a structured message naming the

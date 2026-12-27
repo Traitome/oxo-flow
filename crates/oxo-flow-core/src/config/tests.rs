@@ -13206,3 +13206,76 @@ fn max_cost_rejects_unknown_keys_via_e017() {
         "parse must report E017 with the did-you-mean suggestion: {msg}"
     );
 }
+
+// Issue #1764: `[engine] protected_data_trees` entries must be
+// workdir-relative — absolute paths and `..` components would escape the
+// run workdir in both drift detectors and snapshot host files.
+#[test]
+fn protected_data_trees_rejects_absolute_and_parent_entries() {
+    for bad in ["/etc", "../x", "a/../b", "/home/a"] {
+        let toml = format!("{MINIMAL_WORKFLOW}\n[engine]\nprotected_data_trees = [\"{bad}\"]\n");
+        let err = WorkflowConfig::parse(&toml)
+            .expect_err(&format!("entry {bad} must be rejected"))
+            .to_string();
+        assert!(
+            err.contains("protected_data_trees") && err.contains(bad),
+            "the error must name the offending key/entry: {err}"
+        );
+    }
+    // The validate() gate itself (not only parse) rejects too.
+    let mut config = WorkflowConfig::parse(MINIMAL_WORKFLOW).unwrap();
+    config.engine = Some(crate::config::EngineConfig {
+        protected_data_trees: Some(vec!["../outside".to_string()]),
+        ..Default::default()
+    });
+    assert!(config.validate().is_err());
+}
+
+#[test]
+fn protected_data_trees_accepts_normalized_relative_entries() {
+    let toml = format!(
+        "{MINIMAL_WORKFLOW}\n[engine]\nprotected_data_trees = [\"raw\", \"./raw\", \"raw/\", \"./raw/\", \"raw/sub\"]\n"
+    );
+    let config = WorkflowConfig::parse(&toml).expect("relative entries must be accepted");
+    let engine = config.engine.expect("engine");
+    assert_eq!(engine.protected_data_trees().len(), 5);
+    for (raw, normalized) in [
+        ("raw", "raw"),
+        ("./raw", "raw"),
+        ("raw/", "raw"),
+        ("./raw/", "raw"),
+        ("raw/sub", "raw/sub"),
+    ] {
+        assert_eq!(
+            crate::config::normalize_protected_tree_entry(raw),
+            normalized,
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn resolve_protected_tree_path_refuses_escaping_symlinked_entry() {
+    let tmp = tempfile::tempdir().unwrap();
+    let workdir = tmp.path().join("wd");
+    std::fs::create_dir_all(&workdir).unwrap();
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, workdir.join("link")).unwrap();
+    #[cfg(unix)]
+    {
+        let err = crate::config::resolve_protected_tree_path(&workdir, "link")
+            .expect_err("escaping symlink must be refused");
+        assert!(err.contains("outside the workdir"), "{err}");
+    }
+    // A regular in-tree entry resolves; a non-existent in-tree entry is
+    // allowed (deferred adoption).
+    assert_eq!(
+        crate::config::resolve_protected_tree_path(&workdir, "./raw/").unwrap(),
+        workdir.join("raw")
+    );
+    // Lexical refusals come from the same shared validator.
+    assert!(crate::config::resolve_protected_tree_path(&workdir, "/etc").is_err());
+    assert!(crate::config::resolve_protected_tree_path(&workdir, "../x").is_err());
+}

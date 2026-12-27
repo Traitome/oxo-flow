@@ -304,6 +304,11 @@ fn symlink_not_served_error(rel: &str) -> ApiErrorRes {
     )
 }
 
+/// The engine's internal state directory inside a run workdir (checkpoint,
+/// resolved snapshot, per-rule log sidecars, repair patches). Never served
+/// by the run delivery layer (issue #1764).
+pub(crate) const ENGINE_STATE_DIR: &str = ".oxo-flow";
+
 fn resolve_rel(base: &FsPath, rel: &str) -> Result<(PathBuf, PathBuf), ApiErrorRes> {
     if rel.is_empty() || rel.starts_with('/') {
         return Err(err(
@@ -325,6 +330,19 @@ fn resolve_rel(base: &FsPath, rel: &str) -> Result<(PathBuf, PathBuf), ApiErrorR
             ));
         }
         parts.push(comp);
+    }
+    // `.oxo-flow` internals are never served (issue #1764): a requested
+    // path whose first normal component is `.oxo-flow` (after `.` and
+    // repeated-slash normalization, so `./.oxo-flow/...` is covered too)
+    // is refused with the structured 400 INVALID_PATH. The zip walker and
+    // the recursive listing skip the subtree at any depth as belt and
+    // braces.
+    if parts.first() == Some(&ENGINE_STATE_DIR) {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "INVALID_PATH",
+            format!("'{ENGINE_STATE_DIR}' is engine-internal state and is never served"),
+        ));
     }
     let canonical_base = base.canonicalize().map_err(|_| {
         err(
@@ -718,6 +736,12 @@ fn collect_zip_entries(workdir: &FsPath, dir: &FsPath) -> Result<Vec<ZipEntry>, 
                 continue;
             }
             if meta.is_dir() {
+                // Skip the engine state subtree at any depth (issue #1764);
+                // a user output legitimately named `checkpoint.json` stays
+                // served — only the `.oxo-flow` directory name is the lever.
+                if path.file_name().and_then(|n| n.to_str()) == Some(ENGINE_STATE_DIR) {
+                    continue;
+                }
                 stack.push(path);
                 continue;
             }

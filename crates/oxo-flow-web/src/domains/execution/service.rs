@@ -1359,7 +1359,7 @@ pub fn list_files_recursive(root: &std::path::Path) -> Vec<FileListingEntry> {
                 return;
             }
             let name = entry.file_name().to_string_lossy().to_string();
-            if depth == 0 && name == ".oxo-flow" {
+            if name == ".oxo-flow" {
                 continue;
             }
             let path = entry.path();

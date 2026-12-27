@@ -600,7 +600,7 @@ GET /api/runs/{id}/protected-drift
 
 - `drifted_files`——每个漂移文件一行人类可读说明（移除/新增/变更，带 `(TRUNCATED)` 和 `sha256:` 标签——与 CLI dry-run 和运行门禁拒绝使用相同的 `ManifestChange::describe` 渲染）。
 - `new_trees`——`[engine] protected_data_trees` 中已存在但尚无基线的树。下一次真正的 `oxo-flow run` 会采纳它们；本预览绝不会。
-- `warnings`——未阻止审计的逐树问题（不可读树、忽略空路径值）。
+- `warnings`——未阻止审计的逐树问题（不可读树、忽略空路径值、被跳过的无效或越界 `protected_data_trees` 条目与检查点基线键——绝对路径或含 `..` 的条目、经符号链接解析到工作目录之外的树，或来自旧检查点的基线键；被跳过的键本身绝不会回显，因此宿主路径不会经由警告行泄漏）。
 
 预览**只读**：不同于 `oxo-flow run` 会将新基线持久化到检查点，此处不记录任何内容——重复调用结果稳定，绝不创建或修改检查点文件。干净但尚未建立基线的运行报告空 `drifted_files` 和非零 `new_trees`。审计读取树**当前**状态：文件仍可能在此调用与下次运行之间变化，创建运行上的 `allow_protected_drift` 覆盖的正是这个窗口。声明的树来自运行执行的工作流（持久化的解析快照/运行工作目录源文件；单文档运行回退到宿主文档）。它**失败关闭**：无法加载任何工作流源时，端点返回 `500 {"code": "WORKFLOW_UNREADABLE", …}`，而不是报告干净的空结果——“无法读取声明”绝不呈现为“没有漂移”。未知或非当前用户运行返回 `404`；后端不提供运行服务时返回 `503`。
 
@@ -810,6 +810,7 @@ GET /api/runs/{id}/files?path=<relative-path>&preview=true
 - **目录** → 流式 STORE 模式 zip（无临时归档）
 - `preview=true` → 对文本类格式返回截断 JSON（上限 100 KB）或内联图像字节；其他类型返回 `415 NO_PREVIEW`
 - 路径被限制在运行工作目录内（拒绝目录穿越）；敏感文件名（.env、密钥、凭据）绝不提供
+- 引擎内部 `.oxo-flow/` 状态（检查点、解析快照、逐规则日志 sidecar、修复补丁）绝不提供：请求路径的第一个分量是 `.oxo-flow`（规范化 `.` 与重复斜杠之后——包括 `./.oxo-flow/...`）时返回 `400 INVALID_PATH`；目录 zip 在任意深度跳过 `.oxo-flow` 子树。位于 `.oxo-flow` 之外、名字为 `checkpoint.json` 的用户输出仍会正常提供
 - 绝不跟随符号链接：请求路径本身或经过符号链接（末端或中间、树内或越界）时返回 `415 NOT_REGULAR_FILE`，结构化消息说明策略和修复方式（写入常规文件/复制或 reflink 目标）；目录 zip 下载跳过符号链接条目。远程结果拉取解压只接受相对、树内且不含 `..` 的符号链接目标；绝对或含 `..` 的链接目标会使整个拉取失败。见[符号链接输出策略](../how-to/run-on-cluster.md#symlink-outputs-policy)
 - 浏览器下载使用 SPA 的认证 `fetch` 路径（`Authorization: Bearer` 头 → Blob → object URL）；令牌不放在下载 URL 查询字符串中，未认证的 `401` 会将 SPA 重定向到登录页，而不是保存空文件
 
