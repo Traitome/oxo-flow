@@ -620,7 +620,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "GET",
         path: "/api/runs/{id}/report",
         summary: "Get the deterministic run report",
-        description: "Returns the deterministic report object the report page renders: run identity, node statuses with timings, output file tree, failure data, and key findings. Zero AI; shared with `report/ask` and `report/visualize`.",
+        description: "Returns the deterministic report object the report page renders: run identity, node statuses with timings, output file tree (`file_tree[].path` relative to the run workdir, forward slashes, usable directly with `GET /api/runs/{id}/files?path=`), failure data, and key findings. Zero AI; shared with `report/ask` and `report/visualize`.",
     },
     OperationDoc {
         method: "POST",
@@ -638,7 +638,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "GET",
         path: "/api/runs/{id}/results",
         summary: "List a run's output files",
-        description: "Returns the run's output file tree with sizes and types.",
+        description: "Returns the run's output file tree with sizes and types. Each entry's `path` is relative to the run workdir (forward slashes; `name` is the basename) and can be passed directly to `GET /api/runs/{id}/files?path=`.",
     },
     OperationDoc {
         method: "POST",

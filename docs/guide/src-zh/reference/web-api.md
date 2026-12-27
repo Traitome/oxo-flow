@@ -644,7 +644,7 @@ GET /api/runs/{id}/ai-status
 ```
 GET /api/runs/{id}/report
 ```
-报告页面渲染的确定性报告对象：运行身份、带时间的节点状态、输出文件树。零 AI——同一对象也用于回答 `report/ask` 并为 `report/visualize` 提供数据。与诊断端点一样，报告只汇总 `execution.log` 最新 256 KiB；完整日志仍在 `GET /api/runs/{id}/logs`。报告**能感知失败**：失败运行的叙述标题指出失败规则和退出码，并携带来自检查点结构化失败数据的 `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]`。`key_findings` 根据诊断引擎的结构化模式 id 分类——OOM 发现要求引擎的 `oom_killed` 模式，该模式在退出码 137/SIGKILL 或 OOM-killer 日志模式与 OOM 退出码（137/9）**同时**匹配时发出；仅记录“out of memory”后以退出码 3 结束的规则不会分类为 OOM。规则名称和自由文本绝不进行子串匹配，因此名为 `boom` 但退出码为 3 的规则不会被当作内存问题。`qc_summary.total_files` 统计**文件**（目录单独在 `qc_summary.directories` 报告），与报告页面渲染的“Output Files”统计一致。
+报告页面渲染的确定性报告对象：运行身份、带时间的节点状态、输出文件树。零 AI——同一对象也用于回答 `report/ask` 并为 `report/visualize` 提供数据。`file_tree[].path` 相对于运行工作目录、使用正斜杠（与 `/results` 同源的列表：`name` 是基名，该路径可直接用于 `GET /api/runs/{id}/files?path=`，绝不返回绝对宿主机路径；引擎的 `execution.log` / `workflow.oxoflow` 簿记文件不会进入文件树）。与诊断端点一样，报告只汇总 `execution.log` 最新 256 KiB；完整日志仍在 `GET /api/runs/{id}/logs`。报告**能感知失败**：失败运行的叙述标题指出失败规则和退出码，并携带来自检查点结构化失败数据的 `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]`。`key_findings` 根据诊断引擎的结构化模式 id 分类——OOM 发现要求引擎的 `oom_killed` 模式，该模式在退出码 137/SIGKILL 或 OOM-killer 日志模式与 OOM 退出码（137/9）**同时**匹配时发出；仅记录“out of memory”后以退出码 3 结束的规则不会分类为 OOM。规则名称和自由文本绝不进行子串匹配，因此名为 `boom` 但退出码为 3 的规则不会被当作内存问题。`qc_summary.total_files` 统计**文件**（目录单独在 `qc_summary.directories` 报告），与报告页面渲染的“Output Files”统计一致。
 
 规范化资源/成本账本（`oxo-flow.resource-ledger/v1`）是 **CLI 界面**：`oxo-flow report --run <DIR> --resource-ledger -f json|csv`（与 `--acct <sacct.csv>` 对账仅支持 JSON——CSV + `--acct` 作为用法错误失败关闭，因为 CSV 无法携带调度器总计、对账或冲突）。本端点返回 SPA 的报告对象，不流式传输账本文档；没有账本路由。schema 和“未知不等于零”语义见 [`report`](../commands/report.md#resource-ledger-resource-ledger)，逐调度器覆盖矩阵见 [`run-on-cluster`](../how-to/run-on-cluster.md#resource-ledger-and-scheduler-limits)。
 
@@ -797,7 +797,7 @@ GET /api/runs/{id}/nodes/{rule}/tail?stream=stdout
 ```
 GET /api/runs/{id}/results
 ```
-返回带大小和类型的输出文件树。
+返回带大小和类型的输出文件树。每个条目携带 `name`（基名）、`path`、`size_bytes` 与 `is_dir`；`path` 相对于运行工作目录、使用正斜杠（例如 `results/sample1/peaks.bed`），可直接传给 `GET /api/runs/{id}/files?path=`。绝不返回绝对宿主机路径。
 
 ### 文件——下载/预览/zip {#files-download-preview-zip}
 ```

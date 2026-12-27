@@ -3699,7 +3699,6 @@ async fn build_report_for_run(
     let files: Vec<ReportFile> = match run.workdir.as_ref() {
         Some(wd) => {
             let wd = wd.clone();
-            let workdir = std::path::PathBuf::from(&wd);
             tokio::task::spawn_blocking(move || {
                 service::list_files_recursive(std::path::Path::new(&wd))
             })
@@ -3710,11 +3709,10 @@ async fn build_report_for_run(
             // root next to real products — counting `execution.log` /
             // `workflow.oxoflow` as outputs inflated "N output files" in the
             // narrative. (The /results browser still lists them on purpose:
-            // users may want to open the log from there.)
-            .filter(move |f| {
-                let p = std::path::Path::new(&f.path);
-                p != workdir.join("execution.log") && p != workdir.join("workflow.oxoflow")
-            })
+            // users may want to open the log from there.) Listing paths are
+            // workdir-relative (#1768), so the root-level bookkeeping files
+            // compare as their bare relative names.
+            .filter(|f| f.path != "execution.log" && f.path != "workflow.oxoflow")
             .map(|f| ReportFile {
                 path: f.path,
                 name: f.name,
