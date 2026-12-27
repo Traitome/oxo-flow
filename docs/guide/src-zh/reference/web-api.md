@@ -91,7 +91,7 @@ GET /api/health
 
 设置 `OXO_FLOW_MASTER_KEY` 时 `components.ai_key_storage` 为 `"encrypted"`，否则为 `"plaintext"`。
 
-提供商处于活动状态时 `components.ai_provider` 为 `{"status": "connected", "latency_ms": null}`；AI 关闭时为 `{"status": "disabled", "latency_ms": null}`——包括显式设置 `OXO_FLOW_AI_PROVIDER=disabled`、运行时禁用或没有解析到任何提供商。此固定设置优先于所有持久化层级：`~/.oxo-flow/ai_config.json`、平台配置文件和数据库保存的设置可以为其他提供商值提供凭据，但无法恢复已禁用的注册表。在此状态下，AI 端点返回结构化 `AI_NOT_CONFIGURED` 错误，不发起任何外部请求。配置更新遵循同一规则，但有一处区别：仅运行时的 `POST /api/ai/config` 返回 `409 AI_DISABLED_BY_ENV`（它没有持久化层级，拒绝是唯一诚实的响应），而持久化的 `PUT /api/ai/config/server` 和 `PUT /api/ai/config/user` 仍会保存（200，`applied_to_runtime: false`）——前提是满足空密钥契约（需要密钥的提供商若没有可用的已存或请求密钥，返回 `400 AI_KEY_REQUIRED`）——设置页面保持可用，保存的配置在解除固定并重启后生效——但绝不会重新配置被固定的运行时。`POST /api/ai/test` 返回 `success: false` 和 `provider: "disabled"`，不构造提供商也不建立连接（见下文 AI 端点）。
+提供商处于活动状态时 `components.ai_provider` 为 `{"status": "connected", "latency_ms": null}`；AI 关闭时为 `{"status": "disabled", "latency_ms": null}`——包括显式设置 `OXO_FLOW_AI_PROVIDER=disabled`、运行时禁用或没有解析到任何提供商。此固定设置优先于所有持久化层级：`~/.oxo-flow/ai_config.json`、平台配置文件和数据库保存的设置可以为其他提供商值提供凭据，但无法恢复已禁用的注册表。在此状态下，AI 端点返回结构化 `AI_NOT_CONFIGURED` 错误，不发起任何外部请求。配置更新遵循同一规则，但有一处区别：仅运行时的 `POST /api/ai/config` 返回 `409 AI_DISABLED_BY_ENV`（它没有持久化层级，拒绝是唯一诚实的响应），而持久化的 `PUT /api/ai/config/server` 和 `PUT /api/ai/config/user` 仍会保存其数据库行（200，`applied_to_runtime: false`）——前提是满足空密钥契约（需要密钥的提供商若没有可用的已存或请求密钥，返回 `400 AI_KEY_REQUIRED`）——设置页面保持可用，保存的配置在解除固定并重启后生效——但绝不会重新配置被固定的运行时。任何 Web 配置端点或启动层级都不会写入或清空 CLI 配置文件 `~/.oxo-flow/ai_config.json`：Web 重配置只持久化它的采样 `temperature` 字段（issue #1785）。`POST /api/ai/test` 返回 `success: false` 和 `provider: "disabled"`，不构造提供商也不建立连接（见下文 AI 端点）。
 
 `components.engine` 报告服务器为运行而启动的引擎 CLI，启动时通过运行 `<binary> --version` 一次性解析：
 
@@ -1044,13 +1044,19 @@ personal 模式是 loopback 单用户（无角色），因此本地调用方保�
 
 显式 `disabled` 是操作者级开关：优先于所有配置层级和所有运行时更新。设置期间：
 
-- `POST /api/ai/config`（仅运行时——应用到活跃注册表是其唯一效果）返回 `409 AI_DISABLED_BY_ENV`，使用标准 `{code, message, detail, suggestion}` 形状。
+- `POST /api/ai/config`（对 `provider`/`api_url`/`model`/`api_key` 而言仅运行时——应用到活跃注册表是其唯一效果；CLI 配置文件保留其提供商、端点、模型和凭据，只持久化其采样 `temperature`，issue #1785）返回 `409 AI_DISABLED_BY_ENV`，使用标准 `{code, message, detail, suggestion}` 形状。
 - `PUT /api/ai/config/server` 和 `PUT /api/ai/config/user` 仍持久化该行并返回 `200`，带 `applied_to_runtime: false`（前提是保存满足上述空密钥契约——需要密钥的提供商若没有可用的已存/请求密钥，即使固定期间也返回 `400 AI_KEY_REQUIRED`）：设置页面保持可用，保存的配置在解除固定并重启后生效，但被固定的运行时绝不会重配置。
 - `POST /api/ai/test` 返回 `200`，带 `success: false`、`provider: "disabled"`、`model: null`，消息说明未尝试连接。不解析提供商，也不构造 HTTP 客户端。
 - `GET /api/ai/config` 和 `GET /api/ai/config/effective` 报告 `provider: "disabled"` / `is_configured: false`。逐用户和服务器读取增加 `disabled_by_env: true`，并将有效 `configured` 报告为 `false`（逐用户读取还报告 `effective_configured: false`，因为该固定将所有调用方解析为 Noop）；仍返回已存行，以便设置页面显示保存内容。
 - 生成、聊天、explain、interpret 和 optimize 继续返回 `503 AI_NOT_CONFIGURED`。
 
 解除固定需要不带该变量（或带提供商名称）重启服务器；设置期间，仅运行时配置保存（`POST /api/ai/config`）被拒绝，不会排队。
+
+### CLI 配置文件绝不会被 Web 配置改写 {#the-cli-config-file-is-never-rewritten-by-web-configuration}
+
+Web 服务器在其自身的层级（数据库行、平台配置文件、环境变量）中拥有采样配置，但绝不拥有 CLI 配置文件 `~/.oxo-flow/ai_config.json`（issue #1785）。所有源自 Web 的注册表重配置——`POST /api/ai/config`、`PUT /api/ai/config/server`、`PUT /api/ai/config/user`（应用于运行时后）、启动时的 `restore_ai_config_from_db`，以及平台 `[ai]` 层级——都**只持久化该文件的采样 `temperature` 字段**。它绝不写入或清空 `provider`、`api_url`、`model` 或 `api_key`：操作者保存的 CLI 提供商、端点、模型和密钥在每次 Web 保存、DB 恢复和启动层级之后都逐字节保留，下一次 `oxo-flow ai ...` CLI 调用继续解析该已保存提供商。
+
+窄写入器的契约：已存在的 JSON 对象保留所有其他字段的原值，只设置 `"temperature"`（值已相等，或清除时已是 `null`/缺失，则不改写文件）；缺失的文件会以原子方式创建为仅含温度字段的配置（`{"provider":"","api_key":"","api_url":"","model":"","temperature":v}`），其空 `provider` 读回时视为“无已保存提供商层级”（见 AI CLI 参考中的 `AiConfig::from_global_file` 空提供商静默规则）；文件缺失时清除温度是空操作，绝不创建文件。不可读、无效 JSON 或非对象文件保持不动并发出警告，无效温度绝不写入。CLI 自身的 `oxo-flow ai setup` 仍是该文件 provider、端点、模型和凭据字段的唯一写入者。
 
 详情见 [AI 翻译层](ai-translation.md)。
 

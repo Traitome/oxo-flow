@@ -10,7 +10,7 @@ use std::sync::{LazyLock, Mutex};
 // Re-export types unchanged
 pub use oxo_flow_ai::provider::{
     AiProvider, ProviderConfig, ProviderKind, ai_config_path, create_provider,
-    create_provider_from_env, save_ai_config,
+    create_provider_from_env,
 };
 
 /// Sampling temperature currently configured on the shared runtime, if any.

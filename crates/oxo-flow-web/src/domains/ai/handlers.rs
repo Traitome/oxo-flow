@@ -366,13 +366,14 @@ fn require_usable_provider(
 /// (`POST /api/ai/config`) while `OXO_FLOW_AI_PROVIDER=disabled` pins the
 /// process off.
 ///
-/// That endpoint has no durable tier — applying to the live registry is its
-/// only effect — so under the pin there is nothing meaningful to do but
-/// refuse. The persisted PUT server/user tiers instead save normally and
-/// suppress only activation (`applied_to_runtime: false`); see their
-/// handlers. `pinned_disabled` is injected so the contract is unit-testable
-/// without process-global env mutation (mirrors `provider_candidates_for`
-/// in the AI service).
+/// That endpoint has no durable settings row — applying to the live registry
+/// is its only effect (it persists only the sampling temperature, never the
+/// CLI config file's provider/endpoint/model/credential, issue #1785) — so
+/// under the pin there is nothing meaningful to do but refuse. The persisted
+/// PUT server/user tiers instead save normally and suppress only activation
+/// (`applied_to_runtime: false`); see their handlers. `pinned_disabled` is
+/// injected so the contract is unit-testable without process-global env
+/// mutation (mirrors `provider_candidates_for` in the AI service).
 fn reject_config_update_when_pinned(
     pinned_disabled: bool,
 ) -> Result<(), (StatusCode, Json<ApiError>)> {

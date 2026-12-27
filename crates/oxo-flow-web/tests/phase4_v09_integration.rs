@@ -466,11 +466,14 @@ async fn test_report_visualize_nonexistent() {
 // ── 6. AI Config API (three-tier) ──
 
 /// Regression guard for the test-isolation incident: a settings update
-/// reconfigures the shared registry, which persists through
-/// `ai_config_path()`. The test process must have `OXO_FLOW_AI_CONFIG`
-/// redirected to [`common::ai_config_path`] so the write lands in the
-/// per-process scratch file — never the operator's real
-/// `$HOME/.oxo-flow/ai_config.json`.
+/// reconfigures the shared registry, which persists only the sampling
+/// `temperature` through `ai_config_path()` (issue #1785). The test process
+/// must have `OXO_FLOW_AI_CONFIG` redirected to
+/// [`common::ai_config_path`] so any write lands in the per-process scratch
+/// file — never the operator's real `$HOME/.oxo-flow/ai_config.json`.
+///
+/// The saved provider takes effect in the runtime registry only; the CLI
+/// config file never names the web-saved provider, endpoint, model, or key.
 fn assert_ai_config_write_is_isolated(expected_provider: &str) {
     let path = common::ai_config_path();
     let configured = std::env::var_os(oxo_flow_ai::provider::AI_CONFIG_OVERRIDE_ENV)
@@ -480,15 +483,26 @@ fn assert_ai_config_write_is_isolated(expected_provider: &str) {
         Some(path),
         "tests must redirect AI config writes to their scratch path"
     );
-    let saved: Value = serde_json::from_str(
-        &std::fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("AI config not written to {}: {e}", path.display())),
-    )
-    .unwrap();
+    let runtime = oxo_flow_web::ai_provider::AiProviderRegistry::global().get_config();
     assert_eq!(
-        saved["provider"], expected_provider,
-        "the isolated config file must hold the updated provider"
+        runtime.provider, expected_provider,
+        "the isolated runtime must hold the updated provider"
     );
+    if path.exists() {
+        let saved: Value = serde_json::from_str(
+            &std::fs::read_to_string(path)
+                .unwrap_or_else(|e| panic!("read AI config {}: {e}", path.display())),
+        )
+        .unwrap();
+        assert_eq!(
+            saved["provider"], "",
+            "the CLI config file must never name the web-saved provider: {saved}"
+        );
+        assert_eq!(
+            saved["api_key"], "",
+            "the CLI config file must never hold the web-saved credential: {saved}"
+        );
+    }
 }
 
 #[tokio::test]

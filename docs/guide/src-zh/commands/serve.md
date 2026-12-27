@@ -191,7 +191,7 @@ curl http://127.0.0.1:8080/api/health
 }
 ```
 
-提供方活跃时 `components.ai_provider` 为 `{"status": "connected"}`，否则为 `{"status": "disabled"}`——包括 `OXO_FLOW_AI_PROVIDER=disabled` 固定关闭 AI 的情况。启动日志报告相同的固定状态。固定关闭期间，生成/聊天端点返回 `AI_NOT_CONFIGURED`，仅运行时的 `POST /api/ai/config` 返回 `409 AI_DISABLED_BY_ENV`，持久化设置仍会保存（满足空密钥契约时，`PUT /api/ai/config/server|user` 返回 200 和 `applied_to_runtime: false`——需要密钥的提供方若没有可用的存储/请求密钥则返回 `400 AI_KEY_REQUIRED`——且绝不重新配置运行时），`POST /api/ai/test` 报告 `disabled` 而不联系提供方。
+提供方活跃时 `components.ai_provider` 为 `{"status": "connected"}`，否则为 `{"status": "disabled"}`——包括 `OXO_FLOW_AI_PROVIDER=disabled` 固定关闭 AI 的情况。启动日志报告相同的固定状态。固定关闭期间，生成/聊天端点返回 `AI_NOT_CONFIGURED`，仅运行时的 `POST /api/ai/config` 返回 `409 AI_DISABLED_BY_ENV`，持久化设置仍会保存（满足空密钥契约时，`PUT /api/ai/config/server|user` 返回 200 和 `applied_to_runtime: false`——需要密钥的提供方若没有可用的存储/请求密钥则返回 `400 AI_KEY_REQUIRED`——且绝不重新配置运行时），`POST /api/ai/test` 报告 `disabled` 而不联系提供方。Web 配置绝不写入或清空 CLI 配置文件 `~/.oxo-flow/ai_config.json` 的 `provider`/`api_url`/`model`/`api_key`；它只持久化其采样 `temperature`（issue #1785）。
 
 ### 示例：验证流水线 {#example-validate-a-pipeline}
 

@@ -275,7 +275,7 @@ oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 }
 ```
 
-`temperature`（可选，0–2 的有限数字）是该保存层应用的采样温度；缺省或 `null` 表示采用提供方默认值。Web 服务器会持久化该值，并在设置保存和 DB 恢复时保留；只有平台配置文件缺少 `temperature` 时才会将其重置。保存未携带 API 密钥时，仅在提供方不变的前提下保留已存密钥——切换提供方会清空它。
+`temperature`（可选，0–2 的有限数字）是该保存层应用的采样温度；缺省或 `null` 表示采用提供方默认值。Web 服务器**只**持久化该字段——绝不写入或清空 CLI 文件的 `provider`、`api_url`、`model` 或 `api_key`（issue #1785）。每次源自 Web 的重配置（`POST /api/ai/config`、应用到运行时的 `PUT /api/ai/config/*` 保存、DB 恢复以及平台 `[ai]` 层级）都逐字节保留 CLI 已保存的提供商、端点、模型和凭据，因此 `oxo-flow ai ...` 继续解析 `oxo-flow ai setup` 所保存的内容。Web 在设置保存和 DB 恢复时保留已持久化的温度；只有平台配置文件缺少 `temperature` 时才会将其重置。若文件原本不存在，Web 温度保存会创建仅含温度字段的配置（`"provider": ""`），读回时静默视为“无已保存提供商层级”——绝不产生未知提供商警告；文件不存在时清除温度是空操作。CLI 自身的 `oxo-flow ai setup` 是文件 provider、端点、模型和凭据字段的唯一写入者；在 CLI 内部，保存未携带 API 密钥时仅在提供方不变的前提下保留已存密钥——通过 `ai setup` 切换提供方会清空它。
 
 设置 `OXO_FLOW_AI_CONFIG` 可同时重定向读写位置。它是测试和 CI 的隔离开关：设置期间跳过旧版 `~/.config/oxo-flow/ai_config.json` 迁移回退，重定向进程不能触碰用户真实配置。未设置（默认）保持上述 `$HOME` 路径。
 
@@ -355,7 +355,7 @@ or run 'oxo-flow ai setup' to save one
 | `OXO_FLOW_AI_API_KEY` | 通用 API 密钥（所有提供方回退） | — |
 | `OXO_FLOW_AI_API_URL` | 自定义 API 端点 URL。空值或纯空白视为未设置，采用提供方默认值（issue #1700） | （提供方默认） |
 | `OXO_FLOW_AI_MODEL` | 模型名称覆盖。空值或纯空白视为未设置，采用提供方默认值（issue #1700） | （提供方默认） |
-| `OXO_FLOW_AI_CONFIG` | 显式 AI 配置文件路径，读写均使用。设置即权威：跳过旧版 `~/.config/oxo-flow/ai_config.json` 迁移回退，重定向进程不会读写 `$HOME` 文件。空值忽略；相对路径锚定进程 cwd，保存时创建父目录。测试和 CI 的隔离开关（某 Web 集成测试曾覆盖运营者真实配置） | `$HOME/.oxo-flow/ai_config.json` |
+| `OXO_FLOW_AI_CONFIG` | 显式 AI 配置文件路径，读写均使用。设置即权威：跳过旧版 `~/.config/oxo-flow/ai_config.json` 迁移回退，重定向进程不会读写 `$HOME` 文件。空值忽略；相对路径锚定进程 cwd，保存时创建父目录。源自 Web 的重配置只持久化采样 `temperature` 字段，绝不写入或清空 `provider`/`api_url`/`model`/`api_key`（issue #1785）。测试和 CI 的隔离开关（某 Web 集成测试曾覆盖运营者真实配置） | `$HOME/.oxo-flow/ai_config.json` |
 | `OXO_FLOW_AI_SESSION_DIR` | AI 会话归档目录（CLI AI 命令及 Web chat/translate 代理循环）。空 = 未设置。测试和 CI 指向 scratch 目录，避免归档落入运营者真实归档 | 存在项目本地 `.oxo-flow` 时为 `<cwd>/.oxo-flow/ai_sessions`，否则 `$HOME/.oxo-flow/ai_sessions` |
 | `OXO_FLOW_AI_MAX_TOKENS` | 输出 token 上限。Anthropic Messages 后端始终发送；为推理块计入 `max_tokens` 的思考型后端校准（如 Anthropic 兼容端点后的 DeepSeek/GLM）——旧 4096 默认在产生文字前截断。OpenAI 兼容请求仅在显式设置时以 `max_tokens` 发送（未设置则省略，用端点默认；无效值警告一次并继续省略）。字段刻意用 `max_tokens`——所有测试网关接受的形状；要求 `max_completion_tokens` 的端点（部分 OpenAI 推理模型）不自动映射，那里应保持未设置。Ollama 忽略 | `16384`（Claude）/ 未设置（OpenAI 兼容） |
 | `OXO_FLOW_AI_CONTEXT_TOKENS` | 为代理较小模型的第三方代理声明上下文窗口（如 `131072`）。共享估算/钳制在发送输出预算前从窗口扣除估算输入（1.5× 安全系数 + 4096 token 余量，下限 1024）。Claude 后端始终应用；OpenAI 兼容仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时应用。未设置 = 不钳制（真实 Anthropic 模型在服务端确定窗口）。Ollama 忽略 | 未设置 |

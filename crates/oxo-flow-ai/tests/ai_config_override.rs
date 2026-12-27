@@ -106,6 +106,79 @@ fn override_redirects_config_io_and_default_stays_unchanged() {
     );
     assert_eq!(load_ai_config(), None);
 
+    // ── Registry reconfiguration persists only the sampling temperature (#1785) ──
+    let cli_path = dir.path().join("cli-preserved.json");
+    std::fs::write(
+        &cli_path,
+        serde_json::to_string_pretty(&serde_json::json!({
+            "provider": "claude",
+            "api_key": "sk-cli-key",
+            "api_url": "https://cli.example/v1",
+            "model": "cli-model",
+            "temperature": null,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    // SAFETY: see above.
+    unsafe { std::env::set_var(AI_CONFIG_OVERRIDE_ENV, &cli_path) };
+    let registry = oxo_flow_ai::AiRegistry::new();
+    registry
+        .reconfigure(oxo_flow_ai::config::AiConfig {
+            enabled: true,
+            provider: oxo_flow_ai::provider::ProviderKind::OpenAi,
+            provider_explicit: true,
+            model: Some("gpt-settings".into()),
+            api_key: Some("sk-settings".into()),
+            api_url: Some("https://settings.example/v1".into()),
+            temperature: Some(0.45),
+            ..Default::default()
+        })
+        .expect("reconfigure registry");
+    let after = read_json(&cli_path);
+    assert_eq!(after["temperature"], 0.45);
+    assert_eq!(
+        after["provider"], "claude",
+        "reconfigure must not rewrite the CLI file's provider"
+    );
+    assert_eq!(
+        after["api_key"], "sk-cli-key",
+        "reconfigure must not wipe the CLI file's key"
+    );
+    assert_eq!(after["api_url"], "https://cli.example/v1");
+    assert_eq!(after["model"], "cli-model");
+    let loaded = load_ai_config().expect("CLI config still loads");
+    assert_eq!(loaded.provider, "claude");
+    assert_eq!(loaded.api_key, "sk-cli-key");
+    assert_eq!(loaded.temperature, Some(0.45));
+
+    // A missing file becomes temperature-only and reads back as no saved tier.
+    let fresh_path = dir.path().join("fresh-temperature-only.json");
+    // SAFETY: see above.
+    unsafe { std::env::set_var(AI_CONFIG_OVERRIDE_ENV, &fresh_path) };
+    let fresh = oxo_flow_ai::AiRegistry::new();
+    fresh
+        .reconfigure(oxo_flow_ai::config::AiConfig {
+            enabled: true,
+            provider: oxo_flow_ai::provider::ProviderKind::DeepSeek,
+            provider_explicit: true,
+            model: Some("m".into()),
+            api_key: Some("sk-fresh".into()),
+            temperature: Some(0.6),
+            ..Default::default()
+        })
+        .expect("reconfigure fresh registry");
+    let created = read_json(&fresh_path);
+    assert_eq!(created["provider"], "");
+    assert_eq!(created["api_key"], "");
+    assert_eq!(created["api_url"], "");
+    assert_eq!(created["model"], "");
+    assert_eq!(created["temperature"], 0.6);
+    assert!(
+        oxo_flow_ai::config::AiConfig::from_global_file().is_none(),
+        "a temperature-only file must read back as no saved provider tier"
+    );
+
     // ── Override unset: default path resolves and saves as before ──
     // SAFETY: see above.
     unsafe { std::env::remove_var(AI_CONFIG_OVERRIDE_ENV) };

@@ -202,7 +202,16 @@ impl AiRegistry {
 
     /// Reconfigure the provider at runtime.
     ///
-    /// Useful for web-based settings pages that persist AI config.
+    /// Useful for web-based settings pages and startup config tiers.
+    ///
+    /// Only the sampling `temperature` is ever persisted to the CLI config
+    /// file (`~/.oxo-flow/ai_config.json`) — the narrow
+    /// [`provider::persist_sampling_temperature`] writer never writes or
+    /// clears the file's `provider`, `api_url`, `model`, or `api_key`, so a
+    /// web settings save, DB restore, or platform `[ai]` tier can never
+    /// overwrite the operator's `oxo-flow ai setup` configuration (issue
+    /// #1785). A missing file becomes a temperature-only config that reads
+    /// back as "no saved provider tier".
     ///
     /// `config.temperature: None` preserves the active runtime temperature,
     /// falling back to the persisted config file when this registry has none
@@ -213,8 +222,8 @@ impl AiRegistry {
     /// An explicit `OXO_FLOW_AI_PROVIDER=disabled` pin outranks every
     /// runtime tier, so reconfiguration is refused while it is set — no
     /// settings save, startup tier, or future caller can resurrect a
-    /// disabled registry (and the refusal happens before
-    /// `~/.oxo-flow/ai_config.json` is rewritten).
+    /// disabled registry (and the refusal happens before the temperature is
+    /// persisted).
     pub fn reconfigure(&self, config: AiConfig) -> Result<(), AiError> {
         self.reconfigure_with_pin(config, provider_pinned_disabled(), false)
     }
@@ -282,30 +291,12 @@ impl AiRegistry {
             *c = config;
         }
 
-        // Persist to disk for survival across restarts
+        // Persist ONLY the sampling temperature for survival across restarts.
+        // The CLI config file's provider, endpoint, model, and credential
+        // belong to `oxo-flow ai setup` and are never written or cleared by
+        // a runtime reconfiguration (issue #1785).
         if let Ok(cfg) = self.config() {
-            let kind = cfg.provider.as_str();
-            // `None` keeps the key already on disk only while the stored
-            // config names the same provider: runtime reconfiguration must
-            // not destroy a credential the user saved earlier, and must
-            // never leave one provider's key under another provider's name.
-            if authoritative_temperature {
-                provider::save_ai_config_authoritative(
-                    kind,
-                    None,
-                    cfg.api_url.as_deref(),
-                    cfg.model.as_deref(),
-                    cfg.temperature,
-                );
-            } else {
-                provider::save_ai_config(
-                    kind,
-                    None,
-                    cfg.api_url.as_deref(),
-                    cfg.model.as_deref(),
-                    cfg.temperature,
-                );
-            }
+            provider::persist_sampling_temperature(cfg.temperature);
         }
 
         Ok(())
@@ -397,21 +388,9 @@ impl AiRegistry {
         if let Ok(mut c) = self.config.write() {
             *c = config;
         }
-        // Absent overrides keep the stored endpoint/model of the SAME
-        // provider; the stored key is kept by the writer under the same rule.
-        let same_provider = provider::load_ai_config()
-            .filter(|saved| saved.provider.trim().eq_ignore_ascii_case(kind.as_str()));
-        let persisted_url =
-            api_url.or_else(|| same_provider.as_ref().map(|saved| saved.api_url.clone()));
-        let persisted_model =
-            model.or_else(|| same_provider.as_ref().map(|saved| saved.model.clone()));
-        provider::save_ai_config_authoritative(
-            kind.as_str(),
-            None,
-            persisted_url.as_deref(),
-            persisted_model.as_deref(),
-            temperature,
-        );
+        // Persist ONLY the sampling temperature; the CLI config file's
+        // provider/endpoint/model/credential are never rewritten (issue #1785).
+        provider::persist_sampling_temperature(temperature);
         Ok(true)
     }
 

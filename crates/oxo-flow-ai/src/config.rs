@@ -301,6 +301,19 @@ impl AiConfig {
     /// Create a config parsed from the global config file (`~/.oxo-flow/ai_config.json`).
     pub fn from_global_file() -> Option<Self> {
         let saved = crate::provider::load_ai_config()?;
+        Self::from_saved_config(&saved)
+    }
+
+    /// Parse a [`crate::provider::SavedAiConfig`] into an `AiConfig` tier.
+    ///
+    /// An empty provider means "no saved provider tier": a temperature-only
+    /// file the web server created (issue #1785) reads back silently as
+    /// absent rather than warning about an unknown provider name. A non-empty
+    /// unknown name still warns.
+    pub(crate) fn from_saved_config(saved: &crate::provider::SavedAiConfig) -> Option<Self> {
+        if saved.provider.trim().is_empty() {
+            return None;
+        }
         let provider: ProviderKind = match saved.provider.parse() {
             Ok(provider) => provider,
             // An empty or typo'd name must not silently drop the whole
@@ -1037,5 +1050,41 @@ name = "test"
         if let Some(config) = AiConfig::from_global_file() {
             assert!(config.enabled);
         }
+    }
+
+    #[test]
+    fn from_saved_config_treats_empty_provider_as_no_saved_tier() {
+        // A temperature-only file the web server creates (issue #1785) has
+        // an empty provider: it must read back as absent, not as an unknown
+        // provider. A non-empty unknown name still yields None.
+        for saved in [
+            crate::provider::SavedAiConfig {
+                provider: String::new(),
+                temperature: Some(0.4),
+                ..Default::default()
+            },
+            crate::provider::SavedAiConfig {
+                provider: "   ".to_string(),
+                temperature: Some(0.4),
+                ..Default::default()
+            },
+            crate::provider::SavedAiConfig {
+                provider: "not-a-provider".to_string(),
+                ..Default::default()
+            },
+        ] {
+            assert!(AiConfig::from_saved_config(&saved).is_none());
+        }
+        let valid = crate::provider::SavedAiConfig {
+            provider: "openai".to_string(),
+            api_key: "sk-test".to_string(),
+            model: "gpt-test".to_string(),
+            temperature: Some(0.4),
+            ..Default::default()
+        };
+        let config = AiConfig::from_saved_config(&valid).expect("valid saved provider");
+        assert_eq!(config.provider, ProviderKind::OpenAi);
+        assert_eq!(config.temperature, Some(0.4));
+        assert_eq!(config.api_key.as_deref(), Some("sk-test"));
     }
 }

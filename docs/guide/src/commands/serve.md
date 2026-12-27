@@ -223,7 +223,7 @@ curl http://127.0.0.1:8080/api/health
 }
 ```
 
-`components.ai_provider` is `{"status": "connected"}` while a provider is active and `{"status": "disabled"}` otherwise — including when `OXO_FLOW_AI_PROVIDER=disabled` pins AI off. The startup log reports the same pinned state. While pinned, generation/chat endpoints answer `AI_NOT_CONFIGURED`, the runtime-only `POST /api/ai/config` answers `409 AI_DISABLED_BY_ENV`, persisted settings still save (`PUT /api/ai/config/server|user` answer 200 with `applied_to_runtime: false` when the blank-key contract is satisfied — a key-requiring provider with no usable stored/request key answers `400 AI_KEY_REQUIRED` — and never reconfigure the runtime), and `POST /api/ai/test` reports `disabled` without contacting a provider.
+`components.ai_provider` is `{"status": "connected"}` while a provider is active and `{"status": "disabled"}` otherwise — including when `OXO_FLOW_AI_PROVIDER=disabled` pins AI off. The startup log reports the same pinned state. While pinned, generation/chat endpoints answer `AI_NOT_CONFIGURED`, the runtime-only `POST /api/ai/config` answers `409 AI_DISABLED_BY_ENV`, persisted settings still save (`PUT /api/ai/config/server|user` answer 200 with `applied_to_runtime: false` when the blank-key contract is satisfied — a key-requiring provider with no usable stored/request key answers `400 AI_KEY_REQUIRED` — and never reconfigure the runtime), and `POST /api/ai/test` reports `disabled` without contacting a provider. Web configuration never writes or clears the CLI config file `~/.oxo-flow/ai_config.json`'s `provider`/`api_url`/`model`/`api_key`; it persists only its sampling `temperature` (issue #1785).
 
 ### Example: Validate a pipeline
 

@@ -140,7 +140,7 @@ In `hpc` mode, `components.scheduler` reports `{"status":"ok"}` when a scheduler
 
 `components.ai_key_storage` is `"encrypted"` when `OXO_FLOW_MASTER_KEY` is set, `"plaintext"` otherwise.
 
-`components.ai_provider` is `{"status": "connected", "latency_ms": null}` while a provider is active and `{"status": "disabled", "latency_ms": null}` when AI is off — explicitly pinned with `OXO_FLOW_AI_PROVIDER=disabled`, disabled at runtime, or nothing resolved. The pin outranks every persisted tier: `~/.oxo-flow/ai_config.json`, the platform config file, and DB-persisted settings can supply credentials for any other provider value but cannot resurrect a disabled registry. In that state the AI endpoints answer the structured `AI_NOT_CONFIGURED` error without any outbound request. Configuration updates follow the same rule with one distinction: the runtime-only `POST /api/ai/config` answers `409 AI_DISABLED_BY_ENV` (it has no durable tier, so refusing is the only honest answer), while the persisted `PUT /api/ai/config/server` and `PUT /api/ai/config/user` still save (200, `applied_to_runtime: false`) — subject to the blank-key contract (a key-requiring provider with no usable stored/request key answers `400 AI_KEY_REQUIRED`) — Settings stays usable and the saved config applies after an unpinned restart — but never reconfigure the pinned runtime. `POST /api/ai/test` answers `success: false` with `provider: "disabled"` without constructing a provider or opening a connection (see the AI endpoints section below).
+`components.ai_provider` is `{"status": "connected", "latency_ms": null}` while a provider is active and `{"status": "disabled", "latency_ms": null}` when AI is off — explicitly pinned with `OXO_FLOW_AI_PROVIDER=disabled`, disabled at runtime, or nothing resolved. The pin outranks every persisted tier: `~/.oxo-flow/ai_config.json`, the platform config file, and DB-persisted settings can supply credentials for any other provider value but cannot resurrect a disabled registry. In that state the AI endpoints answer the structured `AI_NOT_CONFIGURED` error without any outbound request. Configuration updates follow the same rule with one distinction: the runtime-only `POST /api/ai/config` answers `409 AI_DISABLED_BY_ENV` (it has no durable tier, so refusing is the only honest answer), while the persisted `PUT /api/ai/config/server` and `PUT /api/ai/config/user` still save the DB row (200, `applied_to_runtime: false`) — subject to the blank-key contract (a key-requiring provider with no usable stored/request key answers `400 AI_KEY_REQUIRED`) — Settings stays usable and the saved config applies after an unpinned restart — but never reconfigure the pinned runtime. The CLI config file `~/.oxo-flow/ai_config.json` is never written or cleared by any web configuration endpoint or startup tier: web reconfiguration persists only its sampling `temperature` (issue #1785). `POST /api/ai/test` answers `success: false` with `provider: "disabled"` without constructing a provider or opening a connection (see the AI endpoints section below).
 
 `components.engine` reports the engine CLI the server spawns for runs, resolved once at startup by running `<binary> --version`:
 
@@ -2183,9 +2183,12 @@ and the CLI are outside this screen.
 An explicit `disabled` is an operator-level switch: it outranks every
 configuration tier and every runtime update. While it is set:
 
-- `POST /api/ai/config` (runtime-only — applying to the live registry is
-  its only effect) returns `409 AI_DISABLED_BY_ENV` with the standard
-  `{code, message, detail, suggestion}` shape.
+- `POST /api/ai/config` (runtime-only for `provider`/`api_url`/`model`/
+  `api_key` — applying to the live registry is its only effect; the CLI
+  config file keeps its provider, endpoint, model, and credential and only
+  its sampling `temperature` is persisted, issue #1785) returns
+  `409 AI_DISABLED_BY_ENV` with the standard `{code, message, detail,
+  suggestion}` shape.
 - `PUT /api/ai/config/server` and `PUT /api/ai/config/user` still persist
   the row and return `200` with `applied_to_runtime: false` (provided the
   save satisfies the blank-key contract above — a key-requiring provider
@@ -2209,6 +2212,33 @@ configuration tier and every runtime update. While it is set:
 Lifting the pin requires restarting the server without the variable (or
 with a provider name); runtime-only configuration saves (`POST
 /api/ai/config`) are rejected, not queued, while it is set.
+
+### The CLI config file is never rewritten by web configuration
+
+The web server owns sampling configuration in its own tiers (DB rows,
+the platform config file, environment) but never the CLI config file
+`~/.oxo-flow/ai_config.json` (issue #1785). Every web-originated registry
+reconfiguration — `POST /api/ai/config`, `PUT /api/ai/config/server`,
+`PUT /api/ai/config/user` when applied to the runtime, `restore_ai_config_from_db`
+at startup, and the platform `[ai]` tier — persists **only the sampling
+`temperature` field** of that file. It never writes or clears its
+`provider`, `api_url`, `model`, or `api_key`: an operator's saved CLI
+provider, endpoint, model, and key survive every web save, DB restore, and
+startup tier byte-for-byte, and the next `oxo-flow ai ...` CLI call keeps
+resolving that saved provider.
+
+The narrow writer's contract: an existing JSON object keeps every other
+field as stored and only `"temperature"` is set (an already-equal value, or
+a `null`/absent temperature being cleared, leaves the file untouched); a
+missing file is created atomically as a temperature-only config
+(`{"provider":"","api_key":"","api_url":"","model":"","temperature":v}`)
+whose empty `provider` reads back as "no saved provider tier" (see the
+`AiConfig::from_global_file` silent empty-provider rule in the AI CLI
+reference); clearing temperature on a missing file is a no-op and never
+creates a file. An unreadable, invalid-JSON, or non-object file is left
+untouched with a warning, and an invalid temperature is never written. The
+CLI's own `oxo-flow ai setup` remains the only writer of the file's
+provider, endpoint, model, and credential fields.
 
 See [AI Translation Layer](ai-translation.md) for details.
 
