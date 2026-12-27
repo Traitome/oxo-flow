@@ -40,6 +40,15 @@ ways — an explicit `depends_on` and a matching input/output file — so the
 dependency item is actually verifiable; a single-rule workflow has no
 dependency to declare and the checklist says so explicitly.
 
+## Setup probe exit semantics (`ai setup`)
+
+After saving the configuration, the interactive `ai setup` wizard runs a
+connectivity probe against the saved provider. A failed probe prints the
+sanitized reason (category only — e.g. `Failed (provider error (HTTP 502))`,
+never the endpoint URL or upstream response body) and **exits non-zero**,
+matching `oxo-flow ai` and `oxo-flow ai test`; the configuration is still
+saved before the probe runs.
+
 ## Options
 
 | Option | Short | Description |

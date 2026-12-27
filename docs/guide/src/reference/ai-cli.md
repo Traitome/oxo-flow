@@ -733,7 +733,7 @@ unchanged.
 |---------|---------|:-----------:|--------------|
 | `oxo-flow ai` | — | — | Quick status: provider, model, endpoint, connectivity, session count |
 | `oxo-flow ai test` | — | — | Full self-test: connectivity + generation + analysis (tests the AI integration itself — not a workflow; for workflow testing use [`oxo-flow test`](../commands/test.md)). Exits 0 only when all three checks PASS; a FAIL, WARN, or provider error exits non-zero |
-| `oxo-flow ai setup` | — | — | Interactive wizard: choose provider, enter key, save config |
+| `oxo-flow ai setup` | — | — | Interactive wizard: choose provider, enter key, save config. Runs a post-save connectivity probe: a failed probe prints the sanitized reason (category only) and exits non-zero |
 | `oxo-flow ai explain WORKFLOW` | — | — | Three-layer workflow explanation (overview → steps → scientific review) |
 | `oxo-flow ai explain WORKFLOW --step RULE` | — | — | Focus the explanation on one rule |
 | `oxo-flow ai explain WORKFLOW --level beginner\|expert` | — | — | Explanation depth (default `beginner`) |

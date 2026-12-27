@@ -20,6 +20,10 @@ oxo-flow ai explain wf.oxoflow
 
 分析检查会发送一份 schema 清单（带非空 `name` 的 `[workflow]`、`[[rules]]`、每条规则的 `name`/`output`/`shell`、依赖声明，以及含 `threads`/`memory` 的 `[rules.resources]`），使模型有可审计的契约可依，而非凭空猜测。被审计的工作流包含两条规则，并同时用显式 `depends_on` 和匹配的 input/output 文件双向接线，使依赖项真正可验证；单规则工作流没有依赖可声明，清单对此有明确说明。
 
+## 配置向导探测退出语义（`ai setup`） {#setup-probe-exit-semantics-ai-setup}
+
+交互式 `ai setup` 向导在保存配置后会针对已保存的提供方执行一次连通性探测。探测失败时打印脱敏后的原因（仅类别——例如 `Failed (provider error (HTTP 502))`，绝不含端点 URL 或上游响应体）并**以非零退出**，与 `oxo-flow ai` 和 `oxo-flow ai test` 一致；配置在探测之前已保存。
+
 ## 选项 {#options}
 
 | 选项 | 简写 | 说明 |

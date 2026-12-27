@@ -53,17 +53,32 @@ fn persist_setup_config(provider_name: &str, api_key: Option<&str>, model: Optio
     );
 }
 
-/// The quick-status exit contract: the connectivity probe is a real network
-/// call, and a FAIL must surface as a non-zero exit so scripts can rely on
-/// `oxo-flow ai` — the same contract `ai test` follows.
+/// The one sanitized reason for a failed connectivity probe: the attribution
+/// category only (`e.attribution_reason()`) — never the endpoint URL or
+/// upstream response body. Shared by `oxo-flow ai` quick status, `oxo-flow ai
+/// setup` (issue #1780), and the [`connectivity_outcome`] exit contract.
+fn connectivity_failure_reason(probe: &Result<String, AiError>) -> Option<String> {
+    probe.as_ref().err().map(AiError::attribution_reason)
+}
+
+/// The shared non-zero-exit contract for a failed connectivity probe: the
+/// probe is a real network call, and a FAIL must surface as a non-zero exit
+/// so scripts can rely on `oxo-flow ai` and `oxo-flow ai setup` — the same
+/// contract `ai test` follows.
 fn connectivity_outcome(probe: &Result<String, AiError>) -> Result<()> {
-    match probe {
-        Ok(_) => Ok(()),
-        Err(e) => anyhow::bail!(
-            "Connectivity check failed: {} — run 'oxo-flow ai test' for the full self-test",
-            e.attribution_reason()
+    match connectivity_failure_reason(probe) {
+        None => Ok(()),
+        Some(reason) => anyhow::bail!(
+            "Connectivity check failed: {reason} — run 'oxo-flow ai test' for the full self-test"
         ),
     }
+}
+
+/// Console line for a failed `oxo-flow ai setup` connectivity probe (issue
+/// #1780): `Failed (<sanitized category>)`, matching the `ai test` verdict
+/// style. `None` means the probe succeeded (caller prints `Connected!`).
+fn setup_connectivity_line(probe: &Result<String, AiError>) -> Option<String> {
+    connectivity_failure_reason(probe).map(|reason| format!("{} ({reason})", "Failed".red()))
 }
 
 /// Verdict of one `ai test` check.
@@ -618,9 +633,13 @@ pub async fn ai_setup_command() -> Result<()> {
     // Test connectivity (provider picks up from saved config)
     print!("  Testing connectivity ... ");
     let provider = provider::create_provider_from_env()?;
-    match provider.chat("You are helpful.", "Say OK").await {
-        Ok(_) => println!("{}", "Connected!".green()),
-        Err(e) => println!("{}: {}", "Failed".red(), e),
+    let probe = provider.chat("You are helpful.", "Say OK").await;
+    match setup_connectivity_line(&probe) {
+        // Never echo the raw `AiError` Display (endpoint URL + upstream
+        // body): the line carries the sanitized attribution category only
+        // (issue #1780).
+        Some(line) => println!("{line}"),
+        None => println!("{}", "Connected!".green()),
     }
 
     println!();
@@ -630,7 +649,8 @@ pub async fn ai_setup_command() -> Result<()> {
     );
     println!("  Run {} anytime to check status.", "oxo-flow ai".bold());
 
-    Ok(())
+    // A failed connectivity probe exits non-zero like `oxo-flow ai` / `ai test`.
+    connectivity_outcome(&probe)
 }
 
 #[cfg(test)]
@@ -708,6 +728,57 @@ mod tests {
         // Issue #1697: the failure line names the category, never the URL.
         assert!(outcome.contains("authentication failed"), "{outcome}");
         assert!(!outcome.contains("internal.example"), "{outcome}");
+    }
+
+    #[test]
+    fn setup_connectivity_failure_line_is_sanitized_and_exits_non_zero() {
+        // Issue #1780: the setup probe used to print the raw AiError Display
+        // (endpoint URL + upstream body) and still exit 0. The shared
+        // helpers make the failure line category-only and the outcome Err.
+        let ok = Ok("OK".to_string());
+        assert_eq!(setup_connectivity_line(&ok), None);
+        assert!(connectivity_outcome(&ok).is_ok());
+
+        let failed = Err(AiError::Provider {
+            provider: "openai".into(),
+            message: "HTTP 502: <html>upstream-body-marker</html> at \
+                      https://internal-proxy.example:8443/v1/chat/completions"
+                .into(),
+        });
+        let line = setup_connectivity_line(&failed).expect("failure must produce a line");
+        assert!(line.contains("Failed"), "{line}");
+        assert!(line.contains("provider error (HTTP 502)"), "{line}");
+        for forbidden in [
+            "http",
+            "internal-proxy.example",
+            "/v1/chat/completions",
+            "upstream-body-marker",
+        ] {
+            assert!(
+                !line.contains(forbidden),
+                "setup failure line leaked {forbidden:?}: {line}"
+            );
+        }
+        let outcome = connectivity_outcome(&failed)
+            .expect_err("a failed setup probe must exit non-zero")
+            .to_string();
+        assert!(outcome.contains("provider error (HTTP 502)"), "{outcome}");
+        for forbidden in ["http", "internal-proxy.example", "upstream-body-marker"] {
+            assert!(
+                !outcome.contains(forbidden),
+                "setup exit error leaked {forbidden:?}: {outcome}"
+            );
+        }
+
+        // A dead host (transport/network class) is sanitized the same way.
+        let unreachable = Err(AiError::Network {
+            message: "error sending request for url (http://127.0.0.1:9/v1/chat)".into(),
+        });
+        let line = setup_connectivity_line(&unreachable).expect("failure line");
+        assert!(!line.contains("127.0.0.1"), "{line}");
+        assert!(!line.contains("http"), "{line}");
+        assert!(line.contains("network error"), "{line}");
+        assert!(connectivity_outcome(&unreachable).is_err());
     }
 
     #[test]

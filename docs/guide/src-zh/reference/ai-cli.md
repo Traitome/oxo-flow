@@ -465,7 +465,7 @@ token 效率：内嵌数据**绝不整体加入 LLM 上下文**。只注入按�
 |---|---|---|---|
 | `oxo-flow ai` | — | — | 快速状态：提供方、模型、端点、连通性、会话数 |
 | `oxo-flow ai test` | — | — | 完整自测：连通 + 生成 + 分析（测试 AI 集成本身，不是工作流；工作流测试用 [`oxo-flow test`](../commands/test.md)）。仅当三项检查全部 PASS 时以 0 退出；FAIL、WARN 或提供方错误均以非零退出 |
-| `oxo-flow ai setup` | — | — | 交互向导：选择提供方、输入密钥、保存配置 |
+| `oxo-flow ai setup` | — | — | 交互向导：选择提供方、输入密钥、保存配置。保存后执行连通性探测：探测失败时打印脱敏原因（仅类别）并以非零退出 |
 | `oxo-flow ai explain WORKFLOW` | — | — | 三层解释（概览 → 步骤 → 科学审阅） |
 | `oxo-flow ai explain WORKFLOW --step RULE` | — | — | 聚焦单规则 |
 | `oxo-flow ai explain WORKFLOW --level beginner\|expert` | — | — | 解释深度（默认 `beginner`） |
