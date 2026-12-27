@@ -6077,7 +6077,7 @@
 </tbody>
 </table>
 <h3 id="durable-runtime-state">持久运行时状态<a class="headerlink" href="#durable-runtime-state" title="Permanent link">#</a></h3>
-<p>配额状态——逐用户计数、逐运行资源预留和限制行——位于存储后端（<code>quota_usage</code>、<code>quota_reservations</code>、<code>quota_config</code>），不在进程内存。准入为一次原子 compare-and-swap 加预留插入，因此并发请求在数据库上串行化，重启保留用量，共享数据库的多服务器实例执行相同计数和限制。Linux 本地执行运行还通过启动 CLI 进程树的 <code>RLIMIT_DATA</code> 强制工作流声明内存；其他平台和远程（集群）运行仍仅供参考——见 <a href="../web-api/#declared-resource-enforcement">Quota → 声明资源强制</a>。</p>
+<p>配额状态——逐用户计数、逐运行资源预留和限制行——位于存储后端（<code>quota_usage</code>、<code>quota_reservations</code>、<code>quota_config</code>），不在进程内存。准入为一次原子 compare-and-swap 加预留插入，因此并发请求在数据库上串行化，重启保留用量，共享数据库的多服务器实例执行相同计数和限制。每次运行按其将要执行的计划的<strong>峰值并发需求</strong>计费——由有效配置（已应用 <code>[defaults]</code>、已展开 fan-out）得出，是该运行实际启动的 <code>-j</code> 并发宽度下的并发需求上界，并按本机检测到的 cgroup 感知上限封顶（issue #1720）——而不是全部声明规则之和，而它强制执行的声明内存上限是该峰值未封顶的值；见 <a href="../web-api/#quota">Quota</a>。Linux 本地执行运行还通过启动 CLI 进程树的 <code>RLIMIT_DATA</code> 强制工作流声明内存；其他平台和远程（集群）运行仍仅供参考——见 <a href="../web-api/#declared-resource-enforcement">Quota → 声明资源强制</a>。</p>
 <h3 id="hash-chained-audit-trail">哈希链审计轨迹<a class="headerlink" href="#hash-chained-audit-trail" title="Permanent link">#</a></h3>
 <p>审计轨迹分两层，可变性不同：</p>
 <ul>

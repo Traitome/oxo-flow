@@ -6836,7 +6836,7 @@
 <p><strong>文件位置</strong>：<code>.oxo-flow/checkpoint.json</code></p>
 <hr />
 <h3 id="fingerprint">指纹<a class="headerlink" href="#fingerprint" title="Permanent link">#</a></h3>
-<p>检查点中记录的规则配置快照、定义和输入清单哈希。每次运行比较当前状态，决定跳过已完成规则还是重新执行。</p>
+<p>检查点中记录的规则配置快照、定义和输入清单哈希。每次运行比较当前状态，决定跳过已完成规则还是重新执行。检查点还存储规则定义的逐字段摘要，因此不匹配会注明变化字段（<code>rule definition changed: &lt;rule&gt; (environment: a.sif → b.sif)</code>）；本地 singularity 镜像按规范路径、大小和 mtime 标识，而非路径文本（issue #1719）。</p>
 <hr />
 <h3 id="tombstone">墓碑<a class="headerlink" href="#tombstone" title="Permanent link">#</a></h3>
 <p><code>temporary = true</code> 规则成功运行后输出被删除的检查点记录（依赖完成后，配置 <code>[engine]</code> 磁盘阈值时仅在空闲空间低于 <code>reclaim_free_disk</code> 时）。后续运行跳过，除非依赖再次需要输出。</p>
@@ -7124,7 +7124,7 @@
 </tr>
 <tr>
 <td><code>E005</code></td>
-<td><code>{config.key}</code> 引用 <code>[config]</code> 不存在的键</td>
+<td><code>{config.key}</code> 引用 <code>[config]</code> 不存在的键——出现在命令、脚本/路径字段、hook、<code>when</code> 条件、内联 <code>environment</code>，或 <code>[env_groups]</code> / <code>[defaults] environment</code> 规范字段中（环境规范引用的未定义配置键在 <code>validate</code> 与 <code>run</code>/<code>dry-run</code> 计划期门控中报告）</td>
 </tr>
 <tr>
 <td><code>E006</code></td>
@@ -7172,7 +7172,7 @@
 </tr>
 <tr>
 <td><code>E018</code></td>
-<td><code>when</code> 使用未识别裸标识符（如 <code>params_mode == 1</code>）——求值器会视为真，规则静默运行。配置键应写 <code>config.key</code>，或用引号字面、<code>{...}</code> 占位符或内建函数</td>
+<td><code>when</code> 使用未识别裸标识符（如 <code>params_mode == 1</code>）——求值器对其失败关闭（自 issue #1717 起该条件求值为 false，规则不运行，而不再把该原子视为 true）。配置键应写 <code>config.key</code>（或带花括号的 <code>{config.key}</code> / <code>{wildcard.key}</code> 形式，作为任一侧的比较操作数、<code>len(...)</code> 内或整个真值项 — 自 issue #1717 起被接受），或用引号字面、<code>{...}</code> 占位符或内建函数</td>
 </tr>
 <tr>
 <td><code>E019</code></td>

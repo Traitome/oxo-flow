@@ -5885,7 +5885,7 @@
 </tr>
 </tbody>
 </table>
-<p><code>POST /api/runs</code> 根据你发送的 <code>toml_content</code> 构建运行；其他字段可选：<code>max_jobs</code>（默认 4，转为 <code>-j</code>）、<code>dry_run</code>、<code>keep_going</code>（<code>-k</code>）、<code>pipeline_id</code>（将运行关联到已保存流水线——每个新运行仍有自己的不可变 <code>runs/&lt;run_id&gt;/</code> 工作目录，且已保存流水线一次只允许一个活跃运行）和 <code>cluster_id</code>（在配置的 SSH 集群上执行）。<code>GET /api/runs</code> 按<strong>游标</strong>分页——使用上一页最后一行的 <code>created_at</code>——返回 <code>{ items, next_cursor, total }</code>，而不是编号分页。见 <a href="../../reference/web-api/#create-run">Web API 参考</a>。</p>
+<p><code>POST /api/runs</code> 根据你发送的 <code>toml_content</code> 构建运行；其他字段可选：<code>max_jobs</code>（转为 <code>-j</code>；省略时在此端点默认为 4，<code>0</code> 表示自动，<code>n</code> 表示最多同时运行 <code>n</code> 个作业）、<code>dry_run</code>、<code>keep_going</code>（<code>-k</code>）、<code>pipeline_id</code>（将运行关联到已保存流水线——每个新运行仍有自己的不可变 <code>runs/&lt;run_id&gt;/</code> 工作目录，且已保存流水线一次只允许一个活跃运行）和 <code>cluster_id</code>（在配置的 SSH 集群上执行）。<code>GET /api/runs</code> 按<strong>游标</strong>分页——使用上一页最后一行的 <code>created_at</code>——返回 <code>{ items, next_cursor, total }</code>，而不是编号分页。见 <a href="../../reference/web-api/#create-run">Web API 参考</a>。</p>
 <h3 id="other-routes">其他路由<a class="headerlink" href="#other-routes" title="Permanent link">#</a></h3>
 <table>
 <thead>

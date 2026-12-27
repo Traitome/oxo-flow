@@ -5744,6 +5744,7 @@
 <h2 id="validation-dry-run-run">验证、试运行、运行<a class="headerlink" href="#validation-dry-run-run" title="Permanent link">#</a></h2>
 <p>TOML 窗格上方徽章实时报告引擎判定。<strong>试运行</strong>生成执行计划而不运行；<strong>运行</strong>启动真实流水线并打开监控器。每次<strong>运行</strong>都在全新、不可变运行工作目录执行，并重新执行整个工作流 —— 全新创建绝不复用另一次运行的检查点，因此修改配置值后再次按<strong>运行</strong>不会跳过已完成规则。检查点驱动的部分重新执行通过<strong>重试</strong>（和 <code>POST /api/runs/{id}/resume-checkpoint</code>）提供，在前一次运行自己的目录中延续其血缘。</p>
 <p>判定失败关闭。验证请求本身失败时（网络错误或服务端 5xx）—— 编辑器不保留之前的“Valid”结果：徽章切换为<strong>未验证</strong>，<strong>保存</strong>拒绝报告内容从未验证的保存，<strong>试运行</strong>/<strong>运行</strong>保持禁用，直到验证请求真正成功。验证返回 findings 时行为不变：徽章显示错误数，打开错误列表，保存按该数量拒绝。恢复自动进行 —— 下次成功验证（新编辑或再次<strong>保存</strong>）恢复运行功能。</p>
+<p>被服务端拒绝的运行请求也以同样方式呈现：编辑器顶部的可关闭提示条显示结构化错误消息（例如 <code>429 QUOTA_EXCEEDED</code> 说明计费的峰值并发，或准入 <code>400</code>），并保持显示直到关闭，因此表单关闭时原因不会丢失。一次运行被计费的资源见<a href="../../reference/web-api/#quota">配额</a>。</p>
 <h2 id="look-feel">外观<a class="headerlink" href="#look-feel" title="Permanent link">#</a></h2>
 <p>深色模式（跟随系统或头部 🌙 切换；显式明暗选择保存为 <code>oxo_theme</code> 键，否则跟随 <code>prefers-color-scheme</code>）、中文界面（头部 中文 切换），以及核心术语（pipeline、rule、wildcard、checkpoint、dry-run、depends_on）的双语词汇提示。</p>
 <h2 id="browser-storage-and-account-switching">浏览器存储与账户切换<a class="headerlink" href="#browser-storage-and-account-switching" title="Permanent link">#</a></h2>
