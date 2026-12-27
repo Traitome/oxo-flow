@@ -206,6 +206,59 @@ test.describe('Graphical workflow editor (canvas)', () => {
     await expect(tomlText).toContainText('fastp -i {input} -o {output} --thread {threads}');
   });
 
+  test('inspector edits rule-level shorthand threads and memory (#1757)', async ({ page }) => {
+    await page.goto('/editor');
+    const fastqc = page.locator('.rf-rule-node', { hasText: 'fastqc' });
+    await fastqc.waitFor();
+
+    // The default workflow declares threads = 2 on the rule (shorthand, no
+    // resources table). The inspector must show it, and saving must write
+    // back through the shorthand so the edit is effective at runtime.
+    await fastqc.dblclick();
+    await expect(page.locator('#rule-inspector-title')).toContainText('fastqc');
+    const threadsInput = page.locator('.inspector-dialog').getByLabel('Threads');
+    await expect(threadsInput).toHaveValue('2');
+    await threadsInput.fill('4');
+    await page.locator('.inspector-dialog .btn-run').click();
+
+    await expect(page.locator('.val-badge')).toContainText('Valid', { timeout: 10_000 });
+    const tomlText = page.locator('.cm-content');
+    await expect(tomlText).toContainText('threads = 4');
+    await expect(tomlText).not.toContainText('threads = 2');
+
+    // Reopening the inspector reads the edited value from the refreshed DAG.
+    await fastqc.dblclick();
+    await expect(page.locator('#rule-inspector-title')).toContainText('fastqc');
+    await expect(page.locator('.inspector-dialog').getByLabel('Threads')).toHaveValue('4');
+    await page.locator('.inspector-dialog button').filter({ hasText: /Cancel/ }).first().click();
+    await expect(page.locator('.inspector-dialog')).toHaveCount(0);
+
+    // Memory shorthand: the same round-trip (clear then re-enter).
+    const tomlWithMemory = [
+      '[workflow]',
+      'name = "shorthand"',
+      '',
+      '[[rules]]',
+      'name = "trim"',
+      'output = ["trim.txt"]',
+      'shell = "echo trim > {output[0]}"',
+      'threads = 2',
+      'memory = "8G"',
+    ].join('\n');
+    await page.locator('.cm-content').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText(tomlWithMemory);
+    await expect(page.locator('.val-badge')).toContainText('Valid', { timeout: 10_000 });
+    const trimNode = page.locator('.rf-rule-node', { hasText: 'trim' });
+    await trimNode.dblclick();
+    await expect(page.locator('.inspector-dialog').getByLabel('Memory')).toHaveValue('8G');
+    await page.locator('.inspector-dialog').getByLabel('Memory').fill('16G');
+    await page.locator('.inspector-dialog .btn-run').click();
+    await expect(page.locator('.val-badge')).toContainText('Valid', { timeout: 10_000 });
+    await expect(tomlText).toContainText('memory = "16G"');
+    await expect(tomlText).not.toContainText('memory = "8G"');
+  });
+
   test('declared and file edges both render with distinct styles', async ({ page }) => {
     await page.goto('/editor');
     await page.locator('.rf-rule-node', { hasText: 'fastqc' }).waitFor();

@@ -88,8 +88,14 @@ function formFromRule(name: string, rule: Record<string, unknown>): RuleFormStat
     f.environmentSpec = Array.isArray(spec) ? spec.map(String).join(', ') : String(spec);
   }
   const resources = (rule.resources ?? {}) as Record<string, unknown>;
-  f.threads = resources.threads !== undefined && resources.threads !== null ? String(resources.threads) : '';
-  f.memory = typeof resources.memory === 'string' ? resources.memory : '';
+  // Rule-level `threads` / `memory` shorthand wins over resources.* at
+  // runtime (rule.rs effective_threads/effective_memory), so read it first
+  // (issue #1757). Rules serialized from shorthand carry only the top-level
+  // fields with no `resources` object.
+  const rawThreads = rule.threads ?? resources.threads;
+  f.threads = rawThreads !== undefined && rawThreads !== null ? String(rawThreads) : '';
+  const rawMemory = rule.memory ?? resources.memory;
+  f.memory = typeof rawMemory === 'string' ? rawMemory : '';
   f.gpu = resources.gpu !== undefined && resources.gpu !== null ? String(resources.gpu) : '';
   f.disk = typeof resources.disk === 'string' ? resources.disk : '';
   f.timeLimit = typeof resources.time_limit === 'string' ? resources.time_limit : '';
@@ -130,6 +136,14 @@ export default function RuleInspector({ ruleName, rule, onSave, onClose }: RuleI
     rule ? formFromRule(ruleName, rule) : emptyForm(ruleName),
   );
   const original = useState(() => (rule ? formFromRule(ruleName, rule) : emptyForm(ruleName)))[0];
+
+  // Which representation the rule used for threads/memory (#1757): the
+  // rule-level shorthand fields win over resources.* at runtime, so edits
+  // to a shorthand-owned field are written back through the shorthand and
+  // clears null it (plus any conflicting nested counterpart).
+  const origHasShorthandThreads = rule !== null && rule.threads !== undefined && rule.threads !== null;
+  const origHasShorthandMemory = rule !== null && rule.memory !== undefined && rule.memory !== null;
+  const origResources = (rule?.resources ?? null) as Record<string, unknown> | null;
 
   const set = <K extends keyof RuleFormState>(key: K, value: RuleFormState[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -184,14 +198,39 @@ export default function RuleInspector({ ruleName, rule, onSave, onClose }: RuleI
     // the environment table.
     const envPair = (f: RuleFormState): string | null =>
       f.environmentSpec === '' ? null : `${f.environment}::${f.environmentSpec}`;
-    const resourcesOf = (f: RuleFormState): Record<string, unknown> | null => {
-      const r: Record<string, unknown> = {};
-      if (f.threads !== '') r.threads = Number(f.threads);
-      if (f.memory !== '') r.memory = f.memory;
+    // Start from the original nested resources table (keeping fields the
+    // inspector does not edit — partition, groups, gpu_spec, …) and apply
+    // the form's nested-owned fields. A shorthand-owned threads/memory is
+    // left to the top-level key, except that clearing it also removes the
+    // nested counterpart so a stale nested value cannot take over.
+    const resourcesOf = (f: RuleFormState): Record<string, unknown> => {
+      const r: Record<string, unknown> = { ...(origResources ?? {}) };
+      if (origHasShorthandThreads) {
+        if (f.threads === '') delete r.threads;
+      } else if (f.threads !== '') {
+        r.threads = Number(f.threads);
+      } else {
+        delete r.threads;
+      }
+      if (origHasShorthandMemory) {
+        if (f.memory === '') delete r.memory;
+      } else if (f.memory !== '') {
+        r.memory = f.memory;
+      } else {
+        delete r.memory;
+      }
       if (f.gpu !== '') r.gpu = Number(f.gpu);
+      else delete r.gpu;
       if (f.disk !== '') r.disk = f.disk;
+      else delete r.disk;
       if (f.timeLimit !== '') r.time_limit = f.timeLimit;
-      return Object.keys(r).length > 0 ? r : null;
+      else delete r.time_limit;
+      return r;
+    };
+    const sameResources = (a: Record<string, unknown>, b: Record<string, unknown>) => {
+      const ka = Object.keys(a).sort();
+      const kb = Object.keys(b).sort();
+      return ka.length === kb.length && ka.every((k, i) => k === kb[i] && JSON.stringify(a[k]) === JSON.stringify(b[k]));
     };
     const envvarsOf = (f: RuleFormState): Record<string, string> | null => {
       const e: Record<string, string> = {};
@@ -232,10 +271,17 @@ export default function RuleInspector({ ruleName, rule, onSave, onClose }: RuleI
         put('environment', { system: form.environmentSpec });
       }
     }
-    if (JSON.stringify(resourcesOf(form)) !== JSON.stringify(resourcesOf(original))) {
+    if (origHasShorthandThreads && !formIs('threads')) {
+      put('threads', form.threads === '' ? null : Number(form.threads));
+    }
+    if (origHasShorthandMemory && !formIs('memory')) {
+      put('memory', cleared(form.memory));
+    }
+    const nextResources = resourcesOf(form);
+    if (!sameResources(nextResources, origResources ?? {})) {
       // `resources` is replaced wholesale, so an emptied form must null the
       // table — omitting it kept every old resource value.
-      put('resources', resourcesOf(form));
+      put('resources', Object.keys(nextResources).length > 0 ? nextResources : null);
     }
     if (JSON.stringify(envvarsOf(form)) !== JSON.stringify(envvarsOf(original))) {
       put('envvars', envvarsOf(form));
