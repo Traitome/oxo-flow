@@ -157,8 +157,10 @@ digests and `provenance attest`/`diff` keep seeing every entry. A malformed
 glob is a usage error (non-zero exit) before any file is read, never a
 silent no-op. With `--json`, the `verify` document gains `"ignored"` (the
 count) and `"ignored_files"` (sorted) **only when `--ignore` was supplied**,
-so a verify without the flag keeps its exact prior bytes. Glob semantics are
-shell-style: `*` does not cross `/`; use `**` for recursive matches.
+so a verify without the flag keeps its exact prior bytes. The fields are
+present on the no-checksum fallback paths too (count `0`, empty list). Glob
+semantics are shell-style: `*` does not cross `/`; use `**` for recursive
+matches.
 
 ### Cluster image identity
 

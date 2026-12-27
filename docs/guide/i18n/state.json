@@ -357,9 +357,9 @@
       "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
       "model": "codex-direct",
       "provider": "coding_agent",
-      "review_status": "version_rebased_agent_authored",
-      "source_sha256": "e3fec6643898692e2aa1f70377e4e6af7ee63c54a341be440c5687879c6b55c0",
-      "target_sha256": "76c8a2383bf6e79356c1a91dca6681fb02d648b129bd7885ff0dd65b487a3d05",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "92a8a53a642144b22cfafa5dbe60edbcd652c1efbf5510b9dee0df0c4b0a6e23",
+      "target_sha256": "92ff64e5b31ce6e685e58471dba7478e36b9ba5e1b3037f27b1d67dad076882c",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

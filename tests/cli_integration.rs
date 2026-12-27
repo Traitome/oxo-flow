@@ -7268,6 +7268,65 @@ fn cli_provenance_verify_ignore_excludes_non_deterministic_outputs() {
 }
 
 #[test]
+fn cli_provenance_verify_ignore_is_reported_on_no_checksum_fallbacks() {
+    // Issue #1745: the two empty-checksum fallback JSON shapes must honour
+    // the same schema-additive `--ignore` contract as the normal path —
+    // `ignored: 0` and `ignored_files: []` when the flag is supplied, and
+    // no such keys at all when it is absent.
+    let dir = tempfile::tempdir().unwrap();
+    let shapes = [
+        ("with-completed", r#"{"completed_rules":["a"]}"#),
+        ("no-completed", r#"{}"#),
+    ];
+    for (name, content) in shapes {
+        let cp = dir.path().join(format!("checkpoint-{name}.json"));
+        fs::write(&cp, content).unwrap();
+
+        // With --ignore: the keys are present with the empty verdict.
+        let assert = oxo_flow_cmd()
+            .args([
+                "provenance",
+                "verify",
+                cp.to_str().unwrap(),
+                "--json",
+                "--ignore",
+                "x",
+            ])
+            .current_dir(dir.path())
+            .assert()
+            .success();
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&assert.get_output().stdout).expect("verify JSON");
+        assert_eq!(
+            parsed["verify"]["ignored"], 0,
+            "{name}: ignored must be present and zero: {parsed}"
+        );
+        assert_eq!(
+            parsed["verify"]["ignored_files"],
+            serde_json::json!([]),
+            "{name}: ignored_files must be an empty list: {parsed}"
+        );
+
+        // Without --ignore: neither key exists (prior bytes preserved).
+        let assert = oxo_flow_cmd()
+            .args(["provenance", "verify", cp.to_str().unwrap(), "--json"])
+            .current_dir(dir.path())
+            .assert()
+            .success();
+        let parsed: serde_json::Value =
+            serde_json::from_slice(&assert.get_output().stdout).expect("verify JSON");
+        assert!(
+            parsed["verify"].get("ignored").is_none(),
+            "{name}: ignored must be absent without --ignore: {parsed}"
+        );
+        assert!(
+            parsed["verify"].get("ignored_files").is_none(),
+            "{name}: ignored_files must be absent without --ignore: {parsed}"
+        );
+    }
+}
+
+#[test]
 fn cli_provenance_verify_rejects_an_invalid_ignore_glob() {
     // Fail closed: a malformed glob must never silently leave CI red for
     // the files the caller tried to exclude.

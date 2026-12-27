@@ -84,7 +84,7 @@ Summary: 2 matched, 1 mismatched, 0 missing, 1 cleaned (by design)
 Summary: 23 matched, 0 mismatched, 0 missing, 6 ignored by --ignore
 ```
 
-排除仅在验证时生效——检查点保留记录的摘要，`provenance attest`/`diff` 仍能看到每个条目。glob 格式错误属于用法错误（非零退出），发生在读取任何文件之前，绝不会静默无效。使用 `--json` 时，**仅在提供 `--ignore` 时** `verify` 文档才增加 `"ignored"`（数量）和 `"ignored_files"`（已排序），因此不带该标志的验证保持原有字节。Glob 语义为 shell 风格：`*` 不跨越 `/`；递归匹配使用 `**`。
+排除仅在验证时生效——检查点保留记录的摘要，`provenance attest`/`diff` 仍能看到每个条目。glob 格式错误属于用法错误（非零退出），发生在读取任何文件之前，绝不会静默无效。使用 `--json` 时，**仅在提供 `--ignore` 时** `verify` 文档才增加 `"ignored"`（数量）和 `"ignored_files"`（已排序），因此不带该标志的验证保持原有字节。无校验和的回退路径同样包含这两个字段（数量 `0`、空列表）。Glob 语义为 shell 风格：`*` 不跨越 `/`；递归匹配使用 `**`。
 
 ### 集群镜像身份 {#cluster-image-identity}
 
