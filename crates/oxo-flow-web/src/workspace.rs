@@ -121,11 +121,77 @@ pub fn canonicalize_relative_path(raw: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-/// Resolve a client-supplied path against the user's workspace root.
+/// Resolve a client-supplied path against the user's workspace root,
+/// sandboxed with canonical containment (issue #1765).
+///
+/// Policy: every component below the user root is checked with
+/// `symlink_metadata`; ANY symlink component — terminal or intermediate,
+/// even one whose target stays inside the root — is refused (the same
+/// refusal-all policy the run file delivery layer applies). When the target
+/// exists its canonical form must start with the canonical user root (or the
+/// canonical nearest existing ancestor when the root itself does not exist
+/// yet — a fresh user). A non-existent path whose walked components are all
+/// non-symlinks is allowed, so `base_dir: "inputs"` keeps validating before
+/// the directory exists.
 pub fn resolve_user_scoped_path(username: &str, raw: &str) -> Result<PathBuf, String> {
     let root = user_root(username).map_err(|e| e.to_string())?;
     check_relative_path(raw)?;
-    Ok(root.join(std::path::Path::new(raw)))
+    let joined = root.join(std::path::Path::new(raw));
+    // Walk only the components BELOW the root: the root's own ancestors
+    // (including the workspace base) are operator-controlled server state,
+    // not client input.
+    // Lexical check above already rejected absolute paths and `..`; the walk
+    // shares the one symlink-component implementation below `root`.
+    symlink_components(Some(&root), &joined)?;
+    // Canonical containment (second line of defense: a link swapped between
+    // the lstat walk and the canonicalize). Compare the target when it
+    // exists; otherwise the nearest existing ancestor of the joined path.
+    let canonical_root = canonicalize_with_existing_ancestor(&root)?;
+    if let Some(canonical_target) = canonicalize_if_exists(&joined, raw)?
+        && !canonical_target.starts_with(&canonical_root)
+    {
+        return Err(format!(
+            "path '{raw}' resolves outside the user workspace — symlinks that escape \
+             the workspace are not followed"
+        ));
+    }
+    Ok(joined)
+}
+
+/// Canonicalize `path`, or (when it does not exist yet) its nearest existing
+/// ancestor, so a fresh user root / non-existent `base_dir` still gets a
+/// containment anchor.
+fn canonicalize_with_existing_ancestor(path: &Path) -> Result<PathBuf, String> {
+    let mut probe = path;
+    loop {
+        match fs::canonicalize(probe) {
+            Ok(canonical) => return Ok(canonical),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => match probe.parent() {
+                Some(parent) if parent != probe => probe = parent,
+                _ => {
+                    return Err(format!(
+                        "cannot resolve workspace root {:?}: {e}",
+                        path.display()
+                    ));
+                }
+            },
+            Err(e) => {
+                return Err(format!(
+                    "cannot resolve workspace root {:?}: {e}",
+                    path.display()
+                ));
+            }
+        }
+    }
+}
+
+/// Canonicalize `path` when it exists; `Ok(None)` when it does not.
+fn canonicalize_if_exists(path: &Path, raw: &str) -> Result<Option<PathBuf>, String> {
+    match fs::canonicalize(path) {
+        Ok(canonical) => Ok(Some(canonical)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("path '{raw}' is not accessible: {e}")),
+    }
 }
 
 pub fn setup_run_directory(username: &str, run_id: &str) -> Result<PathBuf> {
@@ -334,34 +400,52 @@ pub fn stage_user_inputs(username: &str, run_dir: &Path) -> Result<usize> {
     Ok(copied)
 }
 
-fn reject_symlink_components(path: &Path) -> Result<()> {
-    let mut current = PathBuf::new();
-    for component in path.components() {
+/// Refuse any symlink component of `path` (issue #1621 / #1765). One
+/// implementation shared by `resolve_user_scoped_path` (checks only the
+/// components BELOW the user root: `Some(root)`) and the staging walk
+/// (`None`: the whole path, plus `..` refusal). Returns the offending
+/// component's name, never the link target.
+fn symlink_components(root: Option<&Path>, path: &Path) -> std::result::Result<(), String> {
+    let (mut current, rel) = match root {
+        Some(root) => {
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|_| format!("path {path:?} is outside the workspace root"))?;
+            (root.to_path_buf(), rel)
+        }
+        None => (PathBuf::new(), path),
+    };
+    for component in rel.components() {
         match component {
             Component::RootDir => current.push(component.as_os_str()),
             Component::Prefix(prefix) => current.push(prefix.as_os_str()),
             Component::CurDir => {}
             Component::ParentDir => {
-                anyhow::bail!("path {:?} contains a parent traversal", path);
+                return Err(format!("path {path:?} contains a parent traversal"));
             }
             Component::Normal(part) => {
                 current.push(part);
                 match fs::symlink_metadata(&current) {
                     Ok(meta) if meta.file_type().is_symlink() => {
-                        anyhow::bail!("path {:?} contains symlink {:?}", path, current);
+                        let name = part.to_string_lossy();
+                        return Err(format!(
+                            "path component '{name}' is a symlink — symlinks are not allowed inside the user workspace"
+                        ));
                     }
                     Ok(_) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                     Err(e) => {
-                        return Err(e).with_context(|| {
-                            format!("failed to inspect path component {:?}", current)
-                        });
+                        return Err(format!("failed to inspect path component {current:?}: {e}"));
                     }
                 }
             }
         }
     }
     Ok(())
+}
+
+fn reject_symlink_components(path: &Path) -> Result<()> {
+    symlink_components(None, path).map_err(anyhow::Error::msg)
 }
 
 fn open_regular_nofollow(path: &Path) -> Result<fs::File> {
@@ -865,5 +949,50 @@ mod tests {
             result.is_err(),
             "mode-000 uploaded input must be reported as unreadable"
         );
+    }
+    /// Serializes the tests that `set_current_dir` into a temp cwd (see
+    /// `CWD_LOCK` above).
+    #[cfg(unix)]
+    #[test]
+    fn resolve_user_scoped_path_refuses_symlinks_and_allows_regular_paths() {
+        use std::os::unix::fs::symlink;
+
+        let _cwd = CWD_LOCK.lock().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let prev = std::env::current_dir().unwrap();
+        std::env::set_current_dir(tmp.path()).unwrap();
+
+        // A regular directory and a non-existent path both resolve.
+        std::fs::create_dir_all("workspace/users/alice/inputs/sub").unwrap();
+        std::fs::write("workspace/users/alice/inputs/data.txt", "x").unwrap();
+        let regular = resolve_user_scoped_path("alice", "inputs/sub").unwrap();
+        assert!(regular.ends_with("inputs/sub"));
+        let missing = resolve_user_scoped_path("alice", "inputs/future-dir").unwrap();
+        assert!(missing.ends_with("inputs/future-dir"));
+
+        // A terminal symlink, an intermediate symlink, and a symlink whose
+        // target stays INSIDE the root are all refused (refuse-all policy).
+        std::fs::create_dir_all("workspace/users/alice/inputs/real").unwrap();
+        std::os::unix::fs::symlink("data.txt", "workspace/users/alice/inputs/link.txt").unwrap();
+        symlink("real", "workspace/users/alice/inputs/linkdir").unwrap();
+        std::fs::create_dir_all(tmp.path().join("outside")).unwrap();
+        symlink(
+            tmp.path().join("outside"),
+            "workspace/users/alice/inputs/escape",
+        )
+        .unwrap();
+
+        let terminal = resolve_user_scoped_path("alice", "inputs/link.txt").unwrap_err();
+        assert!(terminal.contains("symlink"), "{terminal}");
+        let intermediate = resolve_user_scoped_path("alice", "inputs/escape/file").unwrap_err();
+        assert!(intermediate.contains("symlink"), "{intermediate}");
+        let in_tree = resolve_user_scoped_path("alice", "inputs/linkdir/x").unwrap_err();
+        assert!(in_tree.contains("symlink"), "{in_tree}");
+
+        // Lexical refusals still hold.
+        assert!(resolve_user_scoped_path("alice", "../bob/inputs").is_err());
+        assert!(resolve_user_scoped_path("alice", "/etc").is_err());
+
+        std::env::set_current_dir(prev).unwrap();
     }
 }

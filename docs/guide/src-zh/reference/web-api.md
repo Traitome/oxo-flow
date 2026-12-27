@@ -317,7 +317,7 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>", "base_dir": "inputs"}
 ```
-端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入、相对输入存在性诊断和符号链接输出检查）必须是相对于工作区的路径：空字符串、`.`/`./`、末尾 `/`、绝对路径、包含 `..` 的路径分量和 NUL 字节都会被 `400 INVALID_BASE_DIR` 拒绝（目录不必存在）；它在当前用户工作区内解析。提供 `base_dir` 时，它会在格式验证之前安装到解析后的工作流上（issue #1671），因此 W020 输入存在性诊断、本端点的 `missing_inputs` 列表与 `W046` 符号链接输出检查都相对于它解析。不提供 `base_dir` 时，`missing_inputs` 与 `W046` 不进行文件系统探测（每个未解析的具体输入都会列在 `missing_inputs` 中），而共享验证器的 W020 回退到服务器进程工作目录。`missing_inputs` 使用与 CLI `validate --json` 相同的核心分类（issue #1677）：可选规则、零 scatter 扇出规则、有效普通 glob、计划生产的输入和已绑定通配符实例遵循 CLI 语义，因此两个表面在相同有效基础目录下结果一致。
+端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入、相对输入存在性诊断和符号链接输出检查）必须是相对于工作区的路径：空字符串、`.`/`./`、末尾 `/`、绝对路径、包含 `..` 的路径分量和 NUL 字节都会被 `400 INVALID_BASE_DIR` 拒绝（目录不必存在）；它在当前用户工作区内解析，并沙箱于租户根目录：`workspace/users/<user>/` 下任何符号链接分量（即使目标仍在根目录内）或规范目标落在根目录之外都会被拒绝，而不存在的相对路径仍可接受。提供 `base_dir` 时，它会在格式验证之前安装到解析后的工作流上（issue #1671），因此 W020 输入存在性诊断、本端点的 `missing_inputs` 列表与 `W046` 符号链接输出检查都相对于它解析。不提供 `base_dir` 时，`missing_inputs` 与 `W046` 不进行文件系统探测（每个未解析的具体输入都会列在 `missing_inputs` 中），而共享验证器的 W020 回退到服务器进程工作目录。`missing_inputs` 使用与 CLI `validate --json` 相同的核心分类（issue #1677）：可选规则、零 scatter 扇出规则、有效普通 glob、计划生产的输入和已绑定通配符实例遵循 CLI 语义，因此两个表面在相同有效基础目录下结果一致。
 
 返回与 CLI 形状一致的验证封装（issue #81）。本例中某规则声明 `input = ["reads.fastq"]`，请求设置 `base_dir: "inputs"`：
 
@@ -914,7 +914,7 @@ Content-Type: application/json
 }
 ```
 
-`status` 词汇：`matched`、`mismatched`（包括不可读文件，带 `note`）、`missing`、`extra`（存在但未列出——始终不合规）。`extra` 条目在两种情况下可能携带 `note` 而不是 `actual` 校验和：无法读取文件计算校验和，或完全无法遍历树的子目录（`tree walk failed` 说明——审计不完整，指定路径可能是目录，判定已按等效退出条件 `extra > 0` 失败）。空 `md5_content` 会提前被拒绝，返回 `400 INVALID_SIDECAR`（`md5_content is empty — provide the vendor sidecar text`）——Web 端点绝不会为空 sidecar 捏造全零审计。CLI 硬拒绝的 sidecar（格式错误行、重复路径、目录穿越）产生 `400 INVALID_SIDECAR`，以 CLI stderr 作为 `detail`。其他 HTTP 错误仅用于基础设施问题：`400 INVALID_TREE`（未知路径或目录穿越）、`500 VERIFY_ERROR`（进程启动失败或 CLI 输出无法解析）。错误使用结构化 `{code, message, detail, suggestion}` 形状。内联 sidecar 计入服务器默认约 2 MiB JSON 请求体上限（约 50k 条目）；更大的 sidecar 应按目录拆分。
+`status` 词汇：`matched`、`mismatched`（包括不可读文件，带 `note`）、`missing`、`extra`（存在但未列出——始终不合规）。`extra` 条目在两种情况下可能携带 `note` 而不是 `actual` 校验和：无法读取文件计算校验和，或完全无法遍历树的子目录（`tree walk failed` 说明——审计不完整，指定路径可能是目录，判定已按等效退出条件 `extra > 0` 失败）。空 `md5_content` 会提前被拒绝，返回 `400 INVALID_SIDECAR`（`md5_content is empty — provide the vendor sidecar text`）——Web 端点绝不会为空 sidecar 捏造全零审计。CLI 硬拒绝的 sidecar（格式错误行、重复路径、目录穿越）产生 `400 INVALID_SIDECAR`，以 CLI stderr 作为 `detail`。其他 HTTP 错误仅用于基础设施问题：`400 INVALID_TREE`（未知路径、目录穿越，或路径本身/经过用户根下的符号链接——与 `base_dir` 相同的租户根包含检查）、`500 VERIFY_ERROR`（进程启动失败或 CLI 输出无法解析）。错误使用结构化 `{code, message, detail, suggestion}` 形状。内联 sidecar 计入服务器默认约 2 MiB JSON 请求体上限（约 50k 条目）；更大的 sidecar 应按目录拆分。
 
 ---
 

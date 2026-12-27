@@ -550,7 +550,10 @@ for missing-input, relative input-existence diagnostics, and symlink-output
 checks) must be a workspace-relative path: empty, `.`/`./`, trailing `/`,
 absolute paths, `..` components, and NUL bytes are rejected with
 `400 INVALID_BASE_DIR` (the directory need not exist); it resolves inside the
-acting user's workspace. When supplied, `base_dir` is installed on the parsed
+acting user's workspace, sandboxed to the tenant root: any symlink component
+under `workspace/users/<user>/` (even a target that stays inside the root)
+or a canonical target outside the root is refused, while a non-existent
+relative path stays accepted. When supplied, `base_dir` is installed on the parsed
 workflow before format validation (issue #1671), so W020 input-existence
 diagnostics, this endpoint's `missing_inputs` list, and `W046` symlink-output
 inspection all resolve relative to it. Without `base_dir`, `missing_inputs`
@@ -1781,7 +1784,7 @@ Response is HTTP 200 even when drift is found — the counts ARE the finding:
 }
 ```
 
-`status` vocabulary: `matched`, `mismatched` (includes unreadable files, with a `note`), `missing`, `extra` (present but unlisted — always non-compliant). An `extra` entry may carry a `note` instead of an `actual` checksum in two cases: the file could not be read for checksumming, or a subdirectory of the tree could not be traversed at all (`tree walk failed` note — the audit is incomplete, the named path may be a directory, and the verdict has already failed with exit-equivalent `extra > 0`). An empty `md5_content` is rejected up front with `400 INVALID_SIDECAR` (`md5_content is empty — provide the vendor sidecar text`) — the web endpoint never fabricates an all-zero audit for an empty sidecar. A sidecar the CLI hard-rejects (malformed line, duplicate path, traversal) yields `400 INVALID_SIDECAR` with the CLI's stderr as detail. HTTP errors are otherwise reserved for infrastructure problems: `400 INVALID_TREE` (unknown path or traversal), `500 VERIFY_ERROR` (spawn failure or unparseable CLI output). Errors use the structured `{code, message, detail, suggestion}` shape. The inline sidecar counts against the server's default ~2 MiB JSON body limit (~50k entries); larger sidecars should be split by directory.
+`status` vocabulary: `matched`, `mismatched` (includes unreadable files, with a `note`), `missing`, `extra` (present but unlisted — always non-compliant). An `extra` entry may carry a `note` instead of an `actual` checksum in two cases: the file could not be read for checksumming, or a subdirectory of the tree could not be traversed at all (`tree walk failed` note — the audit is incomplete, the named path may be a directory, and the verdict has already failed with exit-equivalent `extra > 0`). An empty `md5_content` is rejected up front with `400 INVALID_SIDECAR` (`md5_content is empty — provide the vendor sidecar text`) — the web endpoint never fabricates an all-zero audit for an empty sidecar. A sidecar the CLI hard-rejects (malformed line, duplicate path, traversal) yields `400 INVALID_SIDECAR` with the CLI's stderr as detail. HTTP errors are otherwise reserved for infrastructure problems: `400 INVALID_TREE` (unknown path, traversal, or a tree whose path is, or passes through, a symlink under the user root — the same tenant-root containment as `base_dir`), `500 VERIFY_ERROR` (spawn failure or unparseable CLI output). Errors use the structured `{code, message, detail, suggestion}` shape. The inline sidecar counts against the server's default ~2 MiB JSON body limit (~50k entries); larger sidecars should be split by directory.
 
 ---
 
