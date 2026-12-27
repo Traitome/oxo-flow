@@ -74,11 +74,30 @@ export default function MonitorDashboard({
             <CircleDot size={12} style={{ verticalAlign: '-2px', marginRight: 5 }} />
             {monitorStatus.overall.toUpperCase()}
           </span>
-          {monitorStatus.estimated_completion && (
-            <span style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
-              {t('monitor.eta').replace('{{eta}}', monitorStatus.estimated_completion)}
-            </span>
-          )}
+          {(() => {
+            // Render from the structured eta_state/eta_seconds fields (#1760)
+            // so the label and numbers localize; fall back to the legacy
+            // English prose only when an older server omits eta_state.
+            const etaState = monitorStatus.eta_state;
+            const etaSecs = monitorStatus.eta_seconds;
+            let etaText: string | null = null;
+            if (etaState === 'complete') {
+              etaText = t('monitor.etaComplete');
+            } else if (etaState === 'estimating' && typeof etaSecs === 'number') {
+              const m = Math.floor(etaSecs / 60);
+              const sec = etaSecs % 60;
+              etaText = m === 0
+                ? t('monitor.etaRemainingSeconds').replace('{{s}}', String(sec))
+                : t('monitor.etaRemaining').replace('{{m}}', String(m)).replace('{{s}}', String(sec));
+            } else if (etaState == null && monitorStatus.estimated_completion) {
+              etaText = t('monitor.eta').replace('{{eta}}', monitorStatus.estimated_completion);
+            }
+            return etaText ? (
+              <span style={{ fontSize: '0.82rem', color: 'var(--color-text-secondary)' }}>
+                {etaText}
+              </span>
+            ) : null;
+          })()}
           {/* Pause/Resume/Retry buttons */}
           <div style={{ marginLeft: 'auto', display: 'flex', gap: '4px' }}>
             <button className="btn-sm" disabled={isTerminal} onClick={pause} title={t('monitor.pause')} aria-label={t('monitor.pause')}><Pause size={14} /></button>

@@ -369,6 +369,10 @@ export interface MonitorStatus {
     timeout_risk: number;
   };
   estimated_completion: string | null;
+  /** Structured ETA (#1760): "estimating" or "complete"; absent on older servers. */
+  eta_state?: string | null;
+  /** Projected remaining seconds when eta_state === "estimating". */
+  eta_seconds?: number | null;
 }
 
 // Report

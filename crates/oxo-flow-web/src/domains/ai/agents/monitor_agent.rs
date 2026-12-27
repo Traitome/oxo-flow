@@ -165,16 +165,24 @@ pub fn analyze_run_status(
         .iter()
         .filter(|n| n.status == "running" || n.status == "pending")
         .count();
-    let estimated_completion = if !completed.is_empty() && remaining_count > 0 {
-        let total_done: i64 = completed.iter().filter_map(|n| n.duration_ms).sum();
-        let avg_per_step = total_done as f64 / completed.len() as f64;
-        let eta_secs = (avg_per_step * remaining_count as f64 / 1000.0) as u64;
-        Some(format!("~{}m {}s remaining", eta_secs / 60, eta_secs % 60))
-    } else if !nodes.is_empty() && completed.len() == nodes.len() {
-        Some("Complete".into())
-    } else {
-        None
-    };
+    // The structured (eta_state, eta_seconds) pair is computed in the same
+    // branch as the legacy English `estimated_completion` string so the two
+    // can never disagree (issue #1760).
+    let (eta_state, eta_seconds, estimated_completion) =
+        if !completed.is_empty() && remaining_count > 0 {
+            let total_done: i64 = completed.iter().filter_map(|n| n.duration_ms).sum();
+            let avg_per_step = total_done as f64 / completed.len() as f64;
+            let eta_secs = (avg_per_step * remaining_count as f64 / 1000.0) as u64;
+            (
+                Some("estimating".to_string()),
+                Some(eta_secs),
+                Some(format!("~{}m {}s remaining", eta_secs / 60, eta_secs % 60)),
+            )
+        } else if !nodes.is_empty() && completed.len() == nodes.len() {
+            (Some("complete".to_string()), None, Some("Complete".into()))
+        } else {
+            (None, None, None)
+        };
 
     // Overall status
     let overall = if alerts.iter().any(|a| a.level == AlertLevel::Critical) {
@@ -214,6 +222,8 @@ pub fn analyze_run_status(
             },
         },
         estimated_completion,
+        eta_state,
+        eta_seconds,
     }
 }
 
@@ -514,6 +524,74 @@ mod tests {
         ];
         let status = analyze_run_status(&nodes, &ResourceUsage::default());
         assert_eq!(status.estimated_completion, None);
+        assert_eq!(status.eta_state, None);
+        assert_eq!(status.eta_seconds, None);
+    }
+
+    #[test]
+    fn test_eta_structured_fields_estimating() {
+        // Issue #1760: 10s completed average × 2 remaining = 20s; the legacy
+        // string stays unchanged alongside the structured pair.
+        let done = |rule: &str| NodeExecutionStatus {
+            rule: rule.into(),
+            status: "success".into(),
+            duration_ms: Some(10_000),
+            exit_code: Some(0),
+            started_at: None,
+            stderr_tail: None,
+            stdout_tail: None,
+        };
+        let pend = |rule: &str, status: &str| NodeExecutionStatus {
+            rule: rule.into(),
+            status: status.into(),
+            duration_ms: None,
+            exit_code: None,
+            started_at: None,
+            stderr_tail: None,
+            stdout_tail: None,
+        };
+        let nodes = vec![
+            done("a"),
+            done("b"),
+            pend("c", "running"),
+            pend("d", "pending"),
+        ];
+        let status = analyze_run_status(&nodes, &ResourceUsage::default());
+        assert_eq!(status.eta_state.as_deref(), Some("estimating"));
+        assert_eq!(status.eta_seconds, Some(20));
+        assert_eq!(
+            status.estimated_completion.as_deref(),
+            Some("~0m 20s remaining")
+        );
+    }
+
+    #[test]
+    fn test_eta_structured_fields_complete() {
+        // Issue #1760: all nodes completed → state complete, no seconds.
+        let nodes = vec![
+            NodeExecutionStatus {
+                rule: "a".into(),
+                status: "success".into(),
+                duration_ms: Some(4_000),
+                exit_code: Some(0),
+                started_at: None,
+                stderr_tail: None,
+                stdout_tail: None,
+            },
+            NodeExecutionStatus {
+                rule: "b".into(),
+                status: "success".into(),
+                duration_ms: Some(6_000),
+                exit_code: Some(0),
+                started_at: None,
+                stderr_tail: None,
+                stdout_tail: None,
+            },
+        ];
+        let status = analyze_run_status(&nodes, &ResourceUsage::default());
+        assert_eq!(status.eta_state.as_deref(), Some("complete"));
+        assert_eq!(status.eta_seconds, None);
+        assert_eq!(status.estimated_completion.as_deref(), Some("Complete"));
     }
 
     #[test]
