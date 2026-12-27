@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use uuid::Uuid;
 
 use super::models::{self, SqlPlaceholder};
-use super::sql::{quota as quota_sql, runs as run_sql};
+use super::sql::{clusters as cluster_sql, quota as quota_sql, runs as run_sql};
 use super::{Paginated, Pagination, StorageBackend};
 
 /// Global SQLite connection pool for backward compatibility.
@@ -1517,6 +1517,21 @@ impl StorageBackend for SqliteBackend {
         .map_err(|e| e.to_string())
     }
 
+    async fn live_run_for_workdir(
+        &self,
+        workdir: &str,
+        exclude_run_id: &str,
+    ) -> Result<Option<String>, String> {
+        sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(run_sql::live_run_for_workdir_sql(
+            SqlPlaceholder::QuestionMark,
+        )))
+        .bind(workdir)
+        .bind(exclude_run_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| e.to_string())
+    }
+
     async fn list_runs(
         &self,
         user_id: &str,
@@ -2834,10 +2849,14 @@ impl StorageBackend for SqliteBackend {
             .map_err(|e| e.to_string())
     }
 
-    async fn save_cluster(&self, cluster: &models::ClusterRow) -> Result<(), String> {
-        sqlx::query(
-            "INSERT INTO clusters (id, name, ssh_host, ssh_port, ssh_user, ssh_key, scheduler, remote_dir, enabled, created_at)              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)              ON CONFLICT(id) DO UPDATE SET name = excluded.name, ssh_host = excluded.ssh_host,              ssh_port = excluded.ssh_port, ssh_user = excluded.ssh_user, ssh_key = excluded.ssh_key,              scheduler = excluded.scheduler, remote_dir = excluded.remote_dir, enabled = excluded.enabled",
-        )
+    async fn save_cluster(
+        &self,
+        cluster: &models::ClusterRow,
+        clear_ssh_key: bool,
+    ) -> Result<(), String> {
+        sqlx::query(sqlx::AssertSqlSafe(cluster_sql::cluster_upsert_sql(
+            SqlPlaceholder::QuestionMark,
+        )))
         .bind(&cluster.id)
         .bind(&cluster.name)
         .bind(&cluster.ssh_host)
@@ -2848,6 +2867,7 @@ impl StorageBackend for SqliteBackend {
         .bind(&cluster.remote_dir)
         .bind(cluster.enabled as i64)
         .bind(&cluster.created_at)
+        .bind(i64::from(clear_ssh_key))
         .execute(&self.pool)
         .await
         .map_err(|e| e.to_string())?;
@@ -4567,6 +4587,89 @@ mod workdir_guard_tests {
             .expect_err("missing pipeline id must be rejected");
         assert!(err.contains("pipeline_id"), "{err}");
     }
+
+    /// `live_run_for_workdir` finds the live successor sharing a terminal
+    /// predecessor's workdir, ignores the excluded run itself, and only
+    /// reports live (`queued`/`running`/`paused`) rows.
+    #[tokio::test]
+    async fn live_run_for_workdir_reports_the_other_live_successor() {
+        let backend = SqliteBackend::new("sqlite::memory:")
+            .await
+            .expect("in-memory backend");
+        backend.init().await.expect("schema init");
+        let pool = backend.inner_pool();
+
+        // Terminal predecessor and live successor share one workdir — the
+        // retry / resume-checkpoint / apply-repair shape.
+        assert!(
+            backend
+                .create_run_if_workdir_idle(&row("pred", "completed", "/shared"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            backend
+                .create_run_if_workdir_idle(&row("succ", "running", "/shared"))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            backend
+                .live_run_for_workdir("/shared", "pred")
+                .await
+                .unwrap(),
+            Some("succ".to_string()),
+            "the terminal predecessor must see its live successor"
+        );
+        assert_eq!(
+            backend
+                .live_run_for_workdir("/shared", "succ")
+                .await
+                .unwrap(),
+            None,
+            "a live run excluding itself has no other live run on the workdir"
+        );
+        // A different workdir never matches.
+        assert_eq!(
+            backend
+                .live_run_for_workdir("/elsewhere", "pred")
+                .await
+                .unwrap(),
+            None
+        );
+
+        // Every live status counts; terminal successors do not.
+        for status in ["queued", "paused"] {
+            sqlx::query("UPDATE runs SET status = ? WHERE id = 'succ'")
+                .bind(status)
+                .execute(pool)
+                .await
+                .unwrap();
+            assert_eq!(
+                backend
+                    .live_run_for_workdir("/shared", "pred")
+                    .await
+                    .unwrap(),
+                Some("succ".to_string()),
+                "status {status} is live"
+            );
+        }
+        for status in ["completed", "failed", "cancelled"] {
+            sqlx::query("UPDATE runs SET status = ? WHERE id = 'succ'")
+                .bind(status)
+                .execute(pool)
+                .await
+                .unwrap();
+            assert_eq!(
+                backend
+                    .live_run_for_workdir("/shared", "pred")
+                    .await
+                    .unwrap(),
+                None,
+                "status {status} is terminal and must not count as live"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -5096,7 +5199,7 @@ mod ai_provider_config_tests {
             created_at: SqliteBackend::now(),
         };
 
-        backend.save_cluster(&cluster).await.unwrap();
+        backend.save_cluster(&cluster, false).await.unwrap();
         let list = backend.list_clusters().await.unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].id, "cluster-alpha");
@@ -5118,6 +5221,126 @@ mod ai_provider_config_tests {
                 .is_none()
         );
         assert!(!backend.delete_cluster("cluster-alpha").await.unwrap());
+    }
+
+    /// Issue #1769: the upsert keeps a stored SSH key when the incoming row
+    /// carries `ssh_key = None` (an admin editing the endpoint without
+    /// retyping the key), replaces it with `Some(new)`, and removes it only
+    /// on `clear_ssh_key = true`.
+    #[tokio::test]
+    async fn cluster_upsert_preserves_replaces_and_clears_ssh_key() {
+        let backend = SqliteBackend::new("sqlite::memory:").await.unwrap();
+        backend.init().await.unwrap();
+
+        let base = models::ClusterRow {
+            id: "cluster-key".to_string(),
+            name: "Keyed HPC".to_string(),
+            ssh_host: "hpc.example.org".to_string(),
+            ssh_port: 22,
+            ssh_user: Some("bioinf".to_string()),
+            ssh_key: Some("v1:sealed-original".to_string()),
+            scheduler: Some("slurm".to_string()),
+            remote_dir: None,
+            enabled: true,
+            created_at: SqliteBackend::now(),
+        };
+        backend.save_cluster(&base, false).await.unwrap();
+        assert_eq!(
+            backend
+                .get_cluster("cluster-key")
+                .await
+                .unwrap()
+                .expect("stored")
+                .ssh_key
+                .as_deref(),
+            Some("v1:sealed-original")
+        );
+
+        // Edit the endpoint without sending a key: the stored key survives.
+        let renamed = models::ClusterRow {
+            name: "Renamed HPC".to_string(),
+            ssh_key: None,
+            ..base.clone()
+        };
+        backend.save_cluster(&renamed, false).await.unwrap();
+        let fetched = backend
+            .get_cluster("cluster-key")
+            .await
+            .unwrap()
+            .expect("stored after keyless update");
+        assert_eq!(fetched.name, "Renamed HPC");
+        assert_eq!(
+            fetched.ssh_key.as_deref(),
+            Some("v1:sealed-original"),
+            "omitting ssh_key must keep the stored key"
+        );
+
+        // A new key replaces the old one.
+        let replaced = models::ClusterRow {
+            ssh_key: Some("v1:sealed-replacement".to_string()),
+            ..renamed.clone()
+        };
+        backend.save_cluster(&replaced, false).await.unwrap();
+        assert_eq!(
+            backend
+                .get_cluster("cluster-key")
+                .await
+                .unwrap()
+                .expect("stored after replace")
+                .ssh_key
+                .as_deref(),
+            Some("v1:sealed-replacement")
+        );
+
+        // Explicit clear removes it — even though the incoming key is NULL
+        // it wins over the COALESCE preserve (`clear_ssh_key` flag = 1).
+        let cleared = models::ClusterRow {
+            ssh_key: None,
+            ..replaced.clone()
+        };
+        backend.save_cluster(&cleared, true).await.unwrap();
+        assert_eq!(
+            backend
+                .get_cluster("cluster-key")
+                .await
+                .unwrap()
+                .expect("stored after clear")
+                .ssh_key,
+            None,
+            "clear_ssh_key must remove the stored key"
+        );
+
+        // A clear request whose bound value is non-NULL still clears (the
+        // handler rejects that combination; the storage contract is
+        // unconditional on the flag).
+        backend.save_cluster(&replaced, false).await.unwrap();
+        backend.save_cluster(&replaced, true).await.unwrap();
+        assert_eq!(
+            backend
+                .get_cluster("cluster-key")
+                .await
+                .unwrap()
+                .expect("stored after flagged clear")
+                .ssh_key,
+            None
+        );
+
+        // A fresh insert with NULL stays NULL (no preserve on insert).
+        let keyless = models::ClusterRow {
+            id: "cluster-keyless".to_string(),
+            ssh_key: None,
+            ..base
+        };
+        backend.save_cluster(&keyless, false).await.unwrap();
+        assert_eq!(
+            backend
+                .get_cluster("cluster-keyless")
+                .await
+                .unwrap()
+                .expect("stored keyless")
+                .ssh_key,
+            None
+        );
     }
 
     #[tokio::test]

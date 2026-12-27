@@ -1332,17 +1332,22 @@ pub fn detect_protected_tree_drift(
         .collect();
     for tree in trees {
         // Normalize the key: workdir-relative (leading `./` and trailing `/`
-        // stripped) so `raw/`, `./raw/`, and `raw` share one baseline.
-        let rel = tree
-            .trim()
-            .trim_start_matches("./")
-            .trim_end_matches('/')
-            .to_string();
+        // stripped) so `raw/`, `./raw/`, and `raw` share one baseline. The
+        // shared core validator (issue #1764) rejects absolute / `..`
+        // entries; belt and braces here skips them with a warning instead
+        // of walking them (config validation should have caught them).
+        let rel = oxo_flow_core::config::normalize_protected_tree_entry(tree);
         if rel.is_empty() {
             warnings.push("protected_data_trees: empty path value ignored".to_string());
             continue;
         }
-        let abs = workdir.join(&rel);
+        let abs = match oxo_flow_core::config::resolve_protected_tree_path(workdir, tree) {
+            Ok(path) => path,
+            Err(reason) => {
+                warnings.push(format!("protected_data_trees: {reason} — skipped"));
+                continue;
+            }
+        };
         match oxo_flow_core::executor::checkpoint::snapshot_protected_tree(&abs, workdir) {
             Ok(Some(current)) => match ck.protected_tree_baselines.get(&rel) {
                 Some(recorded)
@@ -3200,6 +3205,67 @@ shell = "cp {{input[0]}} {{output[0]}}"
         // The in-memory state still carries it — a subsequent real run
         // adopts and persists on its own schedule.
         assert!(ck.protected_tree_baselines.contains_key("raw"));
+    }
+
+    /// Issue #1764: an escaping `protected_data_trees` entry (pre-checkpoint
+    /// legacy config or symlinked tree) is skipped with a warning — no
+    /// baseline is recorded and the outside path is never walked.
+    #[test]
+    fn protected_tree_escaping_entry_is_skipped_with_warning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workdir = tmp.path().join("wd");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "data").unwrap();
+
+        let (mut config, mut ck, _) = protected_fixture(&workdir, "\"raw/\"");
+        config
+            .engine
+            .as_mut()
+            .expect("engine section")
+            .protected_data_trees = Some(vec!["../outside".to_string(), "raw/".to_string()]);
+
+        let (drift, baselined, warnings) = detect_protected_tree_drift(&mut ck, &config, &workdir);
+        assert!(drift.is_empty(), "no drift from an escaping entry");
+        assert_eq!(baselined, 1, "only the valid raw/ tree is baselined");
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains("protected_data_trees") && w.contains("../outside")),
+            "the escaping entry must be warned about: {warnings:?}"
+        );
+        let keys: Vec<&str> = ck
+            .protected_tree_baselines
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, vec!["raw"], "only the in-workdir tree is baselined");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn protected_tree_symlink_escape_is_skipped_with_warning() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workdir = tmp.path().join("wd");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("secret.txt"), "data").unwrap();
+
+        let (config, mut ck, _) = protected_fixture(&workdir, "\"raw/\"");
+        // Replace the real raw/ tree with a symlink escaping the workdir.
+        std::fs::remove_dir_all(workdir.join("raw")).unwrap();
+        std::os::unix::fs::symlink(&outside, workdir.join("raw")).unwrap();
+
+        let (drift, baselined, warnings) = detect_protected_tree_drift(&mut ck, &config, &workdir);
+        assert!(drift.is_empty());
+        assert_eq!(baselined, 0, "an escaping symlink tree is never baselined");
+        assert!(
+            warnings.iter().any(|w| w.contains("outside the workdir")),
+            "the symlink escape must be warned about: {warnings:?}"
+        );
+        assert!(ck.protected_tree_baselines.is_empty());
     }
 
     #[cfg(feature = "azure-storage")]

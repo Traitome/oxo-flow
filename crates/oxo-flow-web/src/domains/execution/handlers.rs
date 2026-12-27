@@ -3524,17 +3524,32 @@ pub async fn get_run_protected_drift(
 
         let mut drifted_files: Vec<String> = Vec::new();
         let mut new_trees = 0usize;
+        // Belt and braces (issue #1764): never render an escaping baseline
+        // key from an old checkpoint — skip it with a warning naming no key
+        // (the key itself may be an absolute host path).
+        for key in ck.protected_tree_baselines.keys() {
+            if oxo_flow_core::config::resolve_protected_tree_path(&workdir_path, key).is_err() {
+                warnings.push(
+                    "checkpoint baseline with an invalid protected_data_trees key ignored \
+                     (must be workdir-relative)"
+                        .to_string(),
+                );
+            }
+        }
         for tree in &tree_set {
-            let rel = tree
-                .trim()
-                .trim_start_matches("./")
-                .trim_end_matches('/')
-                .to_string();
+            let rel = oxo_flow_core::config::normalize_protected_tree_entry(tree);
             if rel.is_empty() {
                 warnings.push("protected_data_trees: empty path value ignored".to_string());
                 continue;
             }
-            let abs = workdir_path.join(&rel);
+            let abs = match oxo_flow_core::config::resolve_protected_tree_path(&workdir_path, tree)
+            {
+                Ok(path) => path,
+                Err(reason) => {
+                    warnings.push(format!("protected_data_trees: {reason} — skipped"));
+                    continue;
+                }
+            };
             match oxo_flow_core::executor::checkpoint::snapshot_protected_tree(&abs, &workdir_path)
             {
                 Ok(Some(current)) => match ck.protected_tree_baselines.get(&rel) {
@@ -3684,7 +3699,6 @@ async fn build_report_for_run(
     let files: Vec<ReportFile> = match run.workdir.as_ref() {
         Some(wd) => {
             let wd = wd.clone();
-            let workdir = std::path::PathBuf::from(&wd);
             tokio::task::spawn_blocking(move || {
                 service::list_files_recursive(std::path::Path::new(&wd))
             })
@@ -3695,11 +3709,10 @@ async fn build_report_for_run(
             // root next to real products — counting `execution.log` /
             // `workflow.oxoflow` as outputs inflated "N output files" in the
             // narrative. (The /results browser still lists them on purpose:
-            // users may want to open the log from there.)
-            .filter(move |f| {
-                let p = std::path::Path::new(&f.path);
-                p != workdir.join("execution.log") && p != workdir.join("workflow.oxoflow")
-            })
+            // users may want to open the log from there.) Listing paths are
+            // workdir-relative (#1768), so the root-level bookkeeping files
+            // compare as their bare relative names.
+            .filter(|f| f.path != "execution.log" && f.path != "workflow.oxoflow")
             .map(|f| ReportFile {
                 path: f.path,
                 name: f.name,
@@ -3938,20 +3951,45 @@ pub async fn visualize_report(
     responses(
         (status = 200, description = "Success", body = serde_json::Value),
         (status = 404, description = "Error", body = ApiError),
+        (status = 409, description = "Error", body = ApiError),
     )
 )]
 /// POST /api/runs/{id}/clean — run the CLI's `clean` against the run's
 /// workdir (chunk files + stale state). Quick, synchronous, output echoed.
+///
+/// Terminal-only and never overridable from the web (#1766): a non-terminal
+/// run answers `409 RUN_NOT_TERMINAL`, and so does a terminal run whose
+/// workdir is currently held by another live run (a retry /
+/// resume-checkpoint / apply-repair successor) or by a live non-web
+/// `oxo-flow` process (`WorkdirLock`). The spawned CLI still receives
+/// `--force` because without it `clean` is a dry-run; the guards above are
+/// what make the deletion safe, and a lock refusal the CLI reports anyway
+/// (the race between the pre-checks and the spawn) maps to the same `409`.
 pub async fn clean_run(
     authenticated: Option<Extension<CurrentUser>>,
     Path(id): Path<String>,
 ) -> ApiResult<serde_json::Value> {
     let user = current_user::resolve(authenticated.as_ref());
     // Clean deletes files in the run workdir — mutator-gate it like
-    // cancel/delete; a viewer must never reach `clean --force`.
+    // cancel/delete; a viewer must never reach `clean`.
     require_run_mutator(&user)?;
     let backend = get_backend()?;
     let run = load_owned_run(backend.as_ref(), &user, &id).await?;
+
+    // A run that is still executing has nothing to clean, and `clean`
+    // deletes the workflow's declared outputs — running it on a live run
+    // would pull the outputs out from under the executor.
+    if !models::is_terminal_run_status(&run.status) {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "RUN_NOT_TERMINAL",
+            format!(
+                "Run {id} is still {} — wait for it to finish (or cancel it) before cleaning",
+                run.status
+            ),
+        ));
+    }
+
     let workdir = run.workdir.ok_or_else(|| {
         err(
             StatusCode::NOT_FOUND,
@@ -3960,9 +3998,52 @@ pub async fn clean_run(
         )
     })?;
 
+    // Retry / resume-checkpoint / apply-repair successors reuse the
+    // predecessor's workdir, so a terminal run can share its workdir with a
+    // LIVE successor. The admission guard allows that (only one live run per
+    // workdir), which means the terminal row alone is not enough: ask the
+    // storage layer whether another live run occupies the same workdir.
+    let live_successor = backend
+        .live_run_for_workdir(&workdir, &id)
+        .await
+        .map_err(|e| db_err(format!("DB error checking live runs for workdir: {e}")))?;
+    if let Some(successor) = live_successor {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "RUN_NOT_TERMINAL",
+            format!(
+                "another run ({successor}) is still active in run {id}'s workdir — wait for \
+                 it to finish (or cancel it) before cleaning"
+            ),
+        ));
+    }
+
+    // The DB check only covers web-created runs. A CLI `oxo-flow run` holds
+    // the workdir's advisory flock instead, so probe it too (#1766). Best
+    // effort (the lock is advisory and races the spawn); the CLI lock
+    // refusal below is the backstop. The probe is blocking `fs2` file I/O,
+    // so keep it off the async worker.
+    let workdir_for_probe = workdir.clone();
+    let locked_by_process = blocking_checkpoint_io(move || {
+        oxo_flow_core::executor::WorkdirLock::is_locked(std::path::Path::new(&workdir_for_probe))
+    })
+    .await;
+    if locked_by_process {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "RUN_NOT_TERMINAL",
+            format!(
+                "run {id}'s workdir is locked by an active oxo-flow process — wait for it to \
+                 finish before cleaning"
+            ),
+        ));
+    }
+
     let bin = crate::executor::find_oxo_flow_binary();
     let workflow = std::path::Path::new(&workdir).join("workflow.oxoflow");
     let mut cmd = tokio::process::Command::new(bin);
+    // `--force` is required: without it the CLI `clean` defaults to a
+    // dry-run listing. The pre-checks above are the safety guard.
     cmd.arg("clean")
         .arg(&workflow)
         .arg("--workdir")
@@ -3978,12 +4059,37 @@ pub async fn clean_run(
                 "Failed to run clean".to_string(),
             )
         })?;
+    // Backstop for the race between the pre-checks and the spawn: a CLI
+    // `run` acquired the workdir lock in that window. The CLI reports the
+    // locked workdir on stderr ("another oxo-flow run is active..."); answer
+    // the same structured 409 instead of a 200 with a non-zero exit code.
+    if output.status != Some(0) && cli_reported_locked_workdir(&output) {
+        return Err(err(
+            StatusCode::CONFLICT,
+            "RUN_NOT_TERMINAL",
+            format!(
+                "run {id}'s workdir is locked by an active oxo-flow process — wait for it to \
+                 finish before cleaning"
+            ),
+        ));
+    }
     Ok(Json(serde_json::json!({
         "run_id": id,
         "exit_code": output.status,
         "stdout": output.stdout.lines().last().unwrap_or(""),
         "stderr": output.stderr.lines().last().unwrap_or(""),
     })))
+}
+
+/// Whether a failed `clean` subprocess refused because the workdir lock is
+/// held. The CLI's lock refusal text (`clean.rs` and `OxoFlowError::
+/// WorkdirLocked`'s hint) contains this phrase; the check is case-insensitive
+/// so a leading label or ANSI coloring cannot hide it.
+const CLI_WORKDIR_LOCK_REFUSAL: &str = "another oxo-flow run is active";
+
+fn cli_reported_locked_workdir(output: &BoundedOutput) -> bool {
+    let needle = CLI_WORKDIR_LOCK_REFUSAL.to_lowercase();
+    output.stderr.to_lowercase().contains(&needle) || output.stdout.to_lowercase().contains(&needle)
 }
 
 /// Hard limit on the `clean` subprocess. It walks and deletes a run workdir;

@@ -52,6 +52,7 @@ pub async fn list_clusters() -> ApiResult<Vec<ClusterInfo>> {
     request_body = ClusterUpsertRequest,
     responses(
         (status = 200, description = "Success", body = ClusterInfo),
+        (status = 400, description = "Error", body = ApiError),
         (status = 403, description = "Error", body = ApiError),
     )
 )]
@@ -65,23 +66,40 @@ pub async fn upsert_cluster(
     service::validate(&req).map_err(|e| err(StatusCode::BAD_REQUEST, "INVALID_CLUSTER", e))?;
     let backend = get_backend()?;
     let now = now_iso();
+    // Issue #1769: a blank `ssh_key` is "unchanged" — the stored key is
+    // never returned to clients, so an edit form leaves the field empty.
+    // Only an explicit `clear_ssh_key: true` removes the stored key; the
+    // storage upsert preserves it when the bound value is NULL.
+    let incoming_key = req.ssh_key.as_deref().filter(|key| !key.trim().is_empty());
     let row = models::ClusterRow {
         id: req.id.clone(),
         name: req.name.clone(),
         ssh_host: req.ssh_host.clone(),
         ssh_port: req.ssh_port as i64,
         ssh_user: req.ssh_user.clone(),
-        ssh_key: req.ssh_key.as_deref().map(crate::infra::crypto::seal),
+        ssh_key: incoming_key.map(crate::infra::crypto::seal),
         scheduler: req.scheduler.clone(),
         remote_dir: req.remote_dir.clone(),
         enabled: req.enabled,
         created_at: now,
     };
     backend
-        .save_cluster(&row)
+        .save_cluster(&row, req.clear_ssh_key)
         .await
         .map_err(|e| db_err(format!("DB error upserting cluster {}: {e}", req.id)))?;
-    Ok(Json(cluster_from_row(row)))
+    // Echo the stored state: an upsert that kept the existing key (ssh_key
+    // omitted) must still report `ssh_key_set: true`.
+    let stored = match backend.get_cluster(&req.id).await {
+        Ok(Some(stored)) => stored,
+        Ok(None) => row,
+        Err(e) => {
+            return Err(db_err(format!(
+                "DB error reloading cluster {}: {e}",
+                req.id
+            )));
+        }
+    };
+    Ok(Json(cluster_from_row(stored)))
 }
 
 #[utoipa::path(
@@ -180,6 +198,7 @@ pub async fn import_from_config(definitions: &[crate::config::ClusterDefinition]
             ssh_port: def.ssh_port,
             ssh_user: def.ssh_user.clone(),
             ssh_key: def.ssh_key.clone(),
+            clear_ssh_key: false,
             scheduler: def.scheduler.clone(),
             remote_dir: def.remote_dir.clone(),
             enabled: def.enabled,
@@ -206,7 +225,7 @@ pub async fn import_from_config(definitions: &[crate::config::ClusterDefinition]
                     enabled: req.enabled,
                     created_at: now,
                 };
-                if let Err(error) = backend.save_cluster(&row).await {
+                if let Err(error) = backend.save_cluster(&row, false).await {
                     tracing::warn!(
                         cluster_id = %req.id,
                         error = %error,

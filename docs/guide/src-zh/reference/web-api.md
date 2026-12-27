@@ -146,7 +146,7 @@ GET /api/audit?days=7&page=1&per_page=50
 
 被审计的写入都明确分类，该类别属于路由契约：
 
-- **Required**——安全相关操作：认证尝试（`POST /api/auth/login`、登出、OAuth）、用户/角色管理（`POST /api/users`、`DELETE /api/users/{id}`）、机器密钥变更（`POST /api/auth/keys`、`DELETE /api/auth/keys/{id}`）、运行生命周期控制（`POST /api/runs` 及 `/{cancel,pause,resume,retry,resume-checkpoint,clean,apply-repair}`）、流水线删除和共享授权（`DELETE /api/pipelines/{id}`、`POST /api/pipelines/{id}/share`）、AI 提供商密钥变更（`POST /api/ai/config`、`PUT /api/ai/config/server`、`PUT /api/ai/config/user`）、集群连接密钥（`POST /api/clusters`、`DELETE /api/clusters/{id}`）、webhook 配置（`PUT /api/webhook`）和许可证上传（`POST /api/license/upload`）。无法写入该行时，请求**失败关闭**，返回 `500 {code: "AUDIT_WRITE_FAILED"}`，`detail` 携带存储错误，`suggestion` 给出补救措施。例外：本身已是服务端错误（5xx）的响应会被保留，因此未初始化存储后端的部署仍向客户端呈现已记录的 runs 领域 `503 RUNS_REQUIRE_STORAGE_BACKEND` 边界。
+- **Required**——安全相关操作：认证尝试（`POST /api/auth/login`、登出、OAuth）、用户/角色管理（`POST /api/users`、`DELETE /api/users/{id}`）、机器密钥变更（`POST /api/auth/keys`、`DELETE /api/auth/keys/{id}`）、运行生命周期控制（`POST /api/runs` 及 `/{cancel,pause,resume,retry,resume-checkpoint,clean,apply-repair}`，以及委托给同一创建/取消处理器的 GA4GH WES 入口 `POST /ga4gh/wes/v1/runs` 与 `POST /ga4gh/wes/v1/runs/{id}/cancel`）、流水线删除和共享授权（`DELETE /api/pipelines/{id}`、`POST /api/pipelines/{id}/share`）、AI 提供商密钥变更（`POST /api/ai/config`、`PUT /api/ai/config/server`、`PUT /api/ai/config/user`）、集群连接密钥（`POST /api/clusters`、`DELETE /api/clusters/{id}`）、webhook 配置（`PUT /api/webhook`）和许可证上传（`POST /api/license/upload`）。无法写入该行时，请求**失败关闭**，返回 `500 {code: "AUDIT_WRITE_FAILED"}`，`detail` 携带存储错误，`suggestion` 给出补救措施。例外：本身已是服务端错误（5xx）的响应会被保留，因此未初始化存储后端的部署仍向客户端呈现已记录的 runs 领域 `503 RUNS_REQUIRE_STORAGE_BACKEND` 边界。
 - **Best-effort**——信息性变更（AI 提供商调用，如翻译/解释/解读/优化/测试，DAG 编辑、聊天、流水线创建/更新/派生/回滚、模板写入、配额和事件票据请求）。写入失败记录为警告，请求正常返回。
 - **不审计**——不改变任何状态、也不涉及安全相关动作的显式只读计算 POST：`POST /api/pipelines/{parse,validate,prepare,dag,format,lint,stats}`、`POST /api/plugins/validate`、`POST /api/data/{analyze,perceive,samplesheet/parse}`，以及确定性的运行报告渲染器 `POST /api/runs/{id}/report/{ask,visualize}`。中间件在写前意图之前即返回，因此它们既不写入 `audit_logs` 行，也不发出结构化 `audit` 事件。已保存流水线的读取 `POST /api/pipelines/{diff,export,search}` **会被审计**（best-effort）：它们解析已保存的流水线 id 并返回持久化的租户内容。`POST /api/data/reference` 和 `POST /api/data/verify` 也保持审计（best-effort），因为它们会探测主机参考基因组文件系统，或对用户文件启动 `verify-data` 子进程。AI 提供商调用（`/api/ai/*`、`/api/chat/*`）、SSE 票据签发（`/api/events/ticket`）、文件上传和 DAG 编辑命令保持审计：它们会把工作流内容发送给外部（可能计费）的提供商、签发凭证，或持久化真实状态。
 
@@ -317,7 +317,7 @@ Content-Type: application/json
 
 {"toml_content": "<TOML>", "base_dir": "inputs"}
 ```
-端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入、相对输入存在性诊断和符号链接输出检查）必须是相对于工作区的路径：空字符串、`.`/`./`、末尾 `/`、绝对路径、包含 `..` 的路径分量和 NUL 字节都会被 `400 INVALID_BASE_DIR` 拒绝（目录不必存在）；它在当前用户工作区内解析。提供 `base_dir` 时，它会在格式验证之前安装到解析后的工作流上（issue #1671），因此 W020 输入存在性诊断、本端点的 `missing_inputs` 列表与 `W046` 符号链接输出检查都相对于它解析。不提供 `base_dir` 时，`missing_inputs` 与 `W046` 不进行文件系统探测（每个未解析的具体输入都会列在 `missing_inputs` 中），而共享验证器的 W020 回退到服务器进程工作目录。`missing_inputs` 使用与 CLI `validate --json` 相同的核心分类（issue #1677）：可选规则、零 scatter 扇出规则、有效普通 glob、计划生产的输入和已绑定通配符实例遵循 CLI 语义，因此两个表面在相同有效基础目录下结果一致。
+端点读取 `toml_content`（必填）和 `base_dir`；此处不解析 `pipeline_id`——请发送已存 TOML 本身。`base_dir`（可选，用于缺失输入、相对输入存在性诊断和符号链接输出检查）必须是相对于工作区的路径：空字符串、`.`/`./`、末尾 `/`、绝对路径、包含 `..` 的路径分量和 NUL 字节都会被 `400 INVALID_BASE_DIR` 拒绝（目录不必存在）；它在当前用户工作区内解析，并沙箱于租户根目录：`workspace/users/<user>/` 下任何符号链接分量（即使目标仍在根目录内）或规范目标落在根目录之外都会被拒绝，而不存在的相对路径仍可接受。提供 `base_dir` 时，它会在格式验证之前安装到解析后的工作流上（issue #1671），因此 W020 输入存在性诊断、本端点的 `missing_inputs` 列表与 `W046` 符号链接输出检查都相对于它解析。不提供 `base_dir` 时，`missing_inputs` 与 `W046` 不进行文件系统探测（每个未解析的具体输入都会列在 `missing_inputs` 中），而共享验证器的 W020 回退到服务器进程工作目录。`missing_inputs` 使用与 CLI `validate --json` 相同的核心分类（issue #1677）：可选规则、零 scatter 扇出规则、有效普通 glob、计划生产的输入和已绑定通配符实例遵循 CLI 语义，因此两个表面在相同有效基础目录下结果一致。
 
 返回与 CLI 形状一致的验证封装（issue #81）。本例中某规则声明 `input = ["reads.fastq"]`，请求设置 `base_dir: "inputs"`：
 
@@ -600,7 +600,7 @@ GET /api/runs/{id}/protected-drift
 
 - `drifted_files`——每个漂移文件一行人类可读说明（移除/新增/变更，带 `(TRUNCATED)` 和 `sha256:` 标签——与 CLI dry-run 和运行门禁拒绝使用相同的 `ManifestChange::describe` 渲染）。
 - `new_trees`——`[engine] protected_data_trees` 中已存在但尚无基线的树。下一次真正的 `oxo-flow run` 会采纳它们；本预览绝不会。
-- `warnings`——未阻止审计的逐树问题（不可读树、忽略空路径值）。
+- `warnings`——未阻止审计的逐树问题（不可读树、忽略空路径值、被跳过的无效或越界 `protected_data_trees` 条目与检查点基线键——绝对路径或含 `..` 的条目、经符号链接解析到工作目录之外的树，或来自旧检查点的基线键；被跳过的键本身绝不会回显，因此宿主路径不会经由警告行泄漏）。
 
 预览**只读**：不同于 `oxo-flow run` 会将新基线持久化到检查点，此处不记录任何内容——重复调用结果稳定，绝不创建或修改检查点文件。干净但尚未建立基线的运行报告空 `drifted_files` 和非零 `new_trees`。审计读取树**当前**状态：文件仍可能在此调用与下次运行之间变化，创建运行上的 `allow_protected_drift` 覆盖的正是这个窗口。声明的树来自运行执行的工作流（持久化的解析快照/运行工作目录源文件；单文档运行回退到宿主文档）。它**失败关闭**：无法加载任何工作流源时，端点返回 `500 {"code": "WORKFLOW_UNREADABLE", …}`，而不是报告干净的空结果——“无法读取声明”绝不呈现为“没有漂移”。未知或非当前用户运行返回 `404`；后端不提供运行服务时返回 `503`。
 
@@ -644,7 +644,7 @@ GET /api/runs/{id}/ai-status
 ```
 GET /api/runs/{id}/report
 ```
-报告页面渲染的确定性报告对象：运行身份、带时间的节点状态、输出文件树。零 AI——同一对象也用于回答 `report/ask` 并为 `report/visualize` 提供数据。与诊断端点一样，报告只汇总 `execution.log` 最新 256 KiB；完整日志仍在 `GET /api/runs/{id}/logs`。报告**能感知失败**：失败运行的叙述标题指出失败规则和退出码，并携带来自检查点结构化失败数据的 `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]`。`key_findings` 根据诊断引擎的结构化模式 id 分类——OOM 发现要求引擎的 `oom_killed` 模式，该模式在退出码 137/SIGKILL 或 OOM-killer 日志模式与 OOM 退出码（137/9）**同时**匹配时发出；仅记录“out of memory”后以退出码 3 结束的规则不会分类为 OOM。规则名称和自由文本绝不进行子串匹配，因此名为 `boom` 但退出码为 3 的规则不会被当作内存问题。`qc_summary.total_files` 统计**文件**（目录单独在 `qc_summary.directories` 报告），与报告页面渲染的“Output Files”统计一致。
+报告页面渲染的确定性报告对象：运行身份、带时间的节点状态、输出文件树。零 AI——同一对象也用于回答 `report/ask` 并为 `report/visualize` 提供数据。`file_tree[].path` 相对于运行工作目录、使用正斜杠（与 `/results` 同源的列表：`name` 是基名，该路径可直接用于 `GET /api/runs/{id}/files?path=`，绝不返回绝对宿主机路径；引擎的 `execution.log` / `workflow.oxoflow` 簿记文件不会进入文件树）。与诊断端点一样，报告只汇总 `execution.log` 最新 256 KiB；完整日志仍在 `GET /api/runs/{id}/logs`。报告**能感知失败**：失败运行的叙述标题指出失败规则和退出码，并携带来自检查点结构化失败数据的 `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]`。`key_findings` 根据诊断引擎的结构化模式 id 分类——OOM 发现要求引擎的 `oom_killed` 模式，该模式在退出码 137/SIGKILL 或 OOM-killer 日志模式与 OOM 退出码（137/9）**同时**匹配时发出；仅记录“out of memory”后以退出码 3 结束的规则不会分类为 OOM。规则名称和自由文本绝不进行子串匹配，因此名为 `boom` 但退出码为 3 的规则不会被当作内存问题。`qc_summary.total_files` 统计**文件**（目录单独在 `qc_summary.directories` 报告），与报告页面渲染的“Output Files”统计一致。
 
 规范化资源/成本账本（`oxo-flow.resource-ledger/v1`）是 **CLI 界面**：`oxo-flow report --run <DIR> --resource-ledger -f json|csv`（与 `--acct <sacct.csv>` 对账仅支持 JSON——CSV + `--acct` 作为用法错误失败关闭，因为 CSV 无法携带调度器总计、对账或冲突）。本端点返回 SPA 的报告对象，不流式传输账本文档；没有账本路由。schema 和“未知不等于零”语义见 [`report`](../commands/report.md#resource-ledger-resource-ledger)，逐调度器覆盖矩阵见 [`run-on-cluster`](../how-to/run-on-cluster.md#resource-ledger-and-scheduler-limits)。
 
@@ -797,7 +797,7 @@ GET /api/runs/{id}/nodes/{rule}/tail?stream=stdout
 ```
 GET /api/runs/{id}/results
 ```
-返回带大小和类型的输出文件树。
+返回带大小和类型的输出文件树。每个条目携带 `name`（基名）、`path`、`size_bytes` 与 `is_dir`；`path` 相对于运行工作目录、使用正斜杠（例如 `results/sample1/peaks.bed`），可直接传给 `GET /api/runs/{id}/files?path=`。绝不返回绝对宿主机路径。
 
 ### 文件——下载/预览/zip {#files-download-preview-zip}
 ```
@@ -810,6 +810,7 @@ GET /api/runs/{id}/files?path=<relative-path>&preview=true
 - **目录** → 流式 STORE 模式 zip（无临时归档）
 - `preview=true` → 对文本类格式返回截断 JSON（上限 100 KB）或内联图像字节；其他类型返回 `415 NO_PREVIEW`
 - 路径被限制在运行工作目录内（拒绝目录穿越）；敏感文件名（.env、密钥、凭据）绝不提供
+- 引擎内部 `.oxo-flow/` 状态（检查点、解析快照、逐规则日志 sidecar、修复补丁）绝不提供：请求路径的第一个分量是 `.oxo-flow`（规范化 `.` 与重复斜杠之后——包括 `./.oxo-flow/...`）时返回 `400 INVALID_PATH`；目录 zip 在任意深度跳过 `.oxo-flow` 子树。位于 `.oxo-flow` 之外、名字为 `checkpoint.json` 的用户输出仍会正常提供
 - 绝不跟随符号链接：请求路径本身或经过符号链接（末端或中间、树内或越界）时返回 `415 NOT_REGULAR_FILE`，结构化消息说明策略和修复方式（写入常规文件/复制或 reflink 目标）；目录 zip 下载跳过符号链接条目。远程结果拉取解压只接受相对、树内且不含 `..` 的符号链接目标；绝对或含 `..` 的链接目标会使整个拉取失败。见[符号链接输出策略](../how-to/run-on-cluster.md#symlink-outputs-policy)
 - 浏览器下载使用 SPA 的认证 `fetch` 路径（`Authorization: Bearer` 头 → Blob → object URL）；令牌不放在下载 URL 查询字符串中，未认证的 `401` 会将 SPA 重定向到登录页，而不是保存空文件
 
@@ -913,7 +914,7 @@ Content-Type: application/json
 }
 ```
 
-`status` 词汇：`matched`、`mismatched`（包括不可读文件，带 `note`）、`missing`、`extra`（存在但未列出——始终不合规）。`extra` 条目在两种情况下可能携带 `note` 而不是 `actual` 校验和：无法读取文件计算校验和，或完全无法遍历树的子目录（`tree walk failed` 说明——审计不完整，指定路径可能是目录，判定已按等效退出条件 `extra > 0` 失败）。空 `md5_content` 会提前被拒绝，返回 `400 INVALID_SIDECAR`（`md5_content is empty — provide the vendor sidecar text`）——Web 端点绝不会为空 sidecar 捏造全零审计。CLI 硬拒绝的 sidecar（格式错误行、重复路径、目录穿越）产生 `400 INVALID_SIDECAR`，以 CLI stderr 作为 `detail`。其他 HTTP 错误仅用于基础设施问题：`400 INVALID_TREE`（未知路径或目录穿越）、`500 VERIFY_ERROR`（进程启动失败或 CLI 输出无法解析）。错误使用结构化 `{code, message, detail, suggestion}` 形状。内联 sidecar 计入服务器默认约 2 MiB JSON 请求体上限（约 50k 条目）；更大的 sidecar 应按目录拆分。
+`status` 词汇：`matched`、`mismatched`（包括不可读文件，带 `note`）、`missing`、`extra`（存在但未列出——始终不合规）。`extra` 条目在两种情况下可能携带 `note` 而不是 `actual` 校验和：无法读取文件计算校验和，或完全无法遍历树的子目录（`tree walk failed` 说明——审计不完整，指定路径可能是目录，判定已按等效退出条件 `extra > 0` 失败）。空 `md5_content` 会提前被拒绝，返回 `400 INVALID_SIDECAR`（`md5_content is empty — provide the vendor sidecar text`）——Web 端点绝不会为空 sidecar 捏造全零审计。CLI 硬拒绝的 sidecar（格式错误行、重复路径、目录穿越）产生 `400 INVALID_SIDECAR`，以 CLI stderr 作为 `detail`。其他 HTTP 错误仅用于基础设施问题：`400 INVALID_TREE`（未知路径、目录穿越，或路径本身/经过用户根下的符号链接——与 `base_dir` 相同的租户根包含检查）、`500 VERIFY_ERROR`（进程启动失败或 CLI 输出无法解析）。错误使用结构化 `{code, message, detail, suggestion}` 形状。内联 sidecar 计入服务器默认约 2 MiB JSON 请求体上限（约 50k 条目）；更大的 sidecar 应按目录拆分。
 
 ---
 
@@ -1211,6 +1212,8 @@ POST /api/pipelines/{id}/rollback         # {"revision_id": ...} — restore
 POST /api/runs/{id}/clean              # CLI clean on the run's workdir
 POST /api/runs/{id}/resume-checkpoint  # CLI resume from .oxo-flow/checkpoint.json
 ```
+`clean` **仅限终态运行，且 Web 界面绝不可覆盖这一限制**：它会删除运行工作目录中工作流声明的输出，而端点以 `--force` 启动 CLI（不加时 `clean` 默认为 dry-run 列表），因此安全守卫由 Web 层自行完成。非终态运行（`queued`、`running`、`paused`）返回 `409 RUN_NOT_TERMINAL`（与 retry 相同的错误码与结构）；终态运行若其工作目录当前被**另一个**活跃运行占用（retry / resume-checkpoint / apply-repair 后继复用前驱的工作目录，因此在该后继活跃期间前驱被拒绝），或被持有工作目录锁的活跃非 Web `oxo-flow` 进程占用，同样返回该 `409`。若启动的 CLI 仍报告工作目录已锁定（某个 `run` 在预检与启动之间取得了锁），该拒绝也会映射为同一个结构化 `409 RUN_NOT_TERMINAL`，而不是带非零 `exit_code` 的 `200`。终态且空闲的运行返回 `200`，并回显 CLI 输出。
+
 `resume-checkpoint` 通过一个**新**运行行原地继续未完成的运行（可选 `{"max_jobs": 2}`）。它启动 CLI 的 `resume`，通过原集群运行记录的 profile，重新连接检查点中记录的调度器作业：等待活跃作业并采纳已验证成功。端点有意不传 `--abandon-jobs`，因此 Web 界面绝不会取消记录的作业；如果记录了未结算作业且没有可用 profile，启动的恢复会失败关闭（该行以 `failed` 结束），而不是重复工作。两者都像其他运行端点一样检查所有权。
 
 ## Webhooks {#webhooks}
@@ -1382,7 +1385,7 @@ POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (
 ```
 已存 `ssh_key` 是密钥：任何响应都绝不返回它（包括 upsert 回显）——客户端只看到 `ssh_key_set: true | false`。设置 `OXO_FLOW_MASTER_KEY` 时，密钥在静态存储中用与 AI 提供商密钥相同的 AES-256-GCM 方案封装；没有它时，数据库保存明文兼容模式行。
 
-`ssh_key` 接受**路径或密钥内容**：内容会写入私有 `0600` 临时文件供 SSH 调用，因此两种形式都可用。
+`ssh_key` 接受**路径或密钥内容**：内容会写入私有 `0600` 临时文件供 SSH 调用，因此两种形式都可用。在 `POST /api/clusters`（按 `id` upsert）上，省略 `ssh_key`（或发送空/空白值）会**保留已存的密钥**——客户端永远看不到已存密钥，因此空字段表示“不变”——发送新值则会替换它。要移除已存密钥，发送 `clear_ssh_key: true`（默认 `false`），它会无条件清除；同时发送 `clear_ssh_key: true` 与非空 `ssh_key` 会以 `400 INVALID_CLUSTER` 拒绝。upsert 回显通过 `ssh_key_set` 报告已存状态。
 
 `POST /api/runs` 接受 `cluster_id`：运行随后把工作目录暂存到远程主机（通过 stdio 传输 tar——不用 rsync），以分离方式启动（通过 `setsid` 使用独立 session，回退为 `nohup`），使启动调用在工作流继续运行时返回，并在完成时拉回结果，使所有下游端点（日志、文件、报告）无需改变即可工作。拉回的流通过引擎的验证归档读取器解压：绝对/`..` 成员路径以及绝对或含任何 `..` 组件的链接目标按名称拒绝，每个成员都在磁盘上验证，并且必须存在 `execution.log`、`.exit-code`，以及在结果树**之后**打包的逐运行完成记录——截断流不能携带该记录。如果拉取失败，运行**不会**终结为成功——它被标记为失败并记录拉取错误，运行行写入 `artifacts_incomplete`（见[运行详情](#run-detail)），因为下游端点读取的本地工作目录可能缺失或陈旧。
 

@@ -386,9 +386,84 @@ async fn storage_backend_contract_round_trips_on_postgres() {
         enabled: true,
         created_at: timestamp.clone(),
     };
-    backend.save_cluster(&cluster).await.expect("save cluster");
+    backend
+        .save_cluster(&cluster, false)
+        .await
+        .expect("save cluster");
     assert!(backend.get_cluster(&cluster.id).await.unwrap().is_some());
     assert!(backend.delete_cluster(&cluster.id).await.unwrap());
+
+    // Issue #1769: the upsert preserves a stored key when `ssh_key` is
+    // omitted, replaces it on a new value, and clears it on the flag.
+    let keyed = models::ClusterRow {
+        id: Uuid::new_v4().to_string(),
+        name: format!("contract-keyed-{suffix}"),
+        ssh_host: "localhost".to_string(),
+        ssh_port: 22,
+        ssh_user: None,
+        ssh_key: Some("sealed-original".to_string()),
+        scheduler: Some("slurm".to_string()),
+        remote_dir: None,
+        enabled: true,
+        created_at: timestamp.clone(),
+    };
+    backend
+        .save_cluster(&keyed, false)
+        .await
+        .expect("save keyed cluster");
+    let keyless_update = models::ClusterRow {
+        name: format!("contract-keyed-renamed-{suffix}"),
+        ssh_key: None,
+        ..keyed.clone()
+    };
+    backend
+        .save_cluster(&keyless_update, false)
+        .await
+        .expect("keyless update");
+    let stored = backend
+        .get_cluster(&keyed.id)
+        .await
+        .unwrap()
+        .expect("stored cluster");
+    assert_eq!(stored.name, keyless_update.name);
+    assert_eq!(
+        stored.ssh_key.as_deref(),
+        Some("sealed-original"),
+        "omitting ssh_key must keep the stored key on PostgreSQL"
+    );
+    let replaced = models::ClusterRow {
+        ssh_key: Some("sealed-replacement".to_string()),
+        ..keyless_update.clone()
+    };
+    backend
+        .save_cluster(&replaced, false)
+        .await
+        .expect("replace key");
+    assert_eq!(
+        backend
+            .get_cluster(&keyed.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .ssh_key
+            .as_deref(),
+        Some("sealed-replacement")
+    );
+    backend
+        .save_cluster(&keyless_update, true)
+        .await
+        .expect("clear key");
+    assert_eq!(
+        backend
+            .get_cluster(&keyed.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .ssh_key,
+        None,
+        "clear_ssh_key must remove the stored key on PostgreSQL"
+    );
+    assert!(backend.delete_cluster(&keyed.id).await.unwrap());
 
     let ai_config = models::AiProviderConfigRow {
         id: Uuid::new_v4().to_string(),

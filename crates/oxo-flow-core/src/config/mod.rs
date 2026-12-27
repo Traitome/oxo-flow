@@ -399,6 +399,15 @@ impl WorkflowConfig {
             schema.validate()?;
         }
 
+        // [engine] protected-tree paths must stay inside the run workdir
+        // (issue #1764): an absolute or `..` entry would snapshot host
+        // paths into the checkpoint and leak them back through the drift
+        // preview, so it fails at load (validate/run/dry-run/lock/web
+        // admission alike) naming the offending entry.
+        if let Some(engine) = &self.engine {
+            engine.validate_protected_data_trees()?;
+        }
+
         // [engine] disk-pressure thresholds (issue #843): fail at plan time
         // on a typo'd size or an inverted threshold pair instead of
         // discovering it mid-run when the monitor first fires.

@@ -109,6 +109,19 @@ pub fn validate(cluster: &super::types::ClusterUpsertRequest) -> Result<(), Stri
     if cluster.ssh_host.trim().is_empty() {
         return Err("ssh_host must not be empty".into());
     }
+    // Issue #1769: the clear switch and a replacement key are mutually
+    // exclusive — an ambiguous request must fail, not silently pick one.
+    if cluster.clear_ssh_key
+        && cluster
+            .ssh_key
+            .as_deref()
+            .is_some_and(|key| !key.trim().is_empty())
+    {
+        return Err(
+            "clear_ssh_key cannot be combined with a non-empty ssh_key — send one or the other"
+                .into(),
+        );
+    }
     for (field, value) in [
         ("ssh_host", cluster.ssh_host.as_str()),
         ("ssh_user", cluster.ssh_user.as_deref().unwrap_or("")),
@@ -294,6 +307,7 @@ mod tests {
             ssh_port: 22,
             ssh_user: Some("bioinf".into()),
             ssh_key: Some("~/.ssh/id_ed25519".into()),
+            clear_ssh_key: false,
             scheduler: Some("slurm".into()),
             remote_dir: None,
             enabled: true,
@@ -310,6 +324,7 @@ mod tests {
             ssh_port: 22,
             ssh_user: None,
             ssh_key: None,
+            clear_ssh_key: false,
             scheduler: None,
             remote_dir: None,
             enabled: true,
@@ -346,6 +361,7 @@ mod tests {
             ssh_port: 22,
             ssh_user: None,
             ssh_key: None,
+            clear_ssh_key: false,
             scheduler: None,
             remote_dir: None,
             enabled: true,
@@ -357,6 +373,38 @@ mod tests {
         let mut bad_sched = base.clone();
         bad_sched.scheduler = Some("condor".into());
         assert!(validate(&bad_sched).is_err());
+    }
+
+    #[test]
+    fn rejects_clear_ssh_key_combined_with_a_replacement_key() {
+        let base = ClusterUpsertRequest {
+            id: "ok".into(),
+            name: "x".into(),
+            ssh_host: "h".into(),
+            ssh_port: 22,
+            ssh_user: None,
+            ssh_key: None,
+            clear_ssh_key: false,
+            scheduler: None,
+            remote_dir: None,
+            enabled: true,
+        };
+        let both = ClusterUpsertRequest {
+            ssh_key: Some("~/.ssh/id_ed25519".into()),
+            clear_ssh_key: true,
+            ..base.clone()
+        };
+        let error = validate(&both).expect_err("clear + replacement must be rejected");
+        assert!(
+            error.contains("clear_ssh_key"),
+            "error must name the conflicting field: {error}"
+        );
+        // Clear alone is a valid request.
+        let clear_only = ClusterUpsertRequest {
+            clear_ssh_key: true,
+            ..base
+        };
+        assert!(validate(&clear_only).is_ok());
     }
 
     #[test]

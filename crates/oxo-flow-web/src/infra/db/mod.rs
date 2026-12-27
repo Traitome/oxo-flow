@@ -260,6 +260,19 @@ pub trait StorageBackend: Send + Sync {
     async fn create_run_if_pipeline_idle(&self, run: &models::RunRow) -> Result<bool, String>;
     async fn update_run_status(&self, id: &str, status: &str, phase: &str) -> Result<(), String>;
     async fn get_run(&self, id: &str) -> Result<Option<models::RunRow>, String>;
+    /// ID of a live (`queued`/`running`/`paused`) run occupying `workdir`
+    /// other than `exclude_run_id`, if one exists.
+    ///
+    /// Retry / resume-checkpoint / apply-repair successors reuse their
+    /// predecessor's workdir, so a terminal predecessor can share it with a
+    /// live successor; run administration (clean) asks this before touching
+    /// the workdir. The same live status set as the admission guards
+    /// (`idx_runs_live_workdir`), rendered from one shared SQL builder.
+    async fn live_run_for_workdir(
+        &self,
+        workdir: &str,
+        exclude_run_id: &str,
+    ) -> Result<Option<String>, String>;
     async fn list_runs(
         &self,
         user_id: &str,
@@ -532,7 +545,17 @@ pub trait StorageBackend: Send + Sync {
     ) -> Result<Vec<models::ChatSessionRow>, String>;
 
     async fn list_clusters(&self) -> Result<Vec<models::ClusterRow>, String>;
-    async fn save_cluster(&self, cluster: &models::ClusterRow) -> Result<(), String>;
+    /// Upsert a cluster connection by id (issue #1769).
+    ///
+    /// On an existing row, a `None` `cluster.ssh_key` keeps the stored key
+    /// (clients never read the key back, so omission means "unchanged"), a
+    /// `Some(key)` replaces it, and `clear_ssh_key = true` removes it
+    /// regardless of the incoming value. On insert the bound value stands.
+    async fn save_cluster(
+        &self,
+        cluster: &models::ClusterRow,
+        clear_ssh_key: bool,
+    ) -> Result<(), String>;
     async fn delete_cluster(&self, id: &str) -> Result<bool, String>;
 
     async fn get_latest_terminal_run_for_pipeline(

@@ -260,7 +260,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "POST",
         path: "/api/clusters",
         summary: "Create or update a cluster connection",
-        description: "Creates or updates (upserts by id) a cluster connection after validating its definition (admin-only outside personal mode).",
+        description: "Creates or updates (upserts by id) a cluster connection after validating its definition (admin-only outside personal mode). On update, omitting `ssh_key` (or sending a blank value) keeps the stored key; `clear_ssh_key: true` removes it; combining `clear_ssh_key` with a non-empty `ssh_key` answers `400 INVALID_CLUSTER`. The response reports `ssh_key_set` for the stored state.",
     },
     OperationDoc {
         method: "DELETE",
@@ -554,7 +554,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "POST",
         path: "/api/runs/{id}/clean",
         summary: "Clean a run's chunk files and stale state",
-        description: "Runs the CLI `clean` command against the run workdir (chunk files and stale state); quick, synchronous, with output echoed.",
+        description: "Runs the CLI `clean` command against the run workdir (declared outputs, chunk files and stale state); quick, synchronous, with output echoed. Terminal runs only: a non-terminal run, a terminal run whose workdir is held by another live run, or a workdir locked by an active oxo-flow process answers `409 RUN_NOT_TERMINAL`.",
     },
     OperationDoc {
         method: "GET",
@@ -620,7 +620,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "GET",
         path: "/api/runs/{id}/report",
         summary: "Get the deterministic run report",
-        description: "Returns the deterministic report object the report page renders: run identity, node statuses with timings, output file tree, failure data, and key findings. Zero AI; shared with `report/ask` and `report/visualize`.",
+        description: "Returns the deterministic report object the report page renders: run identity, node statuses with timings, output file tree (`file_tree[].path` relative to the run workdir, forward slashes, usable directly with `GET /api/runs/{id}/files?path=`), failure data, and key findings. Zero AI; shared with `report/ask` and `report/visualize`.",
     },
     OperationDoc {
         method: "POST",
@@ -638,7 +638,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "GET",
         path: "/api/runs/{id}/results",
         summary: "List a run's output files",
-        description: "Returns the run's output file tree with sizes and types.",
+        description: "Returns the run's output file tree with sizes and types. Each entry's `path` is relative to the run workdir (forward slashes; `name` is the basename) and can be passed directly to `GET /api/runs/{id}/files?path=`.",
     },
     OperationDoc {
         method: "POST",

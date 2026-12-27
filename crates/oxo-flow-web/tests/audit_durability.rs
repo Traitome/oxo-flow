@@ -197,6 +197,45 @@ async fn required_audit_failures_fail_closed_and_best_effort_do_not() {
         "the storage error is carried as detail: {body}"
     );
 
+    // Issue #1767: the GA4GH WES lifecycle entry points carry the same
+    // REQUIRED durability as `/api/runs`. This also pins that the audit
+    // middleware sees the FULL `/ga4gh/...` path (it is layered on the merged
+    // top-level router, not a stripped nested router) — a stripped path would
+    // classify BestEffort and return the handler's own 400 / 404 instead.
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/ga4gh/wes/v1/runs",
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "WES RunWorkflow is REQUIRED audit durability: {body}"
+    );
+    assert_eq!(body["code"], "AUDIT_WRITE_FAILED", "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("/ga4gh/wes/v1/runs"),
+        "the error names the WES action: {body}"
+    );
+    let (status, body) = request(
+        &app,
+        "POST",
+        "/ga4gh/wes/v1/runs/web17-missing/cancel",
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "WES CancelRun is REQUIRED audit durability: {body}"
+    );
+    assert_eq!(body["code"], "AUDIT_WRITE_FAILED", "{body}");
+
     // BEST-EFFORT: an audited informational mutation still answers normally —
     // the handler's 400 MISSING, never the audit failure's 500.
     let (status, body) = request(&app, "POST", "/api/pipelines", Some(serde_json::json!({}))).await;

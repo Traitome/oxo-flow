@@ -351,6 +351,23 @@ pub(crate) fn delete_run_sql(dialect: SqlPlaceholder) -> String {
     format!("DELETE FROM runs WHERE id = {}", dialect.placeholder(1))
 }
 
+/// Build the other-live-run-on-workdir lookup (`live_run_for_workdir`).
+///
+/// The admission guard admits at most one live run per workdir
+/// (`idx_runs_live_workdir`), and retry / resume-checkpoint / apply-repair
+/// successors reuse their predecessor's workdir — so run administration on
+/// a terminal predecessor asks this whether a live successor is executing
+/// in that workdir before touching it. The live status set is rendered from
+/// [`RUN_LIVE_STATUSES_SQL`], the one literal the admission guards use.
+pub(crate) fn live_run_for_workdir_sql(dialect: SqlPlaceholder) -> String {
+    format!(
+        "SELECT id FROM runs WHERE workdir = {} AND status IN {} AND id <> {} LIMIT 1",
+        dialect.placeholder(1),
+        RUN_LIVE_STATUSES_SQL,
+        dialect.placeholder(2)
+    )
+}
+
 #[cfg(test)]
 mod sql_text_tests {
     use super::*;
@@ -734,6 +751,31 @@ mod sql_text_tests {
     }
 
     #[test]
+    fn live_run_for_workdir_selects_the_other_live_run_and_renders_both_dialects() {
+        let live = RUN_LIVE_STATUSES_SQL;
+        assert_sql(
+            live_run_for_workdir_sql(SqlPlaceholder::QuestionMark),
+            &format!(
+                "SELECT id FROM runs WHERE workdir = ? AND status IN {live} AND id <> ? LIMIT 1"
+            ),
+        );
+        assert_sql(
+            live_run_for_workdir_sql(SqlPlaceholder::DollarNumber),
+            &format!(
+                "SELECT id FROM runs WHERE workdir = $1 AND status IN {live} AND id <> $2 LIMIT 1"
+            ),
+        );
+        // The live set is rendered from the ONE constant the admission
+        // guards use — the literal appears once in the statement.
+        assert_eq!(
+            live_run_for_workdir_sql(SqlPlaceholder::QuestionMark)
+                .matches(live)
+                .count(),
+            1
+        );
+    }
+
+    #[test]
     fn latest_terminal_run_lookup_renders_both_dialects() {
         let terminal = terminal_statuses_sql();
         assert_sql(
@@ -773,6 +815,7 @@ mod sql_text_tests {
             heartbeat_runs_sql(SqlPlaceholder::DollarNumber, 2),
             stale_run_leases_sql(SqlPlaceholder::QuestionMark),
             is_run_cancelled_sql(SqlPlaceholder::DollarNumber),
+            live_run_for_workdir_sql(SqlPlaceholder::DollarNumber),
         ] {
             for token in sql.split('\'').skip(1).step_by(2) {
                 assert!(

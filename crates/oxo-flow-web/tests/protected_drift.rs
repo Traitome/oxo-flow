@@ -192,3 +192,122 @@ async fn drift_preview_warns_on_a_corrupt_checkpoint() {
     );
     assert_eq!(body["drifted_files"].as_array().unwrap().len(), 0, "{body}");
 }
+
+/// Issue #1764: a checkpoint whose baseline keys escape the workdir (written
+/// by an older engine from an absolute / `..` protected_data_trees entry) must
+/// never expose host paths — the preview warns and skips the key.
+#[tokio::test]
+async fn drift_preview_skips_escaping_baseline_keys_and_never_leaks_host_paths() {
+    common::ensure_db().await;
+    use oxo_flow_core::executor::CheckpointState;
+    use oxo_flow_core::executor::checkpoint::{InputManifest, InputManifestEntry};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let workdir = tmp.path().join("wd-escape");
+    std::fs::create_dir_all(workdir.join("raw")).unwrap();
+    std::fs::write(workdir.join("raw/S1.fq"), b"AAAA").unwrap();
+    // An outside tree that the old engine would have snapshotted under its
+    // absolute host path.
+    let outside = tmp.path().join("host-secret-tree");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("host-secret.txt"), b"host bytes").unwrap();
+    let outside_key = outside.to_string_lossy().to_string();
+
+    let ck_dir = workdir.join(".oxo-flow");
+    std::fs::create_dir_all(&ck_dir).unwrap();
+    let mut ck = CheckpointState::new();
+    let manifest: InputManifest = vec![InputManifestEntry {
+        path: outside_key.clone(),
+        size: 10,
+        mtime_nanos: 1,
+        hash: Some("sha256:deadbeef".to_string()),
+        remote: None,
+        is_symlink: false,
+        link_target: None,
+    }];
+    ck.record_protected_tree_baseline(&outside_key, manifest);
+    ck.save_to_file(&CheckpointState::default_path(&workdir))
+        .unwrap();
+
+    seed_run_with_workdir("run-drift-escape", &drift_toml(), &workdir).await;
+
+    let (status, body) = get("/api/runs/run-drift-escape/protected-drift").await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let text = body.to_string();
+    assert!(
+        !text.contains(&outside_key) && !text.contains("host-secret"),
+        "host paths must never appear in the drift preview: {body}"
+    );
+    let warnings = body["warnings"].as_array().unwrap();
+    assert!(
+        warnings.iter().any(|w| w
+            .as_str()
+            .unwrap_or("")
+            .contains("baseline with an invalid")),
+        "the escaping baseline key must be warned about: {body}"
+    );
+    assert_eq!(body["drifted_files"].as_array().unwrap().len(), 0, "{body}");
+}
+
+/// Issue #1764: a legacy snapshot declaring an escaping tree no longer
+/// parses (config validation rejects it at load), so the preview fails closed
+/// with `500 WORKFLOW_UNREADABLE` — never reporting host paths.
+#[tokio::test]
+async fn drift_preview_fails_closed_on_legacy_escaping_tree_snapshot() {
+    common::ensure_db().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let workdir = tmp.path().join("wd-legacy-escape");
+    std::fs::create_dir_all(workdir.join("raw")).unwrap();
+    std::fs::write(workdir.join("raw/S1.fq"), b"AAAA").unwrap();
+    let outside = tmp.path().join("host-other");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("host-secret.txt"), b"host bytes").unwrap();
+
+    let snapshot = "[workflow]\nname = \"drift-preview\"\n\n[[rules]]\nname = \"hello\"\ninput = [\"in.txt\"]\noutput = [\"out.txt\"]\nshell = \"cat {{input}} > {{output}}\"\n\n[engine]\nprotected_data_trees = [\"../host-other\"]\n";
+    seed_run_with_workdir("run-drift-legacy-escape", snapshot, &workdir).await;
+
+    let (status, body) = get("/api/runs/run-drift-legacy-escape/protected-drift").await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(body["code"], "WORKFLOW_UNREADABLE", "{body}");
+    assert!(
+        !body.to_string().contains("host-secret"),
+        "host file paths must never appear: {body}"
+    );
+}
+
+/// Issue #1764 belt and braces: a declared tree that resolves outside the
+/// workdir through a symlink is skipped with a warning — never walked.
+#[cfg(unix)]
+#[tokio::test]
+async fn drift_preview_skips_symlink_escaping_declared_tree() {
+    common::ensure_db().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let workdir = tmp.path().join("wd-symlink-escape");
+    std::fs::create_dir_all(&workdir).unwrap();
+    let outside = tmp.path().join("host-other");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("host-secret.txt"), b"host bytes").unwrap();
+    std::os::unix::fs::symlink(&outside, workdir.join("raw")).unwrap();
+
+    seed_run_with_workdir("run-drift-symlink-escape", &drift_toml(), &workdir).await;
+
+    let (status, body) = get("/api/runs/run-drift-symlink-escape/protected-drift").await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let text = body.to_string();
+    assert!(
+        !text.contains("host-secret.txt") && !text.contains("host bytes"),
+        "host file paths must never appear: {body}"
+    );
+    let warnings = body["warnings"].as_array().unwrap();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().unwrap_or("").contains("outside the workdir")),
+        "the escaping symlink tree must be warned and skipped: {body}"
+    );
+    assert_eq!(body["new_trees"], 0, "{body}");
+    assert_eq!(body["drifted_files"].as_array().unwrap().len(), 0, "{body}");
+}

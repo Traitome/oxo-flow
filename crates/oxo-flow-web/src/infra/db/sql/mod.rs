@@ -30,6 +30,7 @@
 //! DDL. Sharing those would mean parameterizing SQL syntax rather than bind
 //! markers, which is not a mechanical extraction.
 
+pub(crate) mod clusters;
 pub(crate) mod quota;
 pub(crate) mod runs;
 

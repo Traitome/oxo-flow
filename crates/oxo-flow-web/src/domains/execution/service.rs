@@ -1338,6 +1338,12 @@ pub struct FileListingEntry {
 /// P1-08: the old top-level-only `read_dir` hid real products nested in
 /// output directories — peaks.bed, sam/bam, taxa.tsv were invisible).
 ///
+/// Each entry's `path` is workdir-RELATIVE with forward slashes (issue
+/// #1768: the listing used to leak absolute host workdir paths, and
+/// `/files?path=` rejects a leading `/`). `name` stays the basename. The
+/// relative spelling matches `/files?path=` and the zip entry names, so a
+/// consumer can feed a listed `path` straight back into the file endpoint.
+///
 /// The engine's internal `.oxo-flow` directory is skipped. Depth and count
 /// caps keep pathological workdirs (thousands of chunk files) from bloating
 /// responses.
@@ -1345,7 +1351,24 @@ pub fn list_files_recursive(root: &std::path::Path) -> Vec<FileListingEntry> {
     const MAX_DEPTH: usize = 4;
     const MAX_ENTRIES: usize = 500;
 
-    fn walk(dir: &std::path::Path, depth: usize, out: &mut Vec<FileListingEntry>) {
+    /// Forward-slash relative path from `root` to `path` (the walker only
+    /// ever descends below `root`, so the strip always succeeds; a
+    /// component is joined by `/` explicitly so the output is identical on
+    /// every platform).
+    fn rel_path(root: &std::path::Path, path: &std::path::Path) -> String {
+        let rel = path.strip_prefix(root).unwrap_or(path);
+        rel.components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    fn walk(
+        root: &std::path::Path,
+        dir: &std::path::Path,
+        depth: usize,
+        out: &mut Vec<FileListingEntry>,
+    ) {
         if depth > MAX_DEPTH || out.len() >= MAX_ENTRIES {
             return;
         }
@@ -1359,7 +1382,7 @@ pub fn list_files_recursive(root: &std::path::Path) -> Vec<FileListingEntry> {
                 return;
             }
             let name = entry.file_name().to_string_lossy().to_string();
-            if depth == 0 && name == ".oxo-flow" {
+            if name == ".oxo-flow" {
                 continue;
             }
             let path = entry.path();
@@ -1373,18 +1396,18 @@ pub fn list_files_recursive(root: &std::path::Path) -> Vec<FileListingEntry> {
             let is_dir = meta.is_dir();
             out.push(FileListingEntry {
                 name,
-                path: path.to_string_lossy().to_string(),
+                path: rel_path(root, &path),
                 size_bytes: if is_dir { 0 } else { meta.len() as i64 },
                 is_dir,
             });
             if is_dir {
-                walk(&path, depth + 1, out);
+                walk(root, &path, depth + 1, out);
             }
         }
     }
 
     let mut out = Vec::new();
-    walk(root, 0, &mut out);
+    walk(root, root, 0, &mut out);
     out
 }
 
@@ -1416,6 +1439,42 @@ mod file_listing_tests {
         let bed = files.iter().find(|f| f.name == "peaks.bed").unwrap();
         assert_eq!(bed.size_bytes, 1);
         assert!(!bed.is_dir);
+        assert_eq!(bed.path, "results/sample1/peaks.bed");
+    }
+
+    /// Issue #1768: listing `path` values are workdir-relative with forward
+    /// slashes (never the absolute host workdir), so they round-trip
+    /// straight into `/files?path=`.
+    #[test]
+    fn listing_paths_are_workdir_relative() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("results/sample1")).unwrap();
+        std::fs::write(dir.path().join("top.txt"), "a").unwrap();
+        std::fs::write(dir.path().join("results/sample1/peaks.bed"), "b").unwrap();
+
+        let files = list_files_recursive(dir.path());
+        let workdir_prefix = dir.path().to_string_lossy().to_string();
+        let top = files.iter().find(|f| f.name == "top.txt").unwrap();
+        assert_eq!(top.path, "top.txt");
+        let results = files.iter().find(|f| f.name == "results").unwrap();
+        assert_eq!(results.path, "results");
+        assert!(results.is_dir);
+        let bed = files.iter().find(|f| f.name == "peaks.bed").unwrap();
+        assert_eq!(bed.path, "results/sample1/peaks.bed");
+        for f in &files {
+            assert!(
+                !f.path.starts_with('/'),
+                "listing path must not be absolute: {f:?}"
+            );
+            assert!(
+                !f.path.contains(&workdir_prefix),
+                "listing path must not carry the host workdir prefix: {f:?}"
+            );
+            assert!(
+                !f.path.contains('\\'),
+                "listing path must use forward slashes: {f:?}"
+            );
+        }
     }
 
     #[test]

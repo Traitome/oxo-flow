@@ -33,7 +33,15 @@ pub struct ClusterUpsertRequest {
     #[serde(default = "default_port")]
     pub ssh_port: u16,
     pub ssh_user: Option<String>,
+    /// SSH key path or key material. Omitting it on an update keeps the
+    /// stored (sealed) key (issue #1769) — clients never see the stored
+    /// key, so blank means "unchanged", not "delete".
     pub ssh_key: Option<String>,
+    /// Remove the stored SSH key regardless of `ssh_key` (default `false`).
+    /// Combining `clear_ssh_key: true` with a non-empty `ssh_key` is
+    /// rejected with `400 INVALID_CLUSTER`.
+    #[serde(default)]
+    pub clear_ssh_key: bool,
     pub scheduler: Option<String>,
     pub remote_dir: Option<String>,
     #[serde(default = "default_true")]

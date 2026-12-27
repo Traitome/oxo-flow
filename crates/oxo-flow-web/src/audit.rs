@@ -152,6 +152,7 @@ pub fn audit_durability_for(method: &str, path: &str) -> AuditDurability {
                     | "/api/license/upload"
             ) || run_control_path(path)
                 || share_grant_path(path)
+                || wes_run_control_path(path)
         }
         "PUT" => matches!(
             path,
@@ -194,6 +195,28 @@ fn run_control_path(path: &str) -> bool {
         return false;
     };
     CONTROL_SUFFIXES.contains(&action)
+}
+
+/// GA4GH WES run lifecycle control — the same operations as `POST /api/runs`
+/// and `POST /api/runs/{id}/cancel`, through the standards entry point.
+///
+/// - `/ga4gh/wes/v1/runs` — `RunWorkflow` delegates to `create_run`
+///   (`domains/ga4gh/handlers.rs::run_workflow`).
+/// - `/ga4gh/wes/v1/runs/{id}/cancel` — `CancelRun` delegates to `cancel_run`
+///   (`domains/ga4gh/handlers.rs::cancel_run_wes`).
+///
+/// Two entry points for one lifecycle operation must carry the same
+/// REQUIRED audit durability (fail-closed `500 AUDIT_WRITE_FAILED`), so a
+/// transient audit-store failure cannot let the WES surface create or cancel
+/// a run that the `/api/runs` surface would have refused. Every other WES
+/// path is a GET (read-only, never classified), and a future WES mutation
+/// must be added here explicitly.
+fn wes_run_control_path(path: &str) -> bool {
+    path == "/ga4gh/wes/v1/runs"
+        || path
+            .strip_prefix("/ga4gh/wes/v1/runs/")
+            .and_then(|rest| rest.split_once('/'))
+            .is_some_and(|(id, action)| !id.is_empty() && action == "cancel")
 }
 
 /// `/api/pipelines/{id}/share` — creating an access grant.
@@ -687,6 +710,14 @@ mod tests {
             // workflow snapshot and spawns a real run — lifecycle control.
             ("POST", "/api/runs/abc/apply-repair", Required),
             ("POST", "/api/runs/abc/clean", Required),
+            // GA4GH WES lifecycle control (#1767): RunWorkflow and CancelRun
+            // delegate to the same create_run / cancel_run handlers as the
+            // `/api/runs` entry points, so they carry the same REQUIRED class.
+            ("POST", "/ga4gh/wes/v1/runs", Required),
+            ("POST", "/ga4gh/wes/v1/runs/abc/cancel", Required),
+            // Trailing slash is the same route.
+            ("POST", "/ga4gh/wes/v1/runs/", Required),
+            ("POST", "/ga4gh/wes/v1/runs/abc/cancel/", Required),
             // Destructive pipeline actions and access grants.
             ("DELETE", "/api/pipelines/abc", Required),
             ("POST", "/api/pipelines/abc/share", Required),
@@ -711,6 +742,14 @@ mod tests {
             ("PUT", "/api/quota", BestEffort),
             ("DELETE", "/api/templates/abc", BestEffort),
             ("GET", "/api/runs", BestEffort),
+            // WES controls: only RunWorkflow and CancelRun are lifecycle
+            // control. A WES GET (never classified) and a malformed cancel
+            // shape stay BestEffort, like the `/api/runs` GET control.
+            ("GET", "/ga4gh/wes/v1/runs", BestEffort),
+            ("GET", "/ga4gh/wes/v1/service-info", BestEffort),
+            ("POST", "/ga4gh/wes/v1/runs/abc/cancel/extra", BestEffort),
+            ("POST", "/ga4gh/wes/v1/runs//cancel", BestEffort),
+            ("POST", "/ga4gh/wes/v1/runsx", BestEffort),
         ];
 
         for (method, path, expected) in cases {
