@@ -321,8 +321,13 @@ remote_dir = "~/oxo-flow-jobs"
 
 The same choices are editable at runtime on the **Clusters & Servers**
 page: add an SSH endpoint and press **Probe** — the server performs a
-real SSH round-trip (BatchMode, 8 s timeout), reports the remote hostname
-and detects the scheduler (`slurm`/`pbs`/`lsf`/`sge`) with its version.
+real SSH round-trip (BatchMode; 8 s connect timeout, ServerAlive
+keepalives, and an overall 30 s probe deadline), reports the remote hostname
+and detects the scheduler (`slurm`/`pbs`/`lsf`/`sge`) with its version. The
+other web SSH calls are bounded too: a single remote command (launch, poll,
+cancel) has a 60 s deadline, staging 300 s, and the result pull 600 s; on
+expiry the ssh child is killed and the call fails into the existing
+probe/launch/pull error paths.
 Unknown fields in the config file are rejected loudly, not silently
 ignored.
 

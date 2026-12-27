@@ -3165,6 +3165,13 @@ the run is **not** finalized as a success — it is failed with the pull
 error and the run row records `artifacts_incomplete` (see
 [Run Detail](#run-detail)), because the local workdir the downstream
 endpoints read may be missing or stale.
+Every SSH call is bounded by an overall wall-clock deadline, not just the
+TCP connect (`ConnectTimeout=8`, plus `ServerAliveInterval=15` /
+`ServerAliveCountMax=2` keepalives): the cluster probe has a 30 s deadline
+(expiry returns `ok: false, error: "SSH probe timed out"`), a single remote
+command (launch, poll, cancel) 60 s, staging 300 s, and the result pull
+600 s. On expiry the ssh child is killed; a timed-out poll counts as a poll
+error, and a timed-out launch/staging/pull takes the existing failure path.
 A pulled run is finalized as a success only after its declared outputs are
 re-verified locally: once the transfer is intact, the server loads the run's
 resolved-snapshot workflow, expands its wildcards exactly as the remote CLI

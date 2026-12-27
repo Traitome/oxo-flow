@@ -1,21 +1,36 @@
 //! Cluster connection logic — pure, HTTP-free. The probe shells out to
-//! the system `ssh` binary with BatchMode (no interactive prompts) and a
-//! bounded timeout; every argument is passed as an argv entry, so no
-//! shell quoting or injection surface exists.
+//! the system `ssh` binary with BatchMode (no interactive prompts), a
+//! bounded connect timeout plus TCP keepalive probes, and an overall
+//! wall-clock deadline on the call (issue #1790); every argument is passed
+//! as an argv entry, so no shell quoting or injection surface exists.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::types::{ClusterInfo, ClusterProbeResult};
 
+/// Overall wall-clock deadline for a cluster connectivity probe. Bounds the
+/// whole SSH round-trip (connect + auth + remote command), not just the TCP
+/// connect — a login node that accepts TCP and then stalls is still cut off.
+pub(crate) const SSH_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// SSH option prefix shared by the probe and the remote-execution path:
-/// BatchMode (no interactive prompts), bounded connect timeout, argv-only
-/// arguments (no shell quoting surface).
+/// BatchMode (no interactive prompts), bounded connect timeout, keepalive
+/// probes so a dead connection is noticed mid-session (issue #1790), and
+/// argv-only arguments (no shell quoting surface). `ConnectTimeout` alone
+/// bounds only the TCP connect; the overall deadlines are applied by the
+/// callers ([`SSH_PROBE_TIMEOUT`] here, and the command/stage/pull deadlines
+/// in the remote-execution module).
 pub fn ssh_base_args(port: u16) -> Vec<String> {
     vec![
         "-o".into(),
         "BatchMode=yes".into(),
         "-o".into(),
         "ConnectTimeout=8".into(),
+        "-o".into(),
+        "ServerAliveInterval=15".into(),
+        "-o".into(),
+        "ServerAliveCountMax=2".into(),
         "-o".into(),
         "StrictHostKeyChecking=accept-new".into(),
         "-p".into(),
@@ -175,8 +190,16 @@ fn sanitize_probe_error(raw: &str) -> String {
 
 /// Probe a cluster endpoint over SSH: connectivity, remote hostname, and
 /// scheduler detection. Best-effort — a failed probe is a structured
-/// result, never a panic.
+/// result, never a panic. The whole round-trip is bounded by
+/// [`SSH_PROBE_TIMEOUT`].
 pub async fn probe(cluster: &ClusterInfo) -> ClusterProbeResult {
+    probe_with_timeout(cluster, SSH_PROBE_TIMEOUT).await
+}
+
+/// [`probe`] with an explicit overall deadline. Exposed for the timeout
+/// tests; production callers use [`probe`].
+#[doc(hidden)]
+pub async fn probe_with_timeout(cluster: &ClusterInfo, timeout: Duration) -> ClusterProbeResult {
     let started = std::time::Instant::now();
 
     // tokio::process keeps the SSH round-trip off the blocking worker pool.
@@ -208,6 +231,9 @@ pub async fn probe(cluster: &ClusterInfo) -> ClusterProbeResult {
         cmd.arg("-i").arg(identity.path());
     }
     cmd.arg(ssh_target(cluster));
+    // A timed-out probe future is dropped; kill the child instead of leaving
+    // an orphaned ssh process behind.
+    cmd.kill_on_drop(true);
 
     // One remote round-trip gathers hostname + scheduler signature.
     // `; exit 0` matters: the presence checks are the last commands, and a
@@ -220,8 +246,8 @@ pub async fn probe(cluster: &ClusterInfo) -> ClusterProbeResult {
          command -v qsub >/dev/null 2>&1 && echo sge; exit 0",
     );
 
-    match cmd.output().await {
-        Ok(output) if output.status.success() => {
+    match tokio::time::timeout(timeout, cmd.output()).await {
+        Ok(Ok(output)) if output.status.success() => {
             let duration_ms = started.elapsed().as_millis() as u64;
             let stdout = String::from_utf8_lossy(&output.stdout);
             let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
@@ -234,7 +260,7 @@ pub async fn probe(cluster: &ClusterInfo) -> ClusterProbeResult {
                 duration_ms,
             }
         }
-        Ok(output) => {
+        Ok(Ok(output)) => {
             let duration_ms = started.elapsed().as_millis() as u64;
             let stderr = String::from_utf8_lossy(&output.stderr);
             let raw = stderr
@@ -252,7 +278,7 @@ pub async fn probe(cluster: &ClusterInfo) -> ClusterProbeResult {
                 duration_ms,
             }
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             let duration_ms = started.elapsed().as_millis() as u64;
             let raw = format!("failed to run ssh: {e}");
             tracing::warn!("cluster probe failed: {raw}");
@@ -262,6 +288,24 @@ pub async fn probe(cluster: &ClusterInfo) -> ClusterProbeResult {
                 scheduler: None,
                 version: None,
                 error: Some(sanitize_probe_error(&raw)),
+                duration_ms,
+            }
+        }
+        Err(_) => {
+            // The future was dropped, which killed the ssh child
+            // (`kill_on_drop`). Log the raw detail server-side; the caller
+            // gets a fixed, leak-free message.
+            let duration_ms = started.elapsed().as_millis() as u64;
+            tracing::warn!(
+                "cluster probe failed: ssh probe timed out after {} ms",
+                timeout.as_millis()
+            );
+            ClusterProbeResult {
+                ok: false,
+                hostname: None,
+                scheduler: None,
+                version: None,
+                error: Some("SSH probe timed out".into()),
                 duration_ms,
             }
         }
