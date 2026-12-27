@@ -7589,7 +7589,10 @@ route contract:</p>
   (<code>POST /api/auth/login</code>, logout, OAuth), user/role management
   (<code>POST /api/users</code>, <code>DELETE /api/users/{id}</code>), machine-key changes
   (<code>POST /api/auth/keys</code>, <code>DELETE /api/auth/keys/{id}</code>), run lifecycle
-  control (<code>POST /api/runs</code> and <code>/{cancel,pause,resume,retry,resume-checkpoint,clean,apply-repair}</code>),
+  control (<code>POST /api/runs</code> and <code>/{cancel,pause,resume,retry,resume-checkpoint,clean,apply-repair}</code>,
+  and the GA4GH WES entry points <code>POST /ga4gh/wes/v1/runs</code> and
+  <code>POST /ga4gh/wes/v1/runs/{id}/cancel</code>, which delegate to the same
+  create/cancel handlers),
   pipeline deletion and share grants
   (<code>DELETE /api/pipelines/{id}</code>, <code>POST /api/pipelines/{id}/share</code>), AI
   provider key changes (<code>POST /api/ai/config</code>, <code>PUT /api/ai/config/server</code>,
@@ -7893,7 +7896,10 @@ for missing-input, relative input-existence diagnostics, and symlink-output
 checks) must be a workspace-relative path: empty, <code>.</code>/<code>./</code>, trailing <code>/</code>,
 absolute paths, <code>..</code> components, and NUL bytes are rejected with
 <code>400 INVALID_BASE_DIR</code> (the directory need not exist); it resolves inside the
-acting user's workspace. When supplied, <code>base_dir</code> is installed on the parsed
+acting user's workspace, sandboxed to the tenant root: any symlink component
+under <code>workspace/users/&lt;user&gt;/</code> (even a target that stays inside the root)
+or a canonical target outside the root is refused, while a non-existent
+relative path stays accepted. When supplied, <code>base_dir</code> is installed on the parsed
 workflow before format validation (issue #1671), so W020 input-existence
 diagnostics, this endpoint's <code>missing_inputs</code> list, and <code>W046</code> symlink-output
 inspection all resolve relative to it. Without <code>base_dir</code>, <code>missing_inputs</code>
@@ -8514,7 +8520,7 @@ Read-only drift audit of the run's <code>[engine] protected_data_trees</code>. T
 <ul>
 <li><code>drifted_files</code> — one human-readable line per drifted file (removed / added / changed, with <code>(TRUNCATED)</code> and <code>sha256:</code> labels — the same <code>ManifestChange::describe</code> rendering as the CLI dry-run and the run-gate refusal).</li>
 <li><code>new_trees</code> — trees declared under <code>[engine] protected_data_trees</code> that exist but have no baseline yet. The next real <code>oxo-flow run</code> adopts them; this preview never does.</li>
-<li><code>warnings</code> — per-tree problems that did not block the audit (unreadable tree, ignored empty path values).</li>
+<li><code>warnings</code> — per-tree problems that did not block the audit (unreadable tree, ignored empty path values, invalid or escaping <code>protected_data_trees</code> entries and checkpoint baseline keys that are skipped — an absolute or <code>..</code> entry, a tree that resolves outside the workdir through a symlink, or a baseline key from an older checkpoint; the skipped key itself is never echoed, so a host path cannot leak through the warning line).</li>
 </ul>
 <p>The preview is <strong>read-only</strong>: unlike <code>oxo-flow run</code>, which persists new baselines into the checkpoint, nothing is recorded here — repeated calls are stable, and the checkpoint file is never created or modified. A run that is clean but not yet baselined reports empty <code>drifted_files</code> with a non-zero <code>new_trees</code>. The audit reads the tree as it exists <strong>now</strong>: files can still change between this call and the next run, which is exactly the window <code>allow_protected_drift</code> on Create Run covers. The declared trees come from the workflow the run executed (the persisted resolved snapshot / the run workdir sources, with the host document as fallback for single-document runs). It <strong>fails closed</strong>: if no workflow source can be loaded, the endpoint answers <code>500 {"code": "WORKFLOW_UNREADABLE", …}</code> instead of reporting a clean empty result — "could not read the declaration" is never presented as "no drift". Returns <code>404</code> for unknown or foreign runs; <code>503</code> when runs are not available on this backend.</p>
 <h3 id="provenance-verify">Provenance Verify<a class="headerlink" href="#provenance-verify" title="Permanent link">#</a></h3>
@@ -8550,7 +8556,7 @@ The monitor <code>status</code> object carries the legacy English <code>estimate
 <h3 id="run-report">Run Report<a class="headerlink" href="#run-report" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>GET /api/runs/{id}/report
 </span></code></pre></div>
-The deterministic report object the report page renders: run identity, node statuses with timings, output file tree. Zero AI — the same object answers <code>report/ask</code> and feeds <code>report/visualize</code>. Like the diagnostics endpoint, the report summarizes only the newest 256 KiB of <code>execution.log</code>; the full log stays on <code>GET /api/runs/{id}/logs</code>. The report is <strong>failure-aware</strong>: a failed run's narrative headline names the failed rules and exit codes, and carries <code>run_status</code> + <code>failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]</code> from the checkpoint's structured failure data. <code>key_findings</code> are classified from the diagnostics engine's structured pattern ids — an OOM finding requires the engine's <code>oom_killed</code> pattern, which is emitted for exit 137/SIGKILL or for an OOM-killer log pattern matched <strong>together with</strong> an OOM exit code (137/9); an exit-3 rule that merely logs "out of memory" is not classified as OOM. Rule names and free text are never substring-matched, so a rule called <code>boom</code> that exits 3 is not a memory issue. <code>qc_summary.total_files</code> counts FILES (directories are reported separately in <code>qc_summary.directories</code>), matching the "Output Files" stat the report page renders.</p>
+The deterministic report object the report page renders: run identity, node statuses with timings, output file tree. Zero AI — the same object answers <code>report/ask</code> and feeds <code>report/visualize</code>. <code>file_tree[].path</code> is relative to the run workdir with forward slashes (same listing source as <code>/results</code>: <code>name</code> is the basename, the path feeds straight into <code>GET /api/runs/{id}/files?path=</code>, and no absolute host path is returned; the engine's <code>execution.log</code> / <code>workflow.oxoflow</code> bookkeeping files stay out of the tree). Like the diagnostics endpoint, the report summarizes only the newest 256 KiB of <code>execution.log</code>; the full log stays on <code>GET /api/runs/{id}/logs</code>. The report is <strong>failure-aware</strong>: a failed run's narrative headline names the failed rules and exit codes, and carries <code>run_status</code> + <code>failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]</code> from the checkpoint's structured failure data. <code>key_findings</code> are classified from the diagnostics engine's structured pattern ids — an OOM finding requires the engine's <code>oom_killed</code> pattern, which is emitted for exit 137/SIGKILL or for an OOM-killer log pattern matched <strong>together with</strong> an OOM exit code (137/9); an exit-3 rule that merely logs "out of memory" is not classified as OOM. Rule names and free text are never substring-matched, so a rule called <code>boom</code> that exits 3 is not a memory issue. <code>qc_summary.total_files</code> counts FILES (directories are reported separately in <code>qc_summary.directories</code>), matching the "Output Files" stat the report page renders.</p>
 <p>The normalized resource/cost ledger (<code>oxo-flow.resource-ledger/v1</code>) is a <strong>CLI surface</strong>: <code>oxo-flow report --run &lt;DIR&gt; --resource-ledger -f json|csv</code> (reconciliation against <code>--acct &lt;sacct.csv&gt;</code> is JSON-only — CSV + <code>--acct</code> fails closed as a usage error, because CSV cannot carry scheduler totals, reconciliation, or conflicts). This endpoint answers the SPA's report object and does not stream the ledger document; there is no ledger route. See <a href="../../commands/report/#resource-ledger-resource-ledger"><code>report</code></a> for the schema and unknown-vs-zero semantics, and <a href="../../how-to/run-on-cluster/#resource-ledger-and-scheduler-limits"><code>run-on-cluster</code></a> for the per-scheduler coverage matrix.</p>
 <h3 id="report-qa">Report Q&amp;A<a class="headerlink" href="#report-qa" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-45-1"><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>POST /api/runs/{id}/report/ask
@@ -8860,7 +8866,7 @@ The full recorded stdout/stderr tail of ONE rule instance (issue #1520 OPT-07) �
 <h3 id="results">Results<a class="headerlink" href="#results" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-56-1"><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a>GET /api/runs/{id}/results
 </span></code></pre></div>
-Returns output file tree with sizes and types.</p>
+Returns output file tree with sizes and types. Each entry carries <code>name</code> (the basename), <code>path</code>, <code>size_bytes</code>, and <code>is_dir</code>; <code>path</code> is relative to the run workdir with forward slashes (for example <code>results/sample1/peaks.bed</code>) and can be passed directly to <code>GET /api/runs/{id}/files?path=</code>. Absolute host paths are never returned.</p>
 <h3 id="files-download-preview-zip">Files — download / preview / zip<a class="headerlink" href="#files-download-preview-zip" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-57-1"><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>GET /api/runs/{id}/files?path=&lt;relative-path&gt;
 </span><span id="__span-57-2"><a id="__codelineno-57-2" name="__codelineno-57-2" href="#__codelineno-57-2"></a>GET /api/runs/{id}/files?path=&lt;relative-path&gt;&amp;preview=true
@@ -8875,6 +8881,12 @@ The read-only result-delivery layer:</p>
   inline image bytes; other types return <code>415 NO_PREVIEW</code></li>
 <li>paths are sandboxed to the run's workdir (traversal rejected); sensitive
   filenames (.env, keys, credentials) are never served</li>
+<li>the engine's internal <code>.oxo-flow/</code> state (checkpoint, resolved snapshot,
+  per-rule log sidecars, repair patches) is never served: a requested path
+  whose first component is <code>.oxo-flow</code> (after normalizing <code>.</code> and repeated
+  slashes — <code>./.oxo-flow/...</code> included) answers <code>400 INVALID_PATH</code>, and a
+  directory zip skips the <code>.oxo-flow</code> subtree at any depth. A user output
+  named <code>checkpoint.json</code> outside <code>.oxo-flow</code> stays served</li>
 <li>symlinks are never followed: a requested path that is, or passes
   through, a symlink (terminal or intermediate, in-tree or escaping)
   answers <code>415 NOT_REGULAR_FILE</code> with a structured message naming the
@@ -8975,7 +8987,7 @@ Audits a delivered data tree against a vendor md5 sidecar — the web slice of t
 </span><span id="__span-67-8"><a id="__codelineno-67-8" name="__codelineno-67-8" href="#__codelineno-67-8"></a>  ]
 </span><span id="__span-67-9"><a id="__codelineno-67-9" name="__codelineno-67-9" href="#__codelineno-67-9"></a>}
 </span></code></pre></div>
-<p><code>status</code> vocabulary: <code>matched</code>, <code>mismatched</code> (includes unreadable files, with a <code>note</code>), <code>missing</code>, <code>extra</code> (present but unlisted — always non-compliant). An <code>extra</code> entry may carry a <code>note</code> instead of an <code>actual</code> checksum in two cases: the file could not be read for checksumming, or a subdirectory of the tree could not be traversed at all (<code>tree walk failed</code> note — the audit is incomplete, the named path may be a directory, and the verdict has already failed with exit-equivalent <code>extra &gt; 0</code>). An empty <code>md5_content</code> is rejected up front with <code>400 INVALID_SIDECAR</code> (<code>md5_content is empty — provide the vendor sidecar text</code>) — the web endpoint never fabricates an all-zero audit for an empty sidecar. A sidecar the CLI hard-rejects (malformed line, duplicate path, traversal) yields <code>400 INVALID_SIDECAR</code> with the CLI's stderr as detail. HTTP errors are otherwise reserved for infrastructure problems: <code>400 INVALID_TREE</code> (unknown path or traversal), <code>500 VERIFY_ERROR</code> (spawn failure or unparseable CLI output). Errors use the structured <code>{code, message, detail, suggestion}</code> shape. The inline sidecar counts against the server's default ~2 MiB JSON body limit (~50k entries); larger sidecars should be split by directory.</p>
+<p><code>status</code> vocabulary: <code>matched</code>, <code>mismatched</code> (includes unreadable files, with a <code>note</code>), <code>missing</code>, <code>extra</code> (present but unlisted — always non-compliant). An <code>extra</code> entry may carry a <code>note</code> instead of an <code>actual</code> checksum in two cases: the file could not be read for checksumming, or a subdirectory of the tree could not be traversed at all (<code>tree walk failed</code> note — the audit is incomplete, the named path may be a directory, and the verdict has already failed with exit-equivalent <code>extra &gt; 0</code>). An empty <code>md5_content</code> is rejected up front with <code>400 INVALID_SIDECAR</code> (<code>md5_content is empty — provide the vendor sidecar text</code>) — the web endpoint never fabricates an all-zero audit for an empty sidecar. A sidecar the CLI hard-rejects (malformed line, duplicate path, traversal) yields <code>400 INVALID_SIDECAR</code> with the CLI's stderr as detail. HTTP errors are otherwise reserved for infrastructure problems: <code>400 INVALID_TREE</code> (unknown path, traversal, or a tree whose path is, or passes through, a symlink under the user root — the same tenant-root containment as <code>base_dir</code>), <code>500 VERIFY_ERROR</code> (spawn failure or unparseable CLI output). Errors use the structured <code>{code, message, detail, suggestion}</code> shape. The inline sidecar counts against the server's default ~2 MiB JSON body limit (~50k entries); larger sidecars should be split by directory.</p>
 <hr />
 <h2 id="templates">Templates<a class="headerlink" href="#templates" title="Permanent link">#</a></h2>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-68-1"><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a>GET    /api/templates
@@ -9637,7 +9649,20 @@ used by fork/import does not write revision rows; fork/import copies carry
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-78-1"><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a>POST /api/runs/{id}/clean              # CLI clean on the run's workdir
 </span><span id="__span-78-2"><a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a>POST /api/runs/{id}/resume-checkpoint  # CLI resume from .oxo-flow/checkpoint.json
 </span></code></pre></div>
-<code>resume-checkpoint</code> continues an unfinished run in place as a NEW run row
+<code>clean</code> is <strong>terminal-only and never overridable from the web</strong>: it deletes
+the workflow's declared outputs in the run workdir, and the endpoint spawns
+the CLI with <code>--force</code> (without it <code>clean</code> defaults to a dry-run listing), so
+the safety guard is the web layer's own. A non-terminal run (<code>queued</code>,
+<code>running</code>, <code>paused</code>) answers <code>409 RUN_NOT_TERMINAL</code> (the same code and shape
+as retry), and so does a terminal run whose workdir is currently held by
+<strong>another</strong> live run — a retry / resume-checkpoint / apply-repair successor
+reuses its predecessor's workdir, so the terminal predecessor is refused while
+that successor is live — or by a live non-web <code>oxo-flow</code> process holding the
+workdir lock. If the spawned CLI still reports the workdir locked (a <code>run</code>
+acquired the lock between the pre-checks and the spawn), the refusal maps to
+the same structured <code>409 RUN_NOT_TERMINAL</code> instead of a <code>200</code> with a non-zero
+<code>exit_code</code>. A terminal idle run answers <code>200</code> with the CLI output echoed.</p>
+<p><code>resume-checkpoint</code> continues an unfinished run in place as a NEW run row
 (<code>{"max_jobs": 2}</code> optional). It spawns the CLI's <code>resume</code>, which re-attaches
 to the scheduler jobs the checkpoint records through the profile the original
 cluster run recorded: live jobs are waited for and verified
@@ -10171,6 +10196,13 @@ rest with the same AES-256-GCM scheme as AI provider keys; without it, the
 database stores plaintext compatibility-mode rows.
 <code>ssh_key</code> accepts a <strong>path or key material</strong>: material is written to a
 private <code>0600</code> temp file for the SSH invocation, so either form works.
+On <code>POST /api/clusters</code> (upsert by <code>id</code>), omitting <code>ssh_key</code> (or sending an
+empty/blank value) <strong>keeps the stored key</strong> — clients never see the stored
+key, so a blank field means "unchanged" — and sending a new value replaces
+it. To remove a stored key, send <code>clear_ssh_key: true</code> (default <code>false</code>),
+which clears it regardless; combining <code>clear_ssh_key: true</code> with a
+non-empty <code>ssh_key</code> is rejected with <code>400 INVALID_CLUSTER</code>. The upsert echo
+reports the stored state via <code>ssh_key_set</code>.
 <code>POST /api/runs</code> accepts <code>cluster_id</code>: the run then stages its workdir to
 the remote host (tar over stdio — no rsync), launches it detached (own
 session via <code>setsid</code>, with <code>nohup</code> fallback) so the launch call returns
