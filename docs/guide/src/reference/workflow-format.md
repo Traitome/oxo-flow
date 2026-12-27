@@ -513,7 +513,11 @@ an **[E005](glossary.md#diagnostic-codes) error**. `run` and `dry-run` hard-fail
 DAG is built: `workflow references undefined config variables — fix before
 running: …`, listing each offending rule and field. The scan covers shell
 commands, script paths, input/output paths, `log`, `benchmark`,
-`output_pattern`, lifecycle hooks, and `when` conditions. This gate is
+`output_pattern`, lifecycle hooks, `when` conditions, and every environment
+spec string (`environment.conda`, `environment.singularity`, … on a rule's
+inline environment, and `[env_groups.<name>]` / `[defaults] environment`
+fields, reported as `environment: env_group '<name>' singularity references
+undefined config variable '<key>'`). This gate is
 separate from the execution-time placeholder gate (`[engine]
 strict_placeholders`) and is **not** softened by `strict_placeholders =
 false` or `OXO_FLOW_STRICT_PLACEHOLDERS=0` — an undefined key has no value
@@ -1171,6 +1175,35 @@ inline spec.) The web editor's rule summaries and DAG canvas resolve each
 rule's environment through the same `resolve_environment`, so
 the canvas paints the `env_group` backend the run executes rather than the
 losing inline spec it used to read.
+
+**`{config.<key>}` in environment specs (issue #1718).** Every string field of
+an environment spec — `conda`, `mamba`, `pixi`, `docker`, `gpus`,
+`singularity`, `venv`, `modules` entries, `conda_prefix`, `mamba_prefix`,
+`venv_requirements`, `prefer` entries — expands `{config.<key>}` against the
+live `[config]` table (CLI overrides and profile defaults included), whether
+the spec comes from the rule's inline `environment`, an `env_group`, or
+`[defaults] environment`:
+
+```toml
+[config]
+ref_image = "docker://sbgenomics/bwa:0.7.17"
+
+[env_groups.align_env]
+singularity = "{config.ref_image}"
+
+[[rules]]
+name = "align"
+env_group = "align_env"
+# runs with singularity = "docker://sbgenomics/bwa:0.7.17"
+```
+
+The raw templates stay on `[env_groups]` / `[defaults] environment` (and on an
+inline rule `environment` until `apply_defaults` materializes the expanded
+spec onto the rule). Every override and profile merge happens before
+`apply_defaults`, so the effective spec a run executes always reflects the
+final `[config]` table. As everywhere else, a reference to a key absent from
+`[config]` is [E005](glossary.md#diagnostic-codes) at `validate` and at the
+`run`/`dry-run` plan-time gate.
 
 ### Environment Variables (`envvars`)
 
@@ -3621,7 +3654,9 @@ shell = "fastqc {input[0]} -o qc/"
 | `<expr> \|\| <expr>` | `config.wgs \|\| config.wes` | Logical OR |
 | `(<expr>)` | `(config.a && config.b) \|\| config.c` | Grouping |
 
-Any other token — a bare identifier like `params_mode`, or an unknown function call — is a validation **error** (E018): the evaluator treats unrecognizable atoms as true, so a typo'd condition would silently let the rule run. Reference config keys as `config.<key>`, or use a quoted literal, a `{...}` placeholder, or one of the built-in functions.
+Any other token — a bare identifier like `params_mode`, or an unknown function call — is a validation **error** (E018). E018 still flags bare identifiers, but the evaluator no longer treats an unrecognizable atom as true: an atom it cannot decode fails closed (the condition evaluates false, so the rule does not run), which is why a typo'd gate is caught at validate/lint time rather than silently running. Reference config keys as `config.<key>`, or use a quoted literal, a `{...}` placeholder, or one of the built-in functions.
+
+The braced operand forms `{config.<key>}` and `{wildcard.<key>}` are accepted (issue #1717) as a comparison operand on either side (`{config.mode} == 'b'`, `'y' == {config.mode}`), inside `len(...)` (`len({config.samples}) > 0`), or as a whole truthiness term — alone, after `!`, in parentheses, or combined with `&&`/`||` (e.g. `{config.run_qc}`, `!{wildcard.feature}`); they are not flagged by E018. Comparison operands are decoded symmetrically on both sides: `{config.<key>}`, `config.<key>`, `{wildcard.<key>}`, `wildcard.<key>`, quoted literals, and bare numbers/`true`/`false` may appear on either side (`'y' == {config.mode}`, `true == {config.off}`, `2 == len(...)`), and a quoted `'{config.mode}'` is a string literal, as always. Config-vs-config and config/wildcard-vs-wildcard comparisons are supported (typed for config — booleans, numbers with int/float interop, and strings; numeric-first strings for wildcards), and a missing or unbound operand makes the comparison false for every operator, including `!=`. An unrecognized atom, a malformed token, or a non-numeric `len(...)` comparison fails closed (evaluates false — the rule does not run); a condition that still contains an unexpanded `{...}` placeholder (e.g. a per-instance `{sample}` with no expansion context) is kept live (conservatively true). Whitespace inside the braces is tolerated. In a per-instance fan-out (`pairs`/`groups`/`values`), a braced or bare `wildcard.<key>` operand is baked per instance exactly like its bare form.
 
 Parentheses and operator text inside single- or double-quoted string arguments are data, not expression syntax. For example, `(config.platform == 'nanopore') || (config.platform == 'illumina' && regex_extract('f.txt', '^(\d+) \+ \d+ mapped \(', 1) > config.min_mapped)` groups exactly as written: the capture group and escaped literal `\(` inside the quoted regex pattern do not affect grouping — write regex parens as `\(`/`\)` in the expression (in a TOML basic-string `when`, write `\\(`/`\\)` as for any regex backslash); a `\x28` workaround is not required. Escaped quotes (`\"`) and escaped backslashes (`\\`) inside quoted arguments are also respected when finding the end of the argument. An expression with an unterminated quoted string is malformed and evaluates false (fail closed), including inside grouped or compound conditions.
 

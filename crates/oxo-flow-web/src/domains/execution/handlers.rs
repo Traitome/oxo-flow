@@ -236,43 +236,511 @@ pub(crate) fn require_run_mutator(
     )
 }
 
-/// Pre-flight quota usage (threads, memory MB) of an already-loaded
-/// workflow — the single computation shared by create_run, retry, and
-/// resume-checkpoint so every spawn path budgets identically (#519). Memory
-/// goes through `effective_memory()` so both the deprecated `memory` field
-/// and the modern `[rules.resources] memory` count — collecting only the
-/// deprecated field let the preferred syntax bypass the quota entirely
-/// (issue #738).
-fn quota_usage_for_config(wf: &oxo_flow_core::config::WorkflowConfig) -> (u32, u64) {
+/// Peak concurrent resource demand of a workflow (issue #1720), split into
+/// the amount charged to the per-user quota and the ceilings forwarded to
+/// the run itself.
+///
+/// - `charge_threads` / `charge_memory_mb`: the quota charge — the peak
+///   concurrent demand clamped to what this machine can actually run. The
+///   engine clamps to the machine anyway, so a normal WGS workflow must not
+///   be refused for declaring more than a host that runs one heavy rule at
+///   a time.
+/// - `ceiling_threads` / `ceiling_memory_mb`: the UNCLAMPED peak, forwarded
+///   as the run's declared-resource ceiling (local `RLIMIT_DATA` / cgroup
+///   `memory.max`, remote `--max-threads` / `--max-memory`). A remote
+///   cluster host may be larger than this server, so the ceiling is never
+///   machine-clamped.
+/// - `width`: the scheduler concurrency the peak was computed at (see
+///   [`demand_width`]); surfaced in the 429 detail so the charge is
+///   explainable without re-deriving the width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RunDemand {
+    charge_threads: u32,
+    charge_memory_mb: u64,
+    ceiling_threads: u32,
+    ceiling_memory_mb: u64,
+    width: usize,
+}
+
+impl RunDemand {
+    /// The `(threads, memory_mb)` pair [`admit_spawn_budget`] charges.
+    fn charge(&self) -> (u32, u64) {
+        (self.charge_threads, self.charge_memory_mb)
+    }
+
+    /// Parse-failure fallback: one thread, no memory, width one.
+    fn minimal() -> Self {
+        Self {
+            charge_threads: 1,
+            charge_memory_mb: 0,
+            ceiling_threads: 1,
+            ceiling_memory_mb: 0,
+            width: 1,
+        }
+    }
+}
+
+/// Concurrency width the spawned CLI actually uses for a request's
+/// `max_jobs` (issue #1720), resolved through the same shared
+/// `oxo_flow_core::admission` helpers as the CLI.
+///
+/// `-j` is forwarded verbatim by `build_cli_args` / the remote wrapper only
+/// when `Some`; the CLI's `run`/`resume` default is 1. `Some(0)` is the CLI's
+/// "auto" sentinel: `run -j 0` resolves it through `oxo_flow_core::admission`
+/// — a width suggested from the DAG and the host's cgroup-aware CPU count,
+/// bounded by the effective thread ceiling (`[resource_budget] max_threads`)
+/// and clamped by `[resource_budget] max_jobs` — and `run`'s explicit `-j n`
+/// is clamped by `[resource_budget] max_jobs` exactly like the CLI. The
+/// quota demand must model the CLI's real width, so `create_run` passes the
+/// resolved `Some(max_jobs)` it forwards to the spawn (`max_jobs` omitted is
+/// the endpoint's default 4, spawned as `-j 4` locally and remotely, issue
+/// #1744); retry and apply-repair spawn without `-j` and pass `None`.
+fn demand_width(wf: &oxo_flow_core::config::WorkflowConfig, max_jobs: Option<usize>) -> usize {
+    match max_jobs {
+        None => 1,
+        Some(0) => {
+            let groups = dag_for_config(wf)
+                .and_then(|dag| dag.parallel_groups().ok())
+                .unwrap_or_default();
+            let ceiling = oxo_flow_core::admission::effective_thread_ceiling(wf, 0);
+            oxo_flow_core::admission::suggest_jobs_for_preview(wf, &groups, ceiling) as usize
+        }
+        Some(n) => {
+            let requested = n.max(1);
+            oxo_flow_core::admission::clamp_jobs_to_budget(wf, requested).unwrap_or(requested)
+        }
+    }
+    .max(1)
+}
+
+/// Active rule weights `(name, threads, memory_mb)` in topological order:
+/// rules present in the DAG whose `when` gate is not statically off
+/// (`service::gated_off_rule_names`). `None` when the DAG has no valid
+/// topological order (cycle, duplicate rule) — the caller then falls back
+/// to the conservative all-rules sum.
+fn active_rule_weights<'a>(
+    wf: &'a oxo_flow_core::config::WorkflowConfig,
+    dag: &oxo_flow_core::dag::WorkflowDag,
+) -> Option<Vec<(&'a str, u32, u64)>> {
+    let order = dag.topological_order().ok()?;
+    let gated_off = service::gated_off_rule_names(wf);
+    Some(
+        order
+            .into_iter()
+            .filter(|node| !gated_off.contains(node.name.as_str()))
+            .filter_map(|node| {
+                let rule = wf.get_rule(&node.name)?;
+                Some((
+                    rule.name.as_str(),
+                    rule.effective_threads().max(1),
+                    declared_memory_mb(rule),
+                ))
+            })
+            .collect(),
+    )
+}
+
+/// For each active rule, the indices of the active rules incomparable with
+/// it in the DAG (neither an ancestor nor a descendant of it).
+fn incomparable_indices(dag: &oxo_flow_core::dag::WorkflowDag, names: &[&str]) -> Vec<Vec<usize>> {
+    let descendants: std::collections::HashMap<&str, std::collections::HashSet<String>> = names
+        .iter()
+        .map(|&name| {
+            (
+                name,
+                dag.transitive_dependents(name)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect(),
+            )
+        })
+        .collect();
+    (0..names.len())
+        .map(|i| {
+            let name_i = names[i];
+            (0..names.len())
+                .filter(|&j| {
+                    if i == j {
+                        return false;
+                    }
+                    let name_j = names[j];
+                    let j_after_i = descendants
+                        .get(name_i)
+                        .is_some_and(|desc| desc.contains(name_j));
+                    let i_after_j = descendants
+                        .get(name_j)
+                        .is_some_and(|desc| desc.contains(name_i));
+                    !j_after_i && !i_after_j
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Largest upper bound on the concurrent load at scheduler width `width`:
+/// for each active rule, its own weight plus the top `width − 1` weights
+/// among the rules incomparable with it. Saturating throughout.
+fn antichain_peak(incomparable: &[Vec<usize>], weights: &[u64], width: usize) -> u64 {
+    let mut peak = 0u64;
+    for (i, &weight) in weights.iter().enumerate() {
+        let mut co_resident: Vec<u64> = incomparable[i].iter().map(|&j| weights[j]).collect();
+        co_resident.sort_unstable_by(|a, b| b.cmp(a));
+        let total = co_resident
+            .into_iter()
+            .take(width.saturating_sub(1))
+            .fold(weight, |acc, w| acc.saturating_add(w));
+        peak = peak.max(total);
+    }
+    peak
+}
+
+/// Peak concurrent demand of `active` rules at scheduler width `width`,
+/// computed independently for threads and memory.
+fn antichain_demand(
+    dag: &oxo_flow_core::dag::WorkflowDag,
+    active: &[(&str, u32, u64)],
+    width: usize,
+) -> (u32, u64) {
+    if active.is_empty() {
+        return (0, 0);
+    }
+    let names: Vec<&str> = active.iter().map(|(name, _, _)| *name).collect();
+    let incomparable = incomparable_indices(dag, &names);
+    let threads: Vec<u64> = active
+        .iter()
+        .map(|(_, threads, _)| u64::from(*threads))
+        .collect();
+    let memories: Vec<u64> = active.iter().map(|(_, _, memory_mb)| *memory_mb).collect();
+    let peak_threads =
+        antichain_peak(&incomparable, &threads, width).min(u64::from(u32::MAX)) as u32;
+    let peak_memory_mb = antichain_peak(&incomparable, &memories, width);
+    (peak_threads, peak_memory_mb)
+}
+
+/// Whether the workflow declares any fan-out construct whose expansion
+/// changes the rule set the run executes (pairs, sample groups, `[[values]]`,
+/// scatter, transform, `input_groups`, `output_pattern`, `expand_inputs`).
+///
+/// Fields are read as the parser leaves them: `from_file` merges
+/// `pairs_file` / `sample_groups_file` / `pairs_pattern` / `sample_pattern`
+/// into `pairs` / `sample_groups` / `metadata`, so a loaded config with a
+/// discovery source that matched nothing still counts by its `[workflow]`
+/// source fields. `pairs_pattern` / `sample_pattern` themselves are checked
+/// because an expanded candidate keeps them and a string-parsed config
+/// (tests, resolved snapshots) declares them without discovery.
+fn has_fanout_construct(wf: &oxo_flow_core::config::WorkflowConfig) -> bool {
+    !wf.pairs.is_empty()
+        || !wf.sample_groups.is_empty()
+        || wf.workflow.pairs_file.is_some()
+        || wf.workflow.sample_groups_file.is_some()
+        || wf.workflow.pairs_pattern.is_some()
+        || wf.workflow.sample_pattern.is_some()
+        || !wf.values.is_empty()
+        || wf.rules.iter().any(|rule| {
+            rule.output_pattern.is_some()
+                || rule.scatter.is_some()
+                || rule.transform.is_some()
+                || !rule.input_groups.is_empty()
+                || !rule.expand_inputs.is_empty()
+        })
+}
+
+/// Whether fan-out expansion would read a path on disk (or the process
+/// working directory) that a web admission cannot vouch for.
+///
+/// `expand_wildcards` resolves `input_groups` patterns and `transform`
+/// `split.glob` against `base_dir` (falling back to the process CWD when
+/// unset, `expand.rs`), and `when` runtime file atoms (`file_exists`,
+/// `reads_count`, `wc_lines`, `file_size`, `regex_extract`) against
+/// `when_workdir`/`base_dir` (or the CWD). At web admission `from_file` runs
+/// on the per-request staging dir, which holds the workflow and its includes
+/// — never the data files and uploaded inputs (those are materialized into
+/// the run workdir only after the row claim), so a disk-dependent expansion
+/// would prune instances that exist at run time. The template DAG is charged
+/// instead. `file_exists` inside a `when` without a fan-out domain is
+/// covered too: it is the same probe the static gate would make.
+fn expansion_reads_disk(wf: &oxo_flow_core::config::WorkflowConfig) -> bool {
+    // Mirrors `oxo_flow_core::executor::process::condition_has_runtime_file_atom`
+    // (pub(crate) in core; the five atom spellings are the condition language's
+    // whole file-atom surface).
+    const RUNTIME_FILE_ATOMS: [&str; 5] = [
+        "file_exists(",
+        "reads_count(",
+        "wc_lines(",
+        "file_size(",
+        "regex_extract(",
+    ];
+    let when_reads_files = |when: &str| RUNTIME_FILE_ATOMS.iter().any(|atom| when.contains(atom));
+    wf.rules.iter().any(|rule| {
+        !rule.input_groups.is_empty()
+            || rule
+                .transform
+                .as_ref()
+                .is_some_and(|t| t.split.glob.is_some())
+            || rule.when.as_deref().is_some_and(when_reads_files)
+    }) || wf
+        .pairs
+        .iter()
+        .any(|pair| pair.when.as_deref().is_some_and(when_reads_files))
+}
+
+/// Whether the fan-out expansion's projected instance count stays inside the
+/// engine's `MAX_COMBINATIONS` ceiling.
+///
+/// `expand_wildcards` itself only caps the `[[values]]` product and
+/// `expand_inputs` / `split.n` (`wildcard::MAX_COMBINATIONS`); the pair and
+/// group combination builders are uncapped, so a hostile cohort list would
+/// expand at admission before the parser ever sees it. The projection is an
+/// upper bound over the declared domains: per-rule fan-out dimensions
+/// (`pairs` × `sample_groups` × `[[values]]` product) times the rules that
+/// can fan out, plus a conservative allowance for scatter / transform /
+/// `expand_inputs` sizes. Production rule instances in a single workflow are
+/// far below the ceiling; an over-cap projection falls back to the template
+/// DAG, which is what admission charged before expansion.
+fn projected_fanout_within_cap(wf: &oxo_flow_core::config::WorkflowConfig) -> bool {
+    let cap = oxo_flow_core::wildcard::MAX_COMBINATIONS;
+    let product = |items: &mut dyn Iterator<Item = usize>| -> usize {
+        items.fold(1usize, |acc, n| acc.saturating_mul(n))
+    };
+    let pair_domain = wf.pairs.len();
+    let group_domain: usize = wf.sample_groups.iter().map(|g| g.samples.len()).sum();
+    let values_product = product(&mut wf.values.iter().map(|table| {
+        table
+            .values_from
+            .as_deref()
+            .and_then(|var| wf.resolve_config_list(var))
+            .map(|list| list.len())
+            .unwrap_or_else(|| table.values.len())
+            .max(1)
+    }));
+    let fanout_domain = pair_domain
+        .max(group_domain)
+        .max(1)
+        .saturating_mul(values_product);
+    let mut total = 0usize;
+    let mut rule_count = 0usize;
+    for rule in &wf.rules {
+        let scatter_len = rule
+            .scatter
+            .as_ref()
+            .map(|s| {
+                s.values_from
+                    .as_deref()
+                    .and_then(|var| wf.resolve_config_list(var))
+                    .map(|list| list.len())
+                    .unwrap_or(s.values.len())
+                    .max(1)
+            })
+            .unwrap_or(1);
+        let transform_len = rule
+            .transform
+            .as_ref()
+            .map(|t| {
+                t.split
+                    .values_from
+                    .as_deref()
+                    .and_then(|var| wf.resolve_config_list(var))
+                    .map(|list| list.len())
+                    .unwrap_or(t.split.values.len())
+                    .max(1)
+            })
+            .unwrap_or(1);
+        let expand_inputs_product = product(&mut rule.expand_inputs.iter().map(|exp| {
+            exp.variables
+                .values()
+                .map(|source| {
+                    wf.resolve_config_list(source)
+                        .map(|list| list.len())
+                        .unwrap_or(1)
+                })
+                .fold(1usize, |acc, n| acc.saturating_mul(n))
+                .max(1)
+        }));
+        let per_rule = fanout_domain
+            .saturating_mul(scatter_len)
+            .saturating_mul(transform_len)
+            .saturating_mul(expand_inputs_product);
+        total = total.saturating_add(per_rule);
+        rule_count += 1;
+        if total > cap {
+            return false;
+        }
+    }
+    rule_count == 0 || total <= cap
+}
+
+/// Pre-flight quota demand of an already-loaded workflow — the single
+/// computation shared by create_run, retry, resume-checkpoint, and
+/// apply-repair so every spawn path budgets identically (#519).
+///
+/// Issue #1720: this used to charge the SUM of every rule's threads and
+/// declared memory, so a mostly-serial 9-rule WGS workflow (40-thread
+/// alignment and DeepVariant, others 2–16; 138 threads total) got
+/// `429 QUOTA_EXCEEDED` against the default 64-thread limit even on a fresh
+/// personal server. What a run can consume at once is bounded by the
+/// scheduler width (`-j`), the DAG, and the machine, so the demand is the
+/// peak CONCURRENT demand modeled as the largest antichain upper bound:
+/// for each rule, itself plus the top `width − 1` rules incomparable with
+/// it in the DAG (rules that neither depend on it nor are its ancestors),
+/// computed independently for threads and memory using that resource's
+/// weights. A rule can only run concurrently with incomparable rules, so
+/// this is an upper bound on any legal schedule at that width — the earlier
+/// depth-wave model was replaced because a long-running rule from an
+/// earlier wave can overlap with a later one (two heavy rules on parallel
+/// branches both count at `width = 2`). `width` is the concurrency the
+/// spawned CLI really runs: `None` (no `-j` flag — retry/apply-repair) is
+/// the CLI default 1; `Some(0)` is the same auto width `run -j 0` resolves
+/// to via the shared `oxo_flow_core::admission` helpers; `Some(n)` is
+/// clamped by `[resource_budget] max_jobs` exactly like the CLI (and, for
+/// instance-limited workflows, by the expanded instance count). The charged
+/// are clamped to the machine's detected limits; the unclamped peak stays
+/// the run's declared ceiling.
+///
+/// The demand is computed on the EFFECTIVE config, mirroring the CLI
+/// preflight order (profile merge → `apply_defaults` → `expand_wildcards`),
+/// on a clone so the caller's config is untouched:
+///
+/// 1. `[defaults]` `threads` / `memory` fill every rule that declares
+///    neither field — the CLI applies defaults before expansion, so a rule
+///    relying on them consumes the default's threads and memory, and this
+///    demand counts them (`apply_defaults` is idempotent; a config the
+///    caller already defaulted is unchanged). The caller's config is never
+///    mutated (the resolved snapshot is serialized before `apply_defaults`
+///    in `create_run`, so `{config.*}`-expanded environment specs never
+///    bake config values into persisted artifacts).
+/// 2. Fan-out constructs (pairs, sample groups, `[[values]]`, scatter,
+///    transform, `input_groups`, `output_pattern`, `expand_inputs`) are
+///    expanded with the same `expand_wildcards()` the CLI runs, so the DAG,
+///    antichain, and auto width reflect the INSTANCES the run executes — a
+///    50-sample rule is 50 independent instances, not one template rule.
+///    The expansion is attempted only when `when_workdir` is unset (the run
+///    workdir is not known at admission; `base_dir` is used as-is), the
+///    projected instance count stays within the engine's combination
+///    ceiling, and the workflow does not read disk during expansion
+///    (`input_groups`, `transform.split.glob`, `when` runtime file atoms —
+///    the staging dir holds no data files at admission). An expansion
+///    error, deferred `output_pattern` consumers (instantiated only at
+///    runtime from discovered files), or an expansion that removes every
+///    rule falls back to the defaulted template config, which is what
+///    admission charged before expansion.
+///
+/// Memory goes through `effective_memory()` so both the deprecated `memory`
+/// field and the modern `[rules.resources] memory` count — collecting only
+/// the deprecated field let the preferred syntax bypass the quota entirely
+/// (issue #738). Statically `when`-gated-off rules are excluded through the
+/// same shared predicate as the plan (`service::gated_off_rule_names`).
+///
+/// A DAG that cannot be built (cycle, duplicate rule) falls back
+/// conservatively to the old all-rules sum: admission is a pre-flight and
+/// the later plan step rejects such a workflow anyway; retry/resume on a
+/// strange snapshot must not under-count.
+fn quota_demand_for_config(
+    wf: &oxo_flow_core::config::WorkflowConfig,
+    max_jobs: Option<usize>,
+) -> RunDemand {
+    let mut defaulted = wf.clone();
+    defaulted.apply_defaults();
+    let expanded = expanded_for_demand(&defaulted);
+    let effective = expanded.as_ref().unwrap_or(&defaulted);
+
+    let dag = dag_for_config(effective);
+    let width = demand_width(effective, max_jobs);
     // Saturating: a hostile or generated workflow must not overflow the
     // budget arithmetic (the limit comparison would then wrap).
-    let threads = wf.rules.iter().fold(0u32, |acc, r| {
+    let sum_threads = effective.rules.iter().fold(0u32, |acc, r| {
         acc.saturating_add(r.effective_threads().max(1))
     });
-    let memory_mb = wf.rules.iter().fold(0u64, |acc, r| {
-        let declared = r
-            .effective_memory()
-            .and_then(oxo_flow_core::scheduler::parse_memory_mb)
-            .unwrap_or(0);
+    let sum_memory_mb = effective.rules.iter().fold(0u64, |acc, r| {
+        let declared = declared_memory_mb(r);
         acc.saturating_add(declared)
     });
-    (threads.max(1), memory_mb)
+
+    let (peak_threads, peak_memory_mb) = dag
+        .as_ref()
+        .and_then(|dag| {
+            let active = active_rule_weights(effective, dag)?;
+            Some(antichain_demand(dag, &active, width))
+        })
+        .map(|(threads, memory_mb)| (threads.max(1), memory_mb))
+        .unwrap_or((sum_threads.max(1), sum_memory_mb));
+
+    // Charge: what this machine can actually run. `detect_system_limits()`
+    // is cgroup-aware (CPU quota/affinity, cgroup `memory.max`) and cached
+    // once per process by core.
+    let machine = oxo_flow_core::scheduler::detect_system_limits();
+    let charge_threads = peak_threads.min(machine.threads.max(1)).max(1);
+    let charge_memory_mb = if machine.memory_mb > 0 {
+        peak_memory_mb.min(machine.memory_mb)
+    } else {
+        peak_memory_mb
+    };
+
+    RunDemand {
+        charge_threads,
+        charge_memory_mb,
+        ceiling_threads: peak_threads,
+        ceiling_memory_mb: peak_memory_mb,
+        width,
+    }
 }
 
-fn quota_usage_for(toml: &str) -> (u32, u64) {
+/// The expanded copy of a defaulted workflow used for quota accounting — see
+/// [`quota_demand_for_config`] step 2 for when expansion is attempted and
+/// when the template DAG is charged instead.
+fn expanded_for_demand(
+    defaulted: &oxo_flow_core::config::WorkflowConfig,
+) -> Option<oxo_flow_core::config::WorkflowConfig> {
+    if defaulted.when_workdir.is_some()
+        || !has_fanout_construct(defaulted)
+        || expansion_reads_disk(defaulted)
+        || !projected_fanout_within_cap(defaulted)
+    {
+        return None;
+    }
+    let mut candidate = defaulted.clone();
+    match candidate.expand_wildcards() {
+        Ok(()) if candidate.pending_output_pattern.is_empty() && !candidate.rules.is_empty() => {
+            Some(candidate)
+        }
+        Ok(()) => {
+            tracing::debug!(
+                "quota demand: fan-out left deferred output_pattern consumers or removed every \
+                 rule; charging the template DAG"
+            );
+            None
+        }
+        Err(e) => {
+            tracing::debug!(
+                "quota demand: fan-out expansion failed at admission ({e}); \
+                 charging the template DAG"
+            );
+            None
+        }
+    }
+}
+
+/// A rule's declared memory in MB (`0` = none declared), through
+/// `effective_memory()` and the engine's canonical parser.
+fn declared_memory_mb(rule: &oxo_flow_core::Rule) -> u64 {
+    rule.effective_memory()
+        .and_then(oxo_flow_core::scheduler::parse_memory_mb)
+        .unwrap_or(0)
+}
+
+fn quota_usage_for(toml: &str, max_jobs: Option<usize>) -> RunDemand {
     oxo_flow_core::config::WorkflowConfig::parse(toml)
-        .map(|wf| quota_usage_for_config(&wf))
-        .unwrap_or((1, 0))
+        .map(|wf| quota_demand_for_config(&wf, max_jobs))
+        .unwrap_or_else(|_| RunDemand::minimal())
 }
 
-/// Quota usage for an EXISTING run — resolved from the workflow it actually
+/// Quota demand for an EXISTING run — resolved from the workflow it actually
 /// executed (see [`load_run_workflow`]), not the host-only snapshot. A
 /// staged-include run used to budget 1 thread / 0 MB here because the
 /// snapshot does not parse on its own (issue #1152 review, MEDIUM).
-fn quota_usage_for_run(run: &models::RunRow) -> (u32, u64) {
+fn quota_usage_for_run(run: &models::RunRow, max_jobs: Option<usize>) -> RunDemand {
     load_run_workflow(&run.pipeline_snapshot, run.workdir.as_deref())
-        .map(|wf| quota_usage_for_config(&wf))
-        .unwrap_or_else(|| quota_usage_for(&run.pipeline_snapshot))
+        .map(|wf| quota_demand_for_config(&wf, max_jobs))
+        .unwrap_or_else(|| quota_usage_for(&run.pipeline_snapshot, max_jobs))
 }
 
 /// DAG construction with `{config.*}` expansion — the same call every
@@ -538,9 +1006,27 @@ output = [\"out2.txt\"]
 shell = \"echo hi\"
 memory = \"1G\"
 ";
-        let (threads, memory_mb) = quota_usage_for(toml);
-        assert_eq!(memory_mb, 64 * 1024 + 1024, "resources.memory must count");
-        assert_eq!(threads, 2);
+        // Both rules are independent (incomparable in the DAG): at width
+        // >= 2 the peak concurrent demand is their sum (issue #1720).
+        let demand = quota_usage_for(toml, Some(4));
+        assert_eq!(
+            demand.ceiling_memory_mb,
+            64 * 1024 + 1024,
+            "resources.memory must count (declared ceiling, unclamped)"
+        );
+        assert_eq!(demand.ceiling_threads, 2);
+        let machine = oxo_flow_core::scheduler::detect_system_limits();
+        assert_eq!(demand.charge_threads, 2.min(machine.threads.max(1)).max(1));
+        // On hosts where detection reports no memory limit (`0` = unknown),
+        // the charge is the unclamped ceiling.
+        if machine.memory_mb > 0 {
+            assert_eq!(
+                demand.charge_memory_mb,
+                demand.ceiling_memory_mb.min(machine.memory_mb)
+            );
+        } else {
+            assert_eq!(demand.charge_memory_mb, demand.ceiling_memory_mb);
+        }
     }
 
     #[test]
@@ -564,8 +1050,11 @@ memory = \"1G\"
 [rules.resources]
 memory = \"64G\"
 ";
-        let (_threads, memory_mb) = quota_usage_for(toml);
-        assert_eq!(memory_mb, 1024, "deprecated field takes precedence");
+        let demand = quota_usage_for(toml, Some(4));
+        assert_eq!(
+            demand.ceiling_memory_mb, 1024,
+            "deprecated field takes precedence"
+        );
 
         let toml_resources_only = "\
 [workflow]
@@ -582,8 +1071,12 @@ shell = \"echo a\"
 [rules.resources]
 memory = \"64G\"
 ";
-        let (_threads, memory_mb) = quota_usage_for(toml_resources_only);
-        assert_eq!(memory_mb, 64 * 1024, "resources-only rules must count");
+        let demand = quota_usage_for(toml_resources_only, Some(4));
+        assert_eq!(
+            demand.ceiling_memory_mb,
+            64 * 1024,
+            "resources-only rules must count"
+        );
     }
 
     /// RB-09 (#1133): included modules can declare their own resources, so
@@ -638,14 +1131,688 @@ threads = 2
 
         // The host-only parse is what the pre-#1133 budget used; it misses
         // the module's 2 GB / 3 threads entirely.
-        assert_eq!(quota_usage_for(host), (2, 1024));
+        let host_demand = quota_usage_for(host, Some(4));
+        assert_eq!(
+            (host_demand.ceiling_threads, host_demand.ceiling_memory_mb),
+            (2, 1024)
+        );
 
         let resolved =
             oxo_flow_core::config::WorkflowConfig::from_file(&host_path).expect("includes resolve");
+        let resolved_demand = quota_demand_for_config(&resolved, Some(4));
         assert_eq!(
-            quota_usage_for_config(&resolved),
+            (
+                resolved_demand.ceiling_threads,
+                resolved_demand.ceiling_memory_mb
+            ),
             (5, 3 * 1024),
             "included rules' declared resources must count"
+        );
+    }
+
+    fn rule(name: &str, threads: u32, memory: Option<&str>, input: &str, output: &str) -> String {
+        let mem = memory
+            .map(|m| format!("memory = \"{m}\"\n"))
+            .unwrap_or_default();
+        let inp = if input.is_empty() {
+            String::new()
+        } else {
+            format!("input = [\"{input}\"]\n")
+        };
+        format!(
+            "[[rules]]\nname = \"{name}\"\n{inp}threads = {threads}\n{mem}output = [\"{output}\"]\nshell = \"echo {name} > {{output}}\"\n\n"
+        )
+    }
+
+    fn workflow(rules: &str) -> String {
+        format!("[workflow]\nname = \"demand\"\nversion = \"1.0.0\"\n\n{rules}")
+    }
+
+    /// Issue #1720 acceptance: a 3-rule chain each declaring 32 threads is
+    /// peak demand 32 (one rule at a time), NOT 96 — the reported WGS
+    /// workflow got `429 QUOTA_EXCEEDED` on a fresh server because the old
+    /// sum charged every rule at once.
+    #[test]
+    fn quota_demand_chain_charges_peak_not_sum() {
+        let toml = workflow(&format!(
+            "{}{}{}",
+            rule("align", 32, None, "", "align.bam"),
+            rule("sort", 32, None, "align.bam", "sort.bam"),
+            rule("call", 32, None, "sort.bam", "call.vcf"),
+        ));
+        let demand = quota_usage_for(&toml, Some(4));
+        assert_eq!(demand.ceiling_threads, 32, "chain peak is one rule, not 96");
+        let machine = oxo_flow_core::scheduler::detect_system_limits();
+        assert_eq!(
+            demand.charge_threads,
+            32.min(machine.threads.max(1)).max(1),
+            "charge is the peak clamped to the machine"
+        );
+        // The default per-user quota is 64 threads: a 32-thread chain fits
+        // on any machine with >= 32 cores, and even on smaller machines the
+        // charge is the machine size.
+        assert!(demand.charge_threads <= 64);
+    }
+
+    /// Width 1 (`None` = no `-j` flag, the CLI default; also explicit
+    /// `Some(1)`) charges only the largest single rule.
+    #[test]
+    fn quota_demand_width_one_charges_largest_rule_only() {
+        let toml = workflow(&format!(
+            "{}{}{}",
+            rule("a", 40, Some("8G"), "", "a.txt"),
+            rule("b", 16, Some("2G"), "", "b.txt"),
+            rule("c", 2, None, "", "c.txt"),
+        ));
+        let one = quota_usage_for(&toml, None);
+        assert_eq!(one.ceiling_threads, 40, "None = CLI default -j 1");
+        assert_eq!(one.ceiling_memory_mb, 8 * 1024);
+        let explicit = quota_usage_for(&toml, Some(1));
+        assert_eq!(explicit.ceiling_threads, 40);
+        assert_eq!(explicit.ceiling_memory_mb, 8 * 1024);
+    }
+
+    /// A 10-rule independent set (threads 1..=10) at width 4 charges the
+    /// top 4 rules: 10 + 9 + 8 + 7 = 34 — every rule is incomparable with
+    /// every other.
+    #[test]
+    fn quota_demand_independent_rules_take_top_k_at_width() {
+        let rules: String = (1..=10)
+            .map(|t| rule(&format!("r{t}"), t, None, "", &format!("r{t}.txt")))
+            .collect();
+        let toml = workflow(&rules);
+        let demand = quota_usage_for(&toml, Some(4));
+        assert_eq!(demand.ceiling_threads, 34);
+        assert_eq!(demand.ceiling_memory_mb, 0, "no memory declared");
+    }
+
+    /// `-j 0` is the CLI's "auto" sentinel: the quota demand uses the same
+    /// auto width `run -j 0` resolves to through the shared
+    /// `oxo_flow_core::admission` helpers (`suggest_jobs_for_preview` over
+    /// the DAG's parallel groups, bounded by the effective thread ceiling).
+    #[test]
+    fn quota_demand_auto_width_uses_shared_job_suggestion() {
+        let rules: String = (1..=10)
+            .map(|t| rule(&format!("r{t}"), t, None, "", &format!("r{t}.txt")))
+            .collect();
+        let toml = workflow(&rules);
+        let wf = oxo_flow_core::config::WorkflowConfig::parse(&toml).expect("parse");
+        let dag = oxo_flow_core::dag::WorkflowDag::from_config(&wf).expect("dag");
+        let groups = dag.parallel_groups().expect("parallel groups");
+        let expected_width = oxo_flow_core::admission::suggest_jobs_for_preview(
+            &wf,
+            &groups,
+            oxo_flow_core::admission::effective_thread_ceiling(&wf, 0),
+        ) as usize;
+        let expected: u32 = (1..=10u32).rev().take(expected_width).sum();
+        let demand = quota_usage_for(&toml, Some(0));
+        assert_eq!(
+            demand.ceiling_threads, expected,
+            "auto width {expected_width} charges the top {expected_width} of 1..=10"
+        );
+
+        // `[resource_budget] max_jobs = 2` clamps the auto width exactly as
+        // the CLI's `suggest_jobs_for_preview` does.
+        let budgeted = format!("{toml}\n[resource_budget]\nmax_jobs = 2\n");
+        let wf = oxo_flow_core::config::WorkflowConfig::parse(&budgeted).expect("parse budgeted");
+        let budgeted_auto = oxo_flow_core::admission::suggest_jobs_for_preview(
+            &wf,
+            &groups,
+            oxo_flow_core::admission::effective_thread_ceiling(&wf, 0),
+        ) as usize;
+        let clamped_width = budgeted_auto.clamp(1, 2);
+        let clamped_expected: u32 = (1..=10u32).rev().take(clamped_width).sum();
+        let demand = quota_usage_for(&budgeted, Some(0));
+        assert_eq!(
+            demand.ceiling_threads, clamped_expected,
+            "auto width is clamped by [resource_budget] max_jobs = 2"
+        );
+    }
+
+    /// A statically `when`-gated-off rule never runs and must not count in
+    /// the peak demand (same shared predicate as the plan).
+    #[test]
+    fn quota_demand_excludes_when_gated_off_rules() {
+        let toml = r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[config]
+run_qc = false
+
+[[rules]]
+name = "hello"
+threads = 4
+output = ["hello.txt"]
+shell = "echo hi > {output}"
+
+[[rules]]
+name = "qc"
+when = "config.run_qc"
+threads = 64
+memory = "32G"
+output = ["qc.txt"]
+shell = "echo qc > {output}"
+"#;
+        let demand = quota_usage_for(toml, Some(4));
+        assert_eq!(demand.ceiling_threads, 4, "gated-off rule is not charged");
+        assert_eq!(demand.ceiling_memory_mb, 0);
+
+        // Control: with the gate on, the rule counts.
+        let enabled = toml.replace("run_qc = false", "run_qc = true");
+        let demand = quota_usage_for(&enabled, Some(4));
+        assert_eq!(demand.ceiling_threads, 68);
+        assert_eq!(demand.ceiling_memory_mb, 32 * 1024);
+    }
+
+    /// The braced `{config.<key>}` form of a statically-false gate is
+    /// recognized too (issue #1717 / the core `condition_statically_disabled`
+    /// predicate).
+    #[test]
+    fn quota_demand_excludes_braced_when_gated_off_rules() {
+        let toml = r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[config]
+run_qc = false
+
+[[rules]]
+name = "hello"
+threads = 4
+output = ["hello.txt"]
+shell = "echo hi > {output}"
+
+[[rules]]
+name = "qc"
+when = "{config.run_qc}"
+threads = 64
+memory = "32G"
+output = ["qc.txt"]
+shell = "echo qc > {output}"
+"#;
+        let demand = quota_usage_for(toml, Some(4));
+        assert_eq!(
+            demand.ceiling_threads, 4,
+            "braced config-gated rule is not charged"
+        );
+        assert_eq!(demand.ceiling_memory_mb, 0);
+
+        // Control: with the gate on, the rule counts.
+        let enabled = toml.replace("run_qc = false", "run_qc = true");
+        let demand = quota_usage_for(&enabled, Some(4));
+        assert_eq!(demand.ceiling_threads, 68);
+        assert_eq!(demand.ceiling_memory_mb, 32 * 1024);
+    }
+
+    /// A `when` gate with a per-instance placeholder is never statically
+    /// gated off — the missing `{sample}.flag` file must not exclude the
+    /// rule from the demand.
+    #[test]
+    fn quota_demand_placeholder_when_is_not_gated_off() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let toml = r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[[rules]]
+name = "hello"
+threads = 4
+output = ["hello.txt"]
+shell = "echo hi > {output}"
+
+[[rules]]
+name = "optional"
+when = "file_exists('{sample}.flag')"
+threads = 8
+output = ["optional.txt"]
+shell = "echo optional > {output}"
+"#;
+        let path = dir.path().join("workflow.oxoflow");
+        std::fs::write(&path, toml).expect("write workflow");
+        let wf = oxo_flow_core::config::WorkflowConfig::from_file(&path).expect("load");
+        assert!(
+            wf.base_dir().is_some(),
+            "file-loaded workflow has a base_dir"
+        );
+        let demand = quota_demand_for_config(&wf, Some(4));
+        assert_eq!(
+            demand.ceiling_threads, 12,
+            "per-instance placeholder gate must stay in the demand (4 + 8)"
+        );
+    }
+
+    /// The reviewer's overlap DAG: `p1(1t,1G) → a(32t,200G)` and
+    /// `p2(1t,1G) → c(1t,1G) → b(32t,200G)` at `-j 2`. `a` and `b` are
+    /// incomparable, so they can genuinely co-run: 64 threads / 400 GiB —
+    /// the earlier depth-wave model charged 33t / 201G and under-counted.
+    /// At width 1 (or omitted, the CLI default) only one heavy rule runs.
+    #[test]
+    fn quota_demand_overlap_dag_counts_antichain_peak() {
+        let toml = workflow(&format!(
+            "{}{}{}{}{}",
+            rule("p1", 1, Some("1G"), "", "p1.txt"),
+            rule("p2", 1, Some("1G"), "", "p2.txt"),
+            rule("a", 32, Some("200G"), "p1.txt", "a.txt"),
+            rule("c", 1, Some("1G"), "p2.txt", "c.txt"),
+            rule("b", 32, Some("200G"), "c.txt", "b.txt"),
+        ));
+        let two = quota_usage_for(&toml, Some(2));
+        assert_eq!(two.ceiling_threads, 64, "a and b overlap at width 2");
+        assert_eq!(two.ceiling_memory_mb, 400 * 1024);
+
+        for width in [None, Some(1)] {
+            let one = quota_usage_for(&toml, width);
+            assert_eq!(
+                one.ceiling_threads, 32,
+                "width 1 runs one heavy rule (max_jobs {width:?})"
+            );
+            assert_eq!(one.ceiling_memory_mb, 200 * 1024);
+        }
+    }
+
+    /// Explicit `-j` is clamped by `[resource_budget] max_jobs` exactly like
+    /// the CLI: 10 independent rules `1..=10` requested at width 4 with
+    /// `max_jobs = 2` charge the top 2: 10 + 9 = 19.
+    #[test]
+    fn quota_demand_explicit_width_is_clamped_by_budget_max_jobs() {
+        let rules: String = (1..=10)
+            .map(|t| rule(&format!("r{t}"), t, None, "", &format!("r{t}.txt")))
+            .collect();
+        let toml = format!("{}\n[resource_budget]\nmax_jobs = 2\n", workflow(&rules));
+        let demand = quota_usage_for(&toml, Some(4));
+        assert_eq!(demand.ceiling_threads, 19);
+    }
+
+    /// Charge is clamped to the machine while the ceiling stays unclamped.
+    #[test]
+    fn quota_demand_clamps_charge_to_machine_but_keeps_unclamped_ceiling() {
+        let machine = oxo_flow_core::scheduler::detect_system_limits();
+        let big_threads = machine.threads.max(1).saturating_add(100);
+        let big_memory_mb = machine.memory_mb.saturating_mul(2).saturating_add(1024);
+        let toml = workflow(&rule(
+            "huge",
+            big_threads,
+            Some(&format!("{big_memory_mb}M")),
+            "",
+            "huge.txt",
+        ));
+        let demand = quota_usage_for(&toml, Some(1));
+        assert_eq!(demand.ceiling_threads, big_threads);
+        assert_eq!(demand.ceiling_memory_mb, big_memory_mb);
+        assert_eq!(
+            demand.charge_threads,
+            machine.threads.max(1),
+            "charge threads clamp to machine threads"
+        );
+        if machine.memory_mb > 0 {
+            assert_eq!(
+                demand.charge_memory_mb, machine.memory_mb,
+                "charge memory clamps to cgroup-aware machine memory"
+            );
+            assert!(
+                demand.charge_memory_mb < demand.ceiling_memory_mb,
+                "clamp must be visible when peak exceeds the machine"
+            );
+        }
+    }
+
+    /// Memory follows the same peak semantics as threads: a 3-rule chain of
+    /// 40G rules peaks at 40G (not 120G); three independent (incomparable)
+    /// 40G rules at width 4 peak at 120G.
+    #[test]
+    fn quota_demand_memory_chain_vs_independent_rules() {
+        let chain = workflow(&format!(
+            "{}{}{}",
+            rule("a", 4, Some("40G"), "", "a.txt"),
+            rule("b", 4, Some("40G"), "a.txt", "b.txt"),
+            rule("c", 4, Some("40G"), "b.txt", "c.txt"),
+        ));
+        let demand = quota_usage_for(&chain, Some(4));
+        assert_eq!(demand.ceiling_memory_mb, 40 * 1024);
+        assert_eq!(demand.ceiling_threads, 4);
+
+        let independent = workflow(&format!(
+            "{}{}{}",
+            rule("a", 4, Some("40G"), "", "a.txt"),
+            rule("b", 4, Some("40G"), "", "b.txt"),
+            rule("c", 4, Some("40G"), "", "c.txt"),
+        ));
+        let demand = quota_usage_for(&independent, Some(4));
+        assert_eq!(demand.ceiling_memory_mb, 120 * 1024);
+        assert_eq!(demand.ceiling_threads, 12);
+    }
+
+    /// Issue #1720 review (B1): `[defaults] threads` / `[defaults] memory`
+    /// fill rules that declare neither field — the CLI applies defaults
+    /// before expanding and scheduling, so the demand must count the
+    /// defaulted rules, not their 1-thread / 0-memory template.
+    #[test]
+    fn quota_demand_counts_defaults_threads_and_memory() {
+        let toml = r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[defaults]
+threads = 32
+memory = "200G"
+
+[[rules]]
+name = "a"
+output = ["a.txt"]
+shell = "echo a > {output}"
+
+[[rules]]
+name = "b"
+output = ["b.txt"]
+shell = "echo b > {output}"
+"#;
+        let four = quota_usage_for(toml, Some(4));
+        assert_eq!(four.width, 4);
+        assert_eq!(four.ceiling_threads, 64, "2 defaulted rules x 32 threads");
+        assert_eq!(
+            four.ceiling_memory_mb,
+            2 * 200 * 1024,
+            "defaulted 200G memory counts"
+        );
+
+        // Width 1 (the CLI default) charges the single largest defaulted rule.
+        let one = quota_usage_for(toml, None);
+        assert_eq!(one.ceiling_threads, 32);
+        assert_eq!(one.ceiling_memory_mb, 200 * 1024);
+
+        // `[resource_budget] max_jobs` clamps the width like the CLI.
+        let budgeted = format!("{toml}\n[resource_budget]\nmax_jobs = 1\n");
+        let clamped = quota_usage_for(&budgeted, Some(4));
+        assert_eq!(clamped.width, 1);
+        assert_eq!(clamped.ceiling_threads, 32);
+        assert_eq!(clamped.ceiling_memory_mb, 200 * 1024);
+
+        // Explicit declarations win over defaults, per rule and per field.
+        let mixed = r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[defaults]
+threads = 32
+memory = "200G"
+
+[[rules]]
+name = "defaulted"
+output = ["a.txt"]
+shell = "echo a > {output}"
+
+[[rules]]
+name = "explicit"
+threads = 4
+memory = "1G"
+output = ["b.txt"]
+shell = "echo b > {output}"
+"#;
+        let demand = quota_usage_for(mixed, Some(4));
+        assert_eq!(demand.ceiling_threads, 32 + 4);
+        assert_eq!(demand.ceiling_memory_mb, 200 * 1024 + 1024);
+    }
+
+    /// Issue #1720 review (B2): fan-out is expanded before the demand is
+    /// computed, so a 50-sample rule is 50 independent instances — the
+    /// template DAG's single rule would charge 1 rule's threads at width 1.
+    #[test]
+    fn quota_demand_auto_width_counts_expanded_fanout() {
+        let samples: Vec<String> = (1..=50).map(|i| format!("\"S{i}\"")).collect();
+        let toml = format!(
+            r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "cohort"
+samples = [{}]
+
+[[rules]]
+name = "align"
+threads = 2
+input = ["raw/{{sample}}.fq"]
+output = ["aligned/{{sample}}.bam"]
+shell = "cp {{input}} {{output}}"
+"#,
+            samples.join(", ")
+        );
+        // Auto width is the CLI's `-j 0` resolution over the EXPANDED DAG.
+        let mut expanded = oxo_flow_core::config::WorkflowConfig::parse(&toml).expect("parse");
+        expanded.apply_defaults();
+        expanded.expand_wildcards().expect("bound fixture expands");
+        assert_eq!(expanded.rules.len(), 50);
+        let dag = oxo_flow_core::dag::WorkflowDag::from_config(&expanded).expect("dag");
+        let groups = dag.parallel_groups().expect("parallel groups");
+        let expected_width = oxo_flow_core::admission::suggest_jobs_for_preview(
+            &expanded,
+            &groups,
+            oxo_flow_core::admission::effective_thread_ceiling(&expanded, 0),
+        ) as usize;
+        // On any host with at least two cores' worth of rules the expanded
+        // width exceeds the template fallback's width 1 (which would charge
+        // the single template rule's 2 threads).
+        let demand = quota_usage_for(&toml, Some(0));
+        assert_eq!(
+            demand.width, expected_width,
+            "auto width comes from the expanded DAG, not the template rule"
+        );
+        assert_eq!(demand.ceiling_threads, 2 * expected_width as u32);
+    }
+
+    /// Issue #1720 review (B2): an explicit width charges the expanded
+    /// instances (top `width` of a wide independent set), and
+    /// `[resource_budget] max_jobs` clamps it. `[[values]]` fan-out counts
+    /// the same way.
+    #[test]
+    fn quota_demand_explicit_width_counts_fanout_instances() {
+        let samples: Vec<String> = (1..=50).map(|i| format!("\"S{i}\"")).collect();
+        let toml = format!(
+            r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "cohort"
+samples = [{}]
+
+[[rules]]
+name = "align"
+threads = 2
+input = ["raw/{{sample}}.fq"]
+output = ["aligned/{{sample}}.bam"]
+shell = "cp {{input}} {{output}}"
+"#,
+            samples.join(", ")
+        );
+        let four = quota_usage_for(&toml, Some(4));
+        assert_eq!(four.width, 4);
+        assert_eq!(four.ceiling_threads, 8, "4 instances x 2 threads");
+
+        let budgeted = format!("{toml}\n[resource_budget]\nmax_jobs = 2\n");
+        let clamped = quota_usage_for(&budgeted, Some(4));
+        assert_eq!(clamped.width, 2);
+        assert_eq!(clamped.ceiling_threads, 4, "2 instances x 2 threads");
+
+        // `[[values]]` fan-out: one template rule expands to 4 instances.
+        let values = r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[[values]]
+name = "assembler"
+values = ["spades", "megahit", "metaspades", "flye"]
+
+[[rules]]
+name = "assemble"
+threads = 2
+input = ["raw/reads.fq"]
+output = ["contigs/{assembler}/out.fa"]
+shell = "{assembler} {input[0]} -o {output[0]}"
+"#;
+        let demand = quota_usage_for(values, Some(4));
+        assert_eq!(demand.width, 4);
+        assert_eq!(demand.ceiling_threads, 8, "4 values x 2 threads");
+    }
+
+    /// Issue #1720 review (B2): a fanned-out chain (`raw/{sample}.fq ->
+    /// a/{sample}.txt -> b/{sample}.txt`) expands to per-sample edges, so
+    /// each sample's two stages are serial with each other while different
+    /// samples run in parallel: at width 4 the peak is 4 instances x 2
+    /// threads = 8, not 2 rules x 2 threads (the template DAG's width-1
+    /// peak).
+    #[test]
+    fn quota_demand_fanout_chain_peaks_at_instance_width_not_rule_count() {
+        let samples: Vec<String> = (1..=50).map(|i| format!("\"S{i}\"")).collect();
+        let toml = format!(
+            r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "cohort"
+samples = [{}]
+
+[[rules]]
+name = "a"
+threads = 2
+input = ["raw/{{sample}}.fq"]
+output = ["a/{{sample}}.txt"]
+shell = "cp {{input}} {{output}}"
+
+[[rules]]
+name = "b"
+threads = 2
+input = ["a/{{sample}}.txt"]
+output = ["b/{{sample}}.txt"]
+shell = "cp {{input}} {{output}}"
+"#,
+            samples.join(", ")
+        );
+        let demand = quota_usage_for(&toml, Some(4));
+        assert_eq!(demand.width, 4);
+        assert_eq!(
+            demand.ceiling_threads, 8,
+            "per-sample edges keep a and b serial; 4 samples in flight"
+        );
+    }
+
+    /// Issue #1720 review (B2): `input_groups` discovers its domain from
+    /// the filesystem, which the staging dir at admission cannot see — the
+    /// template DAG is charged instead of a zero-instance expansion. The
+    /// same fallback holds for a workflow whose expansion reads disk (here a
+    /// zero-match `input_groups` scan in an empty directory).
+    #[test]
+    fn quota_demand_input_groups_fallback_without_base_dir_and_zero_match() {
+        let toml = r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[[rules]]
+name = "lanemerge"
+threads = 3
+input_groups = [
+    { pattern = "raw/{sample}_{lane}_R1.fastq.gz", group_by = "sample" }
+]
+output = ["merged/{sample}_R1.fastq.gz"]
+shell = "cat {input} > {output}"
+"#;
+        let by_string = quota_usage_for(toml, Some(4));
+        assert_eq!(by_string.ceiling_threads, 3);
+        assert_eq!(by_string.width, 4);
+
+        // A disk-backed load in an empty dir would expand to zero instances;
+        // admission charges the template rule instead.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("workflow.oxoflow");
+        std::fs::write(&path, toml).expect("write workflow");
+        let wf = oxo_flow_core::config::WorkflowConfig::from_file(&path).expect("load");
+        let demand = quota_demand_for_config(&wf, Some(4));
+        assert_eq!(demand.ceiling_threads, 3);
+        assert_eq!(demand.width, 4);
+    }
+
+    /// Issue #1720 review (B2): an expansion error (here a declared but
+    /// empty sample domain) falls back to the defaulted template DAG — it
+    /// must never reject or zero out the demand at admission.
+    #[test]
+    fn quota_demand_empty_domain_expansion_error_falls_back_to_template() {
+        let toml = r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "cohort"
+samples = []
+
+[[rules]]
+name = "per_sample"
+threads = 3
+input = ["raw/{sample}.fq"]
+output = ["out/{sample}.txt"]
+shell = "cp {input} {output}"
+"#;
+        let demand = quota_usage_for(toml, Some(4));
+        assert_eq!(demand.width, 4);
+        assert_eq!(
+            demand.ceiling_threads, 3,
+            "template rule carries the demand when expansion fails"
+        );
+    }
+
+    /// Issue #1720 review (B2): a deferred `output_pattern` consumer is
+    /// instantiated only at runtime from discovered files, so the expansion
+    /// is incomplete at admission — the template DAG is charged.
+    #[test]
+    fn quota_demand_output_pattern_consumer_falls_back_to_template() {
+        let toml = r#"
+[workflow]
+name = "demand"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "cohort"
+samples = ["S1", "S2"]
+
+[[rules]]
+name = "split"
+threads = 3
+output_pattern = "results/chunks/{sample}_{part}.txt"
+shell = "mkdir -p results/chunks && echo x > results/chunks/S1_a.txt"
+
+[[rules]]
+name = "collect"
+threads = 3
+input = ["results/chunks/{sample}_{part}.txt"]
+output = ["results/merged/{sample}_{part}.txt"]
+shell = "cat {input} > {output}"
+"#;
+        // Control: the candidate expansion really does defer the consumer.
+        let mut expanded = oxo_flow_core::config::WorkflowConfig::parse(toml).expect("parse");
+        expanded.apply_defaults();
+        expanded.expand_wildcards().expect("fixture expands");
+        assert!(
+            !expanded.pending_output_pattern.is_empty(),
+            "fixture must leave a deferred output_pattern consumer"
+        );
+
+        let demand = quota_usage_for(toml, Some(4));
+        assert_eq!(demand.width, 4);
+        assert_eq!(
+            demand.ceiling_threads, 3,
+            "template peak (split -> collect) when a consumer is deferred"
         );
     }
 }
@@ -722,9 +1889,10 @@ async fn admit_spawn_budget(
     backend: &dyn crate::infra::db::StorageBackend,
     run_id: &str,
     user_id: &str,
-    usage: (u32, u64),
+    demand: RunDemand,
 ) -> Result<(), (StatusCode, Json<ApiError>)> {
-    let admission = crate::infra::quota::admit(Some(backend), run_id, user_id, usage.0, usage.1)
+    let (threads, memory_mb) = demand.charge();
+    let admission = crate::infra::quota::admit(Some(backend), run_id, user_id, threads, memory_mb)
         .await
         .map_err(|e| {
             tracing::error!("Quota admission failed for user {user_id}: {e}");
@@ -735,13 +1903,44 @@ async fn admit_spawn_budget(
             )
         })?;
     if !admission.allowed {
-        return Err(err(
-            StatusCode::TOO_MANY_REQUESTS,
-            "QUOTA_EXCEEDED",
+        // Direct construction (not `err`): the structured-error contract
+        // carries an actionable `suggestion` that `describeApiError` shows
+        // under the message — the editor surfaces this 429 right above the
+        // workflow (issue #1720: a bare 429 left the user with no idea what
+        // to change).
+        //
+        // The detail names the width the peak was computed at and the
+        // machine limits the charge was bounded by (`detect_system_limits()`
+        // is cached once per process), so the numbers are explainable
+        // without re-deriving the demand. Only the CHARGE is bounded — the
+        // run's declared ceiling stays the unclamped peak.
+        let machine = oxo_flow_core::scheduler::detect_system_limits();
+        let machine_limits = if machine.memory_mb > 0 {
             format!(
-                "Quota exceeded: {} — see /api/quota for limits",
-                admission.violations.join("; ")
-            ),
+                "{} CPUs, {} MB memory",
+                machine.threads.max(1),
+                machine.memory_mb
+            )
+        } else {
+            format!("{} CPUs, memory unknown", machine.threads.max(1))
+        };
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(ApiError {
+                code: "QUOTA_EXCEEDED".into(),
+                message: format!(
+                    "Quota exceeded: {} — see /api/quota for limits",
+                    admission.violations.join("; ")
+                ),
+                detail: Some(format!(
+                    "This run is charged {threads} threads / {memory_mb} MB (peak concurrent demand at width {}, bounded by this machine's limits: {machine_limits}).",
+                    demand.width
+                )),
+                suggestion: Some(
+                    "Raise the per-user quota (admin: PUT /api/quota) or lower the run's max_jobs / declared threads, or wait for an active run to finish."
+                        .into(),
+                ),
+            }),
         ));
     }
     Ok(())
@@ -1173,6 +2372,30 @@ pub async fn create_run(
     })?;
     apply_web_config_overrides(&mut effective_config, &validated_overrides)?;
 
+    // Serialize the override-applied effective workflow (includes merged,
+    // extends resolved) for retry, resume, DAG/status, and protected-drift.
+    // Keep staged sources as the materialization fallback, not as a second
+    // config derivation path.
+    //
+    // Snapshot BEFORE `apply_defaults`: it folds `{config.*}`-expanded
+    // environment specs onto `rule.environment`, which would bake config
+    // values — including `[config] key = { default = "...", sensitive = true }`
+    // — into the persisted snapshot. The template keeps the placeholders;
+    // the spawned CLI resolves them against the same config.
+    let resolved_snapshot = match service::resolved_snapshot_toml(&effective_config) {
+        Ok(text) => Some(text),
+        Err(e) => {
+            tracing::warn!("could not serialize the resolved workflow snapshot: {e}");
+            None
+        }
+    };
+    // CLI preflight order (crates/oxo-flow-cli/src/commands/run/preflight/setup.rs):
+    // apply defaults before expansion and before anything derives resources,
+    // so `[defaults] threads` / `memory` reach every rule that declares
+    // neither — the run plan estimate, quota demand, descriptor gates, and
+    // resolved DAG all see the same defaulted rules the CLI executes.
+    effective_config.apply_defaults();
+
     let resp = service::create_run_from_config(&effective_config, &config).map_err(|e| {
         match (needs_staged_includes, e) {
             (true, service::CreateRunError::TypeContract(message)) => {
@@ -1184,18 +2407,6 @@ pub async fn create_run(
             }
         }
     })?;
-
-    // Serialize the override-applied effective workflow (includes merged,
-    // extends resolved) for retry, resume, DAG/status, and protected-drift.
-    // Keep staged sources as the materialization fallback, not as a second
-    // config derivation path.
-    let resolved_snapshot = match service::resolved_snapshot_toml(&effective_config) {
-        Ok(text) => Some(text),
-        Err(e) => {
-            tracing::warn!("could not serialize the resolved workflow snapshot: {e}");
-            None
-        }
-    };
 
     // Persist run to database. Ad-hoc runs (no pipeline_id) keep a NULL
     // pipeline_id (the column is an FK only when a pipeline exists).
@@ -1213,10 +2424,18 @@ pub async fn create_run(
         // the CLI, which warns on unknown keys and hard-fails on invalid
         // values for declared keys.
 
-        // The effective config is already resolved and override-applied once;
-        // derive quota and all admission checks from it without re-parsing or
-        // re-applying overrides.
-        let quota_usage = quota_usage_for_config(&effective_config);
+        // The effective config is already resolved, override-applied, and
+        // defaulted once (CLI preflight order); derive quota and all
+        // admission checks from it without re-parsing or re-applying
+        // overrides. `quota_demand_for_config` clones before its own
+        // defaulting/expansion, so this config is never mutated by it.
+        // Issue #1720: charge the peak concurrent demand at the width the
+        // spawned CLI actually runs. Issue #1744: an omitted `req.max_jobs`
+        // is resolved to the endpoint default 4 and spawned as `-j 4`
+        // (locally and in the remote wrapper), so the charge uses the same
+        // resolved `max_jobs` (`Some(0)` -> the CLI auto width; `Some(n)` ->
+        // n, clamped by `[resource_budget] max_jobs`).
+        let demand = quota_demand_for_config(&effective_config, Some(max_jobs));
 
         let e005 = oxo_flow_core::format::undefined_config_findings(&effective_config);
         if !e005.is_empty() {
@@ -1386,7 +2605,7 @@ pub async fn create_run(
         // create does not accumulate an empty `runs/<uuid>/` tree (review on
         // RB-02 F2: the 400 gates were covered; this path was not).
         if let Err(resp) =
-            admit_spawn_budget(backend.as_ref(), &resp.run_id, &user.id, quota_usage).await
+            admit_spawn_budget(backend.as_ref(), &resp.run_id, &user.id, demand).await
         {
             discard_run_dir(&run_dir).await;
             return Err(resp);
@@ -1579,8 +2798,8 @@ pub async fn create_run(
                     // The local process-tree RLIMIT_DATA cannot travel to
                     // the cluster host, so these flags are the remote
                     // equivalent of that enforcement.
-                    max_memory_mb: quota_usage.1,
-                    max_threads: quota_usage.0,
+                    max_memory_mb: demand.ceiling_memory_mb,
+                    max_threads: demand.ceiling_threads,
                 },
                 run_monitor,
             );
@@ -1615,9 +2834,11 @@ pub async fn create_run(
                 // no checkpoint to invalidate. Mid-chain re-entry lives on
                 // the retry path only (issue #1017).
                 from_rule: None,
-                // RB-09 (#1133): the declared total is the OS ceiling the
-                // executor enforces on the spawned tree.
-                memory_limit_mb: quota_usage.1,
+                // RB-09 (#1133): the declared memory ceiling the executor
+                // enforces on the spawned tree. Issue #1720: this is the
+                // UNCLAMPED peak concurrent demand (not the machine-clamped
+                // quota charge, and not the all-rules sum).
+                memory_limit_mb: demand.ceiling_memory_mb,
             },
             run_monitor,
         );
@@ -2533,7 +3754,10 @@ pub async fn retry_run(
     // atomic) runs right before the run-row claim below, budgeted from the
     // workflow the run actually executed, not the host-only snapshot
     // (issue #1152 review, MEDIUM).
-    let quota_usage = quota_usage_for_run(&run);
+    // Retry spawns CLI `run` with `max_jobs: None` (no `-j` flag), so the
+    // spawned width is the CLI default of 1: the charge is the largest
+    // single-rule demand (issue #1720).
+    let demand = quota_usage_for_run(&run, None);
     check_run_rate_limit(limiter.as_ref().map(|Extension(l)| &**l), &user.id)?;
 
     // The retry re-executes in the SAME workdir; an active run would put
@@ -2677,7 +3901,7 @@ pub async fn retry_run(
         created_at: now.clone(),
     };
     // RB-09 (#1133): atomic durable admission before the claim.
-    admit_spawn_budget(backend.as_ref(), &new_run_id, &user.id, quota_usage).await?;
+    admit_spawn_budget(backend.as_ref(), &new_run_id, &user.id, demand).await?;
 
     // The terminal-state check above is TOCTOU: two concurrent retries both
     // read the old row as terminal and both spawn into the same workdir.
@@ -2773,8 +3997,9 @@ pub async fn retry_run(
             // Issue #1017: forward the from-rule origin so the CLI's
             // closure invalidation runs before the freshness gate.
             from_rule,
-            // RB-09 (#1133): enforce the declared memory of the retried run.
-            memory_limit_mb: quota_usage.1,
+            // RB-09 (#1133): enforce the declared memory ceiling of the
+            // retried run — the unclamped peak concurrent demand (#1720).
+            memory_limit_mb: demand.ceiling_memory_mb,
         },
         run_monitor,
     );
@@ -3662,15 +4887,17 @@ pub async fn get_ai_status(
     .await;
     let exec_nodes = exec_nodes.map_err(checkpoint_load_err)?;
     let last = metrics.last();
-    let host = crate::sys::get_host_resources();
+    // Issue #1721: the memory ceiling is the cgroup-aware system limit (not
+    // the host's physical total), and the percentage is computed through the
+    // shared clamp so a noisy sample can never report "774.9%". The observed
+    // MB is the run's process-tree usage (PSS on Linux, RSS fallback).
+    let memory_limit_mb = crate::sys::system_memory_limit_mb();
+    let memory_mb = last.and_then(|m| m["memory_mb"].as_f64()).unwrap_or(0.0);
     let resources = ResourceUsage {
         cpu_pct: last.and_then(|m| m["cpu_pct"].as_f64()).unwrap_or(0.0),
-        memory_mb: last.and_then(|m| m["memory_mb"].as_f64()).unwrap_or(0.0),
-        memory_pct: last
-            .and_then(|m| m["memory_mb"].as_f64())
-            .map(|mb| mb * 100.0 / host.total_memory_mb as f64)
-            .unwrap_or(0.0),
-        memory_total_mb: host.total_memory_mb as f64,
+        memory_mb,
+        memory_pct: monitor_agent::memory_usage_percent(memory_mb, memory_limit_mb as f64),
+        memory_total_mb: memory_limit_mb as f64,
         disk_pct: 0.0,
         disk_mb: 0.0,
     };
@@ -4594,7 +5821,11 @@ pub async fn resume_checkpoint(
     // before the run-row claim below, resolved from the workflow the run
     // executed rather than the host-only snapshot (issue #1152 review,
     // MEDIUM).
-    let quota_usage = quota_usage_for_run(&run);
+    // The resume forwards the requested width as `-j` (`unwrap_or(1)`,
+    // `Some(0)` = CLI auto), so the quota demand uses that same width
+    // (issue #1720).
+    let resume_jobs = req.max_jobs.unwrap_or(1) as usize;
+    let demand = quota_usage_for_run(&run, Some(resume_jobs));
     check_run_rate_limit(limiter.as_ref().map(|Extension(l)| &**l), &user.id)?;
 
     // The resume spawns a second CLI into the SAME workdir; an active run
@@ -4630,7 +5861,7 @@ pub async fn resume_checkpoint(
             format!("No checkpoint at {}", checkpoint.display()),
         ));
     }
-    let jobs = req.max_jobs.unwrap_or(1) as usize;
+    let jobs = resume_jobs;
 
     // New run row; same workdir so the resume continues in place.
     let new_run_id = uuid::Uuid::new_v4().to_string();
@@ -4661,7 +5892,7 @@ pub async fn resume_checkpoint(
         created_at: now.clone(),
     };
     // RB-09 (#1133): atomic durable admission before the claim.
-    admit_spawn_budget(backend.as_ref(), &new_run_id, &user.id, quota_usage).await?;
+    admit_spawn_budget(backend.as_ref(), &new_run_id, &user.id, demand).await?;
 
     // Same TOCTOU as retry_run: claim the admission scope atomically at
     // insert (pipeline for saved-pipeline runs, workdir otherwise).
@@ -4710,7 +5941,7 @@ pub async fn resume_checkpoint(
         Some(std::path::PathBuf::from(workdir)),
         crate::executor::RunInvocation {
             cli_args: args,
-            memory_limit_mb: quota_usage.1,
+            memory_limit_mb: demand.ceiling_memory_mb,
             monitor: run_monitor,
         },
     );
@@ -4839,7 +6070,9 @@ pub async fn apply_repair_run(
 
     // The apply-and-verify spawn is a REAL run — same budgets as
     // create/retry (#519): rate limiter, durable quota admission, claim.
-    let quota_usage = quota_usage_for_run(&run);
+    // The repair spawn carries no `-j` flag, so the spawned width is the
+    // CLI default of 1 (issue #1720).
+    let demand = quota_usage_for_run(&run, None);
     check_run_rate_limit(limiter.as_ref().map(|Extension(l)| &**l), &user.id)?;
 
     let new_run_id = uuid::Uuid::new_v4().to_string();
@@ -4874,7 +6107,7 @@ pub async fn apply_repair_run(
         created_at: now.clone(),
     };
     // RB-09 (#1133): atomic durable admission before the claim.
-    admit_spawn_budget(backend.as_ref(), &new_run_id, &user.id, quota_usage).await?;
+    admit_spawn_budget(backend.as_ref(), &new_run_id, &user.id, demand).await?;
 
     // Same TOCTOU as retry/resume: claim the admission scope atomically at
     // insert (pipeline for saved-pipeline runs, workdir otherwise).
@@ -4990,7 +6223,7 @@ pub async fn apply_repair_run(
         Some(std::path::PathBuf::from(&workdir)),
         crate::executor::RunInvocation {
             cli_args: args,
-            memory_limit_mb: quota_usage.1,
+            memory_limit_mb: demand.ceiling_memory_mb,
             monitor: run_monitor,
         },
     );
@@ -5424,7 +6657,81 @@ mod staging_tests {
             finished_at: None,
             created_at: "2026-11-18T00:00:00Z".into(),
         };
-        assert_eq!(quota_usage_for_run(&run), (8, 6 * 1024 + 2 * 1024));
+        // Independent rules at width 4: the peak includes both.
+        let demand = quota_usage_for_run(&run, Some(4));
+        assert_eq!(
+            (demand.ceiling_threads, demand.ceiling_memory_mb),
+            (8, 6 * 1024 + 2 * 1024)
+        );
+    }
+
+    /// Issue #1720 review (B1): `create_run` serializes the resolved
+    /// snapshot BEFORE `apply_defaults` because `apply_defaults` folds
+    /// `{config.*}`-expanded environment specs onto `rule.environment` —
+    /// which would bake config values (including a sensitive `[config]`
+    /// default) into the persisted snapshot. The template keeps the
+    /// placeholder; the spawned CLI resolves it against the same config.
+    #[test]
+    fn resolved_snapshot_keeps_config_placeholders_before_defaults() {
+        let toml = r#"
+[workflow]
+name = "placeholders"
+version = "1.0.0"
+
+[config]
+token = { default = "super-secret-token", sensitive = true }
+
+[env_groups.tool]
+docker = "repo/tool:{config.token}"
+
+[defaults]
+threads = 4
+memory = "8G"
+
+[[rules]]
+name = "a"
+env_group = "tool"
+output = ["a.txt"]
+shell = "echo a > {output}"
+"#;
+        let wf = oxo_flow_core::config::WorkflowConfig::parse(toml).expect("parse");
+        let snapshot = service::resolved_snapshot_toml(&wf).expect("snapshot serializes");
+
+        // The snapshot taken before `apply_defaults` keeps the placeholder
+        // in the env spec and never carries the expanded secret.
+        assert!(
+            snapshot.contains("repo/tool:{config.token}"),
+            "env spec placeholder must stay in the snapshot:\n{snapshot}"
+        );
+        assert!(
+            !snapshot.contains("repo/tool:super-secret-token"),
+            "the expanded environment spec must not be baked in:\n{snapshot}"
+        );
+        let reparsed =
+            oxo_flow_core::config::WorkflowConfig::parse(&snapshot).expect("snapshot reparses");
+        assert_eq!(
+            reparsed.rules[0].effective_threads(),
+            1,
+            "pre-defaults rule carries the undeclared default, not `[defaults]`"
+        );
+        assert_eq!(reparsed.rules[0].effective_memory(), None);
+        assert!(
+            reparsed.rules[0].environment.docker.is_none(),
+            "pre-defaults rule carries no folded env spec"
+        );
+
+        // Control: `apply_defaults` is what folds the expanded spec and the
+        // defaults onto the rule — the order in `create_run` is what keeps
+        // them out of the snapshot.
+        let mut defaulted = wf.clone();
+        defaulted.apply_defaults();
+        assert_eq!(
+            defaulted.rules[0].environment.docker.as_deref(),
+            Some("repo/tool:super-secret-token"),
+            "apply_defaults expands and folds the env_group spec"
+        );
+        assert_eq!(defaulted.rules[0].effective_threads(), 4);
+        assert_eq!(defaulted.rules[0].effective_memory(), Some("8G"));
     }
 
     /// An include whose parent path collides with an existing file cannot

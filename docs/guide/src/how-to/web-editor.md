@@ -240,6 +240,12 @@ shows the error count, the error list opens, and the save is refused with
 that count. Recovery is automatic — the next successful validation (a new
 edit or another **Save**) restores the run affordances.
 
+A run request the server refuses is shown the same way: a dismissible alert
+at the top of the editor carries the structured error message (for example a
+`429 QUOTA_EXCEEDED` naming the charged peak concurrency, or an admission
+`400`), and stays until dismissed so the reason is not lost when the form
+closes. See [Quota](../reference/web-api.md#quota) for what a run is charged.
+
 ## Look & feel
 
 Dark mode (follows the OS or the header 🌙 toggle; an explicit light/dark

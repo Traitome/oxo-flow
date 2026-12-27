@@ -74,6 +74,11 @@ pub fn validate_format(config: &WorkflowConfig) -> ValidationResult {
         environment::check_unqualified_docker_image(rule, &mut diagnostics);
     }
 
+    // Issue #1718: workflow-level environment specs (`[env_groups]`,
+    // `[defaults] environment`) expand `{config.*}` too — an undefined key
+    // there is the same E005 as a rule-surface reference.
+    diagnostics.extend(placeholders::undefined_config_env_refs(config));
+
     environment::check_environment_backend_ambiguity(config, &mut diagnostics);
     checkpoint::check_checkpoint_manifest(config, &mut diagnostics);
     checkpoint::check_checkpoint_fanout(config, &mut diagnostics);

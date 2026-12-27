@@ -52,6 +52,40 @@ impl Default for ResourceUsage {
     }
 }
 
+/// Memory usage as a percentage of the applicable limit, clamped to
+/// `0.0..=100.0`. A non-positive or non-finite limit — or a non-finite
+/// measurement — yields `0.0`: unknown is never reported as over 100%.
+/// Shared by the monitor analysis and the `ai-status` handler so the
+/// percentage shown can never exceed the limit it is measured against
+/// (issue #1721: RSS summed over a 16-process tree divided by the host's
+/// physical total produced "Memory at 774.9%").
+pub fn memory_usage_percent(memory_mb: f64, total_mb: f64) -> f64 {
+    if !memory_mb.is_finite() || !total_mb.is_finite() || total_mb <= 0.0 {
+        return 0.0;
+    }
+    let pct = memory_mb / total_mb * 100.0;
+    if pct.is_finite() {
+        pct.clamp(0.0, 100.0)
+    } else {
+        0.0
+    }
+}
+
+/// Human-readable memory alert prediction naming both what was measured
+/// (the run's process tree) and the limit it is compared against, in MB
+/// (issue #1721).
+fn memory_alert_prediction(memory_pct: f64, resources: &ResourceUsage) -> String {
+    let total = resources.memory_total_mb;
+    let used = resources.memory_mb;
+    if total.is_finite() && total > 0.0 && used.is_finite() && used >= 0.0 {
+        format!(
+            "Run memory at {memory_pct:.1}% of the {total:.0} MB memory limit ({used:.0} MB used by the run's process tree) -- risk of OOM"
+        )
+    } else {
+        format!("Run memory at {memory_pct:.1}% -- risk of OOM")
+    }
+}
+
 /// Analyze current execution status and resource usage.
 pub fn analyze_run_status(
     nodes: &[NodeExecutionStatus],
@@ -60,11 +94,20 @@ pub fn analyze_run_status(
     let mut alerts = Vec::new();
     let now = Utc::now().to_rfc3339();
 
+    // Clamp the reported percentage defensively: a caller-provided value
+    // above 100 (or a non-finite one) must never surface as "774.9%"
+    // (issue #1721).
+    let memory_pct = if resources.memory_pct.is_finite() {
+        resources.memory_pct.clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+
     // Resource checks
-    if resources.memory_pct > 80.0 {
-        let level = if resources.memory_pct > 95.0 {
+    if memory_pct > 80.0 {
+        let level = if memory_pct > 95.0 {
             AlertLevel::Critical
-        } else if resources.memory_pct > 90.0 {
+        } else if memory_pct > 90.0 {
             AlertLevel::Alert
         } else {
             AlertLevel::Warn
@@ -73,16 +116,21 @@ pub fn analyze_run_status(
             alert_id: "resource:memory".into(),
             level: level.clone(),
             rule_name: None,
-            prediction: format!("Memory at {:.1}% -- risk of OOM", resources.memory_pct),
-            suggestion: if resources.memory_pct > 95.0 {
-                "Auto-pausing. Reduce parallel jobs or increase memory limit.".into()
-            } else if resources.memory_pct > 90.0 {
+            prediction: memory_alert_prediction(memory_pct, resources),
+            suggestion: if memory_pct > 95.0 {
+                // The web monitor only observes — it never pauses a run
+                // (issue #1721: the old text promised "Auto-pausing" while
+                // nothing was paused).
+                "Reduce parallel jobs or raise the memory limit; the run is not paused automatically.".into()
+            } else if memory_pct > 90.0 {
                 "Consider reducing parallel jobs or increasing swap.".into()
             } else {
                 "Monitor memory -- consider adjusting resource allocation.".into()
             },
-            auto_fixable: level == AlertLevel::Critical,
-            needs_approval: level == AlertLevel::Critical,
+            // A memory alert is advisory: there is no automated fix to
+            // apply and nothing for a user to approve.
+            auto_fixable: false,
+            needs_approval: false,
             timestamp: now.clone(),
         });
     }
@@ -204,8 +252,8 @@ pub fn analyze_run_status(
             } else {
                 "normal".into()
             },
-            memory_trend: if resources.memory_pct > 80.0 {
-                format!("rising ({:.1}%)", resources.memory_pct)
+            memory_trend: if memory_pct > 80.0 {
+                format!("rising ({:.1}%)", memory_pct)
             } else {
                 "stable".into()
             },
@@ -214,7 +262,7 @@ pub fn analyze_run_status(
             } else {
                 "normal".into()
             },
-            oom_risk: (resources.memory_pct / 100.0).min(1.0),
+            oom_risk: (memory_pct / 100.0).clamp(0.0, 1.0),
             timeout_risk: if avg > 0.0 {
                 (1.0 - (completed.len() as f64 / nodes.len() as f64)).min(1.0)
             } else {
@@ -631,5 +679,128 @@ mod tests {
         };
         let status = analyze_run_status(&nodes, &resources);
         assert!(status.alerts.iter().any(|a| a.level == AlertLevel::Warn));
+    }
+
+    #[test]
+    fn memory_usage_percent_clamps_and_handles_degenerate_limits() {
+        assert_eq!(memory_usage_percent(40.0, 100.0), 40.0);
+        assert_eq!(memory_usage_percent(100.0, 100.0), 100.0);
+        // Over-limit input never reports above 100%.
+        assert_eq!(memory_usage_percent(774.9, 100.0), 100.0);
+        assert_eq!(memory_usage_percent(1_000_000.0, 129_000.0), 100.0);
+        // Negative measurement floors at 0.
+        assert_eq!(memory_usage_percent(-5.0, 100.0), 0.0);
+        // Zero / negative / non-finite limits are unknown, not >100%.
+        assert_eq!(memory_usage_percent(50.0, 0.0), 0.0);
+        assert_eq!(memory_usage_percent(50.0, -1.0), 0.0);
+        assert_eq!(memory_usage_percent(50.0, f64::NAN), 0.0);
+        assert_eq!(memory_usage_percent(f64::NAN, 100.0), 0.0);
+        assert_eq!(memory_usage_percent(f64::INFINITY, 100.0), 0.0);
+    }
+
+    #[test]
+    fn test_memory_over_limit_is_clamped_and_never_claims_auto_pause() {
+        // Issue #1721: a healthy run whose summed RSS exceeds the host total
+        // showed "Memory at 774.9% -- risk of OOM" and promised "Auto-pausing"
+        // although nothing was paused.
+        let nodes = vec![];
+        let resources = ResourceUsage {
+            memory_pct: 774.9,
+            memory_mb: 1_000_000.0,
+            memory_total_mb: 129_000.0,
+            ..Default::default()
+        };
+        let status = analyze_run_status(&nodes, &resources);
+        let alert = status
+            .alerts
+            .iter()
+            .find(|a| a.alert_id == "resource:memory")
+            .expect("over-limit memory must still alert");
+        assert!(matches!(alert.level, AlertLevel::Critical));
+        assert!(
+            alert.prediction.contains("100.0%"),
+            "prediction must show the clamped percentage, got: {}",
+            alert.prediction
+        );
+        assert!(
+            !alert.prediction.contains("774.9"),
+            "over-limit raw percentage must not leak: {}",
+            alert.prediction
+        );
+        assert!(alert.prediction.contains("1000000 MB"));
+        assert!(alert.prediction.contains("129000 MB"));
+        assert!(alert.prediction.contains("risk of OOM"));
+        assert!(!alert.auto_fixable, "nothing is auto-applied");
+        assert!(!alert.needs_approval, "advisory alert needs no approval");
+        let lower = alert.suggestion.to_lowercase();
+        assert!(!lower.contains("auto-pausing"), "{}", alert.suggestion);
+        assert!(!lower.contains("pausing"), "{}", alert.suggestion);
+        assert!(status.resource_forecast.oom_risk <= 1.0);
+        assert_eq!(status.resource_forecast.oom_risk, 1.0);
+        assert!(status.resource_forecast.memory_trend.contains("100.0%"));
+    }
+
+    #[test]
+    fn test_nan_memory_pct_is_treated_as_zero() {
+        let resources = ResourceUsage {
+            memory_pct: f64::NAN,
+            ..Default::default()
+        };
+        let status = analyze_run_status(&[], &resources);
+        assert!(
+            !status
+                .alerts
+                .iter()
+                .any(|a| a.alert_id == "resource:memory"),
+            "NaN memory must not raise a memory alert"
+        );
+        assert_eq!(status.resource_forecast.oom_risk, 0.0);
+        assert_eq!(status.resource_forecast.memory_trend, "stable");
+    }
+
+    #[test]
+    fn test_healthy_memory_raises_no_alert() {
+        let resources = ResourceUsage {
+            memory_pct: 40.0,
+            memory_mb: 40.0,
+            memory_total_mb: 100.0,
+            ..Default::default()
+        };
+        let status = analyze_run_status(&[], &resources);
+        assert!(
+            !status
+                .alerts
+                .iter()
+                .any(|a| a.alert_id == "resource:memory"),
+            "40% memory must not alert"
+        );
+        assert!((status.resource_forecast.oom_risk - 0.4).abs() < 1e-9);
+        assert_eq!(status.resource_forecast.memory_trend, "stable");
+    }
+
+    #[test]
+    fn test_warn_memory_alert_names_used_and_limit_mb() {
+        let resources = ResourceUsage {
+            memory_pct: 85.0,
+            memory_mb: 8500.0,
+            memory_total_mb: 10_000.0,
+            ..Default::default()
+        };
+        let status = analyze_run_status(&[], &resources);
+        let alert = status
+            .alerts
+            .iter()
+            .find(|a| a.alert_id == "resource:memory")
+            .expect("85% memory must raise a warn alert");
+        assert!(matches!(alert.level, AlertLevel::Warn));
+        assert!(alert.prediction.contains("85.0%"), "{}", alert.prediction);
+        assert!(
+            alert.prediction.contains("10000 MB"),
+            "{}",
+            alert.prediction
+        );
+        assert!(alert.prediction.contains("8500 MB"), "{}", alert.prediction);
+        assert!(!alert.auto_fixable);
+        assert!(!alert.needs_approval);
     }
 }

@@ -189,6 +189,10 @@ impl RuleStatus {
 pub struct PreviewRule {
     pub name: String,
     pub status: RuleStatus,
+    /// Detail of the config change that invalidated this rule (issue #1719):
+    /// e.g. `shell`, `params, shell`, or `environment: a.sif → b.sif`.
+    /// `Some` only for `RuleStatus::ConfigInvalidated` entries.
+    pub detail: Option<String>,
 }
 
 /// Whether a predicted rule status leaves the rule's declared outputs
@@ -624,6 +628,7 @@ pub fn preview_run_plan_with(
             plan.push(PreviewRule {
                 name: name.clone(),
                 status,
+                detail: None,
             });
         }
         return RunPreview {
@@ -693,6 +698,17 @@ pub fn preview_run_plan_with(
         operator_prefer.as_deref(),
     );
     let config_invalidated: HashSet<String> = config_report.invalidated.iter().cloned().collect();
+    // Issue #1719: per-rule detail of a fingerprint mismatch (which fields
+    // changed, and the old → new environment), attached to the plan entries
+    // the dry-run surfaces render for `ConfigInvalidated` rules.
+    let config_change_details: HashMap<String, String> = config_report
+        .fingerprint_change_details
+        .iter()
+        .filter_map(|change| {
+            oxo_flow_core::config_impact::rule_change_detail(change)
+                .map(|detail| (change.rule.clone(), detail))
+        })
+        .collect();
     // Issue #142 M1: rules whose fingerprint differed only in the
     // sample-derived input list stay completed — warn (mirrors run), and
     // the input-manifest check below re-verifies set + content, so a
@@ -941,9 +957,15 @@ pub fn preview_run_plan_with(
                 optional_scan.record_rule(name);
             }
         }
+        let detail = if status == RuleStatus::ConfigInvalidated {
+            config_change_details.get(name).cloned()
+        } else {
+            None
+        };
         plan.push(PreviewRule {
             name: name.clone(),
             status,
+            detail,
         });
     }
 

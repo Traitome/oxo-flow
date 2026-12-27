@@ -2986,9 +2986,10 @@ fn lint_w023_aggregated_per_command_source() {
 
 #[test]
 fn when_bare_identifier_flagged_e018() {
-    // Issue #791: an unrecognized bare identifier falls through to the
-    // evaluator's default-true fallback — the rule silently RUNS. The
-    // shared gate must reject it at validate/lint time.
+    // Issue #791: an unrecognized bare identifier has no defined value, and
+    // since issue #1717 the evaluator fails closed on it (the condition is
+    // false and the rule never runs). The shared gate rejects it at
+    // validate/lint time so a misspelled gate is loud, not silent.
     let toml = r#"
         [workflow]
         name = "test"
@@ -3005,8 +3006,13 @@ fn when_bare_identifier_flagged_e018() {
     assert_eq!(e018.len(), 1, "bare identifier must fire E018: {diags:?}");
     assert_eq!(e018[0].severity, Severity::Error);
     assert!(e018[0].message.contains("params_mode"));
+    assert!(
+        e018[0].message.contains("fails closed"),
+        "E018 message must state the fail-closed consequence: {}",
+        e018[0].message
+    );
 
-    // Bare-identifier truthiness is equally fail-open.
+    // Bare-identifier truthiness is equally undefined.
     let toml_truthy = r#"
         [workflow]
         name = "test"
@@ -3088,8 +3094,90 @@ fn when_vocabulary_shapes_not_flagged_e018() {
 }
 
 #[test]
+fn when_braced_config_placeholder_clean_when_defined_e005_when_undefined() {
+    // Issue #1717: the braced `{config.mode}` form in a `when` condition
+    // must pass both E018 (unrecognized bare identifier) and E005 when the
+    // key is declared under [config], and must fail E005 when it is not.
+    let defined = r#"
+        [workflow]
+        name = "test"
+
+        [config]
+        mode = "a"
+
+        [[rules]]
+        name = "step"
+        when = "{config.mode} == 'b'"
+        output = ["out.txt"]
+        shell = "echo ran > out.txt"
+    "#;
+    let config = WorkflowConfig::parse(defined).unwrap();
+    let diags = undefined_config_refs(&config.rules[0].clone(), &config);
+    assert!(
+        !diags.iter().any(|d| d.code == "E018" || d.code == "E005"),
+        "defined {{config.mode}} must be clean: {diags:?}"
+    );
+    let lint = lint_format(&config, None);
+    assert!(
+        !lint.iter().any(|d| d.code == "E018" || d.code == "E005"),
+        "lint must not flag defined {{config.mode}}: {lint:?}"
+    );
+
+    let undefined = r#"
+        [workflow]
+        name = "test"
+
+        [config]
+        mode = "a"
+
+        [[rules]]
+        name = "step"
+        when = "{config.nope} == 'b'"
+        output = ["out.txt"]
+        shell = "echo ran > out.txt"
+    "#;
+    let config = WorkflowConfig::parse(undefined).unwrap();
+    let diags = undefined_config_refs(&config.rules[0].clone(), &config);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "E005" && d.message.contains("nope")),
+        "undefined {{config.nope}} must fire E005: {diags:?}"
+    );
+
+    // The E018 suggestion no longer implies `{...}` placeholders are opaque:
+    // it mentions the braced config form the evaluator accepts.
+    let bare = r#"
+        [workflow]
+        name = "test"
+
+        [[rules]]
+        name = "step"
+        when = 'params_mode == 1'
+        output = ["out.txt"]
+        shell = "echo ran > out.txt"
+    "#;
+    let config = WorkflowConfig::parse(bare).unwrap();
+    let diags = undefined_config_refs(&config.rules[0].clone(), &config);
+    let suggestion = diags
+        .iter()
+        .find(|d| d.code == "E018")
+        .and_then(|d| d.suggestion.clone())
+        .unwrap_or_default();
+    assert!(
+        suggestion.contains("{config."),
+        "E018 suggestion should mention braced config keys: {suggestion}"
+    );
+    assert!(
+        suggestion.contains("comparison operand (either side)"),
+        "E018 suggestion should accept braced operands on either side: {suggestion}"
+    );
+}
+
+#[test]
 fn when_unknown_function_head_flagged_e018() {
-    // An unknown `name(` call is exactly as fail-open as a bare atom.
+    // An unknown `name(` call is an unrecognized atom — the evaluator
+    // falls closed on it, so it must be flagged like a bare identifier.
     let toml = r#"
         [workflow]
         name = "test"
@@ -3105,6 +3193,89 @@ fn when_unknown_function_head_flagged_e018() {
     let e018: Vec<_> = diags.iter().filter(|d| d.code == "E018").collect();
     assert_eq!(e018.len(), 1, "unknown fn head must fire E018: {diags:?}");
     assert!(e018[0].message.contains("metadata_mode"));
+}
+
+#[test]
+fn hyphenated_config_keys_wire_through_every_ref_scanner() {
+    // Issue #1717 follow-up: the config-key grammar matches
+    // `config/model.rs` — dotted and hyphenated keys such as `my-key`
+    // are one reference, not a bare identifier split at the hyphen.
+    // 1. W029 on a braced `len()` comparison.
+    let len_toml = r#"
+        [workflow]
+        name = "test"
+
+        [config]
+        my-key = ["a"]
+
+        [[rules]]
+        name = "r"
+        output = ["out.txt"]
+        shell = "echo hi"
+        when = "len({config.my-key}) > 'few'"
+    "#;
+    let config = WorkflowConfig::parse(len_toml).unwrap();
+    let diags = undefined_config_refs(&config.rules[0], &config);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "W029" && d.message.contains("my-key")),
+        "braced len({{config.my-key}}) must flag W029: {diags:?}"
+    );
+    assert!(
+        diags.iter().all(|d| d.code != "E005" && d.code != "E018"),
+        "defined hyphenated key must be clean: {diags:?}"
+    );
+
+    // 2. E005 for an undefined hyphenated key in a `when` comparison.
+    let when_toml = r#"
+        [workflow]
+        name = "test"
+
+        [[rules]]
+        name = "r"
+        output = ["out.txt"]
+        shell = "echo hi"
+        when = "config.my-key == 'x'"
+    "#;
+    let config = WorkflowConfig::parse(when_toml).unwrap();
+    let diags = undefined_config_refs(&config.rules[0], &config);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "E005" && d.message.contains("my-key")),
+        "undefined config.my-key in when must fire E005: {diags:?}"
+    );
+    assert!(
+        diags.iter().all(|d| d.code != "E018"),
+        "config.my-key is a reference, not a bare identifier: {diags:?}"
+    );
+
+    // 3. E005 for an undefined hyphenated key in a shell placeholder.
+    let shell_toml = r#"
+        [workflow]
+        name = "test"
+
+        [config]
+        my-key = "x"
+
+        [[rules]]
+        name = "r"
+        output = ["out.txt"]
+        shell = "echo {config.my-key} {config.other-key}"
+    "#;
+    let config = WorkflowConfig::parse(shell_toml).unwrap();
+    let diags = undefined_config_refs(&config.rules[0], &config);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "E005" && d.message.contains("other-key")),
+        "undefined {{config.other-key}} in shell must fire E005: {diags:?}"
+    );
+    assert!(
+        diags.iter().all(|d| !d.message.contains("'my-key'")),
+        "defined {{config.my-key}} must be clean: {diags:?}"
+    );
 }
 
 #[test]
@@ -5459,6 +5630,111 @@ shell = "bwa index {{config.reference}}"
 }
 
 #[test]
+fn validate_gated_off_rule_skips_existence_check_for_braced_config_operand() {
+    // Issue #1717: the shared static gate probe resolves braced
+    // `{config.<key>}` operands, so validate treats `{config.run} == true`
+    // with run = false as gated off — while a gate that is true in the
+    // current config keeps the existence check.
+    let dir = tempfile::tempdir().unwrap();
+    let toml = |when: &str, run: bool| {
+        format!(
+            r#"
+[workflow]
+name = "test"
+
+[config]
+run = {run}
+reference = "{}/missing/ref.fa"
+
+[[rules]]
+name = "bwa_index"
+input = ["{{config.reference}}"]
+output = ["{{config.reference}}.bwt"]
+when = "{when}"
+shell = "bwa index {{config.reference}}"
+"#,
+            dir.path().display()
+        )
+    };
+    for (when_off, when_live) in [
+        ("{config.run} == true", "{config.run} == false"),
+        ("true == {config.run}", "false == {config.run}"),
+    ] {
+        let config = WorkflowConfig::parse(&toml(when_off, false)).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            !result
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "E010" || d.code == "W020"),
+            "a braced-config-gated-off rule ({when_off}) must be skipped: {result:?}"
+        );
+
+        // The same config with the complementary gate is live: findings kept.
+        let config = WorkflowConfig::parse(&toml(when_live, false)).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().any(|d| d.code == "E010"),
+            "the complementary braced gate ({when_live}) is live and must be checked: {result:?}"
+        );
+
+        // And the original gate with run = true is live too.
+        let config = WorkflowConfig::parse(&toml(when_off, true)).unwrap();
+        let result = validate_format(&config);
+        assert!(
+            result.diagnostics.iter().any(|d| d.code == "E010"),
+            "the braced gate ({when_off}) with run = true must be checked: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn lint_w045_checks_braced_config_gated_rules() {
+    // Issue #1717: lint's `can_never_run` shares `condition_statically_disabled`
+    // with validate/deep_check — a braced `{config.run} == true` gate with
+    // run = false is statically off (W045 skipped), while the complementary
+    // `{config.run} == false` gate stays live (W045 kept).
+    let dir = tempfile::tempdir().unwrap();
+    let lint_for = |when: &str| {
+        let toml = format!(
+            r#"
+[config]
+run = false
+
+[workflow]
+name = "test"
+
+[[rules]]
+name = "gen"
+when = "{when}"
+output = ["out.txt"]
+script = "scripts/missing.sh"
+"#
+        );
+        let config = WorkflowConfig::parse(&toml).unwrap();
+        lint_format(&config, Some(dir.path()))
+            .into_iter()
+            .any(|d| d.code == "W045" && d.rule.as_deref() == Some("gen"))
+    };
+    assert!(
+        !lint_for("{config.run} == true"),
+        "a braced-config-gated-off missing script must not warn W045"
+    );
+    assert!(
+        lint_for("{config.run} == false"),
+        "the complementary braced gate is live and must still warn W045"
+    );
+    assert!(
+        !lint_for("config.run == true"),
+        "the bare config form agrees with the braced form"
+    );
+    assert!(
+        lint_for("config.run == false"),
+        "the bare complementary form agrees with the braced form"
+    );
+}
+
+#[test]
 fn validate_empty_scatter_rule_skips_existence_check() {
     // Issue #616: a scatter rule whose `values` +
     // `resolve_config_list(values_from)` resolve to zero values
@@ -7413,10 +7689,11 @@ fn lint_w033_compound_and_function_gates_keep_the_warning() {
         "compound || gates keep the warning (shared disjunct short-circuits both to Yes): {diagnostics:?}"
     );
 
-    // Function-call LHS: the evaluator only matches `file_exists(...)`
-    // as a bare call; with a trailing `!= ''`/`== ''` nothing matches
-    // and both gates hit the default-Yes verdict — collision fully
-    // reachable, must stay a warning.
+    // Function-call LHS: the evaluator does not decode `file_exists(...)`
+    // as a bare comparison reference; with a trailing `!= ''`/`== ''` the
+    // comparison is undecidable (since issue #1717 it decides false rather
+    // than falling through to default-Yes), and the lint cannot prove the
+    // pair complementary — must stay a warning.
     let function_call = r#"
         [workflow]
         name = "test"
@@ -7440,7 +7717,7 @@ fn lint_w033_compound_and_function_gates_keep_the_warning() {
     assert_eq!(
         w033b[0].severity,
         Severity::Warning,
-        "function-call LHS keeps the warning (falls through to default-Yes): {diagnostics2:?}"
+        "function-call LHS keeps the warning (not a provable complement shape): {diagnostics2:?}"
     );
 
     // Unqualified identifier LHS (bare truthiness path, not the ops
@@ -8043,4 +8320,172 @@ fn undefined_config_refs_hoisted_patterns_all_fire_in_one_pass() {
             .any(|d| d.code == "W029" && d.message.contains("sets")),
         "len(config.x) pattern must flag: {diags:?}"
     );
+}
+
+#[test]
+fn w029_flags_braced_len_config_operand() {
+    let toml = r#"
+        [workflow]
+        name = "test"
+
+        [config]
+        sets = ["a"]
+
+        [[rules]]
+        name = "r"
+        output = ["out.txt"]
+        shell = "echo hi"
+        when = "len({config.sets}) > 'few'"
+    "#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let diags = undefined_config_refs(&config.rules[0], &config);
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "W029" && d.message.contains("sets")),
+        "braced len({{config.x}}) pattern must flag W029: {diags:?}"
+    );
+    assert!(
+        diags.iter().all(|d| d.code != "E005"),
+        "a defined config key must not raise E005: {diags:?}"
+    );
+
+    // Numeric control: no W029 and no E005.
+    let ok_toml = toml.replace("len({config.sets}) > 'few'", "len({config.sets}) > 0");
+    let ok_config = WorkflowConfig::parse(&ok_toml).unwrap();
+    let ok_diags = undefined_config_refs(&ok_config.rules[0], &ok_config);
+    assert!(
+        ok_diags
+            .iter()
+            .all(|d| d.code != "W029" && d.code != "E005"),
+        "numeric braced len() comparison must be clean: {ok_diags:?}"
+    );
+}
+
+// ---- Issue #1718: E005 for {config.*} in environment specs ---------------
+
+#[test]
+fn undefined_config_refs_in_env_specs_are_e005() {
+    let toml = r#"
+        [workflow]
+        name = "test"
+
+        [config]
+        img = "/opt/tools.sif"
+
+        [env_groups.tools]
+        singularity = "{config.nope}"
+
+        [env_groups.ok]
+        singularity = "{config.img}"
+
+        [defaults.environment]
+        conda = "{config.missing_default}"
+
+        [[rules]]
+        name = "uses_group"
+        env_group = "tools"
+        shell = "echo hi"
+
+        [[rules]]
+        name = "inline_env"
+        shell = "echo hi"
+
+        [rules.environment]
+        singularity = "{config.inline_missing}"
+    "#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    let diags = undefined_config_env_refs(&config);
+    let env_group_diag = diags
+        .iter()
+        .find(|d| d.code == "E005" && d.message.contains("nope"))
+        .expect("env_group undefined config ref must be E005");
+    assert!(
+        env_group_diag.message.contains("tools"),
+        "env_group E005 message must name the group: {}",
+        env_group_diag.message
+    );
+    assert!(
+        env_group_diag
+            .suggestion
+            .as_deref()
+            .is_some_and(|s| s.contains("define 'nope' in the [config] section")),
+        "suggestion must keep the standard E005 wording: {:?}",
+        env_group_diag.suggestion
+    );
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "E005" && d.message.contains("missing_default")),
+        "defaults.environment undefined ref must be E005: {diags:?}"
+    );
+    let inline_diags = undefined_config_refs(&config.rules[1], &config);
+    assert!(
+        inline_diags
+            .iter()
+            .any(|d| d.code == "E005" && d.message.contains("inline_missing")),
+        "inline rule environment undefined ref must be E005: {inline_diags:?}"
+    );
+    assert!(
+        !diags.iter().any(|d| d.message.contains("'img'")),
+        "defined config key in env_group must not flag: {diags:?}"
+    );
+
+    // Whole-workflow findings include the env-level diagnostics and validate
+    // surfaces them as E005 too.
+    let findings = undefined_config_findings(&config);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.contains("nope") && f.contains("tools")),
+        "findings must mention the undefined key and group: {findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| f.contains("inline_missing")),
+        "findings must include inline environment refs: {findings:?}"
+    );
+    let validation = validate_format(&config);
+    assert!(
+        validation
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "E005" && d.message.contains("nope")),
+        "validate_format must report env_group E005: {:?}",
+        validation.diagnostics
+    );
+
+    // The mechanical fixer declares the missing key.
+    let (fixed, notes) = fix_undefined_config_keys(toml.to_string());
+    assert!(
+        notes.iter().any(|n| n.contains("nope")),
+        "fixer must declare env_group key: {notes:?}"
+    );
+    assert!(fixed.contains("nope = \"nope\""), "fixed toml: {fixed}");
+    let fixed_config = WorkflowConfig::parse(&fixed).unwrap();
+    assert!(
+        undefined_config_env_refs(&fixed_config).is_empty(),
+        "fixed workflow must be E005-clean"
+    );
+}
+
+#[test]
+fn defined_config_refs_in_env_specs_are_clean() {
+    let toml = r#"
+        [workflow]
+        name = "test"
+
+        [config]
+        img = "/opt/tools.sif"
+
+        [env_groups.tools]
+        singularity = "{config.img}"
+
+        [[rules]]
+        name = "r"
+        env_group = "tools"
+        shell = "echo hi"
+    "#;
+    let config = WorkflowConfig::parse(toml).unwrap();
+    assert!(undefined_config_env_refs(&config).is_empty());
+    assert!(undefined_config_findings(&config).is_empty());
 }

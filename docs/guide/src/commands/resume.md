@@ -49,7 +49,9 @@ workflow file's directory.
 
 Resuming goes through the same config-change impact analysis as `run`: if the
 workflow config or a rule definition changed since the checkpoint was written,
-only the affected rules and their downstream re-execute. See
+only the affected rules and their downstream re-execute, and the summary names
+the changed field(s) — `rule definition changed: <rule> (shell)`,
+`(environment: images/a.sif → images/b.sif)` (issue #1719). See
 [Config changes and precise invalidation](run.md#config-changes-and-precise-invalidation).
 Input changes are detected the same way — glob, directory, and plain-file
 inputs are compared against the recorded manifests, and changed inputs

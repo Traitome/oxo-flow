@@ -33,13 +33,14 @@ fn meaningful_gate(when: Option<&str>) -> bool {
 /// empty-string literal (`''` or `""`), LHS identical after
 /// trimming. The bare-reference restriction is load-bearing: the
 /// executor's ops loop gives `==`/`!=` exact complement semantics
-/// only for those two LHS prefixes — anything else (compound
-/// `||`/`&&` disjunctions, function calls like `file_exists(...)`,
-/// bare truthiness) short-circuits on the other operand or falls
-/// through to the default-Yes verdict, so both gates can be true at
-/// runtime and the collision stays reachable. `!=`/`==` is the only
-/// complement pair this proves (`>`/`<` etc. leave a gap); unquoted
-/// or non-empty RHS leaves it open (an unbound variable stays
+/// only for those two LHS prefixes — anything else has no proven
+/// complement shape (a shared `||` disjunct short-circuits BOTH gates
+/// to true, a function call / unqualified identifier / undecidable
+/// comparison does not decode to a symmetric reference comparison since
+/// issue #1717 and decides false), so this lint cannot prove the pair
+/// mutually exclusive and the collision stays a warning. `!=`/`==` is
+/// the only complement pair this proves (`>`/`<` etc. leave a gap);
+/// unquoted or non-empty RHS leaves it open (an unbound variable stays
 /// literal text at bake time).
 fn complementary_empty_gates(when_a: &str, when_b: &str) -> Option<String> {
     let parse = |when: &str| -> Option<(bool, String)> {

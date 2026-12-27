@@ -67,11 +67,14 @@ fn lint_regex_extract_calls(when: &str, rule: &Rule, diagnostics: &mut Vec<Diagn
 
 /// E018 (issue #791): a bare identifier in `when` — anything outside the
 /// condition vocabulary (`config.*`, `wildcard.*`, `{...}` placeholders,
-/// the built-in functions, `true`/`false`) — falls through every evaluator
-/// handler to its default-true fallback, so the rule silently RUNS. Every
-/// other unresolved-reference path is fail-closed (E005, absent-key
-/// truthiness, snparcher-incident wildcard comparison), so an unrecognized
-/// atom must be loud at validate/lint time, not exit-0 at run time.
+/// the built-in functions, `true`/`false`) — has no defined value. Since
+/// issue #1717 the evaluator fails closed on an undecidable atom (a bare
+/// truthiness term decides false; an undecidable comparison decides false
+/// unless it still carries an unexpanded `{...}` placeholder), so the rule
+/// never runs instead of silently running. Every other unresolved-reference
+/// path is fail-closed too (E005, absent-key truthiness, snparcher-incident
+/// wildcard comparison), and an unrecognized atom must be loud at
+/// validate/lint time rather than silently disabling a rule at run time.
 fn lint_when_bare_identifiers(when: &str, rule: &Rule, diagnostics: &mut Vec<Diagnostic>) {
     const KNOWN_FNS: [&str; 6] = [
         "len",
@@ -97,7 +100,20 @@ fn lint_when_bare_identifiers(when: &str, rule: &Rule, diagnostics: &mut Vec<Dia
                 }
                 c if c.is_ascii_alphabetic() || c == '_' => {
                     let start = i;
-                    while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_') {
+                    // Hyphenated config keys (`config.my-key`) are one
+                    // identifier chain: a `-` followed by a key character
+                    // continues the token so the member after the hyphen is
+                    // treated like any other dotted member below.
+                    while i < chars.len() {
+                        let ch = chars[i];
+                        let continues = ch.is_ascii_alphanumeric()
+                            || ch == '_'
+                            || (ch == '-'
+                                && i + 1 < chars.len()
+                                && (chars[i + 1].is_ascii_alphanumeric() || chars[i + 1] == '_'));
+                        if !continues {
+                            break;
+                        }
                         i += 1;
                     }
                     // `{sample}`-style placeholder vocabulary is expanded at
@@ -124,12 +140,12 @@ fn lint_when_bare_identifiers(when: &str, rule: &Rule, diagnostics: &mut Vec<Dia
                     diagnostics.push(Diagnostic {
                         severity: Severity::Error,
                         message: format!(
-                            "when condition uses unrecognized bare identifier '{ident}' - the gate would silently evaluate true and the rule would run"
+                            "when condition uses unrecognized bare identifier '{ident}' - the evaluator fails closed (the condition is false and the rule never runs)"
                         ),
                         rule: Some(rule.name.clone()),
                         code: "E018".to_string(),
                         suggestion: Some(format!(
-                            "reference config keys as 'config.{ident}' (define them in [config]), or use a quoted literal, a {{...}} placeholder, or a built-in function (len/file_exists/regex_extract/reads_count/wc_lines/file_size)"
+                            "reference config keys as 'config.{ident}' or '{{config.{ident}}}' (define them in [config]) — braced {{config.<key>}}/{{wildcard.<key>}} forms are accepted as a comparison operand (either side), inside len(...), or as a whole truthiness term — or use a quoted literal, a per-instance {{sample}}-style placeholder (baked at expansion time), or a built-in function (len/file_exists/regex_extract/reads_count/wc_lines/file_size)"
                         )),
                         coercion_rule: None,
                     });
@@ -143,12 +159,13 @@ fn lint_when_bare_identifiers(when: &str, rule: &Rule, diagnostics: &mut Vec<Dia
 pub fn undefined_config_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     // Compiled once per process, not once per rule: this function runs for
-    // every rule in every validate/lint pass.
-    static CONFIG_REF_RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"\{config\.(\w+)\}").expect("valid regex"));
-    static WHEN_REF_RE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"config\.(\w+)").expect("valid regex"));
-    let config_ref_re = &*CONFIG_REF_RE;
+    // every rule in every validate/lint pass. The key grammar matches
+    // `config/model.rs` (`config.<key>` may be dotted or hyphenated, e.g.
+    // `config.seq.type`).
+    static WHEN_REF_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"config\.([A-Za-z_][A-Za-z0-9_.\-]*)").expect("valid regex")
+    });
+    let config_ref_re = config_ref_regex();
     let when_ref_re = &*WHEN_REF_RE;
 
     let check = |field: &str, text: &str, diagnostics: &mut Vec<Diagnostic>| {
@@ -200,6 +217,12 @@ pub fn undefined_config_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagno
             check(field, hook, &mut diagnostics);
         }
     }
+    // Issue #1718: environment specs expand `{config.*}` too (inline rule
+    // environment here; `[env_groups]` / `[defaults] environment` are
+    // workflow-level and reported by [`undefined_config_env_refs`]).
+    for (field, text) in rule.environment.config_ref_fields() {
+        check(&format!("environment.{field}"), text, &mut diagnostics);
+    }
     if let Some(ref when) = rule.when {
         // Quote-aware scan (issue #312): `config.<key>` text inside a
         // quoted argument — e.g. a `regex_extract` pattern matching a
@@ -225,14 +248,16 @@ pub fn undefined_config_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagno
         // silent always-false gate at execution time — authoring errors
         // must be loud at validate/lint time.
         lint_regex_extract_calls(when, rule, &mut diagnostics);
-        // E018 (issue #791): an unrecognized bare identifier falls through
-        // to the evaluator's default-true fallback — the rule silently RUNS.
+        // E018 (issue #791): an unrecognized bare identifier has no value,
+        // and since issue #1717 the evaluator fails closed on it — the
+        // condition is false and the rule never runs.
         lint_when_bare_identifiers(when, rule, &mut diagnostics);
         // `len(config.<key>)` (issue #252): a length comparison against a
-        // non-numeric literal is a silent always-false — flag it.
+        // non-numeric literal is a silent always-false — flag it. The braced
+        // operand `len({config.<key>})` (issue #1717) is the same gate.
         static LEN_REF_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
             regex::Regex::new(
-                r#"len\(\s*config\.(\w+)\s*\)\s*(==|!=|>=|<=|>|<)\s*(?:'([^']*)'|"([^"]*)"|([^&|)]+))"#,
+                r#"len\(\s*\{?\s*config\.([A-Za-z_][A-Za-z0-9_.\-]*)\s*\}?\s*\)\s*(==|!=|>=|<=|>|<)\s*(?:'([^']*)'|"([^"]*)"|([^&|)]+))"#,
             )
             .expect("valid regex")
         });
@@ -264,8 +289,61 @@ pub fn undefined_config_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagno
     diagnostics
 }
 
+/// Workflow-level E005 scan for shared environment specs: every
+/// `[env_groups.<name>]` (sorted by name) and `[defaults] environment`
+/// `{config.<key>}` reference whose key is absent from `[config]`
+/// (issue #1718). Inline `[rules.environment]` refs are covered by
+/// [`undefined_config_refs`] per rule.
+#[must_use]
+pub fn undefined_config_env_refs(config: &WorkflowConfig) -> Vec<Diagnostic> {
+    // Same regex as `undefined_config_refs` — one pattern, one definition.
+    let config_ref_re = config_ref_regex();
+    let mut diagnostics = Vec::new();
+    let check =
+        |label: &str, spec: &crate::rule::EnvironmentSpec, diagnostics: &mut Vec<Diagnostic>| {
+            for (field, text) in spec.config_ref_fields() {
+                for cap in config_ref_re.captures_iter(text) {
+                    let key = &cap[1];
+                    if config.get_config_value(key).is_none() {
+                        diagnostics.push(Diagnostic {
+                            severity: Severity::Error,
+                            message: format!(
+                                "{label} {field} references undefined config variable '{key}'"
+                            ),
+                            rule: None,
+                            code: "E005".to_string(),
+                            suggestion: Some(format!("define '{key}' in the [config] section")),
+                            coercion_rule: None,
+                        });
+                    }
+                }
+            }
+        };
+    let mut groups: Vec<(&String, &crate::rule::EnvironmentSpec)> =
+        config.env_groups.iter().collect();
+    groups.sort_by(|a, b| a.0.cmp(b.0));
+    for (name, spec) in groups {
+        check(&format!("env_group '{name}'"), spec, &mut diagnostics);
+    }
+    if let Some(ref env) = config.defaults.environment {
+        check("defaults.environment", env, &mut diagnostics);
+    }
+    diagnostics
+}
+
+/// The `{config.<key>}` reference pattern shared by every E005 scan. The key
+/// grammar matches `config/model.rs` (dotted and hyphenated config keys).
+fn config_ref_regex() -> &'static regex::Regex {
+    static CONFIG_REF_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\{config\.([A-Za-z_][A-Za-z0-9_.\-]*)\}").expect("valid regex")
+    });
+    &CONFIG_REF_RE
+}
+
 /// Human-readable E005 findings for a whole workflow: every rule's
-/// [`undefined_config_refs`] rendered as `rule '<name>': <message> (<fix>)`.
+/// [`undefined_config_refs`] rendered as `rule '<name>': <message> (<fix>)`,
+/// plus the workflow-level environment findings from
+/// [`undefined_config_env_refs`] rendered as `environment: <message> (<fix>)`.
 ///
 /// Single source of truth shared by the CLI plan-time gate (`run`/`dry-run`)
 /// and the web run-admission path (issue #1289), so an undefined `{config.*}`
@@ -273,7 +351,7 @@ pub fn undefined_config_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagno
 /// after another has rejected it. Empty result means the workflow is clean.
 #[must_use]
 pub fn undefined_config_findings(config: &WorkflowConfig) -> Vec<String> {
-    config
+    let mut findings: Vec<String> = config
         .rules
         .iter()
         .flat_map(|rule| undefined_config_refs(rule, config))
@@ -285,7 +363,15 @@ pub fn undefined_config_findings(config: &WorkflowConfig) -> Vec<String> {
                 d.suggestion.unwrap_or_default()
             )
         })
-        .collect()
+        .collect();
+    findings.extend(undefined_config_env_refs(config).into_iter().map(|d| {
+        format!(
+            "environment: {} ({})",
+            d.message,
+            d.suggestion.unwrap_or_default()
+        )
+    }));
+    findings
 }
 
 /// Deterministic repair for the mechanical E005 class: the draft references
@@ -305,15 +391,26 @@ pub fn fix_undefined_config_keys(toml: String) -> (String, Vec<String>) {
         Err(_) => return (toml, Vec::new()),
     };
     let mut missing: Vec<String> = Vec::new();
-    for rule in &config.rules {
-        for d in undefined_config_refs(rule, &config) {
-            if d.code != "E005" {
-                continue;
-            }
-            if let Some(start) = d.message.find('\'')
-                && let Some(end) = d.message[start + 1..].find('\'')
-            {
-                let key = &d.message[start + 1..start + 1 + end];
+    let rule_findings: Vec<Diagnostic> = config
+        .rules
+        .iter()
+        .flat_map(|rule| undefined_config_refs(rule, &config))
+        .collect();
+    for d in rule_findings
+        .iter()
+        .chain(undefined_config_env_refs(&config).iter())
+    {
+        if d.code != "E005" {
+            continue;
+        }
+        // Extract the key after the fixed marker, not the first quoted token:
+        // env_group messages quote the group name before the key
+        // (`env_group 'tools' singularity references undefined config
+        // variable 'img'`).
+        if let Some(pos) = d.message.find("variable '") {
+            let rest = &d.message[pos + "variable '".len()..];
+            if let Some(end) = rest.find('\'') {
+                let key = &rest[..end];
                 if !missing.iter().any(|k| k == key) {
                     missing.push(key.to_string());
                 }

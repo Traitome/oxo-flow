@@ -220,6 +220,32 @@ export default function PipelineEditor() {
         </div>
       </div>
 
+      {/* Issue #1720: run-start failures (e.g. 429 QUOTA_EXCEEDED with the
+          charged threads/memory and a suggestion) used to appear only in the
+          bottom result bar, below the fold — a user clicking Run saw nothing
+          happen. Surface the error as a dismissible alert directly under the
+          header, in both guided and canvas views. The bottom `.result-bar`
+          stays as the single status element (e2e tests rely on one). */}
+      {session.state.lastRunResult?.type === 'error' && (
+        <div
+          className="editor-error-alert"
+          role="alert"
+          data-testid="editor-error-alert"
+        >
+          <div className="editor-error-alert-message">
+            {session.state.lastRunResult.message}
+          </div>
+          <button
+            type="button"
+            className="btn-sm editor-error-alert-dismiss"
+            aria-label={t('result.dismiss')}
+            onClick={() => session.setRunResult(null)}
+          >
+            {t('result.dismiss')}
+          </button>
+        </div>
+      )}
+
       {/* UX-05 (issue #1147): a pending AI proposal is reviewed here, above
           both view modes. The proposal's TOML is applied only via Apply —
           other editor edits keep their own paths. */}

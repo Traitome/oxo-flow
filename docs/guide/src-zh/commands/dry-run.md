@@ -214,7 +214,7 @@ Checkpoint: ./.oxo-flow/checkpoint.json (modified 2026-08-10 14:32)
 |---|---|
 | `[run: never completed]` | 无检查点条目——将执行 |
 | `[run: input changed]` | 输入文件与完成时记录的清单不同 |
-| `[run: config changed]` | 完成以来配置值或规则定义变化 |
+| `[run: config changed]` | 完成以来配置值或规则定义变化；下一行注明变化的字段，例如 `     changed: shell`、`     changed: params, shell` 或 `     changed: environment: images/a.sif → images/b.sif`（issue #1719） |
 | `[run: outputs missing]` | 声明输出不再存在 |
 | `[rerun: downstream of X]` | 曾已完成，但位于将执行规则的下游（级联） |
 | `[rerun: upstream of X]` | 已完成生产者先重新生成，因为规则 X 需要其（已墓碑或缺失）输出——惰性级联向上 |
@@ -277,7 +277,8 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
   "summary": {"will_run": 12, "will_skip": 0, "protected_outside": 693},
   "plan": [
     {"name": "trim_cohort_NA12891", "status": "run-input-changed", "cascaded_from": null},
-    {"name": "combine_gvcfs", "status": "run-cascaded", "cascaded_from": "trim_cohort_NA12891"}
+    {"name": "combine_gvcfs", "status": "run-cascaded", "cascaded_from": "trim_cohort_NA12891"},
+    {"name": "qc", "status": "run-config-changed", "cascaded_from": null, "detail": "environment: images/a.sif → images/b.sif"}
   ],
   "cascade_chains": [["trim_cohort_NA12891", "combine_gvcfs", "genotype_gvcfs", "vqsr_snps"]]
 }
@@ -320,7 +321,7 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 "optional_skipped": [{"rule": "optional_qc", "missing": ["inputs/extra.txt"]}]
 ```
 
-`status` ∈ `run | skip | rerun` 与 stderr 方括号前缀匹配；`reason` 携带状态文本。输入缺失的可选规则使用 `skip`，原因为 `optional inputs missing`（机器标签 `skip-optional-inputs`）；被跳过可选链阻塞的非可选规则使用 `skip`，原因为 `blocked by skipped optional upstream '<root>'`（机器标签 `skip-blocked-optional-dependency`）；严格验证失败使用 `run`，原因为 `strict output verification failed: …`（机器标签 `run-output-verification-failed`）。`environment` 指明解析器在本主机为规则有效环境选择的后端——遵循作者 `prefer` 顺序、操作者偏好（`OXO_FLOW_ENV_PREFER` > `[cluster] environment_prefer`）和主机能力（issue #1605）——绝不采用旧式首个声明字段。规范允许多个候选时，计划条目（及对应 `rules` 数组条目）还携带 `environment_candidates`，给出完整优先顺序；人类列表渲染为 `env=<selected> (candidates: …)`。预览主机上无可用候选时，条目还携带 `"environment_unavailable": true`（人类行显示 `unavailable on this host`）——预览仍可渲染供离线检查，而 `run` 是失败关闭门禁。操作者偏好排除所有声明后端时，在任何列表前计划门禁即失败（E026）。否则 `--json` 不改变人类 stderr 输出。`inputs`/`outputs` 保留声明的原始模式；`inputs_expanded`/`outputs_expanded` 是引擎将触碰的精确逐实例路径——已解析 `{config.x}` 值**和**实例自身扇出绑定（`[[sample_groups]]`/`[[pairs]]` 元数据列、`[[values]]`、scatter），与执行器启动规则使用同一作用域，因此也与人类列表展示的展开相同。`command` 是从同一逐实例作用域渲染的 shell。`missing_inputs` 是 `input ✗` 行和 `Sample readiness:` 部分背后的扁平去重列表——与 `validate --json` 在相同有效配置和工作目录下的字段及语义相同，因此 CI 门禁无需解析人类文本即可看到静态不可生产输入。可选规则的缺失输入单独归入 `optional_skipped`（相同有效配置/工作目录下形状和内容与 `validate --json` 相同；作为更早计划规则声明输出且该规则将运行或保留输出的输入视为可满足，不列出，issue #1667），绝不出现在 `missing_inputs`；`runnable` 和 `blocked` 镜像[可运行性与拒绝一致性](#runnability-and-refusal-parity)所述门禁。上游规则生产的目录输入，只要该目录下任一上游声明输出满足即可（与 DAG 所用目录匹配相同；除非上游也声明该共享路径，否则排除使用方自身回写输出），因此新工作目录上它们不出现在 `missing_inputs`。
+`status` ∈ `run | skip | rerun` 与 stderr 方括号前缀匹配；`reason` 携带状态文本。输入缺失的可选规则使用 `skip`，原因为 `optional inputs missing`（机器标签 `skip-optional-inputs`）；被跳过可选链阻塞的非可选规则使用 `skip`，原因为 `blocked by skipped optional upstream '<root>'`（机器标签 `skip-blocked-optional-dependency`）；严格验证失败使用 `run`，原因为 `strict output verification failed: …`（机器标签 `run-output-verification-failed`）。`environment` 指明解析器在本主机为规则有效环境选择的后端——遵循作者 `prefer` 顺序、操作者偏好（`OXO_FLOW_ENV_PREFER` > `[cluster] environment_prefer`）和主机能力（issue #1605）——绝不采用旧式首个声明字段。规范允许多个候选时，计划条目（及对应 `rules` 数组条目）还携带 `environment_candidates`，给出完整优先顺序；人类列表渲染为 `env=<selected> (candidates: …)`。预览主机上无可用候选时，条目还携带 `"environment_unavailable": true`（人类行显示 `unavailable on this host`）——预览仍可渲染供离线检查，而 `run` 是失败关闭门禁。操作者偏好排除所有声明后端时，在任何列表前计划门禁即失败（E026）。因规则定义变化而失效的规则（状态 `run-config-changed`，原因 `config changed`）还携带 `detail`——与人类 `changed:` 行相同的字段变化文本（`"shell"`、`"params, shell"`、`"environment: images/a.sif → images/b.sif"`；issue #1719）。该字段为增量字段，仅当检查点记录了逐字段指纹且变化可归因时出现；较旧检查点保持裸状态。否则 `--json` 不改变人类 stderr 输出。`inputs`/`outputs` 保留声明的原始模式；`inputs_expanded`/`outputs_expanded` 是引擎将触碰的精确逐实例路径——已解析 `{config.x}` 值**和**实例自身扇出绑定（`[[sample_groups]]`/`[[pairs]]` 元数据列、`[[values]]`、scatter），与执行器启动规则使用同一作用域，因此也与人类列表展示的展开相同。`command` 是从同一逐实例作用域渲染的 shell。`missing_inputs` 是 `input ✗` 行和 `Sample readiness:` 部分背后的扁平去重列表——与 `validate --json` 在相同有效配置和工作目录下的字段及语义相同，因此 CI 门禁无需解析人类文本即可看到静态不可生产输入。可选规则的缺失输入单独归入 `optional_skipped`（相同有效配置/工作目录下形状和内容与 `validate --json` 相同；作为更早计划规则声明输出且该规则将运行或保留输出的输入视为可满足，不列出，issue #1667），绝不出现在 `missing_inputs`；`runnable` 和 `blocked` 镜像[可运行性与拒绝一致性](#runnability-and-refusal-parity)所述门禁。上游规则生产的目录输入，只要该目录下任一上游声明输出满足即可（与 DAG 所用目录匹配相同；除非上游也声明该共享路径，否则排除使用方自身回写输出），因此新工作目录上它们不出现在 `missing_inputs`。
 
 ### `--json` 错误契约 {#-json-error-contract}
 

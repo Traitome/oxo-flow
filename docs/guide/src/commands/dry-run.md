@@ -566,7 +566,7 @@ Per-rule status markers:
 |---|---|
 | `[run: never completed]` | No checkpoint entry — it will execute |
 | `[run: input changed]` | Input files differ from the manifest recorded at completion |
-| `[run: config changed]` | Config value or rule definition changed since completion |
+| `[run: config changed]` | Config value or rule definition changed since completion; the next line names the changed field(s), e.g. `     changed: shell`, `     changed: params, shell`, or `     changed: environment: images/a.sif → images/b.sif` (issue #1719) |
 | `[run: outputs missing]` | Declared outputs no longer exist |
 | `[rerun: downstream of X]` | Was completed, but sits downstream of a rule that will execute (the cascade) |
 | `[rerun: upstream of X]` | A completed producer regenerates first because rule X needs its (tombstoned or missing) outputs — lazy cascade-up |
@@ -701,7 +701,8 @@ prediction is machine-readable:
   "summary": {"will_run": 12, "will_skip": 0, "protected_outside": 693},
   "plan": [
     {"name": "trim_cohort_NA12891", "status": "run-input-changed", "cascaded_from": null},
-    {"name": "combine_gvcfs", "status": "run-cascaded", "cascaded_from": "trim_cohort_NA12891"}
+    {"name": "combine_gvcfs", "status": "run-cascaded", "cascaded_from": "trim_cohort_NA12891"},
+    {"name": "qc", "status": "run-config-changed", "cascaded_from": null, "detail": "environment: images/a.sif → images/b.sif"}
   ],
   "cascade_chains": [["trim_cohort_NA12891", "combine_gvcfs", "genotype_gvcfs", "vqsr_snps"]]
 }
@@ -821,6 +822,12 @@ host the entry also carries `"environment_unavailable": true` (the human line
 says `unavailable on this host`) — the preview still renders for offline
 inspection, and `run` is the fail-closed gate. An operator preference that
 excludes every declared backend fails the plan gate before any listing (E026).
+A rule invalidated by a rule-definition change (status `run-config-changed`,
+reason `config changed`) also carries `detail` — the same changed-field text
+the human `changed:` line prints (`"shell"`, `"params, shell"`,
+`"environment: images/a.sif → images/b.sif"`; issue #1719). The field is
+additive and present only when the checkpoint recorded per-field fingerprints
+and the change is attributable; older checkpoints keep the bare status.
 The human stderr output is otherwise
 unchanged by `--json`. `inputs`/`outputs` carry the declared patterns as written;
 `inputs_expanded`/`outputs_expanded` are the exact per-instance paths

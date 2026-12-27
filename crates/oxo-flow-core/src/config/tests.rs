@@ -5649,6 +5649,126 @@ fn input_groups_fans_rule_into_one_instance_per_group_key() {
     assert_eq!(s2.input.to_vec(), vec!["raw/S2_L1_R1.fastq.gz"]);
 }
 
+/// Build the two-group input_groups fixture (`S1` has two lanes, `S2` one)
+/// whose rule carries `when = <when>` and return the expanded config.
+fn expand_input_groups_with_when(when: &str) -> (tempfile::TempDir, WorkflowConfig) {
+    let dir = tempfile::tempdir().unwrap();
+    let workflow_path = dir.path().join("merge.oxoflow");
+    for file in [
+        "raw/S1_L1_R1.fastq.gz",
+        "raw/S1_L2_R1.fastq.gz",
+        "raw/S2_L1_R1.fastq.gz",
+    ] {
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, file).unwrap();
+    }
+    std::fs::write(
+        &workflow_path,
+        format!(
+            r#"
+            [workflow]
+            name = "merge"
+
+            [[rules]]
+            name = "lanemerge"
+            input_groups = [
+                {{ pattern = "raw/{{sample}}_{{lane}}_R1.fastq.gz", group_by = "sample" }}
+            ]
+            output = ["merged/{{sample}}_R1.fastq.gz"]
+            when = "{when}"
+            shell = "cat {{input}} > merged/{{sample}}_R1.fastq.gz"
+            "#
+        ),
+    )
+    .unwrap();
+    let mut config = WorkflowConfig::from_file(&workflow_path).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    (dir, config)
+}
+
+#[test]
+fn input_groups_when_bakes_instance_placeholders_as_quoted_literals() {
+    // Issue #1717 review: `when = "{sample} == 'S1'"` must evaluate per
+    // instance. Bare `{sample}` is baked to a quoted literal before the
+    // generic group text pass (which would splice `S1 == 'S1'` — a bare
+    // atom the fail-closed evaluator decides false), and the non-matching
+    // S2 instance is dropped at plan time.
+    let (dir, config) = expand_input_groups_with_when("{sample} == 'S1'");
+    let names: Vec<&str> = config.rules.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["lanemerge_S1"],
+        "only the matching instance enters the plan"
+    );
+    let s1 = &config.rules[0];
+    let baked = s1.when.as_deref().expect("kept instance keeps its when");
+    assert_eq!(baked, "'S1' == 'S1'");
+    assert!(
+        crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+            baked,
+            &config.config,
+            &HashMap::new(),
+            Some(dir.path()),
+        ),
+        "baked literal comparison must re-evaluate true at execution"
+    );
+    // The dropped S2 output is recorded so a consumer's expand_inputs
+    // does not bake a dead literal.
+    assert!(
+        config
+            .when_skipped_outputs
+            .contains("merged/S2_R1.fastq.gz"),
+        "dropped instance output recorded: {:?}",
+        config.when_skipped_outputs
+    );
+}
+
+#[test]
+fn input_groups_when_truthiness_bakes_to_literal_bool() {
+    // `when = "{sample}"` is a truthiness position: the baked instance
+    // carries the literal `true` (never a bare identifier), so every
+    // non-empty group key survives expansion and execution.
+    let (dir, config) = expand_input_groups_with_when("{sample}");
+    let names: Vec<&str> = config.rules.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, vec!["lanemerge_S1", "lanemerge_S2"]);
+    for rule in &config.rules {
+        let baked = rule.when.as_deref().expect("when preserved");
+        assert_eq!(baked, "true", "{} truthiness bakes to true", rule.name);
+        assert!(
+            crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+                baked,
+                &config.config,
+                &HashMap::new(),
+                Some(dir.path()),
+            )
+        );
+    }
+}
+
+#[test]
+fn input_groups_when_composes_comparison_and_len_on_instance_placeholders() {
+    // `{sample} != 'S1' && len({sample}) == 2`: only S2 survives; its
+    // baked condition quotes both operands (`'S2' != 'S1'` and
+    // `len('S2') == 2`) so the execution-time re-check agrees with the
+    // expansion-time decision.
+    let (_dir, config) = expand_input_groups_with_when("{sample} != 'S1' && len({sample}) == 2");
+    let names: Vec<&str> = config.rules.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, vec!["lanemerge_S2"]);
+    let s2 = &config.rules[0];
+    assert_eq!(s2.when.as_deref(), Some("'S2' != 'S1' && len('S2') == 2"));
+    assert!(
+        crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+            s2.when.as_deref().unwrap(),
+            &config.config,
+            &HashMap::new(),
+            None,
+        ),
+        "baked composed condition must evaluate true"
+    );
+}
+
 #[test]
 fn input_groups_emits_workflow_absolute_paths_when_workdir_differs() {
     // Issue #427: with a run workdir distinct from the workflow directory,
@@ -9282,6 +9402,218 @@ fn bake_wildcard_when_resolves_bindings_by_position() {
         "config.gate && 'srr' == 'srr'",
         &config
     ));
+}
+
+#[test]
+fn bake_wildcard_when_handles_braced_tokens_as_whole_operands() {
+    let mut combo = crate::wildcard::WildcardValues::new();
+    combo.insert("input_type".to_string(), "srr".to_string());
+    combo.insert("feature".to_string(), "on".to_string());
+    let mut fastq = crate::wildcard::WildcardValues::new();
+    fastq.insert("input_type".to_string(), "fastq".to_string());
+    let mut off = crate::wildcard::WildcardValues::new();
+    off.insert("feature".to_string(), String::new());
+
+    // Braced comparison operands (either side) become quoted literals and
+    // the braces are consumed, not left behind as `{'srr'}`.
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("{wildcard.input_type} == 'srr'", &combo),
+        "'srr' == 'srr'"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("'srr' != {wildcard.input_type}", &fastq),
+        "'srr' != 'fastq'"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("{ wildcard.input_type } == 'srr'", &combo),
+        "'srr' == 'srr'"
+    );
+    // Braced truthiness (standalone, negated, falsy).
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("{wildcard.feature}", &combo),
+        "true"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("!{wildcard.feature}", &combo),
+        "!true"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("!{wildcard.feature}", &off),
+        "!false"
+    );
+    // Unbound braced token stays exactly as written; a sibling bound token
+    // still bakes (the guard must not swallow the rest of the expression).
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("{wildcard.unbound_key} == 'x'", &combo),
+        "{wildcard.unbound_key} == 'x'"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when(
+            "{wildcard.unbound_key} == 'x' || wildcard.input_type == 'srr'",
+            &combo
+        ),
+        "{wildcard.unbound_key} == 'x' || 'srr' == 'srr'"
+    );
+    // `len(...)` context: a bound value must be a quoted literal so the
+    // evaluator counts its characters, not the length of `true`/`false`.
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("len(wildcard.input_type) == 3", &combo),
+        "len('srr') == 3"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("len({wildcard.input_type}) > 3", &combo),
+        "len('srr') > 3"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("len({ wildcard.input_type }) == 3", &combo),
+        "len('srr') == 3"
+    );
+    // Text inside quoted literals is data, never a reference.
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("wildcard.input_type == 'wildcard.input_type'", &combo),
+        "'srr' == 'wildcard.input_type'"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when("file_exists('x-wildcard.sample.txt')", &combo),
+        "file_exists('x-wildcard.sample.txt')"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_wildcard_when(
+            "config.gate && 'wildcard.feature' == 'wildcard.feature'",
+            &combo
+        ),
+        "config.gate && 'wildcard.feature' == 'wildcard.feature'"
+    );
+    // Every baked kept-instance form re-evaluates as intended with no
+    // wildcard context (empty config map).
+    let empty = HashMap::new();
+    for (baked, expected) in [
+        ("'srr' == 'srr'", true),
+        ("'srr' != 'fastq'", true),
+        ("true", true),
+        ("!true", false),
+        ("!false", true),
+        ("len('srr') == 3", true),
+        ("len('srr') > 3", false),
+    ] {
+        assert_eq!(
+            crate::executor::process::evaluate_condition(baked, &empty),
+            expected,
+            "baked form {baked:?} must evaluate {expected}"
+        );
+    }
+}
+
+#[test]
+fn bake_wildcard_when_handles_values_containing_both_quote_types_in_braces() {
+    let mut combo = crate::wildcard::WildcardValues::new();
+    combo.insert("label".to_string(), "it's \"quoted\"".to_string());
+    // #537: the wrapper double quote is doubled so the evaluator's
+    // strip_quotes round-trips the value from a braced operand too.
+    let baked = WorkflowConfig::bake_wildcard_when("{wildcard.label} != ''", &combo);
+    assert_eq!(baked, "\"it's \"\"quoted\"\"\" != ''");
+    assert!(
+        crate::executor::process::evaluate_condition(&baked, &HashMap::new()),
+        "baked predicate must evaluate true: {baked}"
+    );
+    let empty = crate::wildcard::WildcardValues::new();
+    let baked_empty = WorkflowConfig::bake_wildcard_when("{wildcard.label} != ''", &empty);
+    assert_eq!(baked_empty, "{wildcard.label} != ''");
+    assert!(!crate::executor::process::evaluate_condition(
+        &baked_empty,
+        &HashMap::new()
+    ));
+}
+
+#[test]
+fn bake_wildcard_when_braced_or_gate_does_not_fall_through_to_default_yes() {
+    // Regression pin for issue #1717: `{wildcard.sample} == 'control'`
+    // used to be rewritten to `{'tumor'} == 'control'` (braces left
+    // behind), which the evaluator failed to parse and defaulted to YES
+    // — running the gated rule even though the gate was false.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut tumor = crate::wildcard::WildcardValues::new();
+    tumor.insert("sample".to_string(), "tumor".to_string());
+    let mut control = crate::wildcard::WildcardValues::new();
+    control.insert("sample".to_string(), "control".to_string());
+
+    let when = "{wildcard.sample} == 'control' || file_exists('{sample}.skip')";
+    let baked_tumor = WorkflowConfig::bake_wildcard_when(when, &tumor);
+    assert_eq!(
+        baked_tumor,
+        "'tumor' == 'control' || file_exists('{sample}.skip')"
+    );
+    assert!(
+        !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+            &baked_tumor,
+            &HashMap::new(),
+            &HashMap::new(),
+            Some(dir.path()),
+        ),
+        "a false braced gate must stay false at re-check, not default Yes"
+    );
+
+    let baked_control = WorkflowConfig::bake_wildcard_when(when, &control);
+    assert_eq!(
+        baked_control,
+        "'control' == 'control' || file_exists('{sample}.skip')"
+    );
+    assert!(
+        crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+            &baked_control,
+            &HashMap::new(),
+            &HashMap::new(),
+            Some(dir.path()),
+        )
+    );
+}
+
+#[test]
+fn braced_wildcard_when_fan_out_drops_non_matching_group_at_plan_time() {
+    // End-to-end expansion pin: a sample group whose bound `input_type`
+    // does not match the braced comparison is dropped at plan time, and
+    // the kept instance's `when` is baked to a form that re-evaluates
+    // true with no wildcard context (so execution does not veto it).
+    let dir = tempfile::tempdir().expect("tempdir");
+    let toml = r#"
+        [workflow]
+        name = "t"
+
+        [[sample_groups]]
+        name = "sra_cohort"
+        samples = ["s1"]
+        [sample_groups.metadata]
+        input_type = "srr"
+
+        [[sample_groups]]
+        name = "fastq_cohort"
+        samples = ["f1"]
+        [sample_groups.metadata]
+        input_type = "fastq"
+
+        [[rules]]
+        name = "download"
+        input = []
+        output = ["raw/{sample}.fq"]
+        when = "{wildcard.input_type} == 'srr'"
+        shell = "touch {output[0]}"
+    "#;
+    let mut config = WorkflowConfig::parse(toml).unwrap();
+    config.set_base_dir(Some(dir.path()));
+    config.expand_wildcards().unwrap();
+
+    let names: Vec<String> = config.rules.iter().map(|r| r.name.clone()).collect();
+    assert_eq!(names, vec!["download_sra_cohort_s1".to_string()]);
+    let baked = config.rules[0].when.as_deref().expect("when survives");
+    assert_eq!(baked, "'srr' == 'srr'");
+    assert!(
+        crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+            baked,
+            &HashMap::new(),
+            &HashMap::new(),
+            Some(dir.path()),
+        )
+    );
 }
 
 #[test]
@@ -13278,4 +13610,122 @@ fn resolve_protected_tree_path_refuses_escaping_symlinked_entry() {
     // Lexical refusals come from the same shared validator.
     assert!(crate::config::resolve_protected_tree_path(&workdir, "/etc").is_err());
     assert!(crate::config::resolve_protected_tree_path(&workdir, "../x").is_err());
+}
+
+// ---- Issue #1718: {config.*} expansion in environment specs ---------------
+
+const ENV_CONFIG_PLACEHOLDER_WORKFLOW: &str = r#"
+    [workflow]
+    name = "env-config-placeholders"
+
+    [config]
+    img = "/opt/images/tools.sif"
+    conda_file = "envs/tools.yaml"
+
+    [env_groups.tools]
+    singularity = "{config.img}"
+
+    [defaults.environment]
+    conda = "{config.conda_file}"
+
+    [[rules]]
+    name = "with_group"
+    env_group = "tools"
+    shell = "echo grouped"
+
+    [[rules]]
+    name = "inline"
+    shell = "echo inline"
+
+    [rules.environment]
+    singularity = "{config.img}"
+
+    [[rules]]
+    name = "defaulted"
+    shell = "echo defaulted"
+"#;
+
+#[test]
+fn config_placeholders_expand_in_env_groups_defaults_and_inline() {
+    let mut config = WorkflowConfig::parse(ENV_CONFIG_PLACEHOLDER_WORKFLOW).unwrap();
+
+    // Before apply_defaults, readers that go through resolve_environment
+    // (env list, validate, DAG) must already see the expanded value.
+    let with_group = config.get_rule("with_group").unwrap().clone();
+    assert_eq!(
+        config.resolve_environment(&with_group).unwrap().singularity,
+        Some("/opt/images/tools.sif".to_string()),
+        "resolve_environment must expand env_group config placeholders"
+    );
+    let defaulted = config.get_rule("defaulted").unwrap().clone();
+    assert_eq!(
+        config.resolve_environment(&defaulted).unwrap().conda,
+        Some("envs/tools.yaml".to_string()),
+        "resolve_environment must expand defaults.environment config placeholders"
+    );
+
+    config.apply_defaults();
+
+    let with_group = config.get_rule("with_group").unwrap();
+    assert_eq!(
+        with_group.environment.singularity,
+        Some("/opt/images/tools.sif".to_string()),
+        "apply_defaults must fold the expanded env_group spec onto the rule"
+    );
+    let inline = config.get_rule("inline").unwrap();
+    assert_eq!(
+        inline.environment.singularity,
+        Some("/opt/images/tools.sif".to_string()),
+        "apply_defaults must expand inline rule environment placeholders"
+    );
+    let defaulted = config.get_rule("defaulted").unwrap();
+    assert_eq!(
+        defaulted.environment.conda,
+        Some("envs/tools.yaml".to_string()),
+        "apply_defaults must expand defaults.environment placeholders"
+    );
+    for rule in [with_group, inline, defaulted] {
+        assert_eq!(
+            config.resolve_environment(rule).unwrap(),
+            rule.environment,
+            "resolve_environment and the folded run-path value must agree for '{}'",
+            rule.name
+        );
+    }
+}
+
+#[test]
+fn config_overrides_reexpand_environment_specs() {
+    let mut config = WorkflowConfig::parse(ENV_CONFIG_PLACEHOLDER_WORKFLOW).unwrap();
+    let declared = config.declared_config_keys();
+    let overrides = parse_config_override_pairs(&["img=/other/x.sif".to_string()], &declared);
+    apply_config_overrides(&mut config, &overrides).expect("override applies");
+
+    let with_group = config.get_rule("with_group").unwrap().clone();
+    assert_eq!(
+        config.resolve_environment(&with_group).unwrap().singularity,
+        Some("/other/x.sif".to_string()),
+        "--arg img=... must flow into env_group specs without apply_defaults"
+    );
+    let inline = config.get_rule("inline").unwrap().clone();
+    assert_eq!(
+        config.resolve_environment(&inline).unwrap().singularity,
+        Some("/other/x.sif".to_string()),
+        "the inline rule environment must re-expand against the override"
+    );
+
+    // Re-running apply_defaults after the override stays on the new value.
+    config.apply_defaults();
+    assert_eq!(
+        config
+            .get_rule("with_group")
+            .unwrap()
+            .environment
+            .singularity,
+        Some("/other/x.sif".to_string())
+    );
+    assert_eq!(
+        config.get_rule("inline").unwrap().environment.singularity,
+        Some("/other/x.sif".to_string())
+    );
 }

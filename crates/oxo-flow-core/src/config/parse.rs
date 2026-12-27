@@ -1261,6 +1261,7 @@ impl WorkflowConfig {
                 &self.env_groups,
                 self.defaults.environment.as_ref(),
                 rule,
+                &self.config,
             ) && rule.environment != env
             {
                 rule.environment = env;

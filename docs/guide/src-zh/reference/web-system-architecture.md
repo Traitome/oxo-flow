@@ -178,7 +178,7 @@ SPA 已发布界面由 `frontend/e2e/` 中 Playwright 规格针对真实 Web 服
 
 ### 持久运行时状态 {#durable-runtime-state}
 
-配额状态——逐用户计数、逐运行资源预留和限制行——位于存储后端（`quota_usage`、`quota_reservations`、`quota_config`），不在进程内存。准入为一次原子 compare-and-swap 加预留插入，因此并发请求在数据库上串行化，重启保留用量，共享数据库的多服务器实例执行相同计数和限制。Linux 本地执行运行还通过启动 CLI 进程树的 `RLIMIT_DATA` 强制工作流声明内存；其他平台和远程（集群）运行仍仅供参考——见 [Quota → 声明资源强制](web-api.md#declared-resource-enforcement)。
+配额状态——逐用户计数、逐运行资源预留和限制行——位于存储后端（`quota_usage`、`quota_reservations`、`quota_config`），不在进程内存。准入为一次原子 compare-and-swap 加预留插入，因此并发请求在数据库上串行化，重启保留用量，共享数据库的多服务器实例执行相同计数和限制。每次运行按其将要执行的计划的**峰值并发需求**计费——由有效配置（已应用 `[defaults]`、已展开 fan-out）得出，是该运行实际启动的 `-j` 并发宽度下的并发需求上界，并按本机检测到的 cgroup 感知上限封顶（issue #1720）——而不是全部声明规则之和，而它强制执行的声明内存上限是该峰值未封顶的值；见 [Quota](web-api.md#quota)。Linux 本地执行运行还通过启动 CLI 进程树的 `RLIMIT_DATA` 强制工作流声明内存；其他平台和远程（集群）运行仍仅供参考——见 [Quota → 声明资源强制](web-api.md#declared-resource-enforcement)。
 
 ### 哈希链审计轨迹 {#hash-chained-audit-trail}
 

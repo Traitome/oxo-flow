@@ -1155,6 +1155,75 @@ impl EnvironmentSpec {
                 .find_map(|(field, value)| scan(field, value, false))
             })
     }
+
+    /// Every set environment field as an ordered `(field, text)` pair —
+    /// the single enumeration shared by `{config.*}` expansion, the E005
+    /// undefined-config scan, and the config reference graph, so the three
+    /// cannot drift on which spec strings they cover.
+    #[must_use]
+    pub fn config_ref_fields(&self) -> Vec<(&'static str, &str)> {
+        let mut fields: Vec<(&'static str, &str)> = Vec::new();
+        for (name, value) in [
+            ("conda", self.conda.as_deref()),
+            ("mamba", self.mamba.as_deref()),
+            ("pixi", self.pixi.as_deref()),
+            ("docker", self.docker.as_deref()),
+            ("gpus", self.gpus.as_deref()),
+            ("singularity", self.singularity.as_deref()),
+            ("venv", self.venv.as_deref()),
+            ("conda_prefix", self.conda_prefix.as_deref()),
+            ("mamba_prefix", self.mamba_prefix.as_deref()),
+            ("venv_requirements", self.venv_requirements.as_deref()),
+        ] {
+            if let Some(text) = value {
+                fields.push((name, text));
+            }
+        }
+        for module in &self.modules {
+            fields.push(("modules", module.as_str()));
+        }
+        for backend in &self.prefer {
+            fields.push(("prefer", backend.as_str()));
+        }
+        fields
+    }
+
+    /// Expand `{config.<key>}` placeholders in every string field of this
+    /// environment spec (issue #1718). Returns a new spec; the receiver is
+    /// never mutated. Raw templates live on `[env_groups]` / `[defaults]
+    /// environment` (and on inline `rule.environment` until `apply_defaults`
+    /// materializes the expanded result), so overrides and profiles — merged
+    /// before `apply_defaults` — re-expand against the final `[config]`
+    /// table. Expansion uses the same config placeholder map + fixed-point
+    /// loop as every other `{config.*}` site (`expand_config_vars_in_path`).
+    #[must_use]
+    pub fn expand_config_placeholders(
+        &self,
+        config: &HashMap<String, toml::Value>,
+    ) -> EnvironmentSpec {
+        if self
+            .config_ref_fields()
+            .iter()
+            .all(|(_, text)| !text.contains("{config."))
+        {
+            return self.clone();
+        }
+        let expand = |value: &str| crate::config::expand_config_vars_in_path(value, config);
+        EnvironmentSpec {
+            conda: self.conda.as_deref().map(expand),
+            mamba: self.mamba.as_deref().map(expand),
+            pixi: self.pixi.as_deref().map(expand),
+            docker: self.docker.as_deref().map(expand),
+            gpus: self.gpus.as_deref().map(expand),
+            singularity: self.singularity.as_deref().map(expand),
+            venv: self.venv.as_deref().map(expand),
+            modules: self.modules.iter().map(|m| expand(m)).collect(),
+            conda_prefix: self.conda_prefix.as_deref().map(expand),
+            mamba_prefix: self.mamba_prefix.as_deref().map(expand),
+            venv_requirements: self.venv_requirements.as_deref().map(expand),
+            prefer: self.prefer.iter().map(|p| expand(p)).collect(),
+        }
+    }
 }
 
 /// Scatter configuration for fan-out parallel execution.

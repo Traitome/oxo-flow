@@ -875,7 +875,9 @@ contributed by a staged include keeps the stable
 
 Admission also runs the CLI's plan-time [E005](glossary.md#diagnostic-codes) undefined-config gate: a rule that references an undefined
 `{config.<key>}` — in its command, `script`, input/output/log paths,
-`output_pattern`, `benchmark`, a hook, or a `when` condition — is rejected
+`output_pattern`, `benchmark`, a hook, a `when` condition, or an environment
+spec field (inline `environment`, `[env_groups.<name>]`, `[defaults]
+environment`; issue #1718) — is rejected
 before any run row is written, with the same
 `400 {"code":"RUN_ERROR","message":"workflow references undefined config variables …"}`
 the CLI `run`/`dry-run` preflight produces. The gate evaluates the
@@ -955,7 +957,12 @@ Retry, checkpoint resume (quota budgeting), `/dag-status`, `/status`,
 `/instances`, and `/protected-drift` load that snapshot — falling back to the
 host document for single-document runs — so a staged-include run reports,
 budgets, and re-executes the same plan the CLI executed. The host TOML stays in
-`pipeline_snapshot` for display.
+`pipeline_snapshot` for display. The snapshot is serialized before
+`apply_defaults` runs, so `{config.*}` placeholders in environment specs
+(`[env_groups]`, `[defaults] environment`, inline `environment`) stay
+unexpanded and config values — including `[config]` entries declared
+`sensitive = true` — are never baked into persisted artifacts; the spawned CLI
+resolves them against the same config.
 
 Run creation pays the dedicated #213 spawn budget: `OXO_FLOW_RUNS_RATE_LIMIT`
 run-creation attempts per minute **per acting identity** (default 5; `0`
@@ -1086,7 +1093,11 @@ Execution flags are forwarded to the CLI executor:
 - `max_jobs` defaults to **4** at this endpoint (the CLI flag itself
   defaults to 1): an omitted `max_jobs` still spawns the CLI with `-j 4` —
   locally and as the remote wrapper's `-j 4` — which is also the value the
-  resource estimate assumes.
+  resource estimate assumes; `0` means auto (a width suggested from the
+  expanded DAG and the host's cgroup-aware CPU count), `n` runs at most `n`
+  jobs at once (clamped by `[resource_budget] max_jobs` exactly like the
+  CLI). The quota charge follows that spawned width, not the estimate — see
+  [Quota](#quota).
 - `keep_going` (boolean, optional, default `false`) maps to
   `--keep-going` (the CLI also accepts `-k`). The default is the
   historical abort-on-required-failure policy: when a required rule
@@ -1281,8 +1292,14 @@ Checksum tracking is opt-in: pass `"provenance": true` on Create Run (forwarded 
 ```
 GET /api/runs/{id}/ai-status
 ```
-Node-level execution statuses pulled from the run's checkpoint — the input the AI endpoints (explain/interpret) consume.
+Node-level execution statuses pulled from the run's checkpoint — the input the AI endpoints (explain/interpret) consume. The response is a `MonitorStatus` (`{ overall, alerts, resource_forecast, estimated_completion }`) plus the raw `timeline` of sampled metrics.
 The monitor `status` object carries the legacy English `estimated_completion` string plus the additive structured `eta_state` (`"estimating"` | `"complete"`, absent when unknown) and `eta_seconds` (projected remaining seconds, null unless estimating) fields for localized rendering. Both structured fields are omitted when unknown and by older servers (the monitor then falls back to `estimated_completion`).
+
+The memory figures come from the run's process-tree sampler (`metrics.jsonl`, refreshed every 5 s): on Linux each process contributes its proportional set size (PSS, from `/proc/<pid>/smaps_rollup`) so shared libraries and interpreter pages are not double-counted across the tree, falling back to RSS when PSS is unreadable; other platforms sum RSS. The percentage is computed against the **cgroup-aware memory limit** (`detect_system_limits().memory_mb`, else the host's physical total) and is clamped to `0..=100` (issue #1721) — a measurement above the limit reports `100.0%`, never an inflated figure like `774.9%`, and a non-finite value or a non-positive limit reports `0%`:
+
+- `resource_forecast.oom_risk` = `clamp(memory_pct / 100, 0..=1)`.
+- `resource_forecast.memory_trend` = `"rising (X%)"` above 80%, else `"stable"` (X is the clamped percentage).
+- The memory alert (`alert_id: "resource:memory"`) fires above 80% (`warn`), above 90% (`alert`), above 95% (`critical`); its `prediction` names both what was measured and the limit — `"Run memory at 100.0% of the 24576 MB memory limit (1000000 MB used by the run's process tree) -- risk of OOM"` — and the critical suggestion says `"Reduce parallel jobs or raise the memory limit; the run is not paused automatically."` The alert is advisory only: `auto_fixable: false`, `needs_approval: false` — nothing in the monitor pauses or kills a run.
 
 ### Run Report
 ```
@@ -1379,7 +1396,9 @@ Content-Type: application/json
 ```
 The retry spawns a real run, so it pays the same runs-per-minute
 limiter and the same atomic quota admission as run creation — a retry that
-exceeds the budget answers `429 RUN_RATE_LIMITED` / `QUOTA_EXCEEDED`. It
+exceeds the budget answers `429 RUN_RATE_LIMITED` / `QUOTA_EXCEEDED` (a retry spawns
+without `-j`, so its quota charge is the width-1 demand — the largest single
+rule; see [Quota](#quota)). It
 executes in the **predecessor run's workdir** (like `resume-checkpoint`):
 retry is an explicit continuation of one run lineage, not a new entry in run
 history, so it is the one path that writes into an existing run tree by
@@ -1497,8 +1516,10 @@ re-derives the same configuration (same rule fingerprints), exactly like
 retry.
 
 The request is a REAL run and pays the same budgets as create/retry: the run
-rate limiter, the durable quota admission, and the atomic workdir/pipeline
-claim (a second live run on the same workdir answers `409 RUN_NOT_TERMINAL`).
+rate limiter, the durable quota admission (width 1, like a retry — the
+verification rerun spawns without `-j`; see [Quota](#quota)), and the atomic
+workdir/pipeline claim (a second live run on the same workdir answers `409
+RUN_NOT_TERMINAL`).
 It continues the predecessor run's workdir — the third and last path allowed
 to do so, alongside retry and resume-checkpoint — because the CLI apply path's
 verification rerun is checkpoint-driven. The audit middleware records the
@@ -2492,7 +2513,8 @@ the same structured `409 RUN_NOT_TERMINAL` instead of a `200` with a non-zero
 `exit_code`. A terminal idle run answers `200` with the CLI output echoed.
 
 `resume-checkpoint` continues an unfinished run in place as a NEW run row
-(`{"max_jobs": 2}` optional). It spawns the CLI's `resume`, which re-attaches
+(`{"max_jobs": 2}` optional; the quota charge uses this width, `1` when
+omitted — see [Quota](#quota)). It spawns the CLI's `resume`, which re-attaches
 to the scheduler jobs the checkpoint records through the profile the original
 cluster run recorded: live jobs are waited for and verified
 successes adopted. The endpoint deliberately passes no `--abandon-jobs`, so a
@@ -2571,6 +2593,71 @@ PUT  /api/quota           # update limits (admin-only; personal mode bypasses ad
 `PUT /api/quota` accepts `{ max_concurrent_runs, max_total_threads, max_total_memory_mb, max_runs_per_day }` — all four fields are required (no defaults applied server-side). The limits are persisted through the storage backend (one singleton row), so they survive restart and apply to every instance; on a server running without storage the update stays process-local.
 Usage is visible at `GET /api/quota` (`{ enabled, limits: {…}, usage: { active_runs, used_threads, used_memory_mb, runs_today } }`) and is read from the durable counters. `runs_today` is a rolling 24-hour window that restarts lazily on the next admission (a restart does not reset it). Every terminal path (completed/failed/cancelled) releases the run's reservation idempotently; reservations whose run row is terminal or missing are reclaimed at server startup.
 
+**What a run is charged (peak concurrent demand, issue #1720).** A run's
+thread and memory charge is what it can actually consume *at once*, not the
+sum of every rule's declaration. The demand is computed on the effective
+config — the same preflight order the CLI runs, on a clone so the request's
+config is not mutated: `[defaults]` `threads` / `memory` fill every rule that
+declares neither field, and fan-out constructs (`[[pairs]]` / `[[sample_groups]]`
+/ `[[values]]`, scatter, transform, `input_groups`, `output_pattern`,
+`expand_inputs`) are expanded with the same `expand_wildcards()` the CLI runs,
+so the DAG, the peak, and the auto width reflect the **instances** the run
+executes — a 50-sample rule is 50 independent instances, not one template
+rule. Expansion is skipped — and the defaulted template DAG is charged — when
+it would read disk at admission (the staging dir holds no data files:
+`input_groups`, `transform.split.glob`, and `when` runtime file atoms such as
+`file_exists`), when the projected fan-out exceeds the engine's combination
+ceiling (`MAX_COMBINATIONS`, 100 000), when a `when_workdir` is set, or when
+expansion fails, leaves deferred `output_pattern` consumers (instantiated only
+at runtime from discovered files), or removes every rule.
+
+The demand is an upper bound on concurrent demand at the spawned CLI's width:
+for each rule, itself plus the top `width − 1` rules that are incomparable
+with it in the DAG (neither depends on it nor is its ancestor), computed
+independently for threads and memory (declared memory via
+`effective_memory()`); the largest such sum over rules is the peak. A
+sequential chain charges one rule's largest declaration regardless of width;
+independent rules charge the top `width` rules; two heavy rules on parallel
+branches can overlap and both count even at `width = 2`. `width` is the
+concurrency the spawned CLI really uses: `max_jobs` as sent on the request
+(`n` → `n`, also clamped by `[resource_budget] max_jobs` exactly like the
+CLI; `0` → the same auto width `run -j 0` resolves to and `dry-run` prints,
+computed from the expanded DAG and the host's cgroup-aware CPU count and
+capped by `[resource_budget] max_threads` / `max_jobs`); on create, an
+omitted `max_jobs` resolves to the endpoint's default **4** (the spawned
+CLI runs `-j 4`, locally and remotely — see [Create Run](#create-run)).
+Retry and apply-repair spawn without `-j` (width 1); `resume-checkpoint`
+uses `max_jobs.unwrap_or(1)`. Statically `when`-gated-off rules are excluded (the
+same predicate as the run plan, including the braced `{config.<key>}` form;
+per-instance placeholders such as `{sample}` are never treated as gated
+off). A workflow whose DAG cannot be built falls back to the all-rules sum.
+The charge is then clamped to what this machine can run — the cgroup-aware
+CPU count and memory ceiling (`detect_system_limits()`) — because the engine
+clamps to the host anyway: a 3-rule sequential chain declaring `threads = 32`
+and `memory = "200G"` per rule charges 32 threads (clamped to the machine) /
+200 GB, not `96` threads / `600 GB`. The unclamped peak is kept separately as
+the run's declared-resource ceiling (see
+[Declared-resource enforcement](#declared-resource-enforcement)), so the
+cluster host — which may be larger than the web server — still receives the
+full declaration.
+
+An over-limit admission answers `429` with all four structured fields:
+
+```json
+{
+  "code": "QUOTA_EXCEEDED",
+  "message": "Quota exceeded: Thread limit would be exceeded: 64+10 > 64 — see /api/quota for limits",
+  "detail": "This run is charged 10 threads / 24576 MB (peak concurrent demand at width 4, bounded by this machine's limits: 16 CPUs, 65536 MB memory).",
+  "suggestion": "Raise the per-user quota (admin: PUT /api/quota) or lower the run's max_jobs / declared threads, or wait for an active run to finish."
+}
+```
+
+`detail` names the numbers that were charged, the width the peak was computed
+at, and this machine's detected limits the charge was bounded by (a
+memory-unknown host reads `memory unknown`), and the web editor shows the
+whole error as a dismissible alert at the top of the editor (see [Build a
+Workflow on the Web Canvas](../how-to/web-editor.md#validation-dry-run-run)).
+
 ### Declared-resource enforcement
 
 Declared resources are enforced, not only counted:
@@ -2578,11 +2665,15 @@ Declared resources are enforced, not only counted:
 - **Memory, Linux local runs**: when a workflow declares memory
   (`[rules.resources] memory`, or the deprecated per-rule `memory`), the
   executor installs `RLIMIT_DATA` on the spawned CLI and every rule
-  subprocess at the run's declared total (with a 512 MB floor so the engine
-  itself can start). A process that allocates past the ceiling fails the
-  allocation, so the rule dies and the run fails — observable rejection,
-  not an advisory overage. Runs that declare no memory have no claim to
-  enforce.
+  subprocess at the run's peak concurrent declared memory — the peak
+  concurrent demand described under [Quota](#quota), unclamped by the web
+  host (issue #1720) — with a 512 MB floor so the engine itself can start.
+  A process that allocates past the ceiling fails the allocation, so the
+  rule dies and the run fails — observable rejection, not an advisory
+  overage. The ceiling is forwarded unclamped, so a rule that declares more
+  memory than this host has still gets its full declaration (on a host
+  smaller than the declaration the operating system's own memory limit
+  applies). Runs that declare no memory have no claim to enforce.
 - **Operator-wide CPU / process ceilings (web spawn path, Linux)**: on top of
   the declared-memory ceiling the web spawn path can install two
   operator-wide `pre_exec` limits on the spawned CLI (and therefore its whole
@@ -2623,12 +2714,16 @@ Declared resources are enforced, not only counted:
   ceilings as engine flags — `--max-memory <MB>` and `--max-threads <n>`,
   emitted only when the workflow declares them (a `0`/unset ceiling
   auto-detects remotely, exactly like a local run with nothing declared).
-  On the cluster host those drive the engine's scheduler `ResourcePool` and
-  `check_budget_feasibility` gate, so a rule requiring more than the declared
-  total hard-fails before it is scheduled. The mechanism differs from a local
-  Linux run (rlimit vs. scheduler budget) but both cap the same declared
-  total; the remote path additionally applies a thread ceiling, which the
-  local web path does not (the engine auto-detects there).
+  The forwarded values are the unclamped peak concurrent demand (issue
+  #1720): never clamped to the web host's machine, and never below the
+  largest single rule's declaration (the cluster host may be larger than the
+  web server). On the cluster host those drive the engine's scheduler
+  `ResourcePool` and `check_budget_feasibility` gate, so a rule requiring
+  more than the declared peak hard-fails before it is scheduled. The
+  mechanism differs from a local Linux run (rlimit vs. scheduler budget) but
+  both cap the same declared peak; the remote path additionally applies a
+  thread ceiling, which the local web path does not (the engine auto-detects
+  there).
 
 ### Tenant isolation and the run sandbox
 

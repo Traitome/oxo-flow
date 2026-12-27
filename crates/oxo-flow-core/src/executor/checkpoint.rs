@@ -1121,6 +1121,20 @@ pub struct CheckpointState {
     #[serde(default)]
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub rule_fingerprints_no_input: BTreeMap<String, String>,
+    /// Per-field fingerprint digests at completion time (issue #1719).
+    /// Maps rule name → `{field label → sha256:<hex>}` from the same
+    /// collection as `rule_fingerprints`, so a config-change mismatch can
+    /// report WHICH fields changed. Absent in checkpoints written by older
+    /// binaries — those fall back to the un-detailed mismatch path.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub rule_fingerprint_fields: BTreeMap<String, BTreeMap<String, String>>,
+    /// Human-readable environment spec summary at completion time (issue
+    /// #1719), for the old → new environment detail on a rule-definition
+    /// change. Absent in older checkpoints.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub rule_environment_summary: BTreeMap<String, String>,
     /// Per-rule input manifests at completion time (issue #72).
     /// Maps rule name → sorted list of (relative path, size, mtime) for every
     /// file the rule's inputs resolved to. A mismatch with the current file
@@ -1476,6 +1490,8 @@ impl CheckpointState {
             config_snapshot: BTreeMap::new(),
             rule_fingerprints: BTreeMap::new(),
             rule_fingerprints_no_input: BTreeMap::new(),
+            rule_fingerprint_fields: BTreeMap::new(),
+            rule_environment_summary: BTreeMap::new(),
             input_manifests: BTreeMap::new(),
             when_verdicts: BTreeMap::new(),
             tombstones: BTreeMap::new(),
@@ -1727,6 +1743,8 @@ impl CheckpointState {
         self.config_snapshot.clear();
         self.rule_fingerprints.clear();
         self.rule_fingerprints_no_input.clear();
+        self.rule_fingerprint_fields.clear();
+        self.rule_environment_summary.clear();
         self.input_manifests.clear();
         self.when_verdicts.clear();
         self.tombstones.clear();
@@ -1777,6 +1795,8 @@ impl CheckpointState {
             self.output_manifests.remove(rule);
             self.rule_fingerprints.remove(rule);
             self.rule_fingerprints_no_input.remove(rule);
+            self.rule_fingerprint_fields.remove(rule);
+            self.rule_environment_summary.remove(rule);
             self.input_manifests.remove(rule);
             self.when_verdicts.remove(rule);
             self.rule_runs.remove(rule);
@@ -8794,6 +8814,76 @@ mod optional_tests {
         assert!(!ck.checksums.contains_key("d"));
         // A's checksums untouched (we didn't add any, but the map exists).
         assert!(!ck.checksums.contains_key("a"));
+    }
+
+    #[test]
+    fn fingerprint_detail_fields_round_trip_and_lifecycle() {
+        // Issue #1719: the per-field digest and environment-summary maps are
+        // additive checkpoint state — they survive a JSON round trip, clear
+        // with reuse records, and drop per rule on closure invalidation.
+        let mut ck = CheckpointState::new();
+        ck.rule_fingerprints
+            .insert("a".to_string(), "sha256:whole".to_string());
+        ck.rule_fingerprint_fields.insert(
+            "a".to_string(),
+            BTreeMap::from([
+                ("shell".to_string(), "sha256:shell-a".to_string()),
+                ("environment".to_string(), "sha256:env-a".to_string()),
+            ]),
+        );
+        ck.rule_environment_summary
+            .insert("a".to_string(), "img.sif".to_string());
+        ck.rule_fingerprint_fields.insert(
+            "b".to_string(),
+            BTreeMap::from([("params".to_string(), "sha256:params-b".to_string())]),
+        );
+        ck.rule_environment_summary
+            .insert("b".to_string(), "(none)".to_string());
+
+        let json = serde_json::to_string(&ck).unwrap();
+        let restored: CheckpointState = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.rule_fingerprint_fields, ck.rule_fingerprint_fields);
+        assert_eq!(
+            restored.rule_environment_summary,
+            ck.rule_environment_summary
+        );
+
+        // An older checkpoint without the new maps deserializes cleanly.
+        let mut legacy_value: serde_json::Value =
+            serde_json::to_value(CheckpointState::new()).unwrap();
+        legacy_value
+            .as_object_mut()
+            .unwrap()
+            .remove("rule_fingerprint_fields");
+        legacy_value
+            .as_object_mut()
+            .unwrap()
+            .remove("rule_environment_summary");
+        legacy_value["completed_rules"] = serde_json::json!(["a"]);
+        let legacy_ck: CheckpointState = serde_json::from_value(legacy_value).unwrap();
+        assert!(legacy_ck.rule_fingerprint_fields.is_empty());
+        assert!(legacy_ck.rule_environment_summary.is_empty());
+
+        // Empty maps stay out of the serialized form (additive, byte-compatible).
+        let empty_json = serde_json::to_string(&CheckpointState::new()).unwrap();
+        assert!(
+            !empty_json.contains("rule_fingerprint_fields"),
+            "{empty_json}"
+        );
+        assert!(
+            !empty_json.contains("rule_environment_summary"),
+            "{empty_json}"
+        );
+
+        ck.invalidate_closure(&["a".to_string()]);
+        assert!(!ck.rule_fingerprint_fields.contains_key("a"));
+        assert!(!ck.rule_environment_summary.contains_key("a"));
+        assert!(ck.rule_fingerprint_fields.contains_key("b"));
+        assert!(ck.rule_environment_summary.contains_key("b"));
+
+        ck.invalidate_reuse_records();
+        assert!(ck.rule_fingerprint_fields.is_empty());
+        assert!(ck.rule_environment_summary.is_empty());
     }
 
     #[test]

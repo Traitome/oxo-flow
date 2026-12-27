@@ -782,17 +782,22 @@ pub struct RunStaging {
     /// Explicit target rules (`-t '<name>'` each, issue #1744). Empty =
     /// engine default; the local `RunFlags.targets` contract.
     pub targets: Vec<String>,
-    /// Declared memory ceiling in MB (issue #1221), from the workflow's
-    /// `quota_usage_for` sum. `0` = unset → the remote run auto-detects, so
-    /// no `--max-memory` flag is forwarded. Nonzero forwards the flag so the
-    /// engine's scheduler pool + budget-feasibility gate on the cluster host
-    /// see the same ceiling the web admitted the run against — the local
-    /// process-tree `RLIMIT_DATA` cannot travel to the cluster, so this flag
-    /// is the remote equivalent of that enforcement.
+    /// Declared memory ceiling in MB (issue #1221), the workflow's PEAK
+    /// concurrent demand (issue #1720: the DAG-aware peak concurrent
+    /// demand, unclamped — never below the largest single rule's
+    /// declaration, and not clamped to the web host's machine because the
+    /// cluster host may be larger). `0` = unset →
+    /// the remote run auto-detects, so no `--max-memory` flag is forwarded.
+    /// Nonzero forwards the flag so the engine's scheduler pool +
+    /// budget-feasibility gate on the cluster host see the ceiling the web
+    /// admitted the run against — the local process-tree `RLIMIT_DATA`
+    /// cannot travel to the cluster, so this flag is the remote equivalent
+    /// of that enforcement.
     pub max_memory_mb: u64,
-    /// Declared thread ceiling (issue #1221), from the workflow's
-    /// `quota_usage_for` sum. `0` = unset → no `--max-threads` flag is
-    /// forwarded (the engine auto-detects). Mirrors `max_memory_mb`.
+    /// Declared thread ceiling (issue #1221), the workflow's PEAK concurrent
+    /// thread demand (issue #1720, same unclamped peak as `max_memory_mb`).
+    /// `0` = unset → no `--max-threads` flag is forwarded (the engine
+    /// auto-detects). Mirrors `max_memory_mb`.
     pub max_threads: u32,
 }
 
@@ -811,8 +816,8 @@ pub struct RunStaging {
 ///   cluster host. The remote path therefore forwards `--max-memory <MB>`
 ///   when the staged ceiling is nonzero, which drives the engine's scheduler
 ///   ResourcePool + `check_budget_feasibility` on the cluster host. Both
-///   paths cap the same declared total; they differ in mechanism (rlimit vs.
-///   scheduler budget), not in intent.
+///   paths cap the same peak concurrent declared demand (issue #1720); they
+///   differ in mechanism (rlimit vs. scheduler budget), not in intent.
 /// - **Threads.** The local web path forwards no thread cap (the engine
 ///   auto-detects; `RunFlags` has no thread field). `--max-threads <n>` is
 ///   the engine's portable thread ceiling, so the remote path forwards it

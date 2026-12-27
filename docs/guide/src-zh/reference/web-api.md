@@ -499,13 +499,13 @@ Content-Type: application/json
 
 `execution_plan` 和 `estimated_resources` 从**解析后的**工作流派生，而非仅从 `toml_content` 派生：提供 `include_files` 时，源文件写入 `workflow.oxoflow` 旁，并通过执行器使用的同一 `from_file` 路径加载，然后构建计划。因此 `[[include]]` 贡献的规则——以及基线位于 include 中的规则级 `extends`——会出现在报告的计划和资源估算中。没有暂存源文件时，与以前一样使用单文件解析。暂存 include 贡献的 BioType 违规仍保留稳定的 `400 TYPE_CONTRACT_VIOLATION` 代码。
 
-准入还运行 CLI 的计划期 [E005](glossary.md#diagnostic-codes) 未定义配置门禁：规则引用未定义的 `{config.<key>}`——无论出现在命令、`script`、输入/输出/日志路径、`output_pattern`、`benchmark`、hook 还是 `when` 条件中——都会在写入任何运行行之前被拒绝，并返回与 CLI `run`/`dry-run` 预检相同的 `400 {"code":"RUN_ERROR","message":"workflow references undefined config variables …"}`。门禁在应用 `config_overrides` **之后**评估**解析后的**配置（include 已合并），因此通过覆盖提供的键（或在 `[config]` 中声明、或由模块默认提供）能满足引用并允许运行——与启动的 CLI 一致，否则 Web 已持久化运行后 CLI 才拒绝。与其他所有准入门禁一样，它失败关闭：不会留下幽灵 `queued` 行或孤立 `runs/<uuid>/` 目录（见下文失败关闭说明）。
+准入还运行 CLI 的计划期 [E005](glossary.md#diagnostic-codes) 未定义配置门禁：规则引用未定义的 `{config.<key>}`——无论出现在命令、`script`、输入/输出/日志路径、`output_pattern`、`benchmark`、hook、`when` 条件还是环境规范字段中（内联 `environment`、`[env_groups.<name>]`、`[defaults] environment`；issue #1718）——都会在写入任何运行行之前被拒绝，并返回与 CLI `run`/`dry-run` 预检相同的 `400 {"code":"RUN_ERROR","message":"workflow references undefined config variables …"}`。门禁在应用 `config_overrides` **之后**评估**解析后的**配置（include 已合并），因此通过覆盖提供的键（或在 `[config]` 中声明、或由模块默认提供）能满足引用并允许运行——与启动的 CLI 一致，否则 Web 已持久化运行后 CLI 才拒绝。与其他所有准入门禁一样，它失败关闭：不会留下幽灵 `queued` 行或孤立 `runs/<uuid>/` 目录（见下文失败关闭说明）。
 
 同一准入流程还应用 CLI 计划期 **E024** 门禁：规则在其表面上无法绑定的引擎保留占位符会被拒绝，返回 `400 {"code":"RUN_ERROR","message":"workflow references engine-reserved placeholders with no binding …"}`，且发生在任何运行行写入之前。该谓词与 CLI `run`/`dry-run` 预检使用**相同**的核心检测器（`oxo_flow_core::format::reserved_placeholder_findings`），并像 CLI 一样在解析后的配置上求值。诊断类别包括：没有 `log =` 的 `{log}`/`{log[0]}`（即使声明 `log =`，所有 N > 0 的 `{log[N]}` 也会被拒绝）、没有内存声明的 `{memory}`、位于 transform combine shell 之外的 `{chunks}`，以及没有任何来源可提供的 `{values.<name>}` 引用（没有声明的 `[[values]]` 表、pair/group metadata 列或 `sample`/`group`、`input_groups` 键，或真实使用方上发现的 `output_pattern` 通配符；scatter 变量只绑定其裸形式，`envvars`/字符串参数/`benchmark` 表面绝不接收命名空间展开——应使用无歧义的命名空间形式；没有声明表的裸 `{name}` 保持字面量，因为它可能是合法的 shell 花括号程序）。扫描的表面与执行期门禁一致：shell / 脚本路径 / 生命周期 hooks / `log` / `benchmark`、transform map shell 和 combine shell、仅在 map 路由命令插值该模式（`{input}`、`{input[i]}`、`{input.key}`）时的输入模式、仅在渲染命令使用 `{params.<key>}` 时的字符串参数、每个 `envvars` 值和每个输出路径。fan-out 实际绑定的保留样式名称（`scatter = { variable = "log", … }`、名为 `log` 的 `[[sample_groups]]` metadata 列、`[[values]]` 表）不会被标记——展开记录的逐实例绑定是模型的一部分，且只有规则 fan-out 的**每个**组合都绑定它时才豁免（只在部分 `[[sample_groups]]`/`[[pairs]]` 条目声明的列不豁免）。已记录的 `[engine] strict_placeholders = false` 逃生舱与 CLI 完全一致地生效（允许工作流，启动的 CLI 按字面令牌执行）。例外是输出路径中的裸 `{log}`/`{memory}`/`{chunks}`/`{threads}`/`{effective_threads}`/`{effective_memory_mb}`/`{input}`/`{output}`：输出路径门禁无条件运行，因此即使有逃生舱，准入也会拒绝，运行不会启动。完整范围见 [`validate`](../commands/validate.md)。
 
 准入还评估工作流的 **metadata 契约**（`[workflow.metadata_schema]` 加 `metadata_file` 表，issue #1368），使用与 CLI `validate` / `dry-run` / `run` 预检**相同**的核心评估器、相同的解析并应用覆盖后的配置、按作者原始形式（准入没有 `--samples` 过滤——正是 CLI 预检记录的评估点）。错误发现会使运行被拒绝，返回 `400 {"code":"RUN_ERROR","message":"metadata contract failed: N errors …"}`，且发生在任何运行行、配额预留或工作目录存在**之前**——遵循 E005/E024/BioType 门禁已有的先于写行原则，因此错误表格不再消耗配额并在启动的 CLI 内部才失败。`detail` 每行携带一个发现（`error [META-003] row 2 column 'sample' id 'S1': …`），按评估器规范的 `(code, row, column, id)` 排序——与 `validate --json` 在 `metadata` 数组中报告的元组及顺序完全相同——`suggestion` 指出 `[workflow.metadata_schema]` 逃生舱。警告发现（`coverage = "warn"`，或无 schema 的表格——后者只能警告）被记录，运行继续，与 CLI 一致。契约针对暂存在工作流**旁**的表格判断：通过 `include_files` 提交该表（键为声明的 `metadata_file` 路径），以便准入读取。未暂存或不可读的表格绝不会进入契约门禁：解析工作流加载失败关闭，返回 `400 RUN_ERROR` 并指出文件，然后才进行任何持久化——准入绝不猜测无法读取的表格。准入不自行计算或存储 `metadata_digest`；引擎在检查点中为每次运行记录规范摘要（`provenance verify` 会报告）。没有 metadata 的工作流评估为空结果——该门禁是 no-op，不增加 I/O 或新错误路径。
 
-有效工作流（include 已合并、`extends` 已解析）还会持久保存在运行工作目录的 `.oxo-flow/resolved-workflow.oxoflow`。重试、检查点恢复（配额预算）、`/dag-status`、`/status`、`/instances` 和 `/protected-drift` 都加载该快照——单文档运行回退到宿主文档——因此暂存 include 的运行报告、预算和重新执行的都是 CLI 执行的同一计划。宿主 TOML 保留在 `pipeline_snapshot` 中用于显示。
+有效工作流（include 已合并、`extends` 已解析）还会持久保存在运行工作目录的 `.oxo-flow/resolved-workflow.oxoflow`。重试、检查点恢复（配额预算）、`/dag-status`、`/status`、`/instances` 和 `/protected-drift` 都加载该快照——单文档运行回退到宿主文档——因此暂存 include 的运行报告、预算和重新执行的都是 CLI 执行的同一计划。宿主 TOML 保留在 `pipeline_snapshot` 中用于显示。快照在 `apply_defaults` 运行**之前**序列化，因此环境规范（`[env_groups]`、`[defaults] environment`、内联 `environment`）中的 `{config.*}` 占位符保持未展开，配置值——包括声明为 `sensitive = true` 的 `[config]` 条目——绝不会被固化进持久化产物；启动的 CLI 针对同一配置解析它们。
 
 运行创建消耗专门的 #213 启动预算：`OXO_FLOW_RUNS_RATE_LIMIT` 次/分钟，按**当前身份**计（默认 5；`0` 禁用限流器）。预算以认证后的 `users.id` 为键（personal 模式为 `default` 伪用户），独立于上述按 IP 的请求限流器。超预算时，尝试在任何工作流解析或进程启动之前被拒绝，返回 `429 {"code": "RUN_RATE_LIMITED", "message": "… retry in Ns", "detail": "Allowance: N runs per minute …"}`；与所有 `ApiResult` 错误一样，它不带 `Retry-After` 头——倒计时在 `message` 中。最旧的已计数尝试超过 60 秒后，滑动窗口补充额度。重试和检查点恢复消耗相同预算（见[智能重试](#smart-retry)）。
 
@@ -528,7 +528,7 @@ Content-Type: application/json
 执行标志会转发给 CLI 执行器：
 
 - `dry_run: true` 启动预览子命令（`oxo-flow dry-run`）——不执行任何操作；日志显示预期计划。集群（`cluster_id`）运行以相同方式将该 flag 带入远程包装器命令：远程命令变为 `oxo-flow dry-run --json workflow.oxoflow --workdir .`（附带样本/目标过滤与配置覆盖，且不带任何仅运行 flag）。
-- `max_jobs` 在此端点默认 **4**（CLI flag 本身默认为 1）：省略 `max_jobs` 时仍以 `-j 4` 启动 CLI——本地如此，远程包装器也如此——资源估算也采用该值。
+- `max_jobs` 在此端点默认 **4**（CLI flag 本身默认为 1）：省略 `max_jobs` 时仍以 `-j 4` 启动 CLI——本地如此，远程包装器也如此——资源估算也采用该值；`0` 表示自动（由展开后的 DAG 与主机 cgroup 感知的 CPU 数建议的并发宽度），`n` 表示最多同时运行 `n` 个作业（与 CLI 一样受 `[resource_budget] max_jobs` 封顶）。配额计费跟随该实际启动宽度，而不是估算——见[配额](#quota)。
 - `keep_going`（布尔值，可选，默认 `false`）映射为 `--keep-going`（CLI 也接受 `-k`）。默认是历史的中止策略：必需规则失败时，引擎取消运行中的在途作业。设为 `true` 时，已运行的独立规则完成，就绪的独立规则继续派发，失败规则的下游保持阻塞（绝不执行），运行仍以非零退出。仅适用于运行——`dry_run: true` 时忽略（不执行任何操作）。集群（`cluster_id`）运行以相同方式将 flag 带入远程包装器命令。Web **重试**不会重新应用它：运行行不持久化失败策略，重试在默认策略下重新执行。请在新的创建请求中传入 `keep_going`。
 - `samples`（字符串数组，可选）映射为 `--samples`（逗号连接）。集群（`cluster_id`）运行以相同方式将其带入远程包装器命令（shell 引用）。
 - `targets`（字符串数组，可选）逐项映射为 `-t`。集群（`cluster_id`）运行以相同方式将其带入远程包装器命令（shell 引用）。
@@ -637,8 +637,14 @@ GET /api/runs/{id}/provenance-verify
 ```
 GET /api/runs/{id}/ai-status
 ```
-从运行检查点提取的节点级执行状态——AI 端点（explain/interpret）消费的输入。
+从运行检查点提取的节点级执行状态——AI 端点（explain/interpret）消费的输入。响应是 `MonitorStatus`（`{ overall, alerts, resource_forecast, estimated_completion }`）加上采样指标的原始 `timeline`。
 监控 `status` 对象带有遗留英文 `estimated_completion` 字符串，以及用于本地化渲染的增量结构化字段 `eta_state`（`"estimating"` | `"complete"`，未知时省略）和 `eta_seconds`（预计剩余秒数，仅在估算时非空）。两个结构化字段在未知时以及旧服务器上都会省略（此时监控页回退到 `estimated_completion`）。
+
+内存数值来自运行的进程树采样器（`metrics.jsonl`，每 5 秒刷新）：在 Linux 上每个进程贡献其比例集大小（PSS，取自 `/proc/<pid>/smaps_rollup`），因此共享库与解释器页不会在进程树内被重复计算；PSS 不可读时回退到 RSS；其他平台汇总 RSS。百分比针对 **cgroup 感知的内存上限**（`detect_system_limits().memory_mb`，否则主机物理总量）计算，并钳制在 `0..=100`（issue #1721）——超过上限的测量报告 `100.0%`，绝不会出现 `774.9%` 这样虚高的数字；非有限值或非正上限报告 `0%`：
+
+- `resource_forecast.oom_risk` = `clamp(memory_pct / 100, 0..=1)`。
+- `resource_forecast.memory_trend`：高于 80% 时为 `"rising (X%)"`，否则为 `"stable"`（X 为钳制后的百分比）。
+- 内存告警（`alert_id: "resource:memory"`）在高于 80%（`warn`）、高于 90%（`alert`）、高于 95%（`critical`）时触发；其 `prediction` 同时说明测量值与上限——`"Run memory at 100.0% of the 24576 MB memory limit (1000000 MB used by the run's process tree) -- risk of OOM"`——critical 级建议为 `"Reduce parallel jobs or raise the memory limit; the run is not paused automatically."`。该告警仅作提示：`auto_fixable: false`、`needs_approval: false`——监控器中没有任何东西会暂停或终止运行。
 
 ### 运行报告 {#run-report}
 ```
@@ -692,7 +698,7 @@ Content-Type: application/json
 
 {"skip_succeeded": true}
 ```
-重试会启动真实运行，因此消耗相同的每分钟运行限流器和相同的原子配额准入——超预算的重试返回 `429 RUN_RATE_LIMITED` / `QUOTA_EXCEEDED`。它在**前驱运行的工作目录**中执行（与 `resume-checkpoint` 一样）：重试是同一运行谱系的显式延续，而不是新的运行历史条目，因此它是按设计唯一写入现有运行目录树的路径。新的 `POST /api/runs` 绝不如此——它总是获得自己的工作目录。端点**不接受修复载荷**：监控器显示的诊断 `fix_action` 仅供参考（占位值，没有任何东西应用它），因此 Web UI 将其操作标记为“Retry unchanged”，而不是声称已应用修复。见[诊断引擎 → Web 监控器失败面板操作](diagnostics-engine.md#failure-panel-actions-in-the-web-monitor)。与所有 `ApiResult` 错误一样，429 不带 `Retry-After` 头（类型化元组无法携带头）——倒计时在错误 `message` 中（`retry in {wait_secs}s`）。
+重试会启动真实运行，因此消耗相同的每分钟运行限流器和相同的原子配额准入——超预算的重试返回 `429 RUN_RATE_LIMITED` / `QUOTA_EXCEEDED`（重试启动时不带 `-j`，因此其配额计费为宽度 1 的需求——最大的单条规则；见[配额](#quota)）。它在**前驱运行的工作目录**中执行（与 `resume-checkpoint` 一样）：重试是同一运行谱系的显式延续，而不是新的运行历史条目，因此它是按设计唯一写入现有运行目录树的路径。新的 `POST /api/runs` 绝不如此——它总是获得自己的工作目录。端点**不接受修复载荷**：监控器显示的诊断 `fix_action` 仅供参考（占位值，没有任何东西应用它），因此 Web UI 将其操作标记为“Retry unchanged”，而不是声称已应用修复。见[诊断引擎 → Web 监控器失败面板操作](diagnostics-engine.md#failure-panel-actions-in-the-web-monitor)。与所有 `ApiResult` 错误一样，429 不带 `Retry-After` 头（类型化元组无法携带头）——倒计时在错误 `message` 中（`retry in {wait_secs}s`）。
 
 `skip_succeeded`（默认 `true`）选择哪些规则重新执行。返回的计划和启动的 CLI flags 来自同一决策（`retry_spawn_flags`）：flags 决定 CLI 可以复用哪些检查点记录。计划是**验证前**的，仅供参考——重试启动还携带 `--verify-outputs`，因此严格清单验证只能**扩大**执行集合（列在 `will_skip` 中但输出验证失败的规则会与其已完成下游一起重新执行）；绝不会跳过输出验证失败的规则。`will_rerun` 同样是估算：它加入失败/取消规则及其直接下游，而引擎的运行时失效可能传递级联：
 
@@ -716,7 +722,7 @@ Content-Type: application/json
 
 端点调用**与扩展命令和跨界面对等测试框架相同的 CLI 调用**（`tests/remediation_continuity.rs`）——`run <workflow> --workdir <workdir> --apply-patch <patch>`，通过 Web 执行器的启动机制执行（与其他 Web 启动运行相同的环境允许列表、退出码包装器和日志捕获）。只有规则在重新尝试期间失败时补丁才应用；随后进行一次有界的 `--resume-failed` 重跑以验证。原运行的 `config_overrides` 会重放，使重新尝试推导相同配置（相同规则指纹），与重试一致。
 
-请求是**真实**运行，消耗与创建/重试相同的预算：运行限流器、持久配额准入，以及原子工作目录/流水线认领（同一工作目录上第二个活跃运行返回 `409 RUN_NOT_TERMINAL`）。它延续前驱运行的工作目录——这是允许这样做的第三条也是最后一条路径，与重试和恢复检查点并列——因为 CLI apply 路径的验证重跑由检查点驱动。审计中间件以 **required** 持久性记录变更（与重试/取消同类）。
+请求是**真实**运行，消耗与创建/重试相同的预算：运行限流器、持久配额准入（宽度 1，与重试相同——验证重跑启动时不带 `-j`；见[配额](#quota)），以及原子工作目录/流水线认领（同一工作目录上第二个活跃运行返回 `409 RUN_NOT_TERMINAL`）。它延续前驱运行的工作目录——这是允许这样做的第三条也是最后一条路径，与重试和恢复检查点并列——因为 CLI apply 路径的验证重跑由检查点驱动。审计中间件以 **required** 持久性记录变更（与重试/取消同类）。
 
 返回：
 
@@ -1214,7 +1220,7 @@ POST /api/runs/{id}/resume-checkpoint  # CLI resume from .oxo-flow/checkpoint.js
 ```
 `clean` **仅限终态运行，且 Web 界面绝不可覆盖这一限制**：它会删除运行工作目录中工作流声明的输出，而端点以 `--force` 启动 CLI（不加时 `clean` 默认为 dry-run 列表），因此安全守卫由 Web 层自行完成。非终态运行（`queued`、`running`、`paused`）返回 `409 RUN_NOT_TERMINAL`（与 retry 相同的错误码与结构）；终态运行若其工作目录当前被**另一个**活跃运行占用（retry / resume-checkpoint / apply-repair 后继复用前驱的工作目录，因此在该后继活跃期间前驱被拒绝），或被持有工作目录锁的活跃非 Web `oxo-flow` 进程占用，同样返回该 `409`。若启动的 CLI 仍报告工作目录已锁定（某个 `run` 在预检与启动之间取得了锁），该拒绝也会映射为同一个结构化 `409 RUN_NOT_TERMINAL`，而不是带非零 `exit_code` 的 `200`。终态且空闲的运行返回 `200`，并回显 CLI 输出。
 
-`resume-checkpoint` 通过一个**新**运行行原地继续未完成的运行（可选 `{"max_jobs": 2}`）。它启动 CLI 的 `resume`，通过原集群运行记录的 profile，重新连接检查点中记录的调度器作业：等待活跃作业并采纳已验证成功。端点有意不传 `--abandon-jobs`，因此 Web 界面绝不会取消记录的作业；如果记录了未结算作业且没有可用 profile，启动的恢复会失败关闭（该行以 `failed` 结束），而不是重复工作。两者都像其他运行端点一样检查所有权。
+`resume-checkpoint` 通过一个**新**运行行原地继续未完成的运行（可选 `{"max_jobs": 2}`；配额计费使用该宽度，省略时为 `1`——见[配额](#quota)）。它启动 CLI 的 `resume`，通过原集群运行记录的 profile，重新连接检查点中记录的调度器作业：等待活跃作业并采纳已验证成功。端点有意不传 `--abandon-jobs`，因此 Web 界面绝不会取消记录的作业；如果记录了未结算作业且没有可用 profile，启动的恢复会失败关闭（该行以 `failed` 结束），而不是重复工作。两者都像其他运行端点一样检查所有权。
 
 ## Webhooks {#webhooks}
 
@@ -1255,11 +1261,28 @@ PUT  /api/quota           # update limits (admin-only; personal mode bypasses ad
 
 `PUT /api/quota` 接受 `{ max_concurrent_runs, max_total_threads, max_total_memory_mb, max_runs_per_day }`——四个字段均必填（服务端不应用默认值）。限制通过存储后端持久化（单例行），因此重启后存活并适用于每个实例；无存储运行的服务器上，更新仅在进程内生效。用量在 `GET /api/quota` 可见（`{ enabled, limits: {…}, usage: { active_runs, used_threads, used_memory_mb, runs_today } }`），读取自持久计数器。`runs_today` 是滚动 24 小时窗口，在下次准入时惰性重启（重启不会重置它）。每条终态路径（completed/failed/cancelled）都幂等释放运行预留；运行行已终态或缺失的预留在服务器启动时回收。
 
+**一次运行被计费的资源（峰值并发需求，issue #1720）。** 运行的线程与内存计费按它实际能**同时**消耗的量计算，而不是每条规则声明之和。需求在**有效配置**上计算——与 CLI 相同的预检顺序，且在克隆上执行，请求的配置不会被修改：`[defaults]` 的 `threads` / `memory` 填入每条两者皆未声明的规则，fan-out 构造（`[[pairs]]` / `[[sample_groups]]` / `[[values]]`、scatter、transform、`input_groups`、`output_pattern`、`expand_inputs`）用与 CLI 相同的 `expand_wildcards()` 展开，因此 DAG、峰值和自动宽度反映运行实际执行的**实例**——一条 50 样本规则是 50 个独立实例，而非一条模板规则。在准入时展开会读取磁盘（暂存目录不含数据文件：`input_groups`、`transform.split.glob`，以及 `when` 中的 `file_exists` 等运行期文件原子）、投影的 fan-out 超出引擎组合上限（`MAX_COMBINATIONS`，100 000）、设置了 `when_workdir`、展开失败、残留延迟的 `output_pattern` 消费方（仅在运行时由发现文件实例化），或展开后规则为空时，跳过展开，改为按已应用默认值的模板 DAG 计费。
+
+需求是启动的 CLI 在并发宽度下的并发需求上界：对每条规则，取它自身加上 DAG 中与之不可比（既不依赖它、也不被它依赖）的规则中最大的 `width − 1` 条，按线程数与声明内存（通过 `effective_memory()`）独立计算；所有规则中最大的和即峰值。串行链无论宽度多大都只计单条规则的最大声明；相互独立的规则计最大的 `width` 条；并行分支上的两条重规则在 `width = 2` 时也可能重叠，因而都计入。`width` 是启动的 CLI 真正使用的并发度：请求携带的 `max_jobs`（`n` → `n`，并像 CLI 一样受 `[resource_budget] max_jobs` 封顶；`0` → 与 `run -j 0` 解析出、`dry-run` 打印的相同自动宽度，由展开后的 DAG 与主机 cgroup 感知的 CPU 数计算，并受 `[resource_budget] max_threads` / `max_jobs` 封顶），创建时省略 `max_jobs` 则为端点的默认 **4**（解析后的默认值，启动的 CLI 本地与远程均以 `-j 4` 运行——见[创建运行](#create-run)）。重试和 apply-repair 启动时不带 `-j`（宽度 1）；`resume-checkpoint` 使用 `max_jobs.unwrap_or(1)`。静态 `when` 门控关闭的规则被排除（与运行计划相同的谓词，包括花括号形式 `{config.<key>}`；`{sample}` 等逐实例占位符绝不会被视为门控关闭）。无法构建 DAG 的工作流回退为全部规则之和。随后计费按本机实际可运行量封顶——cgroup 感知的 CPU 数与内存上限（`detect_system_limits()`）——因为引擎本就会按主机封顶：每条规则声明 `threads = 32`、`memory = "200G"` 的 3 规则串行链计 32 线程（受本机封顶）/ 200 GB，而不是 `96` 线程 / `600 GB`。未封顶的峰值单独保留为运行的声明资源上限（见[声明资源强制](#declared-resource-enforcement)），因此可能比 Web 服务器更大的集群主机仍能收到完整声明。
+
+超限准入返回 `429`，携带全部四个结构化字段：
+
+```json
+{
+  "code": "QUOTA_EXCEEDED",
+  "message": "Quota exceeded: Thread limit would be exceeded: 64+10 > 64 — see /api/quota for limits",
+  "detail": "This run is charged 10 threads / 24576 MB (peak concurrent demand at width 4, bounded by this machine's limits: 16 CPUs, 65536 MB memory).",
+  "suggestion": "Raise the per-user quota (admin: PUT /api/quota) or lower the run's max_jobs / declared threads, or wait for an active run to finish."
+}
+```
+
+`detail` 说明被计费的数值、计算峰值时采用的宽度，以及计费所依据的本机检测上限（内存未知的主机显示 `memory unknown`），Web 编辑器会把整个错误显示为编辑器顶部的可关闭提示条（见[在 Web 画布上构建工作流](../how-to/web-editor.md#validation-dry-run-run)）。
+
 ### 声明资源强制 {#declared-resource-enforcement}
 
 声明资源不仅计数，还会强制执行：
 
-- **内存，Linux 本地运行：** 工作流声明内存时（`[rules.resources] memory` 或已弃用的逐规则 `memory`），执行器按运行声明总量对启动的 CLI 和每个规则子进程安装 `RLIMIT_DATA`（设 512 MB 下限以便引擎自身启动）。超过上限分配内存的进程会分配失败，规则死亡、运行失败——这是可观察拒绝，而不是建议性超额。未声明内存的运行没有可强制的内容。
+- **内存，Linux 本地运行：** 工作流声明内存时（`[rules.resources] memory` 或已弃用的逐规则 `memory`），执行器按运行的**峰值并发声明内存**对启动的 CLI 和每个规则子进程安装 `RLIMIT_DATA`——即[配额](#quota)中描述的峰值并发需求，不受 Web 主机封顶（issue #1720）——并设 512 MB 下限以便引擎自身启动。超过上限分配内存的进程会分配失败，规则死亡、运行失败——这是可观察拒绝，而不是建议性超额。上限按原值转发、不按主机封顶，因此声明内存超过本机的规则仍得到完整声明（主机小于声明时由操作系统自身的内存限制兜底）。未声明内存的运行没有可强制的内容。
 - **操作者全局 CPU/进程上限（Web 启动路径，Linux）：** 在声明内存上限之外，Web 启动路径可对启动的 CLI（及其整个进程树）安装两个操作者全局 `pre_exec` 限制，通过服务器环境而非工作流配置：
 
   - `OXO_FLOW_WEB_RLIMIT_CPU_SECS`——`RLIMIT_CPU`，单位为 CPU 秒。
@@ -1268,7 +1291,7 @@ PUT  /api/quota           # update limits (admin-only; personal mode bypasses ad
   两者默认未设置，`0`（或任何无法解析的值）表示“不安装”——除非操作者主动启用，否则不改变任何内容，因此拼写错误绝不会静默禁用上限。超过 `RLIMIT_CPU` 的进程会收到 `SIGXCPU`（然后 `SIGKILL`），因此失控规则可观察地失败，而不是钉住服务器核心。`RLIMIT_NPROC` 统计服务器真实 uid 拥有的**每个**进程，而不仅是此运行的进程树——应设为远高于服务器稳态进程数（它是 fork 炸弹后备，不是逐运行配额）。两者仅限 Linux；非 Linux 上安装为 no-op。
 - **子进程环境允许列表（本地 Web 启动路径）：** 启动的 CLI 不再继承服务器环境。Web 启动路径复用引擎自己的规则 shell 策略（`apply_rule_env_allowlist`），因此子进程只能看到 `PATH`/`HOME`/`LANG`/`LC_*`、引擎的非敏感配置项（如 `OXO_FLOW_TMPDIR`、`OXO_FLOW_MODULE_CACHE`、`OXO_FLOW_STRICT_PLACEHOLDERS`、`OXO_FLOW_MANIFEST_HASH_MAX_BYTES`、`OXO_FLOW_BIN`）和显式声明的透传名称——绝不会看到 `DATABASE_URL`、`OXO_FLOW_MASTER_KEY`、提供商密钥或 MCP 令牌。透传契约端到端复现：服务器同时转发 `OXO_FLOW_ENV_PASSTHROUGH` 列表和具名变量本身，因此 CLI 子进程的规则 shell 重新准入的值与操作者直接 `oxo-flow run` 看到的完全相同。这与本地执行器早已应用于规则 shell 的策略相同，因此 Web 路径不再是较弱的界面。
 - **其他平台：** Darwin 以 `EINVAL` 拒绝 `RLIMIT_DATA`/`RLIMIT_AS` 变更；因此本地上限仍仅为建议性（配额计数器仍适用）。可移植强制的后续跟踪 issue 另述。
-- **远程（集群）运行：** 本地进程树 rlimit 无法传到集群主机，因此远程包装器改为将声明上限作为引擎 flags 转发——`--max-memory <MB>` 和 `--max-threads <n>`，仅在工作流声明时发出（`0`/未设置时远程自动检测，与未声明任何内容的本地运行完全一致）。在集群主机上，它们驱动引擎调度器 `ResourcePool` 和 `check_budget_feasibility` 门禁，因此需求超过声明总量的规则在调度前硬失败。机制与本地 Linux 运行不同（rlimit 对调度器预算），但两者限制相同的声明总量；远程路径还应用线程上限，而本地 Web 路径不应用（引擎在本地自动检测）。
+- **远程（集群）运行：** 本地进程树 rlimit 无法传到集群主机，因此远程包装器改为将声明上限作为引擎 flags 转发——`--max-memory <MB>` 和 `--max-threads <n>`，仅在工作流声明时发出（`0`/未设置时远程自动检测，与未声明任何内容的本地运行完全一致）。转发的是**未封顶的峰值并发需求**（issue #1720）：绝不按 Web 主机的机器规格封顶，也绝不低于单条最大规则的声明（集群主机可能比 Web 服务器更大）。在集群主机上，它们驱动引擎调度器 `ResourcePool` 和 `check_budget_feasibility` 门禁，因此需求超过声明峰值的规则在调度前硬失败。机制与本地 Linux 运行不同（rlimit 对调度器预算），但两者限制相同的声明峰值；远程路径还应用线程上限，而本地 Web 路径不应用（引擎在本地自动检测）。
 
 ### 租户隔离与运行沙箱 {#tenant-isolation-and-the-run-sandbox}
 

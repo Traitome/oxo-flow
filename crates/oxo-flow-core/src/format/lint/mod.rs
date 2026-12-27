@@ -99,20 +99,20 @@ pub fn lint_format(
         // are included — `transform.map` executes even though the rule
         // declares no outputs of its own.
         // "Can never run" is a gate verdict, not a literal-string match
-        // (#739): a gate that evaluates false under the current [config]
+        // (#739): a gate that is decided false under the current [config]
         // means the rule never executes and W019/W024's run-time
         // consequences are moot — the same call the input-existence gate
-        // above makes (#493). Conditions referencing wildcards or
-        // `{meta.*}` columns bake per instance and stay conservatively
-        // checkable here, matching deep_check's raw-config guard.
+        // above makes (#493). The shared `condition_statically_disabled`
+        // probe (issue #1717) accepts braced `{config.<key>}` operands while
+        // keeping wildcard/`{meta.*}`/other placeholder-dependent gates
+        // conservatively live, so lint, validate, deep_check and the
+        // scientific preflight agree on what "statically off" means.
         let can_never_run = rule.when.as_deref().is_some_and(|when| {
-            !when.contains('{')
-                && !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                    when,
-                    &config.config,
-                    &std::collections::HashMap::new(),
-                    config.base_dir(),
-                )
+            crate::executor::process::condition_statically_disabled(
+                when,
+                &config.config,
+                config.base_dir(),
+            )
         });
         let has_dependents = dag
             .as_ref()

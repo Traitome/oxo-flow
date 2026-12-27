@@ -74,7 +74,7 @@ pub enum AlertLevel {
     Info,
     /// Warn: memory >80%, disk >85%, step slow
     Warn,
-    /// Alert: predicted OOM, known error pattern. Auto-pause + suggest
+    /// Alert: predicted OOM, known error pattern. Advisory + suggest
     Alert,
     /// Critical: actual OOM, disk full, crash. Diagnose + one-click retry
     Critical,

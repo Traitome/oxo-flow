@@ -1367,10 +1367,9 @@ fn collect_static_env_spec_issues(
     let mut resolver: Option<oxo_flow_core::environment::EnvironmentResolver> = None;
     for rule in &cfg.rules {
         if rule.when.as_deref().is_some_and(|when| {
-            !oxo_flow_core::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+            oxo_flow_core::executor::process::condition_statically_disabled(
                 when,
                 &cfg.config,
-                &std::collections::HashMap::new(),
                 Some(workflow_dir),
             )
         }) {

@@ -127,6 +127,48 @@ fn emit_plan_warning(
     warnings.push(warning);
 }
 
+/// Render a bound fan-out value as a quoted `when` literal: single-quoted
+/// unless the value contains `'`, in which case double-quoted. The wrapper
+/// quote is escaped by DOUBLING it — the evaluator's `strip_quotes` undoes
+/// exactly this (#537: a value containing both quote types used to be
+/// double-quoted with its inner `"` raw, breaking the predicate for every
+/// later resume/re-check).
+fn render_quoted_when_literal(value: &str) -> String {
+    let rendered = crate::executor::process::render_wildcard_value(value);
+    if rendered.contains('\'') {
+        format!("\"{}\"", rendered.replace('"', "\"\""))
+    } else {
+        format!("'{}'", rendered.replace('\'', "''"))
+    }
+}
+
+/// Matches a bare `{<name>}` placeholder whose name is word characters only
+/// — the same grammar as [`crate::wildcard::extract_wildcards`] — for baking
+/// `input_groups` instance bindings into `when`. Namespaced tokens
+/// (`input_group.x`, `meta.x`, `config.x`, `wildcard.x`) contain a dot and
+/// never match, so an unknown `{input_group.<name>}` stays visible to the
+/// residual-reference check.
+static INSTANCE_PLACEHOLDER_RE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\{(\w+)\}").expect("valid instance placeholder regex")
+    });
+
+/// If the `wildcard.<key>` match at `start..end` is the whole braced
+/// token `{wildcard.<key>}` (optional whitespace inside the braces, e.g.
+/// `{ wildcard.k }`), return the full brace span. The caller has already
+/// ruled out quoted literals, so braces here are placeholders.
+fn braced_wildcard_token_span(when: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    let prefix = when[..start].trim_end();
+    let open = prefix.strip_suffix('{')?;
+    let suffix = &when[end..];
+    let trimmed = suffix.trim_start();
+    if !trimmed.starts_with('}') {
+        return None;
+    }
+    let token_end = end + (suffix.len() - trimmed.len()) + '}'.len_utf8();
+    Some((open.len(), token_end))
+}
+
 impl WorkflowConfig {
     /// Expand rules that contain pair or group wildcards into concrete instances.
     ///
@@ -183,13 +225,33 @@ impl WorkflowConfig {
     /// instance's own bindings, so the execution-time re-check re-evaluates
     /// the same per-instance verdict without a wildcard context.
     ///
-    /// - `wildcard.<key>` as a comparison operand → the bound value as a
-    ///   quoted literal (the evaluator compares literals properly).
-    /// - a bare `wildcard.<key>` (truthiness position) → the literal
-    ///   `true`/`false` for the bound value.
-    /// - keys absent from the combo are left untouched: they were
-    ///   non-decisive for a kept instance, and the strict unbound→false
-    ///   semantics at execution mirror the expansion-time verdict.
+    /// Both spellings are recognized: bare `wildcard.<key>` and the braced
+    /// placeholder `{wildcard.<key>}` (issue #1717; optional whitespace
+    /// inside the braces such as `{ wildcard.k }`). Braced tokens are
+    /// treated as a unit — the braces are part of the token span, the
+    /// operator context is read from text outside the braces, and an
+    /// unbound braced token is left exactly as written (the evaluator
+    /// normalizes it and an absent key decides false, like the bare form).
+    ///
+    /// Context rules (bound values only):
+    ///
+    /// - comparison operand (`==`, `!=`, `>=`, `<=`, `>`, `<` on either
+    ///   side) → the bound value as a quoted literal (the evaluator
+    ///   compares literals properly),
+    /// - `len(<operand>)` → the bound value as a quoted literal, so the
+    ///   evaluator's `len(...)` counts the value's characters instead of
+    ///   the word `true`/`false`,
+    /// - any other position (standalone, after `!`, inside `&&`/`||`) →
+    ///   the literal `true`/`false` for the bound value.
+    ///
+    /// A match that starts or ends inside a single- or double-quoted
+    /// literal (quote state tracked with the evaluator's own
+    /// [`QuoteState`](crate::executor::process::QuoteState), including
+    /// escaped quotes) is left byte-for-byte untouched and is not part of
+    /// any replacement — `'wildcard.sample'` inside quotes is data, not a
+    /// reference. Keys absent from the combo are left untouched: they were
+    /// non-decisive for a kept instance, and the strict unbound→false
+    /// semantics at execution mirror the expansion-time verdict.
     ///
     /// Without this, the strict missing-key semantics added to the `when`
     /// evaluator would veto every fan-out instance at execution time (no
@@ -203,48 +265,139 @@ impl WorkflowConfig {
         // with `=`/`!` (which are not comparison operators here).
         const OPS: &[&str] = &[">=", "<=", "==", "!=", ">", "<"];
 
+        let bytes = when.as_bytes();
+        let mut quote = crate::executor::process::QuoteState::default();
+        let mut quote_pos = 0usize;
+        let advance_quote =
+            |quote: &mut crate::executor::process::QuoteState, from: usize, to: usize| {
+                for i in from..to {
+                    quote.advance(bytes, i);
+                }
+            };
+
         let mut result = String::with_capacity(when.len());
         let mut cursor = 0usize;
         for cap in WHEN_WILDCARD_REF_RE.captures_iter(when) {
             let m = cap.get(0).expect("full match");
             let key = cap.get(1).expect("key group").as_str();
             let (start, end) = (m.start(), m.end());
-            result.push_str(&when[cursor..start]);
 
-            // Non-space context around the token decides its position.
-            let after = when[end..]
-                .find(|c: char| !c.is_whitespace())
-                .map(|i| &when[end + i..])
-                .unwrap_or_default();
-            let before = when[..start].trim_end();
+            advance_quote(&mut quote, quote_pos, start);
+            let starts_in_quote = quote.in_quote();
+            advance_quote(&mut quote, start, end);
+            quote_pos = end;
+            // Inside a quoted literal the text is data, not a reference:
+            // leave it untouched and let the cursor pick it up verbatim.
+            if starts_in_quote || quote.in_quote() {
+                continue;
+            }
+
+            // Braced token: `{wildcard.<key>}` with optional whitespace
+            // inside the braces; the braces are part of the token span.
+            let braced_span = braced_wildcard_token_span(when, start, end);
+            let (token_start, token_end) = braced_span.unwrap_or((start, end));
+            result.push_str(&when[cursor..token_start]);
+
+            // Non-space context around the token (outside any braces)
+            // decides its position.
+            let after = when[token_end..].trim_start();
+            let before = when[..token_start].trim_end();
+            let in_len = before.ends_with("len(") && after.starts_with(')');
+            let in_comparison = OPS
+                .iter()
+                .any(|op| after.starts_with(op) || before.ends_with(op));
 
             match combo.get(key) {
-                // Comparison operand → quoted literal of the bound value.
-                Some(value)
-                    if OPS
-                        .iter()
-                        .any(|op| after.starts_with(op) || before.ends_with(op)) =>
-                {
-                    let rendered = crate::executor::process::render_wildcard_value(value);
-                    // #537: escape the wrapper quote by DOUBLING it — the
-                    // evaluator's strip_quotes undoes exactly this. A value
-                    // containing both quote types used to be double-quoted
-                    // with its inner `"` raw, breaking the predicate for
-                    // every later resume/re-check.
-                    if rendered.contains('\'') {
-                        result.push_str(&format!("\"{}\"", rendered.replace('"', "\"\"")));
-                    } else {
-                        result.push_str(&format!("'{}'", rendered.replace('\'', "''")));
-                    }
+                // Comparison / len operand → quoted literal of the value.
+                Some(value) if in_len || in_comparison => {
+                    result.push_str(&render_quoted_when_literal(value));
                 }
-                // Bare truthiness position → literal true/false.
+                // Truthiness position → literal true/false.
                 Some(value) => {
                     let truthy = !value.is_empty() && value != "false" && value != "0";
                     result.push_str(if truthy { "true" } else { "false" });
                 }
-                // Unbound: leave the token for the strict execution-time
-                // evaluator (false — same verdict as expansion).
-                None => result.push_str(&when[start..end]),
+                // Unbound: leave the token (braced or bare) for the strict
+                // execution-time evaluator (false — same verdict as
+                // expansion).
+                None => result.push_str(&when[token_start..token_end]),
+            }
+            cursor = token_end;
+        }
+        result.push_str(&when[cursor..]);
+        result
+    }
+
+    /// Per-instance `{<name>}` placeholder substitution for `when`
+    /// expressions in `input_groups` fan-out (issue #1717): the instance
+    /// map binds the group key and `keep` wildcards under bare names
+    /// (`{sample}`, `{lane}`), and the generic `expand_group_text` pass
+    /// would splice them unquoted — `{sample} == 'S1'` would become
+    /// `S1 == 'S1'`, which the symmetric, fail-closed evaluator decides
+    /// false. This baker applies the same context rules as
+    /// [`Self::bake_wildcard_when`]:
+    ///
+    /// - comparison operand (`==`, `!=`, `>=`, `<=`, `>`, `<` on either
+    ///   side) or `len(<operand>)` → the value as a quoted literal,
+    /// - any other position (standalone, after `!`, inside `&&`/`||`) →
+    ///   the literal `true`/`false` for the value.
+    ///
+    /// Names absent from `instance_map` (e.g. `{threads}`) and namespaced
+    /// tokens (`{input_group.x}`, `{meta.x}`, `{config.x}`, `{wildcard.x}` —
+    /// all contain a dot and do not match the `\w+` placeholder grammar)
+    /// are left byte-for-byte untouched. Matches inside quoted literals are
+    /// data and left untouched, using the evaluator's own [`QuoteState`]
+    /// (including escaped quotes).
+    pub(crate) fn bake_instance_placeholders_when(
+        when: &str,
+        instance_map: &crate::wildcard::WildcardValues,
+    ) -> String {
+        const OPS: &[&str] = &[">=", "<=", "==", "!=", ">", "<"];
+
+        let bytes = when.as_bytes();
+        let mut quote = crate::executor::process::QuoteState::default();
+        let mut quote_pos = 0usize;
+        let advance_quote =
+            |quote: &mut crate::executor::process::QuoteState, from: usize, to: usize| {
+                for i in from..to {
+                    quote.advance(bytes, i);
+                }
+            };
+
+        let mut result = String::with_capacity(when.len());
+        let mut cursor = 0usize;
+        for cap in INSTANCE_PLACEHOLDER_RE.captures_iter(when) {
+            let m = cap.get(0).expect("full match");
+            let name = cap.get(1).expect("name group").as_str();
+            let (start, end) = (m.start(), m.end());
+
+            advance_quote(&mut quote, quote_pos, start);
+            let starts_in_quote = quote.in_quote();
+            advance_quote(&mut quote, start, end);
+            quote_pos = end;
+            if starts_in_quote || quote.in_quote() {
+                continue;
+            }
+            let Some(value) = instance_map.get(name) else {
+                continue;
+            };
+            result.push_str(&when[cursor..start]);
+
+            // Non-space context around the token decides its position.
+            let after = when[end..].trim_start();
+            let before = when[..start].trim_end();
+            let in_len = before.ends_with("len(") && after.starts_with(')');
+            let in_comparison = OPS
+                .iter()
+                .any(|op| after.starts_with(op) || before.ends_with(op));
+
+            if in_len || in_comparison {
+                // Comparison / len operand → quoted literal of the value.
+                result.push_str(&render_quoted_when_literal(value));
+            } else {
+                // Truthiness position → literal true/false.
+                let truthy = !value.is_empty() && value != "false" && value != "0";
+                result.push_str(if truthy { "true" } else { "false" });
             }
             cursor = end;
         }
@@ -292,17 +445,7 @@ impl WorkflowConfig {
             match row.and_then(|r| r.get(column)) {
                 // Comparison operand → quoted literal of the metadata value.
                 Some(value) if in_comparison => {
-                    let rendered = crate::executor::process::render_wildcard_value(value);
-                    // #537: escape the wrapper quote by DOUBLING it — the
-                    // evaluator's strip_quotes undoes exactly this. A value
-                    // containing both quote types used to be double-quoted
-                    // with its inner `"` raw, breaking the predicate for
-                    // every later resume/re-check.
-                    if rendered.contains('\'') {
-                        result.push_str(&format!("\"{}\"", rendered.replace('"', "\"\"")));
-                    } else {
-                        result.push_str(&format!("'{}'", rendered.replace('\'', "''")));
-                    }
+                    result.push_str(&render_quoted_when_literal(value));
                 }
                 // Bare truthiness position → literal true/false.
                 Some(value) => {
@@ -2368,7 +2511,13 @@ impl WorkflowConfig {
                 );
             }
             for rule in pending_input_groups {
-                let instances = self.expand_input_groups_rule(&rule, &producer_outputs)?;
+                let instances = self.expand_input_groups_rule(
+                    &rule,
+                    &producer_outputs,
+                    &config_values,
+                    &when_pending_outputs,
+                    &producer_index,
+                )?;
                 let mut expanded_names = Vec::new();
                 for instance in instances {
                     if !seen_names.insert(instance.name.clone()) {
@@ -2849,6 +2998,9 @@ impl WorkflowConfig {
         &mut self,
         rule: &Rule,
         producer_outputs: &[String],
+        config_values: &HashMap<String, toml::Value>,
+        when_pending_outputs: &[String],
+        producer_index: &ProducerIndex,
     ) -> Result<Vec<Rule>> {
         if rule.input_groups.len() > 1 {
             return Err(OxoFlowError::Validation {
@@ -3378,15 +3530,20 @@ impl WorkflowConfig {
                 expand_group_text(s, &instance_map, &group_lists)
             });
             // Per-instance `when` filtering (snakemake-style DAG morphing):
-            // wildcard references bake like the pair/group branches;
-            // `{input_group.*}` and bare `{sample}`-style placeholders
-            // resolve from the instance map.
+            // wildcard references bake like the pair/group branches; bare
+            // `{sample}`-style instance placeholders bake as quoted literals
+            // (comparison / `len(...)` operand) or `true`/`false`
+            // (truthiness) BEFORE the generic group text expansion, which
+            // would otherwise splice them unquoted; `{input_group.*}` still
+            // resolves here for known names, and an unknown
+            // `{input_group.<name>}` survives to the residual check below.
             if let Some(ref when) = rule.when {
                 let baked = if when.contains("wildcard.") {
                     Self::bake_wildcard_when(when, &instance_map)
                 } else {
                     when.clone()
                 };
+                let baked = Self::bake_instance_placeholders_when(&baked, &instance_map);
                 expanded.when = Some(expand_group_text(&baked, &instance_map, &group_lists));
             }
             // Per-instance `{meta.<column>}` substitution (issue #227 item
@@ -3462,6 +3619,78 @@ impl WorkflowConfig {
                         "fix the wildcard name, or add it to the input_groups pattern".to_string(),
                     ),
                 });
+            }
+
+            // Per-instance `when` gate (snakemake-style DAG morphing) — the
+            // same contract as the pair/group/values branches: an instance
+            // whose baked condition is decided false at plan time never
+            // enters the DAG. Gated on the authored condition referencing
+            // THIS instance's bindings (`wildcard.*`, `{meta.*}`, or a bare
+            // `{<name>}` bound in the instance map) so a pure config gate
+            // keeps the execution-time flow, exactly like the shared
+            // `instance_when_decision` predicate does for the other fan-out
+            // branches.
+            let per_instance_when = rule.when.as_deref().is_some_and(|when| {
+                when.contains("wildcard.")
+                    || when.contains("{meta.")
+                    || INSTANCE_PLACEHOLDER_RE
+                        .captures_iter(when)
+                        .any(|cap| instance_map.contains_key(&cap[1]))
+            });
+            if per_instance_when && let Some(ref when) = expanded.when {
+                let when_context = Self::expansion_when_context(&instance_map);
+                // Resolve relative runtime-reader paths against the run
+                // workdir when known, falling back to the workflow root
+                // (mirrors `instance_when_decision`).
+                let eval_workdir = self.when_workdir.as_deref().or(self.base_dir.as_deref());
+                let survives = crate::executor::process::evaluate_condition_with_wildcards_and_base_dir_deferring(
+                    when,
+                    config_values,
+                    &when_context,
+                    eval_workdir,
+                    self.base_dir.as_deref(),
+                    None,
+                );
+                if !survives {
+                    // Record the dropped instance's would-be outputs so a
+                    // consumer's `expand_inputs` does not bake dead literals
+                    // (#882): expanded exactly like the instance's own
+                    // `output` (instance map + `{input_group.*}` lists), so
+                    // the dropped path matches the consumer's baked literal.
+                    let skipped: Vec<String> = rule
+                        .output
+                        .to_vec()
+                        .into_iter()
+                        .map(|p| expand_group_text(&p, &instance_map, &group_lists))
+                        .collect();
+                    self.when_skipped_outputs.extend(skipped);
+                    let runtime_paths =
+                        crate::executor::process::plan_time_runtime_file_dependencies_detailed(
+                            when,
+                            config_values,
+                            &when_context,
+                            eval_workdir,
+                            self.base_dir.as_deref(),
+                            when_pending_outputs,
+                            None,
+                        )
+                        .unwrap_or_default();
+                    if !runtime_paths.is_empty() && self.plan_warnings.len() < MAX_PLAN_WARNINGS {
+                        let warning = self.build_instance_when_warning(
+                            rule,
+                            &instance_map,
+                            &runtime_paths,
+                            WarningPhase::Plan,
+                            producer_index,
+                        );
+                        emit_plan_warning(
+                            &mut self.plan_warnings,
+                            &mut self.plan_warning_seen,
+                            warning,
+                        );
+                    }
+                    continue;
+                }
             }
 
             // Readiness attribution (issue #63): the group key is the
@@ -4330,7 +4559,12 @@ impl WorkflowConfig {
     /// path (issue #1210), so `env list`/`env check` and execution share one
     /// semantics instead of two.
     pub fn resolve_environment(&self, rule: &Rule) -> Option<EnvironmentSpec> {
-        effective_rule_environment(&self.env_groups, self.defaults.environment.as_ref(), rule)
+        effective_rule_environment(
+            &self.env_groups,
+            self.defaults.environment.as_ref(),
+            rule,
+            &self.config,
+        )
     }
 }
 
