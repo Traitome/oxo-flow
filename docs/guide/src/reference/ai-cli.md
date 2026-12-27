@@ -668,7 +668,11 @@ Every AI interaction is logged to `.oxo-flow/ai_sessions/` for audit and debuggi
   cancellation, client disconnect) persists `outcome: "Failed"` with an
   `error` reason and the accumulated transcript/usage — the record you need
   for a post-mortem instead of an empty directory. Successful runs archive
-  `outcome: "Success"`. Across every agent-loop surface (CLI and web) the
+  `outcome: "Success"`. A client disconnect on a streaming web route
+  (`POST /api/chat/send`, `POST /api/ai/translate/stream`) cancels the agent
+  loop and archives exactly one `Failed` record with the reason
+  `cancelled by caller` (issue #1782), so the paid rounds already spent are
+  never left without a post-mortem. Across every agent-loop surface (CLI and web) the
   archived `error`/reason is the sanitized attribution category (no endpoint
   URL or upstream body; a failed tool call keeps its own actionable message,
   never a transport URL) — the full provider error stays on the server log at

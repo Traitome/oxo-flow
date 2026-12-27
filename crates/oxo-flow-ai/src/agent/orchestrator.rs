@@ -224,6 +224,20 @@ impl Orchestrator {
 
             session.add_usage(&response.usage);
 
+            // A client disconnect can land while the provider call is in
+            // flight. The paid usage above is kept, but the response is not
+            // acted on (no tool runs, no validation, no success archive):
+            // the run is archived as cancelled right here, the same exit
+            // every other cancel point uses.
+            if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+                return Err(cancelled_error(
+                    session,
+                    &messages,
+                    tool_call_records,
+                    modifications,
+                ));
+            }
+
             // Handle tool calls from the model
             if let Some(tool_calls) = &response.tool_calls
                 && !tool_calls.is_empty()

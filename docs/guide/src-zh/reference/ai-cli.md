@@ -433,7 +433,7 @@ token 效率：内嵌数据**绝不整体加入 LLM 上下文**。只注入按�
 
 ### 归档保证 {#archive-guarantees}
 
-- **失败也归档。** 中止运行（提供方错误、轮次上限、取消、客户端断开）持久化 `outcome: "Failed"`、`error` 原因和累积转录/用量——事后分析所需记录，而非空目录。成功运行归档 `outcome: "Success"`。在所有 agent 循环界面（CLI 与 Web）上，归档的 `error`/原因均为脱敏后的归因类别（不含端点 URL 或上游响应体；失败的工具调用保留其自身的可操作消息，绝不携带传输 URL）——完整提供方错误仅留在服务端 DEBUG 日志，会话归档写入失败会记录 WARN。对于 CLI 分析界面（`ai explain`、`ai recover`、`validate --ai`、`dry-run --ai`、`lint --ai`、`debug --ai`），会话携带工作流路径和对话记录（issue #1697）——每次实际交换的 assistant 回答都按顺序归档（issue #1736）：普通 `explain`、`recover`、`validate --ai`、`lint --ai`、`dry-run --ai` 与 `debug --ai` 为 `[system, user, assistant]`；explain 重试成功与 recover 纠正路径为 `[system, user, assistant, user, assistant]`。
+- **失败也归档。** 中止运行（提供方错误、轮次上限、取消、客户端断开）持久化 `outcome: "Failed"`、`error` 原因和累积转录/用量——事后分析所需记录，而非空目录。成功运行归档 `outcome: "Success"`。流式 Web 路由（`POST /api/chat/send`、`POST /api/ai/translate/stream`）上的客户端断开会取消 agent 循环并恰好归档一条原因为 `cancelled by caller` 的 `Failed` 记录（issue #1782），已花费的轮次绝不会失去事后记录。在所有 agent 循环界面（CLI 与 Web）上，归档的 `error`/原因均为脱敏后的归因类别（不含端点 URL 或上游响应体；失败的工具调用保留其自身的可操作消息，绝不携带传输 URL）——完整提供方错误仅留在服务端 DEBUG 日志，会话归档写入失败会记录 WARN。对于 CLI 分析界面（`ai explain`、`ai recover`、`validate --ai`、`dry-run --ai`、`lint --ai`、`debug --ai`），会话携带工作流路径和对话记录（issue #1697）——每次实际交换的 assistant 回答都按顺序归档（issue #1736）：普通 `explain`、`recover`、`validate --ai`、`lint --ai`、`dry-run --ai` 与 `debug --ai` 为 `[system, user, assistant]`；explain 重试成功与 recover 纠正路径为 `[system, user, assistant, user, assistant]`。
 - **写入防崩溃。** 每会话序列化到同目录临时兄弟文件并原子 rename，并发读者（或 `oxo-flow ai` 状态扫描）始终看到完整 JSON，不会看到部分写入。
 - **新归档绝不清理。** 每目录保留最新 200 个会话，但十分钟内文件豁免：几秒前归档的运行——或运营者正在检查的会话——绝不会被并发写入者轮转掉。
 - **测试进程不触碰运营者归档。** 单测完全跳过会话写入；集成测试将 `OXO_FLOW_AI_SESSION_DIR` 指向 scratch。共享 HPC 家目录或只读项目树可设置此变量重定位归档：

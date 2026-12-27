@@ -374,6 +374,7 @@ async fn generate_with_candidates(
     agent: &dyn oxo_flow_ai::agent::Agent,
     intent: &str,
     candidates: &[AiProvider],
+    cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<GeneratedPipeline, GenerationFailure> {
     let mut attempts: Vec<ProviderAttempt> = Vec::new();
     let mut last_failure = "no provider was attempted".to_string();
@@ -411,7 +412,15 @@ async fn generate_with_candidates(
             candidate.clone(),
             oxo_flow_ai::config::default_max_retries(),
         );
-        match orchestrator.execute(agent, &ctx).await {
+        // The cancel flag is the streaming route's client-disconnect signal
+        // (#1782): a dropped SSE stream flips it and the orchestrator stops
+        // at its next cancel point, archiving `cancelled by caller` instead
+        // of burning paid rounds nobody reads. `ToolError` is billed, so
+        // the Err arm below stops the fallback chain after a cancel.
+        match orchestrator
+            .execute_with_sink(agent, &ctx, None, cancel)
+            .await
+        {
             Ok(outcome) if outcome.success && outcome.content.is_some() => {
                 // Failures archive themselves inside the orchestrator; the
                 // successful generation is returned here, so the web layer
@@ -509,6 +518,7 @@ pub async fn translate_intent(
     intent: &str,
     data_summary: Option<&str>,
     templates: &[String],
+    cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<TranslateResponse, TranslateError> {
     // Step 0: Dedup — check cache
     let key = cache_key(user_id, intent, data_summary);
@@ -581,7 +591,7 @@ pub async fn translate_intent(
     }
 
     let candidates = provider_candidates(provider, allow_shared_fallback);
-    let generated = match generate_with_candidates(&agent, intent, &candidates).await {
+    let generated = match generate_with_candidates(&agent, intent, &candidates, cancel).await {
         Ok(generated) => generated,
         Err(failure) => {
             if failure.timed_out {
@@ -1225,7 +1235,7 @@ mod tests {
             .finish();
         let _guard = tracing::subscriber::set_default(subscriber);
 
-        let generated = generate_with_candidates(&agent, "QC pipeline", &[first, second])
+        let generated = generate_with_candidates(&agent, "QC pipeline", &[first, second], None)
             .await
             .expect("the second provider must produce the pipeline");
 
@@ -1310,6 +1320,7 @@ mod tests {
                 AiProvider::Scripted(first.clone()),
                 AiProvider::Scripted(second.clone()),
             ],
+            None,
         )
         .await
         {

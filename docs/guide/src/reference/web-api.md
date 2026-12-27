@@ -1892,7 +1892,11 @@ documented response holds whichever timer expires first. When the budget
 expires it answers `504 {code: "AI_TIMEOUT"}` with the standard
 `{code, message, detail, suggestion}` body, and `suggestion` names the knob.
 Use `POST /api/ai/translate/stream` for generations expected to run longer:
-the SSE route is not capped by this total budget.
+the SSE route is not capped by this total budget. A client that disconnects
+mid-generation flips the generation's cancel flag; the orchestrator stops at
+its next cancel point and archives one `Failed` session with the reason
+`cancelled by caller` (no further provider call runs, and the stream does not
+archive a second time).
 
 `POST /api/ai/explain`, `POST /api/ai/interpret`, and
 `POST /api/ai/optimize` run their single provider call under the same
@@ -2352,7 +2356,10 @@ rename, so a reader never observes
 a truncated file. Pruning
 only reclaims archives older than ten minutes, so a fresh failure record — or
 the file an operator is inspecting — is never rotated out by concurrent
-writers. Chat-intent replies do not run the agent loop and therefore produce
+writers. A client disconnect on the streaming routes (`POST /api/chat/send`
+and `POST /api/ai/translate/stream`) cancels the agent loop and persists one
+`Failed` archive with `cancelled by caller` — the streaming translate route
+included since issue #1782. Chat-intent replies do not run the agent loop and therefore produce
 no archive; they are appended to the chat session store like every other
 assistant message.
 

@@ -462,6 +462,11 @@ pub async fn translate(
             &req.intent,
             None,
             &templates,
+            // No cancel flag: the JSON route is bounded by the whole-route
+            // budget, and its expiry path archives the timeout itself
+            // (`archive_route_timeout`) — passing a flag here would
+            // double-archive (#1782).
+            None,
         ),
     )
     .await
@@ -519,6 +524,12 @@ pub async fn translate(
 ///
 /// An error always terminates with `done`, so an SSE client can branch on
 /// the envelope `code` and never hangs waiting for a terminal event.
+///
+/// The generation runs on its own task with a cancel flag the stream holds
+/// through a drop guard (#1782): a client disconnect drops the stream, flips
+/// the flag, and the orchestrator stops at its next cancel point and archives
+/// the aborted run (`outcome: "Failed"`, `cancelled by caller`) exactly once
+/// — the streaming counterpart of the chat route's disconnect handling.
 pub async fn translate_sse(
     authenticated: Option<Extension<CurrentUser>>,
     ApiJson(req): ApiJson<TranslateRequest>,
@@ -568,6 +579,47 @@ pub async fn translate_sse(
         let provider = resolved.provider;
         let allow_shared_fallback = resolved.allow_shared_fallback;
 
+        // Step 3: AI generation (with fallback chain) — spawned before the
+        // first progress yield so a client disconnect always has a live
+        // generation to cancel: the stream's drop guard flips `cancel`, the
+        // orchestrator stops at its next cancel point and archives
+        // `cancelled by caller`, and the task keeps running to that archive
+        // even after the stream is gone (#1782).
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task_cancel = cancel.clone();
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let task_user_id = user.id.clone();
+        let task_intent = intent.clone();
+        let task_templates = templates.clone();
+        tokio::spawn(async move {
+            let result = super::service::translate_intent(
+                &provider,
+                allow_shared_fallback,
+                &task_user_id,
+                &task_intent,
+                None,
+                &task_templates,
+                Some(task_cancel.as_ref()),
+            )
+            .await;
+            // A disconnected client dropped the receiver; the orchestrator
+            // archived the cancelled run, so the failed send is expected.
+            let _ = result_tx.send(result);
+        });
+
+        // Drop guard: when the SSE stream is dropped (client disconnect),
+        // flip the task's cancel flag. A completed stream drops the guard
+        // after the oneshot result arrived — the task has already finished
+        // by then, so setting the flag is a no-op.
+        struct CancelOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for CancelOnDrop {
+            fn drop(&mut self) {
+                self.0
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let _cancel_guard = CancelOnDrop(cancel);
+
         // Step 1: intent received
         yield Ok::<_, Infallible>(Event::default()
             .event("progress")
@@ -578,20 +630,16 @@ pub async fn translate_sse(
             .event("progress")
             .data(serde_json::json!({"step": "match", "message": "Matching templates...", "templates_count": templates.len()}).to_string()));
 
-        // Step 3: AI generation (with fallback chain)
         yield Ok::<_, Infallible>(Event::default()
             .event("progress")
             .data(serde_json::json!({"step": "generate", "message": "Generating pipeline via AI..."}).to_string()));
 
-        let result = super::service::translate_intent(
-            &provider,
-            allow_shared_fallback,
-            &user.id,
-            &intent,
-            None,
-            &templates,
-        )
-        .await;
+        let result = match result_rx.await {
+            Ok(result) => result,
+            Err(_) => Err(super::service::TranslateError::Failed(
+                "AI generation task ended without a result".into(),
+            )),
+        };
 
         // Step 4: validate + done. Errors share the JSON routes' shape and
         // always terminate with `done`, so an SSE client can branch on

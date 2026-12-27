@@ -977,7 +977,7 @@ GET  /api/knowledge/skills      # Skill catalog the AI can follow
 
 `POST /api/ai/test` 需要 JSON 请求体——无需覆盖时发送 `{}`（无请求体的请求返回 `400 INVALID_BODY`）。探测忽略请求体中的提供商字段；它测试解析后的运行时提供商（或在固定禁用状态下不发起连接，返回 `provider: "disabled"`）。请求体在 OpenAPI 规范中记录为 `AiConfigRequest`。
 
-`POST /api/ai/translate`（非流式变体）为**整个**生成过程——每一轮工具和验证——设置 `OXO_FLOW_AI_TIMEOUT_SECS` 预算（默认 300 秒）。路由预算比提供商客户端的逐请求超时提前 1 秒触发，超时类提供商错误也分类为同一响应，因此无论哪个计时器先到期，都遵循已记录的响应。预算到期时返回 `504 {code: "AI_TIMEOUT"}` 和标准 `{code, message, detail, suggestion}` 响应体，`suggestion` 指出对应配置项。预期耗时更长的生成请使用 `POST /api/ai/translate/stream`：SSE 路由不受此总预算限制。
+`POST /api/ai/translate`（非流式变体）为**整个**生成过程——每一轮工具和验证——设置 `OXO_FLOW_AI_TIMEOUT_SECS` 预算（默认 300 秒）。路由预算比提供商客户端的逐请求超时提前 1 秒触发，超时类提供商错误也分类为同一响应，因此无论哪个计时器先到期，都遵循已记录的响应。预算到期时返回 `504 {code: "AI_TIMEOUT"}` 和标准 `{code, message, detail, suggestion}` 响应体，`suggestion` 指出对应配置项。预期耗时更长的生成请使用 `POST /api/ai/translate/stream`：SSE 路由不受此总预算限制。客户端在生成中途断开连接会翻转本次生成的取消标志；编排器在下一个取消点停止，并归档一条 `Failed` 会话，原因为 `cancelled by caller`（不再发起后续提供商调用，流也不会重复归档）。
 
 `POST /api/ai/explain`、`POST /api/ai/interpret` 和 `POST /api/ai/optimize` 在相同的非流式路由预算（`OXO_FLOW_AI_TIMEOUT_SECS`）下执行其单次提供商调用：路由预算用尽或超时类提供商错误返回 `504 AI_TIMEOUT`（`detail` 中给出最后尝试的提供商和模型），其他提供商失败返回 `400` 及对应路由的 `AI_EXPLAIN_ERROR`、`AI_INTERPRET_ERROR` 或 `AI_OPTIMIZE_ERROR` 代码和净化消息（指明提供商与归因类别，例如 `provider error (HTTP 500)`）。原始提供商错误——端点 URL、上游响应体——仅保留在服务器 DEBUG 日志。聊天提供商失败在 JSON 路由（`CHAT_ERROR`）和 SSE `error` 事件中同样净化。
 
@@ -1135,7 +1135,7 @@ GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 
 ### 聊天会话归档 {#chat-session-archives}
 
-每次 agent 循环运行——成功或中止——都持久化到 `.oxo-flow/ai_sessions/` 下的 `<timestamp>-<command>-<id>.json`；设置 `OXO_FLOW_AI_SESSION_DIR` 可重定向归档目录（测试和 CI 将其指向临时目录，使运行绝不写入操作者的真实归档）。成功生成归档 `outcome: "Success"`；失败运行归档 `outcome: "Failed"` 并带 `error` 原因（事后记录）。被 JSON 路由总预算中止的运行（`504 AI_TIMEOUT` 路径）也以超时原因归档 `outcome: "Failed"`——路由计时器在编排器 future 自行归档失败之前将其丢弃，因此路由写入合成记录。写入采用同目录临时文件 + 原子 rename，读者绝不会观察到截断文件。清理只回收超过十分钟的归档，因此新失败记录——或操作者正在检查的文件——绝不会被并发写入者轮换掉。聊天意图回复不运行 agent 循环，因此不产生归档；它们像其他助手消息一样追加到聊天会话存储。
+每次 agent 循环运行——成功或中止——都持久化到 `.oxo-flow/ai_sessions/` 下的 `<timestamp>-<command>-<id>.json`；设置 `OXO_FLOW_AI_SESSION_DIR` 可重定向归档目录（测试和 CI 将其指向临时目录，使运行绝不写入操作者的真实归档）。成功生成归档 `outcome: "Success"`；失败运行归档 `outcome: "Failed"` 并带 `error` 原因（事后记录）。被 JSON 路由总预算中止的运行（`504 AI_TIMEOUT` 路径）也以超时原因归档 `outcome: "Failed"`——路由计时器在编排器 future 自行归档失败之前将其丢弃，因此路由写入合成记录。写入采用同目录临时文件 + 原子 rename，读者绝不会观察到截断文件。清理只回收超过十分钟的归档，因此新失败记录——或操作者正在检查的文件——绝不会被并发写入者轮换掉。流式路由（`POST /api/chat/send` 与 `POST /api/ai/translate/stream`）上的客户端断开会取消 agent 循环并持久化一条 `Failed` 归档，原因为 `cancelled by caller`——流式翻译路由自 issue #1782 起同样如此。聊天意图回复不运行 agent 循环，因此不产生归档；它们像其他助手消息一样追加到聊天会话存储。
 
 ### AI 提供商探测 {#ai-provider-probe}
 
