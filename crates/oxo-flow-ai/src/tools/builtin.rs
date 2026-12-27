@@ -356,6 +356,7 @@ pub(crate) fn ip_is_forbidden(ip: std::net::IpAddr) -> bool {
                 let s = v6.segments();
                 return v6.is_loopback()
                     || v6.is_unspecified()
+                    || v6.is_multicast()
                     || (s[0] & 0xffc0) == 0xfe80 // fe80::/10
                     || (s[0] & 0xfe00) == 0xfc00 // fc00::/7
                     || (s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0; 4]) // 64:ff9b::/96
@@ -368,8 +369,138 @@ pub(crate) fn ip_is_forbidden(ip: std::net::IpAddr) -> bool {
         || v4.is_link_local()
         || v4.is_private()
         || v4.is_broadcast()
+        || v4.is_multicast()
         || v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]) // 100.64/10
         || (v4.octets()[0] == 198 && (v4.octets()[1] & 0xfe) == 18) // 198.18/15
+}
+
+/// True when `host` (already lowercased) matches an operator-supplied
+/// `OXO_FLOW_AI_FETCH_ALLOW` entry. IPv6 literals arrive bracketed from
+/// `url::Url::host_str` (`[::1]`), so both spellings match one entry — the
+/// single allowlist lookup shared by the `fetch_url` screen and the provider
+/// `api_url` screen.
+fn host_in_allowlist(host: &str, allowlist: &[String]) -> bool {
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    allowlist.iter().any(|entry| entry == host || entry == bare)
+}
+
+/// True for loopback targets only (`127.0.0.0/8`, `::1`, IPv4-mapped
+/// loopback, and `localhost`/`.localhost` names already matched by the
+/// caller). Distinct from [`ip_is_forbidden`], which also refuses loopback:
+/// personal mode keeps a local Ollama endpoint working without an allowlist,
+/// while private/link-local/ULA space stays refused even in personal mode.
+fn ip_is_loopback(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|m| m.is_loopback())
+        }
+    }
+}
+
+/// Shared syntactic SSRF screen for a provider `api_url` (issue #1779).
+///
+/// Runs at the web AI-config save handlers and again at provider resolution /
+/// startup restore (defense in depth for rows seeded before the screen). It
+/// is deliberately SYNCHRONOUS and DNS-free — a saved URL must not require a
+/// resolvable host at save time (test fixtures use `.example`/`.invalid`
+/// hosts), and resolution-time screening happens in the transport layer.
+///
+/// Rules, reusing the `fetch_url` SSRF vocabulary ([`ip_is_forbidden`],
+/// [`BLOCKED_HOST_SUFFIXES`], [`fetch_allowlist`]):
+///
+/// - blank → `Ok` (an empty api_url means "provider default", not a target);
+/// - scheme must be `http` or `https`;
+/// - a host listed in `OXO_FLOW_AI_FETCH_ALLOW` (the `allowlist` parameter)
+///   is always accepted — the operator's explicit exemption;
+/// - `localhost` / `.localhost` and loopback IP literals (including
+///   IPv4-mapped) are accepted only when `allow_loopback` is true (personal
+///   mode's documented local Ollama endpoint);
+/// - `.local` / `.internal` hostnames are always rejected unless allowlisted;
+/// - IP literals in forbidden space (private, link-local, unspecified,
+///   multicast, broadcast, CGNAT, ULA, NAT64, 6to4) are rejected.
+///
+/// The error string is caller-facing: it names the host/IP only, never the
+/// raw URL (which may embed credentials).
+fn screen_provider_api_url_with_allowlist(
+    raw: &str,
+    allow_loopback: bool,
+    allowlist: &[String],
+) -> Result<(), String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let url = reqwest::Url::parse(trimmed).map_err(|e| format!("unparseable API URL: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(format!(
+            "scheme {:?} not allowed (http/https only)",
+            url.scheme()
+        ));
+    }
+    // `url` normalizes IPv4 shorthands (`127.1`, `2130706433`) to dotted
+    // quad form and lowercases hosts; strip a trailing DNS root dot so
+    // `localhost.` cannot slip past the exact/suffix matches below.
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .trim_end_matches('.')
+        .to_string();
+    if host.is_empty() {
+        return Err("API URL has no host".to_string());
+    }
+    if host_in_allowlist(&host, allowlist) {
+        return Ok(());
+    }
+    if host == "localhost" || host.ends_with(".localhost") {
+        return if allow_loopback {
+            Ok(())
+        } else {
+            Err(format!(
+                "host {host:?} is loopback and allowed only in personal mode (or via OXO_FLOW_AI_FETCH_ALLOW)"
+            ))
+        };
+    }
+    if BLOCKED_HOST_SUFFIXES.iter().any(|sfx| host.ends_with(sfx)) {
+        return Err(format!("host {host:?} is site-local and blocked"));
+    }
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        if ip_is_loopback(ip) {
+            return if allow_loopback {
+                Ok(())
+            } else {
+                Err(format!(
+                    "host {ip} is loopback and allowed only in personal mode (or via OXO_FLOW_AI_FETCH_ALLOW)"
+                ))
+            };
+        }
+        return if ip_is_forbidden(ip) {
+            Err(format!("host {ip} lies in forbidden address space"))
+        } else {
+            Ok(())
+        };
+    }
+    // A bracketed or colon-bearing host that failed to parse as an IP
+    // literal is malformed (e.g. an IPv6 zone id); never fall through to the
+    // hostname allow path.
+    if host.starts_with('[') || bare.contains(':') {
+        return Err(format!("host {host:?} is not a valid IP literal"));
+    }
+    Ok(())
+}
+
+/// Screen a provider `api_url` for SSRF reachability (issue #1779).
+///
+/// One shared screen for web AI-config saves and provider resolution;
+/// see `screen_provider_api_url_with_allowlist` for the rules. `allow_loopback`
+/// is true only in personal mode (the single-user local deployment where a
+/// loopback Ollama endpoint is legitimate). Hosts listed in
+/// `OXO_FLOW_AI_FETCH_ALLOW` are always allowed. Operator-trusted env vars
+/// (`OXO_FLOW_AI_API_URL`, `OPENAI_BASE_URL`) and the CLI are out of scope.
+pub fn screen_provider_api_url(raw: &str, allow_loopback: bool) -> Result<(), String> {
+    screen_provider_api_url_with_allowlist(raw, allow_loopback, &fetch_allowlist())
 }
 
 /// Parse and SSRF-screen a model-supplied URL. Resolves DNS when needed so
@@ -385,7 +516,7 @@ async fn validate_public_url(raw: &str) -> Result<ScreenedTarget, String> {
         ));
     }
     let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
-    if fetch_allowlist().contains(&host) {
+    if host_in_allowlist(&host, &fetch_allowlist()) {
         return Ok(ScreenedTarget { url, pin: None });
     }
     if host == "localhost" || BLOCKED_HOST_SUFFIXES.iter().any(|sfx| host.ends_with(sfx)) {
@@ -464,7 +595,9 @@ async fn validated_get(client: &reqwest::Client, raw: &str) -> Result<reqwest::R
             .get(current.url.clone())
             .send()
             .await
-            .map_err(|e| format!("request failed: {e}"))?;
+            // reqwest's Display embeds the request URL; this reason reaches
+            // the model and the session archive — drop the URL (issue #1777).
+            .map_err(|e| format!("request failed: {}", e.without_url()))?;
         if resp.status().is_redirection() {
             let loc = resp
                 .headers()
@@ -641,7 +774,7 @@ impl Tool for FetchUrlTool {
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| AiError::ToolError {
                 tool: "fetch_url".into(),
-                message: format!("read response failed: {e}"),
+                message: format!("read response failed: {}", e.without_url()),
             })?;
             if !body.push(&chunk) {
                 break;
@@ -1639,5 +1772,110 @@ mod fetch_url_status_tests {
                 "must mention lookup_tool as well: {reason}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod provider_api_url_screen_tests {
+    use super::*;
+
+    fn screen(raw: &str, allow_loopback: bool) -> Result<(), String> {
+        screen_provider_api_url_with_allowlist(raw, allow_loopback, &[])
+    }
+
+    #[test]
+    fn blank_and_public_http_urls_pass_in_every_mode() {
+        for raw in [
+            "",
+            "   ",
+            "https://api.openai.com/v1",
+            "http://ollama.example:11434",
+            "https://api.deepseek.example/v1",
+            "https://user-own.example.invalid/v1",
+            "http://8.8.8.8:8000/v1",
+            "https://[2606:4700::1111]/v1",
+        ] {
+            assert!(screen(raw, false).is_ok(), "{raw:?} must pass");
+            assert!(screen(raw, true).is_ok(), "{raw:?} must pass");
+        }
+    }
+
+    #[test]
+    fn non_http_schemes_and_unparseable_urls_are_rejected() {
+        for raw in ["file:///etc/passwd", "ftp://example.com/v1", "not a url"] {
+            assert!(screen(raw, false).is_err(), "{raw:?} must be rejected");
+            assert!(screen(raw, true).is_err(), "{raw:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn loopback_forms_are_personal_only() {
+        for raw in [
+            "http://localhost:11434",
+            "http://localhost.:11434",
+            "http://api.localhost:11434",
+            "http://127.0.0.1:11434",
+            "http://127.1:11434",
+            "http://[::1]:11434",
+            "http://[::ffff:127.0.0.1]:11434",
+        ] {
+            assert!(screen(raw, true).is_ok(), "personal loopback {raw:?}");
+            let err = screen(raw, false).expect_err(&format!("team loopback {raw:?}"));
+            assert!(err.contains("loopback"), "{raw}: {err}");
+        }
+    }
+
+    #[test]
+    fn internal_targets_are_rejected_even_in_personal_mode() {
+        for raw in [
+            "http://10.0.0.5/v1",
+            "http://172.16.4.4/v1",
+            "http://192.168.1.9/v1",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://0.0.0.0:11434",
+            "http://100.64.0.1/v1",
+            "http://198.18.0.1/v1",
+            "http://224.0.0.1/v1",
+            "http://255.255.255.255/v1",
+            "http://[fe80::1]/v1",
+            "http://[fd00::5]/v1",
+            "http://[ff02::1]/v1",
+            "http://[64:ff9b::7f00:1]/v1",
+            "http://[2002:7f00:1::]/v1",
+            "http://catalog.internal/v1",
+            "http://ollama.local:11434",
+        ] {
+            assert!(screen(raw, false).is_err(), "team {raw:?}");
+            assert!(screen(raw, true).is_err(), "personal {raw:?}");
+        }
+    }
+
+    #[test]
+    fn allowlisted_hosts_always_pass_including_bracketed_ipv6() {
+        let allow = parse_allowlist("Metadata.internal, 127.0.0.1, ::1, ollama.local");
+        for raw in [
+            "http://metadata.internal/latest/meta-data/",
+            "http://127.0.0.1:11434",
+            "http://[::1]:11434",
+            "http://ollama.local:11434",
+        ] {
+            // Host-only exemption: allowlisted targets pass in team mode too.
+            assert!(
+                screen_provider_api_url_with_allowlist(raw, false, &allow).is_ok(),
+                "{raw:?} must pass when allowlisted"
+            );
+        }
+        // A non-allowlisted internal target still fails.
+        assert!(
+            screen_provider_api_url_with_allowlist("http://10.0.0.5/v1", false, &allow).is_err()
+        );
+    }
+
+    #[test]
+    fn error_messages_name_the_host_not_a_credentialed_url() {
+        let err = screen("http://user:topsecret@127.0.0.1:11434/v1", false).unwrap_err();
+        assert!(!err.contains("topsecret"), "{err}");
+        assert!(!err.contains("/v1"), "{err}");
+        assert!(err.contains("127.0.0.1"), "{err}");
     }
 }

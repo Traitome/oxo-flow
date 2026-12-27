@@ -136,7 +136,14 @@ candidate fails, the request fails with an error suggesting the best-matching
 template name — no pipeline is produced without AI.
 
 **Request dedup**: Same intent + same data characteristics → cached result,
-avoiding redundant API calls.
+avoiding redundant API calls. Entries are keyed by the structured
+`(user_id, intent, data_summary)` tuple (never a delimiter-joined string, so
+field contents cannot forge another tuple's key and an absent summary differs
+from a literal one), and the cache is cleared whenever the AI configuration
+changes: a shared/runtime change (settings save, DB restore, platform-config
+tier) clears every entry, and a user's own config change clears that user's
+entries (issue #1783), so a config change never keeps serving a pre-change
+generation.
 
 ## Trust Boundary (Hard Constraint)
 

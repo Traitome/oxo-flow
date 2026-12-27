@@ -10,7 +10,7 @@ use std::sync::{LazyLock, Mutex};
 // Re-export types unchanged
 pub use oxo_flow_ai::provider::{
     AiProvider, ProviderConfig, ProviderKind, ai_config_path, create_provider,
-    create_provider_from_env, save_ai_config,
+    create_provider_from_env,
 };
 
 /// Sampling temperature currently configured on the shared runtime, if any.
@@ -29,18 +29,24 @@ fn configured_temperature() -> Option<f64> {
 static PER_USER_PROVIDERS: LazyLock<Mutex<HashMap<String, AiProvider>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Drop every cached per-user provider (server/env config changed).
+/// Drop every cached per-user provider (server/env config changed) and every
+/// cached translate result — a pre-change generation must never keep being
+/// served after the runtime provider, endpoint, model, or credential changed
+/// (issue #1783).
 pub fn invalidate_provider_cache() {
     if let Ok(mut map) = PER_USER_PROVIDERS.lock() {
         map.clear();
     }
+    crate::domains::ai::service::clear_translate_cache();
 }
 
-/// Drop one user's cached provider (their row changed).
+/// Drop one user's cached provider (their row changed) and that user's
+/// cached translate results (issue #1783).
 pub fn invalidate_provider_for(user_id: &str) {
     if let Ok(mut map) = PER_USER_PROVIDERS.lock() {
         map.remove(user_id);
     }
+    crate::domains::ai::service::clear_translate_cache_for(user_id);
 }
 
 fn parse_provider_kind(kind: &str) -> Result<ProviderKind, String> {
@@ -154,6 +160,25 @@ pub async fn resolve_provider_for(
     // (the documented reset — there is no DELETE endpoint).
     if row.provider.eq_ignore_ascii_case("disabled") {
         return Ok(shared());
+    }
+    // Defense in depth (issue #1779): a row persisted before the save-time
+    // SSRF screen (or seeded directly) must not become a live request target.
+    // Fail closed with no shared fallback rather than dialing the URL.
+    if let Some(api_url) = row.api_url.as_deref()
+        && let Err(reason) = oxo_flow_ai::tools::builtin::screen_provider_api_url(
+            api_url,
+            crate::server::running_mode() == "personal",
+        )
+    {
+        tracing::warn!(
+            provider = %row.provider,
+            reason = %reason,
+            "stored AI provider api_url is disallowed — failing closed; re-save the AI configuration"
+        );
+        return Ok(ResolvedProvider {
+            provider: AiProvider::Noop,
+            allow_shared_fallback: false,
+        });
     }
     let kind = match row.provider.parse::<ProviderKind>() {
         Ok(kind) => kind,

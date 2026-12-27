@@ -217,6 +217,41 @@ fn ai_config_fields(
     }
 }
 
+/// Structured answer for an `api_url` rejected by the SSRF screen (issue
+/// #1779). `reason` is the shared screen's caller-facing text — it names a
+/// host or IP literal only, never the raw URL (which may embed credentials).
+///
+/// The suggestion names both escape hatches: `OXO_FLOW_AI_FETCH_ALLOW` for an
+/// operator-approved internal endpoint, and the personal-mode rule that
+/// keeps loopback reachable in the single-user local deployment.
+fn invalid_ai_api_url_error(reason: String) -> (StatusCode, Json<ApiError>) {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ApiError {
+            code: "INVALID_AI_API_URL".into(),
+            message: "AI API URL is not allowed".into(),
+            detail: Some(format!("The provider api_url was rejected: {reason}")),
+            suggestion: Some(
+                "Use a public http(s) endpoint. For an approved internal endpoint, list its \
+                 host in OXO_FLOW_AI_FETCH_ALLOW; loopback targets (localhost, 127.0.0.1, \
+                 ::1) are allowed only in personal mode or when allowlisted."
+                    .into(),
+            ),
+        }),
+    )
+}
+
+/// Run the shared SSRF screen for a submitted `api_url` in the current
+/// deployment mode: loopback is allowed only in personal mode (the local
+/// single-user deployment with a documented local Ollama endpoint), and an
+/// allowlisted host is always accepted (inside the screen).
+fn screen_api_url_for_mode(api_url: &str) -> Result<(), String> {
+    oxo_flow_ai::tools::builtin::screen_provider_api_url(
+        api_url,
+        crate::server::running_mode() == "personal",
+    )
+}
+
 /// The documented answer when a row was persisted but the runtime registry
 /// rejected it — shared by the server- and user-tier writers so the status,
 /// code, and message cannot drift.
@@ -331,13 +366,14 @@ fn require_usable_provider(
 /// (`POST /api/ai/config`) while `OXO_FLOW_AI_PROVIDER=disabled` pins the
 /// process off.
 ///
-/// That endpoint has no durable tier — applying to the live registry is its
-/// only effect — so under the pin there is nothing meaningful to do but
-/// refuse. The persisted PUT server/user tiers instead save normally and
-/// suppress only activation (`applied_to_runtime: false`); see their
-/// handlers. `pinned_disabled` is injected so the contract is unit-testable
-/// without process-global env mutation (mirrors `provider_candidates_for`
-/// in the AI service).
+/// That endpoint has no durable settings row — applying to the live registry
+/// is its only effect (it persists only the sampling temperature, never the
+/// CLI config file's provider/endpoint/model/credential, issue #1785) — so
+/// under the pin there is nothing meaningful to do but refuse. The persisted
+/// PUT server/user tiers instead save normally and suppress only activation
+/// (`applied_to_runtime: false`); see their handlers. `pinned_disabled` is
+/// injected so the contract is unit-testable without process-global env
+/// mutation (mirrors `provider_candidates_for` in the AI service).
 fn reject_config_update_when_pinned(
     pinned_disabled: bool,
 ) -> Result<(), (StatusCode, Json<ApiError>)> {
@@ -427,6 +463,11 @@ pub async fn translate(
             &req.intent,
             None,
             &templates,
+            // No cancel flag: the JSON route is bounded by the whole-route
+            // budget, and its expiry path archives the timeout itself
+            // (`archive_route_timeout`) — passing a flag here would
+            // double-archive (#1782).
+            None,
         ),
     )
     .await
@@ -484,6 +525,12 @@ pub async fn translate(
 ///
 /// An error always terminates with `done`, so an SSE client can branch on
 /// the envelope `code` and never hangs waiting for a terminal event.
+///
+/// The generation runs on its own task with a cancel flag the stream holds
+/// through a drop guard (#1782): a client disconnect drops the stream, flips
+/// the flag, and the orchestrator stops at its next cancel point and archives
+/// the aborted run (`outcome: "Failed"`, `cancelled by caller`) exactly once
+/// — the streaming counterpart of the chat route's disconnect handling.
 pub async fn translate_sse(
     authenticated: Option<Extension<CurrentUser>>,
     ApiJson(req): ApiJson<TranslateRequest>,
@@ -533,6 +580,47 @@ pub async fn translate_sse(
         let provider = resolved.provider;
         let allow_shared_fallback = resolved.allow_shared_fallback;
 
+        // Step 3: AI generation (with fallback chain) — spawned before the
+        // first progress yield so a client disconnect always has a live
+        // generation to cancel: the stream's drop guard flips `cancel`, the
+        // orchestrator stops at its next cancel point and archives
+        // `cancelled by caller`, and the task keeps running to that archive
+        // even after the stream is gone (#1782).
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task_cancel = cancel.clone();
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let task_user_id = user.id.clone();
+        let task_intent = intent.clone();
+        let task_templates = templates.clone();
+        tokio::spawn(async move {
+            let result = super::service::translate_intent(
+                &provider,
+                allow_shared_fallback,
+                &task_user_id,
+                &task_intent,
+                None,
+                &task_templates,
+                Some(task_cancel.as_ref()),
+            )
+            .await;
+            // A disconnected client dropped the receiver; the orchestrator
+            // archived the cancelled run, so the failed send is expected.
+            let _ = result_tx.send(result);
+        });
+
+        // Drop guard: when the SSE stream is dropped (client disconnect),
+        // flip the task's cancel flag. A completed stream drops the guard
+        // after the oneshot result arrived — the task has already finished
+        // by then, so setting the flag is a no-op.
+        struct CancelOnDrop(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for CancelOnDrop {
+            fn drop(&mut self) {
+                self.0
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        let _cancel_guard = CancelOnDrop(cancel);
+
         // Step 1: intent received
         yield Ok::<_, Infallible>(Event::default()
             .event("progress")
@@ -543,20 +631,16 @@ pub async fn translate_sse(
             .event("progress")
             .data(serde_json::json!({"step": "match", "message": "Matching templates...", "templates_count": templates.len()}).to_string()));
 
-        // Step 3: AI generation (with fallback chain)
         yield Ok::<_, Infallible>(Event::default()
             .event("progress")
             .data(serde_json::json!({"step": "generate", "message": "Generating pipeline via AI..."}).to_string()));
 
-        let result = super::service::translate_intent(
-            &provider,
-            allow_shared_fallback,
-            &user.id,
-            &intent,
-            None,
-            &templates,
-        )
-        .await;
+        let result = match result_rx.await {
+            Ok(result) => result,
+            Err(_) => Err(super::service::TranslateError::Failed(
+                "AI generation task ended without a result".into(),
+            )),
+        };
 
         // Step 4: validate + done. Errors share the JSON routes' shape and
         // always terminate with `done`, so an SSE client can branch on
@@ -879,6 +963,10 @@ pub async fn update_ai_config(
     let user = resolve(authenticated.as_ref());
     require_ai_admin(&user)?;
     reject_config_update_when_pinned(oxo_flow_ai::provider::provider_pinned_disabled())?;
+    // Syntax-only SSRF screen before touching the runtime (issue #1779).
+    if let Some(api_url) = req.api_url.as_deref() {
+        screen_api_url_for_mode(api_url).map_err(invalid_ai_api_url_error)?;
+    }
     // The shared runtime changed — every cached per-user fallback is stale.
     crate::ai_provider::invalidate_provider_cache();
     crate::ai_provider::AiProviderRegistry::global()
@@ -1009,11 +1097,33 @@ pub async fn test_ai_config(
 // AI Config - Three-tier priority
 // ---------------------------------------------------------------------------
 
+/// Pick the row the startup restore activates (issue #1778).
+///
+/// Only personal mode has the pseudo-user `"default"` row whose private AI
+/// config IS the single-user runtime configuration; there the row outranks
+/// the server tier (falling back to the server row when absent). Every
+/// other mode (team/hpc) reads ONLY the server row (`user_id IS NULL`): a
+/// real user literally named `default` must never become the shared runtime
+/// provider after a restart.
+fn choose_restore_row(
+    mode: &str,
+    default_row: Option<models::AiProviderConfigRow>,
+    server_row: Option<models::AiProviderConfigRow>,
+) -> Option<models::AiProviderConfigRow> {
+    if mode == "personal" {
+        default_row.or(server_row)
+    } else {
+        server_row
+    }
+}
+
 /// Restore the AI registry from the DB-persisted config at startup.
 ///
-/// Env vars (via `init_from_env`) take precedence; the DB tier (user row,
-/// then server row) fills in when env did not configure a provider. Without
-/// this, a key saved through the settings UI would be lost on restart.
+/// Env vars (via `init_from_env`) take precedence; the DB tier fills in
+/// when env did not configure a provider. Without this, a key saved through
+/// the settings UI would be lost on restart. Personal mode prefers the
+/// pseudo-user `"default"` row (then the server row); team/hpc modes read
+/// only the server row (`user_id IS NULL`) — see `choose_restore_row`.
 pub async fn restore_ai_config_from_db() {
     // Startup restoration is best-effort: an uninitialized database leaves
     // env/default resolution in control rather than blocking server boot.
@@ -1027,16 +1137,39 @@ pub async fn restore_ai_config_from_db() {
     if oxo_flow_ai::provider::env_value_is_set(env_provider.as_deref()) {
         return;
     }
-    let user_row = backend
-        .get_ai_provider_config(Some("default"))
-        .await
-        .ok()
-        .flatten();
-    let row = match user_row {
-        Some(row) => Some(row),
-        None => backend.get_ai_provider_config(None).await.ok().flatten(),
+    // Issue #1778: only personal mode reads the pseudo-user `"default"` row;
+    // team/hpc modes read the server row alone.
+    let mode = crate::server::running_mode();
+    let default_row = if mode == "personal" {
+        backend
+            .get_ai_provider_config(Some("default"))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
     };
-    let Some(row) = row else { return };
+    let server_row = if default_row.is_none() {
+        backend.get_ai_provider_config(None).await.ok().flatten()
+    } else {
+        None
+    };
+    let Some(row) = choose_restore_row(mode, default_row, server_row) else {
+        return;
+    };
+    // Defense in depth (issue #1779): a row seeded before the save-time
+    // screen must not become a live SSRF target on startup. A rejected URL
+    // leaves env/default resolution in control and is logged without the URL.
+    if let Some(api_url) = row.api_url.as_deref()
+        && let Err(reason) = screen_api_url_for_mode(api_url)
+    {
+        tracing::warn!(
+            provider = %row.provider,
+            reason = %reason,
+            "stored AI configuration has a disallowed api_url — skipping DB restore"
+        );
+        return;
+    }
     let stored_key = row.api_key.clone().unwrap_or_default();
     // Keyless providers (Ollama/disabled) restore without a credential and
     // IGNORE any residual key — it may be a stale other-vendor credential or
@@ -1078,6 +1211,9 @@ pub async fn restore_ai_config_from_db() {
             "stored AI configuration could not be restored into the runtime registry"
         );
     } else {
+        // A DB restore reconfigures the shared runtime: any cached translate
+        // result reflects the previous provider (issue #1783).
+        crate::ai_provider::invalidate_provider_cache();
         tracing::info!(
             "AI registry restored from DB tier: provider={}",
             row.provider
@@ -1329,6 +1465,10 @@ pub async fn update_server_ai_config(
             format!("AI provider '{provider}' is not supported: {error}"),
         )
     })?;
+    // Syntax-only SSRF screen before any row is written (issue #1779):
+    // team/hpc reject loopback and internal targets unless the host is in
+    // OXO_FLOW_AI_FETCH_ALLOW.
+    screen_api_url_for_mode(&api_url).map_err(invalid_ai_api_url_error)?;
     // Blank-key contract (review round 2, Important 1): a blank request key
     // means "keep the stored server key". When no usable server key exists a
     // key-requiring provider cannot be made usable by this save — personal
@@ -1623,6 +1763,10 @@ pub async fn update_user_ai_config(
             format!("AI provider '{provider}' is not supported: {error}"),
         )
     })?;
+    // Syntax-only SSRF screen before any row is written (issue #1779): a
+    // team-mode `user` must not persist a private api_url pointing at an
+    // internal/loopback target. Personal mode keeps its local Ollama flow.
+    screen_api_url_for_mode(&api_url).map_err(invalid_ai_api_url_error)?;
     let existing = backend
         .get_ai_provider_config(Some(&user.id))
         .await
@@ -1696,7 +1840,13 @@ pub async fn update_user_ai_config(
     // overrides all of it: never apply while `OXO_FLOW_AI_PROVIDER=disabled`.
     let applied =
         !pinned_disabled && (crate::server::running_mode() == "personal" || user.is_admin());
-    crate::ai_provider::invalidate_provider_for(&user.id);
+    if applied {
+        // Personal mode / admin: this save reconfigures the shared runtime,
+        // so every cached translate result (any user) is stale (issue #1783).
+        crate::ai_provider::invalidate_provider_cache();
+    } else {
+        crate::ai_provider::invalidate_provider_for(&user.id);
+    }
     if applied
         && let Err(error) = crate::ai_provider::AiProviderRegistry::global().reconfigure(
             &saved.provider,
@@ -1793,10 +1943,64 @@ pub async fn knowledge_skills(
 #[cfg(test)]
 mod tests {
     use super::{
-        ai_config_fields, ai_reconfigure_failed_error, pinned_test_response, probe_ai_provider,
-        provider_init_error, reject_config_update_when_pinned, runtime_api_key, runtime_optional,
+        ai_config_fields, ai_reconfigure_failed_error, choose_restore_row, pinned_test_response,
+        probe_ai_provider, provider_init_error, reject_config_update_when_pinned, runtime_api_key,
+        runtime_optional,
     };
     use axum::http::StatusCode;
+
+    fn restore_row(provider: &str, user_id: Option<&str>) -> super::models::AiProviderConfigRow {
+        super::models::AiProviderConfigRow {
+            id: format!("row-{provider}"),
+            user_id: user_id.map(str::to_string),
+            provider: provider.to_string(),
+            api_key: None,
+            api_url: None,
+            model: None,
+            search_enabled: 1,
+            monitor_enabled: 0,
+            auto_retry_enabled: 0,
+            max_correction_rounds: 0,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn choose_restore_row_reads_the_default_row_only_in_personal_mode() {
+        // Issue #1778: a team-mode user literally named `default` owns a
+        // private row that must never become the shared runtime provider on
+        // restart; team/hpc restore reads only the server (`user_id IS NULL`)
+        // row. Personal mode keeps its `"default"` preference.
+        let default_row = || Some(restore_row("openai", Some("default")));
+        let server_row = || Some(restore_row("claude", None));
+
+        // Team with both rows → the server row wins.
+        let picked =
+            choose_restore_row("team", default_row(), server_row()).expect("server row selected");
+        assert_eq!(picked.provider, "claude");
+        assert_eq!(picked.user_id, None);
+
+        // HPC behaves like team.
+        let picked =
+            choose_restore_row("hpc", default_row(), server_row()).expect("server row selected");
+        assert_eq!(picked.provider, "claude");
+
+        // Team with only the user row → nothing restores.
+        assert!(choose_restore_row("team", default_row(), None).is_none());
+
+        // Personal with both rows → the `"default"` row wins.
+        let picked = choose_restore_row("personal", default_row(), server_row())
+            .expect("default row selected");
+        assert_eq!(picked.provider, "openai");
+        assert_eq!(picked.user_id.as_deref(), Some("default"));
+
+        // Personal with only the server row → the server fallback stays.
+        let picked =
+            choose_restore_row("personal", None, server_row()).expect("server fallback selected");
+        assert_eq!(picked.provider, "claude");
+        assert!(choose_restore_row("personal", None, None).is_none());
+    }
 
     /// Task-7c M-1: the probe's documented contract is that no endpoint URL
     /// (or upstream body) is ever returned. `AiError`'s Display carries both

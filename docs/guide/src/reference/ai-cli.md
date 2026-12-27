@@ -391,7 +391,10 @@ switch: an explicit provider pin can then never run on another credential.
 An explicit `OXO_FLOW_AI_PROVIDER` alone does NOT disable the chain — the
 default `auto` keeps it for resilience — so set this knob when the pin must
 be absolute. Unrecognized values warn and keep `auto`. Attribution never
-includes an API key or endpoint URL. The single-provider web actions
+includes an API key or endpoint URL. CLI `template --ai` failures (the
+returned error and the team-profile `task contract` / `review` WARN lines)
+use the same sanitized attribution category, with the full error detail on
+the DEBUG log only. The single-provider web actions
 (`POST /api/ai/explain`, `/api/ai/interpret`, `/api/ai/optimize`) and chat
 apply the same sanitized provider-error messages (provider + category, no
 endpoint URL or upstream body); the actions run under
@@ -415,10 +418,22 @@ endpoint URL or upstream body); the actions run under
 
 `temperature` (optional, finite 0–2) is the sampling temperature this
 saved tier applies; absent or `null` means the provider default. The web
-server persists it and keeps it across settings saves and DB restores;
-only the platform config file's absent `temperature` resets it. When a
-save carries no API key, the stored key is kept only while the provider
-stays the same — switching providers clears it.
+server persists **only** this field — it never writes or clears the CLI
+file's `provider`, `api_url`, `model`, or `api_key` (issue #1785). Every
+web-originated reconfiguration (`POST /api/ai/config`, the
+`PUT /api/ai/config/*` saves applied to the runtime, DB restore, and the
+platform `[ai]` tier) leaves the CLI's saved provider, endpoint, model, and
+credential byte-for-byte intact, so `oxo-flow ai ...` keeps resolving what
+`oxo-flow ai setup` saved. The web keeps the persisted temperature across
+settings saves and DB restores; only the platform config file's absent
+`temperature` resets it. If the file did not exist, a web temperature save
+creates a temperature-only config (`"provider": ""`), which is read back
+silently as "no saved provider tier" — never as an unknown-provider
+warning; clearing the temperature when no file exists is a no-op. The
+CLI's own `oxo-flow ai setup` is the only writer of the file's provider,
+endpoint, model, and credential fields, and within the CLI a save carrying
+no API key keeps the stored key only while the provider stays the same —
+switching providers through `ai setup` clears it.
 
 Set `OXO_FLOW_AI_CONFIG` to an explicit file path to redirect this location
 for both reads and writes. It is the hermetic knob for tests and CI: while it
@@ -560,7 +575,7 @@ record is in `eval/frontier/`.
 | `OXO_FLOW_AI_API_KEY` | Generic API key (fallback for all providers) | — |
 | `OXO_FLOW_AI_API_URL` | Custom API endpoint URL. Empty or whitespace-only is treated as unset, so the provider default applies (issue #1700) | (provider default) |
 | `OXO_FLOW_AI_MODEL` | Model name override. Empty or whitespace-only is treated as unset, so the provider default applies (issue #1700) | (provider default) |
-| `OXO_FLOW_AI_CONFIG` | Explicit AI config file path, used for BOTH reads and writes. When set it is authoritative: the legacy `~/.config/oxo-flow/ai_config.json` migration fallback is skipped, so a redirected process can never read or rewrite the `$HOME`-scoped file. An empty value is ignored; a relative path anchors to the process cwd, and parent directories are created on save. This is the hermetic knob for tests and CI (a web integration test once overwrote the operator's real config) | `$HOME/.oxo-flow/ai_config.json` |
+| `OXO_FLOW_AI_CONFIG` | Explicit AI config file path, used for BOTH reads and writes. When set it is authoritative: the legacy `~/.config/oxo-flow/ai_config.json` migration fallback is skipped, so a redirected process can never read or rewrite the `$HOME`-scoped file. An empty value is ignored; a relative path anchors to the process cwd, and parent directories are created on save. Web-originated reconfiguration persists only the sampling `temperature` field and never writes or clears `provider`/`api_url`/`model`/`api_key` (issue #1785). This is the hermetic knob for tests and CI (a web integration test once overwrote the operator's real config) | `$HOME/.oxo-flow/ai_config.json` |
 | `OXO_FLOW_AI_SESSION_DIR` | Directory for archived AI sessions (CLI AI commands and web chat/translate agent-loop runs). Empty = unset. Tests and CI set it to a scratch directory for hermetic runs, so a session archive never lands in the operator's real archive | `<cwd>/.oxo-flow/ai_sessions` when a project-local `.oxo-flow` exists, else `$HOME/.oxo-flow/ai_sessions` |
 | `OXO_FLOW_AI_MAX_TOKENS` | Output-token ceiling. The Anthropic Messages backend always sends it; calibrated for thinking-style backends whose reasoning blocks count against `max_tokens` (e.g. DeepSeek or GLM behind an Anthropic-compatible endpoint) — the old 4096 default truncated before any text was produced. OpenAI-compatible requests send it as `max_tokens` ONLY when this variable is explicitly set (unset = omit the field and use the endpoint's default; invalid values warn once and stay omitted). The field is deliberately `max_tokens` — the shape every tested gateway accepts; endpoints that demand `max_completion_tokens` (some OpenAI reasoning models) are not auto-mapped, so leave the knob unset there. Ollama ignores it | `16384` (Claude) / unset (OpenAI-compatible) |
 | `OXO_FLOW_AI_CONTEXT_TOKENS` | Declared context window for third-party proxies fronting a smaller model (e.g. `131072`). The shared estimator/clamp subtracts estimated input size (1.5× safety factor + 4096-token margin, floored at 1024) from the window before the output budget is sent. Applies always on the Claude backend, and on OpenAI-compatible requests only when `OXO_FLOW_AI_MAX_TOKENS` is explicitly set. Unset = no clamping (real Anthropic models size the window server-side). Ollama ignores it | unset |
@@ -665,15 +680,22 @@ Every AI interaction is logged to `.oxo-flow/ai_sessions/` for audit and debuggi
   cancellation, client disconnect) persists `outcome: "Failed"` with an
   `error` reason and the accumulated transcript/usage — the record you need
   for a post-mortem instead of an empty directory. Successful runs archive
-  `outcome: "Success"`. For the CLI analysis surfaces (`ai explain`,
-  `ai recover`, `validate --ai`, `dry-run --ai`, `lint --ai`, `debug --ai`)
-  the archived `error`/reason is the sanitized attribution category (no
-  endpoint URL or upstream body), and the session carries the workflow path
-  and transcript (issue #1697) — every assistant answer actually exchanged
-  is archived in order (issue #1736): `[system, user, assistant]` for
-  normal `explain`, `recover`, `validate --ai`, `lint --ai`, `dry-run --ai`,
-  and `debug --ai`; `[system, user, assistant, user, assistant]` for the
-  explain retry-success and recover corrective paths.
+  `outcome: "Success"`. A client disconnect on a streaming web route
+  (`POST /api/chat/send`, `POST /api/ai/translate/stream`) cancels the agent
+  loop and archives exactly one `Failed` record with the reason
+  `cancelled by caller` (issue #1782), so the paid rounds already spent are
+  never left without a post-mortem. Across every agent-loop surface (CLI and web) the
+  archived `error`/reason is the sanitized attribution category (no endpoint
+  URL or upstream body; a failed tool call keeps its own actionable message,
+  never a transport URL) — the full provider error stays on the server log at
+  DEBUG only, and a session archive that cannot be written logs a WARN. For
+  the CLI analysis surfaces (`ai explain`, `ai recover`, `validate --ai`,
+  `dry-run --ai`, `lint --ai`, `debug --ai`) the session carries the workflow
+  path and transcript (issue #1697) — every assistant answer actually
+  exchanged is archived in order (issue #1736): `[system, user, assistant]`
+  for normal `explain`, `recover`, `validate --ai`, `lint --ai`,
+  `dry-run --ai`, and `debug --ai`; `[system, user, assistant, user,
+  assistant]` for the explain retry-success and recover corrective paths.
 - **Writes are crash-safe.** Each session is serialized to a temp sibling in
   the same directory and atomically renamed into place, so a concurrent
   reader (or `oxo-flow ai` status scan) always sees a complete JSON document,
@@ -730,7 +752,7 @@ unchanged.
 |---------|---------|:-----------:|--------------|
 | `oxo-flow ai` | — | — | Quick status: provider, model, endpoint, connectivity, session count |
 | `oxo-flow ai test` | — | — | Full self-test: connectivity + generation + analysis (tests the AI integration itself — not a workflow; for workflow testing use [`oxo-flow test`](../commands/test.md)). Exits 0 only when all three checks PASS; a FAIL, WARN, or provider error exits non-zero |
-| `oxo-flow ai setup` | — | — | Interactive wizard: choose provider, enter key, save config |
+| `oxo-flow ai setup` | — | — | Interactive wizard: choose provider, enter key, save config. Runs a post-save connectivity probe: a failed probe prints the sanitized reason (category only) and exits non-zero |
 | `oxo-flow ai explain WORKFLOW` | — | — | Three-layer workflow explanation (overview → steps → scientific review) |
 | `oxo-flow ai explain WORKFLOW --step RULE` | — | — | Focus the explanation on one rule |
 | `oxo-flow ai explain WORKFLOW --level beginner\|expert` | — | — | Explanation depth (default `beginner`) |

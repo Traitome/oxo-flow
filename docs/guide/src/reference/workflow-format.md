@@ -5359,7 +5359,12 @@ value). In the web server, `[ai] temperature` from the platform config file
 is persisted with the saved AI config and preserved across settings saves
 and DB restores (which have no temperature column); removing the key (or
 the whole `[ai]` section) from the platform file resets the persisted
-value to the provider default. `skills` activates the
+value to the provider default. Web-originated reconfiguration persists
+only the sampling `temperature` field of the CLI config file
+`~/.oxo-flow/ai_config.json` and never writes or clears its `provider`,
+`api_url`, `model`, or `api_key` (issue #1785); a file created
+temperature-only has an empty `provider` and reads back as "no saved
+provider tier". `skills` activates the
 named user-defined skills discovered from `~/.oxo-flow/skills` and
 `<project>/.oxo-flow/skills` (see [Custom Skills](./custom-skills.md)).
 

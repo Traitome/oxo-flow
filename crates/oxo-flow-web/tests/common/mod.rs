@@ -44,10 +44,11 @@ pub fn db_url() -> &'static String {
 /// The AI config file this test process is allowed to write.
 ///
 /// In-process tests drive `PUT/POST /api/ai/config*`, which reconfigure the
-/// shared registry and persist through `ai_config_path()`. Without a
-/// redirect that write lands in the operator's real
-/// `$HOME/.oxo-flow/ai_config.json` — an integration test once overwrote it
-/// with placeholder values. `ensure_db` points `OXO_FLOW_AI_CONFIG` here.
+/// shared registry and persist only the sampling `temperature` through
+/// `ai_config_path()` (issue #1785). Without a redirect that write lands in
+/// the operator's real `$HOME/.oxo-flow/ai_config.json` — an integration
+/// test once overwrote it with placeholder values. `ensure_db` points
+/// `OXO_FLOW_AI_CONFIG` here.
 pub fn ai_config_path() -> &'static std::path::Path {
     static PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {

@@ -91,7 +91,7 @@ GET /api/health
 
 设置 `OXO_FLOW_MASTER_KEY` 时 `components.ai_key_storage` 为 `"encrypted"`，否则为 `"plaintext"`。
 
-提供商处于活动状态时 `components.ai_provider` 为 `{"status": "connected", "latency_ms": null}`；AI 关闭时为 `{"status": "disabled", "latency_ms": null}`——包括显式设置 `OXO_FLOW_AI_PROVIDER=disabled`、运行时禁用或没有解析到任何提供商。此固定设置优先于所有持久化层级：`~/.oxo-flow/ai_config.json`、平台配置文件和数据库保存的设置可以为其他提供商值提供凭据，但无法恢复已禁用的注册表。在此状态下，AI 端点返回结构化 `AI_NOT_CONFIGURED` 错误，不发起任何外部请求。配置更新遵循同一规则，但有一处区别：仅运行时的 `POST /api/ai/config` 返回 `409 AI_DISABLED_BY_ENV`（它没有持久化层级，拒绝是唯一诚实的响应），而持久化的 `PUT /api/ai/config/server` 和 `PUT /api/ai/config/user` 仍会保存（200，`applied_to_runtime: false`）——前提是满足空密钥契约（需要密钥的提供商若没有可用的已存或请求密钥，返回 `400 AI_KEY_REQUIRED`）——设置页面保持可用，保存的配置在解除固定并重启后生效——但绝不会重新配置被固定的运行时。`POST /api/ai/test` 返回 `success: false` 和 `provider: "disabled"`，不构造提供商也不建立连接（见下文 AI 端点）。
+提供商处于活动状态时 `components.ai_provider` 为 `{"status": "connected", "latency_ms": null}`；AI 关闭时为 `{"status": "disabled", "latency_ms": null}`——包括显式设置 `OXO_FLOW_AI_PROVIDER=disabled`、运行时禁用或没有解析到任何提供商。此固定设置优先于所有持久化层级：`~/.oxo-flow/ai_config.json`、平台配置文件和数据库保存的设置可以为其他提供商值提供凭据，但无法恢复已禁用的注册表。在此状态下，AI 端点返回结构化 `AI_NOT_CONFIGURED` 错误，不发起任何外部请求。配置更新遵循同一规则，但有一处区别：仅运行时的 `POST /api/ai/config` 返回 `409 AI_DISABLED_BY_ENV`（它没有持久化层级，拒绝是唯一诚实的响应），而持久化的 `PUT /api/ai/config/server` 和 `PUT /api/ai/config/user` 仍会保存其数据库行（200，`applied_to_runtime: false`）——前提是满足空密钥契约（需要密钥的提供商若没有可用的已存或请求密钥，返回 `400 AI_KEY_REQUIRED`）——设置页面保持可用，保存的配置在解除固定并重启后生效——但绝不会重新配置被固定的运行时。任何 Web 配置端点或启动层级都不会写入或清空 CLI 配置文件 `~/.oxo-flow/ai_config.json`：Web 重配置只持久化它的采样 `temperature` 字段（issue #1785）。`POST /api/ai/test` 返回 `success: false` 和 `provider: "disabled"`，不构造提供商也不建立连接（见下文 AI 端点）。
 
 `components.engine` 报告服务器为运行而启动的引擎 CLI，启动时通过运行 `<binary> --version` 一次性解析：
 
@@ -977,7 +977,7 @@ GET  /api/knowledge/skills      # Skill catalog the AI can follow
 
 `POST /api/ai/test` 需要 JSON 请求体——无需覆盖时发送 `{}`（无请求体的请求返回 `400 INVALID_BODY`）。探测忽略请求体中的提供商字段；它测试解析后的运行时提供商（或在固定禁用状态下不发起连接，返回 `provider: "disabled"`）。请求体在 OpenAPI 规范中记录为 `AiConfigRequest`。
 
-`POST /api/ai/translate`（非流式变体）为**整个**生成过程——每一轮工具和验证——设置 `OXO_FLOW_AI_TIMEOUT_SECS` 预算（默认 300 秒）。路由预算比提供商客户端的逐请求超时提前 1 秒触发，超时类提供商错误也分类为同一响应，因此无论哪个计时器先到期，都遵循已记录的响应。预算到期时返回 `504 {code: "AI_TIMEOUT"}` 和标准 `{code, message, detail, suggestion}` 响应体，`suggestion` 指出对应配置项。预期耗时更长的生成请使用 `POST /api/ai/translate/stream`：SSE 路由不受此总预算限制。
+`POST /api/ai/translate`（非流式变体）为**整个**生成过程——每一轮工具和验证——设置 `OXO_FLOW_AI_TIMEOUT_SECS` 预算（默认 300 秒）。路由预算比提供商客户端的逐请求超时提前 1 秒触发，超时类提供商错误也分类为同一响应，因此无论哪个计时器先到期，都遵循已记录的响应。预算到期时返回 `504 {code: "AI_TIMEOUT"}` 和标准 `{code, message, detail, suggestion}` 响应体，`suggestion` 指出对应配置项。预期耗时更长的生成请使用 `POST /api/ai/translate/stream`：SSE 路由不受此总预算限制。客户端在生成中途断开连接会翻转本次生成的取消标志；编排器在下一个取消点停止，并归档一条 `Failed` 会话，原因为 `cancelled by caller`（不再发起后续提供商调用，流也不会重复归档）。
 
 `POST /api/ai/explain`、`POST /api/ai/interpret` 和 `POST /api/ai/optimize` 在相同的非流式路由预算（`OXO_FLOW_AI_TIMEOUT_SECS`）下执行其单次提供商调用：路由预算用尽或超时类提供商错误返回 `504 AI_TIMEOUT`（`detail` 中给出最后尝试的提供商和模型），其他提供商失败返回 `400` 及对应路由的 `AI_EXPLAIN_ERROR`、`AI_INTERPRET_ERROR` 或 `AI_OPTIMIZE_ERROR` 代码和净化消息（指明提供商与归因类别，例如 `provider error (HTTP 500)`）。原始提供商错误——端点 URL、上游响应体——仅保留在服务器 DEBUG 日志。聊天提供商失败在 JSON 路由（`CHAT_ERROR`）和 SSE `error` 事件中同样净化。
 
@@ -998,7 +998,7 @@ GET  /api/knowledge/skills      # Skill catalog the AI can follow
 }
 ```
 
-`provider`/`model` 指出实际生成返回流水线的后端，`fallback_used` 仅在前一个提供商失败时为 true，`attempts` 保留顺序和每个失败原因。缓存命中返回原生成的归因。每次回退都记录 WARN，指出源/目标提供商、模型和先前失败。所有尝试失败时，`400 AI_TRANSLATE_ERROR` 消息指出最后一个提供商/模型和编排器原因（例如 `Agent exceeded max rounds (10)`）。提供商侧超时的 `504 AI_TIMEOUT` `detail` 指出最后尝试的提供商；整个路由预算到期时返回通用 504 详情（在知道最后尝试之前链 future 已被丢弃）。
+`provider`/`model` 指出实际生成返回流水线的后端，`fallback_used` 仅在前一个提供商失败时为 true，`attempts` 保留顺序和每个失败原因。缓存命中返回原生成的归因。翻译请求缓存以结构化的 `(user_id, intent, data_summary)` 元组为键，并在 AI 配置变更时清空——共享/运行时变更清空全部条目，用户自己的变更清空该用户的条目——因此配置变更后绝不会继续提供变更前生成的流水线（issue #1783）。每次回退都记录 WARN，指出源/目标提供商、模型和先前失败。所有尝试失败时，`400 AI_TRANSLATE_ERROR` 消息指出最后一个提供商/模型和编排器原因（例如 `Agent exceeded max rounds (10)`）。提供商侧超时的 `504 AI_TIMEOUT` `detail` 指出最后尝试的提供商；整个路由预算到期时返回通用 504 详情（在知道最后尝试之前链 future 已被丢弃）。
 
 **已计费尝试是终态。** 可能已经向提供商计费的失败——超过最大轮次、空或无效响应、工具错误（`AiError::may_have_billed`）——会停止链，而不是尝试下一个候选，从而第二个凭据不会为一次生成重复付费。只有没有完成证据的失败才会继续：网络错误、认证失败、限流、HTTP 5xx 和超时。这就是上例使用 502 的原因：`Agent exceeded max rounds` 尝试之后不能接成功回退，请求以链耗尽的 `400` 结束。
 
@@ -1028,7 +1028,7 @@ personal 模式是 loopback 单用户（无角色），因此本地调用方保�
 
 有意不提供 DELETE 端点：重置层级意味着通过相同 PUT 端点保存 `provider: "disabled"`。禁用的用户层级行使该用户回退到共享运行时；禁用的服务器层级行使共享运行时禁用（通过相同重配置路径立即生效，下次启动恢复该行时再次生效）。PUT 请求体中省略 `provider` 默认为 `"disabled"`，因此只切换开关的保存必须携带当前提供商（内置设置页面正是如此）。
 
-内置设置页面的主要 **Save** 按钮感知角色和状态：管理员（及 personal 模式本地操作者）写入持久化的共享层级 `PUT /api/ai/config/server`，服务器同时将其应用于运行时，然后通过 `PUT /api/ai/config/user` 同步当前用户的私有行——因为 `provider_for()` 对该调用方请求优先使用私有行，而 personal 模式启动恢复优先使用伪用户 `"default"` 行。服务器保存本身也会把共享值镜像到当前用户行（personal 模式的 `"default"` 行，或 team 管理员的私有行），同时保留该行的高级开关，因此共享保存后两个层级立即一致（仅 API 客户端也获得相同一致性）。之后的用户层级保存——高级选项按钮或任何 API 客户端——仍可使私有行分叉，该层级保留已记录的逐调用方优先级。主要 Save 是显式共享配置操作：它也会覆盖当前用户已设为 `provider: "disabled"` 的私有行（personal 回退标记）。
+内置设置页面的主要 **Save** 按钮感知角色和状态：管理员（及 personal 模式本地操作者）写入持久化的共享层级 `PUT /api/ai/config/server`，服务器同时将其应用于运行时，然后通过 `PUT /api/ai/config/user` 同步当前用户的私有行——因为 `provider_for()` 对该调用方请求优先使用私有行，而 personal 模式启动恢复优先使用伪用户 `"default"` 行（team/hpc 模式只读取服务器行——`user_id IS NULL`——因此名为 `default` 的用户绝不会在重启后成为共享运行时提供商）。服务器保存本身也会把共享值镜像到当前用户行（personal 模式的 `"default"` 行，或 team 管理员的私有行），同时保留该行的高级开关，因此共享保存后两个层级立即一致（仅 API 客户端也获得相同一致性）。之后的用户层级保存——高级选项按钮或任何 API 客户端——仍可使私有行分叉，该层级保留已记录的逐调用方优先级。主要 Save 是显式共享配置操作：它也会覆盖当前用户已设为 `provider: "disabled"` 的私有行（personal 回退标记）。
 
 空密钥契约明确且适用于**两个** PUT 端点：空 `api_key` 表示**仅当持久行指定同一提供商且该密钥解密为非空凭据时保留已存密钥**。空密钥切换提供商没有可复用密钥，因此一家供应商的凭据绝不会发送到另一家的端点，且切换会用空值覆盖任何陈旧密钥。在共享层级，personal 模式仍可在已存密钥属于请求提供商时提升当前伪用户的密钥；否则服务器层级以 `400 AI_KEY_REQUIRED` 拒绝（管理员必须输入密钥）。在用户层级，`PUT /api/ai/config/user` 对需要密钥的提供商在 personal 和 team 两种模式下都以 `400 AI_KEY_REQUIRED` 拒绝空密钥，除非已存行是同一提供商且持有可用密钥。无密钥提供商（`ollama`）和 `disabled` 豁免；保存其中任一都会存储空凭据并清除先前提供商遗留的陈旧密钥。需要密钥的提供商绝不会静默接受无密钥行，因为启动恢复会跳过这些行，已保存的共享提供商将会丢失。
 
@@ -1038,17 +1038,25 @@ personal 模式是 loopback 单用户（无角色），因此本地调用方保�
 
 提供商名称在任一配置端点写入存储**之前**验证。不支持的名称返回 `400 INVALID_AI_PROVIDER`，现有配置保持不变。如果存储成功但运行时无法激活新提供商，端点返回 `500 AI_RECONFIGURE_FAILED`；持久行在下次启动仍可用，但调用方必须修正提供商设置，而不是假设运行中的进程已切换。
 
+`api_url` 在任一配置端点写入存储**之前**经过 SSRF 筛查（issue #1779）：`PUT /api/ai/config/user`、`PUT /api/ai/config/server` 和 `POST /api/ai/config` 以 `400 INVALID_AI_API_URL` 拒绝非 `http(s)` 协议、`localhost`/`.localhost`/`.local`/`.internal` 主机，以及处于禁止地址空间的字面 IP（loopback、私有、链路本地、未指定、组播、广播、CGNAT、ULA、NAT64、6to4 及 IPv4 映射形式）——结构化 `suggestion` 会指出 `OXO_FLOW_AI_FETCH_ALLOW` 豁免与 personal 模式规则，且已存行保持不变。该筛查是纯语法、不做 DNS 解析的（保存绝不解析主机）。team/hpc 模式拒绝 loopback；**personal 模式继续允许 loopback**（单用户本地部署及其文档化的本地 Ollama 端点）。`OXO_FLOW_AI_FETCH_ALLOW` 中列出的每个主机在任意模式下都豁免。同一筛查作为纵深防御也运行在 `resolve_provider_for`（不允许的已存 URL 失败关闭为 Noop，不回退共享运行时）和 `restore_ai_config_from_db`（跳过不允许的已存行）中，且提供商 HTTP 客户端绝不跟随重定向（`reqwest::redirect::Policy::none()`），因此响应 3xx 的公共端点无法变成对内部目标的同源探测。操作者可信的环境变量（`OXO_FLOW_AI_API_URL`、`OPENAI_BASE_URL`）和 CLI 不在该筛查范围内。
+
 ### 固定禁用 AI（`OXO_FLOW_AI_PROVIDER=disabled`） {#pinned-disabled-ai-oxo_flow_ai_providerdisabled}
 
 显式 `disabled` 是操作者级开关：优先于所有配置层级和所有运行时更新。设置期间：
 
-- `POST /api/ai/config`（仅运行时——应用到活跃注册表是其唯一效果）返回 `409 AI_DISABLED_BY_ENV`，使用标准 `{code, message, detail, suggestion}` 形状。
+- `POST /api/ai/config`（对 `provider`/`api_url`/`model`/`api_key` 而言仅运行时——应用到活跃注册表是其唯一效果；CLI 配置文件保留其提供商、端点、模型和凭据，只持久化其采样 `temperature`，issue #1785）返回 `409 AI_DISABLED_BY_ENV`，使用标准 `{code, message, detail, suggestion}` 形状。
 - `PUT /api/ai/config/server` 和 `PUT /api/ai/config/user` 仍持久化该行并返回 `200`，带 `applied_to_runtime: false`（前提是保存满足上述空密钥契约——需要密钥的提供商若没有可用的已存/请求密钥，即使固定期间也返回 `400 AI_KEY_REQUIRED`）：设置页面保持可用，保存的配置在解除固定并重启后生效，但被固定的运行时绝不会重配置。
 - `POST /api/ai/test` 返回 `200`，带 `success: false`、`provider: "disabled"`、`model: null`，消息说明未尝试连接。不解析提供商，也不构造 HTTP 客户端。
 - `GET /api/ai/config` 和 `GET /api/ai/config/effective` 报告 `provider: "disabled"` / `is_configured: false`。逐用户和服务器读取增加 `disabled_by_env: true`，并将有效 `configured` 报告为 `false`（逐用户读取还报告 `effective_configured: false`，因为该固定将所有调用方解析为 Noop）；仍返回已存行，以便设置页面显示保存内容。
 - 生成、聊天、explain、interpret 和 optimize 继续返回 `503 AI_NOT_CONFIGURED`。
 
 解除固定需要不带该变量（或带提供商名称）重启服务器；设置期间，仅运行时配置保存（`POST /api/ai/config`）被拒绝，不会排队。
+
+### CLI 配置文件绝不会被 Web 配置改写 {#the-cli-config-file-is-never-rewritten-by-web-configuration}
+
+Web 服务器在其自身的层级（数据库行、平台配置文件、环境变量）中拥有采样配置，但绝不拥有 CLI 配置文件 `~/.oxo-flow/ai_config.json`（issue #1785）。所有源自 Web 的注册表重配置——`POST /api/ai/config`、`PUT /api/ai/config/server`、`PUT /api/ai/config/user`（应用于运行时后）、启动时的 `restore_ai_config_from_db`，以及平台 `[ai]` 层级——都**只持久化该文件的采样 `temperature` 字段**。它绝不写入或清空 `provider`、`api_url`、`model` 或 `api_key`：操作者保存的 CLI 提供商、端点、模型和密钥在每次 Web 保存、DB 恢复和启动层级之后都逐字节保留，下一次 `oxo-flow ai ...` CLI 调用继续解析该已保存提供商。
+
+窄写入器的契约：已存在的 JSON 对象保留所有其他字段的原值，只设置 `"temperature"`（值已相等，或清除时已是 `null`/缺失，则不改写文件）；缺失的文件会以原子方式创建为仅含温度字段的配置（`{"provider":"","api_key":"","api_url":"","model":"","temperature":v}`），其空 `provider` 读回时视为“无已保存提供商层级”（见 AI CLI 参考中的 `AiConfig::from_global_file` 空提供商静默规则）；文件缺失时清除温度是空操作，绝不创建文件。不可读、无效 JSON 或非对象文件保持不动并发出警告，无效温度绝不写入。CLI 自身的 `oxo-flow ai setup` 仍是该文件 provider、端点、模型和凭据字段的唯一写入者。
 
 详情见 [AI 翻译层](ai-translation.md)。
 
@@ -1062,7 +1070,7 @@ POST /api/chat/send/json   # Same, single JSON response
 GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 ```
 
-**聊天会话持久化为 best-effort**：完整回复会持久化到聊天会话存储，即使该写入失败端点仍成功——失败记录为警告。会话存储不可用或读取失败时，`GET /api/chat/sessions` 返回空列表，因此空历史不能证明没有发生对话。SSE/JSON 响应仍是当前轮次的事实来源；`done` 事件的 `message` 重复聊天模式回复，因此丢失流帧不会留下空气泡。
+**聊天会话持久化为 best-effort**：完整回复会持久化到聊天会话存储，即使该写入失败端点仍成功——失败记录为警告。会话存储不可用或读取失败时，`GET /api/chat/sessions` 返回空列表（并记录一条包含用户与错误的警告，issue #1784），因此空历史不能证明没有发生对话。SSE/JSON 响应仍是当前轮次的事实来源；`done` 事件的 `message` 重复聊天模式回复，因此丢失流帧不会留下空气泡。
 
 ### 意图路由 {#intent-routing}
 
@@ -1133,7 +1141,7 @@ GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 
 ### 聊天会话归档 {#chat-session-archives}
 
-每次 agent 循环运行——成功或中止——都持久化到 `.oxo-flow/ai_sessions/` 下的 `<timestamp>-<command>-<id>.json`；设置 `OXO_FLOW_AI_SESSION_DIR` 可重定向归档目录（测试和 CI 将其指向临时目录，使运行绝不写入操作者的真实归档）。成功生成归档 `outcome: "Success"`；失败运行归档 `outcome: "Failed"` 并带 `error` 原因（事后记录）。被 JSON 路由总预算中止的运行（`504 AI_TIMEOUT` 路径）也以超时原因归档 `outcome: "Failed"`——路由计时器在编排器 future 自行归档失败之前将其丢弃，因此路由写入合成记录。写入采用同目录临时文件 + 原子 rename，读者绝不会观察到截断文件。清理只回收超过十分钟的归档，因此新失败记录——或操作者正在检查的文件——绝不会被并发写入者轮换掉。聊天意图回复不运行 agent 循环，因此不产生归档；它们像其他助手消息一样追加到聊天会话存储。
+每次 agent 循环运行——成功或中止——都持久化到 `.oxo-flow/ai_sessions/` 下的 `<timestamp>-<command>-<id>.json`；设置 `OXO_FLOW_AI_SESSION_DIR` 可重定向归档目录（测试和 CI 将其指向临时目录，使运行绝不写入操作者的真实归档）。成功生成归档 `outcome: "Success"`；失败运行归档 `outcome: "Failed"` 并带 `error` 原因（事后记录）。被 JSON 路由总预算中止的运行（`504 AI_TIMEOUT` 路径）也以超时原因归档 `outcome: "Failed"`——路由计时器在编排器 future 自行归档失败之前将其丢弃，因此路由写入合成记录。写入采用同目录临时文件 + 原子 rename，读者绝不会观察到截断文件。清理只回收超过十分钟的归档，因此新失败记录——或操作者正在检查的文件——绝不会被并发写入者轮换掉。流式路由（`POST /api/chat/send` 与 `POST /api/ai/translate/stream`）上的客户端断开会取消 agent 循环并持久化一条 `Failed` 归档，原因为 `cancelled by caller`——流式翻译路由自 issue #1782 起同样如此。聊天意图回复不运行 agent 循环，因此不产生归档；它们像其他助手消息一样追加到聊天会话存储。
 
 ### AI 提供商探测 {#ai-provider-probe}
 

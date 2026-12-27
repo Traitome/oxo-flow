@@ -111,6 +111,11 @@ fn provider_http_client() -> Result<reqwest::Client, AiError> {
         reqwest::Client::builder()
             .connect_timeout(PROVIDER_CONNECT_TIMEOUT)
             .timeout(request_timeout)
+            // Never follow a redirect (issue #1779): a public endpoint
+            // answering 3xx must not turn a provider POST into a same-origin
+            // probe of an internal/loopback target. Mirrors the fetch_url
+            // client (`fetch_client`), which screens redirects manually.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
     })
 }
@@ -403,11 +408,13 @@ where
             }
             Err(StepFailure::Transport(e)) => {
                 let backoff = backoffs[attempt];
+                // reqwest's Display embeds the request URL; the WARN log
+                // must not carry the endpoint (issue #1777).
                 tracing::warn!(
                     provider,
                     attempt = attempt + 1,
                     backoff_secs = backoff.as_secs(),
-                    error = mask(e.to_string()),
+                    error = mask(e.without_url().to_string()),
                     "transient transport error — retrying"
                 );
                 attempt += 1;
@@ -655,11 +662,13 @@ impl AiProvider {
     ) -> Result<AiResponse, AiError> {
         match self.chat_with_tools(messages, tools).await {
             Err(AiError::ContextOverflow { provider, message }) => {
+                // The upstream body can echo the endpoint URL or prompt text;
+                // the WARN keeps the category and the full message is DEBUG.
                 tracing::warn!(
                     provider,
-                    message,
                     "context overflow — compressing transcript and retrying once"
                 );
+                tracing::debug!(provider, message, "context overflow detail");
                 const GUIDANCE: &str = "reduce the grounding data you send: fewer \
                                         rules/skills, smaller tool results, or a \
                                         shorter workflow";
@@ -2860,6 +2869,9 @@ pub struct SavedAiConfig {
     pub temperature: Option<f64>,
 }
 
+/// Write the CLI AI config file (`oxo-flow ai setup`). Web-originated
+/// reconfiguration never calls this — it persists only the sampling
+/// `temperature` via `persist_sampling_temperature` (issue #1785).
 pub fn save_ai_config(
     kind: &str,
     api_key: Option<&str>,
@@ -2877,26 +2889,108 @@ pub fn save_ai_config(
     );
 }
 
-/// Persist a config whose temperature is authoritative: `Some` writes it and
-/// `None` clears the stored temperature (writes JSON `null`) so resolution
-/// falls back to the provider default. [`save_ai_config`] keeps the stored
-/// value on `None` instead, because settings saves and DB restore carry no
-/// temperature field (issue #1702).
-pub(crate) fn save_ai_config_authoritative(
-    kind: &str,
-    api_key: Option<&str>,
-    api_url: Option<&str>,
-    model: Option<&str>,
-    temperature: Option<f64>,
-) {
-    save_ai_config_to_with(
-        &ai_config_path(),
-        kind,
-        api_key,
-        api_url,
-        model,
-        StoredTemperature::Replace(temperature),
-    );
+/// Persist ONLY the sampling `temperature` field of the CLI AI config file
+/// (issue #1785).
+///
+/// Web-originated registry reconfiguration (settings saves, DB restore, the
+/// platform `[ai]` tier) owns the sampling temperature but never the CLI's
+/// `provider`, `api_url`, `model`, or `api_key`: this writer never writes or
+/// clears any of those fields.
+///
+/// - `Some(value)`: an existing JSON object keeps every other field as
+///   stored and only `"temperature"` is set (an already-equal value leaves
+///   the file untouched); a missing file is created atomically as a
+///   temperature-only config whose empty `provider` reads back as "no saved
+///   provider tier". An invalid temperature warns and leaves the file alone.
+/// - `None`: clears a stored non-null temperature to `null` without touching
+///   any other field; a missing file is never created.
+/// - A file that exists but cannot be read or parsed as a JSON object is
+///   logged and left untouched (same policy as [`load_ai_config_from`]).
+pub(crate) fn persist_sampling_temperature(temperature: Option<f64>) {
+    // Write to the file readers actually resolve: a legacy `~/.config` file
+    // must not be shadowed by a freshly created temperature-only canonical
+    // file (which would read as "no saved provider tier").
+    let path = resolved_ai_config_path().unwrap_or_else(ai_config_path);
+    persist_sampling_temperature_at(&path, temperature);
+}
+
+/// [`persist_sampling_temperature`] against an explicit path (testable
+/// without touching `$HOME`).
+fn persist_sampling_temperature_at(path: &std::path::Path, temperature: Option<f64>) {
+    if let Some(value) = temperature
+        && !is_valid_temperature(value)
+    {
+        tracing::warn!(
+            "Ignoring invalid AI temperature {value} for {} (must be a finite number between {} and {})",
+            path.display(),
+            crate::config::MIN_AI_TEMPERATURE,
+            crate::config::MAX_AI_TEMPERATURE
+        );
+        return;
+    }
+    let existing = match std::fs::read_to_string(path) {
+        Ok(existing) => existing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let Some(value) = temperature else {
+                return;
+            };
+            let config = serde_json::json!({
+                "provider": "",
+                "api_key": "",
+                "api_url": "",
+                "model": "",
+                "temperature": value,
+            });
+            write_ai_config_json(path, &config);
+            return;
+        }
+        Err(error) => {
+            tracing::warn!(
+                "AI config file {} exists but cannot be read ({error}); leaving it untouched",
+                path.display()
+            );
+            return;
+        }
+    };
+    let mut json: serde_json::Value = match serde_json::from_str(&existing) {
+        Ok(json) => json,
+        Err(error) => {
+            tracing::warn!(
+                "AI config file {} is not valid JSON ({error}); leaving it untouched — re-run 'oxo-flow ai setup' to rewrite it",
+                path.display()
+            );
+            return;
+        }
+    };
+    let Some(object) = json.as_object_mut() else {
+        tracing::warn!(
+            "AI config file {} is not a JSON object; leaving it untouched",
+            path.display()
+        );
+        return;
+    };
+    match temperature {
+        Some(value) => {
+            if object
+                .get("temperature")
+                .and_then(|current| current.as_f64())
+                == Some(value)
+            {
+                return;
+            }
+            object.insert("temperature".to_string(), serde_json::json!(value));
+        }
+        None => {
+            if !object
+                .get("temperature")
+                .is_some_and(|current| !current.is_null())
+            {
+                return;
+            }
+            object.insert("temperature".to_string(), serde_json::Value::Null);
+        }
+    }
+    write_ai_config_json(path, &json);
 }
 
 /// How a persisted config write treats the stored sampling temperature.
@@ -2918,10 +3012,10 @@ enum StoredTemperature {
 /// credential under another provider's name (issue #1702 review). Pass
 /// `Some("")` to clear it deliberately.
 ///
-/// `temperature: None` keeps the stored temperature (issue #1702: web
-/// settings/DB restore have no temperature field and must not reset the
-/// platform/workflow value). An invalid temperature is ignored with a
-/// warning and also keeps the stored value.
+/// `temperature: None` keeps the stored temperature: a CLI/`ai setup` save
+/// has no temperature field and must not reset the platform/workflow value.
+/// An invalid temperature is ignored with a warning and also keeps the
+/// stored value.
 fn save_ai_config_to(
     path: &std::path::Path,
     kind: &str,
@@ -2946,15 +3040,7 @@ fn save_ai_config_to(
     save_ai_config_to_with(path, kind, api_key, api_url, model, stored_temperature);
 }
 
-/// Atomic config write shared by [`save_ai_config_to`] and
-/// [`save_ai_config_authoritative`].
-///
-/// The JSON is written to a sibling temp file created owner-only and
-/// exclusively (`O_CREAT|O_EXCL`, so a pre-planted symlink/file is never
-/// opened) and then renamed over `path`, so a crash or a concurrent reader
-/// never observes a truncated config (the failure mode `load_ai_config`
-/// warns about; issue #1703). On Unix the parent directory is fsynced after
-/// the rename to make the replacement durable.
+/// [`save_ai_config_to`] with an explicit temperature policy.
 fn save_ai_config_to_with(
     path: &std::path::Path,
     kind: &str,
@@ -2963,9 +3049,6 @@ fn save_ai_config_to_with(
     model: Option<&str>,
     temperature: StoredTemperature,
 ) {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).ok();
-    }
     let api_key = match api_key {
         Some(key) => key.to_string(),
         None if stored_provider_matches(path, kind) => read_stored_api_key(path),
@@ -2982,7 +3065,22 @@ fn save_ai_config_to_with(
         "model": model.unwrap_or(""),
         "temperature": temperature,
     });
-    let Ok(json) = serde_json::to_string_pretty(&config) else {
+    write_ai_config_json(path, &config);
+}
+
+/// Serialize `config` and atomically replace `path` with it.
+///
+/// The JSON is written to a sibling temp file created owner-only and
+/// exclusively (`O_CREAT|O_EXCL`, so a pre-planted symlink/file is never
+/// opened) and then renamed over `path`, so a crash or a concurrent reader
+/// never observes a truncated config (the failure mode `load_ai_config`
+/// warns about; issue #1703). On Unix the parent directory is fsynced after
+/// the rename to make the replacement durable.
+fn write_ai_config_json(path: &std::path::Path, config: &serde_json::Value) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).ok();
+    }
+    let Ok(json) = serde_json::to_string_pretty(config) else {
         tracing::warn!("Failed to serialize AI config for {}", path.display());
         return;
     };
@@ -3244,27 +3342,13 @@ fn read_stored_temperature(path: &std::path::Path) -> Option<f64> {
 }
 
 /// Clear a persisted temperature while leaving provider, credential,
-/// endpoint, and model untouched. A no-op when the file has no temperature
-/// or does not name a known provider (never rewrite a config we cannot
-/// attribute). The platform config tier calls this when its authoritative
-/// temperature is unset while no provider is active (issue #1702 review).
+/// endpoint, and model untouched — including in a temperature-only file
+/// whose `provider` is empty (`persist_sampling_temperature(Some(..))` on a
+/// missing file creates one; issue #1785). A no-op when the file has no
+/// temperature (never creates a file just to clear). The platform config
+/// tier calls this when its authoritative temperature is unset.
 pub(crate) fn clear_persisted_temperature() {
-    let Some(saved) = load_ai_config() else {
-        return;
-    };
-    if saved.temperature.is_none() {
-        return;
-    }
-    let Ok(kind) = saved.provider.trim().parse::<ProviderKind>() else {
-        return;
-    };
-    save_ai_config_authoritative(
-        kind.as_str(),
-        None,
-        Some(&saved.api_url),
-        Some(&saved.model),
-        None,
-    );
+    persist_sampling_temperature(None);
 }
 
 /// The config file to read: the canonical path when it exists, else the
@@ -3692,6 +3776,65 @@ mod tests {
         assert!(
             result.is_ok(),
             "second attempt succeeds with timeouts intact"
+        );
+    }
+
+    #[tokio::test]
+    async fn provider_http_client_never_follows_redirects() {
+        // Issue #1779: a public endpoint answering 3xx must not turn a
+        // provider POST into a same-origin probe of an internal target.
+        // Serve a 302 to a second local listener and assert the provider
+        // client returns the 302 itself and the redirect target is never hit.
+        use std::io::Write;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let target = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let target_port = target.local_addr().unwrap().port();
+        let target_hits = Arc::new(AtomicUsize::new(0));
+        let hits = target_hits.clone();
+        std::thread::spawn(move || {
+            for stream in target.incoming() {
+                let Ok(mut stream) = stream else { break };
+                hits.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nOK",
+                );
+            }
+        });
+
+        let front = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let front_port = front.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in front.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut scratch = [0u8; 1024];
+                use std::io::Read;
+                let _ = stream.read(&mut scratch);
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{target_port}/admin\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+
+        let client = provider_http_client().expect("provider client");
+        let response = client
+            .post(format!("http://127.0.0.1:{front_port}/v1/chat/completions"))
+            .body("{}")
+            .send()
+            .await
+            .expect("request reaches the front listener");
+        assert_eq!(
+            response.status().as_u16(),
+            302,
+            "the provider client must surface the redirect response, not follow it"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(
+            target_hits.load(Ordering::SeqCst),
+            0,
+            "the redirect target must never be contacted"
         );
     }
 
@@ -7041,7 +7184,7 @@ mod tests {
     }
 
     #[test]
-    fn save_ai_config_authoritative_clears_temperature_on_none() {
+    fn save_ai_config_with_replace_temperature_clears_on_none() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ai_config.json");
         save_ai_config_to(
@@ -7054,7 +7197,7 @@ mod tests {
         );
         assert_eq!(load_ai_config_from(&path).unwrap().temperature, Some(0.25));
 
-        // Authoritative None clears the persisted temperature and keeps the
+        // Replace(None) clears the persisted temperature and keeps the
         // same-provider credential, endpoint, and model.
         save_ai_config_to_with(
             &path,
@@ -7072,7 +7215,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert!(json["temperature"].is_null(), "cleared temperature is null");
 
-        // Authoritative Some writes the value.
+        // Replace(Some) writes the value.
         save_ai_config_to_with(
             &path,
             "deepseek",
@@ -7082,6 +7225,157 @@ mod tests {
             StoredTemperature::Replace(Some(0.75)),
         );
         assert_eq!(load_ai_config_from(&path).unwrap().temperature, Some(0.75));
+    }
+
+    fn read_json(path: &std::path::Path) -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn dir_file_names(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .expect("read temp dir")
+            .map(|entry| {
+                entry
+                    .expect("dir entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn persist_sampling_temperature_creates_a_temperature_only_file_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("ai_config.json");
+
+        persist_sampling_temperature_at(&path, Some(0.35));
+        let json = read_json(&path);
+        assert_eq!(json["provider"], "");
+        assert_eq!(json["api_key"], "");
+        assert_eq!(json["api_url"], "");
+        assert_eq!(json["model"], "");
+        assert_eq!(json["temperature"], 0.35);
+        // Temperature-only files read back as "no saved provider tier"
+        // without warning (issue #1785).
+        let loaded = load_ai_config_from(&path).expect("temperature-only file parses");
+        assert_eq!(loaded.provider, "");
+        assert_eq!(loaded.temperature, Some(0.35));
+        assert!(
+            crate::config::AiConfig::from_saved_config(&loaded).is_none(),
+            "a temperature-only file must read back as no saved provider tier"
+        );
+
+        // Clearing a missing file must never create one.
+        let absent = dir.path().join("absent").join("ai_config.json");
+        persist_sampling_temperature_at(&absent, None);
+        assert!(!absent.exists());
+        // No temp files survive a temperature write.
+        assert_eq!(dir_file_names(dir.path()), vec!["nested".to_string()]);
+        assert_eq!(
+            dir_file_names(path.parent().unwrap()),
+            vec!["ai_config.json".to_string()]
+        );
+    }
+
+    #[test]
+    fn persist_sampling_temperature_preserves_every_other_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai_config.json");
+        let seeded = serde_json::json!({
+            "provider": "claude",
+            "api_key": "sk-cli-saved",
+            "api_url": "https://cli.example/v1",
+            "model": "cli-model",
+            "temperature": null,
+            "extra": {"kept": true},
+        });
+        std::fs::write(&path, serde_json::to_string_pretty(&seeded).unwrap()).unwrap();
+
+        // Some writes only the temperature.
+        persist_sampling_temperature_at(&path, Some(0.4));
+        let json = read_json(&path);
+        assert_eq!(json["provider"], "claude");
+        assert_eq!(json["api_key"], "sk-cli-saved");
+        assert_eq!(json["api_url"], "https://cli.example/v1");
+        assert_eq!(json["model"], "cli-model");
+        assert_eq!(json["temperature"], 0.4);
+        assert_eq!(json["extra"]["kept"], true);
+
+        // None clears the temperature to null, leaving everything else as is.
+        persist_sampling_temperature_at(&path, None);
+        let json = read_json(&path);
+        assert!(json["temperature"].is_null());
+        assert_eq!(json["provider"], "claude");
+        assert_eq!(json["api_key"], "sk-cli-saved");
+        assert_eq!(json["api_url"], "https://cli.example/v1");
+        assert_eq!(json["model"], "cli-model");
+
+        // Clearing when the temperature is already null does not rewrite.
+        let before = std::fs::read_to_string(&path).unwrap();
+        persist_sampling_temperature_at(&path, None);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+
+        // A file without a temperature key stays without one on None.
+        let no_temperature = serde_json::json!({
+            "provider": "openai",
+            "api_key": "sk-keep",
+            "api_url": "",
+            "model": "",
+        });
+        std::fs::write(&path, serde_json::to_string(&no_temperature).unwrap()).unwrap();
+        persist_sampling_temperature_at(&path, None);
+        assert_eq!(read_json(&path), no_temperature);
+    }
+
+    #[test]
+    fn persist_sampling_temperature_leaves_unreadable_or_invalid_files_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai_config.json");
+
+        // Invalid JSON is never overwritten.
+        std::fs::write(&path, "{not json").unwrap();
+        persist_sampling_temperature_at(&path, Some(0.5));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
+        persist_sampling_temperature_at(&path, None);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
+
+        // A non-object JSON document is never overwritten.
+        std::fs::write(&path, "[1,2,3]").unwrap();
+        persist_sampling_temperature_at(&path, Some(0.5));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[1,2,3]");
+
+        // An invalid temperature warns and leaves a valid file untouched.
+        std::fs::write(&path, r#"{"provider":"claude","temperature":0.2}"#).unwrap();
+        persist_sampling_temperature_at(&path, Some(3.5));
+        assert_eq!(read_json(&path)["temperature"], 0.2);
+        persist_sampling_temperature_at(&path, Some(f64::NAN));
+        assert_eq!(read_json(&path)["temperature"], 0.2);
+    }
+
+    #[test]
+    fn persist_sampling_temperature_is_owner_only_and_atomic() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai_config.json");
+        persist_sampling_temperature_at(&path, Some(0.7));
+        assert_eq!(
+            dir_file_names(dir.path()),
+            vec!["ai_config.json".to_string()]
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        persist_sampling_temperature_at(&path, Some(0.8));
+        assert_eq!(read_json(&path)["temperature"], 0.8);
+        assert_eq!(
+            dir_file_names(dir.path()),
+            vec!["ai_config.json".to_string()]
+        );
     }
 
     #[test]

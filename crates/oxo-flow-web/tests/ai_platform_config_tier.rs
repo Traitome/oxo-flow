@@ -13,8 +13,14 @@
 //! applies its endpoint/model/temperature/credential over the active
 //! provider; removing `[ai] temperature` or the whole `[ai]` section resets
 //! the runtime and persisted temperature to the provider default (settings
-//! saves never resurrect it); and a platform provider switch never persists
-//! one provider's API key under another provider's name.
+//! saves never resurrect it).
+//!
+//! Contract change (issue #1785): web-originated reconfiguration persists
+//! ONLY the sampling `temperature` field of the CLI config file. The file's
+//! `provider`, `api_url`, `model`, and `api_key` are never written or
+//! cleared — a missing file becomes a temperature-only config whose empty
+//! provider reads back as "no saved provider tier", and a pre-seeded CLI
+//! file keeps every field except `temperature`.
 //!
 //! One test in a dedicated binary: env mutation, the storage backend, and
 //! the AI registry are process-global.
@@ -29,6 +35,13 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 mod common;
+
+/// Serializes the tests in this binary: env vars, the scratch AI config
+/// file, the storage backend, and the global AI registry are process-global.
+static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Synthetic credential for the CLI-file preservation live-repro.
+const CLI_SEEDED_KEY: &str = "cli-seeded-key";
 
 const AI_ENV_VARS: &[&str] = &[
     "OXO_FLOW_AI_PROVIDER",
@@ -119,6 +132,7 @@ fn read_persisted_ai_config() -> Value {
 
 #[tokio::test]
 async fn platform_tier_applies_with_env_detected_provider_and_temperature_survives_every_tier() {
+    let _serial = TEST_LOCK.lock().await;
     common::ensure_db().await;
 
     let home = std::env::temp_dir().join(format!("oxo-flow-platform-tier-{}", std::process::id()));
@@ -182,8 +196,14 @@ api_key_env = "PLATFORM_AI_KEY"
     );
     assert!(reported.is_configured);
     let persisted = read_persisted_ai_config();
-    assert_eq!(persisted["provider"], "deepseek");
     assert_eq!(persisted["temperature"], 0.35);
+    assert_eq!(
+        persisted["provider"], "",
+        "the platform tier persists only temperature — never the CLI file's provider: {persisted}"
+    );
+    assert_eq!(persisted["api_key"], "");
+    assert_eq!(persisted["api_url"], "");
+    assert_eq!(persisted["model"], "");
 
     // ── 2. Settings save (field-less temperature) preserves it ──
     let app = server::build_router("personal");
@@ -216,7 +236,15 @@ api_key_env = "PLATFORM_AI_KEY"
             .temperature(),
         Some(0.35)
     );
-    assert_eq!(read_persisted_ai_config()["temperature"], 0.35);
+    let persisted = read_persisted_ai_config();
+    assert_eq!(persisted["temperature"], 0.35);
+    assert_eq!(
+        persisted["provider"], "",
+        "a settings save must not write the runtime provider into the CLI file: {persisted}"
+    );
+    assert_eq!(persisted["api_key"], "");
+    assert_eq!(persisted["api_url"], "");
+    assert_eq!(persisted["model"], "");
 
     // A fresh registry (simulated restart) with no runtime temperature must
     // recover the persisted value rather than fall back to provider default.
@@ -479,8 +507,14 @@ api_key_env = "PLATFORM_AI_KEY"
         other => panic!("expected an OpenAI backend, got {}", other.name()),
     }
     let persisted = read_persisted_ai_config();
-    assert_eq!(persisted["provider"], "openai");
     assert_eq!(persisted["temperature"], 0.4);
+    assert_eq!(
+        persisted["provider"], "",
+        "a provider-less [ai] override persists only temperature: {persisted}"
+    );
+    assert_eq!(persisted["api_key"], "");
+    assert_eq!(persisted["api_url"], "");
+    assert_eq!(persisted["model"], "");
 
     // ── 10. Removing [ai] temperature clears the persisted temperature ──
     // Review finding: an unset platform temperature used to fall back to the
@@ -523,11 +557,15 @@ api_key_env = "PLATFORM_AI_KEY"
     assert_eq!(persisted["temperature"], 0.6);
     assert_eq!(
         persisted["api_key"], "sk-persisted-cli",
-        "same-provider persistence keeps the stored key"
+        "the CLI file's key is never rewritten by the platform tier"
+    );
+    assert_eq!(
+        persisted["provider"], "openai",
+        "the CLI file's provider is never rewritten by the platform tier: {persisted}"
     );
     assert_eq!(
         persisted["model"], "cli-model",
-        "absent model overrides keep the stored model"
+        "the CLI file's model is never rewritten by the platform tier: {persisted}"
     );
 
     // Removing the `temperature` key resets runtime and persisted values.
@@ -553,7 +591,13 @@ api_key_env = "PLATFORM_AI_KEY"
         persisted["temperature"].is_null(),
         "removing [ai] temperature must clear the persisted value: {persisted}"
     );
-    assert_eq!(persisted["api_key"], "sk-persisted-cli");
+    assert_eq!(
+        persisted["api_key"], "sk-persisted-cli",
+        "clearing the temperature must leave the CLI key untouched"
+    );
+    assert_eq!(persisted["provider"], "openai");
+    assert_eq!(persisted["model"], "cli-model");
+    assert_eq!(persisted["api_url"], "");
 
     // A later settings save (field-less temperature) must not resurrect it.
     let app = server::build_router("personal");
@@ -618,11 +662,10 @@ api_key_env = "PLATFORM_AI_KEY"
     );
     assert!(read_persisted_ai_config()["temperature"].is_null());
 
-    // ── 11. A platform provider switch never persists another provider's key ──
-    // Review finding: the platform tier reconfigured with `api_key: None`,
-    // and the writer kept the stored key regardless of provider, leaving a
-    // Claude credential under `"provider": "openai"` where a later CLI run
-    // would send it to the gateway.
+    // ── 11. A platform provider switch never rewrites the CLI config file ──
+    // Issue #1785: the platform tier persists ONLY temperature. A pre-seeded
+    // CLI file keeps its Claude provider, key, endpoint, and model; the
+    // runtime is OpenAI from the platform config while the file stays Claude.
     // Clear the DB row saved in step 10 so the platform tier is the only
     // persisted tier for this scenario (DB restore intentionally outranks it).
     clear_config_rows().await;
@@ -666,20 +709,170 @@ temperature = 0.3
         other => panic!("expected an OpenAI backend, got {}", other.name()),
     }
     let persisted = read_persisted_ai_config();
-    assert_eq!(persisted["provider"], "openai");
     assert_eq!(persisted["temperature"], 0.3);
     assert_eq!(
-        persisted["api_key"], "",
-        "a provider switch must clear the stored key: {persisted}"
+        persisted["provider"], "claude",
+        "a platform provider switch must not rewrite the CLI file's provider: {persisted}"
     );
-    let file_text = std::fs::read_to_string(common::ai_config_path()).expect("persisted config");
-    assert!(
-        !file_text.contains("sk-ant-stored"),
-        "the Claude credential must not survive under the openai provider: {file_text}"
+    assert_eq!(
+        persisted["api_key"], "sk-ant-stored",
+        "a platform provider switch must not clear the CLI file's key: {persisted}"
     );
     let loaded = oxo_flow_ai::provider::load_ai_config().expect("persisted config loads");
-    assert_eq!(loaded.provider, "openai");
-    assert_eq!(loaded.api_key, "");
+    assert_eq!(loaded.provider, "claude");
+    assert_eq!(loaded.api_key, "sk-ant-stored");
+    assert_eq!(loaded.temperature, Some(0.3));
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Live-repro scenario (a) from issue #1785: a pre-seeded CLI config file
+/// plus `POST /api/ai/config` (openai, synthetic key, non-loopback endpoint)
+/// must answer 200 and leave the file's `provider`, `api_key`, `api_url`,
+/// `model`, and `temperature` byte-preserved — the CLI key was erased
+/// before the fix.
+#[tokio::test]
+async fn post_ai_config_preserves_a_pre_seeded_cli_config_file() {
+    let _serial = TEST_LOCK.lock().await;
+    common::ensure_db().await;
+
+    let home = std::env::temp_dir().join(format!(
+        "oxo-flow-post-ai-config-preserve-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&home).expect("temporary HOME");
+    clear_config_rows().await;
+    // SAFETY: one test in a dedicated test binary; the other test in this
+    // binary already finished or holds its own single-test process env
+    // contract (this binary runs its `#[tokio::test]`s sequentially).
+    unsafe {
+        std::env::set_var("HOME", &home);
+        for name in AI_ENV_VARS {
+            std::env::remove_var(name);
+        }
+    }
+    // Mirror a fresh server: the previous test in this binary left the
+    // shared runtime holding a temperature; clear it before seeding.
+    let _ = oxo_flow_ai::AI.clear_temperature();
+    let seeded = serde_json::to_string_pretty(&json!({
+        "provider": "claude",
+        "api_key": CLI_SEEDED_KEY,
+        "api_url": "http://127.0.0.1:9",
+        "model": "m1",
+        "temperature": null,
+    }))
+    .expect("serialize seeded CLI config");
+    std::fs::write(common::ai_config_path(), &seeded).expect("seed CLI config");
+
+    let app = server::build_router("personal");
+    let (status, saved) = request_json(
+        &app,
+        "POST",
+        "/api/ai/config",
+        json!({
+            "provider": "openai",
+            "api_key": CLI_SEEDED_KEY,
+            "api_url": "https://settings.example/v1",
+            "model": "gpt-x",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["provider"], "openai", "{saved}");
+    let after = read_persisted_ai_config();
+    assert_eq!(
+        after["provider"], "claude",
+        "POST /api/ai/config must never rewrite the CLI file's provider: {after}"
+    );
+    assert_eq!(
+        after["api_key"], CLI_SEEDED_KEY,
+        "POST /api/ai/config must never wipe the CLI file's key: {after}"
+    );
+    assert_eq!(after["api_url"], "http://127.0.0.1:9");
+    assert_eq!(after["model"], "m1");
+    assert!(after["temperature"].is_null());
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Live-repro scenario (b) from issue #1785: startup with a platform
+/// `[ai] provider = "openai"` and a pre-seeded CLI config file must run
+/// OpenAI from the platform env/endpoint/model while leaving the CLI file
+/// untouched (before the fix the startup tier cleared the CLI key, reset
+/// `api_url`, and nulled `temperature`).
+#[tokio::test]
+async fn startup_platform_provider_leaves_a_pre_seeded_cli_config_file_untouched() {
+    let _serial = TEST_LOCK.lock().await;
+    common::ensure_db().await;
+
+    let home = std::env::temp_dir().join(format!(
+        "oxo-flow-startup-platform-preserve-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&home).expect("temporary HOME");
+    clear_config_rows().await;
+    // SAFETY: one test in a dedicated test binary.
+    unsafe {
+        std::env::set_var("HOME", &home);
+        for name in AI_ENV_VARS {
+            std::env::remove_var(name);
+        }
+        std::env::set_var("PLATFORM_AI_KEY", "sk-platform-startup-key");
+    }
+    let seeded = serde_json::to_string_pretty(&json!({
+        "provider": "claude",
+        "api_key": CLI_SEEDED_KEY,
+        "api_url": "https://cli.example/v1",
+        "model": "cli-model",
+        "temperature": 0.25,
+    }))
+    .expect("serialize seeded CLI config");
+    std::fs::write(common::ai_config_path(), &seeded).expect("seed CLI config");
+    let before = std::fs::read_to_string(common::ai_config_path()).expect("seeded file");
+
+    let platform: WebConfig = toml::from_str(
+        r#"
+[ai]
+provider = "openai"
+api_url = "https://platform.example/v1"
+model = "platform-model"
+api_key_env = "PLATFORM_AI_KEY"
+"#,
+    )
+    .expect("platform config parses");
+    // No temperature in [ai]: the authoritative tier clears the persisted
+    // temperature, which is the only field it may touch.
+    oxo_flow_web::init_ai_provider(Some(&platform)).await;
+
+    let config = oxo_flow_ai::AI.config().expect("registry config");
+    assert_eq!(config.provider, ProviderKind::OpenAi);
+    assert_eq!(config.model.as_deref(), Some("platform-model"));
+    assert_eq!(
+        config.api_url.as_deref(),
+        Some("https://platform.example/v1")
+    );
+    assert_eq!(config.api_key.as_deref(), Some("sk-platform-startup-key"));
+    let active = oxo_flow_ai::AI.provider().expect("active provider");
+    assert_eq!(active.name(), "openai");
+    assert_eq!(active.model().as_deref(), Some("platform-model"));
+
+    let after = std::fs::read_to_string(common::ai_config_path()).expect("config file");
+    let after_json: Value = serde_json::from_str(&after).expect("valid JSON");
+    assert_eq!(after_json["provider"], "claude", "{after}");
+    assert_eq!(after_json["api_key"], CLI_SEEDED_KEY, "{after}");
+    assert_eq!(after_json["api_url"], "https://cli.example/v1", "{after}");
+    assert_eq!(after_json["model"], "cli-model", "{after}");
+    assert!(
+        after_json["temperature"].is_null(),
+        "only the sampling temperature may change: {after}"
+    );
+    let before_json: Value = serde_json::from_str(&before).expect("valid JSON");
+    for field in ["provider", "api_key", "api_url", "model"] {
+        assert_eq!(
+            before_json[field], after_json[field],
+            "field {field} must be byte-preserved"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&home);
 }

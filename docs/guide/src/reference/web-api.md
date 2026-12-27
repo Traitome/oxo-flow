@@ -140,7 +140,7 @@ In `hpc` mode, `components.scheduler` reports `{"status":"ok"}` when a scheduler
 
 `components.ai_key_storage` is `"encrypted"` when `OXO_FLOW_MASTER_KEY` is set, `"plaintext"` otherwise.
 
-`components.ai_provider` is `{"status": "connected", "latency_ms": null}` while a provider is active and `{"status": "disabled", "latency_ms": null}` when AI is off — explicitly pinned with `OXO_FLOW_AI_PROVIDER=disabled`, disabled at runtime, or nothing resolved. The pin outranks every persisted tier: `~/.oxo-flow/ai_config.json`, the platform config file, and DB-persisted settings can supply credentials for any other provider value but cannot resurrect a disabled registry. In that state the AI endpoints answer the structured `AI_NOT_CONFIGURED` error without any outbound request. Configuration updates follow the same rule with one distinction: the runtime-only `POST /api/ai/config` answers `409 AI_DISABLED_BY_ENV` (it has no durable tier, so refusing is the only honest answer), while the persisted `PUT /api/ai/config/server` and `PUT /api/ai/config/user` still save (200, `applied_to_runtime: false`) — subject to the blank-key contract (a key-requiring provider with no usable stored/request key answers `400 AI_KEY_REQUIRED`) — Settings stays usable and the saved config applies after an unpinned restart — but never reconfigure the pinned runtime. `POST /api/ai/test` answers `success: false` with `provider: "disabled"` without constructing a provider or opening a connection (see the AI endpoints section below).
+`components.ai_provider` is `{"status": "connected", "latency_ms": null}` while a provider is active and `{"status": "disabled", "latency_ms": null}` when AI is off — explicitly pinned with `OXO_FLOW_AI_PROVIDER=disabled`, disabled at runtime, or nothing resolved. The pin outranks every persisted tier: `~/.oxo-flow/ai_config.json`, the platform config file, and DB-persisted settings can supply credentials for any other provider value but cannot resurrect a disabled registry. In that state the AI endpoints answer the structured `AI_NOT_CONFIGURED` error without any outbound request. Configuration updates follow the same rule with one distinction: the runtime-only `POST /api/ai/config` answers `409 AI_DISABLED_BY_ENV` (it has no durable tier, so refusing is the only honest answer), while the persisted `PUT /api/ai/config/server` and `PUT /api/ai/config/user` still save the DB row (200, `applied_to_runtime: false`) — subject to the blank-key contract (a key-requiring provider with no usable stored/request key answers `400 AI_KEY_REQUIRED`) — Settings stays usable and the saved config applies after an unpinned restart — but never reconfigure the pinned runtime. The CLI config file `~/.oxo-flow/ai_config.json` is never written or cleared by any web configuration endpoint or startup tier: web reconfiguration persists only its sampling `temperature` (issue #1785). `POST /api/ai/test` answers `success: false` with `provider: "disabled"` without constructing a provider or opening a connection (see the AI endpoints section below).
 
 `components.engine` reports the engine CLI the server spawns for runs, resolved once at startup by running `<binary> --version`:
 
@@ -1892,7 +1892,11 @@ documented response holds whichever timer expires first. When the budget
 expires it answers `504 {code: "AI_TIMEOUT"}` with the standard
 `{code, message, detail, suggestion}` body, and `suggestion` names the knob.
 Use `POST /api/ai/translate/stream` for generations expected to run longer:
-the SSE route is not capped by this total budget.
+the SSE route is not capped by this total budget. A client that disconnects
+mid-generation flips the generation's cancel flag; the orchestrator stops at
+its next cancel point and archives one `Failed` session with the reason
+`cancelled by caller` (no further provider call runs, and the stream does not
+archive a second time).
 
 `POST /api/ai/explain`, `POST /api/ai/interpret`, and
 `POST /api/ai/optimize` run their single provider call under the same
@@ -1932,7 +1936,11 @@ fields next to the existing payload:
 `provider`/`model` name the backend that actually produced the returned
 pipeline, `fallback_used` is true only when an earlier provider failed, and
 `attempts` preserves order and each failure reason. A cache hit returns the
-original generation's attribution. Every fallback logs a WARN naming the
+original generation's attribution. The translate request cache is keyed by
+the structured `(user_id, intent, data_summary)` tuple and is cleared on AI
+configuration changes — a shared/runtime change clears every entry, a
+user's own change clears that user's entries — so a config change never
+keeps serving a pre-change generation (issue #1783). Every fallback logs a WARN naming the
 from/to provider, model, and prior failure. When every attempt fails, the
 `400 AI_TRANSLATE_ERROR` message names the last provider/model and the
 orchestrator cause (for example `Agent exceeded max rounds (10)`). A
@@ -2090,7 +2098,9 @@ The bundled Settings page's primary **Save** is role/state-aware: an admin
 and then syncs the acting user's private row through
 `PUT /api/ai/config/user` — because `provider_for()` prefers a private row
 for that caller's requests, and personal mode's startup restore prefers the
-pseudo-user `"default"` row. The server save itself also mirrors the shared
+pseudo-user `"default"` row (team/hpc modes read only the server row —
+`user_id IS NULL` — so a user named `default` never becomes the shared
+runtime provider on restart). The server save itself also mirrors the shared
 values into the acting user's row (the personal-mode `"default"` row, or a
 team admin's private row), preserving that row's advanced toggles, so the
 two tiers agree immediately after a shared save (API-only clients get the
@@ -2147,14 +2157,38 @@ runtime cannot activate the new provider, the endpoint returns
 next startup, but the caller must correct the provider settings rather
 than assuming the running process switched.
 
+`api_url` is SSRF-screened before any configuration endpoint writes to
+storage (issue #1779): `PUT /api/ai/config/user`, `PUT /api/ai/config/server`,
+and `POST /api/ai/config` reject a non-`http(s)` scheme, a `localhost`/
+`.localhost`/`.local`/`.internal` host, and any literal IP in forbidden
+address space (loopback, private, link-local, unspecified, multicast,
+broadcast, CGNAT, ULA, NAT64, 6to4, and IPv4-mapped forms) with
+`400 INVALID_AI_API_URL` — the structured `suggestion` names the
+`OXO_FLOW_AI_FETCH_ALLOW` exemption and the personal-mode rule, and the
+stored row is left unchanged. The screen is syntactic and DNS-free (a save
+never resolves the host). Team/hpc mode rejects loopback; **personal mode
+keeps allowing loopback** (the single-user local deployment and its
+documented local Ollama endpoint). Every host listed in
+`OXO_FLOW_AI_FETCH_ALLOW` is exempt in any mode. The same screen runs as
+defense in depth in `resolve_provider_for` (a disallowed stored URL fails
+closed as Noop with no shared fallback) and `restore_ai_config_from_db`
+(a disallowed stored row is skipped), and the provider HTTP client never
+follows redirects (`reqwest::redirect::Policy::none()`), so a public
+endpoint answering 3xx cannot become a same-origin probe of an internal
+target. Operator-trusted env vars (`OXO_FLOW_AI_API_URL`, `OPENAI_BASE_URL`)
+and the CLI are outside this screen.
+
 ### Pinned disabled AI (`OXO_FLOW_AI_PROVIDER=disabled`)
 
 An explicit `disabled` is an operator-level switch: it outranks every
 configuration tier and every runtime update. While it is set:
 
-- `POST /api/ai/config` (runtime-only — applying to the live registry is
-  its only effect) returns `409 AI_DISABLED_BY_ENV` with the standard
-  `{code, message, detail, suggestion}` shape.
+- `POST /api/ai/config` (runtime-only for `provider`/`api_url`/`model`/
+  `api_key` — applying to the live registry is its only effect; the CLI
+  config file keeps its provider, endpoint, model, and credential and only
+  its sampling `temperature` is persisted, issue #1785) returns
+  `409 AI_DISABLED_BY_ENV` with the standard `{code, message, detail,
+  suggestion}` shape.
 - `PUT /api/ai/config/server` and `PUT /api/ai/config/user` still persist
   the row and return `200` with `applied_to_runtime: false` (provided the
   save satisfies the blank-key contract above — a key-requiring provider
@@ -2179,6 +2213,33 @@ Lifting the pin requires restarting the server without the variable (or
 with a provider name); runtime-only configuration saves (`POST
 /api/ai/config`) are rejected, not queued, while it is set.
 
+### The CLI config file is never rewritten by web configuration
+
+The web server owns sampling configuration in its own tiers (DB rows,
+the platform config file, environment) but never the CLI config file
+`~/.oxo-flow/ai_config.json` (issue #1785). Every web-originated registry
+reconfiguration — `POST /api/ai/config`, `PUT /api/ai/config/server`,
+`PUT /api/ai/config/user` when applied to the runtime, `restore_ai_config_from_db`
+at startup, and the platform `[ai]` tier — persists **only the sampling
+`temperature` field** of that file. It never writes or clears its
+`provider`, `api_url`, `model`, or `api_key`: an operator's saved CLI
+provider, endpoint, model, and key survive every web save, DB restore, and
+startup tier byte-for-byte, and the next `oxo-flow ai ...` CLI call keeps
+resolving that saved provider.
+
+The narrow writer's contract: an existing JSON object keeps every other
+field as stored and only `"temperature"` is set (an already-equal value, or
+a `null`/absent temperature being cleared, leaves the file untouched); a
+missing file is created atomically as a temperature-only config
+(`{"provider":"","api_key":"","api_url":"","model":"","temperature":v}`)
+whose empty `provider` reads back as "no saved provider tier" (see the
+`AiConfig::from_global_file` silent empty-provider rule in the AI CLI
+reference); clearing temperature on a missing file is a no-op and never
+creates a file. An unreadable, invalid-JSON, or non-object file is left
+untouched with a warning, and an invalid temperature is never written. The
+CLI's own `oxo-flow ai setup` remains the only writer of the file's
+provider, endpoint, model, and credential fields.
+
 See [AI Translation Layer](ai-translation.md) for details.
 
 ---
@@ -2195,7 +2256,8 @@ GET  /api/chat/sessions    # The acting user's chat sessions (most recent 20)
 completed reply is persisted to the chat session store and the endpoint
 still succeeds if that write fails — the failure is logged as a warning.
 `GET /api/chat/sessions` returns an empty list when session storage is
-unavailable or a read fails, so an empty history is not proof that no
+unavailable or a read fails (and logs a warning naming the user and the
+error, issue #1784), so an empty history is not proof that no
 conversation happened. The SSE/JSON response remains the source of truth
 for the current turn; `message` on the `done` event repeats the chat-mode
 reply so a lost stream frame cannot leave an empty bubble.
@@ -2329,7 +2391,10 @@ rename, so a reader never observes
 a truncated file. Pruning
 only reclaims archives older than ten minutes, so a fresh failure record — or
 the file an operator is inspecting — is never rotated out by concurrent
-writers. Chat-intent replies do not run the agent loop and therefore produce
+writers. A client disconnect on the streaming routes (`POST /api/chat/send`
+and `POST /api/ai/translate/stream`) cancels the agent loop and persists one
+`Failed` archive with `cancelled by caller` — the streaming translate route
+included since issue #1782. Chat-intent replies do not run the agent loop and therefore produce
 no archive; they are appended to the chat session store like every other
 assistant message.
 

@@ -33,19 +33,55 @@ struct CachedTranslation {
 }
 
 /// In-memory request cache for deduplication.
-/// Key: hash of (intent, data_summary). Value: the generated result.
-static REQUEST_CACHE: std::sync::LazyLock<Mutex<HashMap<String, CachedTranslation>>> =
+/// Key: the structured `(user_id, intent, data_summary)` tuple — never a
+/// delimiter-joined string, whose fields could contain the delimiter.
+/// Value: the generated result. Cleared on AI configuration changes through
+/// [`clear_translate_cache`] / [`clear_translate_cache_for`] (issue #1783).
+static REQUEST_CACHE: std::sync::LazyLock<Mutex<HashMap<CacheKey, CachedTranslation>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Maximum entries in the request cache before eviction.
 const MAX_CACHE_ENTRIES: usize = 128;
 
+/// Structured translate cache key (issue #1783).
+///
+/// A delimiter-joined string (`"user|intent|summary"`) let a `|` inside one
+/// field forge another tuple's key. A field-by-field struct derives `Hash` /
+/// `Eq` so distinct tuples can never collide, and `None` vs `Some("no-data")`
+/// stay distinct (the old string key collapsed them).
+#[derive(Hash, Eq, PartialEq, Clone, Debug)]
+struct CacheKey {
+    user_id: String,
+    intent: String,
+    data_summary: Option<String>,
+}
+
 /// Compute a cache key from the acting user, intent, and optional data
 /// summary. The user id is part of the key: a cached translation embeds the
 /// requester's own data (paths, sample names), so sharing it across users
 /// would leak one tenant's content to another.
-fn cache_key(user_id: &str, intent: &str, data_summary: Option<&str>) -> String {
-    format!("{user_id}|{intent}|{}", data_summary.unwrap_or("no-data"))
+fn cache_key(user_id: &str, intent: &str, data_summary: Option<&str>) -> CacheKey {
+    CacheKey {
+        user_id: user_id.to_string(),
+        intent: intent.to_string(),
+        data_summary: data_summary.map(str::to_string),
+    }
+}
+
+/// Clear every cached translate result (server/runtime AI configuration
+/// changed — no pre-change generation may keep being served; issue #1783).
+pub(crate) fn clear_translate_cache() {
+    if let Ok(mut cache) = REQUEST_CACHE.lock() {
+        cache.clear();
+    }
+}
+
+/// Clear one user's cached translate results (that user's provider row
+/// changed; other users' entries stay valid; issue #1783).
+pub(crate) fn clear_translate_cache_for(user_id: &str) {
+    if let Ok(mut cache) = REQUEST_CACHE.lock() {
+        cache.retain(|key, _| key.user_id != user_id);
+    }
 }
 
 /// Append `provider` unless the same configuration (name, model, endpoint,
@@ -374,6 +410,7 @@ async fn generate_with_candidates(
     agent: &dyn oxo_flow_ai::agent::Agent,
     intent: &str,
     candidates: &[AiProvider],
+    cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<GeneratedPipeline, GenerationFailure> {
     let mut attempts: Vec<ProviderAttempt> = Vec::new();
     let mut last_failure = "no provider was attempted".to_string();
@@ -411,7 +448,15 @@ async fn generate_with_candidates(
             candidate.clone(),
             oxo_flow_ai::config::default_max_retries(),
         );
-        match orchestrator.execute(agent, &ctx).await {
+        // The cancel flag is the streaming route's client-disconnect signal
+        // (#1782): a dropped SSE stream flips it and the orchestrator stops
+        // at its next cancel point, archiving `cancelled by caller` instead
+        // of burning paid rounds nobody reads. `ToolError` is billed, so
+        // the Err arm below stops the fallback chain after a cancel.
+        match orchestrator
+            .execute_with_sink(agent, &ctx, None, cancel)
+            .await
+        {
             Ok(outcome) if outcome.success && outcome.content.is_some() => {
                 // Failures archive themselves inside the orchestrator; the
                 // successful generation is returned here, so the web layer
@@ -509,6 +554,7 @@ pub async fn translate_intent(
     intent: &str,
     data_summary: Option<&str>,
     templates: &[String],
+    cancel: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<TranslateResponse, TranslateError> {
     // Step 0: Dedup — check cache
     let key = cache_key(user_id, intent, data_summary);
@@ -581,7 +627,7 @@ pub async fn translate_intent(
     }
 
     let candidates = provider_candidates(provider, allow_shared_fallback);
-    let generated = match generate_with_candidates(&agent, intent, &candidates).await {
+    let generated = match generate_with_candidates(&agent, intent, &candidates, cancel).await {
         Ok(generated) => generated,
         Err(failure) => {
             if failure.timed_out {
@@ -639,7 +685,8 @@ pub async fn translate_intent(
         if let Ok(mut cache) = REQUEST_CACHE.lock() {
             if cache.len() >= MAX_CACHE_ENTRIES {
                 // Simple eviction: clear half the cache
-                let keys: Vec<String> = cache.keys().take(MAX_CACHE_ENTRIES / 2).cloned().collect();
+                let keys: Vec<CacheKey> =
+                    cache.keys().take(MAX_CACHE_ENTRIES / 2).cloned().collect();
                 for k in keys {
                     cache.remove(&k);
                 }
@@ -1225,7 +1272,7 @@ mod tests {
             .finish();
         let _guard = tracing::subscriber::set_default(subscriber);
 
-        let generated = generate_with_candidates(&agent, "QC pipeline", &[first, second])
+        let generated = generate_with_candidates(&agent, "QC pipeline", &[first, second], None)
             .await
             .expect("the second provider must produce the pipeline");
 
@@ -1310,6 +1357,7 @@ mod tests {
                 AiProvider::Scripted(first.clone()),
                 AiProvider::Scripted(second.clone()),
             ],
+            None,
         )
         .await
         {
@@ -1412,5 +1460,129 @@ mod tests {
 
         // Assert
         assert_ne!(k1, k2);
+    }
+
+    #[test]
+    fn test_cache_key_structured_fields_never_collide_on_delimiters() {
+        // Issue #1783: the old `"user|intent|summary"` string key collapsed
+        // these two tuples into the same key. Field-by-field equality must
+        // keep them distinct.
+        let k1 = cache_key("a|b", "c", None);
+        let k2 = cache_key("a", "b|c", None);
+        assert_ne!(k1, k2);
+    }
+
+    #[test]
+    fn test_cache_key_distinguishes_absent_summary_from_literal_no_data() {
+        // Issue #1783: the old `unwrap_or("no-data")` made an absent summary
+        // collide with an intent that literally arrived with the summary
+        // text "no-data".
+        let absent = cache_key("alice", "RNA-seq", None);
+        let literal = cache_key("alice", "RNA-seq", Some("no-data"));
+        assert_ne!(absent, literal);
+    }
+
+    /// Seed the global cache directly. Tests that touch `REQUEST_CACHE`
+    /// share this single test function because the cache is process-global
+    /// (the web test binary also runs these tests in parallel with nothing
+    /// else that touches it, but the lock-scope rule keeps them isolated).
+    #[tokio::test]
+    async fn translate_cache_clear_functions_remove_only_their_scope() {
+        const VALID_TOML: &str = "[workflow]\nname = \"cached-pipeline\"\nversion = \"1.0.0\"\n\n[[rules]]\nname = \"fastqc\"\ninput = [\"{sample}.fastq.gz\"]\noutput = [\"qc/{sample}_fastqc.html\"]\nshell = \"fastqc {input} -o qc/\"\n";
+
+        fn entry(pipeline_id: &str, toml: &str) -> CachedTranslation {
+            CachedTranslation {
+                pipeline_id: pipeline_id.to_string(),
+                toml_content: toml.to_string(),
+                provider: "scripted".into(),
+                model: Some("scripted-test".into()),
+                fallback_used: true,
+                attempts: vec![ProviderAttempt {
+                    provider: "scripted".into(),
+                    model: Some("scripted-test".into()),
+                    success: true,
+                    reason: None,
+                }],
+            }
+        }
+
+        clear_translate_cache();
+        {
+            let mut cache = REQUEST_CACHE.lock().expect("cache lock");
+            cache.insert(
+                cache_key("alice", "intent-a", None),
+                entry("p-alice-a", VALID_TOML),
+            );
+            cache.insert(
+                cache_key("alice", "intent-b", Some("summary")),
+                entry("p-alice-b", VALID_TOML),
+            );
+            cache.insert(
+                cache_key("bob", "intent-a", None),
+                entry("p-bob-a", VALID_TOML),
+            );
+        }
+
+        // A cache hit serves the stored pipeline and attribution without any
+        // provider (Noop is unusable; the hit precedes the availability
+        // check), and the structured key isolates tenants (issue #1783).
+        let hit = translate_intent(
+            &AiProvider::Noop,
+            false,
+            "alice",
+            "intent-a",
+            None,
+            &[],
+            None,
+        )
+        .await
+        .expect("seeded cache entry must hit");
+        assert_eq!(hit.pipeline_id, "p-alice-a");
+        assert_eq!(hit.provider, "scripted");
+        assert_eq!(hit.model.as_deref(), Some("scripted-test"));
+        assert!(
+            hit.fallback_used,
+            "cached fallback attribution is preserved"
+        );
+        assert_eq!(hit.attempts.len(), 1);
+
+        // Per-user clear removes only that user's entries.
+        clear_translate_cache_for("alice");
+        {
+            let cache = REQUEST_CACHE.lock().expect("cache lock");
+            assert_eq!(cache.len(), 1, "only Bob's entry should remain");
+            assert!(
+                cache.contains_key(&cache_key("bob", "intent-a", None)),
+                "Bob's entry must survive Alice's per-user clear"
+            );
+        }
+        // Alice's intent now misses the cache and fails as unavailable with
+        // no provider configured; Bob's identical intent still hits.
+        for (user, intent, expect_hit) in [("alice", "intent-a", false), ("bob", "intent-a", true)]
+        {
+            let result =
+                translate_intent(&AiProvider::Noop, false, user, intent, None, &[], None).await;
+            match (result, expect_hit) {
+                (Ok(response), true) => assert_eq!(response.pipeline_id, "p-bob-a"),
+                (Err(super::TranslateError::Unavailable), false) => {}
+                (other, _) => panic!(
+                    "unexpected result for {user}/{intent} (expect_hit={expect_hit}): {other:?}"
+                ),
+            }
+        }
+
+        // Re-seed and prove the global clear empties everything.
+        {
+            let mut cache = REQUEST_CACHE.lock().expect("cache lock");
+            cache.insert(
+                cache_key("alice", "intent-a", None),
+                entry("p-alice-a", VALID_TOML),
+            );
+        }
+        clear_translate_cache();
+        assert!(
+            REQUEST_CACHE.lock().expect("cache lock").is_empty(),
+            "clear_translate_cache must remove every user's entries"
+        );
     }
 }

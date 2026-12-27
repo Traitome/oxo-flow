@@ -257,7 +257,7 @@ oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 
 **已计费尝试是终止的。** 可能已向提供方计费的失败——轮次耗尽、空或无效响应、工具错误——停止回退链，而非尝试下一候选，避免第二份凭据为一次生成重复付费。只有无 completion 证据的失败（网络、认证、限流、HTTP 5xx、超时）才落到下一提供方。因此 `Agent exceeded max rounds` 尝试不能由回退挽救：`auto` 下请求仍以链耗尽的 `400` 结束，并指明最大轮次原因。
 
-设置 `OXO_FLOW_AI_FALLBACK=disabled` 将链限制为首个可用提供方（操作用户的，否则运行时）。这是支出边界开关：显式提供方固定后不会再用其他凭据。单独显式 `OXO_FLOW_AI_PROVIDER` **不会**禁用链——默认 `auto` 为韧性保留链——因此需要绝对固定时设置此开关。无法识别的值警告并保持 `auto`。归属绝不包含 API 密钥或端点 URL。单提供商 Web 操作（`POST /api/ai/explain`、`/api/ai/interpret`、`/api/ai/optimize`）和聊天应用相同的净化提供商错误消息（提供商 + 类别，不含端点 URL 或上游响应体）；这些操作受 `OXO_FLOW_AI_TIMEOUT_SECS` 限制，到期返回 `504 AI_TIMEOUT`。
+设置 `OXO_FLOW_AI_FALLBACK=disabled` 将链限制为首个可用提供方（操作用户的，否则运行时）。这是支出边界开关：显式提供方固定后不会再用其他凭据。单独显式 `OXO_FLOW_AI_PROVIDER` **不会**禁用链——默认 `auto` 为韧性保留链——因此需要绝对固定时设置此开关。无法识别的值警告并保持 `auto`。归属绝不包含 API 密钥或端点 URL。CLI `template --ai` 的失败（返回的错误和团队配置的 `task contract` / `review` WARN 行）使用相同的脱敏归因类别，完整错误详情仅留在 DEBUG 日志。单提供商 Web 操作（`POST /api/ai/explain`、`/api/ai/interpret`、`/api/ai/optimize`）和聊天应用相同的净化提供商错误消息（提供商 + 类别，不含端点 URL 或上游响应体）；这些操作受 `OXO_FLOW_AI_TIMEOUT_SECS` 限制，到期返回 `504 AI_TIMEOUT`。
 
 ---
 
@@ -275,7 +275,7 @@ oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 }
 ```
 
-`temperature`（可选，0–2 的有限数字）是该保存层应用的采样温度；缺省或 `null` 表示采用提供方默认值。Web 服务器会持久化该值，并在设置保存和 DB 恢复时保留；只有平台配置文件缺少 `temperature` 时才会将其重置。保存未携带 API 密钥时，仅在提供方不变的前提下保留已存密钥——切换提供方会清空它。
+`temperature`（可选，0–2 的有限数字）是该保存层应用的采样温度；缺省或 `null` 表示采用提供方默认值。Web 服务器**只**持久化该字段——绝不写入或清空 CLI 文件的 `provider`、`api_url`、`model` 或 `api_key`（issue #1785）。每次源自 Web 的重配置（`POST /api/ai/config`、应用到运行时的 `PUT /api/ai/config/*` 保存、DB 恢复以及平台 `[ai]` 层级）都逐字节保留 CLI 已保存的提供商、端点、模型和凭据，因此 `oxo-flow ai ...` 继续解析 `oxo-flow ai setup` 所保存的内容。Web 在设置保存和 DB 恢复时保留已持久化的温度；只有平台配置文件缺少 `temperature` 时才会将其重置。若文件原本不存在，Web 温度保存会创建仅含温度字段的配置（`"provider": ""`），读回时静默视为“无已保存提供商层级”——绝不产生未知提供商警告；文件不存在时清除温度是空操作。CLI 自身的 `oxo-flow ai setup` 是文件 provider、端点、模型和凭据字段的唯一写入者；在 CLI 内部，保存未携带 API 密钥时仅在提供方不变的前提下保留已存密钥——通过 `ai setup` 切换提供方会清空它。
 
 设置 `OXO_FLOW_AI_CONFIG` 可同时重定向读写位置。它是测试和 CI 的隔离开关：设置期间跳过旧版 `~/.config/oxo-flow/ai_config.json` 迁移回退，重定向进程不能触碰用户真实配置。未设置（默认）保持上述 `$HOME` 路径。
 
@@ -355,7 +355,7 @@ or run 'oxo-flow ai setup' to save one
 | `OXO_FLOW_AI_API_KEY` | 通用 API 密钥（所有提供方回退） | — |
 | `OXO_FLOW_AI_API_URL` | 自定义 API 端点 URL。空值或纯空白视为未设置，采用提供方默认值（issue #1700） | （提供方默认） |
 | `OXO_FLOW_AI_MODEL` | 模型名称覆盖。空值或纯空白视为未设置，采用提供方默认值（issue #1700） | （提供方默认） |
-| `OXO_FLOW_AI_CONFIG` | 显式 AI 配置文件路径，读写均使用。设置即权威：跳过旧版 `~/.config/oxo-flow/ai_config.json` 迁移回退，重定向进程不会读写 `$HOME` 文件。空值忽略；相对路径锚定进程 cwd，保存时创建父目录。测试和 CI 的隔离开关（某 Web 集成测试曾覆盖运营者真实配置） | `$HOME/.oxo-flow/ai_config.json` |
+| `OXO_FLOW_AI_CONFIG` | 显式 AI 配置文件路径，读写均使用。设置即权威：跳过旧版 `~/.config/oxo-flow/ai_config.json` 迁移回退，重定向进程不会读写 `$HOME` 文件。空值忽略；相对路径锚定进程 cwd，保存时创建父目录。源自 Web 的重配置只持久化采样 `temperature` 字段，绝不写入或清空 `provider`/`api_url`/`model`/`api_key`（issue #1785）。测试和 CI 的隔离开关（某 Web 集成测试曾覆盖运营者真实配置） | `$HOME/.oxo-flow/ai_config.json` |
 | `OXO_FLOW_AI_SESSION_DIR` | AI 会话归档目录（CLI AI 命令及 Web chat/translate 代理循环）。空 = 未设置。测试和 CI 指向 scratch 目录，避免归档落入运营者真实归档 | 存在项目本地 `.oxo-flow` 时为 `<cwd>/.oxo-flow/ai_sessions`，否则 `$HOME/.oxo-flow/ai_sessions` |
 | `OXO_FLOW_AI_MAX_TOKENS` | 输出 token 上限。Anthropic Messages 后端始终发送；为推理块计入 `max_tokens` 的思考型后端校准（如 Anthropic 兼容端点后的 DeepSeek/GLM）——旧 4096 默认在产生文字前截断。OpenAI 兼容请求仅在显式设置时以 `max_tokens` 发送（未设置则省略，用端点默认；无效值警告一次并继续省略）。字段刻意用 `max_tokens`——所有测试网关接受的形状；要求 `max_completion_tokens` 的端点（部分 OpenAI 推理模型）不自动映射，那里应保持未设置。Ollama 忽略 | `16384`（Claude）/ 未设置（OpenAI 兼容） |
 | `OXO_FLOW_AI_CONTEXT_TOKENS` | 为代理较小模型的第三方代理声明上下文窗口（如 `131072`）。共享估算/钳制在发送输出预算前从窗口扣除估算输入（1.5× 安全系数 + 4096 token 余量，下限 1024）。Claude 后端始终应用；OpenAI 兼容仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时应用。未设置 = 不钳制（真实 Anthropic 模型在服务端确定窗口）。Ollama 忽略 | 未设置 |
@@ -433,7 +433,7 @@ token 效率：内嵌数据**绝不整体加入 LLM 上下文**。只注入按�
 
 ### 归档保证 {#archive-guarantees}
 
-- **失败也归档。** 中止运行（提供方错误、轮次上限、取消、客户端断开）持久化 `outcome: "Failed"`、`error` 原因和累积转录/用量——事后分析所需记录，而非空目录。成功运行归档 `outcome: "Success"`。对于 CLI 分析界面（`ai explain`、`ai recover`、`validate --ai`、`dry-run --ai`、`lint --ai`、`debug --ai`），归档的 `error`/原因均为脱敏后的归因类别（不含端点 URL 或上游响应体），会话携带工作流路径和对话记录（issue #1697）——每次实际交换的 assistant 回答都按顺序归档（issue #1736）：普通 `explain`、`recover`、`validate --ai`、`lint --ai`、`dry-run --ai` 与 `debug --ai` 为 `[system, user, assistant]`；explain 重试成功与 recover 纠正路径为 `[system, user, assistant, user, assistant]`。
+- **失败也归档。** 中止运行（提供方错误、轮次上限、取消、客户端断开）持久化 `outcome: "Failed"`、`error` 原因和累积转录/用量——事后分析所需记录，而非空目录。成功运行归档 `outcome: "Success"`。流式 Web 路由（`POST /api/chat/send`、`POST /api/ai/translate/stream`）上的客户端断开会取消 agent 循环并恰好归档一条原因为 `cancelled by caller` 的 `Failed` 记录（issue #1782），已花费的轮次绝不会失去事后记录。在所有 agent 循环界面（CLI 与 Web）上，归档的 `error`/原因均为脱敏后的归因类别（不含端点 URL 或上游响应体；失败的工具调用保留其自身的可操作消息，绝不携带传输 URL）——完整提供方错误仅留在服务端 DEBUG 日志，会话归档写入失败会记录 WARN。对于 CLI 分析界面（`ai explain`、`ai recover`、`validate --ai`、`dry-run --ai`、`lint --ai`、`debug --ai`），会话携带工作流路径和对话记录（issue #1697）——每次实际交换的 assistant 回答都按顺序归档（issue #1736）：普通 `explain`、`recover`、`validate --ai`、`lint --ai`、`dry-run --ai` 与 `debug --ai` 为 `[system, user, assistant]`；explain 重试成功与 recover 纠正路径为 `[system, user, assistant, user, assistant]`。
 - **写入防崩溃。** 每会话序列化到同目录临时兄弟文件并原子 rename，并发读者（或 `oxo-flow ai` 状态扫描）始终看到完整 JSON，不会看到部分写入。
 - **新归档绝不清理。** 每目录保留最新 200 个会话，但十分钟内文件豁免：几秒前归档的运行——或运营者正在检查的会话——绝不会被并发写入者轮转掉。
 - **测试进程不触碰运营者归档。** 单测完全跳过会话写入；集成测试将 `OXO_FLOW_AI_SESSION_DIR` 指向 scratch。共享 HPC 家目录或只读项目树可设置此变量重定位归档：
@@ -465,7 +465,7 @@ token 效率：内嵌数据**绝不整体加入 LLM 上下文**。只注入按�
 |---|---|---|---|
 | `oxo-flow ai` | — | — | 快速状态：提供方、模型、端点、连通性、会话数 |
 | `oxo-flow ai test` | — | — | 完整自测：连通 + 生成 + 分析（测试 AI 集成本身，不是工作流；工作流测试用 [`oxo-flow test`](../commands/test.md)）。仅当三项检查全部 PASS 时以 0 退出；FAIL、WARN 或提供方错误均以非零退出 |
-| `oxo-flow ai setup` | — | — | 交互向导：选择提供方、输入密钥、保存配置 |
+| `oxo-flow ai setup` | — | — | 交互向导：选择提供方、输入密钥、保存配置。保存后执行连通性探测：探测失败时打印脱敏原因（仅类别）并以非零退出 |
 | `oxo-flow ai explain WORKFLOW` | — | — | 三层解释（概览 → 步骤 → 科学审阅） |
 | `oxo-flow ai explain WORKFLOW --step RULE` | — | — | 聚焦单规则 |
 | `oxo-flow ai explain WORKFLOW --level beginner\|expert` | — | — | 解释深度（默认 `beginner`） |
