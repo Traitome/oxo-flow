@@ -19,6 +19,13 @@ function sanitizeClusterError(text: string): string {
 // (oxo-flow.web.toml [[clusters]]), imported idempotently at startup.
 export default function Clusters() {
   const { t } = useI18n();
+  // Role-aware cluster management (#1756): mirrors Settings.tsx — the
+  // personal-mode operator and a team admin may manage connections; a team
+  // user only reads the list (GET /api/clusters is intentionally open). The
+  // resolved flag keeps admin-only controls from flashing before the role is
+  // known.
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [roleResolved, setRoleResolved] = useState(false);
   const [clusters, setClusters] = useState<ClusterInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -35,6 +42,20 @@ export default function Clusters() {
       .catch((e: unknown) => setError(describeApiError(e, t('clusters.loadFailed'))));
   };
   useEffect(reload, [t]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const resolveRole = async () => {
+      const [healthResult, meResult] = await Promise.allSettled([api.health(), api.authMe()]);
+      if (cancelled) return;
+      const personalMode = healthResult.status === 'fulfilled' && healthResult.value.mode === 'personal';
+      const teamAdmin = meResult.status === 'fulfilled' && meResult.value.role === 'admin';
+      setIsAdmin(personalMode || teamAdmin);
+      setRoleResolved(true);
+    };
+    void resolveRole();
+    return () => { cancelled = true; };
+  }, []);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -106,6 +127,11 @@ export default function Clusters() {
       {notice && <div className="tool-palette-hint">{notice}</div>}
       {error && <div className="tool-palette-hint error">{error}</div>}
 
+      {roleResolved && !isAdmin && (
+        <p className="page-subtitle" data-testid="clusters-admin-only">{t('clusters.adminOnly')}</p>
+      )}
+
+      {roleResolved && isAdmin && (
       <form onSubmit={handleSave} className="login-form" style={{ maxWidth: 860, margin: '0 0 1.5rem' }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {field(t('clusters.id'), form.id, (v) => setForm({ ...form, id: v }), 'lab-slurm')}
@@ -128,6 +154,7 @@ export default function Clusters() {
           <Server size={14} /> {t('clusters.save')}
         </button>
       </form>
+      )}
 
       <div className="overflow-x">
         <table className="data-table">
@@ -136,8 +163,8 @@ export default function Clusters() {
               <th>{t('clusters.table.cluster')}</th>
               <th>{t('clusters.table.endpoint')}</th>
               <th>{t('clusters.table.scheduler')}</th>
-              <th>{t('clusters.table.probe')}</th>
-              <th></th>
+              {isAdmin && <th>{t('clusters.table.probe')}</th>}
+              {isAdmin && <th></th>}
             </tr>
           </thead>
           <tbody>
@@ -153,27 +180,31 @@ export default function Clusters() {
                   {c.remote_dir && <div style={{ fontSize: '0.72rem', opacity: 0.65 }}>remote: {c.remote_dir}</div>}
                 </td>
                 <td>{c.scheduler ?? 'auto'}</td>
-                <td>
-                  {probeResults[c.id] ? (
-                    <span style={{ fontSize: '0.78rem', color: probeResults[c.id].ok ? 'var(--color-success)' : 'var(--color-error)' }}>
-                      {probeResults[c.id].text}
-                    </span>
-                  ) : (
-                    <button className="btn-sm" onClick={() => handleProbe(c.id)}>
-                      <Activity size={13} /> {t('clusters.probe')}
+                {isAdmin && (
+                  <td>
+                    {probeResults[c.id] ? (
+                      <span style={{ fontSize: '0.78rem', color: probeResults[c.id].ok ? 'var(--color-success)' : 'var(--color-error)' }}>
+                        {probeResults[c.id].text}
+                      </span>
+                    ) : (
+                      <button className="btn-sm" onClick={() => handleProbe(c.id)}>
+                        <Activity size={13} /> {t('clusters.probe')}
+                      </button>
+                    )}
+                  </td>
+                )}
+                {isAdmin && (
+                  <td>
+                    <button className="icon-btn danger" title={t('clusters.removeConfirm').replace('{{name}}', c.name)} aria-label={t('clusters.removeConfirm').replace('{{name}}', c.name)} onClick={() => handleDelete(c.id, c.name)}>
+                      <Trash2 size={14} />
                     </button>
-                  )}
-                </td>
-                <td>
-                  <button className="icon-btn danger" title={t('clusters.removeConfirm').replace('{{name}}', c.name)} aria-label={t('clusters.removeConfirm').replace('{{name}}', c.name)} onClick={() => handleDelete(c.id, c.name)}>
-                    <Trash2 size={14} />
-                  </button>
-                </td>
+                  </td>
+                )}
               </tr>
             ))}
             {clusters.length === 0 && (
               <tr>
-                <td colSpan={5} style={{ textAlign: 'center', opacity: 0.6 }}>
+                <td colSpan={isAdmin ? 5 : 3} style={{ textAlign: 'center', opacity: 0.6 }}>
                   {t('clusters.empty')}
                 </td>
               </tr>

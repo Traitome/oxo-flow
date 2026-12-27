@@ -536,7 +536,7 @@ pub const OPERATIONS: &[OperationDoc] = &[
         method: "GET",
         path: "/api/runs/{id}/ai-status",
         summary: "Get run node statuses for AI monitoring",
-        description: "Returns node-level execution statuses from the run's checkpoint together with the sampled resource timeline — the input the AI monitor and the explain and interpret endpoints consume.",
+        description: "Returns node-level execution statuses from the run's checkpoint together with the sampled resource timeline — the input the AI monitor and the explain and interpret endpoints consume. The monitor status carries the legacy English `estimated_completion` string plus the structured `eta_state` (\"estimating\" | \"complete\", absent when unknown) and `eta_seconds` (projected remaining seconds, null unless estimating) fields for localized rendering.",
     },
     OperationDoc {
         method: "POST",

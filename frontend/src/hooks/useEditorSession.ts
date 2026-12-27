@@ -52,6 +52,9 @@ interface UseEditorSessionOptions {
   t: (key: string) => string;
   navigate: (path: string) => void;
   searchParams: URLSearchParams;
+  /** Update the URL query (react-router setSearchParams). After the first
+   *  create, the editor switches to update mode by adding ?pipeline=<id>. */
+  setSearchParams?: (updater: (prev: URLSearchParams) => URLSearchParams, options?: { replace?: boolean }) => void;
   /** The editor view mode; a guided save on an unsupported document is refused. */
   viewMode: EditorViewMode;
   /** Close the run dialog (owned by useEditorView) when a launch is refused. */
@@ -94,7 +97,11 @@ export interface EditorSessionResult {
  * from PipelineEditor.tsx (issue #1490 P3) without behavior changes.
  */
 export function useEditorSession(options: UseEditorSessionOptions): EditorSessionResult {
-  const { session, t, navigate, searchParams, viewMode, setShowRunDialog } = options;
+  const { session, t, navigate, searchParams, setSearchParams, viewMode, setShowRunDialog } = options;
+  // The id this editor instance created (or opened) itself: the load effect
+  // skips refetching it so switching to update mode after a create cannot
+  // clobber the just-saved TOML (issue #1758).
+  const selfManagedId = useRef<string | null>(null);
   const [toml, setToml] = useState(() => session.state.pipelineToml || DEFAULT_TOML);
   const [dagJson, setDagJson] = useState<DagJson | null>(() => session.state.dagData);
   const [validation, setValidation] = useState<ValidationState | null>(null);
@@ -117,7 +124,11 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
   useEffect(() => {
     const templateId = searchParams.get('template');
     const pipelineId = searchParams.get('pipeline');
+    if (pipelineId !== selfManagedId.current) selfManagedId.current = null;
     if (pipelineId) {
+      // The URL now names the pipeline this editor just created: keep the
+      // current TOML instead of refetching and overwriting it (#1758).
+      if (pipelineId === selfManagedId.current) return;
       let cancelled = false;
       api
         .getPipeline(pipelineId)
@@ -400,7 +411,7 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
       const name = (wfSec ? toml.slice(wfSec.bodyStart, wfSec.end).match(/name\s*=\s*"([^"]+)"/)?.[1] : undefined)
         || toml.match(/name\s*=\s*"([^"]+)"/)?.[1]
         || 'untitled-pipeline';
-      const savedId = searchParams.get('pipeline');
+      const savedId = searchParams.get('pipeline') ?? selfManagedId.current;
       if (savedId) {
         // Editing an existing saved pipeline updates it in place (the old
         // behavior always created a duplicate row).
@@ -409,6 +420,14 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
         return;
       }
       const res = await api.createPipeline({ name, toml_content: toml });
+      // Switch to update mode (#1758): remember the created id and reflect
+      // it in the URL so later saves PUT and the history tab loads it.
+      selfManagedId.current = res.id;
+      setSearchParams?.((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('pipeline', res.id);
+        return next;
+      }, { replace: true });
       session.setRunResult({
         message: t('editor.created')
           .replace('{{name}}', name)
@@ -419,7 +438,7 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
       const msg = describeApiError(err, t('editor.saveFailed'));
       session.setRunResult({ message: t('editor.saveError').replace('{{message}}', msg), type: 'error' });
     }
-  }, [viewMode, guidedUnsupported, searchParams, toml, t, session, markValidationUnavailable]);
+  }, [viewMode, guidedUnsupported, searchParams, setSearchParams, toml, t, session, markValidationUnavailable]);
 
   const format = useCallback(async () => {
     // Review follow-up (issue #1147): the guarded-writer ticket. A format

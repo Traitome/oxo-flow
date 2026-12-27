@@ -907,6 +907,98 @@ mod tests {
     }
 
     #[test]
+    fn update_rule_inspector_shorthand_patch_makes_edit_effective() {
+        // Issue #1757: the Rule Inspector now reads the shorthand `threads`
+        // and `memory` and writes them back through the same top-level keys;
+        // the runtime precedence (effective_threads/effective_memory) must
+        // pick up the edit. The clearing patch (nulls) must remove the
+        // effective value from both places.
+        let toml = "[workflow]\nname = \"test\"\n\n[[rules]]\nname = \"s1\"\nshell = \"echo s1\"\nthreads = 2\nmemory = \"8G\"\n";
+        let cmd = DagEditCommand {
+            source: "dag_editor".into(),
+            operation: "update_rule".into(),
+            payload: serde_json::json!({
+                "name": "s1",
+                "patch": {"threads": 4, "memory": "16G"}
+            }),
+        };
+        let r = execute_edit(TEST_OWNER, toml, "shorthand-edit", &cmd).unwrap();
+        assert!(r.success, "{:?}", r.validation_errors);
+        let config = WorkflowConfig::parse(&r.toml_content).unwrap();
+        let s1 = config.rules.iter().find(|r| r.name == "s1").unwrap();
+        assert_eq!(s1.effective_threads(), 4);
+        assert_eq!(s1.effective_memory(), Some("16G"));
+
+        let clear = DagEditCommand {
+            source: "dag_editor".into(),
+            operation: "update_rule".into(),
+            payload: serde_json::json!({
+                "name": "s1",
+                "patch": {"threads": null, "memory": null, "resources": null}
+            }),
+        };
+        let cleared = execute_edit(TEST_OWNER, &r.toml_content, "shorthand-clear", &clear).unwrap();
+        assert!(cleared.success, "{:?}", cleared.validation_errors);
+        let has_key = |text: &str, key: &str| {
+            text.lines()
+                .any(|line| line.trim_start().starts_with(&format!("{key} = ")))
+        };
+        assert!(
+            !has_key(&cleared.toml_content, "threads"),
+            "leftover threads shorthand: {}",
+            cleared.toml_content
+        );
+        assert!(
+            !has_key(&cleared.toml_content, "memory"),
+            "leftover memory shorthand: {}",
+            cleared.toml_content
+        );
+        let config = WorkflowConfig::parse(&cleared.toml_content).unwrap();
+        let s1 = config.rules.iter().find(|r| r.name == "s1").unwrap();
+        assert_eq!(s1.effective_threads(), 1);
+        assert_eq!(s1.effective_memory(), None);
+    }
+
+    #[test]
+    fn update_rule_inspector_shorthand_clear_with_nested_counterpart() {
+        // A rule carrying both the shorthand and a stale nested value: the
+        // inspector's clear patch nulls the shorthand and removes the nested
+        // counterpart, so effective_memory becomes None; a nested-only rule
+        // keeps writing resources.threads/resources.memory.
+        let toml = "[workflow]\nname = \"test\"\n\n[[rules]]\nname = \"s1\"\nshell = \"echo s1\"\nthreads = 2\nmemory = \"8G\"\n\n[rules.resources]\nthreads = 1\nmemory = \"4G\"\n\n[[rules]]\nname = \"s2\"\nshell = \"echo s2\"\n\n[rules.resources]\ntime_limit = \"1h\"\n";
+        let clear = DagEditCommand {
+            source: "dag_editor".into(),
+            operation: "update_rule".into(),
+            payload: serde_json::json!({
+                "name": "s1",
+                "patch": {
+                    "threads": null,
+                    "memory": null,
+                    "resources": {"time_limit": null}
+                }
+            }),
+        };
+        let cleared = execute_edit(TEST_OWNER, toml, "shorthand-clear-nested", &clear).unwrap();
+        assert!(cleared.success, "{:?}", cleared.validation_errors);
+        let config = WorkflowConfig::parse(&cleared.toml_content).unwrap();
+        let s1 = config.rules.iter().find(|r| r.name == "s1").unwrap();
+        assert_eq!(s1.effective_threads(), 1);
+        assert_eq!(s1.effective_memory(), None);
+        assert!(s1.resources.time_limit.is_none());
+        assert_eq!(
+            config
+                .rules
+                .iter()
+                .find(|r| r.name == "s2")
+                .unwrap()
+                .resources
+                .time_limit
+                .as_deref(),
+            Some("1h")
+        );
+    }
+
+    #[test]
     fn update_rule_rejects_unknown_rule() {
         let cmd = DagEditCommand {
             source: "dag_editor".into(),

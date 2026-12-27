@@ -92,12 +92,31 @@ impl AlertLevel {
 }
 
 /// Monitor agent status response.
+///
+/// `estimated_completion` is a legacy English prose string kept for
+/// backwards compatibility; SPA clients should render from the structured
+/// `eta_state` / `eta_seconds` pair instead (issue #1760):
+///
+/// - `eta_state = Some("estimating")` with `eta_seconds = Some(secs)`:
+///   completed nodes remain and work is pending; `secs` is the projected
+///   remaining time from the average completed-node duration.
+/// - `eta_state = Some("complete")` with `eta_seconds = None`: every node
+///   completed.
+/// - both `None`: no ETA is computable (empty run, or only failures remain).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MonitorStatus {
     pub overall: String,
     pub alerts: Vec<MonitorAlert>,
     pub resource_forecast: ResourceForecast,
     pub estimated_completion: Option<String>,
+    /// Structured ETA state: `"estimating"` or `"complete"`; absent when
+    /// unknown (older clients ignore it). Additive in issue #1760.
+    #[serde(default)]
+    pub eta_state: Option<String>,
+    /// Projected remaining seconds when `eta_state == "estimating"`;
+    /// `null` otherwise. Additive in issue #1760.
+    #[serde(default)]
+    pub eta_seconds: Option<u64>,
 }
 
 /// Resource forecast from the Monitor Agent.

@@ -12,6 +12,7 @@ import type {
   KnowledgeToolsResponse,
   QuotaInfo, ProtectedDriftResponse, ProvenanceVerifyResponse,
   VerifyDataResponse, DiffResponse, UploadedFileEntry, FilePreviewResponse,
+  RunFilePreview,
   SamplesheetParseResponse,
 } from './types';
 
@@ -67,24 +68,27 @@ async function toApiError(res: Response): Promise<ApiError> {
 // reason distinguishes "had a token, now rejected" (expired) from "called a
 // protected endpoint with no token at all" (invalid) so the login page can
 // show an honest message instead of blaming an expiry that never happened.
+// A caller may supply a phase-specific reason (e.g. `share-import`, #1759)
+// so the login page can explain what the visitor was trying to do.
 //
 // #1144: the cached identity goes with the token — a hint that outlives its
 // session would name an owner the server no longer vouches for. The
 // identity-scoped draft buckets stay put so the same user's unsaved work
 // survives a session expiry and is restored when they sign in again.
-function redirectToLoginOn401(): never {
+function redirectToLoginOn401(loginReason?: string): never {
   const hadToken = !!localStorage.getItem(AUTH_TOKEN_KEY);
   forgetSessionIdentity();
-  window.location.assign(`${oxoBase()}/login?reason=${hadToken ? 'expired' : 'invalid'}`);
+  const reason = hadToken ? 'expired' : (loginReason ?? 'invalid');
+  window.location.assign(`${oxoBase()}/login?reason=${reason}`);
   throw new ApiError('SESSION_EXPIRED', 'Session expired — sign in again');
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+async function request<T>(url: string, options?: RequestInit, loginReason?: string): Promise<T> {
   const headers = authHeaders({ 'Content-Type': 'application/json', ...(options?.headers as Record<string, string> || {}) });
 
   const res = await fetch(apiUrl(url), { ...options, headers });
   if (res.status === 401 && !url.startsWith('/api/auth/')) {
-    redirectToLoginOn401();
+    redirectToLoginOn401(loginReason);
   }
   if (!res.ok) throw await toApiError(res);
   return res.json();
@@ -292,8 +296,26 @@ export const api = {
   resumeCheckpoint: (id: string, maxJobs = 1) => post<{ run_id: string; resumed_from: string; max_jobs: number }>(`/api/runs/${id}/resume-checkpoint`, { max_jobs: maxJobs }),
   getRunProtectedDrift: (id: string, signal?: AbortSignal) => get<ProtectedDriftResponse>(`/api/runs/${id}/protected-drift`, signal),
   verifyRunProvenance: (id: string, signal?: AbortSignal) => get<ProvenanceVerifyResponse>(`/api/runs/${id}/provenance-verify`, signal),
-  previewRunFile: (id: string, path: string, signal?: AbortSignal) =>
-    get<FilePreviewResponse>(`/api/runs/${id}/files?path=${encodeURIComponent(path)}&preview=true`, signal),
+  // Preview is content-type discriminated (issue #1761): text-ish files
+  // answer a JSON envelope, images answer raw bytes (`image/*`), and other
+  // types answer 415 NO_PREVIEW (thrown as ApiError for the caller). Reuses
+  // download() for auth/base-path/401 handling.
+  previewRunFile: async (id: string, path: string, signal?: AbortSignal): Promise<RunFilePreview> => {
+    const res = await download(`/api/runs/${id}/files?path=${encodeURIComponent(path)}&preview=true`, signal);
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase().split(';')[0].trim();
+    const name = path.split('/').pop() || path;
+    if (contentType.startsWith('application/json')) {
+      const preview = (await res.json()) as FilePreviewResponse;
+      return { kind: 'text', preview };
+    }
+    if (contentType.startsWith('image/')) {
+      const objectUrl = URL.createObjectURL(await res.blob());
+      return { kind: 'image', objectUrl, mime: contentType, name };
+    }
+    // An unexpected 2xx media type: surface it as unsupported rather than
+    // trying to parse the body as text.
+    return { kind: 'unsupported', name, mime: contentType || undefined };
+  },
   // Binary artifact download with the session's auth/base-path handling —
   // the bare <a href> links this replaced carried no Authorization header,
   // so team/hpc mode answered 401 for every workdir download. Returns the
@@ -338,7 +360,15 @@ export const api = {
   forkPipeline: (id: string) => post<ForkResponse>(`/api/pipelines/${id}/fork`, {}),
   sharePipeline: (id: string, visibility: string, expiresInDays?: number) =>
     post<ShareResponse>(`/api/pipelines/${id}/share`, { visibility, expires_in_days: expiresInDays }),
-  importPipeline: (url: string) => post<ImportResponse>('/api/pipelines/import', { url }),
+  // A signed-out visitor importing from a share link is sent to
+  // /login?reason=share-import so the login page shows the share-phase
+  // notice rather than blaming an invalid token (#1759).
+  importPipeline: (url: string) =>
+    request<ImportResponse>(
+      '/api/pipelines/import',
+      { method: 'POST', body: JSON.stringify({ url }) },
+      'share-import',
+    ),
   shareLanding: (token: string) => get<ShareLanding>(`/api/share/${token}`),
   listRevisions: (id: string) => get<Array<{ id: string; version: string; actor: string; created_at: string }>>(`/api/pipelines/${id}/revisions`),
   getRevision: (id: string, rev: string) => get<{ id: string; version: string; actor: string; toml_content: string }>(`/api/pipelines/${id}/revisions/${rev}`),

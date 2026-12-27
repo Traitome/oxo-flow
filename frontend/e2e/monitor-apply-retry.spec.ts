@@ -288,6 +288,95 @@ test.describe('Monitor failure panel — Retry unchanged (issue #1146)', () => {
     expect(JSON.parse(retries[0].body || '{}')).toEqual({ skip_succeeded: true });
   });
 
+  test('zh locale renders structured ETA (complete) without raw English (#1760)', async ({ page }) => {
+    const captured: Captured[] = [];
+    await page.route('**/api/runs', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [runItem(FAILED_RUN)], next_cursor: null, total: 1 }),
+      }),
+    );
+    await stubRun(page, DIAGNOSTICS_NO_FIX, captured);
+    await page.route(`**/api/runs/${FAILED_RUN}/ai-status`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...MONITOR_STATUS,
+          estimated_completion: 'Complete',
+          eta_state: 'complete',
+          eta_seconds: null,
+        }),
+      }),
+    );
+    await page.addInitScript(() => localStorage.setItem('oxo_lang', 'zh'));
+
+    await page.goto(`/runs/${FAILED_RUN}`);
+
+    await expect(page.getByText('已完成')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('预计完成：Complete')).toHaveCount(0);
+    // Raw English payload prose must not leak into the localized header.
+    await expect(page.locator('body')).not.toContainText('ETA: Complete');
+  });
+
+  test('zh locale renders structured ETA (estimating) in localized units (#1760)', async ({ page }) => {
+    const captured: Captured[] = [];
+    await page.route('**/api/runs', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [runItem(FAILED_RUN)], next_cursor: null, total: 1 }),
+      }),
+    );
+    await stubRun(page, DIAGNOSTICS_NO_FIX, captured);
+    await page.route(`**/api/runs/${FAILED_RUN}/ai-status`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...MONITOR_STATUS,
+          estimated_completion: '~3m 20s remaining',
+          eta_state: 'estimating',
+          eta_seconds: 200,
+        }),
+      }),
+    );
+    await page.addInitScript(() => localStorage.setItem('oxo_lang', 'zh'));
+
+    await page.goto(`/runs/${FAILED_RUN}`);
+
+    await expect(page.getByText('预计完成：约 3 分 20 秒')).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('body')).not.toContainText('remaining');
+    await expect(page.locator('body')).not.toContainText('~3m 20s');
+  });
+
+  test('legacy server payload without structured ETA falls back to the old template (#1760)', async ({ page }) => {
+    const captured: Captured[] = [];
+    await page.route('**/api/runs', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ items: [runItem(FAILED_RUN)], next_cursor: null, total: 1 }),
+      }),
+    );
+    await stubRun(page, DIAGNOSTICS_NO_FIX, captured);
+    await page.route(`**/api/runs/${FAILED_RUN}/ai-status`, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...MONITOR_STATUS,
+          estimated_completion: '~3m 20s remaining',
+        }),
+      }),
+    );
+
+    await page.goto(`/runs/${FAILED_RUN}`);
+
+    await expect(page.getByText('ETA: ~3m 20s remaining')).toBeVisible({ timeout: 15_000 });
+  });
+
   test('alert card action is relabelled Retry unchanged without the manual-fix caption', async ({ page }) => {
     const captured: Captured[] = [];
 

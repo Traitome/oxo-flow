@@ -743,18 +743,40 @@ export default function MonitorReport() {
         </div>
       )}
 
-      {filePreview && (
-        <div className="modal-overlay" onClick={() => setFilePreview(null)}>
-          <div className="modal-dialog" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={filePreview.name}>
-            <div className="inspector-header" style={{ padding: '0 0 10px 0', marginBottom: 10 }}>
-              <h3 className="mono" style={{ margin: 0 }}>{filePreview.name} ({(filePreview.size_bytes / 1024).toFixed(1)} KB)</h3>
-              <button className="btn-sm" onClick={() => setFilePreview(null)} aria-label={t('common.close')}><X size={14} /></button>
+      {filePreview && (() => {
+        // Content-type discriminated preview (#1761): text envelope, inline
+        // image from an object URL, or an explicit unsupported note.
+        const previewName = filePreview.kind === 'text' ? filePreview.preview.name : filePreview.name;
+        const sizeLabel = filePreview.kind === 'text'
+          ? ` (${(filePreview.preview.size_bytes / 1024).toFixed(1)} KB)`
+          : '';
+        return (
+          <div className="modal-overlay" onClick={() => setFilePreview(null)}>
+            <div className="modal-dialog" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={previewName}>
+              <div className="inspector-header" style={{ padding: '0 0 10px 0', marginBottom: 10 }}>
+                <h3 className="mono" style={{ margin: 0 }}>{previewName}{sizeLabel}</h3>
+                <button className="btn-sm" onClick={() => setFilePreview(null)} aria-label={t('common.close')}><X size={14} /></button>
+              </div>
+              {filePreview.kind === 'text' && (
+                <>
+                  <pre className="log-view" style={{ maxHeight: 420 }}>{filePreview.preview.content}</pre>
+                  {filePreview.preview.truncated && <div className="muted" style={{ marginTop: 6 }}>{t('monitor.previewTruncated')}</div>}
+                </>
+              )}
+              {filePreview.kind === 'image' && (
+                <img
+                  src={filePreview.objectUrl}
+                  alt={previewName}
+                  style={{ maxWidth: '100%', maxHeight: 420, display: 'block', margin: '0 auto' }}
+                />
+              )}
+              {filePreview.kind === 'unsupported' && (
+                <p className="muted" data-testid="preview-unsupported">{t('monitor.previewUnsupported')}</p>
+              )}
             </div>
-            <pre className="log-view" style={{ maxHeight: 420 }}>{filePreview.content}</pre>
-            {filePreview.truncated && <div className="muted" style={{ marginTop: 6 }}>{t('monitor.previewTruncated')}</div>}
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

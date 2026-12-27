@@ -1276,6 +1276,7 @@ Checksum tracking is opt-in: pass `"provenance": true` on Create Run (forwarded 
 GET /api/runs/{id}/ai-status
 ```
 Node-level execution statuses pulled from the run's checkpoint — the input the AI endpoints (explain/interpret) consume.
+The monitor `status` object carries the legacy English `estimated_completion` string plus the additive structured `eta_state` (`"estimating"` | `"complete"`, absent when unknown) and `eta_seconds` (projected remaining seconds, null unless estimating) fields for localized rendering. Both structured fields are omitted when unknown and by older servers (the monitor then falls back to `estimated_completion`).
 
 ### Run Report
 ```

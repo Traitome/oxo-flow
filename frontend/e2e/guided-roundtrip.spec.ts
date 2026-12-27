@@ -168,4 +168,50 @@ test.describe('Guided mode refuses lossy saves (#1143)', () => {
     expect(payload.toml_content).toContain('threads = 2');
     expect(payload.toml_content).toContain('name = "align"');
   });
+
+  test('second save updates the created pipeline instead of creating another (#1758)', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('oxo_editor_mode', 'guided'));
+    await page.goto('/editor');
+
+    const nameInput = page.locator('.guided-meta input').first();
+    await expect(nameInput).toBeVisible({ timeout: 10_000 });
+    const firstName = `twice-${Date.now()}`;
+    await nameInput.fill(firstName);
+
+    const requests: Array<{ method: string; path: string }> = [];
+    page.on('request', (req) => {
+      const path = new URL(req.url()).pathname;
+      if (path.startsWith('/api/pipelines')) requests.push({ method: req.method(), path });
+    });
+
+    const createResponse = page.waitForResponse(
+      (res) => res.request().method() === 'POST' && new URL(res.url()).pathname === '/api/pipelines',
+    );
+    await page.getByTestId('guided-save').click();
+    await expect(page.locator('.result-bar.success')).toContainText(`Pipeline "${firstName}" created`, {
+      timeout: 15_000,
+    });
+    const created = (await (await createResponse).json()) as { id: string };
+    expect(created.id).toBeTruthy();
+    // The editor switches to update mode and reflects the id in the URL.
+    await expect(page).toHaveURL(new RegExp(`[?&]pipeline=${created.id}`), { timeout: 10_000 });
+
+    // Edit the name again and save: this must be a PUT, not a second POST.
+    await nameInput.fill(`${firstName}-v2`);
+    const updateResponse = page.waitForResponse(
+      (res) => res.request().method() === 'PUT' && new URL(res.url()).pathname === `/api/pipelines/${created.id}`,
+    );
+    await page.getByTestId('guided-save').click();
+    await expect(page.locator('.result-bar.success')).toContainText(`Pipeline "${firstName}-v2" updated`, {
+      timeout: 15_000,
+    });
+    const updated = (await (await updateResponse).json()) as { name?: string; toml_content?: string };
+    expect(updated.name).toBe(`${firstName}-v2`);
+    expect(updated.toml_content).toContain(`name = "${firstName}-v2"`);
+
+    const creates = requests.filter((r) => r.method === 'POST' && r.path === '/api/pipelines');
+    const updates = requests.filter((r) => r.method === 'PUT' && r.path === `/api/pipelines/${created.id}`);
+    expect(creates, 'only the first save posts a new pipeline').toHaveLength(1);
+    expect(updates, 'the second save updates the created pipeline').toHaveLength(1);
+  });
 });

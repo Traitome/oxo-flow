@@ -369,6 +369,10 @@ export interface MonitorStatus {
     timeout_risk: number;
   };
   estimated_completion: string | null;
+  /** Structured ETA (#1760): "estimating" or "complete"; absent on older servers. */
+  eta_state?: string | null;
+  /** Projected remaining seconds when eta_state === "estimating". */
+  eta_seconds?: number | null;
 }
 
 // Report
@@ -505,6 +509,17 @@ export interface FilePreviewResponse {
   truncated: boolean;
   content: string;
 }
+
+/**
+ * Discriminated result of previewing a run file (issue #1761): text files
+ * arrive as a JSON envelope, images as raw bytes converted to an object URL
+ * (the caller must revoke it), and other types as an explicit unsupported
+ * state (the server also answers 415 NO_PREVIEW, mapped to this by the hook).
+ */
+export type RunFilePreview =
+  | { kind: 'text'; preview: FilePreviewResponse }
+  | { kind: 'image'; objectUrl: string; mime: string; name: string }
+  | { kind: 'unsupported'; name: string; mime?: string };
 
 export interface SamplesheetParseResponse {
   format: string;

@@ -638,6 +638,7 @@ GET /api/runs/{id}/provenance-verify
 GET /api/runs/{id}/ai-status
 ```
 从运行检查点提取的节点级执行状态——AI 端点（explain/interpret）消费的输入。
+监控 `status` 对象带有遗留英文 `estimated_completion` 字符串，以及用于本地化渲染的增量结构化字段 `eta_state`（`"estimating"` | `"complete"`，未知时省略）和 `eta_seconds`（预计剩余秒数，仅在估算时非空）。两个结构化字段在未知时以及旧服务器上都会省略（此时监控页回退到 `estimated_completion`）。
 
 ### 运行报告 {#run-report}
 ```
