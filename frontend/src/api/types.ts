@@ -416,6 +416,14 @@ export interface UserAiConfig {
     max_correction_rounds?: number;
   } | null;
   configured: boolean;
+  /**
+   * Caller-effective usability (issue #1751): whether the provider
+   * resolution chat performs — the caller's own usable row, else the shared
+   * runtime fallback — yields a provider right now. `configured` is the
+   * stored-row state (a `disabled` row reports false yet still falls back to
+   * a usable shared runtime; a fail-closed keyless row reports false).
+   */
+  effective_configured?: boolean;
 }
 
 export interface AiConfigUpdate {

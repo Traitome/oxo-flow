@@ -396,7 +396,7 @@ data: {"pipeline_id": "...", ...}
 
 - **可折叠部分**：设置部分、Rule Inspector 字段组（输入/输出、资源、高级）和运行监控告警卡 + Recent Events 表折叠在可点击标题后（`role="button"`、`aria-expanded`、Enter/Space 切换、旋转 chevron）。设置和 Rule Inspector 默认展开，监控告警卡默认展开（每告警一张）；Recent Events 对每次运行默认折叠，避免告警爆发淹没实时视图。折叠只隐藏子元素；表单状态在父组件，因此不丢失草稿。
 - **统一样式确认对话框**：破坏性操作（删除流水线）打开共享 `Modal` 而非 `window.confirm`——原生对话框无法设置样式，且阻塞内嵌桌面 shell 事件循环。Modal 支持 Escape/背景关闭、焦点陷阱和焦点恢复。
-- **如实呈现 AI 禁用状态**：未配置 AI 提供商时，Dashboard 入口卡显示链接 `/settings` 的“configure AI”行动号召（注明服务端配置），聊天编辑器交接 CTA 只在编辑器上下文外渲染。
+- **如实呈现 AI 禁用状态**：Dashboard 入口卡和聊天输入框按调用方有效 AI 状态门控（来自 `GET /api/ai/config/user` 的 `effective_configured`，带共享 `is_configured` 回退和失败关闭的 `false`），而非仅看共享运行时快照，因此 team 非管理员自己保存的密钥在共享运行时未配置时也能启用聊天，失败关闭的逐用户行在共享运行时已配置时仍禁用聊天。当前调用方解析不到可用提供商时，Dashboard 入口卡显示链接 `/settings` 的“configure AI”行动号召（注明服务端配置），聊天编辑器交接 CTA 只在编辑器上下文外渲染。
 - **统一应用导航**：SPA 只有一个主导航——在 `Layout.tsx` 定义一次的分区侧栏（`WORKSPACE` / `INTELLIGENCE` / `INFRASTRUCTURE` / `ADMINISTRATION`），逐项角色门禁；头部有意不放导航。≥1280px 侧栏可折叠（240px ↔ 72px 图标栏，每设备 localStorage 持久化，Ctrl/Cmd+B 切换）；1024–1279px 强制图标栏；低于 1024px 变为头部按钮打开的抽屉——`role="dialog"`，带焦点陷阱、打开时移入焦点、Escape/遮罩/路由变化关闭。图标栏 tooltip 在悬停和键盘聚焦时显示。版本和许可证在每个应用内路由页脚显示；Dashboard 另从 `health.version` 渲染 Version 统计卡（运行引擎版本一眼可见）。`/login` 是应用 shell 外的独立居中卡片（与 `/share` 同模式），不显示应用页脚。
 - **轮询稳定 UI 状态**：运行监控展开/折叠选择以稳定告警标识（`alert_id`，回退 `rule-prediction`）为键，因此跨 5 秒轮询重渲染保留。
 - **监控画布真实环境标签**：运行监控 DAG 画布按运行实际包装环境绘制每规则——`GET /api/runs/{id}/dag-status` 以运行路径相同方式从运行自身流水线快照解析（与 `run`/`dry-run` 相同 `apply_defaults` 合并：`env_group` → 规则内联环境 → `[defaults] environment`），画布渲染该类型（`conda`、`mamba`、`pixi`、`docker`、`singularity`、`venv`、`modules`、`system`），而非全部画成 `system`。编辑工作流后不再映射快照规则的节点（孤立实例）标为 `unknown`——画布绝不猜测 `system`。标签逐规则，因此同规则实例共享；Metro 视图流程分组按真实环境拆分站点。

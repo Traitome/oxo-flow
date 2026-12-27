@@ -1008,11 +1008,11 @@ personal 模式外，提供商元数据仅管理员可见：
 
 - `GET /api/ai/config` 是公开发现界面，并保持最严格的脱敏：匿名和非管理员调用方只收到 `is_configured`（`provider: ""`、`model: null`、`api_url: null`）；已认证管理员看到完整解析配置。
 - `GET /api/ai/config/effective` 需要认证。非管理员 `user`/`viewer` 调用方收到解析链的提供商**名称**和启用状态，但 `effective.model`、`effective.api_url`、`tiers.env_model`、`tiers.env_url`、`tiers.server_model`、`tiers.server_api_url`、`tiers.user_model` 和 `tiers.user_api_url` 均为 `null`——端点 URL 标识内部 AI 代理/网关，模型 id 披露提供商形态。管理员收到完整链。
-- `GET /api/ai/config/user` 完整返回调用方自己保存的行（这是他们自己的配置）。不存在逐用户行时，端点镜像**共享**运行时；对非管理员，镜像的 `api_url` 和 `model` 以相同方式脱敏。
+- `GET /api/ai/config/user` 完整返回调用方自己保存的行（这是他们自己的配置）。不存在逐用户行时，端点镜像**共享**运行时；对非管理员，镜像的 `api_url` 和 `model` 以相同方式脱敏。其 `effective_configured` 标志是调用方有效的可用状态（见下文），按当前调用方自身解析计算，因此从不脱敏。
 - `GET /api/ai/config/server` 和 `PUT /api/ai/config/server` 仅管理员可用（否则 `403 ACCESS_DENIED`），仅运行时的 `POST /api/ai/config` 亦然。`PUT /api/ai/config/user` **不**做管理员限制：它只写当前用户自己的行（personal 模式外，非管理员的保存会持久化但不应用于共享运行时——`applied_to_runtime: false`）。
 - 这些端点绝不返回 API 密钥或密钥前缀。
 
-无法使用的非 disabled 逐用户行会失败关闭：需要密钥的行若存储密钥缺失、为空或无法解密，或行的提供商名称未知，会解析为 Noop/disabled 提供商而不是借用共享运行时，因此聊天和单提供商操作返回 `503 AI_NOT_CONFIGURED`，translate 也对该调用方拒绝共享回退候选。`disabled` 行仍回退到共享运行时。`GET /api/ai/config/user` 从解密后的非空凭据推导 `api_key_set` 和 `is_configured`（无密钥的 `ollama` 无需密钥即视为已配置；`disabled` 和不可用密钥不算），其无行情形镜像共享运行时并报告 `api_key_set` 为 false。`GET /api/ai/config/server` 在已存行指定受支持的需要密钥的提供商且凭据缺失、为空、无法解密，或提供商名称未知时报告 `requires_reauth` 为 true 并给出说明性 `message`，以便设置页面请求重新输入。
+无法使用的非 disabled 逐用户行会失败关闭：需要密钥的行若存储密钥缺失、为空或无法解密，或行的提供商名称未知，会解析为 Noop/disabled 提供商而不是借用共享运行时，因此聊天和单提供商操作返回 `503 AI_NOT_CONFIGURED`，translate 也对该调用方拒绝共享回退候选。`disabled` 行仍回退到共享运行时。`GET /api/ai/config/user` 从解密后的非空凭据推导 `api_key_set` 和 `is_configured`（无密钥的 `ollama` 无需密钥即视为已配置；`disabled` 和不可用密钥不算），其无行情形镜像共享运行时并报告 `api_key_set` 为 false。顶层 `configured` 字段报告该已存行状态（含无行镜像；`OXO_FLOW_AI_PROVIDER=disabled` 下为 `false`），而新增的 `effective_configured` 字段回答当前调用方此刻是否能解析到可用提供商——通过 `POST /api/chat/send` 所用的同一逐用户解析（`resolve_provider_for`：调用方自己的可用行，否则共享运行时回退，否则 Noop；固定禁用、失败关闭的无密钥行、未知提供商或未配置的共享运行时都得到 `false`）。因此当共享运行时可用时，`disabled` 逐用户行报告 `configured: false` 而 `effective_configured: true`；team 非管理员自己保存的密钥则报告 `effective_configured: true`，即使共享运行时仍未配置。`GET /api/ai/config/server` 在已存行指定受支持的需要密钥的提供商且凭据缺失、为空、无法解密，或提供商名称未知时报告 `requires_reauth` 为 true 并给出说明性 `message`，以便设置页面请求重新输入。
 
 personal 模式是 loopback 单用户（无角色），因此本地调用方保留未脱敏视图——这是 SPA 设置页面依赖的例外。`GET /api/ai/config/effective` 以正常 `401` 认证门禁拒绝未认证调用方。
 
@@ -1024,7 +1024,7 @@ personal 模式是 loopback 单用户（无角色），因此本地调用方保�
 
 空密钥契约明确且适用于**两个** PUT 端点：空 `api_key` 表示**仅当持久行指定同一提供商且该密钥解密为非空凭据时保留已存密钥**。空密钥切换提供商没有可复用密钥，因此一家供应商的凭据绝不会发送到另一家的端点，且切换会用空值覆盖任何陈旧密钥。在共享层级，personal 模式仍可在已存密钥属于请求提供商时提升当前伪用户的密钥；否则服务器层级以 `400 AI_KEY_REQUIRED` 拒绝（管理员必须输入密钥）。在用户层级，`PUT /api/ai/config/user` 对需要密钥的提供商在 personal 和 team 两种模式下都以 `400 AI_KEY_REQUIRED` 拒绝空密钥，除非已存行是同一提供商且持有可用密钥。无密钥提供商（`ollama`）和 `disabled` 豁免；保存其中任一都会存储空凭据并清除先前提供商遗留的陈旧密钥。需要密钥的提供商绝不会静默接受无密钥行，因为启动恢复会跳过这些行，已保存的共享提供商将会丢失。
 
-非管理员 `user`/`viewer` 只通过 `PUT /api/ai/config/user` 写自己的行，绝不调用仅管理员的运行时端点 `POST /api/ai/config`。两个 PUT 响应都携带 `{status, provider, applied_to_runtime, disabled_by_env}`——在 `OXO_FLOW_AI_PROVIDER=disabled` 下，行仍持久化而 `applied_to_runtime` 保持 `false`，页面报告“已保存但被固定”状态，而不是把固定当作保存失败。
+非管理员 `user`/`viewer` 只通过 `PUT /api/ai/config/user` 写自己的行，绝不调用仅管理员的运行时端点 `POST /api/ai/config`。内置 SPA 通过一个共享辅助函数以调用方有效状态门控其 AI 入口（Dashboard 的 AI 卡片，以及 `/chat` 和编辑器助手中的聊天输入框）：它读取 `GET /api/ai/config/user` 并优先采用 `effective_configured`（缺少该字段时回退到 `configured`），仅在用户调用失败时回退到 `GET /api/ai/config` 的共享 `is_configured`，两者都失败时失败关闭（`false`）并禁用 UI。两个 PUT 响应都携带 `{status, provider, applied_to_runtime, disabled_by_env}`——在 `OXO_FLOW_AI_PROVIDER=disabled` 下，行仍持久化而 `applied_to_runtime` 保持 `false`，页面报告“已保存但被固定”状态，而不是把固定当作保存失败。
 
 主要 Save 跨层级**不是事务性的**：共享层级写入后，如果 personal/admin 镜像写入（或 SPA 第二次 PUT）失败，处理器返回错误，而共享行和运行时保留新值。状态可恢复——下次 Save 会重写两个层级——且不尝试回滚；共享层级是主写入。
 
@@ -1037,7 +1037,7 @@ personal 模式是 loopback 单用户（无角色），因此本地调用方保�
 - `POST /api/ai/config`（仅运行时——应用到活跃注册表是其唯一效果）返回 `409 AI_DISABLED_BY_ENV`，使用标准 `{code, message, detail, suggestion}` 形状。
 - `PUT /api/ai/config/server` 和 `PUT /api/ai/config/user` 仍持久化该行并返回 `200`，带 `applied_to_runtime: false`（前提是保存满足上述空密钥契约——需要密钥的提供商若没有可用的已存/请求密钥，即使固定期间也返回 `400 AI_KEY_REQUIRED`）：设置页面保持可用，保存的配置在解除固定并重启后生效，但被固定的运行时绝不会重配置。
 - `POST /api/ai/test` 返回 `200`，带 `success: false`、`provider: "disabled"`、`model: null`，消息说明未尝试连接。不解析提供商，也不构造 HTTP 客户端。
-- `GET /api/ai/config` 和 `GET /api/ai/config/effective` 报告 `provider: "disabled"` / `is_configured: false`。逐用户和服务器读取增加 `disabled_by_env: true`，并将有效 `configured` 报告为 `false`；仍返回已存行，以便设置页面显示保存内容。
+- `GET /api/ai/config` 和 `GET /api/ai/config/effective` 报告 `provider: "disabled"` / `is_configured: false`。逐用户和服务器读取增加 `disabled_by_env: true`，并将有效 `configured` 报告为 `false`（逐用户读取还报告 `effective_configured: false`，因为该固定将所有调用方解析为 Noop）；仍返回已存行，以便设置页面显示保存内容。
 - 生成、聊天、explain、interpret 和 optimize 继续返回 `503 AI_NOT_CONFIGURED`。
 
 解除固定需要不带该变量（或带提供商名称）重启服务器；设置期间，仅运行时配置保存（`POST /api/ai/config`）被拒绝，不会排队。

@@ -19,6 +19,23 @@ const DEFAULT_QUOTA: QuotaFormState = {
   max_runs_per_day: 100,
 };
 
+// Values the provider <select> can render; a loaded provider outside this
+// set would leave the control blank for the caller.
+const PROVIDER_OPTIONS = [
+  { value: 'openai', label: 'OpenAI / DeepSeek / Groq' },
+  { value: 'deepseek', label: 'DeepSeek (native)' },
+  { value: 'claude', label: 'Claude (Anthropic)' },
+  { value: 'ollama', label: 'Ollama (local)' },
+  { value: 'disabled', label: 'Disabled' },
+] as const;
+
+/** Map a provider name onto a `<select>` value; '' when it is not one. */
+function selectableProviderKind(value: string | null | undefined): string {
+  const normalized = value?.trim().toLowerCase() ?? '';
+  if (normalized === 'open-ai') return 'openai';
+  return PROVIDER_OPTIONS.some((option) => option.value === normalized) ? normalized : '';
+}
+
 // Module-level components — defined outside the render function so React
 // preserves their identity across re-renders (prevents input focus loss).
 // Collapsible (#907 P3-16): every section starts open; the toggle is
@@ -122,20 +139,43 @@ export default function Settings() {
         setRoleResolved(true);
       }
 
+      // GET /api/ai/config masks provider metadata for team non-admins
+      // (provider "", url/model null); GET /api/ai/config/user still answers
+      // the caller's own row (or the shared provider name in the no-row
+      // mirror). Combine both so the provider select can never load blank
+      // and a masked url/model falls back to the user's stored values.
+      const loadAiSettings = async () => {
+        const [sharedResult, userResult] = await Promise.allSettled([api.aiConfig(), api.aiConfigUser()]);
+        if (sharedResult.status === 'rejected') {
+          failures.push(describeApiError(sharedResult.reason, t('settings.loadFailed.aiConfig')));
+        }
+        if (userResult.status === 'rejected') {
+          failures.push(describeApiError(userResult.reason, t('settings.loadFailed.aiConfigUser')));
+        }
+        if (cancelled) return;
+        const shared = sharedResult.status === 'fulfilled' ? sharedResult.value : null;
+        const userConfig = userResult.status === 'fulfilled' ? userResult.value.user_config : null;
+        if (shared) setAiConfig(shared);
+        const loadedProvider = selectableProviderKind(shared?.provider)
+          || selectableProviderKind(userConfig?.provider);
+        if (loadedProvider) setProvider(loadedProvider);
+        const loadedUrl = shared?.api_url?.trim() || userConfig?.api_url?.trim() || '';
+        if (loadedUrl) setApiUrl(loadedUrl);
+        const loadedModel = shared?.model?.trim() || userConfig?.model?.trim() || '';
+        if (loadedModel) setModel(loadedModel);
+        if (userConfig) setAdv({
+          search_enabled: userConfig.search_enabled ?? true,
+          monitor_enabled: userConfig.monitor_enabled ?? true,
+          auto_retry_enabled: userConfig.auto_retry_enabled ?? false,
+          max_correction_rounds: userConfig.max_correction_rounds ?? 3,
+        });
+      };
+
       const tasks: Array<Promise<unknown>> = [
-        api.aiConfig().then((c) => { setAiConfig(c); setProvider(c.provider); if (c.api_url) setApiUrl(c.api_url); if (c.model) setModel(c.model); }).catch(loadFailed('settings.loadFailed.aiConfig')),
+        loadAiSettings(),
         api.aiConfigEffective().then(setEffectiveAiConfig).catch(loadFailed('settings.loadFailed.aiConfigEffective')),
         api.quota().then((q) => { setQuota(q); setQuotaForm(q.limits); }).catch(() => setNotice(t('settings.quota.loadFailed'))),
         api.referenceStatus().then(setRefs).catch(loadFailed('settings.loadFailed.references')),
-        api.aiConfigUser().then((c) => {
-          const u = c.user_config as Partial<typeof adv> | undefined;
-          if (u) setAdv({
-            search_enabled: u.search_enabled ?? true,
-            monitor_enabled: u.monitor_enabled ?? true,
-            auto_retry_enabled: u.auto_retry_enabled ?? false,
-            max_correction_rounds: u.max_correction_rounds ?? 3,
-          });
-        }).catch(loadFailed('settings.loadFailed.aiConfigUser')),
         api.listApiKeys().then(setApiKeys).catch(() => setApiKeys([])),
       ];
       // The webhook read is admin-only outside personal mode; requesting it
@@ -152,6 +192,9 @@ export default function Settings() {
   }, [t]);
 
   const handleSave = async () => {
+    // The provider select only ever holds a valid kind after load; an empty
+    // value would be rejected by the server as 400 INVALID_AI_PROVIDER.
+    if (!provider) return;
     setSaving(true); setTestResult(null);
     try {
       // Role/state-aware durable save (Task 7b I1):
@@ -202,6 +245,33 @@ export default function Settings() {
       setTestResult({ ok: false, text: t('settings.ai.saveFailed').replace('{{error}}', msg) });
     }
     setSaving(false);
+  };
+
+  const handleSaveAdvanced = async () => {
+    if (!provider) return;
+    setTestResult(null);
+    setNotice(null);
+    try {
+      // PUT /api/ai/config/user replaces the whole row: sending only the
+      // toggles reset provider to "disabled" and blanked the stored config.
+      // Carry the current provider/model/url over; the api_key is sent only
+      // when the user typed a new one (the API never returns the stored key).
+      await api.aiUpdateConfigUser({
+        provider,
+        model: model || undefined,
+        api_url: apiUrl || undefined,
+        ...(apiKey ? { api_key: apiKey } : {}),
+        search_enabled: adv.search_enabled,
+        monitor_enabled: adv.monitor_enabled,
+        auto_retry_enabled: adv.auto_retry_enabled,
+        max_correction_rounds: adv.max_correction_rounds,
+      });
+      setNotice(t('settings.ai.saveAdvanced'));
+    } catch (err: unknown) {
+      // Surface the structured server error in the same result bar the
+      // primary Save uses instead of a generic one-line notice.
+      setTestResult({ ok: false, text: describeApiError(err, t('settings.ai.advancedSaveFailed')) });
+    }
   };
 
   const handleTest = async () => {
@@ -274,18 +344,16 @@ export default function Settings() {
                 <SettingLabel text={t('settings.ai.provider')} htmlFor="settings-ai-provider" />
                 <select id="settings-ai-provider" value={provider} onChange={(e) => setProvider(e.target.value)}
                   className="search-input" style={{ width: '100%' }}>
-                  <option value="openai">OpenAI / DeepSeek / Groq</option>
-                  <option value="deepseek">DeepSeek (native)</option>
-                  <option value="claude">Claude (Anthropic)</option>
-                  <option value="ollama">Ollama (local)</option>
-                  <option value="disabled">Disabled</option>
+                  {PROVIDER_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               </div>
               <div><SettingLabel text={t('settings.ai.key')} /><SettingInput type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." /></div>
               <div><SettingLabel text={t('settings.ai.model')} /><SettingInput type="text" value={model} onChange={(e) => setModel(e.target.value)} placeholder="deepseek-v4-pro" /></div>
               <div><SettingLabel text={t('settings.ai.url')} /><SettingInput type="text" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api.deepseek.com/v1/chat/completions" /></div>
               <div className="row">
-                <button onClick={handleSave} disabled={saving || !roleResolved} className="btn-run">{saving ? t('settings.ai.saving') : t('settings.ai.save')}</button>
+                <button onClick={handleSave} disabled={saving || !roleResolved || !provider} className="btn-run">{saving ? t('settings.ai.saving') : t('settings.ai.save')}</button>
                 {/* POST /api/ai/test is admin-only outside personal mode
                     (review Minor 6): a regular user saw an "Admin role
                     required" error on the page this change role-adapted. */}
@@ -321,21 +389,7 @@ export default function Settings() {
                 </select>
               </div>
               <div style={{ marginTop: '8px' }}>
-                {/* PUT /api/ai/config/user replaces the whole row: sending
-                    only the toggles reset provider to "disabled" and blanked
-                    the stored config. Carry the current provider/model/url
-                    over; the api_key is sent only when the user typed a new
-                    one (the API never returns the stored key). */}
-                <button className="btn-sm" onClick={() => api.aiUpdateConfigUser({
-                  provider,
-                  model: model || undefined,
-                  api_url: apiUrl || undefined,
-                  ...(apiKey ? { api_key: apiKey } : {}),
-                  search_enabled: adv.search_enabled,
-                  monitor_enabled: adv.monitor_enabled,
-                  auto_retry_enabled: adv.auto_retry_enabled,
-                  max_correction_rounds: adv.max_correction_rounds,
-                }).then(() => setNotice(t('settings.ai.saveAdvanced'))).catch(() => setNotice(t('settings.ai.advancedSaveFailed')))}>
+                <button className="btn-sm" disabled={!provider} onClick={() => { void handleSaveAdvanced(); }}>
                   {t('settings.ai.saveAdvanced')}
                 </button>
               </div>

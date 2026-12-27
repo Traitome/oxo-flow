@@ -3,7 +3,7 @@ import { Send, Square, Bot, User, Loader2, Check, Wrench } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { usePipelineSession, type ChatContextType, type ChatMessage, type ChatAction, type ChatProgress } from '../context/PipelineSession';
 import { useServerVersion } from '../api/version';
-import { api, ApiError, describeApiError } from '../api/client';
+import { api, ApiError, describeApiError, fetchCallerAiConfigured } from '../api/client';
 import { useI18n } from '../context/I18n';
 
 /** Fallback inactivity budget before the server's `ready` event arrives.
@@ -145,10 +145,11 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
     setChatContext(context);
   }, [context, setChatContext]);
 
-  // Detect whether the server has a working AI provider so we can surface a
-  // friendly fallback instead of a raw env-var error.
+  // Detect whether the CALLER has a usable AI provider (their own row or the
+  // shared fallback) so we can surface a friendly fallback instead of a raw
+  // env-var error. The shared-only `is_configured` is not caller-effective.
   useEffect(() => {
-    api.aiConfig().then((c) => setAiConfigured(c.is_configured)).catch(() => setAiConfigured(false));
+    fetchCallerAiConfigured().then(setAiConfigured);
   }, []);
 
   // #550: crypto.randomUUID exists only in secure contexts — plain-HTTP
@@ -314,7 +315,19 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
               }
               doneReading = true;
             } else if (currentEvent === 'error') {
-              throw new Error(String(payload.message ?? JSON.stringify(payload)));
+              // Preserve the structured {code, message, detail, suggestion}
+              // contract (issue #1752): the server answers chat errors as
+              // HTTP 200 SSE frames, so `postStream` never threw an ApiError.
+              // Throwing one here makes the AI_NOT_CONFIGURED branch in the
+              // catch below reachable and keeps the server's remediation
+              // hints available to callers.
+              const code = typeof payload.code === 'string' && payload.code ? payload.code : 'CHAT_ERROR';
+              throw new ApiError(
+                code,
+                String(payload.message ?? JSON.stringify(payload)),
+                typeof payload.detail === 'string' ? payload.detail : undefined,
+                typeof payload.suggestion === 'string' ? payload.suggestion : undefined,
+              );
             }
           }
         }
@@ -547,7 +560,7 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
         />
         <button
           onClick={() => void sendMessage()}
-          disabled={loading || !input.trim()}
+          disabled={loading || !aiConfigured || !input.trim()}
           className="btn-run chat-send"
           aria-label={t('chat.send')}
         >

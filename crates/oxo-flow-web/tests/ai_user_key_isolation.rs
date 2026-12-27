@@ -15,7 +15,13 @@
 //! - a blank-key provider switch never preserves the previous provider's
 //!   ciphertext (the durable SQL enforces the same condition);
 //! - keyless Ollama is usable without a key and `disabled` falls back to the
-//!   shared runtime; the shared-tier GET agrees with the same usability rules.
+//!   shared runtime; the shared-tier GET agrees with the same usability rules;
+//! - `GET /api/ai/config/user` `effective_configured` reports the provider
+//!   chat actually resolves for the caller (issue #1751): a working own key
+//!   is configured while the shared runtime is off, a `disabled` row is
+//!   configured while the shared runtime is usable, a fail-closed keyless row
+//!   stays unconfigured even with a usable shared runtime, and a no-row
+//!   caller follows the shared state.
 //!
 //! All credentials are synthetic test values; the shared provider is the
 //! scripted backend (no live AI call). One test in a dedicated binary because
@@ -211,6 +217,10 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
     assert_eq!(user["user_config"]["api_key_set"], false, "{user}");
     assert_eq!(user["user_config"]["is_configured"], false, "{user}");
     assert_eq!(user["configured"], false, "{user}");
+    assert_eq!(
+        user["effective_configured"], false,
+        "a fail-closed keyless row stays unusable even with a usable shared runtime: {user}"
+    );
 
     let resolved = oxo_flow_web::ai_provider::provider_for(BOB_ID)
         .await
@@ -314,11 +324,47 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
     assert_eq!(user["user_config"]["api_key_set"], true, "{user}");
     assert_eq!(user["user_config"]["is_configured"], true, "{user}");
     assert_eq!(user["configured"], true, "{user}");
+    assert_eq!(user["effective_configured"], true, "{user}");
     let resolved = oxo_flow_web::ai_provider::provider_for(BOB_ID)
         .await
         .expect("resolve provider");
     assert_eq!(resolved.name(), "openai");
     assert_eq!(resolved.model().as_deref(), Some("bob-model"));
+
+    // ── 3b. The main regression (#1751): a team non-admin's own working key
+    // counts as configured even when the shared runtime is unconfigured ──
+    // The shared runtime is disabled (the scripted backend is replaced by
+    // Noop) and no server row exists: `/api/ai/config` reports
+    // `is_configured: false` (masked for a non-admin), yet chat resolves
+    // Bob's own row. `effective_configured` must say so while the stored-row
+    // `configured` keeps its existing value.
+    oxo_flow_ai::AI.disable().expect("shared runtime off");
+    let (_, shared) = send(&app, "GET", "/api/ai/config", Some(BOB_TOKEN), None).await;
+    assert_eq!(shared["is_configured"], false, "{shared}");
+    let (_, user) = send(&app, "GET", "/api/ai/config/user", Some(BOB_TOKEN), None).await;
+    assert_eq!(user["user_config"]["is_configured"], true, "{user}");
+    assert_eq!(user["configured"], true, "{user}");
+    assert_eq!(
+        user["effective_configured"], true,
+        "own key must count while the shared runtime is unconfigured: {user}"
+    );
+    // A no-row caller (the admin) has nothing but the disabled shared
+    // runtime: both fields follow the shared state.
+    let (_, admin_user) = send(&app, "GET", "/api/ai/config/user", Some(ADMIN_TOKEN), None).await;
+    assert_eq!(admin_user["configured"], false, "{admin_user}");
+    assert_eq!(
+        admin_user["effective_configured"], false,
+        "no-row caller equals the shared state: {admin_user}"
+    );
+    // The same resolution chat performs agrees: Bob's own row is the usable
+    // provider, not the disabled shared runtime.
+    let bob_resolved = oxo_flow_web::ai_provider::resolve_provider_for(BOB_ID)
+        .await
+        .expect("resolve provider");
+    assert!(bob_resolved.provider.is_usable());
+    assert_eq!(bob_resolved.provider.name(), "openai");
+    // Restore the shared scripted runtime for the remaining scenarios.
+    oxo_flow_ai::AI.set_provider(AiProvider::Scripted(ScriptedBackend::new(vec![])));
 
     // ── 4. Blank key with a DIFFERENT provider is refused ──
     let before_row = stored_row(Some(BOB_ID)).await.expect("bob row");
@@ -393,6 +439,7 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
     assert_eq!(user["user_config"]["api_key_set"], false, "{user}");
     assert_eq!(user["user_config"]["is_configured"], true, "{user}");
     assert_eq!(user["configured"], true, "{user}");
+    assert_eq!(user["effective_configured"], true, "{user}");
     let resolved = oxo_flow_web::ai_provider::provider_for(BOB_ID)
         .await
         .expect("resolve provider");
@@ -418,6 +465,15 @@ async fn per_user_keyless_rows_fail_closed_and_blank_keys_never_cross_providers(
     assert_eq!(user["user_config"]["api_key_set"], false, "{user}");
     assert_eq!(user["user_config"]["is_configured"], false, "{user}");
     assert_eq!(user["configured"], false, "{user}");
+    assert_eq!(
+        user["effective_configured"], true,
+        "a disabled row falls back to the usable shared runtime: {user}"
+    );
+    // A no-row caller equals the shared state: the shared scripted runtime
+    // is usable, so an admin with no row reports effective_configured true.
+    let (_, admin_user) = send(&app, "GET", "/api/ai/config/user", Some(ADMIN_TOKEN), None).await;
+    assert_eq!(admin_user["configured"], true, "{admin_user}");
+    assert_eq!(admin_user["effective_configured"], true, "{admin_user}");
 
     // A disabled row means "use the shared runtime": the acting user's chat
     // now reaches the shared scripted provider and answers.

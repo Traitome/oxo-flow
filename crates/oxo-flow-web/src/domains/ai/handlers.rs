@@ -1551,13 +1551,34 @@ pub async fn get_user_ai_config(
         }
     };
     // The stored row is reported as stored, but `configured` describes the
-    // EFFECTIVE state: a pinned process runs no provider regardless of what
+    // stored-row state: a pinned process runs no provider regardless of what
     // the row says, and must say so the way /api/health does.
     let pinned_disabled = oxo_flow_ai::provider::provider_pinned_disabled();
     let configured = !pinned_disabled && user_config["is_configured"].as_bool().unwrap_or(false);
+    // `effective_configured` answers the question the SPA actually asks —
+    // "would this caller's chat request reach a usable provider right now?"
+    // — by running the same per-user resolution chat uses (`provider_for`):
+    // the caller's own usable row, else the shared fallback, else Noop
+    // (pinned disabled, fail-closed keyless row, unknown provider, or no
+    // row with no shared provider). `configured` cannot answer it: a
+    // `disabled` row reports `false` yet falls back to a working shared
+    // runtime, and a non-admin's own key reports `configured: true` while
+    // the shared runtime stays unconfigured.
+    let effective_configured = match crate::ai_provider::resolve_provider_for(&user.id).await {
+        Ok(resolved) => resolved.provider.is_usable(),
+        Err(error) => {
+            tracing::warn!(
+                user_id = %user.id,
+                reason = %error.attribution_reason(),
+                "could not resolve the acting user's AI provider; reporting effective_configured=false"
+            );
+            false
+        }
+    };
     Ok(Json(serde_json::json!({
         "user_config": user_config,
         "configured": configured,
+        "effective_configured": effective_configured,
         "disabled_by_env": pinned_disabled,
     })))
 }
