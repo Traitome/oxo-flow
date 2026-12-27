@@ -6327,7 +6327,7 @@ their work stays untouched, counted as <code>protected</code>.</p>
 </tr>
 <tr>
 <td><code>[run: config changed]</code></td>
-<td>Config value or rule definition changed since completion</td>
+<td>Config value or rule definition changed since completion; the next line names the changed field(s), e.g. <code>changed: shell</code>, <code>changed: params, shell</code>, or <code>changed: environment: images/a.sif → images/b.sif</code> (issue #1719)</td>
 </tr>
 <tr>
 <td><code>[run: outputs missing]</code></td>
@@ -6471,10 +6471,11 @@ prediction is machine-readable:</p>
 </span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">  </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"will_run"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span><span class="w"> </span><span class="nt">"will_skip"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="nt">"protected_outside"</span><span class="p">:</span><span class="w"> </span><span class="mi">693</span><span class="p">},</span>
 </span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">  </span><span class="nt">"plan"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
 </span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run-input-changed"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">},</span>
-</span><span id="__span-11-8"><a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run-cascaded"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">}</span>
-</span><span id="__span-11-9"><a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="w">  </span><span class="p">],</span>
-</span><span id="__span-11-10"><a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="w">  </span><span class="nt">"cascade_chains"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"genotype_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"vqsr_snps"</span><span class="p">]]</span>
-</span><span id="__span-11-11"><a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="p">}</span>
+</span><span id="__span-11-8"><a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run-cascaded"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="s2">"trim_cohort_NA12891"</span><span class="p">},</span>
+</span><span id="__span-11-9"><a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="w">    </span><span class="p">{</span><span class="nt">"name"</span><span class="p">:</span><span class="w"> </span><span class="s2">"qc"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"run-config-changed"</span><span class="p">,</span><span class="w"> </span><span class="nt">"cascaded_from"</span><span class="p">:</span><span class="w"> </span><span class="kc">null</span><span class="p">,</span><span class="w"> </span><span class="nt">"detail"</span><span class="p">:</span><span class="w"> </span><span class="s2">"environment: images/a.sif → images/b.sif"</span><span class="p">}</span>
+</span><span id="__span-11-10"><a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-11-11"><a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a><span class="w">  </span><span class="nt">"cascade_chains"</span><span class="p">:</span><span class="w"> </span><span class="p">[[</span><span class="s2">"trim_cohort_NA12891"</span><span class="p">,</span><span class="w"> </span><span class="s2">"combine_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"genotype_gvcfs"</span><span class="p">,</span><span class="w"> </span><span class="s2">"vqsr_snps"</span><span class="p">]]</span>
+</span><span id="__span-11-12"><a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>Top-level fields: <code>"profile"</code> (the <code>--profile</code> name, when given),
 <code>"placement"</code> (issue #1663; <code>null</code> unless the plan is cluster-routed with a
@@ -6582,6 +6583,12 @@ host the entry also carries <code>"environment_unavailable": true</code> (the hu
 says <code>unavailable on this host</code>) — the preview still renders for offline
 inspection, and <code>run</code> is the fail-closed gate. An operator preference that
 excludes every declared backend fails the plan gate before any listing (E026).
+A rule invalidated by a rule-definition change (status <code>run-config-changed</code>,
+reason <code>config changed</code>) also carries <code>detail</code> — the same changed-field text
+the human <code>changed:</code> line prints (<code>"shell"</code>, <code>"params, shell"</code>,
+<code>"environment: images/a.sif → images/b.sif"</code>; issue #1719). The field is
+additive and present only when the checkpoint recorded per-field fingerprints
+and the change is attributable; older checkpoints keep the bare status.
 The human stderr output is otherwise
 unchanged by <code>--json</code>. <code>inputs</code>/<code>outputs</code> carry the declared patterns as written;
 <code>inputs_expanded</code>/<code>outputs_expanded</code> are the exact per-instance paths

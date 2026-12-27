@@ -8182,7 +8182,9 @@ contributed by a staged include keeps the stable
 <code>400 TYPE_CONTRACT_VIOLATION</code> code.</p>
 <p>Admission also runs the CLI's plan-time <a href="../glossary/#diagnostic-codes">E005</a> undefined-config gate: a rule that references an undefined
 <code>{config.&lt;key&gt;}</code> — in its command, <code>script</code>, input/output/log paths,
-<code>output_pattern</code>, <code>benchmark</code>, a hook, or a <code>when</code> condition — is rejected
+<code>output_pattern</code>, <code>benchmark</code>, a hook, a <code>when</code> condition, or an environment
+spec field (inline <code>environment</code>, <code>[env_groups.&lt;name&gt;]</code>, <code>[defaults]
+environment</code>; issue #1718) — is rejected
 before any run row is written, with the same
 <code>400 {"code":"RUN_ERROR","message":"workflow references undefined config variables …"}</code>
 the CLI <code>run</code>/<code>dry-run</code> preflight produces. The gate evaluates the
@@ -8259,7 +8261,12 @@ Retry, checkpoint resume (quota budgeting), <code>/dag-status</code>, <code>/sta
 <code>/instances</code>, and <code>/protected-drift</code> load that snapshot — falling back to the
 host document for single-document runs — so a staged-include run reports,
 budgets, and re-executes the same plan the CLI executed. The host TOML stays in
-<code>pipeline_snapshot</code> for display.</p>
+<code>pipeline_snapshot</code> for display. The snapshot is serialized before
+<code>apply_defaults</code> runs, so <code>{config.*}</code> placeholders in environment specs
+(<code>[env_groups]</code>, <code>[defaults] environment</code>, inline <code>environment</code>) stay
+unexpanded and config values — including <code>[config]</code> entries declared
+<code>sensitive = true</code> — are never baked into persisted artifacts; the spawned CLI
+resolves them against the same config.</p>
 <p>Run creation pays the dedicated #213 spawn budget: <code>OXO_FLOW_RUNS_RATE_LIMIT</code>
 run-creation attempts per minute <strong>per acting identity</strong> (default 5; <code>0</code>
 disables the limiter). The budget is keyed by the authenticated <code>users.id</code>
@@ -8383,7 +8390,11 @@ assets are ignored.</p>
 <li><code>max_jobs</code> defaults to <strong>4</strong> at this endpoint (the CLI flag itself
   defaults to 1): an omitted <code>max_jobs</code> still spawns the CLI with <code>-j 4</code> —
   locally and as the remote wrapper's <code>-j 4</code> — which is also the value the
-  resource estimate assumes.</li>
+  resource estimate assumes; <code>0</code> means auto (a width suggested from the
+  expanded DAG and the host's cgroup-aware CPU count), <code>n</code> runs at most <code>n</code>
+  jobs at once (clamped by <code>[resource_budget] max_jobs</code> exactly like the
+  CLI). The quota charge follows that spawned width, not the estimate — see
+  <a href="#quota">Quota</a>.</li>
 <li><code>keep_going</code> (boolean, optional, default <code>false</code>) maps to
   <code>--keep-going</code> (the CLI also accepts <code>-k</code>). The default is the
   historical abort-on-required-failure policy: when a required rule
@@ -8551,8 +8562,14 @@ Audit the output-file checksums a run recorded into its checkpoint (CLI→web pa
 <h3 id="ai-status">AI Status<a class="headerlink" href="#ai-status" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>GET /api/runs/{id}/ai-status
 </span></code></pre></div>
-Node-level execution statuses pulled from the run's checkpoint — the input the AI endpoints (explain/interpret) consume.
+Node-level execution statuses pulled from the run's checkpoint — the input the AI endpoints (explain/interpret) consume. The response is a <code>MonitorStatus</code> (<code>{ overall, alerts, resource_forecast, estimated_completion }</code>) plus the raw <code>timeline</code> of sampled metrics.
 The monitor <code>status</code> object carries the legacy English <code>estimated_completion</code> string plus the additive structured <code>eta_state</code> (<code>"estimating"</code> | <code>"complete"</code>, absent when unknown) and <code>eta_seconds</code> (projected remaining seconds, null unless estimating) fields for localized rendering. Both structured fields are omitted when unknown and by older servers (the monitor then falls back to <code>estimated_completion</code>).</p>
+<p>The memory figures come from the run's process-tree sampler (<code>metrics.jsonl</code>, refreshed every 5 s): on Linux each process contributes its proportional set size (PSS, from <code>/proc/&lt;pid&gt;/smaps_rollup</code>) so shared libraries and interpreter pages are not double-counted across the tree, falling back to RSS when PSS is unreadable; other platforms sum RSS. The percentage is computed against the <strong>cgroup-aware memory limit</strong> (<code>detect_system_limits().memory_mb</code>, else the host's physical total) and is clamped to <code>0..=100</code> (issue #1721) — a measurement above the limit reports <code>100.0%</code>, never an inflated figure like <code>774.9%</code>, and a non-finite value or a non-positive limit reports <code>0%</code>:</p>
+<ul>
+<li><code>resource_forecast.oom_risk</code> = <code>clamp(memory_pct / 100, 0..=1)</code>.</li>
+<li><code>resource_forecast.memory_trend</code> = <code>"rising (X%)"</code> above 80%, else <code>"stable"</code> (X is the clamped percentage).</li>
+<li>The memory alert (<code>alert_id: "resource:memory"</code>) fires above 80% (<code>warn</code>), above 90% (<code>alert</code>), above 95% (<code>critical</code>); its <code>prediction</code> names both what was measured and the limit — <code>"Run memory at 100.0% of the 24576 MB memory limit (1000000 MB used by the run's process tree) -- risk of OOM"</code> — and the critical suggestion says <code>"Reduce parallel jobs or raise the memory limit; the run is not paused automatically."</code> The alert is advisory only: <code>auto_fixable: false</code>, <code>needs_approval: false</code> — nothing in the monitor pauses or kills a run.</li>
+</ul>
 <h3 id="run-report">Run Report<a class="headerlink" href="#run-report" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>GET /api/runs/{id}/report
 </span></code></pre></div>
@@ -8635,7 +8652,9 @@ Chart data built from real sources: <code>files</code> maps the run's file tree 
 </span></code></pre></div>
 The retry spawns a real run, so it pays the same runs-per-minute
 limiter and the same atomic quota admission as run creation — a retry that
-exceeds the budget answers <code>429 RUN_RATE_LIMITED</code> / <code>QUOTA_EXCEEDED</code>. It
+exceeds the budget answers <code>429 RUN_RATE_LIMITED</code> / <code>QUOTA_EXCEEDED</code> (a retry spawns
+without <code>-j</code>, so its quota charge is the width-1 demand — the largest single
+rule; see <a href="#quota">Quota</a>). It
 executes in the <strong>predecessor run's workdir</strong> (like <code>resume-checkpoint</code>):
 retry is an explicit continuation of one run lineage, not a new entry in run
 history, so it is the one path that writes into an existing run tree by
@@ -8747,8 +8766,10 @@ it. The original run's <code>config_overrides</code> are replayed so the re-atte
 re-derives the same configuration (same rule fingerprints), exactly like
 retry.</p>
 <p>The request is a REAL run and pays the same budgets as create/retry: the run
-rate limiter, the durable quota admission, and the atomic workdir/pipeline
-claim (a second live run on the same workdir answers <code>409 RUN_NOT_TERMINAL</code>).
+rate limiter, the durable quota admission (width 1, like a retry — the
+verification rerun spawns without <code>-j</code>; see <a href="#quota">Quota</a>), and the atomic
+workdir/pipeline claim (a second live run on the same workdir answers <code>409
+RUN_NOT_TERMINAL</code>).
 It continues the predecessor run's workdir — the third and last path allowed
 to do so, alongside retry and resume-checkpoint — because the CLI apply path's
 verification rerun is checkpoint-driven. The audit middleware records the
@@ -9663,7 +9684,8 @@ acquired the lock between the pre-checks and the spawn), the refusal maps to
 the same structured <code>409 RUN_NOT_TERMINAL</code> instead of a <code>200</code> with a non-zero
 <code>exit_code</code>. A terminal idle run answers <code>200</code> with the CLI output echoed.</p>
 <p><code>resume-checkpoint</code> continues an unfinished run in place as a NEW run row
-(<code>{"max_jobs": 2}</code> optional). It spawns the CLI's <code>resume</code>, which re-attaches
+(<code>{"max_jobs": 2}</code> optional; the quota charge uses this width, <code>1</code> when
+omitted — see <a href="#quota">Quota</a>). It spawns the CLI's <code>resume</code>, which re-attaches
 to the scheduler jobs the checkpoint records through the profile the original
 cluster run recorded: live jobs are waited for and verified
 successes adopted. The endpoint deliberately passes no <code>--abandon-jobs</code>, so a
@@ -9727,17 +9749,80 @@ violation list, and a rejected request never inserts a run row.</p>
 </span></code></pre></div>
 <p><code>PUT /api/quota</code> accepts <code>{ max_concurrent_runs, max_total_threads, max_total_memory_mb, max_runs_per_day }</code> — all four fields are required (no defaults applied server-side). The limits are persisted through the storage backend (one singleton row), so they survive restart and apply to every instance; on a server running without storage the update stays process-local.
 Usage is visible at <code>GET /api/quota</code> (<code>{ enabled, limits: {…}, usage: { active_runs, used_threads, used_memory_mb, runs_today } }</code>) and is read from the durable counters. <code>runs_today</code> is a rolling 24-hour window that restarts lazily on the next admission (a restart does not reset it). Every terminal path (completed/failed/cancelled) releases the run's reservation idempotently; reservations whose run row is terminal or missing are reclaimed at server startup.</p>
+<p><strong>What a run is charged (peak concurrent demand, issue #1720).</strong> A run's
+thread and memory charge is what it can actually consume <em>at once</em>, not the
+sum of every rule's declaration. The demand is computed on the effective
+config — the same preflight order the CLI runs, on a clone so the request's
+config is not mutated: <code>[defaults]</code> <code>threads</code> / <code>memory</code> fill every rule that
+declares neither field, and fan-out constructs (<code>[[pairs]]</code> / <code>[[sample_groups]]</code>
+/ <code>[[values]]</code>, scatter, transform, <code>input_groups</code>, <code>output_pattern</code>,
+<code>expand_inputs</code>) are expanded with the same <code>expand_wildcards()</code> the CLI runs,
+so the DAG, the peak, and the auto width reflect the <strong>instances</strong> the run
+executes — a 50-sample rule is 50 independent instances, not one template
+rule. Expansion is skipped — and the defaulted template DAG is charged — when
+it would read disk at admission (the staging dir holds no data files:
+<code>input_groups</code>, <code>transform.split.glob</code>, and <code>when</code> runtime file atoms such as
+<code>file_exists</code>), when the projected fan-out exceeds the engine's combination
+ceiling (<code>MAX_COMBINATIONS</code>, 100 000), when a <code>when_workdir</code> is set, or when
+expansion fails, leaves deferred <code>output_pattern</code> consumers (instantiated only
+at runtime from discovered files), or removes every rule.</p>
+<p>The demand is an upper bound on concurrent demand at the spawned CLI's width:
+for each rule, itself plus the top <code>width − 1</code> rules that are incomparable
+with it in the DAG (neither depends on it nor is its ancestor), computed
+independently for threads and memory (declared memory via
+<code>effective_memory()</code>); the largest such sum over rules is the peak. A
+sequential chain charges one rule's largest declaration regardless of width;
+independent rules charge the top <code>width</code> rules; two heavy rules on parallel
+branches can overlap and both count even at <code>width = 2</code>. <code>width</code> is the
+concurrency the spawned CLI really uses: <code>max_jobs</code> as sent on the request
+(<code>n</code> → <code>n</code>, also clamped by <code>[resource_budget] max_jobs</code> exactly like the
+CLI; <code>0</code> → the same auto width <code>run -j 0</code> resolves to and <code>dry-run</code> prints,
+computed from the expanded DAG and the host's cgroup-aware CPU count and
+capped by <code>[resource_budget] max_threads</code> / <code>max_jobs</code>); on create, an
+omitted <code>max_jobs</code> resolves to the endpoint's default <strong>4</strong> (the spawned
+CLI runs <code>-j 4</code>, locally and remotely — see <a href="#create-run">Create Run</a>).
+Retry and apply-repair spawn without <code>-j</code> (width 1); <code>resume-checkpoint</code>
+uses <code>max_jobs.unwrap_or(1)</code>. Statically <code>when</code>-gated-off rules are excluded (the
+same predicate as the run plan, including the braced <code>{config.&lt;key&gt;}</code> form;
+per-instance placeholders such as <code>{sample}</code> are never treated as gated
+off). A workflow whose DAG cannot be built falls back to the all-rules sum.
+The charge is then clamped to what this machine can run — the cgroup-aware
+CPU count and memory ceiling (<code>detect_system_limits()</code>) — because the engine
+clamps to the host anyway: a 3-rule sequential chain declaring <code>threads = 32</code>
+and <code>memory = "200G"</code> per rule charges 32 threads (clamped to the machine) /
+200 GB, not <code>96</code> threads / <code>600 GB</code>. The unclamped peak is kept separately as
+the run's declared-resource ceiling (see
+<a href="#declared-resource-enforcement">Declared-resource enforcement</a>), so the
+cluster host — which may be larger than the web server — still receives the
+full declaration.</p>
+<p>An over-limit admission answers <code>429</code> with all four structured fields:</p>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a><span class="p">{</span>
+</span><span id="__span-82-2"><a id="__codelineno-82-2" name="__codelineno-82-2" href="#__codelineno-82-2"></a><span class="w">  </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"QUOTA_EXCEEDED"</span><span class="p">,</span>
+</span><span id="__span-82-3"><a id="__codelineno-82-3" name="__codelineno-82-3" href="#__codelineno-82-3"></a><span class="w">  </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Quota exceeded: Thread limit would be exceeded: 64+10 &gt; 64 — see /api/quota for limits"</span><span class="p">,</span>
+</span><span id="__span-82-4"><a id="__codelineno-82-4" name="__codelineno-82-4" href="#__codelineno-82-4"></a><span class="w">  </span><span class="nt">"detail"</span><span class="p">:</span><span class="w"> </span><span class="s2">"This run is charged 10 threads / 24576 MB (peak concurrent demand at width 4, bounded by this machine's limits: 16 CPUs, 65536 MB memory)."</span><span class="p">,</span>
+</span><span id="__span-82-5"><a id="__codelineno-82-5" name="__codelineno-82-5" href="#__codelineno-82-5"></a><span class="w">  </span><span class="nt">"suggestion"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Raise the per-user quota (admin: PUT /api/quota) or lower the run's max_jobs / declared threads, or wait for an active run to finish."</span>
+</span><span id="__span-82-6"><a id="__codelineno-82-6" name="__codelineno-82-6" href="#__codelineno-82-6"></a><span class="p">}</span>
+</span></code></pre></div>
+<p><code>detail</code> names the numbers that were charged, the width the peak was computed
+at, and this machine's detected limits the charge was bounded by (a
+memory-unknown host reads <code>memory unknown</code>), and the web editor shows the
+whole error as a dismissible alert at the top of the editor (see <a href="../../how-to/web-editor/#validation-dry-run-run">Build a
+Workflow on the Web Canvas</a>).</p>
 <h3 id="declared-resource-enforcement">Declared-resource enforcement<a class="headerlink" href="#declared-resource-enforcement" title="Permanent link">#</a></h3>
 <p>Declared resources are enforced, not only counted:</p>
 <ul>
 <li><strong>Memory, Linux local runs</strong>: when a workflow declares memory
   (<code>[rules.resources] memory</code>, or the deprecated per-rule <code>memory</code>), the
   executor installs <code>RLIMIT_DATA</code> on the spawned CLI and every rule
-  subprocess at the run's declared total (with a 512 MB floor so the engine
-  itself can start). A process that allocates past the ceiling fails the
-  allocation, so the rule dies and the run fails — observable rejection,
-  not an advisory overage. Runs that declare no memory have no claim to
-  enforce.</li>
+  subprocess at the run's peak concurrent declared memory — the peak
+  concurrent demand described under <a href="#quota">Quota</a>, unclamped by the web
+  host (issue #1720) — with a 512 MB floor so the engine itself can start.
+  A process that allocates past the ceiling fails the allocation, so the
+  rule dies and the run fails — observable rejection, not an advisory
+  overage. The ceiling is forwarded unclamped, so a rule that declares more
+  memory than this host has still gets its full declaration (on a host
+  smaller than the declaration the operating system's own memory limit
+  applies). Runs that declare no memory have no claim to enforce.</li>
 <li>
 <p><strong>Operator-wide CPU / process ceilings (web spawn path, Linux)</strong>: on top of
   the declared-memory ceiling the web spawn path can install two
@@ -9781,12 +9866,16 @@ Usage is visible at <code>GET /api/quota</code> (<code>{ enabled, limits: {…},
   ceilings as engine flags — <code>--max-memory &lt;MB&gt;</code> and <code>--max-threads &lt;n&gt;</code>,
   emitted only when the workflow declares them (a <code>0</code>/unset ceiling
   auto-detects remotely, exactly like a local run with nothing declared).
-  On the cluster host those drive the engine's scheduler <code>ResourcePool</code> and
-  <code>check_budget_feasibility</code> gate, so a rule requiring more than the declared
-  total hard-fails before it is scheduled. The mechanism differs from a local
-  Linux run (rlimit vs. scheduler budget) but both cap the same declared
-  total; the remote path additionally applies a thread ceiling, which the
-  local web path does not (the engine auto-detects there).</li>
+  The forwarded values are the unclamped peak concurrent demand (issue
+  #1720): never clamped to the web host's machine, and never below the
+  largest single rule's declaration (the cluster host may be larger than the
+  web server). On the cluster host those drive the engine's scheduler
+  <code>ResourcePool</code> and <code>check_budget_feasibility</code> gate, so a rule requiring
+  more than the declared peak hard-fails before it is scheduled. The
+  mechanism differs from a local Linux run (rlimit vs. scheduler budget) but
+  both cap the same declared peak; the remote path additionally applies a
+  thread ceiling, which the local web path does not (the engine auto-detects
+  there).</li>
 </ul>
 <h3 id="tenant-isolation-and-the-run-sandbox">Tenant isolation and the run sandbox<a class="headerlink" href="#tenant-isolation-and-the-run-sandbox" title="Permanent link">#</a></h3>
 <p>Directory confinement to a per-user workspace is not an OS boundary: without
@@ -10046,7 +10135,7 @@ controllers, chowns the run workdir to the run uid with mode <code>0700</code>, 
 creates per-run <code>HOME</code> (<code>&lt;workdir&gt;/.run-home</code>) and scratch
 (<code>&lt;workdir&gt;/.run-tmp</code>, exported as <code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code>) inside it. The
 spawn wraps the CLI in</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-82-1"><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a>setpriv --reuid &lt;uid&gt; --regid &lt;gid&gt; --clear-groups -- &lt;oxo-bin&gt; &lt;args…&gt;
+<div class="language-text highlight"><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>setpriv --reuid &lt;uid&gt; --regid &lt;gid&gt; --clear-groups -- &lt;oxo-bin&gt; &lt;args…&gt;
 </span></code></pre></div>
 <p>plus a <code>pre_exec</code> hook: the child — still the privileged server uid at that
 point, before <code>setpriv</code> transitions it — writes its own pid into
@@ -10184,10 +10273,10 @@ the remote host's controls.</p>
   the host lets the tenant create.</li>
 </ul>
 <h2 id="cluster-connections-remote-execution">Cluster Connections &amp; Remote Execution<a class="headerlink" href="#cluster-connections-remote-execution" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-83-1"><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>GET    /api/clusters                  # configured SSH connections
-</span><span id="__span-83-2"><a id="__codelineno-83-2" name="__codelineno-83-2" href="#__codelineno-83-2"></a>POST   /api/clusters                  # upsert (admin-only outside personal mode)
-</span><span id="__span-83-3"><a id="__codelineno-83-3" name="__codelineno-83-3" href="#__codelineno-83-3"></a>DELETE /api/clusters/{id}
-</span><span id="__span-83-4"><a id="__codelineno-83-4" name="__codelineno-83-4" href="#__codelineno-83-4"></a>POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (admin-only outside personal mode)
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-84-1"><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>GET    /api/clusters                  # configured SSH connections
+</span><span id="__span-84-2"><a id="__codelineno-84-2" name="__codelineno-84-2" href="#__codelineno-84-2"></a>POST   /api/clusters                  # upsert (admin-only outside personal mode)
+</span><span id="__span-84-3"><a id="__codelineno-84-3" name="__codelineno-84-3" href="#__codelineno-84-3"></a>DELETE /api/clusters/{id}
+</span><span id="__span-84-4"><a id="__codelineno-84-4" name="__codelineno-84-4" href="#__codelineno-84-4"></a>POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (admin-only outside personal mode)
 </span></code></pre></div>
 The stored <code>ssh_key</code> is a secret: it is never returned by any
 response (including the upsert echo) — clients see <code>ssh_key_set: true |
@@ -10235,14 +10324,14 @@ rather than being orphaned. See
 <a href="../../how-to/run-on-cluster/">Run on a cluster</a>.</p>
 <hr />
 <h2 id="hpc">HPC<a class="headerlink" href="#hpc" title="Permanent link">#</a></h2>
-<p><div class="language-text highlight"><pre><span></span><code><span id="__span-84-1"><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>GET /api/hpc
+<p><div class="language-text highlight"><pre><span></span><code><span id="__span-85-1"><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a>GET /api/hpc
 </span></code></pre></div>
 Returns scheduler status (SLURM, PBS/Torque, LSF, SGE), available queues, and node count. Nodes are deduplicated by name (SLURM lists a node once per partition it belongs to). This route is only mounted when the server runs in <code>hpc</code> mode, and the generated OpenAPI document only advertises it in that mode.</p>
 <hr />
 <h2 id="dag-editing">DAG Editing<a class="headerlink" href="#dag-editing" title="Permanent link">#</a></h2>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-85-1"><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a>POST /api/pipeline/{id}/command   # Apply an edit command (add/remove rule, connect, ...)
-</span><span id="__span-85-2"><a id="__codelineno-85-2" name="__codelineno-85-2" href="#__codelineno-85-2"></a>POST /api/pipeline/{id}/undo      # Revert the last edit (JSON body: {"toml_content": ...})
-</span><span id="__span-85-3"><a id="__codelineno-85-3" name="__codelineno-85-3" href="#__codelineno-85-3"></a>POST /api/pipeline/{id}/redo      # Re-apply the last undone edit (JSON body: {"toml_content": ...})
+<div class="language-text highlight"><pre><span></span><code><span id="__span-86-1"><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a>POST /api/pipeline/{id}/command   # Apply an edit command (add/remove rule, connect, ...)
+</span><span id="__span-86-2"><a id="__codelineno-86-2" name="__codelineno-86-2" href="#__codelineno-86-2"></a>POST /api/pipeline/{id}/undo      # Revert the last edit (JSON body: {"toml_content": ...})
+</span><span id="__span-86-3"><a id="__codelineno-86-3" name="__codelineno-86-3" href="#__codelineno-86-3"></a>POST /api/pipeline/{id}/redo      # Re-apply the last undone edit (JSON body: {"toml_content": ...})
 </span></code></pre></div>
 <p><code>undo</code>/<code>redo</code> require a JSON body carrying the caller's current TOML; a
 recorded transition is applied only when it matches that state exactly.</p>

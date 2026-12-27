@@ -5702,8 +5702,13 @@ own <code>scatter.variable</code> fan-out:</p>
   string when unset.</li>
 <li><code>config.</code> conditions keep the execution-time flow (planned, then skipped
   when false); the two scopes compose with <code>&amp;&amp;</code>.</li>
-<li><code>{key}</code> placeholders inside <code>when</code> are not substituted — use the
-  <code>wildcard.&lt;key&gt;</code> form.</li>
+<li><code>{config.&lt;key&gt;}</code> and <code>{wildcard.&lt;key&gt;}</code> are accepted as <code>when</code> operands
+  (the evaluator normalizes them to their bare <code>config.&lt;key&gt;</code> /
+  <code>wildcard.&lt;key&gt;</code> forms). In <code>input_groups</code> rules, bare <code>{sample}</code>-style
+  instance placeholders in <code>when</code> are baked per instance as quoted literals
+  (or <code>true</code>/<code>false</code> in truthiness positions) before evaluation; in
+  pair/group/<code>[[values]]</code> fan-out use <code>wildcard.&lt;key&gt;</code> or
+  <code>{wildcard.&lt;key&gt;}</code>.</li>
 <li>Unbound wildcard comparisons evaluate false; <code>oxo-flow lint</code> flags a
   <code>when</code> referencing a key no pair/group, <code>[[values]]</code>, or scatter variable
   can bind as <strong>W027</strong>.</li>

@@ -5855,6 +5855,11 @@ succeeds. A validation that returns findings behaves as before: the badge
 shows the error count, the error list opens, and the save is refused with
 that count. Recovery is automatic — the next successful validation (a new
 edit or another <strong>Save</strong>) restores the run affordances.</p>
+<p>A run request the server refuses is shown the same way: a dismissible alert
+at the top of the editor carries the structured error message (for example a
+<code>429 QUOTA_EXCEEDED</code> naming the charged peak concurrency, or an admission
+<code>400</code>), and stays until dismissed so the reason is not lost when the form
+closes. See <a href="../../reference/web-api/#quota">Quota</a> for what a run is charged.</p>
 <h2 id="look-feel">Look &amp; feel<a class="headerlink" href="#look-feel" title="Permanent link">#</a></h2>
 <p>Dark mode (follows the OS or the header 🌙 toggle; an explicit light/dark
 choice is persisted as the <code>oxo_theme</code> key, otherwise the theme follows

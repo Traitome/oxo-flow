@@ -5910,7 +5910,8 @@ endpoints below instead.</p>
 </tbody>
 </table>
 <p><code>POST /api/runs</code> builds the run from the <code>toml_content</code> you send; the other
-fields are optional: <code>max_jobs</code> (default 4, becomes <code>-j</code>), <code>dry_run</code>,
+fields are optional: <code>max_jobs</code> (becomes <code>-j</code>; omitted defaults to 4 here,
+<code>0</code> means auto, <code>n</code> caps concurrent jobs at <code>n</code>), <code>dry_run</code>,
 <code>keep_going</code> (<code>-k</code>), <code>pipeline_id</code> (associate the run with a saved
 pipeline — every new run still gets its own immutable <code>runs/&lt;run_id&gt;/</code>
 workdir, and a saved pipeline admits one live run at a time), and
