@@ -1556,13 +1556,23 @@ pub async fn create_run(
                 cluster_row,
                 crate::domains::clusters::remote::RunStaging {
                     local_workdir: run_dir,
-                    max_jobs: req.max_jobs,
+                    // Issue #1744: the resolved default (4) — an omitted
+                    // `max_jobs` must spawn `-j 4`, matching the resource
+                    // estimate and the docs, not the CLI's `-j 1` fallback.
+                    max_jobs: Some(max_jobs),
                     config_overrides: validated_overrides,
                     allow_protected_drift: req.allow_protected_drift.unwrap_or(false),
                     provenance: req.provenance.unwrap_or(false),
                     // Issue #1093 follow-up: the failure policy rides the
                     // remote wrapper command exactly like a local run.
                     keep_going: req.keep_going.unwrap_or(false),
+                    // Issue #1744: the preview flag and sample/target
+                    // filters ride the remote wrapper command like the local
+                    // argv (the dry-run remote command carries no run-only
+                    // flags).
+                    dry_run: req.dry_run.unwrap_or(false),
+                    samples: req.samples.unwrap_or_default(),
+                    targets: req.targets.unwrap_or_default(),
                     // Issue #1221: forward the declared ceilings the web
                     // admitted the run against so the cluster engine's
                     // scheduler pool + budget gate enforce the same totals.
@@ -1588,7 +1598,9 @@ pub async fn create_run(
                 rerun: false,
                 dry_run: req.dry_run.unwrap_or(false),
                 keep_going: req.keep_going.unwrap_or(false),
-                max_jobs: req.max_jobs,
+                // Issue #1744: the resolved default (4), not the raw
+                // request field — an omitted `max_jobs` spawns `-j 4`.
+                max_jobs: Some(max_jobs),
                 samples: req.samples.unwrap_or_default(),
                 targets: req.targets.unwrap_or_default(),
                 config_overrides: validated_overrides,

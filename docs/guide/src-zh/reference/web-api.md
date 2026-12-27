@@ -527,11 +527,11 @@ Content-Type: application/json
 
 执行标志会转发给 CLI 执行器：
 
-- `dry_run: true` 启动预览子命令（`oxo-flow dry-run`）——不执行任何操作；日志显示预期计划。
-- `max_jobs` 在此端点默认 **4**（CLI flag 本身默认为 1）：省略 `max_jobs` 时仍以 `-j 4` 启动 CLI，资源估算也采用该值。
+- `dry_run: true` 启动预览子命令（`oxo-flow dry-run`）——不执行任何操作；日志显示预期计划。集群（`cluster_id`）运行以相同方式将该 flag 带入远程包装器命令：远程命令变为 `oxo-flow dry-run --json workflow.oxoflow --workdir .`（附带样本/目标过滤与配置覆盖，且不带任何仅运行 flag）。
+- `max_jobs` 在此端点默认 **4**（CLI flag 本身默认为 1）：省略 `max_jobs` 时仍以 `-j 4` 启动 CLI——本地如此，远程包装器也如此——资源估算也采用该值。
 - `keep_going`（布尔值，可选，默认 `false`）映射为 `--keep-going`（CLI 也接受 `-k`）。默认是历史的中止策略：必需规则失败时，引擎取消运行中的在途作业。设为 `true` 时，已运行的独立规则完成，就绪的独立规则继续派发，失败规则的下游保持阻塞（绝不执行），运行仍以非零退出。仅适用于运行——`dry_run: true` 时忽略（不执行任何操作）。集群（`cluster_id`）运行以相同方式将 flag 带入远程包装器命令。Web **重试**不会重新应用它：运行行不持久化失败策略，重试在默认策略下重新执行。请在新的创建请求中传入 `keep_going`。
-- `samples`（字符串数组，可选）映射为 `--samples`（逗号连接）。
-- `targets`（字符串数组，可选）逐项映射为 `-t`。
+- `samples`（字符串数组，可选）映射为 `--samples`（逗号连接）。集群（`cluster_id`）运行以相同方式将其带入远程包装器命令（shell 引用）。
+- `targets`（字符串数组，可选）逐项映射为 `-t`。集群（`cluster_id`）运行以相同方式将其带入远程包装器命令（shell 引用）。
 - `include_files`（对象，可选）将 **[[include]] 源文件**暂存到工作流旁：键是工作流相对路径（如 `envs/clinical/pixi.toml`），值是文件内容。键按相对工作区路径验证——绝对路径、`..` 组件和退化键（空、仅 `.`、末尾斜杠）被拒绝（`400 INVALID_INCLUDE_PATH`）。键在验证和暂存前规范化，因此 `./workflow.oxoflow` 等别名和重复规范键（包括大小写不敏感别名）被拒绝；任何规范键等于 `workflow.oxoflow`（大小写不敏感）都被拒绝，因为它会覆盖主工作流。文件写入运行目录中 `workflow.oxoflow` 旁，CLI 的 `resolve_includes` 会按原样解析——与本地 `oxo-flow run` 使用相同机制。解析后的工作流还持久保存为运行工作目录中的 `.oxo-flow/resolved-workflow.oxoflow`，`/status`、`/dag-status`、`/instances` 和 `/protected-drift` 加载该快照（见上文解析快照章节），因此状态/DAG 视图看到运行执行的同一合并规则集。除请求体限制外没有单键内容上限（默认 2 MiB，服务器配置中的 `body_limit`）。**工作流锁暂存：** 带 `[engine] locked = true` 的工作流会针对暂存工作流旁的 `oxo-flow.lock` 验证，因此请上传锁文件作为 `include_files` 条目，键为 `oxo-flow.lock`。没有它时运行先被准入，随后以 `LOCK-001` 失败关闭（锁门禁总在启动的 CLI 内运行；Web 层绝不绕过）。没有单独的 `lock_file` 字段。
 - `config_overrides`（字符串数组，可选）以 `--arg=KEY=VALUE` 条目将 CLI 配置覆盖传递给启动的运行。每项必须是非空 `KEY=VALUE` 字符串（否则 `400 INVALID_CONFIG_OVERRIDE`）。覆盖值通过共享 `oxo-flow-core::config` 解析器解析，并在 DAG 构建和 `validate_workflow_types` 运行**之前**应用于准入图本身，因此类型化准入检查看到启动的 CLI 执行的同一解析工作流。启动的 CLI 还会强制未知键（它**对未知键发出警告**，不改变任何内容），并**对声明键的无效值硬失败**（例如 `config 'min_quality' expects an integer`）；这些验证失败现在也会在准入时表现为 `400 RUN_ERROR`。覆盖值若包含 shell 元字符（`$`、反引号、`;`、`|`、`&`、`<`、`>`、`\`、`#`，或换行、制表符等控制字符），会在同一共享边界被拒绝为 `400 RUN_ERROR`，且发生在任何运行行写入之前；空格、单引号、普通双引号和其他标点仍有效。接受的值仍按作者形式插值，因此参数边界/通配符展开仍可能变化。因此，覆盖键的拼写错误只会是警告，不会导致运行失败。集群（`cluster_id`）运行将相同覆盖带入远程包装器命令。覆盖和 include 文件键在运行行持久化**之前**验证，因此 `400` 不会留下幽灵 `queued` 运行（`400` 在任何写入之前验证）。
 - `allow_protected_drift`（布尔值，可选，默认 `false`）向启动的运行转发 `--allow-protected-drift`：当 [`protected_data_trees`](workflow-format.md) 树下文件相对已记录基线发生变化时，CLI 运行门禁拒绝执行；此 flag 是 Web 上仍然继续的逃生舱（CLI 仍将漂移写入运行日志）。集群（`cluster_id`）运行以相同方式将 flag 带入远程包装器命令。Web **重试**保留门禁——只有原始创建请求可以放宽，与 CLI 自身恢复一致。该 flag 只影响实际运行；`dry_run: true` 时忽略（预览没有可绕过的门禁）。覆盖前先用 `GET /api/runs/{id}/protected-drift` 预览漂移（见下文）。

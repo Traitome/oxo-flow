@@ -1073,10 +1073,14 @@ assets are ignored.
 Execution flags are forwarded to the CLI executor:
 
 - `dry_run: true` spawns the preview subcommand (`oxo-flow dry-run`) —
-  nothing executes; the log shows the would-be plan.
+  nothing executes; the log shows the would-be plan. Cluster (`cluster_id`)
+  runs carry the flag into the remote wrapper command the same way: the
+  remote command becomes `oxo-flow dry-run --json workflow.oxoflow --workdir .`
+  (plus sample/target filters and config overrides, with no run-only flags).
 - `max_jobs` defaults to **4** at this endpoint (the CLI flag itself
-  defaults to 1): an omitted `max_jobs` still spawns the CLI with `-j 4`,
-  which is also the value the resource estimate assumes.
+  defaults to 1): an omitted `max_jobs` still spawns the CLI with `-j 4` —
+  locally and as the remote wrapper's `-j 4` — which is also the value the
+  resource estimate assumes.
 - `keep_going` (boolean, optional, default `false`) maps to
   `--keep-going` (the CLI also accepts `-k`). The default is the
   historical abort-on-required-failure policy: when a required rule
@@ -1090,7 +1094,11 @@ Execution flags are forwarded to the CLI executor:
   and a retry re-executes under the default. Pass `keep_going` on a new
   create request instead.
 - `samples` (array of strings, optional) maps to `--samples` (comma-joined).
-- `targets` (array of strings, optional) maps to `-t` per entry.
+  Cluster (`cluster_id`) runs carry it into the remote wrapper command the
+  same way (shell-quoted).
+- `targets` (array of strings, optional) maps to `-t` per entry. Cluster
+  (`cluster_id`) runs carry it into the remote wrapper command the same way
+  (shell-quoted).
 - `include_files` (object, optional) stages **[[include]] source files**
   alongside the workflow: keys are workflow-relative paths (e.g.
   `envs/clinical/pixi.toml`), values are the file contents. Keys are
