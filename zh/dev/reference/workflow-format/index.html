@@ -9998,11 +9998,11 @@
 <td><code>on_unknown</code></td>
 <td>String</td>
 <td>否</td>
-<td>无法计算累计值时的行为——<code>"refuse"</code>（默认，失败关闭）或 <code>"report"</code></td>
+<td>无法计算累计值时的行为——<code>"refuse"</code>（默认，失败关闭）或 <code>"report"</code>。任何其他值都在校验时被拒绝（加载时配置错误，指明两个合法取值），绝不会被静默当作 <code>"report"</code></td>
 </tr>
 </tbody>
 </table>
-<p>声明 <code>max_cost</code> 时至少一个费率存在且<strong>严格为正</strong>。<code>0</code> 费率可与正费率<em>并存</em>（该指标贡献 <code>0</code>），但缺失费率表示该指标<strong>不定价</strong>；只有 <code>0</code> 费率的预算被拒绝——它永远累计为 <code>0</code>，绝不会触发。</p>
+<p>声明 <code>max_cost</code> 时至少一个费率存在且<strong>严格为正</strong>。<code>0</code> 费率可与正费率<em>并存</em>（该指标贡献 <code>0</code>），但缺失费率表示该指标<strong>不定价</strong>；只有 <code>0</code> 费率的预算被拒绝——它永远累计为 <code>0</code>，绝不会触发。整张表在加载时校验（与 <code>max_threads</code>/<code>max_memory</code> 相同），因此 <code>validate</code>、<code>lock</code>、<code>lint</code>、<code>run</code>、<code>dry-run</code>、集群路径和 Web 准入都以相同消息拒绝畸形的预算。<code>max_cost</code> 内的未知键（内联表、点分键或 <code>[resource_budget.max_cost]</code> 子表）与其他表一样以 <code>E017</code> 和拼写建议被拒绝。</p>
 <p>成本按用户声明费率计算——绝不使用供应商账单——仅针对本次调用实际执行的规则：</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-32-1"><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>accrued = cpu_second_rate * sum(rule.cpu_seconds)
 </span><span id="__span-32-2"><a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a>        + gb_second_rate   * sum(max_rss_bytes/1e9 * wall_time_secs)
