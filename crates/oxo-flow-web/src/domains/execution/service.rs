@@ -49,6 +49,35 @@ pub fn create_run(
     create_run_from_config(&wf, config).map_err(CreateRunError::into_message)
 }
 
+/// Rules that a statically-false `when` gate excludes from a run.
+///
+/// When-awareness (issue #739): a rule whose gate is statically false under
+/// the current `[config]` never runs — the spawned CLI prints
+/// `[skip: when condition false]` for it — so neither the run plan nor the
+/// quota demand may count it. The predicate is the core
+/// `condition_statically_disabled` (issues #1070, #1471, #1717): a
+/// config-only condition that is decided false — both the bare
+/// `config.run_qc` and the braced `{config.run_qc}` form. Wildcard/
+/// `{meta.*}` gates and per-instance placeholders (`{sample}`, `{values.x}`)
+/// bake per instance and are never treated as gated off (the conservative
+/// stance the CLI dry-run takes). ONE definition shared by the plan
+/// ([`create_run_from_config`]) and the admission quota demand
+/// (`handlers::quota_demand_for_config`).
+pub(crate) fn gated_off_rule_names(wf: &WorkflowConfig) -> std::collections::HashSet<&str> {
+    wf.rules
+        .iter()
+        .filter_map(|r| {
+            let when = r.when.as_deref()?;
+            oxo_flow_core::executor::process::condition_statically_disabled(
+                when,
+                &wf.config,
+                wf.base_dir(),
+            )
+            .then_some(r.name.as_str())
+        })
+        .collect()
+}
+
 /// Build the run-creation response (plan, estimates) from an already-loaded
 /// workflow.
 ///
@@ -90,21 +119,7 @@ pub fn create_run_from_config(
     // it. Wildcard/`{meta.*}` gates bake per instance during expansion and
     // stay in the plan, the same conservative stance the CLI dry-run
     // takes. Same evaluator call readiness and deep_check make.
-    let gated_off: std::collections::HashSet<&str> = wf
-        .rules
-        .iter()
-        .filter_map(|r| {
-            let when = r.when.as_deref()?;
-            (!when.contains('{')
-                && !oxo_flow_core::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                    when,
-                    &wf.config,
-                    &std::collections::HashMap::new(),
-                    wf.base_dir(),
-                ))
-            .then_some(r.name.as_str())
-        })
-        .collect();
+    let gated_off = gated_off_rule_names(wf);
     let execution_order: Vec<String> = execution_order
         .into_iter()
         .filter(|name| !gated_off.contains(name.as_str()))

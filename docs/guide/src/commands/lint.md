@@ -165,16 +165,17 @@ collision is not reachable at runtime") instead of the warning. The
 detection is deliberately narrow: a single top-level `==`/`!=` whose
 right side is the empty-string literal `''` or `""` and whose left side
 is the same bare `config.<name>` or `wildcard.<name>` reference on both
-sides. These are the only left-hand forms the executor compares with
-exact complement semantics — compound conditions (`&&`/`||`),
+sides. That is the one shape the detector proves with exact complement
+semantics — compound conditions (`&&`/`||`),
 comparison operators
 other than `==`/`!=`, function-call or unqualified-identifier left
 sides, different expressions, non-empty or unquoted
 right-hand sides, and pairs where either writer is ungated all keep the
 plain warning — a syntactic complement there would not prove a runtime
-one (a shared disjunct short-circuits both gates to true; anything the
-executor cannot parse as a reference falls through to its default-true
-verdict).
+one: a shared disjunct short-circuits both gates to true, and since
+issue #1717 an undecodable comparison decides false (fail closed) rather
+than falling back to default-true, so only the exact complementary shape
+is downgraded.
 See
 [Troubleshooting → Output collisions](../how-to/troubleshooting.md#output-collisions-silent-overwrite).
 [W034](../reference/glossary.md#diagnostic-codes) flags an `{input[N]}` / `{output[N]}` placeholder whose index is out

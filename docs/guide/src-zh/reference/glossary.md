@@ -81,7 +81,7 @@ DAG 节点顺序：每个节点出现在依赖它的节点之前。决定执行�
 
 ### 指纹 {#fingerprint}
 
-检查点中记录的规则配置快照、定义和输入清单哈希。每次运行比较当前状态，决定跳过已完成规则还是重新执行。
+检查点中记录的规则配置快照、定义和输入清单哈希。每次运行比较当前状态，决定跳过已完成规则还是重新执行。检查点还存储规则定义的逐字段摘要，因此不匹配会注明变化字段（`rule definition changed: <rule> (environment: a.sif → b.sif)`）；本地 singularity 镜像按规范路径、大小和 mtime 标识，而非路径文本（issue #1719）。
 
 ---
 
@@ -443,7 +443,7 @@ oxo-flow 每个静态检查都带稳定码，便于工具和你编程分支：
 | `E002` | 规则定义未通过引擎验证——如声明 `gpus` 无 `docker` 镜像，或 `output_pattern` 与 `output`/`transform` 组合（互斥） |
 | `E003` | 通配符出现在输出但不在输入——引擎无法为实例建键 |
 | `E004` | 无效 `memory` / `resources.memory` 规格。解析在诊断层前拒绝不可解析值，因此此码是程序化配置的纵深防御 |
-| `E005` | `{config.key}` 引用 `[config]` 不存在的键 |
+| `E005` | `{config.key}` 引用 `[config]` 不存在的键——出现在命令、脚本/路径字段、hook、`when` 条件、内联 `environment`，或 `[env_groups]` / `[defaults] environment` 规范字段中（环境规范引用的未定义配置键在 `validate` 与 `run`/`dry-run` 计划期门控中报告） |
 | `E006` | DAG 构建错误（如环） |
 | `E007` | `depends_on` 指向不存在规则 |
 | `E008` | `extends` 指向不存在规则 |
@@ -455,7 +455,7 @@ oxo-flow 每个静态检查都带稳定码，便于工具和你编程分支：
 | `E015` | 重入声明的 `pair_id` 内容冲突 |
 | `E016` | 环境字段含 shell 不安全字符——规格无法渲染为安全 argv；同码也标记重入 `pair_id` 与现有实例名冲突（见检查点重入） |
 | `E017` | 规则未知键——通常是外来工作流方言（如 `foreach`、`inputs = {...}`）。硬解析错误；消息指出键并指向工作流格式参考。环境表内已知 `container` 误用给上下文提示：镜像应声明为 `environment = { docker = "image:tag" }` 或 `environment = { singularity = "docker://image:tag" }` |
-| `E018` | `when` 使用未识别裸标识符（如 `params_mode == 1`）——求值器会视为真，规则静默运行。配置键应写 `config.key`，或用引号字面、`{...}` 占位符或内建函数 |
+| `E018` | `when` 使用未识别裸标识符（如 `params_mode == 1`）——求值器对其失败关闭（自 issue #1717 起该条件求值为 false，规则不运行，而不再把该原子视为 true）。配置键应写 `config.key`（或带花括号的 `{config.key}` / `{wildcard.key}` 形式，作为任一侧的比较操作数、`len(...)` 内或整个真值项 — 自 issue #1717 起被接受），或用引号字面、`{...}` 占位符或内建函数 |
 | `E019` | 竞争选择候选的规则环境规格文件（本地 `conda`/`mamba` YAML 或 `pixi` manifest）不存在，或支持的 conda YAML 无依赖（issue #1649：首个主机可用候选，或均不可用时的每个合格候选；排除/未用回退不报告）。`validate` 和 plan/dry-run 预检与静态输入存在性检查相同；`run` 在执行任何内容前失败 |
 | `E020` | `[wildcard_constraints]` 条目无效正则（如不可能范围 `[z-a]+`）。TOML 配置解析时拒绝，因此此码为程序化配置纵深防御——运行与计划期扇出和运行时投影相同的共享编译助手，使 validate 错误与 run 错误逐字节一致 |
 | `E021` | 规则输入/输出使用 Snakemake 风格内联通配符约束（如 `{sample:[A-Z]+}`）。引擎语法仅 `{name}`——带 `:` 花括号组绝不解析为通配符，保持字面，工具在看似有效路径失败。约束应放 `[wildcard_constraints]` |

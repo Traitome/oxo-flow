@@ -110,7 +110,7 @@ when = "wildcard.chr == 'chr1'"     # scatter variable (scatter.variable = "chr"
 - `control`/`normal`/`tumor` 始终存在 —— 无对照的配对将其展开为空字符串，因此 `wildcard.control != ''` 恰好区分有配对与纯肿瘤配对。
 - 可选通配符（`experiment_type`、`tumor_type`）未设置时展开为空字符串。
 - `config.` 条件保持执行时流程（先计划，false 时跳过）；两种作用域可通过 `&&` 组合。
-- `when` 内的 `{key}` 占位符不会被替换 —— 请使用 `wildcard.<key>` 形式。
+- `{config.<key>}` 与 `{wildcard.<key>}` 可作为 `when` 操作数（求值器会将它们规范化为裸的 `config.<key>` / `wildcard.<key>` 形式）。在 `input_groups` 规则中，`when` 里的裸 `{sample}` 风格实例占位符会在求值前按实例固化为带引号字面量（真值位置为 `true`/`false`）；在配对/组/`[[values]]` 扇出中请使用 `wildcard.<key>` 或 `{wildcard.<key>}`。
 - 未绑定通配符比较求值为 false；`oxo-flow lint` 将 `when` 中引用任何配对/组、`[[values]]` 或 scatter 变量都无法绑定的键标记为 **W027**。
 
 **逐实例条件中的运行时文件探测与读取器（`W047`）。** 将 `wildcard.<key>`（或 `{meta.<column>}`）谓词与 `file_exists('results/reference/.long_contig.flag')` 等运行时文件原子或运行时读取器（`wc_lines`、`reads_count`、`file_size`、`regex_extract`）混合的逐实例条件在配对/组/`[[values]]` 扇出时仍在 DAG 构建时决定（遵循 `wildcard.`/`{meta.}` 规则）。在新工作目录上，生产者规则在运行期间写入的标志尚不存在，因此计划时判定为 false，该实例绝不进入计划。后续生产者无法重新接纳被丢弃的实例 —— 互补的 `!file_exists(...)` 可能先被计划，然后在标志存在时于运行时跳过，导致没有输出。因此 `dry-run` 和 `run` 会发出 **W047**，指明规则、引用的 `wildcard.<key>` / `{meta.<column>}` 上下文和值（结构化记录中的 `wildcard_context` / `meta_context`）、原始条件、展开后的具体缺失路径，以及任何生产者规则；`--json` 的 `plan_warnings` 中出现相同结构化警告。变通方案：计划前确保正向缺失路径存在（例如 `touch results/reference/.long_contig.flag`），安排输入使其在构建计划时存在，或将运行时文件项替换为计划阶段谓词（`config.*`、`wildcard.*`、`{meta.*}`）。非匹配通配符或配置标志的普通计划阶段裁剪保持静默 —— 只有无法确定的运行时文件原子实际导致丢弃时，W047 才会触发。规则自身的 `scatter.variable` 在该过滤之后绑定，因此 scatter 实例改为在计划时和执行时求值：不匹配的实例跳过而非被丢弃，缺失的运行时文件在计划时延迟。

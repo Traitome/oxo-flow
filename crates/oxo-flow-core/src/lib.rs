@@ -39,6 +39,7 @@
 //! assert_eq!(order, vec!["step1"]);
 //! ```
 
+pub mod admission;
 pub mod archive;
 pub mod atomic_file;
 pub mod audit_chain;

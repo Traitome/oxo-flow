@@ -1157,6 +1157,14 @@ async fn dry_run_command_inner(
             })
             .unwrap_or_default();
         eprintln!("  {}. {}  {}", i + 1, rule_name.bold().cyan(), status_text);
+        if let Some(detail) = preview
+            .plan
+            .iter()
+            .find(|r| r.name == *rule_name)
+            .and_then(|r| r.detail.as_deref())
+        {
+            eprintln!("     {}", format!("changed: {detail}").dimmed());
+        }
 
         let threads = rule.effective_threads();
         eprintln!("     threads={}", threads);
@@ -1726,11 +1734,17 @@ async fn dry_run_command_inner(
                 .iter()
                 .map(|r| {
                     let (_, machine_tag, _, cascaded_from) = r.status.render_parts();
-                    serde_json::json!({
+                    let mut entry = serde_json::json!({
                         "name": r.name,
                         "status": machine_tag,
                         "cascaded_from": cascaded_from,
-                    })
+                    });
+                    // Additive (issue #1719): the changed-field detail for a
+                    // config-invalidated rule, present only when known.
+                    if let Some(detail) = r.detail.as_deref() {
+                        entry["detail"] = serde_json::json!(detail);
+                    }
+                    entry
                 })
                 .collect();
             serde_json::json!({
@@ -1839,6 +1853,17 @@ async fn dry_run_command_inner(
                         .is_err()
                 {
                     entry["environment_unavailable"] = serde_json::json!(true);
+                }
+                // Additive (issue #1719): the changed-field detail for a
+                // config-invalidated rule, present only when known — the
+                // structured twin of the human `changed:` line.
+                if let Some(detail) = preview
+                    .plan
+                    .iter()
+                    .find(|r| r.name == *name)
+                    .and_then(|r| r.detail.as_deref())
+                {
+                    entry["detail"] = serde_json::json!(detail);
                 }
                 Some(entry)
             })

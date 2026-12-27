@@ -138,7 +138,7 @@ Serve: Starting oxo-flow web server in personal mode on 127.0.0.1:8080
 | `POST` | `/api/runs/{id}/report/ask` | 就报告提问 |
 | `POST` | `/api/runs/{id}/report/visualize` | 可视化报告数据 |
 
-`POST /api/runs` 根据你发送的 `toml_content` 构建运行；其他字段可选：`max_jobs`（默认 4，转为 `-j`）、`dry_run`、`keep_going`（`-k`）、`pipeline_id`（将运行关联到已保存流水线——每个新运行仍有自己的不可变 `runs/<run_id>/` 工作目录，且已保存流水线一次只允许一个活跃运行）和 `cluster_id`（在配置的 SSH 集群上执行）。`GET /api/runs` 按**游标**分页——使用上一页最后一行的 `created_at`——返回 `{ items, next_cursor, total }`，而不是编号分页。见 [Web API 参考](../reference/web-api.md#create-run)。
+`POST /api/runs` 根据你发送的 `toml_content` 构建运行；其他字段可选：`max_jobs`（转为 `-j`；省略时在此端点默认为 4，`0` 表示自动，`n` 表示最多同时运行 `n` 个作业）、`dry_run`、`keep_going`（`-k`）、`pipeline_id`（将运行关联到已保存流水线——每个新运行仍有自己的不可变 `runs/<run_id>/` 工作目录，且已保存流水线一次只允许一个活跃运行）和 `cluster_id`（在配置的 SSH 集群上执行）。`GET /api/runs` 按**游标**分页——使用上一页最后一行的 `created_at`——返回 `{ items, next_cursor, total }`，而不是编号分页。见 [Web API 参考](../reference/web-api.md#create-run)。
 
 ### 其他路由 {#other-routes}
 

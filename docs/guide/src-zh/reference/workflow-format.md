@@ -375,7 +375,7 @@ name = "blast"
 shell = "blastn -db {config.database} -evalue {config.threshold} -query {input} -out {output}"
 ```
 
-引用在任何位置都未定义的 `{config.<key>}` — 即 `[config]`、CLI 覆盖和上述引擎注入键均不存在 — 是 **[E005](glossary.md#diagnostic-codes) 错误**。`run` 和 `dry-run` 在构建 DAG 前于计划时硬失败：`workflow references undefined config variables — fix before running: …`，并列出每个问题规则和字段。扫描覆盖 shell 命令、脚本路径、输入/输出路径、`log`、`benchmark`、`output_pattern`、生命周期钩子和 `when` 条件。此门控独立于执行时占位符门控（`[engine] strict_placeholders`），且**不会**被 `strict_placeholders = false` 或 `OXO_FLOW_STRICT_PLACEHOLDERS=0` 放宽 — 未定义键没有可警告的值，因此运行在规划任何规则前中止。`validate` 和 `lint` 以静态 [E005](glossary.md#diagnostic-codes) 诊断报告同一问题，因此文档推荐的 validate → dry-run → run 路径会首先捕获它。
+引用在任何位置都未定义的 `{config.<key>}` — 即 `[config]`、CLI 覆盖和上述引擎注入键均不存在 — 是 **[E005](glossary.md#diagnostic-codes) 错误**。`run` 和 `dry-run` 在构建 DAG 前于计划时硬失败：`workflow references undefined config variables — fix before running: …`，并列出每个问题规则和字段。扫描覆盖 shell 命令、脚本路径、输入/输出路径、`log`、`benchmark`、`output_pattern`、生命周期钩子、`when` 条件，以及所有环境规范字符串（规则内联环境上的 `environment.conda`、`environment.singularity` 等，以及 `[env_groups.<name>]` / `[defaults] environment` 字段，报告为 `environment: env_group '<name>' singularity references undefined config variable '<key>'`）。此门控独立于执行时占位符门控（`[engine] strict_placeholders`），且**不会**被 `strict_placeholders = false` 或 `OXO_FLOW_STRICT_PLACEHOLDERS=0` 放宽 — 未定义键没有可警告的值，因此运行在规划任何规则前中止。`validate` 和 `lint` 以静态 [E005](glossary.md#diagnostic-codes) 诊断报告同一问题，因此文档推荐的 validate → dry-run → run 路径会首先捕获它。
 
 ### CLI {#cli}
 
@@ -783,6 +783,23 @@ shell = "fastqc {input} -o qc/"
 **已声明但为空**的组（`[env_groups.<g>]` 没有后端键）仍赢得选择但不贡献任何内容，因此规则静默在系统环境运行——`env list` 只将其标记为 `system`，没有其他信号。`lint` 对选择空组的每条规则报告警告 `W043`（组名看似隔离，shell 却得到裸主机）。
 
 此优先级是执行优先级，不只是列表便利：`run`、`dry-run`、集群提交和运行监控器的 DAG 状态在调度前将胜出规范折叠到每条规则，`env list` / `env check` 调用同一解析器——因此同时声明 `env_group` 和内联 `environment` 的规则，报告**和执行**都使用组的后端。（此前列表尊重组，而执行静默使用内联规范。）Web 编辑器的规则摘要和 DAG 画布通过相同 `resolve_environment` 解析每条规则的环境，因此画布绘制运行执行的 `env_group` 后端，而不是它过去读取的失败内联规范。
+
+**环境规范中的 `{config.<key>}`（issue #1718）。** 环境规范的每个字符串字段——`conda`、`mamba`、`pixi`、`docker`、`gpus`、`singularity`、`venv`、`modules` 条目、`conda_prefix`、`mamba_prefix`、`venv_requirements`、`prefer` 条目——都会针对实时的 `[config]` 表（含 CLI 覆盖与 profile 默认值）展开 `{config.<key>}`，无论规范来自规则内联 `environment`、`env_group` 还是 `[defaults] environment`：
+
+```toml
+[config]
+ref_image = "docker://sbgenomics/bwa:0.7.17"
+
+[env_groups.align_env]
+singularity = "{config.ref_image}"
+
+[[rules]]
+name = "align"
+env_group = "align_env"
+# runs with singularity = "docker://sbgenomics/bwa:0.7.17"
+```
+
+原始模板保留在 `[env_groups]` / `[defaults] environment` 上（行内规则 `environment` 也会保留，直到 `apply_defaults` 将展开后的规范物化到规则上）。所有覆盖与 profile 合并都在 `apply_defaults` 之前完成，因此运行执行的生效规范始终反映最终的 `[config]` 表。与所有其他位置一致，引用 `[config]` 中不存在的键在 `validate` 以及 `run`/`dry-run` 计划期门控中都是 [E005](glossary.md#diagnostic-codes)。
 
 ### 环境变量（`envvars`） {#environment-variables-envvars}
 
@@ -2246,7 +2263,9 @@ shell = "fastqc {input[0]} -o qc/"
 | `<expr> \|\| <expr>` | `config.wgs \|\| config.wes` | 逻辑或 |
 | `(<expr>)` | `(config.a && config.b) \|\| config.c` | 分组 |
 
-任何其他标记 — 如 `params_mode` 这样的裸标识符，或未知函数调用 — 都是验证**错误**（E018）：求值器将无法识别的原子视为 true，因此条件拼写错误会静默允许规则运行。配置键请引用为 `config.<key>`，或使用带引号字面量、`{...}` 占位符或内置函数之一。
+任何其他标记 — 如 `params_mode` 这样的裸标识符，或未知函数调用 — 都是验证**错误**（E018）。E018 仍会标记裸标识符，但求值器不再把无法识别的原子视为 true：它无法解码的原子会失败关闭（条件求值为 false，规则不运行），因此拼写错误的条件门控会在 validate/lint 阶段被发现，而不是静默运行。配置键请引用为 `config.<key>`，或使用带引号字面量、`{...}` 占位符或内置函数之一。
+
+带花括号的操作数形式 `{config.<key>}` 与 `{wildcard.<key>}` 被接受（issue #1717）：可作为任一侧的比较操作数（`{config.mode} == 'b'`、`'y' == {config.mode}`）、`len(...)` 的参数（`len({config.samples}) > 0`），或整个真值项 — 单独出现、`!` 之后、括号内，或与 `&&`/`||` 组合（如 `{config.run_qc}`、`!{wildcard.feature}`）；它们不会触发 E018。比较两侧的操作数按对称方式解码：`{config.<key>}`、`config.<key>`、`{wildcard.<key>}`、`wildcard.<key>`、带引号字面量以及裸数字/`true`/`false` 均可出现在任意一侧（`'y' == {config.mode}`、`true == {config.off}`、`2 == len(...)`）；带引号的 `'{config.mode}'` 始终是字符串字面量。支持 config 对 config、config/wildcard 对 wildcard 的比较（config 按类型比较 — 布尔、数字（整数与浮点可互比）、字符串；wildcard 按数字优先的字符串比较），缺失或未绑定的操作数会使该比较对**每种**运算符（包括 `!=`）都为 false。未识别的原子、格式错误的标记，或非数字的 `len(...)` 比较会失败关闭（求值为 false — 规则不运行）；仍含有未展开 `{...}` 占位符的条件（例如没有展开上下文的逐实例 `{sample}`）保持存活（保守求值为 true）。花括号内的空白被容忍。在逐实例扇出（`pairs`/`groups`/`values`）中，带花括号或裸写的 `wildcard.<key>` 操作数与裸形式一样按实例固化。
 
 单引号或双引号字符串参数内的括号和运算符文本是数据，而非表达式语法。例如，`(config.platform == 'nanopore') || (config.platform == 'illumina' && regex_extract('f.txt', '^(\d+) \+ \d+ mapped \(', 1) > config.min_mapped)` 严格按所写分组：带引号正则模式内的捕获组和转义字面量 `\(` 不影响分组 — 表达式中的正则括号应写为 `\(`/`\)`（在 TOML 基本字符串 `when` 中，像处理任何正则反斜杠一样写为 `\\(`/`\\)`）；不需要 `\x28` 变通。查找参数结尾时也会正确处理参数内转义引号（`\"`）和转义反斜杠（`\\`）。带未终止字符串的表达式格式错误并求值为 false（失败关闭），包括位于分组或复合条件内部时。
 

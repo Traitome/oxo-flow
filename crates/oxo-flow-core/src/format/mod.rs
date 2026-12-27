@@ -24,7 +24,7 @@ pub use placeholders::{
     fix_undefined_config_keys, is_values_namespace_placeholder_diagnostic,
     is_values_namespace_surface_diagnostic, reserved_placeholder_findings,
     reserved_placeholder_refs, unconditional_reserved_placeholder_findings,
-    undefined_config_findings, undefined_config_refs,
+    undefined_config_env_refs, undefined_config_findings, undefined_config_refs,
 };
 pub use render::format_workflow;
 pub use schema::{check_format_version, verify_schema};

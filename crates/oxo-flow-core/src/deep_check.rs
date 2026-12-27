@@ -1183,17 +1183,15 @@ pub fn missing_script_files(config: &WorkflowConfig, base_dir: &Path) -> Vec<(St
             continue;
         }
         if rule.when.as_deref().is_some_and(|when| {
-            // Same guard as lint W045's `can_never_run`: a gate mentioning a
-            // wildcard/placeholder is decided per instance during expansion,
-            // so validate must not skip the script check on a
-            // placeholder-dependent (default-true) verdict.
-            !when.contains('{')
-                && !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                    when,
-                    &config.config,
-                    &std::collections::HashMap::new(),
-                    Some(base_dir),
-                )
+            // Same guard as lint W045's `can_never_run` (issue #1717): the
+            // shared static probe accepts braced `{config.<key>}` operands
+            // and keeps wildcard/`{meta.*}`/other placeholder-dependent
+            // gates conservatively live (decided per instance at expansion).
+            crate::executor::process::condition_statically_disabled(
+                when,
+                &config.config,
+                Some(base_dir),
+            )
         }) {
             continue;
         }
@@ -1247,17 +1245,15 @@ pub fn compute_deep_check_with_bases(
         // A rule whose `when` gate is statically false under the current
         // [config] never executes — probing its paths would report
         // findings for output that can never exist (issue #717). The
-        // engine's own evaluator is the verdict (the same call readiness
-        // makes). Gates referencing wildcards or `{meta.*}` columns only
-        // become decidable per instance during expansion, and this check
-        // walks the raw config — those keep their findings, the same
-        // `{`-placeholder guard every path probe here already applies.
+        // shared static probe is the verdict (same call lint/validate use,
+        // issue #1717): braced `{config.<key>}` operands are resolved, while
+        // gates referencing wildcards, `{meta.*}` columns or other
+        // placeholders only become decidable per instance during expansion —
+        // those keep their findings.
         if let Some(when) = rule.when.as_deref()
-            && !when.contains('{')
-            && !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+            && crate::executor::process::condition_statically_disabled(
                 when,
                 &config_values,
-                &std::collections::HashMap::new(),
                 Some(base_dir),
             )
         {
@@ -2715,6 +2711,32 @@ script = "python3 -X utf8 \"scripts/a(1).py\" --arg"
              script = \"scripts/missing_qc.py --out results/qc.txt\"\n");
         let report = deep_for(&toml, dir.path());
         assert_eq!(findings_of(&report, "D001").len(), 1);
+    }
+
+    #[test]
+    fn braced_config_when_gate_skips_deep_check_findings_when_off() {
+        // Issue #1717: deep_check shares `condition_statically_disabled`
+        // with lint/validate, so a braced `{config.run_qc} == true` gate with
+        // run_qc = false skips the rule's findings; the complementary
+        // `{config.run_qc} == false` gate is live and keeps them.
+        let dir = tempfile::tempdir().unwrap();
+        let toml = wf("[config]\nrun_qc = false\n\n\
+             [[rules]]\nname = \"qc\"\nwhen = \"{config.run_qc} == true\"\n\
+             output = [\"results/qc.txt\"]\ndescription = \"qc step\"\n\
+             script = \"scripts/missing_qc.py --out results/qc.txt\"\n");
+        let report = deep_for(&toml, dir.path());
+        assert!(
+            findings_of(&report, "D001").is_empty(),
+            "a braced-config-gated-off rule must be skipped: {report:?}"
+        );
+
+        let toml_live = toml.replace("== true", "== false");
+        let report = deep_for(&toml_live, dir.path());
+        assert_eq!(
+            findings_of(&report, "D001").len(),
+            1,
+            "the complementary braced gate is live and must keep D001"
+        );
     }
 
     #[test]

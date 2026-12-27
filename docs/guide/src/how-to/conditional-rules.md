@@ -165,8 +165,13 @@ Notes:
   string when unset.
 - `config.` conditions keep the execution-time flow (planned, then skipped
   when false); the two scopes compose with `&&`.
-- `{key}` placeholders inside `when` are not substituted — use the
-  `wildcard.<key>` form.
+- `{config.<key>}` and `{wildcard.<key>}` are accepted as `when` operands
+  (the evaluator normalizes them to their bare `config.<key>` /
+  `wildcard.<key>` forms). In `input_groups` rules, bare `{sample}`-style
+  instance placeholders in `when` are baked per instance as quoted literals
+  (or `true`/`false` in truthiness positions) before evaluation; in
+  pair/group/`[[values]]` fan-out use `wildcard.<key>` or
+  `{wildcard.<key>}`.
 - Unbound wildcard comparisons evaluate false; `oxo-flow lint` flags a
   `when` referencing a key no pair/group, `[[values]]`, or scatter variable
   can bind as **W027**.

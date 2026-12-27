@@ -6651,6 +6651,27 @@ pub(crate) fn condition_has_runtime_reader_atom(condition: &str) -> bool {
     RUNTIME_READERS.iter().any(|name| condition.contains(name))
 }
 
+/// Test-only tri-state probe (issue #1717): returns `"yes"`, `"no"`, or
+/// `"deferred"` for `condition` under an explicit deferred-wildcard set, so
+/// a test can tell a plan-time `Deferred` verdict from a decided `Yes`
+/// (the bool wrappers collapse both to `true`).
+#[cfg(test)]
+pub(crate) fn evaluate_condition_verdict_for_test(
+    condition: &str,
+    config_values: &HashMap<String, toml::Value>,
+    wildcard_values: &HashMap<String, String>,
+    deferred_wildcards: &std::collections::HashSet<String>,
+) -> &'static str {
+    let mut eval = ConditionEval::new(config_values, wildcard_values, None, None, None, false)
+        .with_plan_time(true)
+        .with_deferred_wildcards(Some(deferred_wildcards));
+    match evaluate_condition_inner(condition.trim(), &mut eval, false) {
+        ConditionVerdict::Yes => "yes",
+        ConditionVerdict::No => "no",
+        ConditionVerdict::Deferred => "deferred",
+    }
+}
+
 /// Plan-time **decided-false** probe (issue #1070): returns `true` only
 /// when the condition evaluates to `ConditionVerdict::No` — a decided
 /// false. Every other verdict (`Yes`, `Deferred`) returns `false`.
@@ -6668,23 +6689,42 @@ pub fn evaluate_condition_decided_false(
     evaluate_condition_inner(condition.trim(), &mut eval, false) == ConditionVerdict::No
 }
 
+/// Braced config-only operand (`{config.<key>}`, optional inner whitespace,
+/// dotted/hyphenated keys allowed) normalized to its bare `config.<key>`
+/// form before a static gate probe (issue #1717).
+static BRACED_CONFIG_REF_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"\{\s*(config\.[^\s{}]+)\s*\}")
+        .expect("braced config reference regex is valid")
+});
+
 /// Context-independent plan-time gate probe (issues #1070, #1471).
 ///
 /// Returns `true` only when the condition is DECIDED false without any
 /// per-instance context. A `wildcard.<key>` comparison reads false with an
 /// absent key even though the expanded instances may satisfy it, and a
 /// `{meta.<column>}` reference is likewise per-instance — neither may be
-/// treated as disabled before expansion. Shared by the expansion-time
-/// dead-consumer probe and the scientific preflight's `when` gate so the
-/// two surfaces cannot disagree on what "statically off" means.
+/// treated as disabled before expansion. Any other brace-delimited token
+/// (`{sample}`, `{values.x}`, `{input_group.g}`, …) may be per-instance or
+/// runtime-resolved, so a condition carrying one is never statically
+/// disabled. Only config-only conditions qualify: braced `{config.<key>}`
+/// operands (issue #1717) are normalized to their bare form first, and a
+/// condition with any remaining `{`/`}` is conservatively kept live. Shared
+/// by the expansion-time dead-consumer probe and the scientific preflight's
+/// `when` gate so the two surfaces cannot disagree on what "statically off"
+/// means.
 pub fn condition_statically_disabled(
     condition: &str,
     config_values: &HashMap<String, toml::Value>,
     base_dir: Option<&std::path::Path>,
 ) -> bool {
-    !condition.contains("wildcard.")
-        && !condition.contains("{meta.")
-        && evaluate_condition_decided_false(condition, config_values, &HashMap::new(), base_dir)
+    if condition.contains("wildcard.") || condition.contains("{meta.") {
+        return false;
+    }
+    let normalized = BRACED_CONFIG_REF_RE.replace_all(condition, "$1");
+    if normalized.contains('{') || normalized.contains('}') {
+        return false;
+    }
+    evaluate_condition_decided_false(&normalized, config_values, &HashMap::new(), base_dir)
 }
 
 /// Plan-time evaluation with the run's **pending outputs** (issue #282
@@ -7019,16 +7059,379 @@ impl ConditionVerdict {
     }
 }
 
+/// Normalize a braced namespace placeholder operand to its bare evaluator
+/// form: `{config.<key>}` → `config.<key>`, `{wildcard.<key>}` →
+/// `wildcard.<key>` (issue #1717). Trivial surrounding whitespace inside the
+/// braces is tolerated (`{ config.mode }`), matching how shell/`input`
+/// placeholders render. Quoted literals (`'{config.mode}'`) are data and
+/// deliberately NOT normalized (the token starts with a quote, not `{`).
+///
+/// Before issue #1717 a braced operand was not recognized as a config/
+/// wildcard reference at all, so `when = "{config.mode} == 'b'"` fell into
+/// the old default-true fallback and always ran. The evaluator now decodes
+/// BOTH sides of a comparison through [`decode_condition_operand`] and
+/// fails closed (decided false) on shapes it cannot decide without an
+/// unexpanded placeholder. A malformed/empty namespace token
+/// (`{config.}`, `{config.a b}`) is left untouched.
+fn normalize_braced_namespace_operand(token: &str) -> Option<&str> {
+    let inner = token.strip_prefix('{')?.strip_suffix('}')?.trim();
+    let rest = inner
+        .strip_prefix("config.")
+        .or_else(|| inner.strip_prefix("wildcard."))?;
+    let key = rest.trim();
+    if key.is_empty() || key.chars().any(char::is_whitespace) || key.contains(['{', '}']) {
+        return None;
+    }
+    Some(inner)
+}
+
+/// One decoded side of a `when` comparison (issue #1717).
+///
+/// The decoder is applied to BOTH operands so a comparison is symmetric:
+/// `'y' == {config.mode}` and `{config.mode} == 'y'` decide the same
+/// verdict, and `true == {config.off}` no longer slips through to a
+/// default-true fallback.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ConditionOperand<'a> {
+    /// `config.<key>` or the braced `{config.<key>}` form (key trimmed).
+    Config(&'a str),
+    /// `wildcard.<key>` or the braced `{wildcard.<key>}` form (key trimmed).
+    Wildcard(&'a str),
+    /// A single- or double-quoted string literal, unquoted (doubled wrapper
+    /// quotes unescaped exactly as [`strip_quotes`] does).
+    Quoted(String),
+    /// Anything else (a bare number/`true`/`false`, a function atom, a
+    /// malformed or unexpanded `{...}` token, or junk).
+    Bare(&'a str),
+}
+
+/// Decode one trimmed comparison operand token (issue #1717). Braced
+/// `{config.<key>}` / `{wildcard.<key>}` tokens are normalized to their
+/// bare namespace form first; a malformed token (`{config.}`, `{config.a
+/// b}`) stays `Bare` so the comparison fails closed unless it still holds
+/// an unexpanded placeholder.
+fn decode_condition_operand(token: &str) -> ConditionOperand<'_> {
+    let token = token.trim();
+    let normalized = normalize_braced_namespace_operand(token).unwrap_or(token);
+    if let Some(key) = normalized.strip_prefix("config.") {
+        let key = key.trim();
+        if !key.is_empty() && !key.chars().any(char::is_whitespace) {
+            return ConditionOperand::Config(key);
+        }
+    }
+    if let Some(key) = normalized.strip_prefix("wildcard.") {
+        let key = key.trim();
+        if !key.is_empty() && !key.chars().any(char::is_whitespace) {
+            return ConditionOperand::Wildcard(key);
+        }
+    }
+    if let Some(quoted) = strip_quotes(normalized) {
+        return ConditionOperand::Quoted(quoted);
+    }
+    ConditionOperand::Bare(normalized)
+}
+
+/// Whether the expression still carries a brace-delimited placeholder
+/// (`{sample}`, `{values.x}`, `{meta.col}`, `{input_group.g}`, or a
+/// malformed `{config.}`). Those are resolved per instance / at expansion
+/// time; an undecidable comparison touching one must stay live
+/// (conservatively true) instead of pruning the rule.
+fn contains_placeholder_brace(text: &str) -> bool {
+    text.contains('{') || text.contains('}')
+}
+
+/// Recognized function-atom heads that may appear on either side of a
+/// comparison (`2 == len({config.a})` swaps into `len({config.a}) == 2`).
+const CONDITION_FUNCTION_HEADS: [&str; 6] = [
+    "len(",
+    "file_exists(",
+    "regex_extract(",
+    "reads_count(",
+    "wc_lines(",
+    "file_size(",
+];
+
+fn starts_with_condition_function(text: &str) -> bool {
+    CONDITION_FUNCTION_HEADS
+        .iter()
+        .any(|head| text.starts_with(head))
+}
+
+/// Mirror a comparison operator for an operand swap (`a > b` ⇔ `b < a`).
+fn swap_comparison_op(op: &str) -> &str {
+    match op {
+        "==" => "==",
+        "!=" => "!=",
+        ">=" => "<=",
+        "<=" => ">=",
+        ">" => "<",
+        "<" => ">",
+        other => other,
+    }
+}
+
+/// Compare two config values (issue #1717: `{config.a} != {config.b}`).
+///
+/// Missing on either side → false for EVERY operator (including `!=` and
+/// ordering ops; an undecidable operand closes the gate, matching the
+/// single-operand missing-key rule). Type match is strict for booleans
+/// (`==`/`!=` only) and strings (`compare_strings`, numeric-first);
+/// integers and floats compare across each other as `f64` so `config.n <
+/// config.threshold` works; `==`/`!=` on floats use the same 1e-9 tolerance
+/// as [`compare_config_value`]. A type mismatch decides false.
+fn compare_config_values(lhs: Option<&toml::Value>, rhs: Option<&toml::Value>, op: &str) -> bool {
+    let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
+        return false;
+    };
+    match (lhs, rhs) {
+        (toml::Value::Boolean(a), toml::Value::Boolean(b)) => match op {
+            "==" => a == b,
+            "!=" => a != b,
+            _ => false,
+        },
+        (toml::Value::Integer(a), toml::Value::Integer(b)) => match op {
+            "==" => a == b,
+            "!=" => a != b,
+            ">=" => a >= b,
+            "<=" => a <= b,
+            ">" => a > b,
+            "<" => a < b,
+            _ => false,
+        },
+        (toml::Value::Float(a), toml::Value::Float(b)) => compare_f64(*a, *b, op),
+        (toml::Value::Integer(a), toml::Value::Float(b)) => compare_f64(*a as f64, *b, op),
+        (toml::Value::Float(a), toml::Value::Integer(b)) => compare_f64(*a, *b as f64, op),
+        (toml::Value::String(a), toml::Value::String(b)) => compare_strings(a, b, op),
+        _ => false,
+    }
+}
+
+/// Float comparison with the shared `==`/`!=` tolerance.
+fn compare_f64(a: f64, b: f64, op: &str) -> bool {
+    const FLOAT_EQ_EPSILON: f64 = 1e-9;
+    match op {
+        "==" => (a - b).abs() < FLOAT_EQ_EPSILON,
+        "!=" => (a - b).abs() >= FLOAT_EQ_EPSILON,
+        ">=" => a >= b,
+        "<=" => a <= b,
+        ">" => a > b,
+        "<" => a < b,
+        _ => false,
+    }
+}
+
+/// Stringify a config value for a mixed config-vs-wildcard comparison
+/// (issue #1717). Scalars only: booleans render `true`/`false`, integers
+/// and floats via `to_string`, strings verbatim; arrays/tables have no
+/// scalar canonical form and decide false (returns `None`).
+fn config_value_as_scalar_string(value: &toml::Value) -> Option<String> {
+    match value {
+        toml::Value::Boolean(b) => Some(b.to_string()),
+        toml::Value::Integer(i) => Some(i.to_string()),
+        toml::Value::Float(f) => Some(f.to_string()),
+        toml::Value::String(s) => Some(s.clone()),
+        _ => None,
+    }
+}
+
+/// Literal text of a decoded comparison operand, or `None` when the operand
+/// is not a plain literal: a config/wildcard reference, a function atom, or
+/// a token still carrying an unexpanded `{...}` placeholder is not a literal.
+fn literal_operand_text<'o>(operand: &'o ConditionOperand<'_>) -> Option<&'o str> {
+    match operand {
+        ConditionOperand::Quoted(text) => Some(text.as_str()),
+        ConditionOperand::Bare(text)
+            if !contains_placeholder_brace(text) && !starts_with_condition_function(text) =>
+        {
+            Some(text)
+        }
+        _ => None,
+    }
+}
+
+/// Compare two decoded wildcard values (issue #1717). Either side deferred →
+/// [`ConditionVerdict::Deferred`]; missing on either side → false for EVERY
+/// operator (including `!=`); otherwise the numeric-first string comparison
+/// shared with the wildcard-vs-literal path.
+fn compare_wildcard_values(lhs: Option<&String>, rhs: Option<&String>, op: &str) -> bool {
+    let (Some(lhs), Some(rhs)) = (lhs, rhs) else {
+        return false;
+    };
+    compare_strings(lhs, rhs, op)
+}
+
+/// Mixed config-vs-wildcard comparison (issue #1717): the config value is
+/// stringified ([`config_value_as_scalar_string`]) and compared with the
+/// wildcard binding through [`compare_strings`]. Missing either side (or a
+/// non-scalar config value) → false for every operator.
+fn compare_config_with_wildcard(
+    config: Option<&toml::Value>,
+    wildcard: Option<&String>,
+    op: &str,
+    config_on_left: bool,
+) -> bool {
+    let (Some(config), Some(wildcard)) = (config, wildcard) else {
+        return false;
+    };
+    let Some(config_text) = config_value_as_scalar_string(config) else {
+        return false;
+    };
+    if config_on_left {
+        compare_strings(&config_text, wildcard, op)
+    } else {
+        compare_strings(wildcard, &config_text, op)
+    }
+}
+
+/// Decide a comparison whose operands were both decoded through
+/// [`decode_condition_operand`] (issue #1717). Returns `None` when the
+/// operand pair is outside the comparison matrix (a bare/invalid literal
+/// pair, or a function atom on one side), leaving the caller to apply the
+/// function-swap and brace-conservative rules.
+fn evaluate_decoded_comparison(
+    lhs: &ConditionOperand<'_>,
+    rhs: &ConditionOperand<'_>,
+    op: &str,
+    eval: &ConditionEval<'_>,
+) -> Option<ConditionVerdict> {
+    match (lhs, rhs) {
+        (ConditionOperand::Config(a), ConditionOperand::Config(b)) => {
+            Some(ConditionVerdict::decided(compare_config_values(
+                eval.config_values.get(*a),
+                eval.config_values.get(*b),
+                op,
+            )))
+        }
+        (ConditionOperand::Wildcard(a), ConditionOperand::Wildcard(b)) => {
+            if eval.wildcard_is_deferred(a) || eval.wildcard_is_deferred(b) {
+                return Some(ConditionVerdict::Deferred);
+            }
+            Some(ConditionVerdict::decided(compare_wildcard_values(
+                eval.wildcard_values.get(*a),
+                eval.wildcard_values.get(*b),
+                op,
+            )))
+        }
+        (ConditionOperand::Config(key), ConditionOperand::Wildcard(wkey)) => {
+            if eval.wildcard_is_deferred(wkey) {
+                return Some(ConditionVerdict::Deferred);
+            }
+            Some(ConditionVerdict::decided(compare_config_with_wildcard(
+                eval.config_values.get(*key),
+                eval.wildcard_values.get(*wkey),
+                op,
+                true,
+            )))
+        }
+        (ConditionOperand::Wildcard(wkey), ConditionOperand::Config(key)) => {
+            if eval.wildcard_is_deferred(wkey) {
+                return Some(ConditionVerdict::Deferred);
+            }
+            Some(ConditionVerdict::decided(compare_config_with_wildcard(
+                eval.config_values.get(*key),
+                eval.wildcard_values.get(*wkey),
+                op,
+                false,
+            )))
+        }
+        (ConditionOperand::Config(key), rhs) => {
+            let literal = literal_operand_text(rhs)?;
+            Some(ConditionVerdict::decided(compare_config_value(
+                eval.config_values.get(*key),
+                op,
+                literal,
+            )))
+        }
+        (ConditionOperand::Wildcard(key), rhs) => {
+            if eval.wildcard_is_deferred(key) {
+                return Some(ConditionVerdict::Deferred);
+            }
+            let literal = literal_operand_text(rhs)?;
+            Some(ConditionVerdict::decided(compare_wildcard_value(
+                eval.wildcard_values.get(*key),
+                op,
+                literal,
+            )))
+        }
+        (lhs, ConditionOperand::Config(key)) => {
+            let literal = literal_operand_text(lhs)?;
+            Some(ConditionVerdict::decided(compare_config_value(
+                eval.config_values.get(*key),
+                swap_comparison_op(op),
+                literal,
+            )))
+        }
+        (lhs, ConditionOperand::Wildcard(key)) => {
+            if eval.wildcard_is_deferred(key) {
+                return Some(ConditionVerdict::Deferred);
+            }
+            let literal = literal_operand_text(lhs)?;
+            Some(ConditionVerdict::decided(compare_wildcard_value(
+                eval.wildcard_values.get(*key),
+                swap_comparison_op(op),
+                literal,
+            )))
+        }
+        (ConditionOperand::Quoted(a), ConditionOperand::Quoted(b)) => {
+            Some(ConditionVerdict::decided(compare_strings(a, b, op)))
+        }
+        _ => None,
+    }
+}
+
+/// Decide one top-level comparison (issue #1717): both operands are decoded
+/// symmetrically, so `'y' == {config.mode}` and `{config.mode} == 'y'` reach
+/// the same verdict. Shapes outside the operand matrix with a recognized
+/// function atom on the right (`2 == len({config.a})`) are swapped into the
+/// function's canonical left-hand position and re-evaluated once (the
+/// recursed string starts with a function head, so this cannot loop). Any
+/// remaining undecidable comparison fails closed (decided false) unless an
+/// operand still carries an unexpanded `{...}` placeholder, which is
+/// resolved at expansion time and stays conservatively live.
+fn evaluate_comparison(
+    lhs_text: &str,
+    rhs_text: &str,
+    op: &str,
+    eval: &mut ConditionEval<'_>,
+    negated: bool,
+) -> ConditionVerdict {
+    let lhs = decode_condition_operand(lhs_text);
+    let rhs = decode_condition_operand(rhs_text);
+    if let Some(verdict) = evaluate_decoded_comparison(&lhs, &rhs, op, eval) {
+        return verdict;
+    }
+    if starts_with_condition_function(rhs_text)
+        && !matches!(
+            lhs,
+            ConditionOperand::Config(_) | ConditionOperand::Wildcard(_)
+        )
+        && !starts_with_condition_function(lhs_text)
+    {
+        let swapped = format!("{rhs_text} {} {lhs_text}", swap_comparison_op(op));
+        return evaluate_condition_inner(&swapped, eval, negated);
+    }
+    if contains_placeholder_brace(lhs_text) || contains_placeholder_brace(rhs_text) {
+        ConditionVerdict::Yes
+    } else {
+        ConditionVerdict::No
+    }
+}
+
 fn evaluate_condition_inner(
     s: &str,
     eval: &mut ConditionEval<'_>,
     negated: bool,
 ) -> ConditionVerdict {
     let s = s.trim();
+    // A whole-expression braced namespace placeholder (issue #1717) is the
+    // bare operand in truthiness position. Normalizing here also covers each
+    // operand after `!`/`&&`/`||`/parenthesis recursion, which re-enters
+    // this function.
+    let s = normalize_braced_namespace_operand(s).unwrap_or(s);
     // An unterminated quote means the expression cannot be tokenized: the
     // quote-aware scanners cannot distinguish grouping or operators inside
-    // the string. Fail closed instead of falling through to the default-Yes
-    // verdict at the end of this function (issue #1622 review).
+    // the string. Fail closed (issue #1622 review); the final fallthrough
+    // also decides false for undecodable expressions.
     if has_unbalanced_quotes(s) {
         return ConditionVerdict::No;
     }
@@ -7082,7 +7485,8 @@ fn evaluate_condition_inner(
     if let Some(rest) = s.strip_prefix("len(")
         && let Some(close) = find_matching_paren(rest)
     {
-        let inner = rest[..close].trim();
+        let inner = normalize_braced_namespace_operand(rest[..close].trim())
+            .unwrap_or(rest[..close].trim());
         let after = rest[close + 1..].trim();
         let n = if let Some(key) = inner.strip_prefix("config.") {
             // Absent key: 0 elements (nothing in it) — `len(config.x) == 0`
@@ -7115,21 +7519,12 @@ fn evaluate_condition_inner(
             // non-empty.
             return ConditionVerdict::decided(n.is_some_and(|n| n > 0));
         }
-        for op in &["==", "!=", ">=", "<=", ">", "<"] {
-            if let Some(rhs) = after.strip_prefix(op) {
-                let rhs_num = rhs.trim().parse::<i64>().unwrap_or(i64::MIN);
-                return ConditionVerdict::decided(match *op {
-                    "==" => n == Some(rhs_num),
-                    "!=" => n != Some(rhs_num),
-                    ">=" => n.is_some_and(|n| n >= rhs_num),
-                    "<=" => n.is_some_and(|n| n <= rhs_num),
-                    ">" => n.is_some_and(|n| n > rhs_num),
-                    "<" => n.is_some_and(|n| n < rhs_num),
-                    _ => false,
-                });
-            }
-        }
-        return ConditionVerdict::No;
+        // The length is compared like a runtime count (issue #1717): a
+        // non-numeric right-hand side or a lengthless left-hand value
+        // (`len(config.flag) != 'few'`) decides false for EVERY operator,
+        // including `!=` — before, a non-numeric threshold parsed to
+        // `i64::MIN` and `!=` evaluated true.
+        return compare_runtime_count(n, after, eval.config_values);
     }
     if let Some(inner) = s
         .strip_prefix("file_exists(")
@@ -7291,39 +7686,16 @@ fn evaluate_condition_inner(
         };
         return compare_runtime_count(n, after, eval.config_values);
     }
+    // Comparison operands are decoded symmetrically (issue #1717) and every
+    // undecidable comparison fails closed; see [`evaluate_comparison`].
     for op in &["==", "!=", ">=", "<=", ">", "<"] {
         if let Some(idx) = find_top_level_op(s, op) {
-            let lhs = s[..idx].trim();
-            let rhs = s[idx + op.len()..].trim();
-            if let Some(key) = lhs.strip_prefix("config.") {
-                return ConditionVerdict::decided(compare_config_value(
-                    eval.config_values.get(key),
-                    op,
-                    rhs,
-                ));
-            }
-            if let Some(key) = lhs.strip_prefix("wildcard.") {
-                if eval.wildcard_is_deferred(key) {
-                    return ConditionVerdict::Deferred;
-                }
-                return ConditionVerdict::decided(compare_wildcard_value(
-                    eval.wildcard_values.get(key),
-                    op,
-                    rhs,
-                ));
-            }
-            // Literal-vs-literal comparison: produced by expansion-time
-            // when baking (per-instance wildcard values substituted into
-            // the condition), so the execution-time re-check re-evaluates
-            // the same per-instance verdict with no wildcard context.
-            if let Some(l) = strip_quotes(lhs)
-                && let Some(r) = strip_quotes(rhs)
-            {
-                return ConditionVerdict::decided(compare_strings(&l, &r, op));
-            }
+            let lhs_text = s[..idx].trim();
+            let rhs_text = s[idx + op.len()..].trim();
+            return evaluate_comparison(lhs_text, rhs_text, op, eval, negated);
         }
     }
-    if let Some(key) = s.strip_prefix("config.") {
+    if let Some(key) = s.strip_prefix("config.").map(str::trim) {
         return ConditionVerdict::decided(match eval.config_values.get(key) {
             Some(toml::Value::Boolean(b)) => *b,
             Some(toml::Value::String(sv)) => !sv.is_empty() && sv != "false" && sv != "0",
@@ -7333,7 +7705,7 @@ fn evaluate_condition_inner(
             None => false,
         });
     }
-    if let Some(key) = s.strip_prefix("wildcard.") {
+    if let Some(key) = s.strip_prefix("wildcard.").map(str::trim) {
         // Truthiness of a wildcard binding. An absent key is false — an
         // unbound wildcard reference means the condition cannot be met
         // (W027 warns about keys no instance can ever bind). Instances
@@ -7348,7 +7720,15 @@ fn evaluate_condition_inner(
             None => false,
         });
     }
-    ConditionVerdict::Yes
+    // Fail closed: an unrecognized bare identifier or malformed token is NOT
+    // a live gate. A condition that still carries a placeholder brace
+    // (`{sample}`, `{values.x}`, …) is resolved at expansion time and stays
+    // conservatively live until then.
+    if contains_placeholder_brace(s) {
+        ConditionVerdict::Yes
+    } else {
+        ConditionVerdict::No
+    }
 }
 
 /// Element count of a config/wildcard value for `len(...)` (issue #252).
@@ -7489,8 +7869,8 @@ fn preceded_by_odd_backslashes(bytes: &[u8], i: usize) -> bool {
 /// double-quoted string. Uses the same quote/escaper rules as the scanners
 /// (`QuoteState`), so escaped quotes (`\"`) and a literal backslash before a
 /// closing quote (`\\`) stay balanced. An unbalanced expression is rejected
-/// as false by the evaluator before its default-Yes fallback (issue #1622
-/// review).
+/// as decided false by the evaluator before any comparison is attempted
+/// (issue #1622 review).
 fn has_unbalanced_quotes(s: &str) -> bool {
     let bytes = s.as_bytes();
     let mut quotes = QuoteState::default();
@@ -7730,9 +8110,11 @@ fn compare_runtime_count(
         if let Some(rhs_text) = after.strip_prefix(op) {
             let rhs_text = rhs_text.trim();
             // The threshold is a number literal or a `config.*`
-            // reference (`> config.min_reads`) — typed config values are
-            // read directly, string values (e.g. merged from wildcard
+            // reference (`> config.min_reads`, or the braced
+            // `{config.min_reads}` form, issue #1717) — typed config values
+            // are read directly, string values (e.g. merged from wildcard
             // bindings) parse.
+            let rhs_text = normalize_braced_namespace_operand(rhs_text).unwrap_or(rhs_text);
             let rhs_num = if let Some(key) = rhs_text.strip_prefix("config.") {
                 config_values
                     .get(key.trim())
@@ -7804,6 +8186,13 @@ fn balanced_parens(s: &str) -> bool {
     find_matching_paren(&s[1..]) == Some(s.len() - 2)
 }
 
+/// Compare a typed config value against a literal operand (issue #1717).
+///
+/// `rhs` is already decoded by [`decode_condition_operand`]: a quoted literal
+/// arrives unwrapped (`'b'` → `b`), a bare token arrives as its trimmed raw
+/// text (`true`, `30`, `1e-10`), so no quote stripping happens here. A
+/// missing key decides false for every operator, and type mismatches (e.g.
+/// an integer config vs a non-numeric string) also decide false.
 fn compare_config_value(val: Option<&toml::Value>, op: &str, rhs: &str) -> bool {
     match val {
         Some(toml::Value::Boolean(b)) => {
@@ -7848,30 +8237,28 @@ fn compare_config_value(val: Option<&toml::Value>, op: &str, rhs: &str) -> bool 
                 false
             }
         }
-        Some(toml::Value::String(sv)) => {
-            let rhs_str = rhs.trim_matches('"').trim_matches('\'');
-            match op {
-                "==" => sv == rhs_str,
-                "!=" => sv != rhs_str,
-                _ => false,
-            }
-        }
+        Some(toml::Value::String(sv)) => match op {
+            "==" => sv == rhs,
+            "!=" => sv != rhs,
+            _ => false,
+        },
         _ => false,
     }
 }
 
 /// Compare a pair/group wildcard value (a string from the expansion combo)
-/// against a literal in a `when` condition. An unbound key evaluates to
-/// **false** for every operator — a `when` referencing a wildcard that has
-/// no binding cannot be met, so the rule must not run (live incident:
-/// snparcher's `wildcard.input_type == 'srr'` fired for a fastq cohort
-/// whose group metadata declared no `input_type`, running `download_sra`
-/// against a literal `{accession}`). Expansion-time instance filtering
-/// relies on this, and the execution-time re-check re-evaluates baked
-/// per-instance values instead of relying on missing-key fallthrough.
+/// against a literal operand (issue #1717). `rhs` is already decoded by
+/// [`decode_condition_operand`] (quoted literals unwrapped, bare tokens raw).
+/// An unbound key evaluates to **false** for every operator — a `when`
+/// referencing a wildcard that has no binding cannot be met, so the rule
+/// must not run (live incident: snparcher's
+/// `wildcard.input_type == 'srr'` fired for a fastq cohort whose group
+/// metadata declared no `input_type`, running `download_sra` against a
+/// literal `{accession}`). Expansion-time instance filtering relies on
+/// this, and the execution-time re-check re-evaluates baked per-instance
+/// values instead of relying on missing-key fallthrough.
 fn compare_wildcard_value(val: Option<&String>, op: &str, rhs: &str) -> bool {
     let Some(v) = val else { return false };
-    let rhs = rhs.trim_matches('"').trim_matches('\'');
     match op {
         "==" => v == rhs,
         "!=" => v != rhs,

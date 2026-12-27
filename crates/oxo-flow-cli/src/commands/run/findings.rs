@@ -520,6 +520,45 @@ pub(crate) fn print_truncated_list(label: &str, names: &[String]) -> String {
     format!("  {label} {}{}", shown.join(", "), suffix)
 }
 
+/// Render the `rule definition changed:` lines (issue #1719).
+///
+/// Each mismatch names the rule and, when the checkpoint records per-field
+/// digests, the parenthesized detail (`(shell)`, `(environment: a.sif → b.sif)`,
+/// `(params, shell)`). Legacy checkpoints without detail keep the bare
+/// `rule definition changed: <rule>` form. Truncated to 3 rules, like every
+/// other list in this summary (a cohort-wide edit can mismatch hundreds of
+/// instances).
+fn print_rule_definition_changes(report: &ConfigChangeReport) -> String {
+    let details: std::collections::HashMap<&str, String> = report
+        .fingerprint_change_details
+        .iter()
+        .filter_map(|change| {
+            oxo_flow_core::config_impact::rule_change_detail(change)
+                .map(|detail| (change.rule.as_str(), detail))
+        })
+        .collect();
+    let shown =
+        report
+            .fingerprint_mismatches
+            .iter()
+            .take(3)
+            .map(|name| match details.get(name.as_str()) {
+                Some(detail) => format!("{name} ({detail})"),
+                None => name.clone(),
+            });
+    let extra = report.fingerprint_mismatches.len().saturating_sub(3);
+    let suffix = if extra > 0 {
+        format!(", … (+{extra} more)")
+    } else {
+        String::new()
+    };
+    format!(
+        "  rule definition changed: {}{}",
+        shown.collect::<Vec<_>>().join(", "),
+        suffix
+    )
+}
+
 /// Print the config-change impact summary (issue #62).
 ///
 /// Distinguishes the full invalidation set (checkpoint mutation; includes
@@ -588,10 +627,7 @@ pub(crate) fn print_config_change_summary(
         lines.push(format!("  {key}: (removed)"));
     }
     if !report.fingerprint_mismatches.is_empty() {
-        lines.push(print_truncated_list(
-            "rule definition changed:",
-            &report.fingerprint_mismatches,
-        ));
+        lines.push(print_rule_definition_changes(report));
     }
 
     if !report.environment_backend_changes.is_empty() {

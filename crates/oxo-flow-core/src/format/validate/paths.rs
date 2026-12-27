@@ -156,22 +156,23 @@ pub(super) fn check_path_safety(config: &WorkflowConfig, diagnostics: &mut Vec<D
     let mut presence_cache = crate::dag::InputPresenceCache::default();
     // E009 + W020: Path safety + input existence validation
     for rule in &config.rules {
-        // A rule whose `when` evaluates false under the current config can
-        // never run in this configuration — its inputs existing locally is
-        // irrelevant, and requiring it makes validate non-portable for
+        // A rule whose `when` is statically false under the current config
+        // can never run in this configuration — its inputs existing locally
+        // is irrelevant, and requiring it makes validate non-portable for
         // pipelines that reference environment-specific bundles behind
         // when gates (issue #493 regression: #478's config expansion
         // exposed gated rules' absolute inputs to E010). Same stance as
-        // the scientific preflight (issue #263). Conditions referencing
-        // engine wildcards cannot resolve plan-time and evaluate
-        // conservatively true, keeping the check for genuinely runnable
-        // rules. Path-safety lints (E009/W017/W018) below stay active:
-        // they lint the declared text, not the machine state.
+        // the scientific preflight (issue #263). The shared static probe
+        // (`condition_statically_disabled`, issue #1717) resolves braced
+        // `{config.<key>}` operands and keeps wildcard/`{meta.*}`/other
+        // placeholder-dependent gates conservatively live, keeping the
+        // check for genuinely runnable rules. Path-safety lints
+        // (E009/W017/W018) below stay active: they lint the declared text,
+        // not the machine state.
         let rule_gated_off = rule.when.as_deref().is_some_and(|when| {
-            !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
+            crate::executor::process::condition_statically_disabled(
                 when,
                 &config.config,
-                &std::collections::HashMap::new(),
                 config.base_dir(),
             )
         });

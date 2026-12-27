@@ -303,7 +303,7 @@ limits row — lives in the storage backend (`quota_usage`,
 `quota_reservations`, `quota_config`), not in process memory. Admission is
 one atomic compare-and-swap plus reservation insert, so concurrent requests
 serialize on the database, restarts preserve usage, and multiple server
-instances sharing a database enforce the same counters and limits. Locally executed runs on Linux additionally enforce the
+instances sharing a database enforce the same counters and limits. Each run is charged the **peak concurrent demand** of the execution plan it will run — derived from the effective config (`[defaults]` applied, fan-out expanded) as an upper bound on concurrent demand at the spawned `-j` width, bounded by this machine's detected cgroup-aware limits (issue #1720) — not the sum over every declared rule, while the declared-memory ceiling it enforces is that peak left unclamped; see [Quota](web-api.md#quota). Locally executed runs on Linux additionally enforce the
 workflow's declared memory with `RLIMIT_DATA` on the spawned CLI process
 tree; other platforms and remote (cluster) runs remain advisory — see
 [Quota → Declared-resource enforcement](web-api.md#declared-resource-enforcement).

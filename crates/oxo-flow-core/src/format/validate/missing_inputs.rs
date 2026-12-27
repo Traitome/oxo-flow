@@ -77,14 +77,12 @@ pub fn collect_missing_inputs(config: &WorkflowConfig, base_dir: Option<&Path>) 
     for rule in &config.rules {
         // A `when`-gated-off rule can never run in this configuration —
         // its inputs are not required to exist (issue #493, same stance as
-        // the validate-side E010/W020 gate).
+        // the validate-side E010/W020 gate). The shared static probe
+        // resolves braced `{config.<key>}` operands and keeps
+        // wildcard/placeholder-dependent gates conservatively live (issue
+        // #1717).
         if rule.when.as_deref().is_some_and(|when| {
-            !crate::executor::process::evaluate_condition_with_wildcards_and_base_dir(
-                when,
-                &config.config,
-                &std::collections::HashMap::new(),
-                base_dir,
-            )
+            crate::executor::process::condition_statically_disabled(when, &config.config, base_dir)
         }) {
             continue;
         }

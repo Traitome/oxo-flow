@@ -1822,8 +1822,20 @@ compares them against the current workflow:
     detection can retire a now-skipped producer or cascade a newly-activated
     one to its consumers.
 - **Edited rule definitions** (shell, scripts, inputs, outputs, environment, …) are
-  caught by the per-rule fingerprint and invalidate the same way. A
-  file-backed environment spec (pixi manifest, conda/mamba YAML, venv
+  caught by the per-rule fingerprint and invalidate the same way. The summary
+  names what changed — `rule definition changed: <rule> (<fields>)`, e.g.
+  `rule definition changed: one (shell)` or
+  `rule definition changed: call (environment: images/a.sif → images/b.sif)`
+  (issue #1719); the detail comes from per-field digests stored in the
+  checkpoint, so checkpoints written before the upgrade print the bare rule
+  name. A local singularity image (`singularity = "images/tools.sif"`) is
+  identified by its resolved canonical path, size, and mtime rather than by
+  the text of the path, so pointing the rule at a different link to the same
+  untouched image does not re-run it, while an in-place rebuild or a symlink
+  retarget does — a changed image path reports the old → new environment
+  summary, and an in-place rebuild of the same path reports `environment`
+  alone.
+  A file-backed environment spec (pixi manifest, conda/mamba YAML, venv
   requirements) is fingerprinted by **content**, not just by the path the
   rule names — pixi specs also cover the sibling `pixi.lock`, since a lock
   re-pin changes exactly which packages the environment materializes.

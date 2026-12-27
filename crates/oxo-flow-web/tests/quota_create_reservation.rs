@@ -12,6 +12,14 @@
 //! same `from_file` load the plan and admission gate already use — exactly as
 //! retry and resume do.
 //!
+//! The same binary also pins the create-run default width (issue #1720 ×
+//! issue #1744): an omitted `max_jobs` is resolved to the endpoint default 4
+//! and spawned as `-j 4`, so it charges both independent rules (peak 10
+//! threads / 12288 MB), while an explicit `max_jobs = 1` charges only the
+//! largest rule (peak 5 threads / 6144 MB). Like every quota charge, the
+//! expected values are clamped to this machine's detected CPU/memory limits
+//! (a 4-CPU CI runner charges `min(peak, 4)` threads).
+//!
 //! This binary pins `OXO_FLOW_BIN` to a stub that blocks until released, so
 //! the winner's reservation is still held while the test reads it. The env
 //! writes are the reason this is a dedicated binary: mutating `OXO_FLOW_BIN`
@@ -28,9 +36,13 @@ use tower::ServiceExt;
 mod common;
 
 /// The staged base declares `threads = 5, memory = "6G"`; the host rule
-/// `extends` it and inherits both. The resolved rule set therefore charges
-/// 10 threads and 12288 MB — distinct from the `(1, 0)` host-string fallback
-/// the pre-fix path booked.
+/// `extends` it and inherits both. Both resolved rules are independent; with
+/// `max_jobs = 4` the peak concurrent demand is their sum — 10 threads and
+/// 12288 MB — distinct from the `(1, 0)` host-string fallback the pre-fix
+/// path booked. (Issue #1720: the demand is peak concurrent demand at the
+/// run's width. The request states `max_jobs = 4` explicitly — the same
+/// width the endpoint resolves an omitted `max_jobs` to (issue #1744), so
+/// the reservation would be identical without the field.)
 const BASE: &str = r#"
 [workflow]
 name = "base"
@@ -59,8 +71,26 @@ output = ["child_align.txt"]
 shell = "echo child > {output}"
 "#;
 
-const RESOLVED_THREADS: i64 = 10;
-const RESOLVED_MEMORY_MB: i64 = 12288;
+/// Peak concurrent demand of the two independent resolved rules at width 4
+/// and at width 1, before the machine clamp (`quota_demand_for_config`
+/// charges `min(peak, machine limits)`).
+const RESOLVED_THREADS: u32 = 10;
+const RESOLVED_MEMORY_MB: u64 = 12288;
+const WIDTH_ONE_THREADS: u32 = 5;
+const WIDTH_ONE_MEMORY_MB: u64 = 6144;
+
+/// The charge the quota admission records for a peak demand: the same clamp
+/// to the cgroup-aware machine limits `quota_demand_for_config` applies.
+fn clamped_charge(peak_threads: u32, peak_memory_mb: u64) -> (i64, i64) {
+    let machine = oxo_flow_core::scheduler::detect_system_limits();
+    let threads = peak_threads.min(machine.threads.max(1)).max(1) as i64;
+    let memory_mb = if machine.memory_mb > 0 {
+        peak_memory_mb.min(machine.memory_mb) as i64
+    } else {
+        peak_memory_mb as i64
+    };
+    (threads, memory_mb)
+}
 
 #[tokio::test]
 async fn staged_include_create_run_reserves_the_resolved_quota() {
@@ -99,37 +129,67 @@ async fn staged_include_create_run_reserves_the_resolved_quota() {
         .expect("persist limits");
 
     let app = server::build_router("personal");
-    let (status, body) = post_run(
+    // Act 1 — `max_jobs` omitted: the endpoint resolves the default 4 and
+    // spawns `-j 4` (issue #1744). Both resolved rules are independent, so
+    // the peak concurrent demand at width 4 charges both (issue #1720).
+    post_create_and_assert_reservation(
         &app,
         json!({
             "toml_content": CHILD,
             "include_files": { "base.oxoflow": BASE },
         }),
+        clamped_charge(RESOLVED_THREADS, RESOLVED_MEMORY_MB),
+        &release_file,
     )
     .await;
+
+    // Act 2 — explicit `max_jobs = 1`: only the largest single rule runs, so
+    // the reservation charges one rule's declaration (5 threads / 6144 MB).
+    post_create_and_assert_reservation(
+        &app,
+        json!({
+            "toml_content": CHILD,
+            "include_files": { "base.oxoflow": BASE },
+            "max_jobs": 1,
+        }),
+        clamped_charge(WIDTH_ONE_THREADS, WIDTH_ONE_MEMORY_MB),
+        &release_file,
+    )
+    .await;
+}
+
+/// Create one run, assert its still-held reservation charges the expected
+/// `(threads, memory_mb)`, then release the blocking stub and assert the
+/// terminal path released the reservation.
+async fn post_create_and_assert_reservation(
+    app: &axum::Router,
+    body: Value,
+    (threads, memory_mb): (i64, i64),
+    release_file: &std::path::Path,
+) {
+    let (status, body) = post_run(app, body).await;
     assert_eq!(status, StatusCode::OK, "create run failed: {body}");
     let run_id = body["run_id"].as_str().expect("run_id").to_string();
 
     // The stub has not been released, so the run is still active and its
     // reservation still held. Read the durable reservation row directly.
-    let (threads, memory_mb): (i64, i64) =
+    let (charged_threads, charged_memory_mb): (i64, i64) =
         sqlx::query_as("SELECT threads, memory_mb FROM quota_reservations WHERE run_id = ?")
             .bind(&run_id)
             .fetch_one(oxo_flow_web::infra::db::sqlite::pool())
             .await
             .expect("the admitted run owns a reservation row");
-
     assert_eq!(
-        threads, RESOLVED_THREADS,
-        "the reservation must charge the RESOLVED thread count, not the (1, 0) host fallback"
+        charged_threads, threads,
+        "the reservation must charge the RESOLVED peak concurrent demand (machine-clamped)"
     );
     assert_eq!(
-        memory_mb, RESOLVED_MEMORY_MB,
-        "the reservation must charge the RESOLVED memory, not the (1, 0) host fallback"
+        charged_memory_mb, memory_mb,
+        "the reservation must charge the RESOLVED peak concurrent demand (machine-clamped)"
     );
 
     // Let the stub finish so the terminal path releases the reservation.
-    std::fs::write(&release_file, b"go").expect("release stub");
+    std::fs::write(release_file, b"go").expect("release stub");
     wait_terminal(&run_id).await;
     let (remaining,): (i64,) =
         sqlx::query_as("SELECT COUNT(*) FROM quota_reservations WHERE run_id = ?")
@@ -138,6 +198,8 @@ async fn staged_include_create_run_reserves_the_resolved_quota() {
             .await
             .expect("count reservations");
     assert_eq!(remaining, 0, "the terminal path released the reservation");
+    // Arm the blocking stub again for the next create.
+    std::fs::remove_file(release_file).expect("remove release marker");
 }
 
 /// A stub `oxo-flow` that blocks until `release` exists, then exits 0 —

@@ -1294,6 +1294,113 @@ fn evaluate_condition_typed_float_comparison() {
 }
 
 #[test]
+fn evaluate_condition_braced_config_placeholder_matches_bare_form() {
+    // Issue #1717: `when = "{config.mode} == 'b'"` evaluated ALWAYS TRUE
+    // because the braced token matched no operand form and fell through to
+    // the default-Yes verdict. The braced placeholder is now normalized to
+    // the bare `config.<key>` operand wherever one is accepted.
+    let mut config = HashMap::new();
+    config.insert("mode".to_string(), toml::Value::String("a".to_string()));
+    config.insert("n".to_string(), toml::Value::Integer(4));
+    config.insert("flag".to_string(), toml::Value::Boolean(true));
+    config.insert(
+        "items".to_string(),
+        toml::Value::Array(vec![
+            toml::Value::String("x".to_string()),
+            toml::Value::String("y".to_string()),
+        ]),
+    );
+
+    // Comparison lhs: false when mode = "a", true when mode = "b".
+    assert!(!evaluate_condition("{config.mode} == 'b'", &config));
+    assert!(evaluate_condition("{config.mode} != 'b'", &config));
+    assert!(evaluate_condition("{config.mode} == 'a'", &config));
+    assert!(evaluate_condition("{ config.mode } == 'a'", &config));
+    assert!(evaluate_condition("{config.n} >= 4", &config));
+    assert!(!evaluate_condition("{config.n} >= 5", &config));
+    assert!(evaluate_condition("{config.flag} == true", &config));
+    config.insert("mode".to_string(), toml::Value::String("b".to_string()));
+    assert!(evaluate_condition("{config.mode} == 'b'", &config));
+    assert!(evaluate_condition("{config.mode} == \"b\"", &config));
+    assert!(!evaluate_condition("{config.mode} != 'b'", &config));
+
+    // Negation, grouping, `&&`, `||`.
+    assert!(!evaluate_condition("!({config.mode} == 'b')", &config));
+    assert!(evaluate_condition(
+        "{config.mode} == 'b' && {config.flag} == true",
+        &config
+    ));
+    assert!(!evaluate_condition(
+        "{config.mode} == 'b' && {config.n} > 10",
+        &config
+    ));
+    assert!(evaluate_condition(
+        "{config.mode} == 'a' || {config.mode} == 'b'",
+        &config
+    ));
+
+    // `len({config.x})` and bare truthiness.
+    assert!(evaluate_condition("len({config.items}) == 2", &config));
+    assert!(evaluate_condition("len({config.mode}) == 1", &config));
+    config.insert("flag".to_string(), toml::Value::Boolean(false));
+    config.insert(
+        "off_str".to_string(),
+        toml::Value::String("false".to_string()),
+    );
+    config.insert("zero".to_string(), toml::Value::Integer(0));
+    config.insert("empty".to_string(), toml::Value::String(String::new()));
+    assert!(evaluate_condition("{config.mode}", &config));
+    assert!(!evaluate_condition("{config.flag}", &config));
+    assert!(!evaluate_condition("{config.off_str}", &config));
+    assert!(!evaluate_condition("{config.zero}", &config));
+    assert!(!evaluate_condition("{config.empty}", &config));
+
+    // Undefined key fails closed for both == and !=.
+    assert!(!evaluate_condition("{config.missing} == 'x'", &config));
+    assert!(!evaluate_condition("{config.missing} != 'x'", &config));
+    assert!(!evaluate_condition("{config.missing}", &config));
+
+    // Quoted literals stay literals — the braces are not normalized inside quotes.
+    assert!(evaluate_condition(
+        "'{config.mode}' == '{config.mode}'",
+        &config
+    ));
+    assert!(!evaluate_condition("'{config.mode}' == 'b'", &config));
+
+    // Braced wildcard operand normalizes the same way; unbound stays false.
+    let mut config = HashMap::new();
+    config.insert("min".to_string(), toml::Value::Integer(2));
+    let mut wildcards = HashMap::new();
+    wildcards.insert("k".to_string(), "v".to_string());
+    use super::process::evaluate_condition_with_wildcards;
+    assert!(evaluate_condition_with_wildcards(
+        "{wildcard.k} == 'v'",
+        &config,
+        &wildcards
+    ));
+    assert!(!evaluate_condition_with_wildcards(
+        "{wildcard.k} == 'other'",
+        &config,
+        &wildcards
+    ));
+    assert!(evaluate_condition_with_wildcards(
+        "{wildcard.k}",
+        &config,
+        &wildcards
+    ));
+    assert!(!evaluate_condition_with_wildcards(
+        "{wildcard.missing}",
+        &config,
+        &wildcards
+    ));
+    assert!(!evaluate_condition_with_wildcards(
+        "{wildcard.missing} != 'x'",
+        &config,
+        &wildcards
+    ));
+}
+
+#[test]
 fn evaluate_condition_wildcard_context_unpaired_control() {
     use super::process::evaluate_condition_with_wildcards;
 
@@ -5431,4 +5538,197 @@ async fn tmp_dir_absent_injects_no_temp_vars() {
     }
 
     let _ = tokio::fs::remove_dir_all(&workdir).await;
+}
+
+#[test]
+fn condition_statically_disabled_accepts_config_only_braced_forms() {
+    let mut off = HashMap::new();
+    off.insert("run_qc".to_string(), toml::Value::Boolean(false));
+    let mut on = HashMap::new();
+    on.insert("run_qc".to_string(), toml::Value::Boolean(true));
+    let mut mode_a = HashMap::new();
+    mode_a.insert("mode".to_string(), toml::Value::String("a".to_string()));
+
+    // Braced and bare config-only conditions qualify for the static probe.
+    assert!(condition_statically_disabled("{config.run_qc}", &off, None));
+    assert!(!condition_statically_disabled("{config.run_qc}", &on, None));
+    assert!(condition_statically_disabled("config.run_qc", &off, None));
+    assert!(condition_statically_disabled(
+        "{config.mode} == 'b'",
+        &mode_a,
+        None
+    ));
+    assert!(!condition_statically_disabled(
+        "{ config.mode } == 'a'",
+        &mode_a,
+        None
+    ));
+    // The same config-only gate in a compound expression still decides.
+    assert!(condition_statically_disabled(
+        "{config.run_qc} && config.mode == 'a'",
+        &off,
+        None
+    ));
+}
+
+#[test]
+fn condition_statically_disabled_never_fires_on_per_instance_placeholders() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = HashMap::new();
+    // Per-instance placeholders expand per combo at run time: a missing
+    // file at the literal template path must not read as "statically off".
+    for when in [
+        "file_exists('{sample}.flag')",
+        "file_exists('{values.x}.flag')",
+        "file_exists('{input_group.g}.flag')",
+        "wildcard.k == 'v'",
+        "file_exists('{meta.flag}')",
+    ] {
+        assert!(
+            !condition_statically_disabled(when, &config, Some(dir.path())),
+            "{when:?} must stay live (per-instance placeholder)"
+        );
+    }
+    // Control: a literal path that is genuinely absent is statically off.
+    assert!(condition_statically_disabled(
+        "file_exists('nope.flag')",
+        &config,
+        Some(dir.path())
+    ));
+}
+
+#[test]
+fn evaluate_condition_comparison_operands_are_symmetric_and_fail_closed() {
+    use super::process::{evaluate_condition_verdict_for_test, evaluate_condition_with_wildcards};
+
+    // Issue #1717: comparison operands are decoded symmetrically (config /
+    // wildcard references on either side, quoted literals unwrapped, bare
+    // literals raw) and an undecidable comparison fails closed instead of
+    // reaching the old default-true fallback.
+    let config: HashMap<String, toml::Value> = HashMap::from([
+        ("flag".to_string(), toml::Value::Boolean(true)),
+        ("off".to_string(), toml::Value::Boolean(false)),
+        ("a".to_string(), toml::Value::String("x".to_string())),
+        ("b".to_string(), toml::Value::String("y".to_string())),
+        ("mode".to_string(), toml::Value::String("x".to_string())),
+        ("n".to_string(), toml::Value::Integer(4)),
+        ("m".to_string(), toml::Value::Integer(4)),
+        ("threshold".to_string(), toml::Value::Float(1e-5)),
+        (
+            "sets".to_string(),
+            toml::Value::Array(vec![
+                toml::Value::String("a".to_string()),
+                toml::Value::String("b".to_string()),
+            ]),
+        ),
+    ]);
+    let mut combo = HashMap::new();
+    combo.insert("k".to_string(), "b".to_string());
+
+    let cases: [(&str, bool); 36] = [
+        // Literal on the left, config reference on the right.
+        ("true == {config.off}", false),
+        ("false == {config.off}", true),
+        ("'none' == {config.a}", false),
+        ("'x' == {config.a}", true),
+        ("'y' == {config.mode}", false),
+        ("{config.flag} == false", false),
+        ("{config.threshold} < 0.001", true),
+        // Config vs config: typed, missing decides false for every operator.
+        ("{config.a} != {config.b}", true),
+        ("{config.a} == {config.b}", false),
+        ("{config.a} == {config.a}", true),
+        ("{config.n} == {config.m}", true),
+        ("{config.n} < {config.m}", false),
+        ("{config.flag} == {config.flag}", true),
+        ("{config.flag} == {config.off}", false),
+        ("{config.missing} != {config.a}", false),
+        ("{config.missing} == {config.a}", false),
+        ("{config.a} == {config.n}", false),
+        // Function atoms on the right swap into their canonical position.
+        ("2 == len({config.a})", false),
+        ("1 == len({config.a})", true),
+        ("13 != len(config.a)", true),
+        // Non-numeric / lengthless len(...) comparisons fail closed.
+        ("len(config.flag) != 'few'", false),
+        ("len(config.flag) == 'few'", false),
+        ("len(config.sets) != 'few'", false),
+        // Compose with && and tolerate brace whitespace.
+        ("{config.mode} == 'x' && {config.flag} == true", true),
+        ("{ config.off } == false", true),
+        // Wildcard on either side; unbound decides false for every operator.
+        ("'b' == {wildcard.k}", true),
+        ("wildcard.k == 'b'", true),
+        ("{wildcard.k} == 'b'", true),
+        ("'b' == {wildcard.missing}", false),
+        ("{wildcard.missing} != {wildcard.k}", false),
+        // Undecidable / unknown shapes fail closed.
+        ("file_exists('nonexistent') != ''", false),
+        ("params_mode == 1", false),
+        ("foo", false),
+        // Quoted text is data: placeholders inside quotes are never resolved.
+        ("'{config.mode}' == '{config.mode}'", true),
+        ("'{config.mode}' == 'x'", false),
+        // A still-unexpanded placeholder keeps the gate conservatively live.
+        ("{sample} != ''", true),
+    ];
+    for (expr, expected) in cases {
+        assert_eq!(
+            evaluate_condition_with_wildcards(expr, &config, &combo),
+            expected,
+            "condition verdict mismatch for: {expr}"
+        );
+    }
+
+    // A deferred wildcard on either side yields the Deferred verdict (not a
+    // decided Yes) so plan-time filtering never prunes the instance.
+    let deferred: std::collections::HashSet<String> =
+        std::collections::HashSet::from(["s".to_string()]);
+    assert_eq!(
+        evaluate_condition_verdict_for_test("'x' == {wildcard.s}", &config, &combo, &deferred),
+        "deferred"
+    );
+    assert_eq!(
+        evaluate_condition_verdict_for_test(
+            "{config.a} == {wildcard.s}",
+            &config,
+            &combo,
+            &deferred
+        ),
+        "deferred"
+    );
+    assert_eq!(
+        evaluate_condition_verdict_for_test("{wildcard.k} == 'b'", &config, &combo, &deferred),
+        "yes"
+    );
+
+    // Runtime file atoms on the right of a comparison swap into their
+    // canonical left-hand position: a 3-record FASTQ file (12 lines).
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("reads.fq"),
+        "@r1\nACGT\n+\nIIII\n@r2\nTGCA\n+\nIIII\n@r3\nAAAA\n+\nIIII\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("lines.txt"), "a\nb\nc\nd\ne\n").unwrap();
+    let empty = HashMap::new();
+    for (expr, expected) in [
+        ("2 < reads_count('reads.fq')", true),
+        ("3 == reads_count('reads.fq')", true),
+        ("3 > reads_count('reads.fq')", false),
+        ("5 == wc_lines('lines.txt')", true),
+        ("5 <= wc_lines('lines.txt')", true),
+    ] {
+        assert_eq!(
+            evaluate_condition_with_workdir_and_base_dir(
+                expr,
+                &config,
+                &empty,
+                Some(dir.path()),
+                None
+            ),
+            expected,
+            "runtime comparison mismatch for: {expr}"
+        );
+    }
 }

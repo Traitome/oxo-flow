@@ -140,6 +140,45 @@ pub fn digest_config_value(canonical: &str) -> String {
     )
 }
 
+/// The complete set of sensitive `[config]` key NAMES: the caller-supplied
+/// set plus every key the workflow itself declares `sensitive = true`
+/// (issue #1719). Callers normally pass `WorkflowConfig::sensitive_config_keys`
+/// already; the union keeps snapshot hashing and masking complete even when a
+/// caller passes only part of the set.
+fn effective_sensitive_keys(
+    sensitive_keys: &HashSet<String>,
+    config: Option<&crate::config::WorkflowConfig>,
+) -> HashSet<String> {
+    let mut keys = sensitive_keys.clone();
+    if let Some(config) = config {
+        keys.extend(config.sensitive_config_keys());
+    }
+    keys
+}
+
+/// Non-empty canonical values of the sensitive `[config]` keys, for masking
+/// environment summaries before they are persisted or shown (issue #1719).
+/// A rule's materialized `environment` has `{config.<key>}` placeholders
+/// already expanded (`apply_defaults`), so a `sensitive = true` value can be
+/// baked into the spec text; masking by value keeps the secret out of
+/// `checkpoint.rule_environment_summary` and the `old → new` detail line.
+fn sensitive_config_values(
+    current: &HashMap<String, toml::Value>,
+    sensitive_keys: &HashSet<String>,
+    config: Option<&crate::config::WorkflowConfig>,
+) -> Vec<String> {
+    let keys = effective_sensitive_keys(sensitive_keys, config);
+    let mut values: Vec<String> = keys
+        .iter()
+        .filter_map(|key| current.get(key))
+        .map(config_value_string)
+        .filter(|value| !value.is_empty())
+        .collect();
+    values.sort_unstable();
+    values.dedup();
+    values
+}
+
 /// Maps each config key to the rules that reference it, split by channel.
 ///
 /// The two channels have very different invalidation semantics (issue #198):
@@ -276,6 +315,13 @@ fn braced_texts(rule: &Rule) -> Vec<String> {
     for value in rule.params.values() {
         texts.push(config_value_string(value));
     }
+    // Issue #1718: environment specs carry `{config.<key>}` placeholders
+    // (inline here, `[env_groups]` / `[defaults]` once folded by
+    // `apply_defaults`); a changed key bakes into the env and must mark the
+    // rule as interpolating it.
+    for (_, text) in rule.environment.config_ref_fields() {
+        texts.push(text.to_string());
+    }
     texts
 }
 
@@ -340,6 +386,7 @@ pub fn rule_fingerprint(
         None,
         &mut cache,
         true,
+        false,
     )
 }
 
@@ -369,7 +416,70 @@ fn rule_fingerprint_no_input(
         script_base,
         &mut cache,
         false,
+        base_dir.is_some(),
     )
+}
+
+/// Per-field SHA-256 digests of the rule-fingerprint inputs (issue #1719).
+///
+/// Uses the SAME collection as [`rule_fingerprint_impl`] (one source of
+/// labels and content), returning `label -> sha256:<hex>` where each digest
+/// covers the exact `label\0content\0` bytes the whole fingerprint hashes.
+/// The config-change summary diffs these maps to report WHICH field changed.
+/// `environment` is content-aware for local singularity images, exactly like
+/// the detection pass that produced the stored fingerprint. Test-only helper
+/// (the detection pass uses `rule_fingerprint_fields_with_cache` directly).
+#[cfg(test)]
+fn rule_fingerprint_fields(
+    rule: &Rule,
+    interpreter_map: &HashMap<String, String>,
+    shell_prelude: Option<&str>,
+    base_dir: Option<&Path>,
+    config_vars: Option<&HashMap<String, String>>,
+    script_base: Option<&Path>,
+) -> BTreeMap<String, String> {
+    let mut cache = FingerprintTagCache::new();
+    rule_fingerprint_fields_with_cache(
+        rule,
+        interpreter_map,
+        shell_prelude,
+        base_dir,
+        config_vars,
+        script_base,
+        &mut cache,
+    )
+}
+
+/// `rule_fingerprint_fields` sharing the caller's file-tag cache, so the
+/// detection pass does not re-read the same spec/script files per rule.
+#[allow(clippy::too_many_arguments)] // mirrors the fingerprint inputs
+fn rule_fingerprint_fields_with_cache(
+    rule: &Rule,
+    interpreter_map: &HashMap<String, String>,
+    shell_prelude: Option<&str>,
+    base_dir: Option<&Path>,
+    config_vars: Option<&HashMap<String, String>>,
+    script_base: Option<&Path>,
+    env_tag_cache: &mut FingerprintTagCache,
+) -> BTreeMap<String, String> {
+    fingerprint_entries(
+        rule,
+        interpreter_map,
+        shell_prelude,
+        base_dir,
+        config_vars,
+        script_base,
+        env_tag_cache,
+        true,
+        true,
+    )
+    .into_iter()
+    .map(|(label, content)| {
+        let mut hasher = Sha256::new();
+        write_framed_field(&mut hasher, &label, &content);
+        (label, format!("sha256:{}", hex::encode(hasher.finalize())))
+    })
+    .collect()
 }
 
 /// Fold the operator backend preference (issue #1605) into a rule
@@ -515,8 +625,81 @@ fn script_content_tag(
         .clone()
 }
 
+/// Prefixes identifying non-local container image references: `docker://`,
+/// registry URLs, and singularity's own schemes never name a local file, so
+/// they carry no local content identity. The `docker-archive:` /
+/// `oci-archive:` URI schemes also name an archive payload, not a local
+/// image path to stat, so they stay out of the local identity check too.
+const NON_LOCAL_IMAGE_PREFIXES: &[&str] = &[
+    "docker://",
+    "library://",
+    "oras://",
+    "https://",
+    "http://",
+    "shub://",
+    "instance://",
+    "docker-archive:",
+    "oci-archive:",
+];
+
+/// Content identity tag for a LOCAL singularity image path (issue #1719).
+///
+/// A singularity spec may name a local SIF on disk (`images/tools.sif`,
+/// absolute or relative to the workflow directory). Its PATH alone cannot
+/// detect an in-place image rebuild, so the fingerprint folds in the resolved
+/// canonical path, size, and mtime (nanoseconds since the epoch) — a symlink
+/// retarget or a rebuilt image changes the tag. Returns `None` for non-local
+/// references (scheme prefixes), empty/whitespace-containing values, missing
+/// files, directories, and unreadable metadata: those degrade to the
+/// path-string-only fingerprint, matching `environment_file_tags` and
+/// `spec_content_tag`.
+fn local_image_identity(value: &str, base_dir: Option<&Path>) -> Option<String> {
+    let base = base_dir?;
+    if value.is_empty() || value.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if NON_LOCAL_IMAGE_PREFIXES
+        .iter()
+        .any(|prefix| value.starts_with(prefix))
+    {
+        return None;
+    }
+    let path = base.join(value);
+    // `metadata` follows symlinks: a symlink to a regular SIF is a local image.
+    let meta = std::fs::metadata(&path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let canonical = std::fs::canonicalize(&path).ok()?;
+    let modified = meta.modified().ok()?;
+    let duration = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!(
+        "canonical={};size={};mtime={}.{}",
+        canonical.display(),
+        meta.len(),
+        duration.as_secs(),
+        duration.subsec_nanos()
+    ))
+}
+
+/// Append one `label\0content\0` framed field to a SHA-256 hasher.
+fn write_framed_field(hasher: &mut Sha256, label: &str, content: &str) {
+    hasher.update(label.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(content.as_bytes());
+    hasher.update([0u8]);
+}
+
+/// The ordered `(label, content)` pairs that make up a rule fingerprint.
+///
+/// The SINGLE collection site: [`rule_fingerprint_impl`] concatenates these
+/// pairs into the whole digest and [`rule_fingerprint_fields_with_cache`]
+/// digests each pair individually, so the two views can never drift.
+/// `content_aware_env` folds the local singularity image identity into the
+/// `environment` field (the legacy checkpoint-upgrade path passes `false` to
+/// reproduce the pre-#1719 fingerprint byte for byte).
 #[allow(clippy::too_many_arguments)] // orthogonal roots, config, caches, and flags
-fn rule_fingerprint_impl(
+fn fingerprint_entries(
     rule: &Rule,
     interpreter_map: &HashMap<String, String>,
     shell_prelude: Option<&str>,
@@ -525,15 +708,13 @@ fn rule_fingerprint_impl(
     script_base: Option<&Path>,
     env_tag_cache: &mut FingerprintTagCache,
     include_input: bool,
-) -> String {
-    let mut hasher = Sha256::new();
+    content_aware_env: bool,
+) -> Vec<(String, String)> {
     // Field name + value pairs separated by NUL bytes: unambiguous framing,
     // deterministic ordering (maps sorted by key, lists in semantic order).
+    let mut entries: Vec<(String, String)> = Vec::new();
     let mut add = |label: &str, content: &str| {
-        hasher.update(label.as_bytes());
-        hasher.update([0u8]);
-        hasher.update(content.as_bytes());
-        hasher.update([0u8]);
+        entries.push((label.to_string(), content.to_string()));
     };
 
     add("name", &rule.name);
@@ -599,8 +780,31 @@ fn rule_fingerprint_impl(
 
     // EnvironmentSpec is a fixed-field struct (no maps) — toml serialization
     // is deterministic. Environment changes alter tool versions and results.
-    let env = toml::to_string(&rule.environment).unwrap_or_default();
+    // Issue #1719: a local singularity image is a file on disk; its path in
+    // the spec cannot see an in-place rebuild or a symlink retarget. When
+    // the workflow directory is known, the `environment` field hashes the
+    // spec with the singularity path normalized and the image's canonical
+    // path/size/mtime added as `singularity_image`.
+    let singularity_identity = if content_aware_env {
+        rule.environment
+            .singularity
+            .as_deref()
+            .and_then(|value| local_image_identity(value, base_dir))
+    } else {
+        None
+    };
+    let env = match singularity_identity {
+        Some(_) => {
+            let mut normalized = rule.environment.clone();
+            normalized.singularity = Some("<local-image>".to_string());
+            toml::to_string(&normalized).unwrap_or_default()
+        }
+        None => toml::to_string(&rule.environment).unwrap_or_default(),
+    };
     add("environment", &env);
+    if let Some(tag) = singularity_identity {
+        add("singularity_image", &tag);
+    }
     // The serialized spec holds only the PATH of a file-backed environment
     // (pixi manifest, conda/mamba YAML, venv requirements). Editing such a
     // file in place — e.g. committing a reproducibility-pinned `pixi.lock` —
@@ -614,6 +818,36 @@ fn rule_fingerprint_impl(
         add(&label, &tag);
     }
 
+    entries
+}
+
+#[allow(clippy::too_many_arguments)] // orthogonal roots, config, caches, and flags
+fn rule_fingerprint_impl(
+    rule: &Rule,
+    interpreter_map: &HashMap<String, String>,
+    shell_prelude: Option<&str>,
+    base_dir: Option<&Path>,
+    config_vars: Option<&HashMap<String, String>>,
+    script_base: Option<&Path>,
+    env_tag_cache: &mut FingerprintTagCache,
+    include_input: bool,
+    content_aware_env: bool,
+) -> String {
+    let entries = fingerprint_entries(
+        rule,
+        interpreter_map,
+        shell_prelude,
+        base_dir,
+        config_vars,
+        script_base,
+        env_tag_cache,
+        include_input,
+        content_aware_env,
+    );
+    let mut hasher = Sha256::new();
+    for (label, content) in &entries {
+        write_framed_field(&mut hasher, label, content);
+    }
     format!("sha256:{}", hex::encode(hasher.finalize()))
 }
 
@@ -723,6 +957,168 @@ pub fn reference_fingerprint_with_selected(
     )
 }
 
+/// Human-readable one-line summary of an environment spec (issue #1719).
+///
+/// A spec with exactly one scalar backend (the common `singularity =
+/// "FOLDER/a.sif"` case) renders as just the value; multi-field specs render
+/// `field=value` pairs joined with `", "`; modules/prefer lists render as
+/// `modules=[a,b]` / `prefer=[...]`; an empty spec renders `"(none)"`.
+///
+/// This is the raw rendering: `{config.<key>}` placeholders inside the spec
+/// are already expanded, so a `sensitive = true` value may appear verbatim.
+/// Change detection masks the result with [`crate::executor::process::mask_sensitive`]
+/// before it is persisted or displayed (issue #1719).
+pub fn rule_environment_summary(env: &crate::rule::EnvironmentSpec) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut scalar_parts = 0usize;
+    for (field, text) in env.config_ref_fields() {
+        match field {
+            "modules" => {
+                if !env.modules.is_empty() && !parts.iter().any(|part| part.starts_with("modules="))
+                {
+                    parts.push(format!("modules=[{}]", env.modules.join(",")));
+                }
+            }
+            "prefer" => {
+                if !env.prefer.is_empty() && !parts.iter().any(|part| part.starts_with("prefer=")) {
+                    parts.push(format!("prefer=[{}]", env.prefer.join(",")));
+                }
+            }
+            _ => {
+                if text.is_empty() {
+                    continue;
+                }
+                scalar_parts += 1;
+                parts.push(format!("{field}={text}"));
+            }
+        }
+    }
+    if parts.is_empty() {
+        return "(none)".to_string();
+    }
+    if parts.len() == 1 && scalar_parts == 1 {
+        // A lone scalar backend: show just the value (field label is noise).
+        return parts[0]
+            .split_once('=')
+            .map(|(_, value)| value.to_string())
+            .unwrap_or_else(|| parts[0].clone());
+    }
+    parts.join(", ")
+}
+
+/// One rule whose structural fingerprint changed (issue #1719): WHERE the
+/// definition changed (display field names, fixed order) and — when the
+/// environment changed and both summaries are known — the old/new
+/// environment summary for the detail line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RuleFingerprintChange {
+    /// Rule name.
+    pub rule: String,
+    /// Normalized display names of the changed fields (deduped, fixed order).
+    /// Empty when the checkpoint predates per-field digests or the change is
+    /// not attributable to a single field (e.g. operator preference).
+    pub fields: Vec<String>,
+    /// `(old, new)` environment summaries when the `environment` field
+    /// changed and the checkpoint recorded a different summary. Both sides
+    /// are masked: sensitive `[config]` values are replaced with `***`
+    /// (issue #1719), including an unmasked summary read from a checkpoint
+    /// written before masking existed.
+    pub environment: Option<(String, String)>,
+}
+
+/// Fixed display order and normalization for per-field fingerprint labels
+/// (issue #1719). `script_content` folds into `script`, environment file
+/// tags and `singularity_image` fold into `environment`.
+const FINGERPRINT_FIELD_DISPLAY: &[(&str, &str)] = &[
+    ("shell", "shell"),
+    ("script", "script"),
+    ("script_content", "script"),
+    ("input", "input"),
+    ("output", "output"),
+    ("output_pattern", "output_pattern"),
+    ("log", "log"),
+    ("benchmark", "benchmark"),
+    ("envvars", "envvars"),
+    ("params", "params"),
+    ("when", "when"),
+    ("pre_exec", "pre_exec"),
+    ("on_success", "on_success"),
+    ("on_failure", "on_failure"),
+    ("input_function", "input_function"),
+    ("env_group", "env_group"),
+    ("shell_prelude", "shell_prelude"),
+    ("interpreter", "interpreter"),
+    ("environment", "environment"),
+    ("singularity_image", "environment"),
+];
+
+/// Normalize a raw fingerprint field label to its display name.
+fn fingerprint_field_display(label: &str) -> &str {
+    if label.starts_with("environment_file:") {
+        return "environment";
+    }
+    FINGERPRINT_FIELD_DISPLAY
+        .iter()
+        .find(|(raw, _)| *raw == label)
+        .map(|(_, display)| *display)
+        .unwrap_or(label)
+}
+
+/// Normalize the set of changed raw fingerprint labels into the ordered,
+/// deduped display-name list (issue #1719). `"name"` and empty labels are
+/// never reported.
+pub(crate) fn changed_fingerprint_fields<'a>(
+    changed_labels: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    let changed: HashSet<&str> = changed_labels.into_iter().collect();
+    let mut fields: Vec<String> = Vec::new();
+    for (raw, display) in FINGERPRINT_FIELD_DISPLAY {
+        if changed.contains(raw) && !fields.iter().any(|existing| existing == display) {
+            fields.push((*display).to_string());
+        }
+    }
+    // Unknown labels (not in the order table, e.g. future fields) come
+    // last, sorted by label so the detail is deterministic.
+    let mut unknown: Vec<&str> = changed
+        .iter()
+        .copied()
+        .filter(|raw| *raw != "name" && !raw.is_empty())
+        .filter(|raw| {
+            !FINGERPRINT_FIELD_DISPLAY
+                .iter()
+                .any(|(known, _)| known == raw)
+        })
+        .collect();
+    unknown.sort_unstable();
+    for raw in unknown {
+        let display = fingerprint_field_display(raw);
+        if !fields.iter().any(|existing| existing == display) {
+            fields.push(display.to_string());
+        }
+    }
+    fields
+}
+
+/// Render a [`RuleFingerprintChange`] as the parenthesized detail text of a
+/// `rule definition changed: <rule> (<detail>)` line (issue #1719), shared by
+/// the run summary and the dry-run plan. Returns `None` when there is no
+/// detail to show (legacy checkpoints and unattributable changes).
+pub fn rule_change_detail(change: &RuleFingerprintChange) -> Option<String> {
+    let parts: Vec<String> = change
+        .fields
+        .iter()
+        .map(|field| match (&change.environment, field.as_str()) {
+            (Some((old, new)), "environment") => format!("environment: {old} → {new}"),
+            _ => field.clone(),
+        })
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
+}
+
 /// Outcome of comparing the checkpoint against the current workflow + config.
 #[derive(Debug, Clone, Default)]
 pub struct ConfigChangeReport {
@@ -745,6 +1141,12 @@ pub struct ConfigChangeReport {
     pub removed_keys: Vec<String>,
     /// Rules whose stored structural fingerprint differs from the current one.
     pub fingerprint_mismatches: Vec<String>,
+    /// Per-rule detail for [`Self::fingerprint_mismatches`] (issue #1719):
+    /// which fields changed and, for an environment change, the old/new
+    /// environment summary. Sorted by rule name; an entry for every mismatch
+    /// (its `fields` is empty when the checkpoint predates per-field digests
+    /// or the change cannot be attributed to a single field).
+    pub fingerprint_change_details: Vec<RuleFingerprintChange>,
     /// Rules whose recorded selected environment backend differs from the
     /// backend the resolver selects on this host under the current operator
     /// preference (issue #1605): host-capability fallback or an operator
@@ -781,7 +1183,10 @@ pub struct ConfigChangeReport {
 /// - `config_snapshot` is rewritten from `current` (engine-injected keys
 ///   excluded, sensitive keys hashed);
 /// - `rule_fingerprints` is updated for every rule in `rules` (bootstrap for
-///   legacy checkpoints and rules entering a run for the first time).
+///   legacy checkpoints and rules entering a run for the first time);
+/// - `rule_environment_summary` is rewritten from each rule's materialized
+///   environment with sensitive `[config]` values masked to `***`
+///   (issue #1719).
 #[allow(clippy::too_many_arguments)]
 pub fn detect_config_changes(
     checkpoint: &mut CheckpointState,
@@ -889,6 +1294,7 @@ pub fn detect_config_changes_with_replay_and_prefer(
         || !checkpoint.reentries.is_empty();
 
     // ── 1. Config key diff (engine-injected keys excluded) ───────────────
+    let effective_sensitive = effective_sensitive_keys(sensitive_keys, config);
     let mut changed_keys: Vec<String> = Vec::new();
     let mut added_keys: Vec<String> = Vec::new();
     let mut removed_keys: Vec<String> = Vec::new();
@@ -897,7 +1303,7 @@ pub fn detect_config_changes_with_replay_and_prefer(
         if is_engine_injected_key_in(key, config) {
             continue;
         }
-        let current_str = snapshot_value(current_value, sensitive_keys.contains(key));
+        let current_str = snapshot_value(current_value, effective_sensitive.contains(key));
         match checkpoint.config_snapshot.get(key) {
             None => {
                 added_keys.push(key.clone());
@@ -926,7 +1332,10 @@ pub fn detect_config_changes_with_replay_and_prefer(
     let graph = ConfigReferenceGraph::from_rules(rules);
     let mut current_fingerprints: HashMap<String, String> = HashMap::new();
     let mut current_no_input_fingerprints: HashMap<String, String> = HashMap::new();
+    let mut current_fields: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut current_env_summaries: BTreeMap<String, String> = BTreeMap::new();
     let mut fingerprint_mismatches: Vec<String> = Vec::new();
+    let mut fingerprint_change_details: Vec<RuleFingerprintChange> = Vec::new();
     let mut sample_selection_exempt: Vec<String> = Vec::new();
     // Env-file digests are shared across instances of the same template;
     // read and hash each distinct file once for the whole pass.
@@ -934,6 +1343,11 @@ pub fn detect_config_changes_with_replay_and_prefer(
     // `{config.*}` expansion for script-path content probes: the same values
     // the executor bakes into a config-routed script path at run time.
     let config_vars = config_placeholder_map(current);
+    // Issue #1719: `rule.environment` is the materialized spec — `{config.*}`
+    // placeholders (issue #1718) may have baked a `sensitive = true` value
+    // into it. Mask those values out of every summary this pass persists or
+    // reports.
+    let sensitive_values = sensitive_config_values(current, sensitive_keys, config);
     for rule in rules {
         // Script paths follow the executor: the workflow directory, except a
         // `scratch = true` rule, whose relative scripts anchor to the run
@@ -953,6 +1367,7 @@ pub fn detect_config_changes_with_replay_and_prefer(
                 script_base,
                 &mut env_tag_cache,
                 true,
+                true,
             ),
             rule,
             operator_prefer,
@@ -969,10 +1384,46 @@ pub fn detect_config_changes_with_replay_and_prefer(
             rule,
             operator_prefer,
         );
+        let fields = rule_fingerprint_fields_with_cache(
+            rule,
+            interpreter_map,
+            shell_prelude,
+            base_dir,
+            Some(&config_vars),
+            script_base,
+            &mut env_tag_cache,
+        );
+        let env_summary = crate::executor::process::mask_sensitive(
+            &rule_environment_summary(&rule.environment),
+            &sensitive_values,
+        );
         if let Some(stored) = checkpoint.rule_fingerprints.get(&rule.name)
             && *stored != fingerprint
             && checkpoint.is_completed(&rule.name)
         {
+            // Issue #1719: a checkpoint that predates per-field digests (and
+            // the content-aware local-image environment identity) stores the
+            // legacy fingerprint. Recompute it and treat an equal value as a
+            // silent upgrade — no spurious "rule definition changed" line.
+            let stored_fields = checkpoint.rule_fingerprint_fields.get(&rule.name);
+            let is_legacy_upgrade = stored_fields.is_none() && {
+                let legacy = with_operator_env_preference(
+                    rule_fingerprint_impl(
+                        rule,
+                        interpreter_map,
+                        shell_prelude,
+                        base_dir,
+                        Some(&config_vars),
+                        script_base,
+                        &mut env_tag_cache,
+                        true,
+                        false,
+                    ),
+                    rule,
+                    operator_prefer,
+                );
+                legacy == *stored
+            };
             // Issue #142 M1: an expand_inputs-over-injected-key rule bakes
             // the --samples selection into its input list, so the full
             // fingerprint differs on every subset run. When the
@@ -981,19 +1432,58 @@ pub fn detect_config_changes_with_replay_and_prefer(
             // re-verifies set + content later, so a genuine input edit still
             // invalidates there). Checkpoints from older binaries carry no
             // input-excluded fingerprints — those keep invalidating.
-            let selection_only = expand_inputs_refs_engine_injected(rule, config)
+            let selection_only = !is_legacy_upgrade
+                && expand_inputs_refs_engine_injected(rule, config)
                 && checkpoint.rule_fingerprints_no_input.get(&rule.name)
                     == Some(&no_input_fingerprint);
             if selection_only {
                 sample_selection_exempt.push(rule.name.clone());
-            } else {
+            } else if !is_legacy_upgrade {
                 fingerprint_mismatches.push(rule.name.clone());
+                let changed_fields = match stored_fields {
+                    Some(stored_fields) => {
+                        let mut changed: Vec<&str> = stored_fields
+                            .keys()
+                            .chain(fields.keys())
+                            .filter(|label| stored_fields.get(*label) != fields.get(*label))
+                            .map(String::as_str)
+                            .collect();
+                        changed.sort_unstable();
+                        changed.dedup();
+                        changed_fingerprint_fields(changed)
+                    }
+                    // Legacy checkpoint: mismatch is genuine but unattributable.
+                    None => Vec::new(),
+                };
+                let environment = if changed_fields.iter().any(|field| field == "environment") {
+                    // Mask the stored old summary too: a checkpoint written
+                    // before masking existed may carry the secret verbatim,
+                    // and it must not be echoed back (issue #1719). Compare
+                    // masked old against masked new so a secret-only change
+                    // (both sides `***`) reports no no-op `old → old` line.
+                    checkpoint
+                        .rule_environment_summary
+                        .get(&rule.name)
+                        .map(|old| crate::executor::process::mask_sensitive(old, &sensitive_values))
+                        .filter(|old| old != &env_summary)
+                        .map(|old| (old, env_summary.clone()))
+                } else {
+                    None
+                };
+                fingerprint_change_details.push(RuleFingerprintChange {
+                    rule: rule.name.clone(),
+                    fields: changed_fields,
+                    environment,
+                });
             }
         }
         current_fingerprints.insert(rule.name.clone(), fingerprint);
         current_no_input_fingerprints.insert(rule.name.clone(), no_input_fingerprint);
+        current_fields.insert(rule.name.clone(), fields);
+        current_env_summaries.insert(rule.name.clone(), env_summary);
     }
     fingerprint_mismatches.sort();
+    fingerprint_change_details.sort_by(|a, b| a.rule.cmp(&b.rule));
     sample_selection_exempt.sort();
 
     // ── 3. When-gate verdicts under the CURRENT config (issue #198) ──────
@@ -1038,6 +1528,10 @@ pub fn detect_config_changes_with_replay_and_prefer(
         checkpoint
             .rule_fingerprints_no_input
             .extend(current_no_input_fingerprints);
+        checkpoint.rule_fingerprint_fields.extend(current_fields);
+        checkpoint
+            .rule_environment_summary
+            .extend(current_env_summaries);
         checkpoint.when_verdicts.extend(current_verdicts);
         return ConfigChangeReport {
             is_legacy: true,
@@ -1180,6 +1674,10 @@ pub fn detect_config_changes_with_replay_and_prefer(
     checkpoint
         .rule_fingerprints_no_input
         .extend(current_no_input_fingerprints);
+    checkpoint.rule_fingerprint_fields.extend(current_fields);
+    checkpoint
+        .rule_environment_summary
+        .extend(current_env_summaries);
     checkpoint.when_verdicts.extend(current_verdicts);
 
     let mut directly_affected: Vec<String> = directly_affected.into_iter().collect();
@@ -1196,6 +1694,7 @@ pub fn detect_config_changes_with_replay_and_prefer(
         added_keys,
         removed_keys,
         fingerprint_mismatches,
+        fingerprint_change_details,
         environment_backend_changes,
         sample_selection_exempt,
         directly_affected,
@@ -1222,21 +1721,19 @@ fn expand_inputs_refs_engine_injected(
 }
 
 /// Build the snapshot map: engine-injected keys excluded, sensitive values
-/// stored as SHA-256 digests.
+/// stored as SHA-256 digests. Sensitive key names come from both the
+/// caller-supplied set and the workflow's own `sensitive = true`
+/// declarations ([`effective_sensitive_keys`]).
 fn build_config_snapshot(
     current: &HashMap<String, toml::Value>,
     sensitive_keys: &HashSet<String>,
     config: Option<&crate::config::WorkflowConfig>,
 ) -> BTreeMap<String, String> {
+    let sensitive = effective_sensitive_keys(sensitive_keys, config);
     current
         .iter()
         .filter(|(key, _)| !is_engine_injected_key_in(key, config))
-        .map(|(key, value)| {
-            (
-                key.clone(),
-                snapshot_value(value, sensitive_keys.contains(key)),
-            )
-        })
+        .map(|(key, value)| (key.clone(), snapshot_value(value, sensitive.contains(key))))
         .collect()
 }
 
@@ -1285,6 +1782,138 @@ mod tests {
 
     fn diamond_dag() -> WorkflowDag {
         WorkflowDag::from_rules(&diamond_rules()).unwrap()
+    }
+
+    // ── Issue #1718: environment specs reference config keys ────────────
+    #[test]
+    fn graph_extracts_config_references_from_environment_specs() {
+        let env = crate::rule::EnvironmentSpec {
+            singularity: Some("{config.img}".to_string()),
+            modules: vec!["{config.module_name}".to_string()],
+            ..Default::default()
+        };
+        let rules = vec![Rule {
+            name: "r".to_string(),
+            shell: Some("echo hi".to_string()),
+            environment: env,
+            ..Default::default()
+        }];
+        let graph = ConfigReferenceGraph::from_rules(&rules);
+        assert!(
+            graph.interpolating_rules_referencing(["img"]).contains("r"),
+            "env singularity {{config.img}} must be an interpolation reference"
+        );
+        assert!(
+            graph
+                .interpolating_rules_referencing(["module_name"])
+                .contains("r"),
+            "env modules item reference must be an interpolation reference"
+        );
+    }
+
+    #[test]
+    fn env_config_placeholder_change_invalidates_fingerprint_after_apply_defaults() {
+        let toml = r#"
+            [workflow]
+            name = "env-config-fp"
+
+            [config]
+            img = "/opt/a.sif"
+
+            [env_groups.tools]
+            singularity = "{config.img}"
+
+            [[rules]]
+            name = "one"
+            env_group = "tools"
+            shell = "echo one"
+        "#;
+        let mut config = crate::config::WorkflowConfig::parse(toml).unwrap();
+        config.apply_defaults();
+        let rule = config.get_rule("one").unwrap().clone();
+        let fp_a = rule_fingerprint(&rule, &HashMap::new(), None);
+
+        config.config.insert(
+            "img".to_string(),
+            toml::Value::String("/opt/b.sif".to_string()),
+        );
+        config.apply_defaults();
+        let rule = config.get_rule("one").unwrap().clone();
+        let fp_b = rule_fingerprint(&rule, &HashMap::new(), None);
+        assert_ne!(
+            fp_a, fp_b,
+            "changing a config key that feeds an env_group must change the rule fingerprint"
+        );
+    }
+
+    #[test]
+    fn env_group_config_key_change_invalidates_rule_via_reference_graph() {
+        let toml = r#"
+            [workflow]
+            name = "env-config-detect"
+
+            [config]
+            img = "/opt/a.sif"
+
+            [env_groups.tools]
+            singularity = "{config.img}"
+
+            [[rules]]
+            name = "one"
+            env_group = "tools"
+            output = ["one.out"]
+            shell = "echo one > one.out"
+        "#;
+        let mut config = crate::config::WorkflowConfig::parse(toml).unwrap();
+        config.apply_defaults();
+        let rules = config.rules.clone();
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+
+        let mut checkpoint = completed_checkpoint(&["one"]);
+        let current_a: HashMap<String, toml::Value> = config.config.clone();
+        let _ = detect_config_changes_with_replay_and_prefer(
+            &mut checkpoint,
+            &rules,
+            &dag,
+            &current_a,
+            &HashSet::new(),
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            Some(&config),
+            None,
+        );
+
+        // Mutate the config key and re-default so rule.environment carries the
+        // new expanded value this run would execute with.
+        config.config.insert(
+            "img".to_string(),
+            toml::Value::String("/opt/b.sif".to_string()),
+        );
+        config.apply_defaults();
+        let rules_b = config.rules.clone();
+        let current_b: HashMap<String, toml::Value> = config.config.clone();
+        let report = detect_config_changes_with_replay_and_prefer(
+            &mut checkpoint,
+            &rules_b,
+            &dag,
+            &current_b,
+            &HashSet::new(),
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            Some(&config),
+            None,
+        );
+        assert!(
+            report.directly_affected.contains(&"one".to_string()),
+            "changed key feeding env_group must directly affect the rule: {:?}",
+            report.directly_affected
+        );
+        assert!(report.invalidated.contains(&"one".to_string()));
+        assert!(!checkpoint.is_completed("one"));
     }
 
     // ── Reference graph extraction ──────────────────────────────────────
@@ -2892,6 +3521,7 @@ mod issue533_tests {
                 None,
                 &mut cache,
                 true,
+                true,
             )
         };
         let a = mk_fp("calls/37/{sample}/*.vcf");
@@ -2947,6 +3577,7 @@ mod env_content_tests {
             None,
             base_dir,
             &mut cache,
+            true,
             true,
         )
     }
@@ -3117,6 +3748,7 @@ mod env_content_tests {
             None,
             &mut cache,
             true,
+            true,
         );
         let size_after_first = cache.len();
         rule_fingerprint_impl(
@@ -3127,6 +3759,7 @@ mod env_content_tests {
             None,
             None,
             &mut cache,
+            true,
             true,
         );
         assert_eq!(
@@ -3162,6 +3795,7 @@ mod script_content_tests {
             None,
             base_dir,
             &mut cache,
+            true,
             true,
         )
     }
@@ -3278,6 +3912,7 @@ mod script_content_tests {
                 Some(&vars),
                 Some(base),
                 cache,
+                true,
                 true,
             )
         };
@@ -3422,5 +4057,655 @@ mod script_content_tests {
             system,
             reference_fingerprint_with_selected(&def, &config, None, Some("system"))
         );
+    }
+}
+
+// ── Rule-change detail + local singularity image identity (issue #1719) ──
+
+#[cfg(test)]
+mod rule_change_detail_tests {
+    use super::*;
+
+    fn singularity_rule(name: &str, image: &str) -> Rule {
+        Rule {
+            name: name.to_string(),
+            output: FilePatterns::List(vec![format!("{name}.out")]),
+            shell: Some(format!("echo {name}")),
+            environment: crate::rule::EnvironmentSpec {
+                singularity: Some(image.to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    fn completed(names: &[&str]) -> CheckpointState {
+        let mut checkpoint = CheckpointState::new();
+        for name in names {
+            checkpoint.mark_completed(
+                name,
+                super::super::executor::checkpoint::BenchmarkRecord {
+                    rule: name.to_string(),
+                    wall_time_secs: 1.0,
+                    max_memory_mb: None,
+                    memory_limit_mb: None,
+                    cpu_seconds: None,
+                    retries: 0,
+                    recorded_as: None,
+                },
+            );
+        }
+        checkpoint
+    }
+
+    fn detect(
+        checkpoint: &mut CheckpointState,
+        rules: &[Rule],
+        dag: &WorkflowDag,
+        base_dir: Option<&Path>,
+    ) -> ConfigChangeReport {
+        detect_config_changes(
+            checkpoint,
+            rules,
+            dag,
+            &HashMap::new(),
+            &HashSet::new(),
+            &HashMap::new(),
+            None,
+            base_dir,
+        )
+    }
+
+    #[test]
+    fn local_singularity_image_identity_tracks_symlink_target_size_and_mtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::write(base.join("img.sif"), b"IMAGE-ONE").unwrap();
+        std::fs::write(base.join("other.sif"), b"IMAGE-TWO-DIFFERENT").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("img.sif", base.join("a.sif")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("img.sif", base.join("b.sif")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("other.sif", base.join("c.sif")).unwrap();
+
+        let fp = |image: &str| {
+            rule_fingerprint_fields(
+                &singularity_rule("call", image),
+                &HashMap::new(),
+                None,
+                Some(base),
+                None,
+                Some(base),
+            )
+        };
+
+        #[cfg(unix)]
+        {
+            // Two symlinks to the same image are the same environment.
+            assert_eq!(fp("a.sif"), fp("b.sif"));
+            // A symlink to a different image is a different environment.
+            assert_ne!(fp("a.sif"), fp("c.sif"));
+        }
+
+        // A same-path rebuild (size change) must move the fingerprint.
+        let before = fp("img.sif");
+        std::fs::write(base.join("img.sif"), b"IMAGE-ONE-REBUILT-LONGER").unwrap();
+        let after_size = fp("img.sif");
+        assert_ne!(
+            before, after_size,
+            "an in-place image rebuild (size) must change the fingerprint"
+        );
+        assert!(
+            after_size.contains_key("singularity_image"),
+            "a local image contributes the singularity_image digest"
+        );
+        // And a mtime-only touch (same size) must move it too.
+        let current = filetime::FileTime::from_last_modification_time(
+            &std::fs::metadata(base.join("img.sif")).unwrap(),
+        );
+        filetime::set_file_mtime(
+            base.join("img.sif"),
+            filetime::FileTime::from_unix_time(current.unix_seconds() + 60, 0),
+        )
+        .unwrap();
+        assert_ne!(
+            after_size,
+            fp("img.sif"),
+            "an image mtime change must change the fingerprint"
+        );
+    }
+
+    #[test]
+    fn legacy_fingerprint_mode_ignores_local_image_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::write(base.join("img.sif"), b"IMAGE-ONE").unwrap();
+        let rule = singularity_rule("call", "img.sif");
+        let legacy = |rule: &Rule| {
+            let mut cache = FingerprintTagCache::new();
+            rule_fingerprint_impl(
+                rule,
+                &HashMap::new(),
+                None,
+                Some(base),
+                None,
+                Some(base),
+                &mut cache,
+                true,
+                false,
+            )
+        };
+        let before = legacy(&rule);
+        // Legacy mode is the pre-#1719 path-only fingerprint: identical to
+        // the no-base-dir fingerprint, so old checkpoints keep matching.
+        let mut cache = FingerprintTagCache::new();
+        let no_base = rule_fingerprint_impl(
+            &rule,
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            None,
+            &mut cache,
+            true,
+            false,
+        );
+        assert_eq!(before, no_base);
+        std::fs::write(base.join("img.sif"), b"IMAGE-ONE-REBUILT-LONGER").unwrap();
+        assert_eq!(
+            before,
+            legacy(&rule),
+            "legacy mode must not observe the image file"
+        );
+    }
+
+    #[test]
+    fn content_aware_fingerprint_ignores_non_local_schemes() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let fp = |image: &str| {
+            let mut cache = FingerprintTagCache::new();
+            rule_fingerprint_impl(
+                &singularity_rule("call", image),
+                &HashMap::new(),
+                None,
+                Some(base),
+                None,
+                Some(base),
+                &mut cache,
+                true,
+                true,
+            )
+        };
+        let local_fields = rule_fingerprint_fields(
+            &singularity_rule("call", "docker://example/img:1"),
+            &HashMap::new(),
+            None,
+            Some(base),
+            None,
+            Some(base),
+        );
+        assert!(!local_fields.contains_key("singularity_image"));
+        assert_ne!(fp("docker://example/img:1"), fp("docker://example/img:2"));
+    }
+
+    #[test]
+    fn archive_uri_schemes_carry_no_local_image_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::write(base.join("x.tar"), b"ARCHIVE").unwrap();
+        assert!(local_image_identity("x.tar", Some(base)).is_some());
+        assert!(local_image_identity("docker-archive:/tmp/x.tar", Some(base)).is_none());
+        assert!(local_image_identity("oci-archive:/tmp/x.tar", Some(base)).is_none());
+        // Discriminating pin: a file literally named like the scheme prefix
+        // must not be stat'd as a local image either.
+        std::fs::write(base.join("docker-archive:x.tar"), b"ARCHIVE").unwrap();
+        std::fs::write(base.join("oci-archive:x.tar"), b"ARCHIVE").unwrap();
+        assert!(local_image_identity("docker-archive:x.tar", Some(base)).is_none());
+        assert!(local_image_identity("oci-archive:x.tar", Some(base)).is_none());
+    }
+
+    #[test]
+    fn legacy_checkpoint_fingerprint_upgrades_without_mismatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::write(base.join("img.sif"), b"IMAGE-ONE").unwrap();
+        let rules = vec![singularity_rule("call", "img.sif")];
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        let mut checkpoint = completed(&["call"]);
+        // Pre-#1719 checkpoint: legacy path-only fingerprint, no field map.
+        let legacy_fingerprint = {
+            let mut cache = FingerprintTagCache::new();
+            with_operator_env_preference(
+                rule_fingerprint_impl(
+                    &rules[0],
+                    &HashMap::new(),
+                    None,
+                    Some(base),
+                    None,
+                    Some(base),
+                    &mut cache,
+                    true,
+                    false,
+                ),
+                &rules[0],
+                None,
+            )
+        };
+        checkpoint
+            .rule_fingerprints
+            .insert("call".to_string(), legacy_fingerprint);
+        checkpoint
+            .config_snapshot
+            .insert("k".to_string(), "v".to_string());
+        // The current config is empty → the snapshot key is "removed", which
+        // must not be mistaken for a rule-definition change.
+        let report = detect(&mut checkpoint, &rules, &dag, Some(base));
+        assert!(
+            report.fingerprint_mismatches.is_empty(),
+            "a legacy fingerprint equal to the legacy recomputation must upgrade silently: {:?}",
+            report.fingerprint_mismatches
+        );
+        assert!(checkpoint.is_completed("call"));
+        assert!(
+            checkpoint.rule_fingerprint_fields.contains_key("call"),
+            "the upgrade must record per-field digests going forward"
+        );
+        assert_eq!(
+            checkpoint
+                .rule_environment_summary
+                .get("call")
+                .map(String::as_str),
+            Some("img.sif")
+        );
+    }
+
+    #[test]
+    fn changed_shell_reports_field_detail() {
+        let mut rules = vec![
+            Rule {
+                name: "a".to_string(),
+                output: FilePatterns::List(vec!["a.out".to_string()]),
+                shell: Some("echo one".to_string()),
+                ..Default::default()
+            },
+            Rule {
+                name: "b".to_string(),
+                output: FilePatterns::List(vec!["b.out".to_string()]),
+                shell: Some("echo two".to_string()),
+                ..Default::default()
+            },
+        ];
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        let mut checkpoint = completed(&["a", "b"]);
+        let _ = detect(&mut checkpoint, &rules, &dag, None);
+
+        rules[1].shell = Some("echo changed".to_string());
+        let report = detect(&mut checkpoint, &rules, &dag, None);
+        assert_eq!(report.fingerprint_mismatches, vec!["b".to_string()]);
+        assert_eq!(report.fingerprint_change_details.len(), 1);
+        let change = &report.fingerprint_change_details[0];
+        assert_eq!(change.rule, "b");
+        assert_eq!(change.fields, vec!["shell".to_string()]);
+        assert_eq!(change.environment, None);
+        assert_eq!(rule_change_detail(change).as_deref(), Some("shell"));
+    }
+
+    #[test]
+    fn changed_singularity_image_reports_environment_detail() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        std::fs::write(base.join("a.sif"), b"IMAGE-A").unwrap();
+        std::fs::write(base.join("b.sif"), b"IMAGE-B-DIFFERENT").unwrap();
+        let mut rules = vec![singularity_rule("call", "a.sif")];
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        let mut checkpoint = completed(&["call"]);
+        let _ = detect(&mut checkpoint, &rules, &dag, Some(base));
+
+        rules[0].environment.singularity = Some("b.sif".to_string());
+        let report = detect(&mut checkpoint, &rules, &dag, Some(base));
+        assert_eq!(report.fingerprint_mismatches, vec!["call".to_string()]);
+        let change = &report.fingerprint_change_details[0];
+        assert_eq!(change.rule, "call");
+        assert_eq!(change.fields, vec!["environment".to_string()]);
+        assert_eq!(
+            change.environment,
+            Some(("a.sif".to_string(), "b.sif".to_string()))
+        );
+        assert_eq!(
+            rule_change_detail(change).as_deref(),
+            Some("environment: a.sif → b.sif")
+        );
+    }
+
+    #[test]
+    fn genuine_legacy_mismatch_reports_no_detail() {
+        let rules = vec![Rule {
+            name: "a".to_string(),
+            output: FilePatterns::List(vec!["a.out".to_string()]),
+            shell: Some("echo one".to_string()),
+            ..Default::default()
+        }];
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        let mut checkpoint = completed(&["a"]);
+        checkpoint
+            .rule_fingerprints
+            .insert("a".to_string(), "sha256:prehistorical".to_string());
+        checkpoint
+            .config_snapshot
+            .insert("k".to_string(), "v".to_string());
+
+        let report = detect(&mut checkpoint, &rules, &dag, None);
+        assert_eq!(report.fingerprint_mismatches, vec!["a".to_string()]);
+        assert_eq!(report.fingerprint_change_details.len(), 1);
+        let change = &report.fingerprint_change_details[0];
+        assert!(change.fields.is_empty());
+        assert_eq!(change.environment, None);
+        assert_eq!(rule_change_detail(change), None);
+    }
+
+    #[test]
+    fn environment_summary_renders_single_multi_and_empty_specs() {
+        use crate::rule::EnvironmentSpec;
+        assert_eq!(
+            rule_environment_summary(&EnvironmentSpec::default()),
+            "(none)"
+        );
+        assert_eq!(
+            rule_environment_summary(&EnvironmentSpec {
+                singularity: Some("FOLDER/a.sif".to_string()),
+                ..Default::default()
+            }),
+            "FOLDER/a.sif"
+        );
+        assert_eq!(
+            rule_environment_summary(&EnvironmentSpec {
+                docker: Some("img:1".to_string()),
+                singularity: Some("a.sif".to_string()),
+                prefer: vec!["singularity".to_string(), "docker".to_string()],
+                ..Default::default()
+            }),
+            "docker=img:1, singularity=a.sif, prefer=[singularity,docker]"
+        );
+        assert_eq!(
+            rule_environment_summary(&EnvironmentSpec {
+                modules: vec!["gcc/11".to_string(), "cuda/12".to_string()],
+                ..Default::default()
+            }),
+            "modules=[gcc/11,cuda/12]"
+        );
+    }
+
+    #[test]
+    fn change_detail_renders_multiple_fields_in_fixed_order() {
+        let change = RuleFingerprintChange {
+            rule: "r".to_string(),
+            fields: changed_fingerprint_fields([
+                "singularity_image",
+                "shell",
+                "params",
+                "script_content",
+                "environment",
+            ]),
+            environment: Some(("old".to_string(), "new".to_string())),
+        };
+        assert_eq!(
+            change.fields,
+            vec!["shell", "script", "params", "environment"]
+        );
+        assert_eq!(
+            rule_change_detail(&change).as_deref(),
+            Some("shell, script, params, environment: old → new")
+        );
+    }
+
+    // ── Sensitive config values never reach persisted summaries (#1719) ──
+
+    const SENSITIVE_ENV_TOML: &str = r#"
+        [workflow]
+        name = "sensitive-env"
+
+        [config]
+        img = "img-a"
+        token = { default = "tok-aaaaaaaaaaaa", sensitive = true }
+
+        [defaults.environment]
+        singularity = "docker://{config.img}:{config.token}.sif"
+
+        [[rules]]
+        name = "one"
+        output = ["one.out"]
+        shell = "echo one > one.out"
+    "#;
+
+    /// A fresh parse of [`SENSITIVE_ENV_TOML`] with the given config values —
+    /// what each CLI invocation loads before `apply_defaults` folds
+    /// `[defaults.environment]` onto the rules (the fold is one-shot).
+    fn sensitive_env_config(img: &str, token: &str) -> crate::config::WorkflowConfig {
+        let toml = SENSITIVE_ENV_TOML
+            .replace("img-a", img)
+            .replace("tok-aaaaaaaaaaaa", token);
+        let mut config = crate::config::WorkflowConfig::parse(&toml).unwrap();
+        config.apply_defaults();
+        config
+    }
+
+    fn detect_sensitive(
+        checkpoint: &mut CheckpointState,
+        config: &crate::config::WorkflowConfig,
+        sensitive_keys: &HashSet<String>,
+    ) -> ConfigChangeReport {
+        let rules = config.rules.clone();
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        detect_config_changes_with_replay_and_prefer(
+            checkpoint,
+            &rules,
+            &dag,
+            &config.config,
+            sensitive_keys,
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            Some(config),
+            None,
+        )
+    }
+
+    #[test]
+    fn sensitive_env_value_is_masked_in_summary_persisted_checkpoint_and_detail() {
+        let config = sensitive_env_config("img-a", "tok-aaaaaaaaaaaa");
+        let sensitive_keys = config.sensitive_config_keys();
+        assert!(sensitive_keys.contains("token"));
+        // The materialized rule environment carries the expanded secret
+        // (issue #1718 + #1719) — this is the text that used to leak.
+        assert_eq!(
+            config.rules[0].environment.singularity.as_deref(),
+            Some("docker://img-a:tok-aaaaaaaaaaaa.sif")
+        );
+
+        let mut checkpoint = completed(&["one"]);
+        let first = detect_sensitive(&mut checkpoint, &config, &sensitive_keys);
+        assert!(
+            first.fingerprint_mismatches.is_empty(),
+            "a fresh checkpoint bootstraps without mismatch: {:?}",
+            first.fingerprint_mismatches
+        );
+        assert_eq!(
+            checkpoint
+                .rule_environment_summary
+                .get("one")
+                .map(String::as_str),
+            Some("docker://img-a:***.sif"),
+            "the persisted summary must mask the sensitive value"
+        );
+        let persisted = serde_json::to_string(&checkpoint).unwrap();
+        assert!(
+            !persisted.contains("tok-aaaaaaaaaaaa"),
+            "checkpoint JSON must not carry the sensitive value: {persisted}"
+        );
+
+        // Change the non-sensitive `img` so the masked summaries differ and
+        // the old/new detail line is produced.
+        let config = sensitive_env_config("img-b", "tok-aaaaaaaaaaaa");
+        let report = detect_sensitive(&mut checkpoint, &config, &sensitive_keys);
+        assert_eq!(report.fingerprint_mismatches, vec!["one".to_string()]);
+        let change = &report.fingerprint_change_details[0];
+        assert_eq!(change.fields, vec!["environment".to_string()]);
+        assert_eq!(
+            change.environment,
+            Some((
+                "docker://img-a:***.sif".to_string(),
+                "docker://img-b:***.sif".to_string()
+            ))
+        );
+        let detail = rule_change_detail(change).unwrap();
+        assert_eq!(
+            detail,
+            "environment: docker://img-a:***.sif → docker://img-b:***.sif"
+        );
+        assert!(detail.contains("***"));
+        assert!(!detail.contains("tok-aaaaaaaaaaaa"));
+        let report_json = format!("{:?}", report.fingerprint_change_details);
+        assert!(!report_json.contains("tok-aaaaaaaaaaaa"));
+        assert_eq!(
+            checkpoint
+                .rule_environment_summary
+                .get("one")
+                .map(String::as_str),
+            Some("docker://img-b:***.sif")
+        );
+        let persisted = serde_json::to_string(&checkpoint).unwrap();
+        assert!(!persisted.contains("tok-aaaaaaaaaaaa"));
+    }
+
+    #[test]
+    fn sensitive_only_env_change_reports_no_noop_environment_detail() {
+        let config = sensitive_env_config("img-a", "tok-aaaaaaaaaaaa");
+        let sensitive_keys = config.sensitive_config_keys();
+        let mut checkpoint = completed(&["one"]);
+        let _ = detect_sensitive(&mut checkpoint, &config, &sensitive_keys);
+
+        // Rotate ONLY the secret: the environment fingerprint changes, but
+        // the masked summaries are identical, so no `old → old` line and no
+        // secret text may appear anywhere.
+        let config = sensitive_env_config("img-a", "tok-bbbbbbbbbbbb");
+        let report = detect_sensitive(&mut checkpoint, &config, &sensitive_keys);
+        assert_eq!(report.fingerprint_mismatches, vec!["one".to_string()]);
+        let change = &report.fingerprint_change_details[0];
+        assert_eq!(change.fields, vec!["environment".to_string()]);
+        assert_eq!(change.environment, None);
+        assert_eq!(rule_change_detail(change).as_deref(), Some("environment"));
+        let report_json = format!("{:?}", report.fingerprint_change_details);
+        assert!(!report_json.contains("tok-aaaaaaaaaaaa"));
+        assert!(!report_json.contains("tok-bbbbbbbbbbbb"));
+        let persisted = serde_json::to_string(&checkpoint).unwrap();
+        assert!(!persisted.contains("tok-aaaaaaaaaaaa"));
+        assert!(!persisted.contains("tok-bbbbbbbbbbbb"));
+        assert_eq!(
+            checkpoint
+                .rule_environment_summary
+                .get("one")
+                .map(String::as_str),
+            Some("docker://img-a:***.sif")
+        );
+    }
+
+    #[test]
+    fn unmasked_legacy_environment_summary_is_masked_before_display() {
+        let config = sensitive_env_config("img-a", "tok-aaaaaaaaaaaa");
+        let sensitive_keys = config.sensitive_config_keys();
+        let mut checkpoint = completed(&["one"]);
+        let _ = detect_sensitive(&mut checkpoint, &config, &sensitive_keys);
+        // Simulate a checkpoint written before masking existed: the stored
+        // summary carries the expanded secret verbatim.
+        checkpoint.rule_environment_summary.insert(
+            "one".to_string(),
+            "docker://img-a:tok-aaaaaaaaaaaa.sif".to_string(),
+        );
+
+        let config = sensitive_env_config("img-b", "tok-aaaaaaaaaaaa");
+        let report = detect_sensitive(&mut checkpoint, &config, &sensitive_keys);
+        let change = &report.fingerprint_change_details[0];
+        assert_eq!(
+            change.environment,
+            Some((
+                "docker://img-a:***.sif".to_string(),
+                "docker://img-b:***.sif".to_string()
+            )),
+            "the stored old summary must be masked before display"
+        );
+        let detail = rule_change_detail(change).unwrap();
+        assert!(!detail.contains("tok-aaaaaaaaaaaa"), "{detail}");
+        let report_json = format!("{:?}", report.fingerprint_change_details);
+        assert!(!report_json.contains("tok-aaaaaaaaaaaa"));
+        // The rewritten checkpoint summary is masked too.
+        assert_eq!(
+            checkpoint
+                .rule_environment_summary
+                .get("one")
+                .map(String::as_str),
+            Some("docker://img-b:***.sif")
+        );
+        let persisted = serde_json::to_string(&checkpoint).unwrap();
+        assert!(!persisted.contains("tok-aaaaaaaaaaaa"));
+    }
+
+    #[test]
+    fn sensitive_values_come_from_workflow_declarations_even_when_caller_passes_none() {
+        let config = sensitive_env_config("img-a", "tok-aaaaaaaaaaaa");
+        // Empty caller set: the workflow's own `sensitive = true` declaration
+        // must still drive both snapshot hashing and summary masking.
+        let empty = HashSet::new();
+        let mut checkpoint = completed(&["one"]);
+        let _ = detect_sensitive(&mut checkpoint, &config, &empty);
+        assert_eq!(
+            checkpoint
+                .rule_environment_summary
+                .get("one")
+                .map(String::as_str),
+            Some("docker://img-a:***.sif")
+        );
+        let stored = checkpoint.config_snapshot.get("token").unwrap();
+        assert!(stored.starts_with("sha256:"), "{stored}");
+        assert!(!stored.contains("tok-aaaaaaaaaaaa"));
+        let persisted = serde_json::to_string(&checkpoint).unwrap();
+        assert!(!persisted.contains("tok-aaaaaaaaaaaa"));
+    }
+
+    #[test]
+    fn sensitive_env_value_is_masked_for_env_group_rules() {
+        let toml = r#"
+            [workflow]
+            name = "sensitive-env-group"
+
+            [config]
+            img = "img-a"
+            token = { default = "tok-cccccccccccc", sensitive = true }
+
+            [env_groups.tools]
+            singularity = "docker://{config.img}:{config.token}.sif"
+
+            [[rules]]
+            name = "one"
+            env_group = "tools"
+            output = ["one.out"]
+            shell = "echo one > one.out"
+        "#;
+        let mut config = crate::config::WorkflowConfig::parse(toml).unwrap();
+        config.apply_defaults();
+        let sensitive_keys = config.sensitive_config_keys();
+        let mut checkpoint = completed(&["one"]);
+        let _ = detect_sensitive(&mut checkpoint, &config, &sensitive_keys);
+        assert_eq!(
+            checkpoint
+                .rule_environment_summary
+                .get("one")
+                .map(String::as_str),
+            Some("docker://img-a:***.sif")
+        );
+        let persisted = serde_json::to_string(&checkpoint).unwrap();
+        assert!(!persisted.contains("tok-cccccccccccc"));
     }
 }

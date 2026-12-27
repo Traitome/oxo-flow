@@ -52,16 +52,25 @@ fn effective_rule_environment(
     env_groups: &HashMap<String, EnvironmentSpec>,
     default_environment: Option<&EnvironmentSpec>,
     rule: &Rule,
+    config: &HashMap<String, toml::Value>,
 ) -> Option<EnvironmentSpec> {
-    if let Some(group_name) = rule.env_group.as_deref()
+    let selected = if let Some(group_name) = rule.env_group.as_deref()
         && let Some(env) = env_groups.get(group_name)
     {
-        return Some(env.clone());
-    }
-    if !rule.environment.is_empty() {
-        return Some(rule.environment.clone());
-    }
-    default_environment.cloned()
+        Some(env.clone())
+    } else if !rule.environment.is_empty() {
+        Some(rule.environment.clone())
+    } else {
+        default_environment.cloned()
+    };
+    // Issue #1718: every environment source may carry `{config.<key>}`
+    // placeholders. The raw templates stay on `env_groups` / `[defaults]
+    // environment` (and on inline `rule.environment` until `apply_defaults`
+    // materializes the expanded spec onto the rule once); every override and
+    // profile merge happens BEFORE `apply_defaults`, so the effective spec
+    // returned here — and the one a run executes — always reflects the final
+    // `[config]` table.
+    selected.map(|env| env.expand_config_placeholders(config))
 }
 
 /// Environment variable that overrides the execution-time placeholder gate.

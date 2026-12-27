@@ -568,8 +568,10 @@ pub struct RunFlags {
     /// set, the engine computes the closure in the DAG and forces
     /// re-execution of the whole downstream chain. `None` = full run.
     pub from_rule: Option<String>,
-    /// The run's declared total memory in MB (sum of the rules'
-    /// `[rules.resources] memory` declarations; `0` = none declared).
+    /// The run's peak concurrent declared memory in MB (the peak concurrent
+    /// demand of issue #1720, NOT the sum of every rule's `memory`: an
+    /// unclamped ceiling so a single rule's declaration is never clamped
+    /// below what it needs; `0` = none declared).
     ///
     /// RB-09 (#1133): this is the ceiling the web executor enforces with an
     /// OS rlimit on the spawned CLI's process tree — the number was
@@ -687,9 +689,10 @@ pub fn build_cli_args(
 pub struct RunInvocation {
     /// The complete CLI argument vector (after the binary).
     pub cli_args: Vec<std::ffi::OsString>,
-    /// The run's declared total memory (0 = none): the executor turns it
-    /// into an OS ceiling on the spawned process tree where the platform
-    /// supports one (RB-09 / issue #1133).
+    /// The run's peak concurrent declared memory in MB (0 = none,
+    /// unclamped; issue #1720): the executor turns it into an OS ceiling on
+    /// the spawned process tree where the platform supports one
+    /// (RB-09 / issue #1133).
     pub memory_limit_mb: u64,
     /// Claim-time lease guard, moved into the spawn task.
     pub monitor: crate::infra::run_lease::RunMonitorGuard,

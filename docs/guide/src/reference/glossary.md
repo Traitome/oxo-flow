@@ -79,7 +79,10 @@ Besides rule status, a checkpoint stores config snapshots, rule fingerprints, an
 A hash of a rule's config snapshot, definition, and input manifest recorded
 in the checkpoint. On every run the engine compares the stored fingerprint
 against the current state to decide whether a completed rule can be skipped
-or must re-execute.
+or must re-execute. The checkpoint also stores per-field digests of the rule
+definition, so a mismatch names the changed field (`rule definition changed:
+<rule> (environment: a.sif → b.sif)`); a local singularity image is identified
+by canonical path, size, and mtime rather than by the path text (issue #1719).
 
 ---
 
@@ -664,7 +667,7 @@ below list every code the engine currently emits.
 | `E002` | A rule definition failed engine validation — e.g. `gpus` declared without a `docker` image, or `output_pattern` combined with `output`/`transform` (mutually exclusive) |
 | `E003` | A wildcard appears in a rule's output but not in its input — the engine cannot key instances |
 | `E004` | Invalid `memory` / `resources.memory` specification. Parse rejects unparseable values before the diagnostic layer runs, so this code is defense-in-depth for programmatically constructed configs |
-| `E005` | A `{config.key}` reference points at a key absent from `[config]` |
+| `E005` | A `{config.key}` reference points at a key absent from `[config]` — in a command, script/path field, hook, `when` condition, inline `environment`, or an `[env_groups]` / `[defaults] environment` spec field (an undefined config key referenced from an environment spec is reported at `validate` and the `run`/`dry-run` plan-time gate) |
 | `E006` | DAG construction error (e.g. a cycle) |
 | `E007` | `depends_on` names a rule that does not exist |
 | `E008` | `extends` names a rule that does not exist |
@@ -676,7 +679,7 @@ below list every code the engine currently emits.
 | `E015` | Re-entry declares a `pair_id` with conflicting content |
 | `E016` | An environment field contains a shell-unsafe character — the spec would not render as safe argv; the same code also labels a re-entry `pair_id` colliding with an existing instance name (see Checkpoint re-entry) |
 | `E017` | Unknown key in a rule — usually a foreign workflow dialect (e.g. `foreach`, `inputs = {...}`). A hard parse error; the message names the offending keys and points at the workflow format reference. The known `container` slip inside an environment table gets a contextual hint: a container image is declared as `environment = { docker = "image:tag" }` or `environment = { singularity = "docker://image:tag" }` |
-| `E018` | A `when` condition uses an unrecognized bare identifier (e.g. `params_mode == 1`) — the evaluator would treat it as true and the rule would silently run. Reference config keys as `config.key`, or use a quoted literal, a `{...}` placeholder, or a built-in function |
+| `E018` | A `when` condition uses an unrecognized bare identifier (e.g. `params_mode == 1`) — the evaluator fails closed on it (since issue #1717 the condition evaluates false and the rule does not run, instead of treating the atom as true). Reference config keys as `config.key` (or the braced `{config.key}` / `{wildcard.key}` form as a comparison operand on either side, inside `len(...)`, or as a whole truthiness term — accepted since issue #1717), or use a quoted literal, a `{...}` placeholder, or a built-in function |
 | `E019` | A rule's declared environment spec file (local `conda`/`mamba` YAML, or `pixi` manifest) does not exist, or a supported conda YAML declares no dependencies, for a candidate in contention for selection (issue #1649: the first host-usable candidate, or every eligible candidate when none is usable; an excluded or unused fallback is not reported). `validate` and `plan`/dry-run preflight it the same way they existence-check static inputs; `run` fails before executing anything |
 | `E020` | A `[wildcard_constraints]` entry is not a valid regex (e.g. the impossible range `[z-a]+`). Parse rejects such entries for TOML-loaded configs, so this diagnostic is defense-in-depth for programmatically constructed configs — it runs the SAME shared compilation helper the plan-time fan-out and runtime projection use, making the validate-time error byte-identical to the run-time one |
 | `E021` | A rule's input/output pattern uses Snakemake-style inline wildcard constraint syntax (e.g. `{sample:[A-Z]+}`). The engine's wildcard grammar is `{name}` only — a `:`-carrying brace group is never parsed as a wildcard, so it stays literal brace text and the tool fails on a path that looks valid. Constraints belong in `[wildcard_constraints]` |

@@ -18,7 +18,7 @@ oxo-flow resume [OPTIONS] <CHECKPOINT>
 
 检查点还记录原运行执行的**工作目录**，因此即使从其他目录调用，`resume` 也会从同一位置重新运行——已完成规则的输出解析方式保持一致并保持跳过。记录的工作流路径和工作目录以绝对路径存储；旧检查点若未记录工作目录，则回退到工作流文件所在目录。
 
-恢复与 `run` 经过相同的配置变更影响分析：如果自检查点写入以来工作流配置或规则定义发生变化，仅重新执行受影响的规则及其下游。见 [配置变更与精确失效](run.md#config-changes-and-precise-invalidation)。输入变更也以相同方式检测——将 glob、目录和普通文件输入与记录的清单比较，变更输入会触发受影响规则重新执行（见 [输入变更与清单失效](run.md#input-changes-and-manifest-invalidation)）。跨运行检测不受逐运行内容哈希备忘影响（issue #1520）：恢复会为当前文件集重新计算哈希并与记录值比较，因此输入被重写的规则会重新执行。与早期版本相比，有一项运行中保证较弱——同时保留大小和纳秒 mtime 的重写，不再被规则自身在同一次运行内的运行后复查捕获（文件 ≤ 64 MiB；见 [run](run.md#input-changes-and-manifest-invalidation) 中记录的局限）——而且备忘绝不会跨运行携带哈希，包括跨 `resume` 边界。
+恢复与 `run` 经过相同的配置变更影响分析：如果自检查点写入以来工作流配置或规则定义发生变化，仅重新执行受影响的规则及其下游，且摘要注明变化的字段——`rule definition changed: <rule> (shell)`、`(environment: images/a.sif → images/b.sif)`（issue #1719）。见 [配置变更与精确失效](run.md#config-changes-and-precise-invalidation)。输入变更也以相同方式检测——将 glob、目录和普通文件输入与记录的清单比较，变更输入会触发受影响规则重新执行（见 [输入变更与清单失效](run.md#input-changes-and-manifest-invalidation)）。跨运行检测不受逐运行内容哈希备忘影响（issue #1520）：恢复会为当前文件集重新计算哈希并与记录值比较，因此输入被重写的规则会重新执行。与早期版本相比，有一项运行中保证较弱——同时保留大小和纳秒 mtime 的重写，不再被规则自身在同一次运行内的运行后复查捕获（文件 ≤ 64 MiB；见 [run](run.md#input-changes-and-manifest-invalidation) 中记录的局限）——而且备忘绝不会跨运行携带哈希，包括跨 `resume` 边界。
 
 `resume` 不传入 CLI 配置覆盖，因此有效配置采用工作流默认值。如果原运行带有覆盖（其记录的配置快照不同），恢复运行会打印 **Config drift** 警告，列出每个变化的键及旧 → 新值——计划期门禁的实例（pair/sample `when`、`{meta.*}` 烘焙）会基于默认值重新判断，可能偏离记录的实例集。需通过 `oxo-flow run`（自动恢复）重新传入原覆盖，才能精确复现记录的实例集。
 
