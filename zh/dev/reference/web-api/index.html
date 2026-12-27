@@ -7905,7 +7905,8 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 <h3 id="ai-status">AI 状态<a class="headerlink" href="#ai-status" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-43-1"><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>GET /api/runs/{id}/ai-status
 </span></code></pre></div>
-从运行检查点提取的节点级执行状态——AI 端点（explain/interpret）消费的输入。</p>
+从运行检查点提取的节点级执行状态——AI 端点（explain/interpret）消费的输入。
+监控 <code>status</code> 对象带有遗留英文 <code>estimated_completion</code> 字符串，以及用于本地化渲染的增量结构化字段 <code>eta_state</code>（<code>"estimating"</code> | <code>"complete"</code>，未知时省略）和 <code>eta_seconds</code>（预计剩余秒数，仅在估算时非空）。两个结构化字段在未知时以及旧服务器上都会省略（此时监控页回退到 <code>estimated_completion</code>）。</p>
 <h3 id="run-report">运行报告<a class="headerlink" href="#run-report" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-44-1"><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>GET /api/runs/{id}/report
 </span></code></pre></div>
