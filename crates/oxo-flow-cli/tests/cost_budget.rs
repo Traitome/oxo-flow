@@ -502,3 +502,63 @@ shell = "i=0; while [ $i -lt 600000 ]; do i=$((i+1)); done; echo done > burn.txt
     );
     assert!(dir.path().join("burn.txt").exists());
 }
+
+// 12. Issue #1771: `validate_cost_budget` is part of `WorkflowConfig::validate`,
+// so `validate --json` and `lock` reject the same malformed budgets `dry-run`
+// rejects — not only `run`'s local preflight.
+#[test]
+fn malformed_budget_is_rejected_by_validate_and_lock() {
+    let cases: &[(&str, &str)] = &[
+        (
+            r#"max_cost = { amount = 0, currency = "USD", cpu_second_rate = 0.001 }"#,
+            "must be a finite value greater than 0",
+        ),
+        (
+            r#"max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = -1.0 }"#,
+            "must be a finite value >= 0",
+        ),
+        (
+            r#"max_cost = { amount = 10.0, currency = "USD", gb_second_rate = 0.0 }"#,
+            "at least one of cpu_second_rate",
+        ),
+    ];
+    for (budget_line, needle) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = format!(
+            "[workflow]\nname = \"bad-budget\"\nversion = \"1.0\"\n\n[resource_budget]\n{budget_line}\n\n[[rules]]\nname = \"a\"\nshell = \"echo a > a.txt\"\n"
+        );
+        write(dir.path(), "wf.oxoflow", &wf);
+
+        // `dry-run` fails (the historical baseline).
+        let (code, _stdout, stderr) = run_in(dir.path(), &["dry-run", "wf.oxoflow", "--json"]);
+        assert_ne!(code, 0, "dry-run must reject: {budget_line}: {stderr}");
+        assert!(
+            stderr.contains(needle),
+            "dry-run error names the problem: {stderr}"
+        );
+
+        // `validate --json` now reports invalid with the same message.
+        let (code, stdout, stderr) = run_in(dir.path(), &["validate", "wf.oxoflow", "--json"]);
+        assert_ne!(code, 0, "validate must reject: {budget_line}: {stderr}");
+        let doc = parse_json(&stdout);
+        assert_eq!(doc["valid"], serde_json::json!(false), "{doc}");
+        let message = doc["errors"][0]["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains(needle),
+            "validate error must carry the budget message ({needle}): {doc}"
+        );
+
+        // `lock` fails non-zero (its load error carries the parse context,
+        // like a zero `max_threads`) and writes no lock file.
+        let (code, _stdout, stderr) = run_in(dir.path(), &["lock", "wf.oxoflow"]);
+        assert_ne!(code, 0, "lock must reject: {budget_line}: {stderr}");
+        assert!(
+            stderr.contains("failed to parse"),
+            "lock reports the workflow load failure: {stderr}"
+        );
+        assert!(
+            !dir.path().join("oxo-flow.lock").exists(),
+            "a malformed budget must not be pinned into a lock file"
+        );
+    }
+}

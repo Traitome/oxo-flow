@@ -13138,3 +13138,51 @@ fn cluster_profile_merge_environment_prefer_override_and_fill() {
         vec!["pixi".to_string(), "singularity".to_string()]
     );
 }
+
+#[test]
+fn max_cost_is_validated_at_config_load() {
+    // Issue #1771: `WorkflowConfig::validate` runs `validate_cost_budget`, so
+    // every load path (validate, lock, lint, run, dry-run, cluster, web)
+    // rejects a malformed `[resource_budget] max_cost` with the same message.
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            r#"max_cost = { amount = 0, currency = "USD", cpu_second_rate = 0.001 }"#,
+            "amount = 0",
+            "must be a finite value greater than 0",
+        ),
+        (
+            r#"max_cost = { amount = 1.0, currency = "USD", cpu_second_rate = -1.0 }"#,
+            "cpu_second_rate = -1",
+            "must be a finite value >= 0",
+        ),
+        (
+            r#"max_cost = { amount = 1.0, currency = "USD", gb_second_rate = 0.0 }"#,
+            "at least one of cpu_second_rate",
+            "greater than 0",
+        ),
+        (
+            r#"max_cost = { amount = 1.0, currency = "USD", cpu_second_rate = 0.001, on_unknown = "bogus" }"#,
+            "on_unknown = \"bogus\"",
+            "must be \"refuse\" or \"report\"",
+        ),
+    ];
+    for (line, needle, tail) in cases {
+        let toml = format!(
+            "{MINIMAL_WORKFLOW}\n[resource_budget]\n{line}\n\n[[rules]]\nname = \"a\"\nshell = \"echo a\"\n"
+        );
+        let err = WorkflowConfig::parse(&toml)
+            .map(|_| ())
+            .expect_err("malformed max_cost must fail config load");
+        let msg = err.to_string();
+        assert!(
+            msg.contains(needle) && msg.contains(tail),
+            "error for {line:?} should mention {needle:?} and {tail:?}, got: {msg}"
+        );
+    }
+
+    // A well-formed budget still loads.
+    let ok = format!(
+        "{MINIMAL_WORKFLOW}\n[resource_budget]\nmax_cost = {{ amount = 1.0, currency = \"USD\", cpu_second_rate = 0.0001 }}\n"
+    );
+    assert!(WorkflowConfig::parse(&ok).is_ok());
+}

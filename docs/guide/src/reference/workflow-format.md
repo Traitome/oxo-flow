@@ -1562,7 +1562,10 @@ At least one rate must be present and **strictly positive** when `max_cost` is
 declared. A rate of `0` is allowed *alongside* a positive one (that metric
 contributes `0` to the accrual), but an absent rate means that metric is
 simply **not priced**, and a budget whose only rates are `0` is rejected — it
-would accrue a constant `0` and never trip.
+would accrue a constant `0` and never trip. The whole table is validated at
+load time (like `max_threads`/`max_memory`), so `validate`, `lock`, `lint`,
+`run`, `dry-run`, the cluster path, and web admission all reject a malformed
+budget with the same message.
 
 Cost is accrued from user-declared rates — never vendor billing — over the
 rules that actually executed in the current invocation:

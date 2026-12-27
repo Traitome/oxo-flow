@@ -542,9 +542,6 @@ async fn dry_run_command_inner(
         budget_caps.max_threads,
         budget_caps.max_memory_mb,
     )?;
-    // A malformed [resource_budget].max_cost (issue #1400) fails the preview
-    // the same way `run` rejects it before executing anything.
-    super::preflight::validate_cost_budget(config.resource_budget.as_ref())?;
 
     // Disk feasibility pre-flight (issue #1463 F2): the preview must not
     // stay silent when `[engine] min_free_disk` makes the plan unstartable.
