@@ -6648,7 +6648,10 @@ switch: an explicit provider pin can then never run on another credential.
 An explicit <code>OXO_FLOW_AI_PROVIDER</code> alone does NOT disable the chain — the
 default <code>auto</code> keeps it for resilience — so set this knob when the pin must
 be absolute. Unrecognized values warn and keep <code>auto</code>. Attribution never
-includes an API key or endpoint URL. The single-provider web actions
+includes an API key or endpoint URL. CLI <code>template --ai</code> failures (the
+returned error and the team-profile <code>task contract</code> / <code>review</code> WARN lines)
+use the same sanitized attribution category, with the full error detail on
+the DEBUG log only. The single-provider web actions
 (<code>POST /api/ai/explain</code>, <code>/api/ai/interpret</code>, <code>/api/ai/optimize</code>) and chat
 apply the same sanitized provider-error messages (provider + category, no
 endpoint URL or upstream body); the actions run under
@@ -6666,10 +6669,22 @@ endpoint URL or upstream body); the actions run under
 </span></code></pre></div>
 <p><code>temperature</code> (optional, finite 0–2) is the sampling temperature this
 saved tier applies; absent or <code>null</code> means the provider default. The web
-server persists it and keeps it across settings saves and DB restores;
-only the platform config file's absent <code>temperature</code> resets it. When a
-save carries no API key, the stored key is kept only while the provider
-stays the same — switching providers clears it.</p>
+server persists <strong>only</strong> this field — it never writes or clears the CLI
+file's <code>provider</code>, <code>api_url</code>, <code>model</code>, or <code>api_key</code> (issue #1785). Every
+web-originated reconfiguration (<code>POST /api/ai/config</code>, the
+<code>PUT /api/ai/config/*</code> saves applied to the runtime, DB restore, and the
+platform <code>[ai]</code> tier) leaves the CLI's saved provider, endpoint, model, and
+credential byte-for-byte intact, so <code>oxo-flow ai ...</code> keeps resolving what
+<code>oxo-flow ai setup</code> saved. The web keeps the persisted temperature across
+settings saves and DB restores; only the platform config file's absent
+<code>temperature</code> resets it. If the file did not exist, a web temperature save
+creates a temperature-only config (<code>"provider": ""</code>), which is read back
+silently as "no saved provider tier" — never as an unknown-provider
+warning; clearing the temperature when no file exists is a no-op. The
+CLI's own <code>oxo-flow ai setup</code> is the only writer of the file's provider,
+endpoint, model, and credential fields, and within the CLI a save carrying
+no API key keeps the stored key only while the provider stays the same —
+switching providers through <code>ai setup</code> clears it.</p>
 <p>Set <code>OXO_FLOW_AI_CONFIG</code> to an explicit file path to redirect this location
 for both reads and writes. It is the hermetic knob for tests and CI: while it
 is set the legacy <code>~/.config/oxo-flow/ai_config.json</code> migration fallback is
@@ -6841,7 +6856,7 @@ record is in <code>eval/frontier/</code>.</p>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_CONFIG</code></td>
-<td>Explicit AI config file path, used for BOTH reads and writes. When set it is authoritative: the legacy <code>~/.config/oxo-flow/ai_config.json</code> migration fallback is skipped, so a redirected process can never read or rewrite the <code>$HOME</code>-scoped file. An empty value is ignored; a relative path anchors to the process cwd, and parent directories are created on save. This is the hermetic knob for tests and CI (a web integration test once overwrote the operator's real config)</td>
+<td>Explicit AI config file path, used for BOTH reads and writes. When set it is authoritative: the legacy <code>~/.config/oxo-flow/ai_config.json</code> migration fallback is skipped, so a redirected process can never read or rewrite the <code>$HOME</code>-scoped file. An empty value is ignored; a relative path anchors to the process cwd, and parent directories are created on save. Web-originated reconfiguration persists only the sampling <code>temperature</code> field and never writes or clears <code>provider</code>/<code>api_url</code>/<code>model</code>/<code>api_key</code> (issue #1785). This is the hermetic knob for tests and CI (a web integration test once overwrote the operator's real config)</td>
 <td><code>$HOME/.oxo-flow/ai_config.json</code></td>
 </tr>
 <tr>
@@ -7007,15 +7022,22 @@ in one scratch tree inside the project.</p>
   cancellation, client disconnect) persists <code>outcome: "Failed"</code> with an
   <code>error</code> reason and the accumulated transcript/usage — the record you need
   for a post-mortem instead of an empty directory. Successful runs archive
-  <code>outcome: "Success"</code>. For the CLI analysis surfaces (<code>ai explain</code>,
-  <code>ai recover</code>, <code>validate --ai</code>, <code>dry-run --ai</code>, <code>lint --ai</code>, <code>debug --ai</code>)
-  the archived <code>error</code>/reason is the sanitized attribution category (no
-  endpoint URL or upstream body), and the session carries the workflow path
-  and transcript (issue #1697) — every assistant answer actually exchanged
-  is archived in order (issue #1736): <code>[system, user, assistant]</code> for
-  normal <code>explain</code>, <code>recover</code>, <code>validate --ai</code>, <code>lint --ai</code>, <code>dry-run --ai</code>,
-  and <code>debug --ai</code>; <code>[system, user, assistant, user, assistant]</code> for the
-  explain retry-success and recover corrective paths.</li>
+  <code>outcome: "Success"</code>. A client disconnect on a streaming web route
+  (<code>POST /api/chat/send</code>, <code>POST /api/ai/translate/stream</code>) cancels the agent
+  loop and archives exactly one <code>Failed</code> record with the reason
+  <code>cancelled by caller</code> (issue #1782), so the paid rounds already spent are
+  never left without a post-mortem. Across every agent-loop surface (CLI and web) the
+  archived <code>error</code>/reason is the sanitized attribution category (no endpoint
+  URL or upstream body; a failed tool call keeps its own actionable message,
+  never a transport URL) — the full provider error stays on the server log at
+  DEBUG only, and a session archive that cannot be written logs a WARN. For
+  the CLI analysis surfaces (<code>ai explain</code>, <code>ai recover</code>, <code>validate --ai</code>,
+  <code>dry-run --ai</code>, <code>lint --ai</code>, <code>debug --ai</code>) the session carries the workflow
+  path and transcript (issue #1697) — every assistant answer actually
+  exchanged is archived in order (issue #1736): <code>[system, user, assistant]</code>
+  for normal <code>explain</code>, <code>recover</code>, <code>validate --ai</code>, <code>lint --ai</code>,
+  <code>dry-run --ai</code>, and <code>debug --ai</code>; <code>[system, user, assistant, user,
+  assistant]</code> for the explain retry-success and recover corrective paths.</li>
 <li><strong>Writes are crash-safe.</strong> Each session is serialized to a temp sibling in
   the same directory and atomically renamed into place, so a concurrent
   reader (or <code>oxo-flow ai</code> status scan) always sees a complete JSON document,
@@ -7122,7 +7144,7 @@ unchanged.</p>
 <td><code>oxo-flow ai setup</code></td>
 <td>—</td>
 <td style="text-align: center;">—</td>
-<td>Interactive wizard: choose provider, enter key, save config</td>
+<td>Interactive wizard: choose provider, enter key, save config. Runs a post-save connectivity probe: a failed probe prints the sanitized reason (category only) and exits non-zero</td>
 </tr>
 <tr>
 <td><code>oxo-flow ai explain WORKFLOW</code></td>

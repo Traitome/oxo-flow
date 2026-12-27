@@ -2532,6 +2532,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#setup-probe-exit-semantics-ai-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup probe exit semantics (ai setup)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#options" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5280,6 +5291,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#setup-probe-exit-semantics-ai-setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Setup probe exit semantics (ai setup)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#options" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5539,6 +5561,13 @@ contract instead of guessing. The audited workflow has two rules wired both
 ways — an explicit <code>depends_on</code> and a matching input/output file — so the
 dependency item is actually verifiable; a single-rule workflow has no
 dependency to declare and the checklist says so explicitly.</p>
+<h2 id="setup-probe-exit-semantics-ai-setup">Setup probe exit semantics (<code>ai setup</code>)<a class="headerlink" href="#setup-probe-exit-semantics-ai-setup" title="Permanent link">#</a></h2>
+<p>After saving the configuration, the interactive <code>ai setup</code> wizard runs a
+connectivity probe against the saved provider. A failed probe prints the
+sanitized reason (category only — e.g. <code>Failed (provider error (HTTP 502))</code>,
+never the endpoint URL or upstream response body) and <strong>exits non-zero</strong>,
+matching <code>oxo-flow ai</code> and <code>oxo-flow ai test</code>; the configuration is still
+saved before the probe runs.</p>
 <h2 id="options">Options<a class="headerlink" href="#options" title="Permanent link">#</a></h2>
 <table>
 <thead>
@@ -5804,7 +5833,12 @@ loop. The steps:</p>
   first <code>[workflow]</code> line likewise only accepts a prefix that parses and
   passes the floor — an unterminated draft fails extraction, the
   artifact is not written, and the error explains why.</li>
-<li>Provider failures (auth, quota, network) fail fast with the error.
+<li>Provider failures (auth, quota, network) fail fast with the <strong>sanitized</strong>
+  reason (the attribution category only, e.g. <code>AI generation failed:
+  provider error (HTTP 502)</code> — never the endpoint URL or upstream response
+  body; the full detail stays on the DEBUG log). Team-profile stage
+  failures (<code>task contract failed: …</code>, <code>review failed: …</code>) use the same
+  category-only WARN wording.
   One carve-out: a transient transport failure (dropped connection,
   mid-transfer reset, a truncated non-2xx error body, or an empty-body
   transient gateway status such as 502/503/504 — the classic flakes

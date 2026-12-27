@@ -6002,7 +6002,11 @@ resurrect it. DB-persisted settings apply after the file and override its
 applied temperature — DB rows have no temperature column, and settings
 saves pass no temperature either. A provider switch never carries the
 previous provider's stored API key forward; <code>api_key_env</code> must name a
-credential for the new provider. <code>temperature</code> must be a finite number
+credential for the new provider. None of these web tiers rewrites the CLI
+config file <code>~/.oxo-flow/ai_config.json</code>'s <code>provider</code>, <code>api_url</code>, <code>model</code>,
+or <code>api_key</code>: every web-originated reconfiguration (including this
+startup <code>[ai]</code> tier, settings saves, and DB restore) persists only that
+file's sampling <code>temperature</code> field (issue #1785). <code>temperature</code> must be a finite number
 from 0 to 2; an invalid value fails platform-config parsing (the file is
 logged and ignored). Blank optional values follow the empty-means-unset
 contract: a whitespace-only <code>api_key_env</code> is ignored, an unset/blank

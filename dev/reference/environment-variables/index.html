@@ -5297,7 +5297,7 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_AI_PROVIDER</code></td>
 <td>No</td>
 <td>auto-detect</td>
-<td><code>"claude"</code>, <code>"openai"</code>, <code>"deepseek"</code>, <code>"ollama"</code>, or <code>"disabled"</code>. Unset = auto-detect from standard provider credentials (<code>ANTHROPIC_AUTH_TOKEN</code>, <code>OPENAI_API_KEY</code>, <code>DEEPSEEK_API_KEY</code>, <code>OLLAMA_HOST</code>, …); <code>disabled</code> is only the outcome when nothing resolves, and an explicit <code>disabled</code> always wins — it is pinned after the config-file, platform-config, and DB tiers load, so none of them can resurrect a disabled registry. In that state <code>GET /api/health</code> reports <code>components.ai_provider.status = "disabled"</code>, the runtime-only <code>POST /api/ai/config</code> answers <code>409 AI_DISABLED_BY_ENV</code>, the persisted <code>PUT /api/ai/config/server</code> and <code>/api/ai/config/user</code> endpoints still save (200, <code>applied_to_runtime: false</code>, never reconfigure the pinned runtime; a key-requiring provider with no usable stored/request key answers <code>400 AI_KEY_REQUIRED</code>), and <code>POST /api/ai/test</code> answers <code>success: false</code> / <code>provider: "disabled"</code> without dialing out</td>
+<td><code>"claude"</code>, <code>"openai"</code>, <code>"deepseek"</code>, <code>"ollama"</code>, or <code>"disabled"</code>. Unset = auto-detect from standard provider credentials (<code>ANTHROPIC_AUTH_TOKEN</code>, <code>OPENAI_API_KEY</code>, <code>DEEPSEEK_API_KEY</code>, <code>OLLAMA_HOST</code>, …); <code>disabled</code> is only the outcome when nothing resolves, and an explicit <code>disabled</code> always wins — it is pinned after the config-file, platform-config, and DB tiers load, so none of them can resurrect a disabled registry. In that state <code>GET /api/health</code> reports <code>components.ai_provider.status = "disabled"</code>, the runtime-only <code>POST /api/ai/config</code> answers <code>409 AI_DISABLED_BY_ENV</code>, the persisted <code>PUT /api/ai/config/server</code> and <code>/api/ai/config/user</code> endpoints still save their DB row (200, <code>applied_to_runtime: false</code>, never reconfigure the pinned runtime; a key-requiring provider with no usable stored/request key answers <code>400 AI_KEY_REQUIRED</code>), and <code>POST /api/ai/test</code> answers <code>success: false</code> / <code>provider: "disabled"</code> without dialing out</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_API_KEY</code></td>
@@ -5321,7 +5321,7 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_AI_CONFIG</code></td>
 <td>No</td>
 <td><code>$HOME/.oxo-flow/ai_config.json</code></td>
-<td>Explicit AI config file path, used for BOTH reads and writes (<code>ai_config_path()</code>). When set it is authoritative: the legacy <code>$HOME/.config/oxo-flow/ai_config.json</code> migration fallback is skipped. Empty = unset; a relative path anchors to the process cwd; parent directories are created on save. Hermetic knob for tests/CI — an in-process web test without it overwrote the operator's real config (test isolation incident). Test harnesses set it in <code>crates/oxo-flow-web/tests/common/mod.rs</code> and <code>tests/common/mod.rs</code></td>
+<td>Explicit AI config file path, used for BOTH reads and writes (<code>ai_config_path()</code>). When set it is authoritative: the legacy <code>$HOME/.config/oxo-flow/ai_config.json</code> migration fallback is skipped. Empty = unset; a relative path anchors to the process cwd; parent directories are created on save. The CLI's <code>ai setup</code> is the only writer of <code>provider</code>/<code>api_url</code>/<code>model</code>/<code>api_key</code>; web-originated reconfiguration persists only the sampling <code>temperature</code> field and never writes or clears those fields (issue #1785). Hermetic knob for tests/CI — an in-process web test without it overwrote the operator's real config (test isolation incident). Test harnesses set it in <code>crates/oxo-flow-web/tests/common/mod.rs</code> and <code>tests/common/mod.rs</code></td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_MAX_TOKENS</code></td>
@@ -5693,7 +5693,7 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_AI_FETCH_ALLOW</code></td>
 <td>No</td>
 <td>—</td>
-<td>Comma-separated hostnames/IP literals exempted from the AI fetch/MCP SSRF guard (#204, #518); use only for trusted internal endpoints. Governs reachability only — data release is separate (<code>OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS</code>)</td>
+<td>Comma-separated hostnames/IP literals exempted from the AI fetch/MCP SSRF guard (#204, #518); use only for trusted internal endpoints. Also exempts a provider <code>api_url</code> saved through the web AI-config endpoints and screened at provider resolution/startup restore (#1779) — team/hpc mode otherwise rejects loopback and internal targets. Governs reachability only — data release is separate (<code>OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS</code>)</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_FETCH_TRUSTED_ORIGINS</code></td>
