@@ -200,7 +200,10 @@ route contract:
   (`POST /api/auth/login`, logout, OAuth), user/role management
   (`POST /api/users`, `DELETE /api/users/{id}`), machine-key changes
   (`POST /api/auth/keys`, `DELETE /api/auth/keys/{id}`), run lifecycle
-  control (`POST /api/runs` and `/{cancel,pause,resume,retry,resume-checkpoint,clean,apply-repair}`),
+  control (`POST /api/runs` and `/{cancel,pause,resume,retry,resume-checkpoint,clean,apply-repair}`,
+  and the GA4GH WES entry points `POST /ga4gh/wes/v1/runs` and
+  `POST /ga4gh/wes/v1/runs/{id}/cancel`, which delegate to the same
+  create/cancel handlers),
   pipeline deletion and share grants
   (`DELETE /api/pipelines/{id}`, `POST /api/pipelines/{id}/share`), AI
   provider key changes (`POST /api/ai/config`, `PUT /api/ai/config/server`,
