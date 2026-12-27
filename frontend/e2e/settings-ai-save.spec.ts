@@ -13,13 +13,20 @@ interface CapturedWrites {
   server: string[];
   user: string[];
   runtime: string[];
+  userBodies: Array<Record<string, unknown>>;
 }
 
 function captureWrites(page: Page, options: {
   serverResponse?: Record<string, unknown>;
   userResponse?: Record<string, unknown>;
+  /** Optional GET payloads for the same paths; GET and PUT are distinguished
+   *  by method so a test can model a masked/team server for reads while
+   *  still capturing the writes. */
+  sharedGet?: Record<string, unknown>;
+  userGet?: Record<string, unknown>;
+  userPutError?: { status: number; body: Record<string, unknown> };
 }): CapturedWrites {
-  const captured: CapturedWrites = { server: [], user: [], runtime: [] };
+  const captured: CapturedWrites = { server: [], user: [], runtime: [], userBodies: [] };
 
   page.route('**/api/ai/config/server', async (route: Route) => {
     if (route.request().method() !== 'PUT') return route.continue();
@@ -34,8 +41,20 @@ function captureWrites(page: Page, options: {
   });
 
   page.route('**/api/ai/config/user', async (route: Route) => {
-    if (route.request().method() !== 'PUT') return route.continue();
+    const method = route.request().method();
+    if (method === 'GET' && options.userGet) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(options.userGet) });
+    }
+    if (method !== 'PUT') return route.continue();
     captured.user.push(route.request().url());
+    captured.userBodies.push(route.request().postDataJSON() as Record<string, unknown>);
+    if (options.userPutError) {
+      return route.fulfill({
+        status: options.userPutError.status,
+        contentType: 'application/json',
+        body: JSON.stringify(options.userPutError.body),
+      });
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -48,7 +67,11 @@ function captureWrites(page: Page, options: {
   // The runtime-only route (POST /api/ai/config) must never be called by the
   // primary Save: it is admin-only and refuses under the provider pin.
   page.route('**/api/ai/config', async (route: Route) => {
-    if (route.request().method() !== 'POST') return route.continue();
+    const method = route.request().method();
+    if (method === 'GET' && options.sharedGet) {
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(options.sharedGet) });
+    }
+    if (method !== 'POST') return route.continue();
     captured.runtime.push(route.request().url());
     await route.fulfill({
       status: 200,
@@ -59,6 +82,26 @@ function captureWrites(page: Page, options: {
 
   return captured;
 }
+
+/** The masked payload a team non-admin receives from GET /api/ai/config. */
+const MASKED_SHARED_CONFIG = { provider: '', model: null, api_url: null, is_configured: false };
+
+/** The caller's own row as GET /api/ai/config/user returns it. */
+const USER_CLAUDE_CONFIG = {
+  user_config: {
+    provider: 'claude',
+    api_url: 'https://api.anthropic.example/v1/messages',
+    model: 'claude-sonnet-4-20250514',
+    api_key_set: true,
+    is_configured: true,
+    search_enabled: true,
+    monitor_enabled: true,
+    auto_retry_enabled: false,
+    max_correction_rounds: 3,
+  },
+  configured: true,
+  disabled_by_env: false,
+};
 
 async function mockMode(page: Page, mode: 'personal' | 'team') {
   await page.route('**/api/health', (route) => route.fulfill({
@@ -166,4 +209,62 @@ test('pinned-disabled Save persists and reports applied_to_runtime:false', async
   expect(writes.server).toHaveLength(1);
   expect(writes.user).toHaveLength(1);
   expect(writes.runtime).toHaveLength(0);
+});
+
+test('team non-admin sees the stored provider from /api/ai/config/user and saves it', async ({ page }) => {
+  await mockMode(page, 'team');
+  await mockRole(page, 'user');
+  // GET /api/ai/config is masked for team non-admins; the caller's own row
+  // from /api/ai/config/user still carries provider, url, and model.
+  const writes = captureWrites(page, {
+    sharedGet: MASKED_SHARED_CONFIG,
+    userGet: USER_CLAUDE_CONFIG,
+    userResponse: { status: 'updated', provider: 'claude', applied_to_runtime: false, disabled_by_env: false },
+  });
+
+  await page.goto('/settings');
+  const provider = page.getByLabel('Provider').first();
+  await expect(provider).toHaveValue('claude');
+  await expect(page.getByPlaceholder('deepseek-v4-pro')).toHaveValue('claude-sonnet-4-20250514');
+  await expect(page.getByPlaceholder('https://api.deepseek.com/v1/chat/completions'))
+    .toHaveValue('https://api.anthropic.example/v1/messages');
+
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+
+  await expect(page.getByText(/Saved for your account\. Provider: claude/)).toBeVisible();
+  expect(writes.user, 'non-admin Save must PUT /api/ai/config/user').toHaveLength(1);
+  expect(writes.server).toHaveLength(0);
+  expect(writes.runtime).toHaveLength(0);
+  expect(writes.userBodies[0].provider).toBe('claude');
+});
+
+test('advanced save shows the structured server error on rejection', async ({ page }) => {
+  await mockMode(page, 'team');
+  await mockRole(page, 'user');
+  const writes = captureWrites(page, {
+    sharedGet: MASKED_SHARED_CONFIG,
+    userGet: USER_CLAUDE_CONFIG,
+    userPutError: {
+      status: 400,
+      body: {
+        code: 'AI_KEY_REQUIRED',
+        message: 'An API key is required for provider claude',
+        detail: 'The stored credential is missing or blank.',
+        suggestion: 'Type your API key, then save again.',
+      },
+    },
+  });
+
+  await page.goto('/settings');
+  await expect(page.getByLabel('Provider').first()).toHaveValue('claude');
+
+  await page.getByRole('button', { name: 'Save advanced options' }).click();
+
+  const errorBar = page.locator('.result-bar.error');
+  await expect(errorBar).toBeVisible();
+  await expect(errorBar).toContainText('An API key is required for provider claude');
+  await expect(errorBar).toContainText('The stored credential is missing or blank.');
+  await expect(errorBar).toContainText('Type your API key, then save again.');
+  expect(writes.user).toHaveLength(1);
+  expect(writes.userBodies[0].provider).toBe('claude');
 });
