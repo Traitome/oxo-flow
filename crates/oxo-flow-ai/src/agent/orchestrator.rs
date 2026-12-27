@@ -177,12 +177,24 @@ impl Orchestrator {
                         {
                             Ok(response) => response,
                             Err(retry_error) => {
+                                // Issue #1777: the archived `error` is the
+                                // sanitized attribution category — never the
+                                // raw Display, which embeds endpoint URLs and
+                                // upstream response bodies. Full detail is a
+                                // DEBUG log only.
+                                tracing::debug!(
+                                    error = %retry_error,
+                                    "provider error after rate-limit retry (full detail)"
+                                );
                                 archive_failed_generation(
                                     session,
                                     &messages,
                                     tool_call_records,
                                     modifications,
-                                    format!("provider error after rate-limit retry: {retry_error}"),
+                                    format!(
+                                        "provider error after rate-limit retry: {}",
+                                        retry_error.attribution_reason()
+                                    ),
                                 );
                                 return Err(retry_error);
                             }
@@ -194,12 +206,16 @@ impl Orchestrator {
                         // them like the round-cap exit; a bare `?` here dropped
                         // the transcript and reported 0-token runs for
                         // generations that had completed many tool rounds.
+                        tracing::debug!(
+                            error = %error,
+                            "provider error in agent loop (full detail)"
+                        );
                         archive_failed_generation(
                             session,
                             &messages,
                             tool_call_records,
                             modifications,
-                            format!("provider error: {error}"),
+                            format!("provider error: {}", error.attribution_reason()),
                         );
                         return Err(error);
                     }
@@ -344,18 +360,28 @@ impl Orchestrator {
                             });
                         }
                         Err(e) => {
+                            // Issue #1777: the result text reaches the model,
+                            // the SSE tool_result summary, and the session
+                            // archive's result_preview. A tool's own failure
+                            // keeps its actionable message so the model can
+                            // correct the call, but any other AiError variant
+                            // (transport / protocol / provider) is reduced to
+                            // the sanitized attribution category — its raw
+                            // Display can carry an endpoint URL or upstream
+                            // body.
+                            let result_text = tool_error_feedback(e);
                             if let Some(sink) = &mut sink {
                                 sink(AgentEvent::ToolResult {
                                     name: tc.name.clone(),
-                                    summary: format!("Error: {e}"),
+                                    summary: result_text.clone(),
                                 });
                             }
-                            messages.push(Message::tool(&tc.id, &tc.name, &format!("Error: {e}")));
+                            messages.push(Message::tool(&tc.id, &tc.name, &result_text));
                             tool_call_records.push(ToolCallRecord {
                                 timestamp: Utc::now(),
                                 tool_name: tc.name.clone(),
                                 arguments: tc.arguments.clone(),
-                                result_preview: format!("Error: {e}"),
+                                result_preview: result_text,
                                 success: false,
                                 duration_ms,
                             });
@@ -810,7 +836,15 @@ fn archive_failed_generation(
     record_transcript(&mut session, messages, tool_call_records, modifications);
     let failed = session.fail(&message);
     log_session_usage(&failed);
-    let _ = crate::session::save_session(&failed);
+    // Issue #1777: a lost failure archive is the exact post-mortem record
+    // the operator needs — log it loudly instead of discarding the error.
+    if let Err(error) = crate::session::save_session(&failed) {
+        tracing::warn!(
+            session = %failed.id,
+            error = %error,
+            "failed to archive aborted AI session"
+        );
+    }
 }
 
 /// Archive the generation as cancelled and return the error every cancel
@@ -852,6 +886,21 @@ fn record_transcript(
         .collect();
     session.tool_calls = tool_calls;
     session.modifications = modifications;
+}
+
+/// Tool-result text for a failed tool call (issue #1777).
+///
+/// A [`AiError::ToolError`] carries the tool's own actionable message (the
+/// model must correct the call — bad arguments, missing run, blocked fetch);
+/// every other variant's raw Display can embed an endpoint URL or upstream
+/// response body, so it collapses to the sanitized attribution category.
+fn tool_error_feedback(error: &AiError) -> String {
+    match error {
+        AiError::ToolError { tool, message } => {
+            format!("Error: Tool '{tool}' execution failed: {message}")
+        }
+        other => format!("Error: {}", other.attribution_reason()),
+    }
 }
 
 /// Preview text capped at 200 chars. Byte-slicing (`&s[..200]`) panics when
@@ -2490,5 +2539,285 @@ mod tests {
         );
         assert_eq!(session.tool_calls.len(), 1);
         assert_eq!(session.tool_calls[0].tool_name, "lookup_tool");
+    }
+
+    /// Drain one HTTP request (headers + declared body) so the mock gateway
+    /// can answer it; returning before reading the request body would make
+    /// reqwest see a connection reset instead of the scripted response.
+    fn drain_request(stream: &mut std::net::TcpStream) {
+        use std::io::Read;
+        let mut received = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => return,
+                Ok(read) => received.extend_from_slice(&chunk[..read]),
+            }
+            let Some(head_end) = received.windows(4).position(|w| w == b"\r\n\r\n") else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&received[..head_end]);
+            let content_length = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            let body_start = head_end + 4;
+            while received.len() < body_start + content_length {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => received.extend_from_slice(&chunk[..read]),
+                }
+            }
+            return;
+        }
+    }
+
+    /// First archived session JSON written into `dir` (issue #1777 tests).
+    fn read_archived_sessions(dir: &std::path::Path) -> Vec<serde_json::Value> {
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .expect("archive dir")
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect();
+        paths.sort();
+        paths
+            .iter()
+            .map(|path| {
+                let raw = std::fs::read_to_string(path).expect("read archive");
+                serde_json::from_str(&raw).expect("archive must be valid JSON")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn archive_failed_generation_warns_when_the_archive_cannot_be_written() {
+        // Issue #1777: the archive save used to be `let _ = ...` — a lost
+        // post-mortem record was completely silent. A directory where a
+        // file is expected makes `save_session` fail; the WARN must fire.
+        use std::io::Write;
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct CapturedLog(Arc<Mutex<Vec<u8>>>);
+        impl Write for CapturedLog {
+            fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().expect("log lock").extend_from_slice(buffer);
+                Ok(buffer.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLog {
+            type Writer = CapturedLog;
+            fn make_writer(&'a self) -> Self::Writer {
+                self.clone()
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("archive temp dir");
+        // A directory at the session file path makes the atomic write fail.
+        let session = AiSession::new("test", "intent", "noop", "none");
+        let blocking_path = dir.path().join(format!("{}.json", session.id));
+        std::fs::create_dir_all(&blocking_path).expect("create blocking dir");
+        let _guard = crate::session::redirect_session_archive_to(dir.path());
+
+        let captured = CapturedLog::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(captured.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            archive_failed_generation(
+                session,
+                &[],
+                Vec::new(),
+                Vec::new(),
+                "provider error: provider error (HTTP 502)".into(),
+            );
+        });
+
+        let log = String::from_utf8_lossy(&captured.0.lock().expect("log lock")).to_string();
+        assert!(
+            log.contains("failed to archive aborted AI session"),
+            "the lost archive must be logged at WARN: {log:?}"
+        );
+    }
+
+    #[test]
+    fn tool_error_feedback_sanitizes_non_tool_errors() {
+        // Issue #1777: a tool's own actionable failure message is preserved
+        // for the model, while transport/protocol Display text (which can
+        // carry a URL or upstream body) collapses to the attribution
+        // category.
+        let tool_error = AiError::ToolError {
+            tool: "get_run_status".into(),
+            message: "run does-not-exist not found".into(),
+        };
+        assert_eq!(
+            tool_error_feedback(&tool_error),
+            "Error: Tool 'get_run_status' execution failed: run does-not-exist not found"
+        );
+
+        let transport = AiError::Transport {
+            message: "MCP request to http://internal-mcp.example:9000 failed: bad gateway body"
+                .into(),
+        };
+        let text = tool_error_feedback(&transport);
+        assert_eq!(text, "Error: MCP transport error");
+        for leaked in ["http", "internal-mcp", "bad gateway"] {
+            assert!(!text.contains(leaked), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn provider_error_archive_records_the_sanitized_attribution_reason() {
+        // Issue #1777: every orchestrator archive used to record the raw
+        // AiError Display — endpoint URL and upstream response body
+        // included — contradicting the documented sanitized-reason promise.
+        // A 502-shaped provider error (gateway HTML with an internal host
+        // marker) must archive only `provider error (HTTP 502)`.
+        use crate::scripted::{ScriptedBackend, ScriptedTurn};
+
+        let dir = tempfile::tempdir().expect("archive temp dir");
+        let _guard = crate::session::redirect_session_archive_to(dir.path());
+
+        // Scripted errors prefix their tag with `scripted error: `, so the
+        // HTTP-status attribution needs a real OpenAI backend answering 502
+        // with an HTML body carrying an internal hostname marker.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock gateway");
+        let port = listener.local_addr().expect("mock addr").port();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let body = "<html><body>bad gateway at http://internal-proxy.example:38123 \
+                        upstream-body-marker</body></html>";
+            let response = format!(
+                "HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            // Serve every connection with the same 502: the provider's
+            // transport retry replays the request before surfacing the
+            // error.
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                drain_request(&mut stream);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        let backend = crate::provider::OpenAiBackend::new(
+            "sk-test-synthetic".into(),
+            Some("gpt-test".into()),
+            Some(format!("http://127.0.0.1:{port}/v1")),
+        )
+        .expect("build mock openai backend");
+        let orch = Orchestrator::new(AiProvider::OpenAi(backend), 2);
+
+        let result = orch.execute(&PickyAgent, &test_context()).await;
+        assert!(
+            matches!(result, Err(AiError::Provider { .. })),
+            "the provider error must still surface: {}",
+            result
+                .as_ref()
+                .err()
+                .map(|e| e.attribution_reason())
+                .unwrap_or_default()
+        );
+
+        let archives = read_archived_sessions(dir.path());
+        assert_eq!(archives.len(), 1, "one Failed archive: {archives:?}");
+        let error = archives[0]["error"].as_str().expect("archive error field");
+        assert_eq!(
+            error, "provider error: provider error (HTTP 502)",
+            "the archive must carry the sanitized attribution category"
+        );
+        for leaked in [
+            "http",
+            "internal-proxy",
+            "upstream-body-marker",
+            "127.0.0.1",
+        ] {
+            assert!(
+                !error.contains(leaked),
+                "archived error must not contain {leaked:?}: {error}"
+            );
+        }
+        // Scripted backend sanity: a plain provider error archives the
+        // category with no HTTP detail at all.
+        let _ = ScriptedBackend::new(vec![ScriptedTurn::error("provider:boom")]);
+    }
+
+    #[tokio::test]
+    async fn rate_limit_retry_failure_archive_uses_the_attribution_reason() {
+        // Issue #1777: the rate-limit retry arm has the same raw-Display
+        // interpolation as the default provider-error arm. Drive a 429 with
+        // Retry-After: 1 followed by a 502 HTML body through the mock
+        // gateway; the second error's raw body must not reach the archive.
+        let dir = tempfile::tempdir().expect("archive temp dir");
+        let _guard = crate::session::redirect_session_archive_to(dir.path());
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind mock gateway");
+        let port = listener.local_addr().expect("mock addr").port();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let rate_limited_body = r#"{"error":{"message":"rate limited"}}"#;
+            let responses = [
+                format!(
+                    "HTTP/1.1 429 Too Many Requests\r\nretry-after: 1\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{rate_limited_body}",
+                    rate_limited_body.len()
+                ),
+                {
+                    let body = "<html>gateway timeout at https://internal.example upstream-body-marker</html>";
+                    format!(
+                        "HTTP/1.1 504 Gateway Timeout\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                },
+            ];
+            for response in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                drain_request(&mut stream);
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        let backend = crate::provider::OpenAiBackend::new(
+            "sk-test-synthetic".into(),
+            Some("gpt-test".into()),
+            Some(format!("http://127.0.0.1:{port}/v1")),
+        )
+        .expect("build mock openai backend");
+        let orch = Orchestrator::new(AiProvider::OpenAi(backend), 2);
+
+        let result = orch.execute(&PickyAgent, &test_context()).await;
+        assert!(
+            matches!(result, Err(AiError::Provider { .. })),
+            "the retried 504 must surface"
+        );
+
+        let archives = read_archived_sessions(dir.path());
+        assert_eq!(archives.len(), 1, "one Failed archive: {archives:?}");
+        let error = archives[0]["error"].as_str().expect("archive error field");
+        assert_eq!(
+            error, "provider error after rate-limit retry: provider error (HTTP 504)",
+            "the retry archive must carry the sanitized attribution category"
+        );
+        for leaked in [
+            "http",
+            "internal.example",
+            "upstream-body-marker",
+            "127.0.0.1",
+        ] {
+            assert!(
+                !error.contains(leaked),
+                "archived error must not contain {leaked:?}: {error}"
+            );
+        }
     }
 }

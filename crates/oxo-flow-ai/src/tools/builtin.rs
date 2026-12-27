@@ -464,7 +464,9 @@ async fn validated_get(client: &reqwest::Client, raw: &str) -> Result<reqwest::R
             .get(current.url.clone())
             .send()
             .await
-            .map_err(|e| format!("request failed: {e}"))?;
+            // reqwest's Display embeds the request URL; this reason reaches
+            // the model and the session archive — drop the URL (issue #1777).
+            .map_err(|e| format!("request failed: {}", e.without_url()))?;
         if resp.status().is_redirection() {
             let loc = resp
                 .headers()
@@ -641,7 +643,7 @@ impl Tool for FetchUrlTool {
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|e| AiError::ToolError {
                 tool: "fetch_url".into(),
-                message: format!("read response failed: {e}"),
+                message: format!("read response failed: {}", e.without_url()),
             })?;
             if !body.push(&chunk) {
                 break;

@@ -403,11 +403,13 @@ where
             }
             Err(StepFailure::Transport(e)) => {
                 let backoff = backoffs[attempt];
+                // reqwest's Display embeds the request URL; the WARN log
+                // must not carry the endpoint (issue #1777).
                 tracing::warn!(
                     provider,
                     attempt = attempt + 1,
                     backoff_secs = backoff.as_secs(),
-                    error = mask(e.to_string()),
+                    error = mask(e.without_url().to_string()),
                     "transient transport error — retrying"
                 );
                 attempt += 1;
@@ -655,11 +657,13 @@ impl AiProvider {
     ) -> Result<AiResponse, AiError> {
         match self.chat_with_tools(messages, tools).await {
             Err(AiError::ContextOverflow { provider, message }) => {
+                // The upstream body can echo the endpoint URL or prompt text;
+                // the WARN keeps the category and the full message is DEBUG.
                 tracing::warn!(
                     provider,
-                    message,
                     "context overflow — compressing transcript and retrying once"
                 );
+                tracing::debug!(provider, message, "context overflow detail");
                 const GUIDANCE: &str = "reduce the grounding data you send: fewer \
                                         rules/skills, smaller tool results, or a \
                                         shorter workflow";

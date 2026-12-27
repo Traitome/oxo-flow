@@ -804,7 +804,10 @@ impl McpHttpClient {
                 );
             }
             let response = req.send().await.map_err(|e| AiError::Transport {
-                message: format!("MCP request to {current_url} failed: {e}"),
+                // reqwest's Display embeds the request URL, and the endpoint
+                // URL itself must not ride a tool error into the session
+                // archive (issue #1777) — keep the transport failure kind.
+                message: format!("MCP request failed: {}", e.without_url()),
             })?;
 
             if response.status().is_redirection() {
@@ -862,7 +865,7 @@ impl McpHttpClient {
             let mut stream = response.bytes_stream();
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk.map_err(|e| AiError::Transport {
-                    message: format!("MCP response read failed: {e}"),
+                    message: format!("MCP response read failed: {}", e.without_url()),
                 })?;
                 if !capped.push(&chunk) {
                     break;

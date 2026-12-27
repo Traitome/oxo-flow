@@ -665,15 +665,18 @@ Every AI interaction is logged to `.oxo-flow/ai_sessions/` for audit and debuggi
   cancellation, client disconnect) persists `outcome: "Failed"` with an
   `error` reason and the accumulated transcript/usage — the record you need
   for a post-mortem instead of an empty directory. Successful runs archive
-  `outcome: "Success"`. For the CLI analysis surfaces (`ai explain`,
-  `ai recover`, `validate --ai`, `dry-run --ai`, `lint --ai`, `debug --ai`)
-  the archived `error`/reason is the sanitized attribution category (no
-  endpoint URL or upstream body), and the session carries the workflow path
-  and transcript (issue #1697) — every assistant answer actually exchanged
-  is archived in order (issue #1736): `[system, user, assistant]` for
-  normal `explain`, `recover`, `validate --ai`, `lint --ai`, `dry-run --ai`,
-  and `debug --ai`; `[system, user, assistant, user, assistant]` for the
-  explain retry-success and recover corrective paths.
+  `outcome: "Success"`. Across every agent-loop surface (CLI and web) the
+  archived `error`/reason is the sanitized attribution category (no endpoint
+  URL or upstream body; a failed tool call keeps its own actionable message,
+  never a transport URL) — the full provider error stays on the server log at
+  DEBUG only, and a session archive that cannot be written logs a WARN. For
+  the CLI analysis surfaces (`ai explain`, `ai recover`, `validate --ai`,
+  `dry-run --ai`, `lint --ai`, `debug --ai`) the session carries the workflow
+  path and transcript (issue #1697) — every assistant answer actually
+  exchanged is archived in order (issue #1736): `[system, user, assistant]`
+  for normal `explain`, `recover`, `validate --ai`, `lint --ai`,
+  `dry-run --ai`, and `debug --ai`; `[system, user, assistant, user,
+  assistant]` for the explain retry-success and recover corrective paths.
 - **Writes are crash-safe.** Each session is serialized to a temp sibling in
   the same directory and atomically renamed into place, so a concurrent
   reader (or `oxo-flow ai` status scan) always sees a complete JSON document,
