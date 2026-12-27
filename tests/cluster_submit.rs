@@ -1294,7 +1294,10 @@ mount_root = "/oxoflow"
     let cases: [(&str, &[&str]); 4] = [
         ("aws-batch", &[]),
         ("gcp-batch", &[]),
-        ("tencent-batch", &["--queue", "ap-shanghai-5", "--account", "img-test"]),
+        (
+            "tencent-batch",
+            &["--queue", "ap-shanghai-5", "--account", "img-test"],
+        ),
         ("kubernetes", &[]),
     ];
     for (backend, extra) in cases {

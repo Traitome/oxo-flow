@@ -66,7 +66,13 @@ and performs real submission and tracking:
   (`parse_job_id`), as does status-line parsing (`parse_status_line`),
   including array elements like `12345_12`.
 - `poll` — `squeue -j <ids> --noheader -o "%i|%T"` and per-backend
-  equivalents.
+  equivalents. PBS and LSF by-id listings share one invocation table with
+  `cluster status` (`qstat -x <ids>` / `bjobs -a <ids>`), and the poller
+  parses stdout rows even when the scheduler exits non-zero: a mixed
+  live/finished id list makes OpenPBS `qstat` exit 35 or `bjobs` exit 1
+  while still printing the live rows, and that is a normal poll, not an
+  empty answer. Only a spawn failure or a non-zero exit with no parseable
+  rows leaves the ids absent for the accounting probe.
 - `cancel` / `logs` — `scancel` / scheduler records (`sacct` and
   equivalents; `cluster logs` additionally falls back to `scontrol show
   job` on SLURM).
