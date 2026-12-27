@@ -47,7 +47,11 @@ pub fn is_valid_on_unknown(value: &str) -> bool {
 /// `accrued` is `None` when the total cannot be known (a configured rate's
 /// input metric is missing for some executed rule); [`Self::unknown_rules`]
 /// names them. `cpu_cost` / `gb_cost` are `None` when the corresponding rate is
-/// not configured. `currency_mismatch` lists executed rules whose reported
+/// not configured **or** when that rate's input is incomplete on an executed
+/// rule — a contribution is never a number derived from a partial sum (issue
+/// #1773). `cpu_seconds` / `gb_seconds` remain sums over the executed rules
+/// that reported the metric (a partial sum when `unknown_rules` is non-empty;
+/// see each field). `currency_mismatch` lists executed rules whose reported
 /// `cost.currency` differs from the budget currency — that is **always**
 /// fail-closed regardless of [`Self::on_unknown`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,15 +60,22 @@ pub struct CostAccrual {
     pub currency: String,
     /// The declared cap, in `currency`.
     pub limit: f64,
-    /// Total CPU-seconds accrued over executed rules (`0.0` when no rule
-    /// reported any and none is missing).
+    /// Sum of CPU-seconds over executed rules that reported the CPU metric —
+    /// a partial sum when [`Self::unknown_rules`] is non-empty; never treat it
+    /// as complete.
     pub cpu_seconds: f64,
-    /// Total GB-seconds accrued over executed rules.
+    /// Sum of GB-seconds over executed rules that reported both
+    /// `max_rss_bytes` and `wall_time_secs` — a partial sum when
+    /// [`Self::unknown_rules`] is non-empty; never treat it as complete.
     pub gb_seconds: f64,
-    /// `cpu_second_rate * cpu_seconds`, or `None` when no CPU rate configured.
+    /// `cpu_second_rate * cpu_seconds`, or `None` when no CPU rate is
+    /// configured **or** the CPU metric was missing on an executed rule
+    /// (never a number derived from a partial sum).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cpu_cost: Option<f64>,
-    /// `gb_second_rate * gb_seconds`, or `None` when no GB rate configured.
+    /// `gb_second_rate * gb_seconds`, or `None` when no GB rate is configured
+    /// **or** the memory/wall-time metrics were missing on an executed rule
+    /// (never a number derived from a partial sum).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gb_cost: Option<f64>,
     /// Total accrued cost, or `None` when it cannot be known (never a partial
@@ -115,9 +126,10 @@ impl CostAccrual {
 /// Accrue a [`CostBudget`] over `rules` (pure; no I/O).
 ///
 /// Only rules that actually executed contribute. A rate that is configured but
-/// whose input metric is missing on an executed rule makes `accrued = None` and
-/// records that rule in `unknown_rules` — the partial sum is never presented as
-/// a complete total.
+/// whose input metric is missing on an executed rule makes `accrued = None`,
+/// nulls that rate's contribution (`cpu_cost` / `gb_cost`), and records that
+/// rule in `unknown_rules` — the partial sum is never presented as a complete
+/// total, and no cost component is derived from it (issue #1773).
 #[must_use]
 pub fn accrue_cost(rules: &[LedgerRule], budget: &CostBudget) -> CostAccrual {
     let on_unknown = budget
@@ -165,8 +177,10 @@ pub fn accrue_cost(rules: &[LedgerRule], budget: &CostBudget) -> CostAccrual {
         }
     }
 
-    let cpu_cost = cpu_rate.map(|r| r * cpu_seconds);
-    let gb_cost = gb_rate.map(|r| r * gb_seconds);
+    // A configured rate's contribution is `None` when its input is incomplete
+    // on any executed rule — never a number derived from a partial sum.
+    let cpu_cost = cpu_rate.filter(|_| !cpu_unknown).map(|r| r * cpu_seconds);
+    let gb_cost = gb_rate.filter(|_| !gb_unknown).map(|r| r * gb_seconds);
     let accrued = if cpu_unknown || gb_unknown {
         None
     } else {
@@ -371,8 +385,38 @@ mod tests {
         let acc = accrue_cost(&rules, &budget(Some(0.001), None));
         assert_eq!(acc.accrued, None);
         assert_eq!(acc.unknown_rules, vec!["noc".to_string()]);
+        // Issue #1773: the configured rate's contribution is null when its
+        // input is incomplete — never a number derived from the partial sum.
+        assert_eq!(acc.cpu_cost, None);
+        assert_eq!(acc.cpu_seconds, 100.0);
         assert!(acc.refuses_on_unknown());
         assert!(acc.must_stop());
+    }
+
+    #[test]
+    fn missing_gb_input_nulls_gb_cost_and_leaves_a_complete_cpu_cost() {
+        // Issue #1773 (a)/(b): rule b misses RSS/wall; CPU is complete on
+        // both rules and GB has a configured rate. `cpu_cost` is a real
+        // number, `gb_cost` is null (not `0.0`), and `accrued` stays null.
+        let rules = vec![
+            rule("a", Some(100.0), Some(2_000_000_000), Some(50.0)),
+            rule("b", Some(50.0), Some(1_000_000_000), None),
+        ];
+        let acc = accrue_cost(&rules, &budget(Some(0.001), Some(0.01)));
+        assert_eq!(acc.cpu_seconds, 150.0);
+        assert_eq!(acc.cpu_cost, Some(0.15));
+        assert_eq!(acc.gb_cost, None);
+        assert_eq!(acc.accrued, None);
+        assert_eq!(acc.unknown_rules, vec!["b".to_string()]);
+
+        // GB-only budget with a rule missing RSS: `gb_cost` is null, never 0.0.
+        let only_gb = accrue_cost(
+            &[rule("a", Some(1.0), None, Some(10.0))],
+            &budget(None, Some(0.01)),
+        );
+        assert_eq!(only_gb.gb_cost, None);
+        assert_eq!(only_gb.accrued, None);
+        assert_eq!(only_gb.unknown_rules, vec!["a".to_string()]);
     }
 
     #[test]
@@ -399,6 +443,14 @@ mod tests {
         );
         assert!(value["accrued"].is_null(), "unknown must be null: {value}");
         assert_eq!(value["unknown_rules"], serde_json::json!(["no-cpu"]));
+        // Issue #1773: the configured CPU rate's contribution is null too,
+        // never a 0.0 derived from the empty partial sum (`cpu_cost`/
+        // `gb_cost` omit when `None`, like an unconfigured rate; the run
+        // summary renders the same `None` as an explicit `null`).
+        assert_eq!(acc.cpu_cost, None);
+        assert!(value.get("cpu_cost").is_none(), "got: {value}");
+        assert!(value.get("gb_cost").is_none(), "got: {value}");
+        assert!(value.get("accrued").is_some_and(serde_json::Value::is_null));
     }
 
     #[test]

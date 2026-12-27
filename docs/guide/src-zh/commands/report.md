@@ -430,7 +430,7 @@ accrued = cpu_second_rate * sum(rule.cpu_seconds)
         + gb_second_rate   * sum(max_rss_bytes/1e9 * wall_time_secs)
 ```
 
-`gb_seconds` 需要每条执行规则的 `max_rss_bytes` 和 `wall_time_secs`；`cpu_seconds` 需要 CPU 指标。**未知绝非零：** 配置费率依赖的指标被某条执行规则漏报时，`accrued` 为 `null`（绝非 `0`），`unknown_rules` 列出问题规则——账本报告无法界定的剩余量，而非虚构数字。`currency` 仅作相等比较；预算与规则自身报告成本币种不匹配时失败关闭，绝不换算。没有 `resource_usage` 的旧检查点完全没有实测指标，因此累计未知，`unknown_rules` 列出每条执行规则。
+`gb_seconds` 需要每条执行规则的 `max_rss_bytes` 和 `wall_time_secs`；`cpu_seconds` 需要 CPU 指标。合计 `cpu_seconds` 和 `gb_seconds` 只覆盖报告了该指标的执行规则，因此只要 `unknown_rules` 非空它们就是部分和——绝不可视为完整。**未知绝非零：** 配置费率依赖的指标被某条执行规则漏报时，`accrued` 为 `null`（绝非 `0`），该费率的贡献（`cpu_cost` 或 `gb_cost`）在 `cost_accrual` 中省略（运行摘要中渲染为 `null`），绝不给出由部分和推导的数字，`unknown_rules` 列出问题规则——账本报告无法界定的剩余量，而非虚构数字。`currency` 仅作相等比较；预算与规则自身报告成本币种不匹配时失败关闭，绝不换算。没有 `resource_usage` 的旧检查点完全没有实测指标，因此累计未知，`unknown_rules` 列出每条执行规则。
 
 #### 逐后端来源 {#per-backend-sources}
 

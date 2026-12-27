@@ -162,6 +162,13 @@ fn unknown_accounting_refuses_when_default() {
     assert_eq!(doc["status"], "cost_budget_exceeded", "{doc}");
     let cb = &doc["cost_budget"];
     assert!(cb["accrued"].is_null(), "unknown accrual is null: {doc}");
+    // Issue #1773: the configured GB rate's contribution is null, never a
+    // 0.0 derived from the incomplete sum, beside `accrued: null`.
+    assert!(
+        cb["gb_cost"].is_null(),
+        "gb_cost is null when its input is incomplete: {doc}"
+    );
+    assert!(cb["cpu_cost"].is_null(), "cpu rate not configured: {doc}");
     assert_eq!(cb["on_unknown"], "refuse");
     assert_eq!(
         cb["unknown_rules"],
