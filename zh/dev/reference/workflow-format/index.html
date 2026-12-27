@@ -12543,7 +12543,7 @@ to no values</code>，之后才会考虑任何 <code>--arg</code>。</p>
 <td><code>protected_data_trees</code></td>
 <td>String 数组</td>
 <td>—</td>
-<td>内容不得在引擎背后变化的工作目录相对数据树，例如 <code>["raw/", "reference/"]</code>。首次观察时在检查点记录基线清单（每个文件的大小 + mtime + sha256，文件 ≤ 64 MiB）；之后每次 plan/dry-run/run 都会比较该树，文件变化、删除或新增时打印醒目的 <code>PROTECTED TREE DRIFT:</code> 部分。除非传入 <code>--allow-protected-drift</code>，否则 <code>run</code> <strong>拒绝执行</strong>。尚不存在的数据树仅在填充内容后接纳（填充不算漂移）。这是检测表面，而非访问控制：带外写入会被发现，但不会被阻止</td>
+<td>内容不得在引擎背后变化的工作目录相对数据树，例如 <code>["raw/", "reference/"]</code>。条目必须是工作目录相对路径：绝对路径或包含 <code>..</code> 分量会被验证拒绝（配置错误并指明违规条目）；通过符号链接解析到工作目录之外的树会被漂移检测器跳过并给出警告。首次观察时在检查点记录基线清单（每个文件的大小 + mtime + sha256，文件 ≤ 64 MiB）；之后每次 plan/dry-run/run 都会比较该树，文件变化、删除或新增时打印醒目的 <code>PROTECTED TREE DRIFT:</code> 部分。除非传入 <code>--allow-protected-drift</code>，否则 <code>run</code> <strong>拒绝执行</strong>。尚不存在的数据树仅在填充内容后接纳（填充不算漂移）。这是检测表面，而非访问控制：带外写入会被发现，但不会被阻止</td>
 </tr>
 <tr>
 <td><code>numa_aware</code></td>
