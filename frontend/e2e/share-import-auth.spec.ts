@@ -41,7 +41,7 @@ test('signed-out share import redirects to /login with the share-import notice',
   });
 
   await page.goto(`/share/${TOKEN}`);
-  await expect(page.getByText('Shared RNA-seq')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Shared RNA-seq' })).toBeVisible();
   await page.getByRole('button', { name: /Import into my workspace/ }).click();
 
   await page.waitForURL(/\/login\?reason=share-import/, { timeout: 15_000 });

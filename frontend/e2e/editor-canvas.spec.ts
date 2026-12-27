@@ -226,8 +226,15 @@ test.describe('Graphical workflow editor (canvas)', () => {
     await expect(tomlText).toContainText('threads = 4');
     await expect(tomlText).not.toContainText('threads = 2');
 
-    // Reopening the inspector reads the edited value from the refreshed DAG.
-    await fastqc.dblclick();
+    // Reopening the inspector reads the edited value from the refreshed DAG
+    // (the canvas rebuild is debounced after the save; wait for the DAG
+    // response carrying the new threads value before double-clicking).
+    await expect(async () => {
+      const dlg = page.locator('.inspector-dialog');
+      if (await dlg.count() > 0) await dlg.getByRole('button', { name: 'Cancel' }).click();
+      await fastqc.dblclick();
+      await expect(dlg.getByLabel('Threads')).toHaveValue('4', { timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     await expect(page.locator('#rule-inspector-title')).toContainText('fastqc');
     await expect(page.locator('.inspector-dialog').getByLabel('Threads')).toHaveValue('4');
     await page.locator('.inspector-dialog button').filter({ hasText: /Cancel/ }).first().click();
