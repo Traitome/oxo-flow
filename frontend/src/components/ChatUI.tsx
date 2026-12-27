@@ -315,7 +315,19 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
               }
               doneReading = true;
             } else if (currentEvent === 'error') {
-              throw new Error(String(payload.message ?? JSON.stringify(payload)));
+              // Preserve the structured {code, message, detail, suggestion}
+              // contract (issue #1752): the server answers chat errors as
+              // HTTP 200 SSE frames, so `postStream` never threw an ApiError.
+              // Throwing one here makes the AI_NOT_CONFIGURED branch in the
+              // catch below reachable and keeps the server's remediation
+              // hints available to callers.
+              const code = typeof payload.code === 'string' && payload.code ? payload.code : 'CHAT_ERROR';
+              throw new ApiError(
+                code,
+                String(payload.message ?? JSON.stringify(payload)),
+                typeof payload.detail === 'string' ? payload.detail : undefined,
+                typeof payload.suggestion === 'string' ? payload.suggestion : undefined,
+              );
             }
           }
         }
@@ -548,7 +560,7 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
         />
         <button
           onClick={() => void sendMessage()}
-          disabled={loading || !input.trim()}
+          disabled={loading || !aiConfigured || !input.trim()}
           className="btn-run chat-send"
           aria-label={t('chat.send')}
         >
