@@ -5921,8 +5921,7 @@ uncommitted file apart.</p>
 <p>The content digest is also <strong>verified</strong>, not just recorded:
 verify re-hashes the workflow file named in the checkpoint and compares it
 with the recorded digest. A workflow edited after the run is a
-verification finding — <code>✗ workflow content check: workflow changed since
-the run …</code> and exit code 1, exactly like a drifted output checksum. A
+verification finding — <code>✗ workflow content check: workflow changed since the run …</code> and exit code 1, exactly like a drifted output checksum. A
 workflow missing or unreadable at its recorded path (e.g. a relocated
 checkpoint) is reported as unverifiable without failing, so the
 output-checksum audit stays usable. Two runs of the same file invoked with
@@ -6209,8 +6208,7 @@ on every recorded artifact hash, without hand-comparing JSON.</p>
 comparison via the <strong>same shared merge</strong> (<code>merge_recorded_checksums</code>) that
 <code>report --diff</code> uses, so the two surfaces can never classify the same input
 pair differently — a chunk moved into the cleaned bucket is a bookkeeping
-change, not a file change, and its merged value carries the <code>(cleaned by
-design)</code> annotation, so a mixed pair (recorded under <code>checksums</code> on one side,
+change, not a file change, and its merged value carries the <code>(cleaned by design)</code> annotation, so a mixed pair (recorded under <code>checksums</code> on one side,
 <code>cleaned_checksums</code> on the other) reads as <code>differing</code>, not a spurious
 <code>matched</code>. When a checkpoint has no embedded <code>checksums</code> object, <code>diff</code> falls
 back to the same legacy companion <code>checkpoint.checksums.json</code> file
@@ -6248,8 +6246,7 @@ the human table stays on stderr):</p>
 <p><code>entries</code> is byte-stable (sorted artifact path order). A missing or malformed
 checkpoint is a clear error (nonzero exit), never a panic.</p>
 <h2 id="portable-run-attestations-provenance-attest">Portable run attestations (<code>provenance attest</code>)<a class="headerlink" href="#portable-run-attestations-provenance-attest" title="Permanent link">#</a></h2>
-<p>A run's evidence lives in its own <code>checkpoint.json</code>. <code>oxo-flow provenance
-attest</code> binds the recorded pieces into one canonical, portable document —
+<p>A run's evidence lives in its own <code>checkpoint.json</code>. <code>oxo-flow provenance attest</code> binds the recorded pieces into one canonical, portable document —
 <code>oxo-flow.attestation/v1</code> — that can be handed to another party and,
 optionally, signed.</p>
 <h3 id="usage_2">Usage<a class="headerlink" href="#usage_2" title="Permanent link">#</a></h3>
@@ -6326,8 +6323,7 @@ key material silently.</p>
 </tbody>
 </table>
 <h3 id="json-output_2">JSON output<a class="headerlink" href="#json-output_2" title="Permanent link">#</a></h3>
-<p><code>--json</code> prints <code>{command, file, signature_status, format, workflow_content_hash,
-outcome_status}</code> on stdout; the human report stays on stderr.</p>
+<p><code>--json</code> prints <code>{command, file, signature_status, format, workflow_content_hash, outcome_status}</code> on stdout; the human report stays on stderr.</p>
 <h2 id="workflow-run-ro-crate-export-provenance-export-crate">Workflow Run RO-Crate export (<code>provenance export-crate</code>)<a class="headerlink" href="#workflow-run-ro-crate-export-provenance-export-crate" title="Permanent link">#</a></h2>
 <p>Export a run's recorded evidence as a <strong>Workflow Run RO-Crate</strong>: a RO-Crate 1.3
 metadata document (<code>ro-crate-metadata.json</code>) conforming to the Workflow Run
@@ -6349,8 +6345,7 @@ self-verifying surface.</p>
 </span></code></pre></div>
 <h3 id="what-the-crate-carries">What the crate carries<a class="headerlink" href="#what-the-crate-carries" title="Permanent link">#</a></h3>
 <p>Every value is copied from an existing record — the same canonical maps
-<code>provenance attest</code> reads, the shared resource ledger (<code>report
---resource-ledger</code>), and the typed checkpoint manifests. The export
+<code>provenance attest</code> reads, the shared resource ledger (<code>report --resource-ledger</code>), and the typed checkpoint manifests. The export
 implements no digest logic of its own:</p>
 <ul>
 <li>The workflow file is the <code>ComputationalWorkflow</code> mainEntity (also
@@ -6407,8 +6402,7 @@ the profiles' own published examples: it rejects the published workflow
 profile example (<code>missing field 'name'</code> on the ROOT DATASET <code>./</code>, not the
 metadata descriptor); on this export it demands <code>datePublished</code> (root
 Dataset first, then across entities), then <code>license</code>, and finally refuses
-<strong>any engine-specific extension key outright</strong> (<code>Invalid keys:
-workflow_content_hash, workflow_path, workflow_resolved_hash, …</code>) — so
+<strong>any engine-specific extension key outright</strong> (<code>Invalid keys: workflow_content_hash, workflow_path, workflow_resolved_hash, …</code>) — so
 carrying the recorded identity digests at all is incompatible with this
 validator. Meeting it would require minting unverified <code>datePublished</code>/
 <code>license</code> values AND deleting recorded evidence — fabricating metadata on

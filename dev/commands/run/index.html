@@ -6427,8 +6427,7 @@ terminal <code>CANCELLED</code> state in its <code>status.json</code>. When the 
 halt leaves rules unrun, the terminal error names the original failed
 rule (with its scheduler exit code only when the accounting store
 reported one); when every rule already reached a terminal state, the
-run ends from its settled records and exits with the generic <code>workflow
-execution failed</code> error. The <code>--json</code> summary and <code>workflow_failed</code>
+run ends from its settled records and exits with the generic <code>workflow execution failed</code> error. The <code>--json</code> summary and <code>workflow_failed</code>
 webhook still report the settled counts in both cases. Interrupts
 always cancel every in-flight job. Set a per-job walltime with the rule's
 <code>time_limit</code> (or the profile's <code>walltime</code>), and leave resource limits
@@ -6448,8 +6447,7 @@ document; the misplaced flag itself is rejected with actionable guidance
 (command flags belong before the overrides). <code>status</code> is <code>"completed"</code> only
 when the run finished with zero required failures and no required non-optional
 rule was blocked (directly or transitively) by a skipped optional upstream,
-and was not interrupted; every other exit is <code>"failed"</code>. A run stopped by a <code>[resource_budget]
-max_cost</code> cap reports the structured status <code>cost_budget_exceeded</code> in this
+and was not interrupted; every other exit is <code>"failed"</code>. A run stopped by a <code>[resource_budget] max_cost</code> cap reports the structured status <code>cost_budget_exceeded</code> in this
 summary; a run whose last settle breaches the cap with nothing left
 undispatched keeps its own <code>completed</code>/<code>failed</code> status and instead carries
 the <code>cost_budget</code> detail object with the final accrual (see
@@ -6812,8 +6810,7 @@ both producers — pick one rule name explicitly instead.</p>
 <code>--module</code> runs: a consumer left without any surviving producer of an
 input group (all of its producers when-gated false, the files not
 pre-built on disk, and the group not <code>optional = "any"</code>) is dropped from
-the plan with a note — <code>rule '...' is unreachable — its upstream is
-when-gated false; removed from the full-run execution set</code> — instead of
+the plan with a note — <code>rule '...' is unreachable — its upstream is when-gated false; removed from the full-run execution set</code> — instead of
 failing mid-run on a file that was never produced.
 The when-gated rule itself stays in the plan and is counted as skipped
 exactly once by the executor. See
@@ -7028,8 +7025,7 @@ rule's candidates in priority order and fails when the selected candidate
 has a static spec-file defect (missing/invalid conda or mamba YAML, missing
 pixi manifest) or when <strong>no</strong> allowed backend is usable, listing every
 candidate tried and why; the failure entry names <code>candidates = [...]</code>.
-<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster]
-environment_prefer</code> replaces the author's order and restricts eligibility
+<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster] environment_prefer</code> replaces the author's order and restricts eligibility
 (the run fails closed when it excludes every declared backend). Static spec
 file checks apply only to the candidate(s) in contention for selection — the
 first host-usable candidate, or every eligible candidate when none is usable
@@ -7137,8 +7133,7 @@ key by edit distance:</p>
 </span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="go">  workflow never references {config.samplename} — did you mean</span>
 </span><span id="__span-22-4"><a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="go">  'sample_name'? It changes nothing.</span>
 </span></code></pre></div>
-<p>The same heuristic powers <code>--rule</code> suggestions (<code>oxo-flow debug
-workflow.oxoflow --rule &lt;typo&gt;</code> lists the nearest rule names) and the
+<p>The same heuristic powers <code>--rule</code> suggestions (<code>oxo-flow debug workflow.oxoflow --rule &lt;typo&gt;</code> lists the nearest rule names) and the
 engine's rule-not-found errors, which list the available rules
 (sorted, capped at ten) when a <code>when</code>/<code>input</code> reference misses. The
 hint logic lives once in the core (<code>edit_distance</code>) — the CLI and the
@@ -7297,8 +7292,7 @@ bytes, I/O bytes when the source reports them (Linux <code>/proc/&lt;pid&gt;/io<
 backend/tool/raw fields behind each number. It is reused by
 <code>oxo-flow report --resource-ledger</code> (see
 <a href="../report/#resource-ledger-resource-ledger"><code>report</code></a>); values no source
-reported stay absent, never <code>0</code>. The same records feed <code>[resource_budget]
-max_cost</code> enforcement: a declared budget accrues cost from
+reported stay absent, never <code>0</code>. The same records feed <code>[resource_budget] max_cost</code> enforcement: a declared budget accrues cost from
 this ledger's CPU-seconds and GB-seconds and stops dispatching new rules at
 the cap — see <a href="#limit-resource-usage">Limit resource usage</a>.</p>
 <h3 id="failed-rule-output-rollback">Failed-rule output rollback<a class="headerlink" href="#failed-rule-output-rollback" title="Permanent link">#</a></h3>
@@ -7316,8 +7310,7 @@ missing file and the one that was removed:</p>
 <p>Declared outputs that are symlinks are accepted by local CLI and Slurm
 output verification when the target exists (a dangling target fails as a
 missing declared output), but an absolute target or a target containing <code>..</code>
-cannot cross a transferred result boundary: bundle extraction, <code>oxo-flow
-pull</code>, and Web remote result pulls reject it and fail the whole extraction,
+cannot cross a transferred result boundary: bundle extraction, <code>oxo-flow pull</code>, and Web remote result pulls reject it and fail the whole extraction,
 and Web file serving never follows symlinks. Output verification therefore
 logs a <code>W046</code> warning (and adds it to the rule's captured stderr) when a rule
 produces — or reuses as up to date — a declared output symlink with an
@@ -8315,8 +8308,7 @@ default: a completed rule is reused only when its manifest verifies (every
 declared output present, size match, content-hash match). A failure
 re-executes the rule <strong>and its completed downstream</strong> with a warning naming
 the rule, path, and reason — a dependent whose own output is intact but was
-built from the damaged artifact must not stay skipped. <code>dry-run
---verify-outputs</code> previews this read-only, reporting the same failure
+built from the damaged artifact must not stay skipped. <code>dry-run --verify-outputs</code> previews this read-only, reporting the same failure
 evidence and the completed-rerun closure scoped to the previewed execution
 set under <code>output_verification</code> (see
 <a href="../dry-run/#strict-output-verification-preview"><code>dry-run</code></a>). Consequences
@@ -8392,8 +8384,7 @@ startup, at every scheduling round, and every 60 s while work is parked:</p>
 <p>The response ladder:</p>
 <p>On every fully successful run, the end-of-run sweep that deletes
 <code>temporary = true</code> outputs also emits one structured
-<code>{"event":"end_of_run_sweep","duration_ms":…,"discovery_ms":…,
-"candidates":…,"tombstones":…}</code> log record (issue #1520 OPT-10) —
+<code>{"event":"end_of_run_sweep","duration_ms":…,"discovery_ms":…, "candidates":…,"tombstones":…}</code> log record (issue #1520 OPT-10) —
 <code>duration_ms</code> is the whole phase including the consumer-index build,
 <code>discovery_ms</code> the per-candidate discovery share (the index-build pass is
 inside <code>duration_ms</code> only), and <code>candidates</code>/<code>tombstones</code> the sweep's
@@ -8412,8 +8403,7 @@ it from the run wall.</p>
 <li><strong>Hold</strong> (<code>free &lt; min</code>): new rule dispatches are withheld; in-flight
   rules continue. If nothing is in flight and nothing is reclaimable, the
   run parks and re-measures every 60 s. Each parked round is also emitted
-  as a structured <code>{"event":"dispatch_held","reason":"disk_pressure",
-  "free_mb":…,"threshold_mb":…,"in_flight":…}</code> log record (and again when
+  as a structured <code>{"event":"dispatch_held","reason":"disk_pressure", "free_mb":…,"threshold_mb":…,"in_flight":…}</code> log record (and again when
   the hold engages with rules in flight, plus one heartbeat per
   measurement tick) — a <code>--json</code>-oriented monitor can tell "waiting on
   disk" apart from a wedged run.</li>
@@ -8424,8 +8414,7 @@ it from the run wall.</p>
   <code>min_free_disk</code>.</li>
 </ul>
 <p><code>dry-run</code> prints the same feasibility preflight
-(<code>workdir starts below …</code> / <code>min_free_disk exceeds the volume's total
-capacity …</code>) before you commit compute; it warns without changing the exit
+(<code>workdir starts below …</code> / <code>min_free_disk exceeds the volume's total capacity …</code>) before you commit compute; it warns without changing the exit
 code. See
 <a href="../dry-run/#disk-feasibility-preflight"><code>dry-run</code></a>.</p>
 <p>Protected outputs (<code>protected_output</code>) are never reclaimed, and the final
@@ -8658,8 +8647,7 @@ unless the lock is regenerated in the extracted bundle. See
 <h2 id="ai-error-recovery-ai-recover">AI error recovery (<code>--ai-recover</code>)<a class="headerlink" href="#ai-error-recovery-ai-recover" title="Permanent link">#</a></h2>
 <p><code>--ai-recover</code> turns a rule failure into a bounded diagnose → apply →
 verify loop. The BioType type-admission abort is covered too:
-when the preflight gate rejects a workflow (<code>declared biological type
-contracts are violated …</code>) before any rule runs, the bail is routed through
+when the preflight gate rejects a workflow (<code>declared biological type contracts are violated …</code>) before any rule runs, the bail is routed through
 the same loop — diagnose, authorized patch, then an <strong>in-process</strong>
 re-admission that only "clears" once the patched workflow passes the type
 gate (no subprocess rerun, since no rule has executed yet). AI can also
@@ -8682,16 +8670,14 @@ gate the write, and an unauthorized or refused fix never touches the file.</p>
    stable machine-readable contract (automation and eval harnesses parse
    them verbatim; they are never colored or reworded).</li>
 <li>The engine then attempts <strong>one</strong> verification rerun with the updated
-   workflow: a subprocess <code>oxo-flow run &lt;workflow&gt; --resume-failed
-   --no-ai-recover</code> against the same checkpoint — succeeded rules stay
+   workflow: a subprocess <code>oxo-flow run &lt;workflow&gt; --resume-failed --no-ai-recover</code> against the same checkpoint — succeeded rules stay
    skipped, failed rules re-run, logs interleave with the parent's. The
    rerun's outcome is narrated as <code>REPAIR_RERUN_SUCCEEDED &lt;detail&gt;</code>,
    <code>REPAIR_RERUN_FAILED &lt;detail&gt;</code> (exit code included), or
    <code>REPAIR_RERUN_SKIPPED &lt;reason&gt;</code> (e.g. the loop guard, or the binary
    could not be resolved).</li>
 <li>The outcome is recorded in the checkpoint's <code>repair_record</code>:
-   <code>{applied, session_id, rerun_attempted, rerun_succeeded, detail,
-   timestamp}</code>. The write is a load-preserve <strong>append</strong> onto the checkpoint
+   <code>{applied, session_id, rerun_attempted, rerun_succeeded, detail, timestamp}</code>. The write is a load-preserve <strong>append</strong> onto the checkpoint
    file: a checkpoint already present at the run's checkpoint path (a reused
    workdir's previous-run ledger, including a type-admission abort that ran
    no rule) keeps every prior field — only the record is added — and an

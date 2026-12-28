@@ -6287,8 +6287,7 @@ this order:</p>
 <li><strong><code>--workdir DIR</code></strong> — or the current directory for zero-arg discovery.</li>
 </ol>
 <p>Inside the discovery directory, the checkpoint at
-<code>.oxo-flow/checkpoint.json</code> is loaded first (an explicit <code>--checkpoint
-PATH</code> replaces it — that file is loaded instead):</p>
+<code>.oxo-flow/checkpoint.json</code> is loaded first (an explicit <code>--checkpoint PATH</code> replaces it — that file is loaded instead):</p>
 <ul>
 <li>If it records a <code>workflow_path</code> that exists, that workflow file is used.</li>
 <li>Otherwise (no checkpoint, or one without a usable <code>workflow_path</code>), the
@@ -6990,8 +6989,7 @@ matching the core parser.</p>
 </span><span id="__span-22-5"><a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a>source_raw_fields,recorded_as,budget_amount,budget_currency,accrued_cost,
 </span><span id="__span-22-6"><a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a>cost_unknown_rules,incomplete_metrics
 </span></code></pre></div>
-<p>The four cost-budget columns (<code>budget_amount,budget_currency,accrued_cost,
-cost_unknown_rules</code>) sit between <code>recorded_as</code> and
+<p>The four cost-budget columns (<code>budget_amount,budget_currency,accrued_cost, cost_unknown_rules</code>) sit between <code>recorded_as</code> and
 <code>incomplete_metrics</code>. Like the other run-level fields they are filled on the
 <code>TOTAL</code> row and empty on per-rule rows. They are empty unless the workflow
 declared a <code>[resource_budget] max_cost</code> table. <code>accrued_cost</code> is empty when

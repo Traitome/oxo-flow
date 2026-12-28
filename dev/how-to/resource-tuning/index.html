@@ -6066,8 +6066,7 @@ cluster submission.</p>
 <ul>
 <li><code>oxo-flow cluster submit</code> generates scripts without the budget check —
   only the <code>run --profile</code> cluster path enforces it there.</li>
-<li>An unreadable or zero cap is an error, never "no cap": <code>max_memory =
-  "lots"</code> and <code>max_threads = 0</code> abort with a message. <code>dry-run</code> resolves
+<li>An unreadable or zero cap is an error, never "no cap": <code>max_memory = "lots"</code> and <code>max_threads = 0</code> abort with a message. <code>dry-run</code> resolves
   the same caps, prints them in the summary, and uses the thread cap for
   its <code>-j</code> suggestion.</li>
 </ul>

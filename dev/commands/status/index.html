@@ -5918,8 +5918,7 @@ document shape across <code>validate</code>, <code>lint</code>, <code>dry-run</c
 <code>CHECKPOINT</code> envelope instead of reporting <code>Completed: 0</code> and exiting 0 — it
 is not a run that completed nothing, it is a file no run has written yet.
 The wording is shared <strong>verbatim</strong> (the same sentence, no command prefix)
-with <a href="../wait/"><code>wait</code></a>: <code>the checkpoint at '…' is empty — no run has
-written its state there</code> (<code>wait</code> keeps its documented no-run exit code <code>4</code>;
+with <a href="../wait/"><code>wait</code></a>: <code>the checkpoint at '…' is empty — no run has written its state there</code> (<code>wait</code> keeps its documented no-run exit code <code>4</code>;
 <code>status</code> exits <code>1</code>).</p>
 <p>The read itself is stat-first and size-capped
 (<code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code>, default 64 MiB): a path that exists but is

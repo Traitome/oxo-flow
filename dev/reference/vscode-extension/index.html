@@ -5527,8 +5527,9 @@ and publishes it to <a href="https://open-vsx.org/">Open VSX</a>.</p>
 <p class="admonition-title">About the VS Code Marketplace</p>
 <p>CI publishes the extension to both marketplaces — the <a href="https://marketplace.visualstudio.com/items?itemName=traitome.oxo-flow">VS Code
 Marketplace</a>
-(<code>VSCE_PAT</code>, live since v0.31.0) and <a href="https://open-vsx.org/">Open VSX</a>
-(<code>OVSX_PAT</code>) — so every VS Code variant is covered:</p>
+(<code>VSCE_PAT</code>, live since v0.23.0, 2026-10-03) and
+<a href="https://open-vsx.org/">Open VSX</a> (<code>OVSX_PAT</code>) — so every VS Code
+variant is covered:</p>
 <ol>
 <li><strong>VS Code Marketplace</strong> — stock VS Code searches it by default.</li>
 <li><strong>Open VSX</strong> — VSCodium, Cursor, Windsurf and most forks search it by
@@ -5573,7 +5574,9 @@ exports) at build time, so the editor can never drift from the engine. It
 covers:</p>
 <ul>
 <li>top-level tables and their properties (<code>[workflow]</code>, <code>[ai]</code>,
-  <code>[wildcard_constraints]</code>, <code>[cluster]</code>, …)</li>
+  <code>[wildcard_constraints]</code>, <code>[cluster]</code>, …) — arrays of tables
+  (<code>[[rules]]</code>, <code>[[sample_groups]]</code>, <code>[[include]]</code>, <code>[[pairs]]</code>, …) insert
+  the <code>[[key]]</code> header, while scalar arrays insert <code>key = [ … ]</code></li>
 <li>every <code>[[rules]]</code> property, with hover documentation for each</li>
 <li>enum values where the schema constrains them (rule <code>checksum</code>, cluster
   <code>backend</code>, config <code>type</code>, …)</li>
@@ -5591,7 +5594,12 @@ Problems-panel diagnostics:</p>
 <li>findings are <strong>anchored to the failing rule's <code>name = "..."</code> line</strong> when
   the CLI reports a rule</li>
 <li>validate errors, lint warnings/best-practice hints, and missing-input
-  warnings are deduplicated across the two commands</li>
+  warnings are deduplicated across the two commands (one missing-input
+  finding per path, carrying the rule and wording of the lint copy)</li>
+<li>if the CLI cannot be launched, the Problems panel shows a <code>CLI_MISSING</code>
+  diagnostic with a <strong>Set CLI executable path</strong> quick fix (one entry per
+  document, not one per command); a CLI run whose output cannot be parsed
+  surfaces as <code>CLI_OUTPUT</code></li>
 <li>trigger on save by default (<code>oxo-flow.diagnosticMode: save</code>); switch to
   <code>type</code> for debounced live diagnostics or <code>off</code> to disable</li>
 </ul>
@@ -5618,7 +5626,8 @@ CLI's structured findings — code, message, rule and hint, parsed from the
 repaired draft is validated again. Only a passing pipeline is written to the
 chosen destination — an invalid generation (including a failed repair) is
 surfaced as an error, the findings and the rejected draft appear in the
-<em>oxo-flow</em> output channel, and the destination file is left untouched.</p>
+<em>oxo-flow</em> output channel (the draft is never included in an issue report),
+and the destination file is left untouched.</p>
 <p>Infrastructure failures are reported as such, not as validation failures: if
 <code>oxo-flow</code> cannot be launched (check <code>oxo-flow.executablePath</code>), the check
 times out, or the draft cannot be staged (read-only directory), generation
@@ -5663,7 +5672,8 @@ command palette): four checklist steps that light up as you go —</p>
 </ol>
 <h2 id="cli-lifecycle-commands">CLI lifecycle commands<a class="headerlink" href="#cli-lifecycle-commands" title="Permanent link">#</a></h2>
 <p>All commands are prefixed <code>oxo-flow:</code> in the command palette; the status bar
-item shows the detected CLI version and opens a quick pick of all of them.
+item shows the detected CLI version and opens a quick pick of all of them
+(the same picker as <code>oxo-flow: Show Commands…</code>).
 <code>.oxoflow</code> editors also get <strong>Run</strong> and <strong>Validate</strong> buttons in the editor
 title bar.</p>
 <table>
@@ -5712,7 +5722,7 @@ title bar.</p>
 </tr>
 <tr>
 <td>Show Run Status</td>
-<td><code>oxo-flow status &lt;checkpoint&gt; --timing</code> (quick pick over checkpoint files)</td>
+<td><code>oxo-flow status &lt;checkpoint&gt; --timing</code> (quick pick over checkpoint files, newest first)</td>
 </tr>
 <tr>
 <td>Clean Outputs…</td>
@@ -5740,7 +5750,11 @@ title bar.</p>
 </tr>
 <tr>
 <td>Report Issue / Suggest Improvement</td>
-<td>opens a pre-filled GitHub issue with sanitized diagnostics (versions, platform, remote, settings, output tail — home paths masked; pipeline content is never attached)</td>
+<td>opens a pre-filled GitHub issue with sanitized diagnostics (versions, platform, remote, settings, output tail — home paths masked; pipeline content is never attached: pipeline/TOML lines and rejected drafts are dropped from the attached tail before the report is built)</td>
+</tr>
+<tr>
+<td>Show Commands…</td>
+<td>opens the same command quick pick as the status bar item</td>
 </tr>
 </tbody>
 </table>
@@ -5748,9 +5762,11 @@ title bar.</p>
 Validate, Lint, Format Document, Show DAG Graph) surface in the command palette only while an
 <code>.oxoflow</code> editor is active, so the palette stays quiet in other files; the
 remaining commands (Resume, Generate with AI, Clean, Status, AI Status,
-Export Schema, Open Docs/Settings, Report Issue, command picker) are always
-available. Long-running operations (validate, lint, clean preview, status,
-AI status) show a progress notification. Error toasts carry a <strong>Report Issue</strong> button that opens the
+Export Schema, Open Docs/Settings, Report Issue, Show Commands…) are always
+available. (<code>oxo-flow: Jump to Rule</code> is an internal entry point used by
+CodeLens/URI links and is hidden from the palette.) Long-running operations
+(validate, lint, clean preview, status, AI status) show a progress
+notification. Error toasts carry a <strong>Report Issue</strong> button that opens the
 report with the error pre-attached.</p>
 <p>Run / Dry Run / Graph execute as <strong>tasks</strong> (<code>type: "oxo-flow"</code>), so they get
 a dedicated terminal panel, re-run support, and <code>tasks.json</code> customization:</p>
@@ -5770,7 +5786,13 @@ a dedicated terminal panel, re-run support, and <code>tasks.json</code> customiz
 <code>oxo-flow template "&lt;description&gt;" --ai -o &lt;file&gt;</code> with <code>extraArgs[0]</code> as
 the description; for <code>apply-repair</code>, the task runs
 <code>oxo-flow run &lt;workflow&gt; --apply-patch &lt;patch&gt; --workdir &lt;workdir&gt;</code> with the
-<code>patch</code> and <code>workdir</code> definition fields.</p>
+<code>patch</code> and <code>workdir</code> definition fields; for <code>graph</code>, <code>format</code> selects the
+<code>-f</code> output format (<code>ascii</code>, <code>dot</code>, <code>dot-clustered</code>, <code>tree</code>, <code>mermaid</code>,
+<code>metro</code>; ASCII is the CLI default). A relative <code>workflow</code> resolves against
+the task's workspace folder (the <code>tasks.json</code> scope) in multi-root
+workspaces, not always the first folder. <code>oxo-flow.autoOpenGraph</code> opens the
+graph only after a successful <code>run</code> task — never after <code>dry-run</code>, <code>graph</code>,
+<code>resume</code>, <code>generate</code>, <code>apply-repair</code>, or the internal <code>clean</code> tasks.</p>
 <h3 id="apply-reviewed-repair-remediation-continuity">Apply Reviewed Repair (remediation continuity)<a class="headerlink" href="#apply-reviewed-repair-remediation-continuity" title="Permanent link">#</a></h3>
 <p><strong>Apply Reviewed Repair…</strong> closes the third surface of the self-healing loop:
 a repair patch a human reviewed — or another surface produced —
@@ -5784,8 +5806,7 @@ reviewed patch is the thing that actually runs, with the same
    (web-created runs) when present, else the pipeline picker.</li>
 <li>Asks for the reviewed patch document — a whole <code>.oxoflow</code> workflow in the
    exact shape the CLI's <code>apply_fix</code> writes (no diff grammar).</li>
-<li>Executes <code>oxo-flow run &lt;workflow&gt; --apply-patch &lt;patch&gt; --workdir
-   &lt;workdir&gt;</code> as a task.</li>
+<li>Executes <code>oxo-flow run &lt;workflow&gt; --apply-patch &lt;patch&gt; --workdir &lt;workdir&gt;</code> as a task.</li>
 </ol>
 <p>The extension shells the CLI binary, so the extension's apply path IS the
 CLI path by construction; the cross-surface parity harness
@@ -5833,7 +5854,7 @@ that would drop rules or sections is refused, never blind-written.</p>
 <tr>
 <td><code>oxo-flow.autoOpenGraph</code></td>
 <td><code>false</code></td>
-<td>Open the DAG graph after a successful run (last picked format, default ASCII)</td>
+<td>Open the DAG graph after a successful <code>run</code> task only (last picked format, default ASCII)</td>
 </tr>
 <tr>
 <td><code>oxo-flow.ai.backend</code></td>
@@ -5843,7 +5864,7 @@ that would drop rules or sections is refused, never blind-written.</p>
 <tr>
 <td><code>oxo-flow.trace</code></td>
 <td><code>false</code></td>
-<td>Log CLI invocations to the <em>oxo-flow</em> output channel</td>
+<td>Log every CLI invocation to the <em>oxo-flow</em> output channel — each spawned CLI command as <code>[cli] …</code> and each task launch as <code>[task] …</code></td>
 </tr>
 </tbody>
 </table>

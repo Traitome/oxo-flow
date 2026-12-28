@@ -6486,8 +6486,7 @@ domain list:</p>
   substring hit: a rule named <code>align</code> with <code>bwa mem … | samtools sort</code>
   grounds on <code>wgs-alignment</code> through its BWA-MEM hint instead of matching
   <code>rnaseq-alignment</code> by accident. Tool hints are scored across <strong>all</strong>
-  matched tools rather than first-tool-wins, so <code>samtools mpileup … |
-  bcftools call</code> lands on <code>variant-calling</code> (a specialised tool outweighs
+  matched tools rather than first-tool-wins, so <code>samtools mpileup … | bcftools call</code> lands on <code>variant-calling</code> (a specialised tool outweighs
   the generic <code>samtools</code> hint), and shared tools use assay context: <code>MACS2</code>
   grounds on <code>atacseq</code> when the rule or workflow names ATAC (<code>atac.bam</code>,
   "ATAC-seq") and on <code>chipseq</code> otherwise; <code>STAR</code> grounds on <code>starsolo</code>
@@ -6505,10 +6504,7 @@ domain list:</p>
   characters or fewer (<code>VEP</code>, <code>STAR</code>, …) match a whole shell token, so
   <code>--native-pair-hmm-threads</code> no longer false-positives <code>VEP</code>; longer names
   (<code>BWA-MEM</code>, <code>GATK HaplotypeCaller</code>, …) still match as substrings. The
-  builtin tool table includes the GATK best-practice steps (<code>GATK
-  MarkDuplicates</code>, <code>GATK BaseRecalibrator</code>, <code>GATK ApplyBQSR</code>, <code>GATK
-  CombineGVCFs</code>, <code>GATK GenotypeGVCFs</code>, <code>GATK VariantRecalibrator</code>, <code>GATK
-  ApplyVQSR</code>).</li>
+  builtin tool table includes the GATK best-practice steps (<code>GATK MarkDuplicates</code>, <code>GATK BaseRecalibrator</code>, <code>GATK ApplyBQSR</code>, <code>GATK CombineGVCFs</code>, <code>GATK GenotypeGVCFs</code>, <code>GATK VariantRecalibrator</code>, <code>GATK ApplyVQSR</code>).</li>
 <li><strong>Domain-filtered skill matches.</strong> A rule's skills are limited to its own
   domain family (with related-family groups such as
   <code>read-qc</code>/<code>read-alignment</code>), so <code>base_recalibration</code> no longer attaches
@@ -7036,8 +7032,7 @@ in one scratch tree inside the project.</p>
   path and transcript (issue #1697) — every assistant answer actually
   exchanged is archived in order (issue #1736): <code>[system, user, assistant]</code>
   for normal <code>explain</code>, <code>recover</code>, <code>validate --ai</code>, <code>lint --ai</code>,
-  <code>dry-run --ai</code>, and <code>debug --ai</code>; <code>[system, user, assistant, user,
-  assistant]</code> for the explain retry-success and recover corrective paths.</li>
+  <code>dry-run --ai</code>, and <code>debug --ai</code>; <code>[system, user, assistant, user, assistant]</code> for the explain retry-success and recover corrective paths.</li>
 <li><strong>Writes are crash-safe.</strong> Each session is serialized to a temp sibling in
   the same directory and atomically renamed into place, so a concurrent
   reader (or <code>oxo-flow ai</code> status scan) always sees a complete JSON document,
@@ -7336,8 +7331,7 @@ the type gate (no subprocess rerun, because nothing has executed yet).</p>
    skipped, failed rules re-run). The rerun outcome is narrated with the
    stable <code>REPAIR_RERUN_SUCCEEDED</code> / <code>REPAIR_RERUN_FAILED</code> /
    <code>REPAIR_RERUN_SKIPPED</code> prefixes and recorded in the checkpoint's
-   <code>repair_record</code> (<code>{applied, session_id, rerun_attempted, rerun_succeeded,
-   detail, timestamp}</code>); a rerun that completes the workflow exits 0, a
+   <code>repair_record</code> (<code>{applied, session_id, rerun_attempted, rerun_succeeded, detail, timestamp}</code>); a rerun that completes the workflow exits 0, a
    failed one keeps the ordinary failure path. The rerun carries
    <code>--no-ai-recover</code>, so it can never start another repair cycle — the
    <code>REPAIR_*</code> prefixes are a machine-readable contract, never reworded</li>
@@ -7356,8 +7350,7 @@ the type gate (no subprocess rerun, because nothing has executed yet).</p>
 </ol>
 <h3 id="reviewed-patch-repair-run-apply-patch">Reviewed-patch repair (<code>run --apply-patch</code>)<a class="headerlink" href="#reviewed-patch-repair-run-apply-patch" title="Permanent link">#</a></h3>
 <p>The applied/verified/audited contract above is <strong>surface-agnostic</strong>: the fix
-does not have to come from the model. <code>oxo-flow run workflow.oxoflow
---apply-patch reviewed.oxoflow</code> supplies a complete, already-repaired workflow
+does not have to come from the model. <code>oxo-flow run workflow.oxoflow --apply-patch reviewed.oxoflow</code> supplies a complete, already-repaired workflow
 document (not a diff) and routes it through the <em>same</em> apply path — the same
 <code>validate_fix</code> shape gate, the same archive + <code>.bak</code>, the same atomic write,
 the same ONE bounded verification rerun, and the same checkpoint

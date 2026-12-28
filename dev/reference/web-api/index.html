@@ -7535,8 +7535,7 @@ answers the dedicated <code>400 INVALID_SIGNATURE_SCHEME</code>.</p>
   409 is the documented user-facing contract for a duplicate or invalid
   account.</li>
 <li>A cancel that cannot resolve its persisted cluster row reports the
-  generic reason <code>cluster resolution failed; the remote job could not be
-  signalled</code> in <code>unresolved_jobs[].reason</code>; the driver error is logged
+  generic reason <code>cluster resolution failed; the remote job could not be signalled</code> in <code>unresolved_jobs[].reason</code>; the driver error is logged
   server-side only.</li>
 <li>A local cancel whose persisted PID cannot be read (storage error) is not a
   500: the cancel proceeds and reports <code>cluster_id: ""</code> with reason
@@ -8102,10 +8101,7 @@ The policy is explicit and tested:</p>
 </ul>
 <p>List and search routes FILTER with the predicate; read/write routes answer
 <code>404</code> — never <code>403</code> — when it returns false, so the existence of another
-tenant's pipeline cannot be probed. Covered paths: <code>GET
-/api/pipelines</code>, <code>POST /api/pipelines/search</code>, <code>GET</code>/<code>PUT</code>/<code>DELETE
-/api/pipelines/{id}</code>, both revision routes, rollback, fork, share, <code>POST
-/api/runs</code> with a <code>pipeline_id</code>, <code>POST /api/ai/optimize</code> with a
+tenant's pipeline cannot be probed. Covered paths: <code>GET /api/pipelines</code>, <code>POST /api/pipelines/search</code>, <code>GET</code>/<code>PUT</code>/<code>DELETE /api/pipelines/{id}</code>, both revision routes, rollback, fork, share, <code>POST /api/runs</code> with a <code>pipeline_id</code>, <code>POST /api/ai/optimize</code> with a
 <code>pipeline_id</code>, and <code>POST /api/pipelines/diff</code>/<code>export</code> when they resolve
 saved ids. Every read/write path above that answers 404 uses the same body —
 <code>{"code": "NOT_FOUND", "message": "Pipeline {id} not found", ...}</code> — built by
@@ -8239,8 +8235,7 @@ contributed by a staged include keeps the stable
 <p>Admission also runs the CLI's plan-time <a href="../glossary/#diagnostic-codes">E005</a> undefined-config gate: a rule that references an undefined
 <code>{config.&lt;key&gt;}</code> — in its command, <code>script</code>, input/output/log paths,
 <code>output_pattern</code>, <code>benchmark</code>, a hook, a <code>when</code> condition, or an environment
-spec field (inline <code>environment</code>, <code>[env_groups.&lt;name&gt;]</code>, <code>[defaults]
-environment</code>; issue #1718) — is rejected
+spec field (inline <code>environment</code>, <code>[env_groups.&lt;name&gt;]</code>, <code>[defaults] environment</code>; issue #1718) — is rejected
 before any run row is written, with the same
 <code>400 {"code":"RUN_ERROR","message":"workflow references undefined config variables …"}</code>
 the CLI <code>run</code>/<code>dry-run</code> preflight produces. The gate evaluates the
@@ -8497,16 +8492,13 @@ assets are ignored.</p>
   web layer never bypasses it). There is no separate <code>lock_file</code> field.</li>
 <li><code>config_overrides</code> (array of strings, optional) passes CLI config
   overrides through to the spawned run as <code>--arg=KEY=VALUE</code> entries. Each
-  entry must be a non-empty <code>KEY=VALUE</code> string (<code>400
-  INVALID_CONFIG_OVERRIDE</code> otherwise). Overrides are resolved through the
+  entry must be a non-empty <code>KEY=VALUE</code> string (<code>400 INVALID_CONFIG_OVERRIDE</code> otherwise). Overrides are resolved through the
   shared <code>oxo-flow-core::config</code> resolver and applied to the admission graph
   itself before the DAG is built and <code>validate_workflow_types</code> runs, so the
   typed-admission check sees the same resolved workflow the spawned CLI
   executes. The spawned CLI additionally enforces unknown keys
   (it <strong>warns on unknown keys</strong>, which change nothing) and <strong>hard-fails on an
-  invalid value for a declared key</strong> (e.g. <code>config 'min_quality' expects an
-  integer</code>); those validation failures now also surface at admission as <code>400
-  RUN_ERROR</code>. Override values containing shell metacharacters (<code>$</code>, backticks,
+  invalid value for a declared key</strong> (e.g. <code>config 'min_quality' expects an integer</code>); those validation failures now also surface at admission as <code>400 RUN_ERROR</code>. Override values containing shell metacharacters (<code>$</code>, backticks,
   <code>;</code>, <code>|</code>, <code>&amp;</code>, <code>&lt;</code>, <code>&gt;</code>, <code>\</code>, <code>#</code>, or control characters such as newlines
   and tabs) are rejected at that same shared boundary as <code>400 RUN_ERROR</code>
   before any run row is written; spaces, apostrophes, ordinary quotes, and
@@ -8761,8 +8753,7 @@ keep their checkpoint state, so the plan lists them in <code>will_skip</code>
 regardless of <code>skip_succeeded</code> (advisory: strict verification may still
 re-run a listed rule). A <code>from_rule</code> naming a rule not in the DAG is
 rejected <strong>before</strong> any run row is inserted or CLI spawned:
-<code>400 {"code": "RULE_NOT_FOUND", "message": "from_rule '&lt;name&gt;' is not a rule
-in the workflow this run executed — nothing was spawned"}</code>. The match is
+<code>400 {"code": "RULE_NOT_FOUND", "message": "from_rule '&lt;name&gt;' is not a rule in the workflow this run executed — nothing was spawned"}</code>. The match is
 exact — a prefix is not expanded.</p>
 <p>The spawned CLI also carries <code>--verify-outputs</code>: a retry is a
 continuation of the predecessor run, so every completed rule the plan reuses
@@ -8824,8 +8815,7 @@ retry.</p>
 <p>The request is a REAL run and pays the same budgets as create/retry: the run
 rate limiter, the durable quota admission (width 1, like a retry — the
 verification rerun spawns without <code>-j</code>; see <a href="#quota">Quota</a>), and the atomic
-workdir/pipeline claim (a second live run on the same workdir answers <code>409
-RUN_NOT_TERMINAL</code>).
+workdir/pipeline claim (a second live run on the same workdir answers <code>409 RUN_NOT_TERMINAL</code>).
 It continues the predecessor run's workdir — the third and last path allowed
 to do so, alongside retry and resume-checkpoint — because the CLI apply path's
 verification rerun is checkpoint-driven. The audit middleware records the
@@ -8841,8 +8831,7 @@ mutation with <strong>required</strong> durability (same class as retry/cancel).
 <p>The <code>REPAIR_APPLIED</code> / <code>REPAIR_RERUN_*</code> outcome is produced <strong>during</strong> the
 spawned run (the verification rerun executes real rules), so this endpoint
 returns the new run handle; read the record with the GET below once the run
-goes terminal. Errors: <code>404 NOT_FOUND</code> (unknown/foreign run), <code>409
-RUN_NOT_TERMINAL</code> (run still active, or another run is live on its
+goes terminal. Errors: <code>404 NOT_FOUND</code> (unknown/foreign run), <code>409 RUN_NOT_TERMINAL</code> (run still active, or another run is live on its
 workdir/pipeline), <code>409 RUN_NOT_FAILED</code> (a completed/cancelled run has
 nothing to repair — the patch applies only to a failed re-attempt; retry the
 run first if a repair is genuinely wanted), <code>404 NO_WORKDIR</code> (legacy row
@@ -9117,8 +9106,7 @@ first <code>limit</code> Bioconda entries. <code>/api/knowledge/skills</code> to
 query and ranks matches (rare terms first); an empty or unmatched <code>q</code>
 returns an empty <code>skills</code> array — <code>total</code> is always the full catalog
 size, not the hit count.</p>
-<p>The translate endpoints take <code>{ "intent": "&lt;natural-language description&gt;",
-"context": { "data_analysis_id": "&lt;uuid&gt;" } }</code> — <code>intent</code> is REQUIRED (sending
+<p>The translate endpoints take <code>{ "intent": "&lt;natural-language description&gt;", "context": { "data_analysis_id": "&lt;uuid&gt;" } }</code> — <code>intent</code> is REQUIRED (sending
 only a <code>prompt</code> field fails deserialization); <code>context</code> is optional.</p>
 <p>Provider construction happens on the request path. If the provider's
 timeout-bearing HTTP client cannot be initialized at runtime (a TLS/transport
@@ -9419,8 +9407,7 @@ configuration tier and every runtime update. While it is set:</p>
   <code>api_key</code> — applying to the live registry is its only effect; the CLI
   config file keeps its provider, endpoint, model, and credential and only
   its sampling <code>temperature</code> is persisted, issue #1785) returns
-  <code>409 AI_DISABLED_BY_ENV</code> with the standard <code>{code, message, detail,
-  suggestion}</code> shape.</li>
+  <code>409 AI_DISABLED_BY_ENV</code> with the standard <code>{code, message, detail, suggestion}</code> shape.</li>
 <li><code>PUT /api/ai/config/server</code> and <code>PUT /api/ai/config/user</code> still persist
   the row and return <code>200</code> with <code>applied_to_runtime: false</code> (provided the
   save satisfies the blank-key contract above — a key-requiring provider
@@ -9442,8 +9429,7 @@ configuration tier and every runtime update. While it is set:</p>
   <code>503 AI_NOT_CONFIGURED</code>.</li>
 </ul>
 <p>Lifting the pin requires restarting the server without the variable (or
-with a provider name); runtime-only configuration saves (<code>POST
-/api/ai/config</code>) are rejected, not queued, while it is set.</p>
+with a provider name); runtime-only configuration saves (<code>POST /api/ai/config</code>) are rejected, not queued, while it is set.</p>
 <h3 id="the-cli-config-file-is-never-rewritten-by-web-configuration">The CLI config file is never rewritten by web configuration<a class="headerlink" href="#the-cli-config-file-is-never-rewritten-by-web-configuration" title="Permanent link">#</a></h3>
 <p>The web server owns sampling configuration in its own tiers (DB rows,
 the platform config file, environment) but never the CLI config file
@@ -10422,8 +10408,7 @@ the remote host's controls.</p>
 </span><span id="__span-84-4"><a id="__codelineno-84-4" name="__codelineno-84-4" href="#__codelineno-84-4"></a>POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (admin-only outside personal mode)
 </span></code></pre></div>
 The stored <code>ssh_key</code> is a secret: it is never returned by any
-response (including the upsert echo) — clients see <code>ssh_key_set: true |
-false</code> instead. When <code>OXO_FLOW_MASTER_KEY</code> is set, the key is sealed at
+response (including the upsert echo) — clients see <code>ssh_key_set: true | false</code> instead. When <code>OXO_FLOW_MASTER_KEY</code> is set, the key is sealed at
 rest with the same AES-256-GCM scheme as AI provider keys; without it, the
 database stores plaintext compatibility-mode rows.
 <code>ssh_key</code> accepts a <strong>path or key material</strong>: material is written to a

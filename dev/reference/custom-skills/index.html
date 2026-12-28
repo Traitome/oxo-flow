@@ -5620,8 +5620,7 @@ be reachable over HTTP (stdio servers are not supported).</p>
   it never authorizes auto-execution (a hostile server can claim it
   for an effectful tool).</li>
 <li><strong>Every MCP tool invocation is refused unless a human approves that
-  specific call</strong> — the AI prompts on the terminal (<code>Allow execution?
-  [y/N]</code>); non-interactive sessions (CI, redirected stdin, the web
+  specific call</strong> — the AI prompts on the terminal (<code>Allow execution? [y/N]</code>); non-interactive sessions (CI, redirected stdin, the web
   server surfaces) always refuse.</li>
 </ul>
 <p>Outbound network egress from a built-in tool is gated the same way. A

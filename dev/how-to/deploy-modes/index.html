@@ -6074,8 +6074,7 @@ AppArmor profile rather than relaxing the host-wide sysctl:</p>
 </span></code></pre></div>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>sudo<span class="w"> </span>apparmor_parser<span class="w"> </span>-r<span class="w"> </span>/etc/apparmor.d/oxo-flow-userns
 </span></code></pre></div>
-<p>The server probes the exact <code>unshare --user --map-root-user --pid --fork
---mount-proc --kill-child=SIGTERM -- true</code> invocation before the first run
+<p>The server probes the exact <code>unshare --user --map-root-user --pid --fork --mount-proc --kill-child=SIGTERM -- true</code> invocation before the first run
 and caches a successful verdict; a failed probe is retried on the next
 spawn. If the mode cannot be installed, the spawn is refused
 with the remediation named — it never silently runs unisolated. All modes

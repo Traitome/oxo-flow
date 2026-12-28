@@ -6538,8 +6538,7 @@ much completed work stays protected.</p>
 <p><strong>Use caching</strong>: a rule with <code>cache_key</code> reuses its outputs from the
    content cache when the key, inputs, outputs, and rendered command hash
    identically to a previous run — bump the key when a dependency's
-   behavior changes without touching the declared inputs. (<code>pipe =
-   true</code> selects <code>staging_mode = "stream_fifo"</code> for remote inputs —
+   behavior changes without touching the declared inputs. (<code>pipe = true</code> selects <code>staging_mode = "stream_fifo"</code> for remote inputs —
    real FIFO streaming; <code>format_hint</code> is still a no-op and <code>lint</code>
    flags it with W038.)</p>
 </li>

@@ -5584,8 +5584,7 @@ missing or deleted <code>audit_chain_head</code> row is a structural failure, no
 offline finding: the web verify endpoint answers fail-closed <code>500 DB_ERROR</code>
 (and audited writes also fail), while an export document without a <code>head</code>
 field is malformed input (<code>AUDIT_EXPORT_INVALID</code>, exit 4).</p>
-<p>Audit rows are deleted when their user account is deleted (<code>ON DELETE
-CASCADE</code>), while chain events are immutable. Verification then reports
+<p>Audit rows are deleted when their user account is deleted (<code>ON DELETE CASCADE</code>), while chain events are immutable. Verification then reports
 <code>MISSING_LOG_ROW</code> for those rows — an intentional, reviewable signal that the
 mutable trail shrank; correlate it with the account-deletion audit record.</p>
 

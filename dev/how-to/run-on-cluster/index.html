@@ -5966,8 +5966,7 @@ cloud backends, and labels the flat glob as a manual fallback. Flat/single-rule
 plans keep the plain <code>Submit with:</code> hint.</p>
 <p>All cluster-routed surfaces share the same plan gates (issue #1659):
 <code>run --profile</code>, <code>cluster submit</code> (a real submit and <code>--dry-run</code> — refused
-before the output directory/<code>logs/</code>/script/wrapper is written), and <code>dry-run
---profile</code> when the profile routes to a cluster (non-runnable, non-zero,
+before the output directory/<code>logs/</code>/script/wrapper is written), and <code>dry-run --profile</code> when the profile routes to a cluster (non-runnable, non-zero,
 <code>kind: "cluster_plan_gate"</code> entries in JSON <code>blocked</code>, no <code>To execute:</code>
 hint). A plan whose runnable rules declare <code>checkpoint = true</code>,
 <code>localrule = true</code>, or <code>scratch = true</code> is refused with the same actionable
@@ -6444,8 +6443,7 @@ for the first instance is:</p>
 the scripts are written, exactly as they do for <code>run</code>, so a 3-sample scatter
 produces <code>align_batch_S1.sh</code>, <code>align_batch_S2.sh</code>, and <code>align_batch_S3.sh</code>
 with concrete paths in each. The instance names match the ones <code>dry-run</code>
-plans, so a script maps back to a planned rule by name. The <code>sh -c '…' sh
-'&lt;command&gt;'</code> tail is the bash shim described under
+plans, so a script maps back to a planned rule by name. The <code>sh -c '…' sh '&lt;command&gt;'</code> tail is the bash shim described under
 <a href="#environment-wrapping">Environment Wrapping</a>, and <code>singularity</code> is
 substituted when <code>apptainer</code> is absent.</p>
 <p>Note the workdir pinning at the top of each script (<code>--chdir</code> / <code>cd</code> /
@@ -6710,8 +6708,7 @@ the terminal error names the original failed rule and — only when the
 accounting store reported one — its scheduler exit code; when no rule
 remains pending (for example the failed rule's dependents were
 recorded blocked and every rule is terminal), the driver ends from
-its settled records and the CLI exits with the generic <code>workflow
-execution failed</code> error. Either way the <code>--json</code> summary reports the
+its settled records and the CLI exits with the generic <code>workflow execution failed</code> error. Either way the <code>--json</code> summary reports the
 settled counts and the <code>workflow_failed</code> webhook fires. The cluster path
 uses the same counting contract as the local executor: blocked dependents
 are counted in <code>results.blocked</code> and mirrored into their primary bucket
@@ -6746,8 +6743,7 @@ never cancels either way — mark salvageable steps <code>required = false</code
 (best-effort QC, optional per-sample stages) when their failure
 should leave the exit code at 0: the failure is recorded, the run
 exits 0 with the failures listed, and re-running with <code>resume</code> (the
-standalone command that takes a checkpoint path) or <code>run
---resume-failed</code> re-queues what failed.</p>
+standalone command that takes a checkpoint path) or <code>run --resume-failed</code> re-queues what failed.</p>
 </div>
 <div class="admonition note">
 <p class="admonition-title">Submission failure semantics</p>
@@ -6759,8 +6755,7 @@ any of those writes fails — full disk, permissions, a directory in
 place of a file — the driver cancels every accepted scheduler job and
 fails the run with the scheduler id(s) named in the error. When the
 cancel itself cannot be confirmed, the error says so explicitly
-(<code>failed to cancel N scheduler job(s) — they may still be running:
-&lt;ids&gt;</code>) and never reports those jobs as cancelled; cancel them
+(<code>failed to cancel N scheduler job(s) — they may still be running: &lt;ids&gt;</code>) and never reports those jobs as cancelled; cancel them
 manually before re-running. Array submissions follow the same rule:
 elements are registered before the bookkeeping writes, and a failed
 registration cancels the whole array through its base id.</p>
@@ -6942,8 +6937,7 @@ never a pass: local verification reports it as a missing declared output
 pretending to know a fresh run's runtime-created links in advance:</p>
 <ul>
 <li><code>validate</code> (stderr and JSON <code>warnings[]</code>), <code>lint</code> (when given the workflow
-  directory; JSON <code>diagnostics</code>), and <code>dry-run</code> (stderr <code>Output symlink
-  warnings:</code> block and additive JSON <code>output_symlink_warnings[]</code>) inspect
+  directory; JSON <code>diagnostics</code>), and <code>dry-run</code> (stderr <code>Output symlink warnings:</code> block and additive JSON <code>output_symlink_warnings[]</code>) inspect
   concrete declared output paths that already exist under the workflow /
   workdir base and warn with <a href="../../reference/glossary/#diagnostic-codes"><code>W046</code></a>
   when one is an absolute/<code>..</code> symlink. Web <code>POST /api/pipelines/validate</code>
@@ -7031,9 +7025,7 @@ settling finished jobs from the scheduler's accounting store:</p>
 <code>-b</code> flag if given, then <code>$OXO_FLOW_CLUSTER_BACKEND</code>, then <code>slurm</code>. On a
 SLURM site you never type <code>-b</code>; on a PBS site set the environment variable
 once (<code>export OXO_FLOW_CLUSTER_BACKEND=pbs</code>). An explicit-but-typoed value
-is still rejected outright (<code>unknown cluster backend '…' — expected slurm,
-pbs, sge, lsf, kubernetes (k8s), aws-batch, gcp-batch, or tencent-batch
-(Tencent Cloud BatchCompute)</code>) — the default never swallows a bad name.</p>
+is still rejected outright (<code>unknown cluster backend '…' — expected slurm, pbs, sge, lsf, kubernetes (k8s), aws-batch, gcp-batch, or tencent-batch (Tencent Cloud BatchCompute)</code>) — the default never swallows a bad name.</p>
 <h3 id="resource-ledger-and-scheduler-limits">Resource ledger and scheduler limits<a class="headerlink" href="#resource-ledger-and-scheduler-limits" title="Permanent link">#</a></h3>
 <p><code>oxo-flow report --run &lt;DIR&gt; --resource-ledger</code> turns the stored accounting
 records into the normalized <code>oxo-flow.resource-ledger/v1</code> document (JSON or
@@ -7119,8 +7111,7 @@ number in the ledger can be traced back to a raw field.</p>
   from that same grammar. Price a cluster budget with <code>gb_second_rate</code>
   (<code>MaxRSS</code> × wall time) when short rules must be counted (see
   <a href="../resource-tuning/#cost-budgets-max_cost">Cost budgets</a>).</li>
-<li><strong>Reconcile with an independent export.</strong> <code>--resource-ledger --acct
-  &lt;sacct.csv&gt;</code> (JSON only — CSV has no reconciliation columns, so
+<li><strong>Reconcile with an independent export.</strong> <code>--resource-ledger --acct &lt;sacct.csv&gt;</code> (JSON only — CSV has no reconciliation columns, so
   <code>-f csv</code> + <code>--acct</code> fails closed as a usage error) reduces the CSV to the rules that executed in this run (a
   whole-account <code>sacct -a</code> export's unrelated jobs are ignored and counted
   in the source note), aggregates each remaining rule's latest submission
@@ -7169,8 +7160,7 @@ scripts and submission argv are byte-identical to previous releases.</p>
 </span><span id="__span-19-8"><a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a><span class="n">fallback</span><span class="w">   </span><span class="o">=</span><span class="w"> </span><span class="s2">"profile-partition"</span><span class="w">       </span><span class="c1"># or "fail" / "scheduler"</span>
 </span></code></pre></div>
 <p>Before each submission the engine runs the backend's read-only node probe
-(SLURM <code>scontrol show node -o</code>; PBS/TORQUE <code>pbsnodes -a</code>; SGE <code>qhost -q -F
--st</code> with <code>-q -F</code> fallback; LSF <code>bhosts</code>/<code>lshosts</code>/<code>lsload</code>/<code>bqueues</code>),
+(SLURM <code>scontrol show node -o</code>; PBS/TORQUE <code>pbsnodes -a</code>; SGE <code>qhost -q -F -st</code> with <code>-q -F</code> fallback; LSF <code>bhosts</code>/<code>lshosts</code>/<code>lsload</code>/<code>bqueues</code>),
 rejects unusable node states (SLURM only base IDLE/MIXED/ALLOCATED, with
 optional safe flags DYNAMIC/DYNAMIC_NORM/CLOUD; PBS/TORQUE
 down/offline/stale/unknown/...; SGE disabled/suspended/alarm/unknown/error
@@ -7350,10 +7340,8 @@ provenance) before submission, and are registered for their settle-time
 <code>on_success</code> / <code>on_failure</code> hooks like declared rules. The zero-match warning, required-failure
 cancel/<code>--keep-going</code> behavior, and failure attribution match the local
 path: consumers left uninstantiated by a failed producer appear as
-structured entries in the "Failed rules:" block (<code>not instantiated —
-output_pattern producer '&lt;template&gt;' failed</code>), and a discovery scan error
-fails the producer instance with a synthetic failed record. (<code>checkpoint =
-true</code> re-entry remains local-only and is rejected at plan time.)</p>
+structured entries in the "Failed rules:" block (<code>not instantiated — output_pattern producer '&lt;template&gt;' failed</code>), and a discovery scan error
+fails the producer instance with a synthetic failed record. (<code>checkpoint = true</code> re-entry remains local-only and is rejected at plan time.)</p>
 <p><code>--keep-going</code> / <code>-k</code> <strong>is</strong> honored on the cluster path.
 It gates exactly one decision — what a <code>required = true</code> rule's failure
 does to in-flight work:</p>

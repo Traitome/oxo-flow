@@ -5897,10 +5897,7 @@ label ("Retry unchanged") for the same reason — their <code>suggestion</code> 
 likewise prose, not an applicable mutation — but they render no
 "Suggested fix (apply manually)" caption.</p>
 <p>Regression coverage: <code>frontend/e2e/monitor-apply-retry.spec.ts</code>
-(<code>advisory fix is displayed and Retry unchanged sends only the retry
-request</code>, <code>no repair payload: no suggestion block, Retry unchanged still
-sends no repair request</code>, <code>alert card action is relabelled Retry unchanged
-without the manual-fix caption</code>) asserts the displayed payload is shown as
+(<code>advisory fix is displayed and Retry unchanged sends only the retry request</code>, <code>no repair payload: no suggestion block, Retry unchanged still sends no repair request</code>, <code>alert card action is relabelled Retry unchanged without the manual-fix caption</code>) asserts the displayed payload is shown as
 advisory, the alert card carries only the action relabel (no manual-fix
 caption), and the retry POST is the only mutation sent.</p>
 <h2 id="extending-the-pattern-library">Extending the Pattern Library<a class="headerlink" href="#extending-the-pattern-library" title="Permanent link">#</a></h2>

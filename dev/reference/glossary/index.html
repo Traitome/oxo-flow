@@ -6835,8 +6835,7 @@
 in the checkpoint. On every run the engine compares the stored fingerprint
 against the current state to decide whether a completed rule can be skipped
 or must re-execute. The checkpoint also stores per-field digests of the rule
-definition, so a mismatch names the changed field (<code>rule definition changed:
-&lt;rule&gt; (environment: a.sif → b.sif)</code>); a local singularity image is identified
+definition, so a mismatch names the changed field (<code>rule definition changed: &lt;rule&gt; (environment: a.sif → b.sif)</code>); a local singularity image is identified
 by canonical path, size, and mtime rather than by the path text (issue #1719).</p>
 <hr />
 <h3 id="tombstone">Tombstone<a class="headerlink" href="#tombstone" title="Permanent link">#</a></h3>
@@ -6861,9 +6860,7 @@ invalidation re-executes the rule. See
 <a href="../../commands/status/#orphaned-completions">Orphaned completions</a>.</p>
 <hr />
 <h3 id="optional-rule">Optional rule<a class="headerlink" href="#optional-rule" title="Permanent link">#</a></h3>
-<p>A rule whose declared inputs may be absent without failing the run. <code>optional
-= true</code> skips the rule when <strong>any</strong> declared input is missing; <code>optional =
-"any"</code> (the alternative-input pattern) runs when <strong>at least one</strong> declared
+<p>A rule whose declared inputs may be absent without failing the run. <code>optional = true</code> skips the rule when <strong>any</strong> declared input is missing; <code>optional = "any"</code> (the alternative-input pattern) runs when <strong>at least one</strong> declared
 input exists and skips only when none do. A skipped optional rule produces no
 outputs, so non-optional dependents that need those outputs are blocked
 instead of executing on missing files. Plan-time classification (<code>dry-run</code>,
@@ -6936,8 +6933,7 @@ skipped optional rule is a successful skip when nothing required depends on
 it; if a required (<code>required = true</code>)
 non-optional dependent is blocked directly or transitively (including through
 a <code>required = false</code> blocked intermediate) because an optional upstream was
-skipped for missing inputs, the run fails (exit code 1, <code>--json</code> <code>status:
-"failed"</code>, each blocked required rule persisted as failed) rather than
+skipped for missing inputs, the run fails (exit code 1, <code>--json</code> <code>status: "failed"</code>, each blocked required rule persisted as failed) rather than
 reporting <code>completed</code>. <code>dry-run</code> mirrors that verdict with a non-runnable
 plan carrying <code>code: "OPTIONAL_DEPENDENCY"</code> / <code>kind: "optional_dependency"</code>
 in <code>blocked</code>. A <code>required = false</code> dependent stays best-effort and
@@ -7157,8 +7153,7 @@ demand.</p>
 <p>A canonical <code>oxo-flow.lock</code> document (format <code>oxo-flow.lock/v1</code>) written by
 <code>oxo-flow lock</code> that pins the workflow content/resolved hashes, the
 metadata-contract digest, the <code>[config]</code> snapshot, the include graph, and
-each rule's environment identity plus declared software. <code>oxo-flow lock
---check</code> verifies it in CI; <code>run --locked</code> or <code>[engine] locked = true</code>
+each rule's environment identity plus declared software. <code>oxo-flow lock --check</code> verifies it in CI; <code>run --locked</code> or <code>[engine] locked = true</code>
 fails a run closed on drift before any rule executes. A lock is evidence of
 declared inputs, not bitwise reproducibility — it never pulls images or
 solves packages. See <a href="../../commands/lock/"><code>lock</code></a>.</p>
@@ -7236,8 +7231,7 @@ schedulers only; cloud backends and static <code>cluster submit</code> reject it
 <h3 id="placement-decision-and-source">Placement decision and source<a class="headerlink" href="#placement-decision-and-source" title="Permanent link">#</a></h3>
 <p>The observable record of a placement choice:
 <code>{partition, node, source, strategy?, fallback_reason?}</code>, written to
-<code>status.json</code>, <code>events.jsonl</code> (including <code>PLACEMENT_FALLBACK</code>), <code>cluster
-status</code>, and checkpoint <code>rule_runs.&lt;rule&gt;.placement</code>. Such records exist
+<code>status.json</code>, <code>events.jsonl</code> (including <code>PLACEMENT_FALLBACK</code>), <code>cluster status</code>, and checkpoint <code>rule_runs.&lt;rule&gt;.placement</code>. Such records exist
 only for runs with a configured <code>[cluster.placement]</code> policy; when placement
 is off no placement object is emitted and no <code>rule-partition</code> /
 <code>profile-partition</code> / <code>scheduler</code> source is recorded. <code>node</code> is

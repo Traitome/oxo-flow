@@ -5666,8 +5666,7 @@ environment's <code>HOME</code> (rule shells always inherit it) — and classifi
 substituted path: bound inside the workdir it passes, anything else fails
 with E011. A binding whose value itself expands (<code>$...</code>, backticks, <code>~</code>)
 or an unset <code>HOME</code> cannot be proven and fails closed. Other variables keep
-the documented relative-operand treatment (<code>scratch=$(mktemp -d); rm -rf
-"$scratch"</code> stays allowed): a variable assigned in the same shell expands
+the documented relative-operand treatment (<code>scratch=$(mktemp -d); rm -rf "$scratch"</code> stays allowed): a variable assigned in the same shell expands
 to a workdir-relative path there, and a name that is neither bound in the
 command nor resolvable from the environment (envvars/passthrough supply,
 or a typo) is allowed but logged as a loud warning naming the variable —
@@ -5687,15 +5686,7 @@ and the local <code>run</code>/<code>dry-run</code> gates are the only carriers 
 <code>submit</code>/<code>--profile</code> job scripts keep the strict outside-workdir gate.</p>
 <p>Two unbalanced trap shapes are repaired rather than rejected. In the
 single-quoted trap idiom <code>trap 'rm -rf "$D"' EXIT</code>, the closing apostrophe
-rides along inside the captured operand (<code>"..." ' — five quote characters,
-odd parity). In the symmetric double-quoted form —</code>trap "rm -rf $SCRATCH" EXIT<code>or</code>trap "rm -rf ${SCRATCH}" EXIT<code>— the closing double quote rides into the
-last captured operand token. When exactly one token carries that stray trailing
-quote and the other quote kind's parity is intact, the trailing quote is
-stripped and the operands are judged normally: in-workdir targets pass (for
-example</code>trap 'rm -rf "$WORKDIR/interim"' EXIT<code>inside the workdir) and
-outside-workdir targets fail with the usual outside-the-workdir error. Bare
-variables such as</code>$D<code>and</code>$SCRATCH<code>remain trusted as relative operands per
-the parser's existing convention, so</code>trap "rm -rf '$D'" EXIT` also repairs to
+rides along inside the captured operand (<code>"..." ' — five quote characters, odd parity). In the symmetric double-quoted form —</code>trap "rm -rf $SCRATCH" EXIT<code>or</code>trap "rm -rf ${SCRATCH}" EXIT<code>— the closing double quote rides into the last captured operand token. When exactly one token carries that stray trailing quote and the other quote kind's parity is intact, the trailing quote is stripped and the operands are judged normally: in-workdir targets pass (for example</code>trap 'rm -rf "$WORKDIR/interim"' EXIT<code>inside the workdir) and outside-workdir targets fail with the usual outside-the-workdir error. Bare variables such as</code>$D<code>and</code>$SCRATCH<code>remain trusted as relative operands per the parser's existing convention, so</code>trap "rm -rf '$D'" EXIT` also repairs to
 a relative operand. Any other unbalanced shape (two trailing quotes of one
 kind, both quote kinds odd, a quote mid-token, or any unrepairable form) still
 fails closed, with the error's suggestion naming the stray quote so the fix is

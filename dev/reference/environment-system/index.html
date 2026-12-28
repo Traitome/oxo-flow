@@ -6038,8 +6038,7 @@ or rename it, build the suffixed env, or drop <code>--skip-env-setup</code>.</p>
 <div class="admonition note">
 <p class="admonition-title">The container <code>&lt;bash shim&gt;</code></p>
 <p>Both container backends hand the rule's command to the image's shell as
-<code>sh -c 'if command -v bash &gt;/dev/null 2&gt;&amp;1; then exec bash -c "$1"; else
-exec sh -c "$1"; fi' sh '&lt;command&gt;'</code>. The image's entrypoint shell runs
+<code>sh -c 'if command -v bash &gt;/dev/null 2&gt;&amp;1; then exec bash -c "$1"; else exec sh -c "$1"; fi' sh '&lt;command&gt;'</code>. The image's entrypoint shell runs
 first, and it is often a minimal <code>sh</code> that cannot execute multi-line or
 <code>pipefail</code>-using scripts — the shim re-execs bash whenever the image
 ships it, and falls back to <code>sh</code> when it does not.</p>
@@ -6092,8 +6091,7 @@ ships it, and falls back to <code>sh</code> when it does not.</p>
   in declared order in one shell (evaluating emitted load code and letting
   later modules see earlier loads). Both exit status and known failure
   diagnostics in captured stdout/stderr are checked — legacy Environment
-  Modules / quiet Lmod wrappers can exit 0 while printing <code>Unable to locate a
-  modulefile ...</code>, <code>ERROR:150</code> conflict, <code>ERROR:102</code> Tcl failure, prerequisite,
+  Modules / quiet Lmod wrappers can exit 0 while printing <code>Unable to locate a modulefile ...</code>, <code>ERROR:150</code> conflict, <code>ERROR:102</code> Tcl failure, prerequisite,
   broken-module-system, or canonical wrapper diagnostics (<code>command not found</code>,
   <code>not found</code>, <code>no such</code>, <code>bad shell</code>, <code>bad option</code>, <code>not loaded</code>, <code>missing</code>,
   <code>unavailable</code>). On exit 0 only explicit/error-shaped signatures fail, so
@@ -6190,8 +6188,7 @@ container. See
   form: it is selected directly with no fallback to another backend; adding
   <code>system</code> to <code>prefer</code> is the explicit opt-in to host-shell fallback.</li>
 <li><strong>Several declared backends</strong> require an explicit <code>prefer = [...]</code> order,
-  e.g. <code>environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml",
-  prefer = ["pixi", "conda"] }</code>. Candidates are tried in <code>prefer</code> order and
+  e.g. <code>environment = { pixi = "envs/pixi.toml", conda = "envs/tools.yaml", prefer = ["pixi", "conda"] }</code>. Candidates are tried in <code>prefer</code> order and
   the first backend usable wins; on local runs availability is probed on the
   execution host, while cluster job scripts use the submit host's resolver
   view (compute-node capability is not probed). A multi-backend spec

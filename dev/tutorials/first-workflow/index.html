@@ -5481,8 +5481,7 @@ different specs never share one.</p>
 <p>Check readiness before running with <code>oxo-flow env check qc-pipeline.oxoflow</code>:
 it resolves each rule's backend on this host and prints one line per rule,
 for example <code>✓ fastqc_raw (conda)</code>. It exits <code>1</code> when a backend is
-unavailable (for example <code>✗ fastqc_raw — environment error (conda): conda is
-not installed or not in PATH</code>), and it reports readiness only — the
+unavailable (for example <code>✗ fastqc_raw — environment error (conda): conda is not installed or not in PATH</code>), and it reports readiness only — the
 environment is created by <code>run</code>, not by <code>env check</code> or <code>validate</code>. See
 <a href="../../reference/environment-system/#validation">Environment System</a> for the
 exact setup and resolution rules.</p>
@@ -5759,8 +5758,7 @@ sample's reports):</p>
 waits for <code>fastqc_raw</code>/<code>fastqc_trimmed</code> through file matching, and the
 finished report covers all samples. When multiple tasks would write the
 same output path, the engine flags it at plan time with a
-<code>SCI-AGG-RACE</code> preflight warning suggesting <code>expand_inputs</code>; <code>oxo-flow
-validate</code> reports the same warning before a dry-run or run is needed.</p>
+<code>SCI-AGG-RACE</code> preflight warning suggesting <code>expand_inputs</code>; <code>oxo-flow validate</code> reports the same warning before a dry-run or run is needed.</p>
 </details>
 <p>The suggested <code>-j</code> is computed per parallel wave of the expanded DAG, not from one global division: for each wave, host CPU threads ÷ the heaviest rule in that wave, bounded by the wave's width (the number of tasks in the wave), clamped to at least 1; the suggestion is the maximum across waves (capped by <code>[resource_budget] max_jobs</code> if set). With 10 host threads, wave 0 above (two <code>fastp_trim</code> + two <code>fastqc_raw</code>, 4 threads each, width 4) gives min(10 / 4, 4) = 2; the later waves give 2 and 1, so the suggestion is 2 — running more jobs than that would oversubscribe the CPU. If your rules are I/O-bound you can raise it; <code>-j 0</code> lets <code>run</code> resolve that same auto suggestion itself.</p>
 <div class="admonition note">

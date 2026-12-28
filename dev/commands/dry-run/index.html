@@ -5707,8 +5707,7 @@
 <h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>oxo-flow dry-run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 </span></code></pre></div>
-<p><code>plan</code> is an alias for <code>dry-run</code> — <code>oxo-flow plan [OPTIONS] [WORKFLOW]
-[KEY=VALUE]...</code> is byte-identical, flag for flag. The documentation speaks
+<p><code>plan</code> is an alias for <code>dry-run</code> — <code>oxo-flow plan [OPTIONS] [WORKFLOW] [KEY=VALUE]...</code> is byte-identical, flag for flag. The documentation speaks
 of the execution <strong>plan</strong> (this page's "Plan:" headline, the checkpoint
 preview's <code>plan</code> array in <code>--json</code>); the subcommand now matches that
 vocabulary.</p>
@@ -6022,8 +6021,7 @@ batches:</p>
   dry-run, validate, readiness, and the executor. A missing-source refusal for
   an unmatched directory pattern names the pattern; unfiltered directory-shaped
   inputs (declared <code>Dir</code> without a filter, <code>Dir</code> on a regular file, or plain
-  trailing-slash/trailing-<code>/.</code>/extensionless paths) use <code>input directory
-  '&lt;path&gt;' does not exist</code> wording instead of calling them missing files.
+  trailing-slash/trailing-<code>/.</code>/extensionless paths) use <code>input directory '&lt;path&gt;' does not exist</code> wording instead of calling them missing files.
   A fixed directory path containing glob metacharacters
   (e.g. <code>qc[1]</code>) is matched literally — including a <code>FilePatterns::Dir</code>
   form with no <code>pattern</code> (missing such a directory is a missing source and
@@ -6107,8 +6105,7 @@ the run will use to preview the exact volume:</p>
   Hold immediately and (with nothing in flight) abort after the Hold grace
   rounds (<code>OXO_FLOW_DISK_HOLD_ROUNDS</code> × <code>OXO_FLOW_DISK_TICK_SECS</code>, default
   ~2 minutes) unless space frees up.</li>
-<li><code>[engine] min_free_disk … exceeds the total capacity of the workdir
-  volume …</code> — the threshold can never be satisfied on that volume, no
+<li><code>[engine] min_free_disk … exceeds the total capacity of the workdir volume …</code> — the threshold can never be satisfied on that volume, no
   matter what is deleted.</li>
 </ul>
 <p>Both are warnings only: dry-run's exit code is unchanged, because a preview
@@ -6148,8 +6145,7 @@ exiting 0 and recommending execution (issue #1646):</p>
 <li><strong>Cluster-only directives on a cluster-routed <code>--profile</code></strong> (issue #1659) —
   when <code>--profile</code> routes to a cluster (<code>[cluster]</code> in effect), rules that
   would execute (<code>scratch = true</code>, <code>localrule = true</code>, <code>checkpoint = true</code>)
-  are refused with the SAME actionable message <code>run --profile</code> and <code>cluster
-  submit</code> (including <code>cluster submit --dry-run</code>) raise, naming every
+  are refused with the SAME actionable message <code>run --profile</code> and <code>cluster submit</code> (including <code>cluster submit --dry-run</code>) raise, naming every
   offender in sorted order — expanded/defaulted <code>sample_pattern</code> instances,
   re-entry-replayed instances, and deferred <code>output_pattern</code> consumer
   templates whose producer would execute (reported by template name, since
@@ -6176,8 +6172,7 @@ exiting 0 and recommending execution (issue #1646):</p>
 </ul>
 <p>When blocked, the plan still renders (so the broken rule and its command are
 visible), but <code>dry-run</code> exits non-zero <strong>after</strong> printing its (human or
-<code>--json</code>) plan document, and it does not print the <code>To execute: oxo-flow run
-…</code> suggestion (an explicit <code>plan is not runnable</code> line replaces it). Optional
+<code>--json</code>) plan document, and it does not print the <code>To execute: oxo-flow run …</code> suggestion (an explicit <code>plan is not runnable</code> line replaces it). Optional
 rules with absent inputs are not blockers by themselves; they are classified
 as <code>SkippedOptional</code> / <code>skip-optional-inputs</code> (<code>optional_skipped</code> in JSON)
 and the rest of the plan stays runnable. The exception is a genuinely skipped
@@ -6238,16 +6233,14 @@ plan-time gated-off rules from submission rather than counting them skipped.</p>
 (those pre-existing gates also exit non-zero after the document). <code>blocked</code>
 entries use <code>code: "E011"</code> / <code>kind: "shell_safety"</code> for shell-safety blocks,
 <code>code: "COMMAND_PREP"</code> / <code>kind: "command_preparation"</code> when a rule command
-cannot be prepared (run fails the rule before spawn), <code>code:
-"WILDCARD_INJECTION"</code> / <code>kind: "wildcard_validation"</code> for rejected wildcard
+cannot be prepared (run fails the rule before spawn), <code>code: "WILDCARD_INJECTION"</code> / <code>kind: "wildcard_validation"</code> for rejected wildcard
 values/instance bindings, <code>code: "MISSING_SOURCE"</code> /
 <code>kind: "missing_source"</code> for absent required sources,
 <code>code: "OPTIONAL_DEPENDENCY"</code> / <code>kind: "optional_dependency"</code> for a required
 non-optional rule blocked by a genuinely skipped optional upstream (fields
 <code>rule</code>, <code>dependency</code> — the direct skipped upstream dependency —
 <code>optional_upstream</code> — the root skipped optional producer — <code>missing</code>, and the
-shared <code>message</code> / <code>suggestion</code>), and the cluster plan gates (<code>kind:
-"cluster_plan_gate"</code>) with
+shared <code>message</code> / <code>suggestion</code>), and the cluster plan gates (<code>kind: "cluster_plan_gate"</code>) with
 <code>code: "CLUSTER_CHECKPOINT_REENTRY"</code> / <code>"CLUSTER_LOCALRULE"</code> /
 <code>"CLUSTER_SCRATCH"</code> (rule directives; <code>directive</code>, <code>rules</code> sorted
 offenders; <code>rule</code> is also present when exactly one rule declares it) or
@@ -6495,8 +6488,7 @@ domain (see <a href="#orphaned-sample_pattern-completions">Orphaned <code>sample
 declared output already exists under the preview base as an absolute/<code>..</code>
 symlink (<a href="../../reference/glossary/#diagnostic-codes">W046</a>, the same
 existing-output check <code>validate</code> runs; a fresh run's runtime-created symlink is
-not decidable at preview time) — an array of <code>{"code", "rule", "message",
-"suggestion"}</code> objects, mirrored by an <code>Output symlink warnings:</code> block on
+not decidable at preview time) — an array of <code>{"code", "rule", "message", "suggestion"}</code> objects, mirrored by an <code>Output symlink warnings:</code> block on
 stderr. Dry-run inspects plan-expanded concrete instances (when expansion
 succeeds): unresolved wildcard/<code>output_pattern</code> templates and <code>scratch = true</code>
 rules are skipped, and absolute/<code>..</code> declared output paths are never
@@ -6751,8 +6743,7 @@ instances at runtime are listed under the <code>reentry</code> section of <code>
 <code>To execute:</code> lines) so it stays visible above redirected job output; with
 <code>--json</code> the machine-readable report goes to <strong>stdout</strong> instead. The sample
 above is a first run on fresh state: a <code>⚠ no checkpoint …</code> warning and a
-<code>Checkpoint:</code> line precede the plan, and each rule carries a <code>[run: never
-completed]</code> marker (see below); with an existing checkpoint the warning is
+<code>Checkpoint:</code> line precede the plan, and each rule carries a <code>[run: never completed]</code> marker (see below); with an existing checkpoint the warning is
 replaced by checkpoint status details and completed rules instead show
 <code>[skipped]</code>/re-entry markers. The sample-scoped output also includes a
 <code>Sample readiness:</code> section.

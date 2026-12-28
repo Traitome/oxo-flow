@@ -6074,8 +6074,7 @@ the local container wrapper's shell contract: the pod starts <code>/bin/sh</code
 the rule text (and each Indexed-Job command file) with bash when the image has
 it, else with <code>sh</code>, so a bash-less image still starts and a bash-bearing image
 keeps <code>set -euo pipefail</code>/<code>[[ ]]</code> semantics.</p>
-<p>Fallbacks are visible in the Job manifest (<code>oxoflow.io/environment-render:
-wrapper-fallback</code>; a <code>system</code> rule is <code>system</code>) and in one warning per rendered
+<p>Fallbacks are visible in the Job manifest (<code>oxoflow.io/environment-render: wrapper-fallback</code>; a <code>system</code> rule is <code>system</code>) and in one warning per rendered
 Job. <code>OXO_FLOW_K8S_IMAGE_RENDER=0</code> forces the fallback box-wide (the warning
 then says rendering is disabled, not impossible). The fallback pod's base image
 is <code>ubuntu:latest</code> unless the rule also declares <code>docker</code>: <code>mamba</code>/<code>conda</code>/<code>pixi</code>
@@ -6124,8 +6123,7 @@ order (issue #1605):</p>
 usable on the execution host (Docker also checks the daemon answers); fallback
 is opt-in by the author. Declaring several backends without <code>prefer</code> is
 validation error <code>E026</code>. Operators can override the order host-wide without
-editing the workflow via <code>OXO_FLOW_ENV_PREFER=pixi,conda</code> or <code>[cluster]
-environment_prefer = [...]</code> in a cluster profile; the override replaces the
+editing the workflow via <code>OXO_FLOW_ENV_PREFER=pixi,conda</code> or <code>[cluster] environment_prefer = [...]</code> in a cluster profile; the override replaces the
 author's <code>prefer</code> and restricts eligibility, failing closed when it excludes
 every declared backend. On cluster paths the generated job script is wrapped
 for the backend selected from the submit host's view (compute-node capability

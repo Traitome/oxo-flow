@@ -6465,8 +6465,7 @@ starvation <strong>impossible</strong>, not merely unlikely:</p>
    the ready rules it passes over: every round a ready rule left
    unsubmitted by the cap gains +1 to its effective priority
    (<code>effective = declared + rounds waited</code>). A starved producer in the
-   backlog therefore outranks fresh high-priority rules after <code>priority
-   gap</code> rounds. Aging acts only on the dispatch backlog — a rule
+   backlog therefore outranks fresh high-priority rules after <code>priority gap</code> rounds. Aging acts only on the dispatch backlog — a rule
    already handed to the executor is out of the ready list and never
    ages; its wait happens inside the resource pool, which FIFO
    acquisition (next) settles.</li>

@@ -6164,8 +6164,7 @@ refuse the cluster-only directives (<code>checkpoint = true</code>, <code>localr
 <code>scratch = true</code>) at plan time with the shared gate message, before creating
 the output directory (or <code>logs/</code>) or writing any script (issue #1659); see
 <a href="#cluster-submission-run-profile">Cluster submission</a>. Static <code>when</code>-false
-rules are pruned from the rendered set (like <code>run --profile</code> and <code>dry-run
---profile</code> skip them), and deferred <code>output_pattern</code> consumer templates
+rules are pruned from the rendered set (like <code>run --profile</code> and <code>dry-run --profile</code> skip them), and deferred <code>output_pattern</code> consumer templates
 whose producer is in the submission set are checked conservatively by
 template name.</p>
 <h3 id="check-job-status">Check job status<a class="headerlink" href="#check-job-status" title="Permanent link">#</a></h3>
@@ -6214,8 +6213,7 @@ driver settles tasks through <code>gcloud batch tasks list</code>), and a Tencen
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>oxo-flow<span class="w"> </span>cluster<span class="w"> </span>cancel<span class="w"> </span>-b<span class="w"> </span>slurm<span class="w"> </span><span class="m">12345</span><span class="w"> </span><span class="m">12346</span>
 </span></code></pre></div>
 <p>Cloud backends resolve bare ids with <code>--queue</code>: the GCP location
-(<code>--queue us-central1</code>) and the Tencent placement zone (<code>--queue
-ap-shanghai-5</code>, whose region is derived for <code>tccli</code>). AWS Batch needs no
+(<code>--queue us-central1</code>) and the Tencent placement zone (<code>--queue ap-shanghai-5</code>, whose region is derived for <code>tccli</code>). AWS Batch needs no
 selector. GCP cancellation uses <code>gcloud batch jobs cancel</code> (the job record
 and its <code>CANCELLED</code> state stay queryable; <code>delete</code> would erase the record).</p>
 <p><code>cancel --json</code> reports the command, the job ids, a success flag, and the
@@ -6508,8 +6506,7 @@ selects one <code>(partition, node)</code> with <code>first-fit</code>, <code>mo
 <code>least-allocated</code>. It submits with scheduler-native override flags (SLURM
 <code>--partition=&lt;p&gt; [--nodelist=&lt;n&gt;]</code>; PBS Pro/OpenPBS <code>-q &lt;p&gt; -l</code> with the
 script resources plus <code>host=&lt;n&gt;</code>; TORQUE <code>-q &lt;p&gt; -l</code> with
-<code>nodes=&lt;n&gt;:ppn=&lt;threads&gt;</code> plus the script resources; SGE <code>-q &lt;p&gt;
-[-l h=&lt;n&gt;]</code>; LSF <code>-q &lt;p&gt; [-m &lt;n&gt;]</code>). The complete
+<code>nodes=&lt;n&gt;:ppn=&lt;threads&gt;</code> plus the script resources; SGE <code>-q &lt;p&gt; [-l h=&lt;n&gt;]</code>; LSF <code>-q &lt;p&gt; [-m &lt;n&gt;]</code>). The complete
 PBS/TORQUE <code>-l</code> list preserves mem/gpu/walltime because a command-line
 <code>qsub -l</code> replaces the script's <code>#PBS -l</code> list. Placement's CLI overrides
 win over script directives, including <code>extra_args</code>; without
@@ -6527,8 +6524,7 @@ and scheduler limitations — is in the
 Placement is supported on <code>slurm</code>, <code>pbs</code>, <code>sge</code>, and <code>lsf</code> only; a
 <code>CLUSTER_PLACEMENT</code> plan-time error/blocker rejects it on cloud backends,
 and invalid values fail closed on <code>run --profile</code>, <code>cluster submit</code> (real
-and <code>--dry-run</code>), and cluster-routed <code>dry-run --profile</code>. Static <code>cluster
-submit</code> cannot apply per-submission placement, so it validates the table and
+and <code>--dry-run</code>), and cluster-routed <code>dry-run --profile</code>. Static <code>cluster submit</code> cannot apply per-submission placement, so it validates the table and
 then refuses to render scripts with it — use <code>run --profile</code>. Preview the
 policy and eligible pool with cluster-routed <code>dry-run --profile</code> (no probe);
 <code>dry-run --profile &lt;NAME&gt; --resolve-placement</code> performs one read-only probe
@@ -6883,9 +6879,7 @@ rules. See
 <a href="../resume/#cluster-runs-re-attach-or-abandon">resume → Cluster runs</a>.</p>
 <p>A plain <code>run</code> is NOT a re-attach path: <code>run --profile</code> re-plans from the
 checkpoint's completion set and submits whatever is not complete, so after a
-crashed driver use <code>resume</code> rather than a fresh <code>run</code>. <code>oxo-flow cluster
-status</code> (run-aware; <code>--all</code> for the raw scheduler view) and <code>oxo-flow cluster
-cancel &lt;JOB_ID&gt;...</code> remain the raw inspection/cleanup surfaces.</p>
+crashed driver use <code>resume</code> rather than a fresh <code>run</code>. <code>oxo-flow cluster status</code> (run-aware; <code>--all</code> for the raw scheduler view) and <code>oxo-flow cluster cancel &lt;JOB_ID&gt;...</code> remain the raw inspection/cleanup surfaces.</p>
 <h3 id="crash-safe-checkpoint-folding">Crash-safe checkpoint folding<a class="headerlink" href="#crash-safe-checkpoint-folding" title="Permanent link">#</a></h3>
 <p>The driver folds every job verdict into the checkpoint <strong>as soon as it
 becomes available</strong>, not when the run loop finishes: a submission records a

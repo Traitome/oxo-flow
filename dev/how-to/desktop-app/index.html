@@ -5625,8 +5625,12 @@ the DAG canvas (React Flow) and CodeMirror editor run on the platform's
 own engine, exactly the engine the release server serves to.</p>
 <h2 id="prerequisites">Prerequisites<a class="headerlink" href="#prerequisites" title="Permanent link">#</a></h2>
 <ol>
-<li>Build the frontend first — a prebuilt SPA ships in
-   <code>crates/oxo-flow-web/static/</code>, but rebuild it to bundle the latest UI:</li>
+<li>Build the frontend first — the committed <code>crates/oxo-flow-web/static/</code>
+   directory holds only <code>index.html</code> and the svg icons; the JS/CSS bundle is
+   gitignored build output, so building the frontend is <strong>required</strong>
+   (<code>crates/oxo-flow-web/static/assets/</code> is empty in a fresh checkout, and
+   the packaging script fails if assets referenced by <code>index.html</code> are
+   missing):</li>
 </ol>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">cd</span><span class="w"> </span>frontend<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npm<span class="w"> </span>install<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npm<span class="w"> </span>run<span class="w"> </span>build<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>..
 </span></code></pre></div>
@@ -5645,21 +5649,38 @@ Linux needs WebKitGTK 4.1 development files
 GTK scaling env vars; Windows needs the WebView2 runtime (preinstalled
 on Windows 10/11) and MSVC Build Tools.</p>
 <h2 id="macos-app-dmg">macOS (.app + .dmg)<a class="headerlink" href="#macos-app-dmg" title="Permanent link">#</a></h2>
-<p>The GitHub release ships a hand-rolled <code>.app</code> + <code>.dmg</code> built by CI
-(desktop-shell binary, icon, SPA, and ad-hoc code signature included).
+<p>The GitHub release ships an <code>.app</code> + <code>.dmg</code> built by CI with
+<code>scripts/package-macos-app.sh</code> (desktop-shell binary, icon, SPA,
+<code>Info.plist</code>, and ad-hoc code signature included).
 To run the shell locally without packaging:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nb">cd</span><span class="w"> </span>crates/oxo-flow-desktop<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>cargo<span class="w"> </span>run<span class="w"> </span>--release
 </span></code></pre></div>
-<p>To assemble the same bundle CI builds (<code>.app</code> + ad-hoc signature + DMG):</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nv">APP</span><span class="o">=</span>oxo-flow.app
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">/Contents/MacOS"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">/Contents/Resources"</span>
-</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>cp<span class="w"> </span>crates/oxo-flow-desktop/target/release/oxo-flow-desktop<span class="w"> </span><span class="se">\</span>
-</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">   </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">/Contents/MacOS/oxo-flow"</span>
-</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>cp<span class="w"> </span>-r<span class="w"> </span>crates/oxo-flow-web/static<span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">/Contents/Resources/static"</span>
-</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>cp<span class="w"> </span>assets/oxo-flow.icns<span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">/Contents/Resources/oxo-flow.icns"</span>
-</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>codesign<span class="w"> </span>--force<span class="w"> </span>--deep<span class="w"> </span>--sign<span class="w"> </span>-<span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">"</span>
-</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>hdiutil<span class="w"> </span>create<span class="w"> </span>-volname<span class="w"> </span><span class="s2">"oxo-flow"</span><span class="w"> </span>-srcfolder<span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">"</span><span class="w"> </span>-ov<span class="w"> </span>-format<span class="w"> </span>UDZO<span class="w"> </span>oxo-flow.dmg
+<p>To assemble the same bundle CI builds (<code>.app</code> + ad-hoc signature + <code>.zip</code> +
+<code>.dmg</code>), use the packaging script — the single packaging path shared by CI
+and local builds — after building the frontend and desktop shell above:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>make<span class="w"> </span>bundle-macos
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="c1"># or, with both artifacts already built:</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>bash<span class="w"> </span>scripts/package-macos-app.sh<span class="w"> </span><span class="s1">''</span><span class="w"> </span><span class="s2">"v&lt;version&gt;"</span><span class="w"> </span>dist
 </span></code></pre></div>
+<p>The script writes <code>oxo-flow.app</code> in the repository root and the artifacts
+<code>dist/oxo-flow-&lt;label&gt;-desktop-&lt;target&gt;-app.zip</code> and
+<code>dist/oxo-flow-&lt;label&gt;-desktop-&lt;target&gt;.dmg</code> (target is <code>host</code> unless a
+target triple is passed as the first argument). The bundle contains:</p>
+<ul>
+<li><code>Contents/MacOS/oxo-flow</code> — the desktop shell binary</li>
+<li><code>Contents/Resources/static/</code> — the built SPA (the script verifies the
+  assets referenced by <code>index.html</code> exist and fails with a
+  <code>npm run build</code> hint when the frontend was not built)</li>
+<li><code>Contents/Resources/oxo-flow.icns</code> — the app icon</li>
+<li><code>Contents/Info.plist</code> — bundle metadata (<code>CFBundleIdentifier</code>
+  <code>org.oxoflow.oxoflow</code>, <code>CFBundleExecutable</code> <code>oxo-flow</code>,
+  <code>CFBundleIconFile</code> <code>oxo-flow</code>, <code>CFBundleShortVersionString</code> from the
+  version label argument, e.g. <code>vX.Y.Z</code> → <code>X.Y.Z</code>)</li>
+</ul>
+<p>The script is idempotent: it removes any previous <code>oxo-flow.app</code> and the
+old <code>.zip</code>/<code>.dmg</code> outputs before rebuilding and ad-hoc signing
+(<code>codesign --force --deep --sign -</code>), so running it twice never nests
+<code>Resources/static/static</code> or leaves stale artifacts.</p>
 <p>The <code>.app</code> is self-contained: drag it to /Applications, double-click, and
 the interface opens in a native window. Data (SQLite + workspace) lives
 in <code>$HOME</code> (see the <code>cwd=/</code> note above).</p>
@@ -5712,8 +5733,7 @@ in <code>$HOME</code> (see the <code>cwd=/</code> note above).</p>
 <li><strong>Icon</strong>: the bundle ships <code>Contents/Resources/oxo-flow.icns</code> (rendered
   from <code>logo.svg</code>, stored in the repo at <code>assets/oxo-flow.icns</code>) and the
   <code>Info.plist</code> declares <code>CFBundleIconFile</code>.</li>
-<li><strong>Signature</strong>: CI ad-hoc-signs the bundle (<code>codesign --force --deep
-  --sign -</code>) before creating the DMG. This makes the app internally
+<li><strong>Signature</strong>: CI ad-hoc-signs the bundle (<code>codesign --force --deep --sign -</code>) before creating the DMG. This makes the app internally
   consistent — its Mach-O, <code>Info.plist</code>, and resources are sealed under one
   signature — which prevents the “damaged” classification once the
   quarantine attribute is cleared. It is <strong>not</strong> a Developer ID signature:
@@ -5722,9 +5742,12 @@ in <code>$HOME</code> (see the <code>cwd=/</code> note above).</p>
   quarantine workaround entirely.</li>
 </ul>
 <h2 id="linux-deb-rpm-appimage">Linux (.deb / .rpm / .AppImage)<a class="headerlink" href="#linux-deb-rpm-appimage" title="Permanent link">#</a></h2>
+<p>The <code>make</code> targets run <code>bundle-static</code> first; when invoking <code>cargo bundle</code>
+directly, build the frontend first (<code>cd frontend &amp;&amp; npm install &amp;&amp; npm run build</code>) — the committed <code>crates/oxo-flow-web/static/</code> holds only <code>index.html</code>
+and the svg icons, and the JS/CSS bundle is gitignored build output.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>make<span class="w"> </span>bundle-deb<span class="w">    </span><span class="c1"># Debian/Ubuntu package</span>
 </span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>make<span class="w"> </span>bundle-rpm<span class="w">    </span><span class="c1"># RHEL/Fedora package</span>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># or directly:</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># or directly (after building the frontend):</span>
 </span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>cargo<span class="w"> </span>bundle<span class="w"> </span>--release<span class="w"> </span>--format<span class="w"> </span>deb
 </span></code></pre></div>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>sudo<span class="w"> </span>dpkg<span class="w"> </span>-i<span class="w"> </span>target/release/bundle/deb/oxo-flow_*.deb
@@ -5897,8 +5920,7 @@ checkout is needed).</p>
   add <code>icon = ["../../assets/oxo-flow.icns"]</code> under
   <code>[package.metadata.bundle]</code> in <code>crates/oxo-flow-cli/Cargo.toml</code> (<code>.icns</code>
   for macOS, <code>.png</code>/<code>.ico</code> elsewhere); the bundle works without one.</li>
-<li><strong>Signing</strong>: CI ad-hoc-signs the macOS bundle (<code>codesign --force --deep
-  --sign -</code>). Downloaded ad-hoc apps still hit Gatekeeper — see the
+<li><strong>Signing</strong>: CI ad-hoc-signs the macOS bundle (<code>codesign --force --deep --sign -</code>). Downloaded ad-hoc apps still hit Gatekeeper — see the
   install steps above. A Developer ID certificate + notarization would
   remove the quarantine workaround; Linux packages should be signed with a
   GPG key.</li>

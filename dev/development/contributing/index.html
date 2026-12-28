@@ -6040,8 +6040,7 @@ the same change. Release-version rebases are deterministic and do not invoke
 a model. The deploy job uses mike <code>--deploy-prefix zh</code>, preserving English
 URLs and publishing the same versions under <code>/zh/&lt;version&gt;/</code>.</p>
 <p>The header version/stars widget is rendered <strong>at build time</strong> from
-<code>extra.source</code> (see <code>overrides/partials/source.html</code> and the <code>Inject docs
-source facts</code> step in the <code>deploy-pages</code> CI job), not fetched from
+<code>extra.source</code> (see <code>overrides/partials/source.html</code> and the <code>Inject docs source facts</code> step in the <code>deploy-pages</code> CI job), not fetched from
 <code>api.github.com</code> in each visitor's browser. The CI job exports
 <code>OXO_FLOW_DOCS_SOURCE_VERSION</code> (the mike version being deployed: <code>dev</code> or the
 release tag) and <code>OXO_FLOW_DOCS_SOURCE_STARS</code> (from an authenticated <code>gh api</code>
@@ -6051,8 +6050,7 @@ the widget simply shows the icon + repository name.</p>
 <code>docs/guide/requirements.txt</code>); <code>hooks/search_guard.py</code> fails the Chinese
 build when <code>jieba</code> is missing or the generated search index is not
 segmented, instead of letting Material degrade silently. The same hook
-demotes the changelog page in search on both sites (<code>page.meta.search.boost
-= 0.5</code>, applied before Material indexes the page) and fails either build when
+demotes the changelog page in search on both sites (<code>page.meta.search.boost = 0.5</code>, applied before Material indexes the page) and fails either build when
 the written <code>search_index.json</code> no longer carries that boost, because the
 auto-generated changelog's repeated section titles otherwise outrank tutorial
 and contributing pages. The configuration, measured effect, and thresholds

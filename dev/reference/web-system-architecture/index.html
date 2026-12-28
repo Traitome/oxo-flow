@@ -6230,8 +6230,7 @@ tree; other platforms and remote (cluster) runs remain advisory — see
   rather than prevented (see the limits below).</li>
 </ul>
 <p>Append serialization is backend-native: SQLite opens <code>BEGIN IMMEDIATE</code> (the
-write lock is taken before the head is read), PostgreSQL takes <code>SELECT …
-FOR UPDATE</code> on the head row as the first statement of every chain write. Both
+write lock is taken before the head is read), PostgreSQL takes <code>SELECT … FOR UPDATE</code> on the head row as the first statement of every chain write. Both
 orders are identical across <code>begin</code>/<code>finalize</code>/<code>record</code>, so appends cannot
 deadlock and cannot produce a gap or duplicate <code>seq</code>. That is true <strong>by
 construction</strong> — the write lock / row lock is the serialization point. The measured PostgreSQL evidence is one host: two instances (including
@@ -6546,8 +6545,7 @@ context carries the actionable text (e.g. <code>429</code> bodies carry
 <ul>
 <li><code>GET /api/runs</code> uses cursor pagination — <code>{items, next_cursor, total}</code>,
   where <code>next_cursor: null</code> means the last page.</li>
-<li><code>GET /api/audit</code> uses offset pagination — <code>{entries, days, page,
-  per_page, total}</code> with <code>per_page</code> capped at 200.</li>
+<li><code>GET /api/audit</code> uses offset pagination — <code>{entries, days, page, per_page, total}</code> with <code>per_page</code> capped at 200.</li>
 <li>Most other list endpoints return bare JSON arrays capped at 100 items
   (<code>GET /api/pipelines</code> returns at most 100, ordered by last update). The
   documented exceptions are <code>GET /api/chat/sessions</code> (20),

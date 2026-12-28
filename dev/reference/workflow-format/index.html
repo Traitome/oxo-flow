@@ -9107,17 +9107,13 @@ literal on the command line, exactly as on the cloud path.</p>
 <p>A <code>{config.&lt;key&gt;}</code> reference to a key that is defined nowhere — the
 <code>[config]</code> section, a CLI override, or the engine-injected keys above — is
 an <strong><a href="../glossary/#diagnostic-codes">E005</a> error</strong>. <code>run</code> and <code>dry-run</code> hard-fail at plan time, before the
-DAG is built: <code>workflow references undefined config variables — fix before
-running: …</code>, listing each offending rule and field. The scan covers shell
+DAG is built: <code>workflow references undefined config variables — fix before running: …</code>, listing each offending rule and field. The scan covers shell
 commands, script paths, input/output paths, <code>log</code>, <code>benchmark</code>,
 <code>output_pattern</code>, lifecycle hooks, <code>when</code> conditions, and every environment
 spec string (<code>environment.conda</code>, <code>environment.singularity</code>, … on a rule's
 inline environment, and <code>[env_groups.&lt;name&gt;]</code> / <code>[defaults] environment</code>
-fields, reported as <code>environment: env_group '&lt;name&gt;' singularity references
-undefined config variable '&lt;key&gt;'</code>). This gate is
-separate from the execution-time placeholder gate (<code>[engine]
-strict_placeholders</code>) and is <strong>not</strong> softened by <code>strict_placeholders =
-false</code> or <code>OXO_FLOW_STRICT_PLACEHOLDERS=0</code> — an undefined key has no value
+fields, reported as <code>environment: env_group '&lt;name&gt;' singularity references undefined config variable '&lt;key&gt;'</code>). This gate is
+separate from the execution-time placeholder gate (<code>[engine] strict_placeholders</code>) and is <strong>not</strong> softened by <code>strict_placeholders = false</code> or <code>OXO_FLOW_STRICT_PLACEHOLDERS=0</code> — an undefined key has no value
 to warn about, so the run aborts before any rule is planned. <code>validate</code> and
 <code>lint</code> report the same problem as the static <a href="../glossary/#diagnostic-codes">E005</a> diagnostic, which is why
 the documented validate → dry-run → run path catches it first.</p>
@@ -9160,8 +9156,7 @@ and never rebuilds unnecessarily: each entry stores a fingerprint of the
 definition plus the config values its build command references. The source
 file's <strong>content state</strong> joins the fingerprint: size and mtime for every
 source, plus a content hash for files up to 64 MiB — so for those files even
-a timestamp-preserving same-path replacement (<code>cp -p</code>, <code>rsync -t</code>, <code>git
-checkout</code>) triggers a rebuild; larger sources are guarded by size + mtime.
+a timestamp-preserving same-path replacement (<code>cp -p</code>, <code>rsync -t</code>, <code>git checkout</code>) triggers a rebuild; larger sources are guarded by size + mtime.
 Editing the build/source/output, changing a referenced config value, or
 touching the source file also triggers a rebuild, and rules that consume the
 artifact through declared <code>input</code> paths (plus their downstream) are
@@ -9988,8 +9983,7 @@ rules like any other environment change. On cluster paths the job-script
 wrapping is chosen from the submit host's resolver view (compute-node
 availability is not probed; <code>run</code> preflight is the local fail-closed gate).
 The workflow lock and checkpoint <code>env_lock_identity</code> are attributed to the
-backend the resolver selects on the host that produced them, so <code>run
---locked</code> refuses to silently fall back to a backend different from the
+backend the resolver selects on the host that produced them, so <code>run --locked</code> refuses to silently fall back to a backend different from the
 pinned one.</p>
 <p><strong><code>container</code> is not an environment key (E017).</strong> Several neighboring
 workflow dialects call the image field <code>container</code>; <code>.oxoflow</code> names the
@@ -10133,8 +10127,7 @@ nvidia-container-toolkit on the host. Declaring <code>gpus</code> without a dock
 image is a validation error — the flag would otherwise be silently
 ignored on system/conda backends. Effective selection is checked too:
 <code>validate</code> rejects (<code>E002</code>) a spec whose statically selected backend (author
-<code>prefer</code>, operator preference) is not docker, and <code>run</code>/<code>dry-run</code>/<code>cluster
-submit</code> plus lock generation and <code>run --locked</code> fail closed when the
+<code>prefer</code>, operator preference) is not docker, and <code>run</code>/<code>dry-run</code>/<code>cluster submit</code> plus lock generation and <code>run --locked</code> fail closed when the
 resolver's host-effective selection would land on a non-docker backend
 (e.g. a host-capability fallback), so <code>gpus</code> is never silently dropped.
 (Singularity <code>--nv</code> passthrough is not implemented yet; <code>gpus</code> with a
@@ -10792,8 +10785,7 @@ to whatever remains:</p>
 an opt-in they neither gate dispatch nor serialize GPU rules (<code>lint</code> reports
 the advisory <code>W044</code> and a local run warns when the rule starts). Pass
 <code>--max-gpus N</code> (or set <code>OXO_FLOW_MAX_GPUS=N</code>) to turn the declaration into a
-local <strong>capacity pool</strong>: demand is <code>max(resources.gpu,
-resources.gpu_spec.count)</code>, and each admitted rule is pinned to distinct
+local <strong>capacity pool</strong>: demand is <code>max(resources.gpu, resources.gpu_spec.count)</code>, and each admitted rule is pinned to distinct
 logical device indices through <code>CUDA_VISIBLE_DEVICES</code>/<code>HIP_VISIBLE_DEVICES</code>
 (explicit <code>envvars</code> win). This is capacity plus best-effort device pinning,
 not memory/compute isolation; Docker does not forward those variables, while
@@ -10834,8 +10826,7 @@ bandwidth stays local to the cores running the job:</p>
 <li>Setting <code>numa_pin</code> or <code>numa_node</code> on any rule — or <code>numa_aware = true</code> in
   the <code>[engine]</code> section — triggers hardware topology discovery when the run
   starts (Linux sysfs / macOS sysctl).</li>
-<li>At execution the command is wrapped with <code>numactl --cpunodebind=&lt;node&gt;
-  --membind=&lt;node&gt;</code>. The node is the explicit <code>numa_node</code>, or auto-selected:
+<li>At execution the command is wrapped with <code>numactl --cpunodebind=&lt;node&gt; --membind=&lt;node&gt;</code>. The node is the explicit <code>numa_node</code>, or auto-selected:
   the first node whose memory fits the rule's request, falling back to the
   node with the most memory (node <code>0</code> as a last resort).</li>
 <li>Topology discovery is Linux/macOS only; on other platforms the wrapper is
@@ -12059,8 +12050,7 @@ the ceiling to RAM only when latency matters more than headroom.</p>
 <p><strong>Existing environments are verified before setup</strong> — when the
 environment cache is cold (e.g. after <code>--rerun</code> wipes the checkpoint)
 but the conda environment already exists, oxo-flow verifies it in place
-and marks it ready instead of re-running the setup, whose <code>conda env
-update</code> fallback re-resolves every dependency over the network.</p>
+and marks it ready instead of re-running the setup, whose <code>conda env update</code> fallback re-resolves every dependency over the network.</p>
 <p><strong>Environment creation is serialized per environment, not per machine</strong>
 — concurrent processes creating the <em>same</em> env would corrupt each
 other's transaction, so setup holds an exclusive lock keyed by the env
@@ -12245,8 +12235,7 @@ per combination:</p>
 key must be declared in the workflow's <code>[config]</code> (an array or a
 comma string) — possibly with an empty default you replace on the
 command line. If the key is absent, validation fails with
-<code>[[values]] table 'x' has no values: values_from 'config.x' resolved
-to no values</code> before any <code>--arg</code> is considered.</p>
+<code>[[values]] table 'x' has no values: values_from 'config.x' resolved to no values</code> before any <code>--arg</code> is considered.</p>
 </div>
 <ul>
 <li>Multiple <code>[[values]]</code> tables form a cartesian product with each other
@@ -13242,8 +13231,7 @@ The engine closes that gap in two layers:</p>
 <ul>
 <li><strong>Baked inputs</strong> — output paths of when-skipped instances are dropped
   from the consumer's baked input list, with a warning naming the dropped
-  paths (<code>expand_inputs entries dropped: no live producer instance
-  declares these paths</code>; suppressed when the consumer's own config-only
+  paths (<code>expand_inputs entries dropped: no live producer instance declares these paths</code>; suppressed when the consumer's own config-only
   <code>when</code> is decided-false at plan time — see below). The comparison expands <code>{config.*}</code> tokens on both
   sides (recorded producer outputs keep them raw), so patterns written as
   <code>ref_{config.genome}.fai</code> drop correctly too. The full list stays in
@@ -13983,8 +13971,7 @@ experiment-control pairs in the same round:</p>
   static plan a run would execute) and mark checkpoint rules as possible
   re-entry points; <code>--json</code> includes a <code>reentry</code> section.</li>
 <li>Checkpoint re-entry is local-executor-only: the cluster-routed surfaces
-  (<code>run --profile</code>, <code>cluster submit</code> real/<code>--dry-run</code>, and <code>dry-run
-  --profile</code> when the profile routes to a cluster) refuse a plan whose
+  (<code>run --profile</code>, <code>cluster submit</code> real/<code>--dry-run</code>, and <code>dry-run --profile</code> when the profile routes to a cluster) refuse a plan whose
   runnable rules declare <code>checkpoint = true</code> with the shared actionable
   message (issue #1659).</li>
 </ul>
@@ -14040,8 +14027,7 @@ domain per sample instance, and consumers instantiate over the union.</p>
   <code>wildcard_constraints</code> filtered and per-instance <code>when</code> gates evaluated,
   so gated-off combos never become instances. A
   consumer declared <strong>before</strong> its producer is legal but warned
-  (<code>output_pattern consumer declared BEFORE its producer; the fan-out still
-  resolves, but declare the producer first for stable run attribution</code>).
+  (<code>output_pattern consumer declared BEFORE its producer; the fan-out still resolves, but declare the producer first for stable run attribution</code>).
   Referencing two producers' fresh wildcards in one rule is an error; a
   chain — a rule that is both consumer and producer of fresh wildcards —
   is supported.</li>
@@ -14066,8 +14052,7 @@ domain per sample instance, and consumers instantiate over the union.</p>
   and the consumers stay uninstantiated (a later producer instance may
   still contribute). A producer <strong>failure</strong> leaves the consumers
   uninstantiated and the failure summary attributes them — structured
-  failure entries reading <code>not instantiated — output_pattern producer 'X'
-  failed</code>, listed under "Failed rules:" on both local and cluster runs —
+  failure entries reading <code>not instantiated — output_pattern producer 'X' failed</code>, listed under "Failed rules:" on both local and cluster runs —
   never a silent zero-match. A producer whose <code>output_pattern</code> discovery
   scan itself fails is a rule failure: required rules fail the discovery
   instance (synthetic failed record carrying the scan error) and, without
@@ -14211,8 +14196,7 @@ strategy, empty/duplicate/unknown <code>match</code>, mismatched <code>probe</co
 <code>probe_timeout</code>, unknown <code>fallback</code>, or placement on a non-HPC backend) are
 plan-time errors shared by <code>run --profile</code>, <code>cluster submit</code> (real and
 <code>--dry-run</code>), and cluster-routed <code>dry-run --profile</code> (reported in <code>blocked</code>
-as <code>{"code": "CLUSTER_PLACEMENT", "kind": "cluster_plan_gate",
-"directive": "[cluster.placement]", "rules": [], "message": "…"}</code>).</p>
+as <code>{"code": "CLUSTER_PLACEMENT", "kind": "cluster_plan_gate", "directive": "[cluster.placement]", "rules": [], "message": "…"}</code>).</p>
 <p><strong>Request and fit rules.</strong> The per-element request is the rule's
 <code>effective_threads()</code> CPUs, its declared memory parsed by the shared
 memory grammar (decimal/byte-suffix scheduler forms included), and
@@ -14317,8 +14301,7 @@ nodes.</p>
 </ul>
 <p><strong>Precedence and submit overrides.</strong> On a successful policy choice the
 engine selects the partition/node and submits with scheduler-native CLI
-overrides applied before the script path: SLURM <code>--partition=&lt;p&gt;
-[--nodelist=&lt;n&gt;]</code>; PBS Pro/OpenPBS <code>-q &lt;p&gt; -l</code> with the complete script
+overrides applied before the script path: SLURM <code>--partition=&lt;p&gt; [--nodelist=&lt;n&gt;]</code>; PBS Pro/OpenPBS <code>-q &lt;p&gt; -l</code> with the complete script
 resource list (<code>nodes=1:ppn=…</code>/mem/gpu/walltime/other <code>-l</code> tokens) plus
 <code>host=&lt;n&gt;</code>; TORQUE <code>-q &lt;p&gt; -l</code> with the complete script resource list where
 <code>nodes=&lt;n&gt;:ppn=&lt;threads&gt;</code> replaces the script <code>nodes=</code> token and the
@@ -14337,14 +14320,12 @@ behavior when no CLI override applies). Rule/profile partition directives
 remain in the script as authored; when placement is off (or in the
 <code>profile-partition</code> fallback) no override flags are passed and scripts are
 byte-identical to previous releases.</p>
-<p><strong>Observability.</strong> Each placed submission records <code>{partition, node,
-source, strategy?, fallback_reason?}</code> (with <code>node = "scheduler"</code> when no
+<p><strong>Observability.</strong> Each placed submission records <code>{partition, node, source, strategy?, fallback_reason?}</code> (with <code>node = "scheduler"</code> when no
 node pin applies) on <code>status.json</code>, on <code>events.jsonl</code> (<code>SUBMITTED</code>,
 <code>WAITING</code>, terminal events, and <code>PLACEMENT_FALLBACK</code>), in
 <code>cluster status</code> (JSON <code>placement</code> field and human table), and on the
 checkpoint <code>rule_runs.&lt;rule&gt;.placement</code> record. Submission errors append
-<code>chosen placement: partition '&lt;p&gt;', node '&lt;n&gt;'</code> (or <code>(node chosen by
-scheduler)</code>). Only runs with a configured placement policy record decisions
+<code>chosen placement: partition '&lt;p&gt;', node '&lt;n&gt;'</code> (or <code>(node chosen by scheduler)</code>). Only runs with a configured placement policy record decisions
 and query pending reasons: placement-enabled <code>WAITING</code> events include the
 scheduler pending reason where available (<code>squeue %r</code> on SLURM
 <code>Resources</code>, <code>Priority</code>, <code>Dependency</code>, …; <code>qstat -f</code> <code>comment</code> on PBS) and
@@ -14353,8 +14334,7 @@ pending-reason scheduler query is issued and <code>WAITING</code> keeps the hist
 <code>pending for Ns</code> text byte-for-byte.</p>
 <p><strong>Dry-run.</strong> Cluster-routed <code>dry-run --profile</code> prints the effective policy
 and eligible pool (human and JSON <code>placement.policy</code> / <code>eligible_pool</code>)
-without probing by default. <code>oxo-flow dry-run &lt;workflow&gt; --profile &lt;NAME&gt;
---resolve-placement</code> performs one explicit read-only probe (bounded by
+without probing by default. <code>oxo-flow dry-run &lt;workflow&gt; --profile &lt;NAME&gt; --resolve-placement</code> performs one explicit read-only probe (bounded by
 <code>probe_timeout</code>) and prints an <strong>approximate preview</strong> of the
 partition/node choice per planned rule (JSON <code>placement.resolved[]</code>). It
 statically batches rules by array-grouping signature (template, directive
@@ -14400,8 +14380,7 @@ with unknown allocation), and treats <code>NJOBS</code> (capped at <code>MAX</co
 slots — it may exclude a node that still has free slots, never select an
 overcommitted one. PBS and LSF queue membership is explicit: PBS/TORQUE
 nodes without a <code>queue</code> attribute are eligible for every pool partition
-(unassociated nodes accept any queue), while LSF reads <code>bqueues -l
-&lt;partition&gt;</code> <code>HOSTS</code> lists and refuses to guess when <code>HOSTS</code> is absent.
+(unassociated nodes accept any queue), while LSF reads <code>bqueues -l &lt;partition&gt;</code> <code>HOSTS</code> lists and refuses to guess when <code>HOSTS</code> is absent.
 LSF <code>HOSTS: all</code>, <code>allremote</code>, and <code>alllocal</code> expand to every host in the
 probed cluster inventory (the adapter has no local/remote topology map);
 <code>HOSTS: none</code>, host groups such as <code>monkey_ib+10</code>, or unknown host names
@@ -14672,8 +14651,7 @@ space and reacts:</p>
 outputs may themselves trigger Reclaim), but no new rule starts until free
 space recovers above the floor.</p>
 <p>Every Hold is also emitted as a structured execution event
-(<code>{"event":"dispatch_held","reason":"disk_pressure","free_mb":…,
-"threshold_mb":…,"in_flight":…}</code>) when it engages, once per parked grace
+(<code>{"event":"dispatch_held","reason":"disk_pressure","free_mb":…, "threshold_mb":…,"in_flight":…}</code>) when it engages, once per parked grace
 round, and as a heartbeat on each measurement tick while it persists — so
 a JSON monitor can distinguish a disk-stalled run from a wedged one.</p>
 <p>The abort message explains recovery: free space manually (delete

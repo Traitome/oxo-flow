@@ -5558,8 +5558,7 @@ ends with a <strong>Done when</strong> condition — do not proceed without it.<
   steps).</li>
 <li>Optional AI assistance: <code>[ai] enabled = true</code> in the workflow activates
   AI validate/lint/debug/recover.</li>
-<li>Reproducibility lock (recommended before delivery): <code>oxo-flow lock
-  &lt;workflow.oxoflow&gt;</code> writes <code>oxo-flow.lock</code> pinning the workflow/config
+<li>Reproducibility lock (recommended before delivery): <code>oxo-flow lock &lt;workflow.oxoflow&gt;</code> writes <code>oxo-flow.lock</code> pinning the workflow/config
   hashes, include graph, per-rule environment identities, declared
   software, and statically resolvable <code>script</code> file content. Commit it;
   gate CI with <code>oxo-flow lock --check</code>, and run with
@@ -5615,8 +5614,7 @@ ends with a <strong>Done when</strong> condition — do not proceed without it.<
 </ul>
 <h3 id="5-qc-review-independent">5. QC Review (independent)<a class="headerlink" href="#5-qc-review-independent" title="Permanent link">#</a></h3>
 <ul>
-<li>Outputs exist, non-empty, plausible; <code>oxo-flow provenance verify
-  .oxo-flow/checkpoint.json</code> passes; spot-check logs for silent errors.</li>
+<li>Outputs exist, non-empty, plausible; <code>oxo-flow provenance verify .oxo-flow/checkpoint.json</code> passes; spot-check logs for silent errors.</li>
 <li>Judge against the Stage 0 success criteria. Performed by an evaluator
   role — <strong>never the author of the workflow</strong>.</li>
 <li>Fail → back to Stage 2 with written findings.</li>
@@ -5639,8 +5637,7 @@ deletions outside the run workdir — lint code E011 flags the pattern early;
 gates do not cover your own terminal. These rules bind every command you run:</p>
 <ol>
 <li><strong>Never delete or overwrite inputs without explicit human authorization.</strong>
-   This includes <code>rm</code>, <code>mv</code>, <code>truncate</code>, <code>dd of=</code>, <code>sed -i</code>, <code>git checkout
-   --</code>, <code>git clean</code>, and any <code>&gt;</code> redirect into a path you did not create
+   This includes <code>rm</code>, <code>mv</code>, <code>truncate</code>, <code>dd of=</code>, <code>sed -i</code>, <code>git checkout --</code>, <code>git clean</code>, and any <code>&gt;</code> redirect into a path you did not create
    this task. Ask first: quote the exact command, name the target, say why —
    then wait for a human "yes". Destructive + no human reachable = stop.</li>
 <li><strong>Snapshot before mutating.</strong> Copy what you are about to change into your

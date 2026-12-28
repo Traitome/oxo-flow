@@ -5651,8 +5651,7 @@ and exits 0, but the archived session and the stderr note are honest:</p>
 <li>The session records <code>outcome: "Failed"</code> with the <strong>sanitized</strong> reason
   (category only, e.g. <code>provider error (HTTP 500)</code> — never the endpoint
   URL or upstream response body), the workflow path, and the transcript.
-  Successful sessions archive the full exchange — <code>[system, user,
-  assistant]</code>, or <code>[system, user, assistant, user, assistant]</code> when the
+  Successful sessions archive the full exchange — <code>[system, user, assistant]</code>, or <code>[system, user, assistant, user, assistant]</code> when the
   corrective retry ran — with roles strictly alternating.</li>
 <li>The stderr note names the sanitized reason; a failed JSON retry does the
   same.</li>
@@ -5834,8 +5833,7 @@ loop. The steps:</p>
   passes the floor — an unterminated draft fails extraction, the
   artifact is not written, and the error explains why.</li>
 <li>Provider failures (auth, quota, network) fail fast with the <strong>sanitized</strong>
-  reason (the attribution category only, e.g. <code>AI generation failed:
-  provider error (HTTP 502)</code> — never the endpoint URL or upstream response
+  reason (the attribution category only, e.g. <code>AI generation failed: provider error (HTTP 502)</code> — never the endpoint URL or upstream response
   body; the full detail stays on the DEBUG log). Team-profile stage
   failures (<code>task contract failed: …</code>, <code>review failed: …</code>) use the same
   category-only WARN wording.

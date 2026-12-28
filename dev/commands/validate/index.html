@@ -5862,8 +5862,7 @@ whenever the declared domains expand.</p>
 matches no files — the preview surfaces diverge by design: <code>dry-run</code> and
 <code>run</code> exit with the expansion error, <code>validate</code> keeps its warning contract
 and reports the conservative missing set (unresolved domain templates carry
-an annotation such as <code>data/{sample}_R1.txt (declared sample domain binds no
-value)</code>), and <code>lint</code> flags the concrete unproducible inputs (W020) while
+an annotation such as <code>data/{sample}_R1.txt (declared sample domain binds no value)</code>), and <code>lint</code> flags the concrete unproducible inputs (W020) while
 emitting the expansion warning, without hard-failing. This keeps <code>validate</code>
 and <code>lint</code> usable before the data is mounted.</p>
 <h3 id="unbound-wildcard-and-out-of-range-inputoutput-w024w034-surfaced-in-validate">Unbound wildcard and out-of-range input/output (W024/W034 surfaced in validate)<a class="headerlink" href="#unbound-wildcard-and-out-of-range-inputoutput-w024w034-surfaced-in-validate" title="Permanent link">#</a></h3>

@@ -5494,8 +5494,7 @@ and performs real submission and tracking:</p>
   empty answer. Only a spawn failure or a non-zero exit with no parseable
   rows leaves the ids absent for the accounting probe.</li>
 <li><code>cancel</code> / <code>logs</code> — <code>scancel</code> / scheduler records (<code>sacct</code> and
-  equivalents; <code>cluster logs</code> additionally falls back to <code>scontrol show
-  job</code> on SLURM). A <code>sacct</code> state carrying the truncation marker (<code>+</code>, as
+  equivalents; <code>cluster logs</code> additionally falls back to <code>scontrol show job</code> on SLURM). A <code>sacct</code> state carrying the truncation marker (<code>+</code>, as
   in <code>CANCELLED+</code> / <code>COMPLETED+</code>) settles on the same state word.</li>
 </ul>
 <h2 id="backenddriver"><code>BackendDriver</code><a class="headerlink" href="#backenddriver" title="Permanent link">#</a></h2>
@@ -5615,8 +5614,7 @@ this table records each adapter's commands, fields, and override syntax.</p>
   cached for 30s within the run so a wide ready wave does not replay the
   timeout chain. A node whose value for a <code>match</code> dimension is unknown does
   not match.</li>
-<li><strong>SLURM memory and states.</strong> Free memory is <code>RealMemory − max(AllocMem,
-  AllocTRES mem)</code> when that allocation is positive; on <code>CR_CPU</code> clusters
+<li><strong>SLURM memory and states.</strong> Free memory is <code>RealMemory − max(AllocMem, AllocTRES mem)</code> when that allocation is positive; on <code>CR_CPU</code> clusters
   (<code>AllocMem=0</code>, no <code>mem</code> in <code>AllocTRES</code>) the node's <code>FreeMem</code> is used
   instead. If <code>FreeMem</code> is also absent, an idle node is treated as fully
   free and an allocated node's memory is unknown (fail closed). Usable
@@ -5632,8 +5630,7 @@ this table records each adapter's commands, fields, and override syntax.</p>
   <code>totmem</code>/<code>physmem</code> give total memory and <code>availmem</code> gives free memory
   (kb → MB), the top-level <code>jobs</code> list gives allocated CPUs, and <code>gpus = N</code>
   / <code>gres</code> gives GPU total. TORQUE <code>jobs</code> accepts <code>slot/jobid</code> (with ranges
-  such as <code>0-2/job</code>), <code>jobid/slot</code> (e.g. <code>110298.hpc-head01/0,
-  110298.hpc-head01/1</code>), and standalone <code>jobid</code> (e.g.
+  such as <code>0-2/job</code>), <code>jobid/slot</code> (e.g. <code>110298.hpc-head01/0, 110298.hpc-head01/1</code>), and standalone <code>jobid</code> (e.g.
   <code>113.torque-devtest-01</code>): slot-aware entries count unique <code>(jobid, slot)</code>
   pairs after range expansion. Standalone job IDs do not expose a CPU count
   (they may occupy a whole socket), so allocation stays unknown and CPU
@@ -5695,8 +5692,7 @@ this table records each adapter's commands, fields, and override syntax.</p>
   fall back to the elapsed wait only. The query is bounded by
   <code>probe_timeout</code> and uses the same process-group kill path.</li>
 <li><strong>Submission errors</strong> append the chosen placement context
-  (<code>chosen placement: partition '&lt;p&gt;', node '&lt;n&gt;'</code> or <code>(node chosen by
-  scheduler)</code>), preserving the scheduler's own error text.</li>
+  (<code>chosen placement: partition '&lt;p&gt;', node '&lt;n&gt;'</code> or <code>(node chosen by scheduler)</code>), preserving the scheduler's own error text.</li>
 </ul>
 <h2 id="testing-without-a-cluster">Testing without a cluster<a class="headerlink" href="#testing-without-a-cluster" title="Permanent link">#</a></h2>
 <p>The workspace ships a <strong>mock SLURM scheduler</strong> at
@@ -5841,8 +5837,7 @@ reports a non-zero exit code), the job settles as failed/cancelled with an
 with a non-zero accounting exit code. <code>cluster status</code> uses the same state
 table, so a deleting job shows <code>unknown</code> there too.</p>
 <h3 id="resource-accounting-coverage">Resource accounting coverage<a class="headerlink" href="#resource-accounting-coverage" title="Permanent link">#</a></h3>
-<p>The normalized <code>oxo-flow.resource-ledger/v1</code> document (<code>oxo-flow report
---resource-ledger</code>) reads the cluster path's persisted <code>resource_usage</code>
+<p>The normalized <code>oxo-flow.resource-ledger/v1</code> document (<code>oxo-flow report --resource-ledger</code>) reads the cluster path's persisted <code>resource_usage</code>
 records. Each metric is <code>Option</code>: a backend that cannot prove a value
 leaves it unknown, and every record carries a <code>ResourceSource</code> naming the
 backend, tool, and raw fields — never a synthetic zero.</p>
