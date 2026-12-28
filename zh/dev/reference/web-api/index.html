@@ -7817,6 +7817,7 @@ personal 模式外仅管理员可用；请求体上限 64 KiB。原始内容<str
 </span><span id="__span-31-6"><a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a> "suggestion": "Re-read GET /api/pipelines/&lt;id&gt; for its current ETag and retry with If-Match: \"9\"."}
 </span></code></pre></div>
 <p>成功的 PUT 返回 <code>200</code>，带有响应体和<strong>新</strong> <code>ETag</code>。省略 <code>If-Match</code> 会保留历史上的无条件更新以向后兼容（已存 revision 仍推进，因此后续条件写入者能检测到中间写入）；关心丢失更新的客户端应始终发送它。<code>POST /api/pipelines/{id}/rollback</code> 遵循同一契约。格式错误的验证器——非整数、零、负数、弱 <code>W/"7"</code> 形式、多令牌列表或 <code>*</code>——返回 <code>400 INVALID_IF_MATCH</code>，不会被静默忽略。</p>
+<p>Web 编辑器是条件写入方：它记录 <code>GET /api/pipelines/{id}</code>、<code>POST /api/pipelines</code> 和 <code>PUT /api/pipelines/{id}</code> 返回的 <code>ETag</code>，每次更新都将其作为 <code>If-Match</code> 发送，并在每次成功响应后用新的 <code>ETag</code> 更新已保存的验证器（未打开已保存流水线的编辑器不发送该头）。<code>409 PIPELINE_VERSION_CONFLICT</code> 会在编辑器中显示服务端消息和建议，并提供<strong>重新加载最新版本</strong>操作——重新读取流水线及其当前 <code>ETag</code>，使下一次保存以新头为条件，而不是覆盖并发编辑。</p>
 <hr />
 <h2 id="execution-runs">执行与运行<a class="headerlink" href="#execution-runs" title="Permanent link">#</a></h2>
 <h3 id="create-run">创建运行<a class="headerlink" href="#create-run" title="Permanent link">#</a></h3>
@@ -8404,6 +8405,7 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 </span></code></pre></div>
 <code>GET /api/share/{token}</code> 为共享落地页提供数据：流水线身份、DAG 规则顺序、TOML、所有者、过期时间和最近终态运行——令牌本身就是授权。过期链接返回 <code>410</code>。读取所有者或最近终态运行时的存储错误返回 <code>500 DB_ERROR</code>（<code>owner: null</code> / <code>recent_run: null</code> 表示行确实不存在，而非读取失败）；源流水线缺失返回 <code>404</code>。</p>
 <p><code>POST .../share</code> 签发的共享 URL 默认使用 <code>oxo+http://</code>（服务器没有原生 TLS），只有 <code>OXO_FLOW_PUBLIC_URL</code> 声明公开 HTTPS origin 时才使用 <code>oxo+https://</code>；导入端点接受两种方案。覆盖值若自带挂载路径（例如子路径代理后的 <code>https://flows.example.com/oxo-flow</code>），会替换本地 <code>--base-path</code> 前缀，而不是追加到它后面。</p>
+<p>在 SPA 中，未认证的 <code>POST /api/pipelines/import</code> 会重定向到 <code>/login?reason=share-import&amp;next=%2Fshare%2F&lt;token&gt;</code>：登录后访客回到来源共享落地页，而不是控制台。仅当 <code>next</code> 是同源绝对路径（以 <code>/</code> 开头，绝不以 <code>//</code> 或 <code>/\</code> 开头，不含控制字符或协议）时才启用；其他值一律丢弃，登录后落在 <code>/</code>。</p>
 <p>详情见<a href="../../how-to/collaboration/">协作</a>。</p>
 <h3 id="version-history">版本历史<a class="headerlink" href="#version-history" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-77-1"><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>GET  /api/pipelines/{id}/revisions        # Snapshot list (newest first, ≤ 50)

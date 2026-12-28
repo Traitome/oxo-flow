@@ -5979,7 +5979,7 @@
 <tr>
 <td>WCAG / 可访问性</td>
 <td><code>accessibility.spec.ts</code></td>
-<td>axe-core 以 WCAG 2.0/2.1 A + AA 标签集扫描两种配色下六条主路由、两种配色下画布编辑器模式（<code>/editor</code> 加 <code>oxo_editor_mode=canvas</code>：React Flow 规则卡片和 CodeMirror TOML 面板），以及三次移动视口扫描（两种配色抽屉关闭和打开）。任何违规使规格失败。没有禁用 axe 规则——门禁发现的问题已在 UI 修复（包括画布规则卡 <code>label-content-name-mismatch</code> 和深色 TOML 语法对比度）。CI 无 AI 提供方，因此门禁覆盖 AI 禁用 dashboard/settings；禁用和已配置变体均通过。扫描路由见规格头。</td>
+<td>axe-core 以 WCAG 2.0/2.1 A + AA 标签集扫描两种配色下的主路由——<code>/</code>、<code>/pipelines</code>、<code>/editor</code>、<code>/runs</code>、<code>/monitor</code>、<code>/settings</code>、<code>/login</code>、已配置和未配置两种状态的 <code>/chat</code>、<code>/clusters</code>、<code>/audit</code>、<code>/docs</code>、<code>/users</code> 以及用 mock 落地数据渲染的 <code>/share/:token</code>——加上 AI 已配置的 <code>/settings</code> 状态（已填写的密钥/模型/URL、Configured 状态徽章、管理员 webhook 区）、两种配色下的画布编辑器模式（<code>/editor</code> 加 <code>oxo_editor_mode=canvas</code>：React Flow 规则卡片和 CodeMirror TOML 面板），以及三次移动视口扫描（两种配色抽屉关闭和打开）。任何违规使规格失败。没有禁用 axe 规则——门禁发现的问题已在 UI 修复（包括画布规则卡 <code>label-content-name-mismatch</code>、深色 TOML 语法对比度、带标签的 Settings AI/webhook 字段、<code>/docs</code> 领域筛选下拉框名称，以及深色聊天上下文标签对比度）。AI 配置端点对已配置/未配置变体做了 mock，因此无论主机是否设置提供方环境，两种 AI 状态都受门禁覆盖。扫描路由见规格头。</td>
 </tr>
 <tr>
 <td>Metro 帧时间预算</td>

@@ -5666,7 +5666,8 @@
 <li><strong>应用到编辑器</strong>只消耗接受的提案。其他排队提案保留稳定序号（<code>Proposal 2 of 2</code>）且仍可审阅；<strong>丢弃</strong>同样只移除当前屏幕上的提案。</li>
 <li>离开编辑器绝不会应用待处理提案；提案属于编辑器会话状态，编辑器卸载时丢弃。</li>
 <li>差异针对实时编辑器内容重新计算，因此提案待处理期间继续编辑时，<strong>应用</strong>会明确说明变更内容。</li>
-<li>接受的提案作为一次编辑替换编辑器内容；随后适用通常的防抖验证和（已保存流水线的）<strong>保存</strong>流程 —— 接受不会保存或运行任何内容。</li>
+<li>接受的提案作为一次编辑替换编辑器内容；随后适用通常的防抖验证和（已保存流水线的）<strong>保存</strong>流程 —— 在编辑器中，接受只是载入提案，不会保存或运行任何内容（绝不会创建第二条流水线行）。</li>
+<li>在独立 <code>/chat</code> 页面（没有编辑器提案门禁），<strong>接受</strong>会验证、保存流水线一次，并在更新模式下打开它（<code>/editor?pipeline=&lt;id&gt;</code>），因此下一次<strong>保存</strong>更新同一行，而不是重复创建。</li>
 </ul>
 <h2 id="adding-a-rule-from-the-tool-palette">从工具面板添加规则<a class="headerlink" href="#adding-a-rule-from-the-tool-palette" title="Permanent link">#</a></h2>
 <ol>
