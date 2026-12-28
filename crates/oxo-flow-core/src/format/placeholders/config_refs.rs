@@ -268,7 +268,7 @@ pub fn undefined_config_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagno
                 .or_else(|| cap.get(5))
                 .map(|m| m.as_str().trim())
                 .unwrap_or("");
-            if rhs.parse::<i64>().is_err() {
+            if !rhs.parse::<f64>().is_ok_and(f64::is_finite) {
                 diagnostics.push(Diagnostic {
                     severity: Severity::Warning,
                     message: format!(
