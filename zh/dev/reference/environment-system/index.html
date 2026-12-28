@@ -6015,8 +6015,7 @@
 <div class="admonition note">
 <p class="admonition-title">容器 <code>&lt;bash shim&gt;</code></p>
 <p>两个容器后端都将规则命令交给镜像 shell：
-<code>sh -c 'if command -v bash &gt;/dev/null 2&gt;&amp;1; then exec bash -c "$1"; else
-exec sh -c "$1"; fi' sh '&lt;command&gt;'</code>。镜像入口 shell 先运行，常为无法执行多行或 <code>pipefail</code> 脚本的最小 <code>sh</code>；镜像带 bash 时 shim 重新 exec bash，否则回退 <code>sh</code>。</p>
+<code>sh -c 'if command -v bash &gt;/dev/null 2&gt;&amp;1; then exec bash -c "$1"; else exec sh -c "$1"; fi' sh '&lt;command&gt;'</code>。镜像入口 shell 先运行，常为无法执行多行或 <code>pipefail</code> 脚本的最小 <code>sh</code>；镜像带 bash 时 shim 重新 exec bash，否则回退 <code>sh</code>。</p>
 </div>
 <h3 id="python-venv">Python venv<a class="headerlink" href="#python-venv" title="Permanent link">#</a></h3>
 <ul>

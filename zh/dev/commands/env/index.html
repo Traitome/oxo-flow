@@ -5485,8 +5485,7 @@
 </span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">  </span><span class="p">]</span>
 </span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="p">}</span>
 </span></code></pre></div>
-<p><code>backend</code> 反映工作流 <code>prefer</code> 顺序和操作员偏好（<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster]
-environment_prefer</code>，问题 #1605）下的静态选择。<code>env check</code> 还会探测主机
+<p><code>backend</code> 反映工作流 <code>prefer</code> 顺序和操作员偏好（<code>OXO_FLOW_ENV_PREFER</code> &gt; <code>[cluster] environment_prefer</code>，问题 #1605）下的静态选择。<code>env check</code> 还会探测主机
 可用性，并报告在此主机上选中的候选。</p>
 <p><strong>失败行为</strong>：<code>env list &lt;workflow&gt;</code> 对 E026 无效的
 环境规格执行失败关闭，而不是为不可运行的规格呈现选中的后端。它应用与 <code>run</code>/<code>dry-run</code>

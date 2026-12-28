@@ -5626,8 +5626,7 @@
 <p><strong>硬错误（不写出输出）：</strong></p>
 <ul>
 <li><code>include</code> / <code>includeConfig</code>（不会跟踪 include 图；请拼接文件或逐个导入模块）。</li>
-<li>动态的 <code>cpus</code>/<code>memory</code>/<code>time</code>/<code>container</code>/<code>conda</code>、<code>errorStrategy
-  'ignore'|'finish'</code>、<code>maxForks</code>、<code>cache</code>、<code>storeDir</code>、<code>beforeScript</code>、<code>afterScript</code>、<code>resourceLimits</code>、<code>machineType</code>、<code>accelerator</code>、<code>clusterOptions</code>、<code>penv</code>、<code>exec:</code>，以及未知的 process 指令。</li>
+<li>动态的 <code>cpus</code>/<code>memory</code>/<code>time</code>/<code>container</code>/<code>conda</code>、<code>errorStrategy 'ignore'|'finish'</code>、<code>maxForks</code>、<code>cache</code>、<code>storeDir</code>、<code>beforeScript</code>、<code>afterScript</code>、<code>resourceLimits</code>、<code>machineType</code>、<code>accelerator</code>、<code>clusterOptions</code>、<code>penv</code>、<code>exec:</code>，以及未知的 process 指令。</li>
 <li><code>stdin</code> 和 <code>env(...)</code> 输入。</li>
 <li>裸输出 glob（<code>path("*.bam")</code>）：生成的文件名未知，猜测会错误转译流水线。请使用以输入为锚点的表达式（<code>${reads}.bam</code>、<code>${meta.id}.bam</code>）或具体文件名。</li>
 <li>带索引的输入引用（<code>${reads[0]}</code>、<code>$reads[0]</code>）：oxo-flow 暴露的是整个输入，而不是按文件进行元组索引。请拆分通道或手动移植。</li>

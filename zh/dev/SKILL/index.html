@@ -5574,8 +5574,7 @@ description: &gt;-
 </ul>
 <h3 id="5-qc-review-independent">5. QC 审查（独立）<a class="headerlink" href="#5-qc-review-independent" title="Permanent link">#</a></h3>
 <ul>
-<li>输出存在、非空且合理；<code>oxo-flow provenance verify
-  .oxo-flow/checkpoint.json</code> 通过；抽查日志以发现静默错误。</li>
+<li>输出存在、非空且合理；<code>oxo-flow provenance verify .oxo-flow/checkpoint.json</code> 通过；抽查日志以发现静默错误。</li>
 <li>依据阶段 0 的成功标准进行评判。由评估者角色执行——<strong>绝不能是工作流作者</strong>。</li>
 <li>失败 → 带着书面发现返回阶段 2。</li>
 </ul>
@@ -5589,8 +5588,7 @@ description: &gt;-
 <h2 id="data-safety-workspace-discipline-binding">数据安全与工作区纪律（强制）<a class="headerlink" href="#data-safety-workspace-discipline-binding" title="Permanent link">#</a></h2>
 <p>你是用户数据的实际操作者。输入数据为<strong>只读</strong>。引擎在运行时保护规则 shell（shell 命令守卫会阻止运行工作目录之外的删除——lint 代码 E011 会提前标记该模式；<code>[engine] protected_data_trees</code> 检测漂移），但这些守卫并不覆盖你自己的终端。以下规则约束你运行的每条命令：</p>
 <ol>
-<li><strong>未经明确人工授权，绝不删除或覆盖输入。</strong> 这包括 <code>rm</code>、<code>mv</code>、<code>truncate</code>、<code>dd of=</code>、<code>sed -i</code>、<code>git checkout
-   --</code>、<code>git clean</code>，以及任何重定向到你在本任务中未创建的路径的 <code>&gt;</code>。先询问：引用确切命令、指明目标、说明原因——然后等待人工“是”。破坏性操作 + 无法联系到人工 = 停止。</li>
+<li><strong>未经明确人工授权，绝不删除或覆盖输入。</strong> 这包括 <code>rm</code>、<code>mv</code>、<code>truncate</code>、<code>dd of=</code>、<code>sed -i</code>、<code>git checkout --</code>、<code>git clean</code>，以及任何重定向到你在本任务中未创建的路径的 <code>&gt;</code>。先询问：引用确切命令、指明目标、说明原因——然后等待人工“是”。破坏性操作 + 无法联系到人工 = 停止。</li>
 <li><strong>变更前先快照。</strong> 将你即将更改的内容复制到临时树（<code>cp -a</code>）并记录 <code>sha256sum</code>。写入新路径，成功后重命名；绝不原地编辑。使用 <code>&gt;&gt;</code> 追加；绝不 <code>&gt;</code> 一个并非你创建的现有文件。</li>
 <li><strong>所有探测都在项目内的一个临时树中进行</strong>——<code>&lt;project&gt;/.oxo-flow/agent/&lt;date&gt;-&lt;task&gt;/</code>（已被 git 忽略），而不是 <code>$HOME</code>，不是全局 <code>/tmp</code> 分散存放，也不在工作目录之外。通过 <code>OXO_FLOW_TMPDIR=&lt;scratch&gt;/tmp</code>（或 <code>[engine] tmp_dir</code>）将工具指向那里。仅删除你自己的临时内容，且仅在任务完成后删除。</li>
 <li><strong>记录每次变更操作</strong>——每条命令追加一行 JSON 到 <code>.oxo-flow/agent/operations.log</code>：<code>{"ts":"&lt;ISO8601&gt;","cwd":"&lt;dir&gt;","cmd":"&lt;argv&gt;","exit":&lt;code&gt;,"note":"&lt;why&gt;"}</code>。只读检查无需记录。</li>

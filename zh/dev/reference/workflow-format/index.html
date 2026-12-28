@@ -11055,8 +11055,7 @@
 <div class="admonition note">
 <p class="admonition-title">配置键必须在验证时存在</p>
 <p>验证先于 CLI 覆盖应用，因此引用的键必须声明在工作流的 <code>[config]</code> 中（数组或逗号分隔字符串）— 可以先声明空默认值，再在命令行替换。若键不存在，验证会在考虑任何 <code>--arg</code> 之前失败：
-<code>[[values]] table 'x' has no values: values_from 'config.x' resolved
-to no values</code>，之后才会考虑任何 <code>--arg</code>。</p>
+<code>[[values]] table 'x' has no values: values_from 'config.x' resolved to no values</code>，之后才会考虑任何 <code>--arg</code>。</p>
 </div>
 <ul>
 <li>多个 <code>[[values]]</code> 表彼此以及与样本组/配对之间形成笛卡尔积（顺序确定：第一个表变化最慢）。</li>
@@ -12302,8 +12301,7 @@ to no values</code>，之后才会考虑任何 <code>--arg</code>。</p>
 <li>模式中的 <code>[[values]]</code> 通配符<strong>不是新值</strong> — 它是计划时绑定维度。生产者按每个值扇出，并将模式按实例固化，同时在 DAG 生产者侧注册该模式（使逐值使用方物化的输入精确匹配自己的生产者实例）；若模式通配符全部以这种方式绑定，则完全跳过运行时扫描 — 静态实例即构成域。混合模式（<code>results/{assembler}/{chunk}.txt</code>）可组合：values 维度按实例固化，新通配符仍在运行时发现，延迟使用方按带两种绑定的并集实例化。</li>
 <li>计划时：引用新通配符的使用方域为空，
   实例化<strong>零个</strong>实例，整体延迟。与生产者模式共享的通配符随发现绑定；使用方自身引用的 <code>[[values]]</code> 表在实例化时投影为额外笛卡尔维度，采用与静态扇出相同的计划时语义 — 过滤 <code>wildcard_constraints</code> 并求值逐实例 <code>when</code> 门控，因此被门控关闭的组合绝不成为实例。声明在生产者<strong>之前</strong>的使用方合法，但会收到警告
-  (<code>output_pattern consumer declared BEFORE its producer; the fan-out still
-  resolves, but declare the producer first for stable run attribution</code>).
+  (<code>output_pattern consumer declared BEFORE its producer; the fan-out still resolves, but declare the producer first for stable run attribution</code>).
   一条规则引用两个生产者的新通配符是错误；同时作为新通配符使用方和生产者的链式规则受支持。</li>
 <li>运行时：生产者<strong>实例</strong>完成时，引擎扫描其模式，并将发现值并入生产者模板的域。生产者<strong>所有</strong>实例完成后，延迟使用方实例化（每个域值 × 自身 values 绑定一个实例，确定命名为 <code>consumer_&lt;own values&gt;_&lt;values&gt;</code>，并将 <code>expand_inputs</code> 模式物化为具体输入），新实例向前插入剩余计划 — 前向安全性来自完成顺序，而非 DAG 拓扑，与检查点重入相同。</li>
 <li>与 <code>resume</code> 的交互：发现的域会持久化（先持久化，再扇出）。<code>resume</code> 重放持久化域，且仅当<strong>每个</strong>生产者实例均已完成时才实例化延迟使用方；若失败实例仍需重跑，其使用方保持等待，由实时运行阶段从最终域并集实例化 — 最终使用方集合等于所有逐实例发现的并集，绝非部分切片。</li>
@@ -12657,8 +12655,7 @@ to no values</code>，之后才会考虑任何 <code>--arg</code>。</p>
 </tbody>
 </table>
 <p>Hold 期间若有规则运行中，运行中规则会完成（其输出可能触发 Reclaim），但在剩余空间恢复至下限以上前不会启动新规则。</p>
-<p>每次 Hold 进入时还会发出结构化执行事件（<code>{"event":"dispatch_held","reason":"disk_pressure","free_mb":…,
-"threshold_mb":…,"in_flight":…}</code>），每个驻留宽限轮次一次；持续期间每次测量 tick 还作为心跳发送 — 因此 JSON 监控器可区分磁盘停滞的运行与卡死的运行。</p>
+<p>每次 Hold 进入时还会发出结构化执行事件（<code>{"event":"dispatch_held","reason":"disk_pressure","free_mb":…, "threshold_mb":…,"in_flight":…}</code>），每个驻留宽限轮次一次；持续期间每次测量 tick 还作为心跳发送 — 因此 JSON 监控器可区分磁盘停滞的运行与卡死的运行。</p>
 <p>中止消息说明恢复方式：手动释放空间（删除中间文件或运行 <code>oxo-flow clean</code>），然后从检查点执行 <code>oxo-flow resume</code> — 或降低 <code>min_free_disk</code>。</p>
 <p>注意：</p>
 <ul>

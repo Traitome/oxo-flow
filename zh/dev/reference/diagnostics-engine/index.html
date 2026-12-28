@@ -5858,10 +5858,7 @@
 <h2 id="failure-panel-actions-in-the-web-monitor">Web 监控器中的失败面板操作<a class="headerlink" href="#failure-panel-actions-in-the-web-monitor" title="Permanent link">#</a></h2>
 <p>失败节点可带 <code>auto_fixable: true</code> 和 <code>fix_action</code>（<code>description</code>、可选 <code>config_change</code>、可选 <code>command</code>）。<strong><code>fix_action</code> 仅供参考</strong>——诊断引擎从不读取实时配置，因此 <code>config_change.path</code> / <code>old_value</code> / <code>new_value</code> 用占位值描述变更<em>意图</em>（通常 <code>"current"</code> → <code>"increase"</code>），且当前无生产者设置 <code>command</code>。没有服务器端点应用它：<code>POST /api/runs/{id}/retry</code> 仅接受 <code>skip_succeeded</code> 和 <code>from_rule</code>。</p>
 <p>因此监控器诊断页将建议渲染为<strong>“建议修复（手动应用）”</strong>（路径和命令可供复制），操作标记为<strong>“原样重试”</strong>：点击后不修改任何内容，直接重跑同一工作流，因此未修改流水线会以相同方式失败。请先自行应用变更——编辑工作流/配置并创建新运行，或使用 CLI 已验证修复循环（<code>oxo-flow run --ai-recover</code>，其 <code>apply_fix</code> 受验证门控并原子写入工作流）。监控器绝不会在未修复时声称已修复。AI 监控器告警卡片因同样原因使用相同操作标签（“原样重试”）——其 <code>suggestion</code> 同样是文本而非可应用变更——但不显示“建议修复（手动应用）”说明。</p>
-<p>回归覆盖：<code>frontend/e2e/monitor-apply-retry.spec.ts</code>（<code>advisory fix is displayed and Retry unchanged sends only the retry
-request</code>、<code>no repair payload: no suggestion block, Retry unchanged still
-sends no repair request</code>、<code>alert card action is relabelled Retry unchanged
-without the manual-fix caption</code>）断言展示载荷为建议性、告警卡片仅有操作重标签（无手动修复说明），重试 POST 是唯一发送的变更。</p>
+<p>回归覆盖：<code>frontend/e2e/monitor-apply-retry.spec.ts</code>（<code>advisory fix is displayed and Retry unchanged sends only the retry request</code>、<code>no repair payload: no suggestion block, Retry unchanged still sends no repair request</code>、<code>alert card action is relabelled Retry unchanged without the manual-fix caption</code>）断言展示载荷为建议性、告警卡片仅有操作重标签（无手动修复说明），重试 POST 是唯一发送的变更。</p>
 <h2 id="extending-the-pattern-library">扩展模式库<a class="headerlink" href="#extending-the-pattern-library" title="Permanent link">#</a></h2>
 <p>在 <code>crates/oxo-flow-core/src/diagnostics.rs</code>（<code>DiagnosticsEngine::new()</code> 内）添加模式：</p>
 <div class="language-rust highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">Pattern</span><span class="w"> </span><span class="p">{</span>

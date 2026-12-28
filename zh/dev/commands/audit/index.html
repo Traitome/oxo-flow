@@ -5564,8 +5564,7 @@ Web 服务器维护其审计轨迹的仅追加、SHA-256 哈希链副本。每�
 <h2 id="what-verification-does-not-prove">验证不能证明什么<a class="headerlink" href="#what-verification-does-not-prove" title="Permanent link">#</a></h2>
 <p>该链是一种<strong>本地完整性</strong>机制，而不是签名。拥有整个数据库写权限的操作者可以一致地重写每个事件和 head；这种重写仍会通过此验证器。链的价值来自将实时数据库与你已经持有的导出内容（已归档、复制到主机外，或附加到变更记录中）进行比较：整体重写无法追溯性地更改该副本。本机制不声称提供外部公证、法律合规性或保密性。</p>
 <p>验证器只能检查带有 head 的文档。服务器端缺失或删除 <code>audit_chain_head</code> 行属于结构性故障，而不是离线发现项：Web 验证端点会以失败关闭方式返回 <code>500 DB_ERROR</code>（经审计的写入也会失败），而缺少 <code>head</code> 字段的导出文档属于格式错误的输入（<code>AUDIT_EXPORT_INVALID</code>，退出码 4）。</p>
-<p>当用户账户被删除时，审计行也会被删除（<code>ON DELETE
-CASCADE</code>），而链事件不可变。此时验证会针对这些行报告 <code>MISSING_LOG_ROW</code>——这是一个有意为之、可供审查的信号，表明可变轨迹缩小了；应将其与账户删除审计记录关联起来。</p>
+<p>当用户账户被删除时，审计行也会被删除（<code>ON DELETE CASCADE</code>），而链事件不可变。此时验证会针对这些行报告 <code>MISSING_LOG_ROW</code>——这是一个有意为之、可供审查的信号，表明可变轨迹缩小了；应将其与账户删除审计记录关联起来。</p>
 
 
 

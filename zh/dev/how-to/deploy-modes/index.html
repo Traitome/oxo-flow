@@ -5899,8 +5899,7 @@
 </span></code></pre></div>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>sudo<span class="w"> </span>apparmor_parser<span class="w"> </span>-r<span class="w"> </span>/etc/apparmor.d/oxo-flow-userns
 </span></code></pre></div>
-<p>服务器会在首次运行前探测确切的 <code>unshare --user --map-root-user --pid --fork
---mount-proc --kill-child=SIGTERM -- true</code> 调用，并缓存成功判定；失败的探测会在下次生成子进程时重试。如果无法安装该模式，生成子进程会被拒绝，并给出修复方法——绝不会静默地在无隔离状态下运行。所有模式仅适用于<strong>本地</strong>运行；集群/远程运行在远程主机上执行，受该主机控制措施约束。已执行与残余风险矩阵见<a href="../../reference/web-api/#per-run-user-pid-namespace-isolation">Web API 参考</a>，其中包括如实说明的残余风险（单 uid 映射、<code>RLIMIT_NPROC</code> 按真实 uid 计数、UDP/ICMP、仅命名空间模式不限制文件）。</p>
+<p>服务器会在首次运行前探测确切的 <code>unshare --user --map-root-user --pid --fork --mount-proc --kill-child=SIGTERM -- true</code> 调用，并缓存成功判定；失败的探测会在下次生成子进程时重试。如果无法安装该模式，生成子进程会被拒绝，并给出修复方法——绝不会静默地在无隔离状态下运行。所有模式仅适用于<strong>本地</strong>运行；集群/远程运行在远程主机上执行，受该主机控制措施约束。已执行与残余风险矩阵见<a href="../../reference/web-api/#per-run-user-pid-namespace-isolation">Web API 参考</a>，其中包括如实说明的残余风险（单 uid 映射、<code>RLIMIT_NPROC</code> 按真实 uid 计数、UDP/ICMP、仅命名空间模式不限制文件）。</p>
 <p><code>cgroupv2-uid</code> 带有明确的<strong>特权契约</strong>：服务器必须以 root 运行（它创建 cgroup、chown 工作目录并应用 uid），且必须安装 util-linux <code>setpriv</code>。请一次性准备主机：</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1"># Reserve a numeric uid pool — accounts NOT created; the uids must be free</span>
 </span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="c1"># (the probe refuses a range that overlaps /etc/passwd).</span>

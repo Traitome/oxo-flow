@@ -6044,8 +6044,7 @@
 </span></code></pre></div>
 <ul>
 <li><code>oxo-flow cluster submit</code> 生成脚本时不检查预算——只有 <code>run --profile</code> 集群路径会在那里执行预算。</li>
-<li>无法读取的上限或零上限是错误，绝不表示“无上限”：<code>max_memory =
-  "lots"</code> 和 <code>max_threads = 0</code> 会带错误信息中止。<code>dry-run</code> 解析相同的上限，在摘要中打印它们，并在 <code>-j</code> 建议中使用线程上限。</li>
+<li>无法读取的上限或零上限是错误，绝不表示“无上限”：<code>max_memory = "lots"</code> 和 <code>max_threads = 0</code> 会带错误信息中止。<code>dry-run</code> 解析相同的上限，在摘要中打印它们，并在 <code>-j</code> 建议中使用线程上限。</li>
 </ul>
 <p>本地快速失败示例：</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>Error: resource budget too small for 1 rule; no rules were run:

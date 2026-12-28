@@ -5597,7 +5597,7 @@
 <p>渲染保持在操作系统 webview（不是捆绑浏览器，也不是 Electron）：DAG 画布（React Flow）和 CodeMirror 编辑器运行在平台自身引擎上，与发布服务器提供的完全相同。</p>
 <h2 id="prerequisites">前提条件<a class="headerlink" href="#prerequisites" title="Permanent link">#</a></h2>
 <ol>
-<li>先构建前端 —— <code>crates/oxo-flow-web/static/</code> 随附预构建 SPA，但应重新构建以打包最新 UI：</li>
+<li>先构建前端 —— 仓库提交的 <code>crates/oxo-flow-web/static/</code> 目录只包含 <code>index.html</code> 和 svg 图标；JS/CSS 包是被 gitignore 的构建产物，因此<strong>必须</strong>构建前端（新检出的 <code>crates/oxo-flow-web/static/assets/</code> 为空，打包脚本在 <code>index.html</code> 引用的资源缺失时会失败）：</li>
 </ol>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">cd</span><span class="w"> </span>frontend<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npm<span class="w"> </span>install<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npm<span class="w"> </span>run<span class="w"> </span>build<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">cd</span><span class="w"> </span>..
 </span></code></pre></div>
@@ -5610,19 +5610,22 @@
 </span></code></pre></div>
 <p>平台说明：macOS 需要 Xcode CLI（<code>xcode-select --install</code>）；Linux 需要 WebKitGTK 4.1 开发文件（Debian/Ubuntu 为 <code>libwebkit2gtk-4.1-dev</code>），Wayland 还需常规 GTK 缩放环境变量；Windows 需要 WebView2 运行时（Windows 10/11 预装）和 MSVC Build Tools。</p>
 <h2 id="macos-app-dmg">macOS（.app + .dmg）<a class="headerlink" href="#macos-app-dmg" title="Permanent link">#</a></h2>
-<p>GitHub 发布版提供 CI 构建的手工打包 <code>.app</code> + <code>.dmg</code>（包含桌面 shell 二进制、图标、SPA 和临时签名）。若要在不打包的情况下本地运行 shell：</p>
+<p>GitHub 发布版提供 CI 用 <code>scripts/package-macos-app.sh</code> 构建的 <code>.app</code> + <code>.dmg</code>（包含桌面 shell 二进制、图标、SPA、<code>Info.plist</code> 和临时签名）。若要在不打包的情况下本地运行 shell：</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nb">cd</span><span class="w"> </span>crates/oxo-flow-desktop<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>cargo<span class="w"> </span>run<span class="w"> </span>--release
 </span></code></pre></div>
-<p>组装与 CI 相同的包（<code>.app</code> + 临时签名 + DMG）：</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nv">APP</span><span class="o">=</span>oxo-flow.app
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>mkdir<span class="w"> </span>-p<span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">/Contents/MacOS"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">/Contents/Resources"</span>
-</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>cp<span class="w"> </span>crates/oxo-flow-desktop/target/release/oxo-flow-desktop<span class="w"> </span><span class="se">\</span>
-</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">   </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">/Contents/MacOS/oxo-flow"</span>
-</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>cp<span class="w"> </span>-r<span class="w"> </span>crates/oxo-flow-web/static<span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">/Contents/Resources/static"</span>
-</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>cp<span class="w"> </span>assets/oxo-flow.icns<span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">/Contents/Resources/oxo-flow.icns"</span>
-</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>codesign<span class="w"> </span>--force<span class="w"> </span>--deep<span class="w"> </span>--sign<span class="w"> </span>-<span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">"</span>
-</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>hdiutil<span class="w"> </span>create<span class="w"> </span>-volname<span class="w"> </span><span class="s2">"oxo-flow"</span><span class="w"> </span>-srcfolder<span class="w"> </span><span class="s2">"</span><span class="nv">$APP</span><span class="s2">"</span><span class="w"> </span>-ov<span class="w"> </span>-format<span class="w"> </span>UDZO<span class="w"> </span>oxo-flow.dmg
+<p>组装与 CI 相同的包（<code>.app</code> + 临时签名 + <code>.zip</code> + <code>.dmg</code>），在完成上文的前端和桌面 shell 构建后使用打包脚本——CI 与本地构建共享的单一打包路径：</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>make<span class="w"> </span>bundle-macos
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="c1"># or, with both artifacts already built:</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>bash<span class="w"> </span>scripts/package-macos-app.sh<span class="w"> </span><span class="s1">''</span><span class="w"> </span><span class="s2">"v&lt;version&gt;"</span><span class="w"> </span>dist
 </span></code></pre></div>
+<p>脚本在仓库根目录写入 <code>oxo-flow.app</code>，并生成产物 <code>dist/oxo-flow-&lt;label&gt;-desktop-&lt;target&gt;-app.zip</code> 和 <code>dist/oxo-flow-&lt;label&gt;-desktop-&lt;target&gt;.dmg</code>（未传目标三元组作为第一参数时 target 为 <code>host</code>）。包内包含：</p>
+<ul>
+<li><code>Contents/MacOS/oxo-flow</code> —— 桌面 shell 二进制</li>
+<li><code>Contents/Resources/static/</code> —— 已构建的 SPA（脚本验证 <code>index.html</code> 引用的资源存在；前端未构建时失败并提示 <code>npm run build</code>）</li>
+<li><code>Contents/Resources/oxo-flow.icns</code> —— 应用图标</li>
+<li><code>Contents/Info.plist</code> —— 包元数据（<code>CFBundleIdentifier</code> <code>org.oxoflow.oxoflow</code>、<code>CFBundleExecutable</code> <code>oxo-flow</code>、<code>CFBundleIconFile</code> <code>oxo-flow</code>、<code>CFBundleShortVersionString</code> 来自版本标签参数，如 <code>vX.Y.Z</code> → <code>X.Y.Z</code>）</li>
+</ul>
+<p>脚本是幂等的：重建前删除旧的 <code>oxo-flow.app</code> 以及旧 <code>.zip</code>/<code>.dmg</code> 产物，并执行临时签名（<code>codesign --force --deep --sign -</code>），因此运行两次不会嵌套 <code>Resources/static/static</code> 或留下陈旧产物。</p>
 <p><code>.app</code> 自包含：拖到 /Applications，双击即在原生窗口打开界面。数据（SQLite + 工作区）位于 <code>$HOME</code>（见上述 <code>cwd=/</code> 说明）。</p>
 <h3 id="install-and-first-run-macos">安装与首次运行（macOS）<a class="headerlink" href="#install-and-first-run-macos" title="Permanent link">#</a></h3>
 <ol>
@@ -5652,13 +5655,13 @@
 <h3 id="macos-specifics">macOS 细节<a class="headerlink" href="#macos-specifics" title="Permanent link">#</a></h3>
 <ul>
 <li><strong>图标</strong>：包内提供 <code>Contents/Resources/oxo-flow.icns</code>（由 <code>logo.svg</code> 渲染，仓库存储为 <code>assets/oxo-flow.icns</code>），<code>Info.plist</code> 声明 <code>CFBundleIconFile</code>。</li>
-<li><strong>签名</strong>：CI 在创建 DMG 前对包临时签名（<code>codesign --force --deep
-  --sign -</code>）。这使应用内部一致 —— Mach-O、<code>Info.plist</code> 和资源在同一签名下密封 —— 清除隔离属性后可防止“损坏”分类。它<strong>不是</strong> Developer ID 签名：Gatekeeper 仍阻止带隔离下载；未来公证流程（Developer ID 证书）将完全移除隔离变通。</li>
+<li><strong>签名</strong>：CI 在创建 DMG 前对包临时签名（<code>codesign --force --deep --sign -</code>）。这使应用内部一致 —— Mach-O、<code>Info.plist</code> 和资源在同一签名下密封 —— 清除隔离属性后可防止“损坏”分类。它<strong>不是</strong> Developer ID 签名：Gatekeeper 仍阻止带隔离下载；未来公证流程（Developer ID 证书）将完全移除隔离变通。</li>
 </ul>
 <h2 id="linux-deb-rpm-appimage">Linux（.deb / .rpm / .AppImage）<a class="headerlink" href="#linux-deb-rpm-appimage" title="Permanent link">#</a></h2>
+<p><code>make</code> 目标会先运行 <code>bundle-static</code>；直接调用 <code>cargo bundle</code> 时必须先构建前端（<code>cd frontend &amp;&amp; npm install &amp;&amp; npm run build</code>）—— 仓库提交的 <code>crates/oxo-flow-web/static/</code> 只含 <code>index.html</code> 和 svg 图标，JS/CSS 包是被 gitignore 的构建产物。</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>make<span class="w"> </span>bundle-deb<span class="w">    </span><span class="c1"># Debian/Ubuntu package</span>
 </span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>make<span class="w"> </span>bundle-rpm<span class="w">    </span><span class="c1"># RHEL/Fedora package</span>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># or directly:</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># or directly (after building the frontend):</span>
 </span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>cargo<span class="w"> </span>bundle<span class="w"> </span>--release<span class="w"> </span>--format<span class="w"> </span>deb
 </span></code></pre></div>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>sudo<span class="w"> </span>dpkg<span class="w"> </span>-i<span class="w"> </span>target/release/bundle/deb/oxo-flow_*.deb
@@ -5775,8 +5778,7 @@
 <li><strong>版本</strong>：桌面 crate 按值重复工作区版本（<code>0.38.1</code>）—— 它在工作区之外，不继承 <code>[workspace.package]</code>；发布时同步升级。</li>
 <li><strong>数据目录</strong>：桌面应用将所有状态保存在 <code>~/.oxo-flow/desktop</code>（数据库、日志、工作区、单实例锁）—— 见上表。CLI 的 <code>oxo-flow serve</code> 与桌面 shell 刻意不共享数据目录，因此可并排运行（例如比较发布安装与开发构建）。</li>
 <li><strong>图标</strong>：应用图标（macOS 为 <code>assets/oxo-flow.icns</code>）由 <code>logo.svg</code> 渲染并包含在 CI 包中。本地 cargo-bundle 构建时，在 <code>crates/oxo-flow-cli/Cargo.toml</code> 的 <code>[package.metadata.bundle]</code> 下添加 <code>icon = ["../../assets/oxo-flow.icns"]</code>（macOS 用 <code>.icns</code>，其他平台用 <code>.png</code>/<code>.ico</code>）；无图标也能打包。</li>
-<li><strong>签名</strong>：CI 对 macOS 包临时签名（<code>codesign --force --deep
-  --sign -</code>）。下载的临时签名应用仍会触发 Gatekeeper —— 见上述安装步骤。Developer ID 证书 + 公证可移除隔离变通；Linux 包应使用 GPG 密钥签名。</li>
+<li><strong>签名</strong>：CI 对 macOS 包临时签名（<code>codesign --force --deep --sign -</code>）。下载的临时签名应用仍会触发 Gatekeeper —— 见上述安装步骤。Developer ID 证书 + 公证可移除隔离变通；Linux 包应使用 GPG 密钥签名。</li>
 </ul>
 
 

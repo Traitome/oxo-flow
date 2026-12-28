@@ -6470,8 +6470,7 @@
 <p><strong>检查资源约束</strong>：使用 <code>oxo-flow debug</code> 验证资源需求是否合理。</p>
 </li>
 <li>
-<p><strong>使用缓存</strong>：带有 <code>cache_key</code> 的规则会在键、输入、输出和渲染后的命令哈希与上一次运行完全相同时，从内容缓存复用输出；当依赖行为改变但声明输入未变时，请提升键值。（<code>pipe =
-   true</code> 为远程输入选择 <code>staging_mode = "stream_fifo"</code>——真正的 FIFO 流式传输；<code>format_hint</code> 仍为 no-op，<code>lint</code> 会以 W038 标记。）</p>
+<p><strong>使用缓存</strong>：带有 <code>cache_key</code> 的规则会在键、输入、输出和渲染后的命令哈希与上一次运行完全相同时，从内容缓存复用输出；当依赖行为改变但声明输入未变时，请提升键值。（<code>pipe = true</code> 为远程输入选择 <code>staging_mode = "stream_fifo"</code>——真正的 FIFO 流式传输；<code>format_hint</code> 仍为 no-op，<code>lint</code> 会以 W038 标记。）</p>
 </li>
 </ol>
 <h3 id="memory-issues-with-large-workflows">大型工作流的内存问题<a class="headerlink" href="#memory-issues-with-large-workflows" title="Permanent link">#</a></h3>

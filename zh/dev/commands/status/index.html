@@ -5790,8 +5790,7 @@
 </span><span id="__span-17-7"><a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>检查点解析/加载失败时 <code>code</code> 为 <code>CHECKPOINT</code>；消息携带与供人阅读的 stderr 报告相同的细节（包括将工作流文件当作检查点的错误）。因此使用方可在 <code>validate</code>、<code>lint</code>、<code>dry-run</code> 和 <code>status</code> 间解析同一种文档形状。</p>
-<p><strong>零字节或仅空白</strong>检查点会以相同 <code>CHECKPOINT</code> 信封被拒绝，而不是报告 <code>Completed: 0</code> 并退出 0——它不是“完成了零个工作”的运行，而是尚无运行写入状态的文件。措辞与 <a href="../wait/"><code>wait</code></a> <strong>逐字</strong>共享（同一句子，无命令前缀）：<code>the checkpoint at '…' is empty — no run has
-written its state there</code>（<code>wait</code> 保持其文档规定的 no-run 退出码 <code>4</code>；<code>status</code> 退出 <code>1</code>）。</p>
+<p><strong>零字节或仅空白</strong>检查点会以相同 <code>CHECKPOINT</code> 信封被拒绝，而不是报告 <code>Completed: 0</code> 并退出 0——它不是“完成了零个工作”的运行，而是尚无运行写入状态的文件。措辞与 <a href="../wait/"><code>wait</code></a> <strong>逐字</strong>共享（同一句子，无命令前缀）：<code>the checkpoint at '…' is empty — no run has written its state there</code>（<code>wait</code> 保持其文档规定的 no-run 退出码 <code>4</code>；<code>status</code> 退出 <code>1</code>）。</p>
 <p>读取本身先 stat 且大小受限（<code>OXO_FLOW_CHECKPOINT_MAX_BYTES</code>，默认 64 MiB）：路径存在但不是普通文件（FIFO、套接字或设备——打开无写入者的 FIFO 会永久阻塞）时会在打开前拒绝，超过上限的普通文件会在错误中指出其大小和上限——每种都是 <code>CHECKPOINT</code> 错误，绝不会挂起或一次读入整个文件。</p>
 <hr />
 <h2 id="checkpoint-file-format">检查点文件格式<a class="headerlink" href="#checkpoint-file-format" title="Permanent link">#</a></h2>
