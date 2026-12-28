@@ -377,10 +377,16 @@ fn warn_retired_cache_aging_key(config: &WorkflowConfig) {
 ///
 /// Undeclared override keys are a documented escape hatch (issue #62), so
 /// this warns rather than fails — but a TYPO (`samplename` for
-/// `sample_name`) used to pass in total silence and exit 0 having changed
-/// nothing (audit finding). A key counts as used when `[config]` declares it
-/// or the workflow references `{config.KEY}` anywhere; the closest declared
-/// key is named when it is within a two-edit typo.
+/// `sample_name`) used to pass in total silence and exit 0 (audit finding).
+/// A key counts as used when `[config]` declares it or the workflow
+/// references `{config.KEY}` anywhere; the closest declared key is named
+/// when it is within a two-edit typo.
+///
+/// The warning must not claim the override "changes nothing": the value is
+/// inserted into the effective config, so it IS recorded in the checkpoint
+/// `config_snapshot` and in a lockfile's config snapshot (and participates
+/// in drift / `--locked` verification), even though no rule references it
+/// (issue #1835).
 pub(crate) fn warn_unknown_override_keys(
     overrides: &HashMap<String, String>,
     declared: &HashSet<String>,
@@ -405,7 +411,9 @@ pub(crate) fn warn_unknown_override_keys(
             .unwrap_or_default();
         eprintln!(
             "{} override '{key}' is not a declared [config] key and the workflow never \
-             references {{config.{key}}}{hint} It changes nothing.",
+             references {{config.{key}}}{hint} No rule expands it, but the value is still \
+             recorded in the run's config snapshot (and any lockfile), so changing or \
+             dropping it later shows as config drift.",
             "Warning:".bold().yellow(),
         );
     }

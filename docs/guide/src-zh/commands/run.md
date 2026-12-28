@@ -447,8 +447,12 @@ oxo-flow run pipeline.oxoflow --gene_bed ""
     oxo-flow run pipeline.oxoflow --samplename S1
     Warning: override 'samplename' is not a declared [config] key and the
       workflow never references {config.samplename} — did you mean
-      'sample_name'? It changes nothing.
+      'sample_name'? No rule expands it, but the value is still recorded in
+      the run's config snapshot (and any lockfile), so changing or dropping
+      it later shows as config drift.
     ```
+
+    该警告如实说明记录行为：未声明的覆盖会进入有效配置、检查点的 `config_snapshot` 以及 `lock` 的配置快照，因此之后不带它的运行会对该键报告 `Config drift`（`run --locked` 则失败 `LOCK-002`/`LOCK-003`）。只有工作流从未引用的键才会得到此警告——规则以 `{config.KEY}` 引用的键是文档化的逃生舱，保持静默。
 
     相同启发式驱动 `--rule` 建议（`oxo-flow debug workflow.oxoflow --rule <typo>` 列出最近规则名）和引擎规则未找到错误（`when`/`input` 引用缺失时列出可用规则，排序且最多十个）。提示逻辑在核心中仅一份（`edit_distance`）——CLI 与引擎对“最近”定义始终一致。
 

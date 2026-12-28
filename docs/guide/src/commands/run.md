@@ -863,8 +863,18 @@ master-key-sealed store rather than as `--arg` overrides.
     oxo-flow run pipeline.oxoflow --samplename S1
     Warning: override 'samplename' is not a declared [config] key and the
       workflow never references {config.samplename} — did you mean
-      'sample_name'? It changes nothing.
+      'sample_name'? No rule expands it, but the value is still recorded in
+      the run's config snapshot (and any lockfile), so changing or dropping
+      it later shows as config drift.
     ```
+
+    The warning is truthful about the bookkeeping: an undeclared override
+    enters the effective config, the checkpoint's `config_snapshot`, and a
+    `lock` config snapshot, so a later run without it reports `Config drift`
+    for that key (and a `run --locked` without it fails `LOCK-002`/`LOCK-003`).
+    Only keys the workflow never references get this warning — a key a rule
+    references as `{config.KEY}` is the documented escape hatch and stays
+    silent.
 
     The same heuristic powers `--rule` suggestions (`oxo-flow debug
     workflow.oxoflow --rule <typo>` lists the nearest rule names) and the
