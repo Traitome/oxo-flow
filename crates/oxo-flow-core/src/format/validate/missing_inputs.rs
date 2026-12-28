@@ -259,16 +259,26 @@ fn collect_bound_wildcard_missing_inputs(
         if rule.optional.is_optional() {
             continue;
         }
+        // Only inputs that still hold a placeholder can be unbound. Collect
+        // them first: the token scan below walks the whole sample domain, so
+        // running it for every expanded instance is quadratic in the cohort.
+        let open_inputs: Vec<String> = rule
+            .input
+            .iter()
+            .map(|input| expand(input))
+            .filter(|input| input.contains('{'))
+            .collect();
+        if open_inputs.is_empty() {
+            continue;
+        }
         let unbound_tokens = cfg.unbound_sample_domain_tokens_at_plan(rule);
         if unbound_tokens.is_empty() {
             continue;
         }
-        for input in rule.input.iter() {
-            let input = expand(input);
-            if input.contains('{')
-                && unbound_tokens
-                    .iter()
-                    .any(|token| input.contains(token.as_str()))
+        for input in open_inputs {
+            if unbound_tokens
+                .iter()
+                .any(|token| input.contains(token.as_str()))
                 && !unbound.contains(&input)
             {
                 unbound.push(input);
