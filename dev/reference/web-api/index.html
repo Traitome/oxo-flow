@@ -10374,7 +10374,17 @@ key, so a blank field means "unchanged" — and sending a new value replaces
 it. To remove a stored key, send <code>clear_ssh_key: true</code> (default <code>false</code>),
 which clears it regardless; combining <code>clear_ssh_key: true</code> with a
 non-empty <code>ssh_key</code> is rejected with <code>400 INVALID_CLUSTER</code>. The upsert echo
-reports the stored state via <code>ssh_key_set</code>.
+reports the stored state via <code>ssh_key_set</code>. <code>ssh_host</code> and <code>ssh_user</code> are
+rejected with <code>400 INVALID_CLUSTER</code> when they contain whitespace, start
+with <code>-</code>, or contain <code>@</code>, <code>#</code>, or <code>=</code> (shell metacharacters and control
+characters are rejected for <code>ssh_host</code>, <code>ssh_user</code>, and <code>remote_dir</code>
+alike); <code>remote_dir</code> may contain spaces. The ssh destination is passed
+after <code>--</code>, so a legacy stored <code>-</code>-shaped host can never be parsed as an
+ssh option. Probe failures from ssh are reported with a generic
+<code>"Could not reach cluster scheduler"</code> message (raw ssh diagnostics, which
+name hosts and key paths, stay in the server log); only a missing local
+<code>ssh</code> binary is surfaced verbatim as <code>failed to run ssh: ...</code>, and a
+probe that exceeds its deadline returns <code>"SSH probe timed out"</code>.
 <code>POST /api/runs</code> accepts <code>cluster_id</code>: the run then stages its workdir to
 the remote host (tar over stdio — no rsync), launches it detached (own
 session via <code>setsid</code>, with <code>nohup</code> fallback) so the launch call returns
@@ -10390,6 +10400,13 @@ the run is <strong>not</strong> finalized as a success — it is failed with the
 error and the run row records <code>artifacts_incomplete</code> (see
 <a href="#run-detail">Run Detail</a>), because the local workdir the downstream
 endpoints read may be missing or stale.
+Every SSH call is bounded by an overall wall-clock deadline, not just the
+TCP connect (<code>ConnectTimeout=8</code>, plus <code>ServerAliveInterval=15</code> /
+<code>ServerAliveCountMax=2</code> keepalives): the cluster probe has a 30 s deadline
+(expiry returns <code>ok: false, error: "SSH probe timed out"</code>), a single remote
+command (launch, poll, cancel) 60 s, staging 300 s, and the result pull
+600 s. On expiry the ssh child is killed; a timed-out poll counts as a poll
+error, and a timed-out launch/staging/pull takes the existing failure path.
 A pulled run is finalized as a success only after its declared outputs are
 re-verified locally: once the transfer is intact, the server loads the run's
 resolved-snapshot workflow, expands its wildcards exactly as the remote CLI
@@ -10403,7 +10420,11 @@ so the remote engine's exit-0 is no longer the sole contract.
 When the workflow or checkpoint cannot be resolved the
 re-check is skipped rather than failing a legitimate run. Cancel kills the
 wrapper's recorded process group, so the remote CLI and rule subprocesses stop
-rather than being orphaned. See
+rather than being orphaned. A launch call that reports failure (non-zero ssh
+exit or transport error) is treated as "the detached wrapper may be live":
+the server best-effort issues the same remote cancel before the run row goes
+terminal, so a retry cannot collide with a still-running wrapper in the same
+remote directory. See
 <a href="../../how-to/run-on-cluster/">Run on a cluster</a>.</p>
 <hr />
 <h2 id="hpc">HPC<a class="headerlink" href="#hpc" title="Permanent link">#</a></h2>

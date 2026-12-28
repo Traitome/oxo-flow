@@ -7143,9 +7143,14 @@ annotated TOML example (every key, the driver default each omission falls
 back to, and where a rule's own <code>time_limit</code> wins) lives once in
 <a href="../../commands/run/#cluster-submission">Cluster submission</a> — that copy is
 authoritative.</p>
-<p><code>extra_args</code> entries are emitted as scheduler directives <strong>verbatim and
-unvalidated</strong> — a typo reaches the scheduler as written (the same applies to
-<code>cluster submit --extra-arg</code>). Cluster CLI actions resolve <code>--backend</code> as
+<p><code>extra_args</code> entries are emitted as scheduler directives <strong>verbatim</strong> — a
+typo reaches the scheduler as written (the same applies to
+<code>cluster submit --extra-arg</code>). They are validated first (issue #1794): each
+entry is non-empty, contains no control characters or newlines, and must
+start with <code>-</code> (internal spaces stay legal, e.g. <code>"-l ngpus=2:type=a100"</code>).
+The profile <code>partition</code> (and a rule's <code>resources.partition</code>) and <code>account</code>
+are validated too: single tokens without control characters, whitespace, or
+commas, and not starting with <code>-</code>. Cluster CLI actions resolve <code>--backend</code> as
 flag &gt; <code>$OXO_FLOW_CLUSTER_BACKEND</code> &gt; <code>slurm</code> (see
 <a href="#monitoring-jobs">Monitoring Jobs</a>); the profile block's <code>backend</code> key
 remains required and is validated the same strict way.</p>

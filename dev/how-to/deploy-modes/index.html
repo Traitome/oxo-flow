@@ -5982,8 +5982,13 @@ var &gt; config file &gt; built-in default). The file is looked up at
 </span></code></pre></div>
 <p>The same choices are editable at runtime on the <strong>Clusters &amp; Servers</strong>
 page: add an SSH endpoint and press <strong>Probe</strong> — the server performs a
-real SSH round-trip (BatchMode, 8 s timeout), reports the remote hostname
-and detects the scheduler (<code>slurm</code>/<code>pbs</code>/<code>lsf</code>/<code>sge</code>) with its version.
+real SSH round-trip (BatchMode; 8 s connect timeout, ServerAlive
+keepalives, and an overall 30 s probe deadline), reports the remote hostname
+and detects the scheduler (<code>slurm</code>/<code>pbs</code>/<code>lsf</code>/<code>sge</code>) with its version. The
+other web SSH calls are bounded too: a single remote command (launch, poll,
+cancel) has a 60 s deadline, staging 300 s, and the result pull 600 s; on
+expiry the ssh child is killed and the call fails into the existing
+probe/launch/pull error paths.
 Unknown fields in the config file are rejected loudly, not silently
 ignored.</p>
 <p>For <code>[ai]</code>, the file is applied as a startup tier after environment

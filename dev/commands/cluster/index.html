@@ -6094,8 +6094,11 @@ plain <code>Submit with:</code> hint.</p>
 scatter rule over three samples yields three scripts whose names match the
 instances <code>dry-run</code> plans.</p>
 <p>A rule's own <code>time_limit</code> beats <code>--walltime</code>. <code>--extra-arg</code> values are
-emitted as scheduler directives verbatim and are not validated — a typo
-reaches the scheduler as written.</p>
+emitted as scheduler directives verbatim — a typo reaches the scheduler as
+written. They are validated first: each entry must be non-empty, contain no
+control characters or newlines, and start with <code>-</code> (internal spaces are
+allowed). <code>--queue</code> and <code>--account</code> must be single tokens without control
+characters, whitespace, or commas, and must not start with <code>-</code>.</p>
 <hr />
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <h3 id="submit-to-slurm">Submit to SLURM<a class="headerlink" href="#submit-to-slurm" title="Permanent link">#</a></h3>
@@ -6538,8 +6541,11 @@ whole-second durations such as <code>30s</code>/<code>2m</code> and millisecond 
 <code>200ms</code>) — the authoritative
 <a href="../../reference/execution-backends/#backenddriver"><code>DriverConfig</code> table</a>
 carries the complete knob list. <code>extra_args</code> entries are
-emitted as scheduler directives verbatim and are not validated — a typo
-reaches the scheduler as written. Placement's command-line override flags
+emitted as scheduler directives verbatim — a typo reaches the scheduler as
+written; they are validated first (non-empty, no control characters or
+newlines, each starting with <code>-</code>), and the profile <code>partition</code>/<code>account</code>
+must be single tokens (no control characters, whitespace, or commas, not
+starting with <code>-</code>). Placement's command-line override flags
 take precedence over any partition/node directive those entries put in the
 script.</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-27-1"><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--profile<span class="w"> </span>slurm
@@ -6642,12 +6648,15 @@ terminal hooks (<code>on_complete</code> / <code>on_error</code>) at plan time, 
 offending rule and field, instead of silently dropping them on the
 scheduler. See
 <a href="../../reference/workflow-format/#lifecycle-hooks">Lifecycle hooks</a>.</p>
-<h3 id="shared-volume-clustervolume-kubernetes">Shared volume (<code>[cluster.volume]</code>, Kubernetes)<a class="headerlink" href="#shared-volume-clustervolume-kubernetes" title="Permanent link">#</a></h3>
-<p>The default Kubernetes renderer mounts the run workdir (and array command
-directories) as <code>hostPath</code> volumes at their submit-host absolute paths —
-correct only on a <strong>single-node / shared-filesystem</strong> cluster. On a
-multi-node cluster the workdir must live on a filesystem every node sees;
-declare it once in the profile:</p>
+<h3 id="shared-volume-clustervolume-kubernetes-and-cloud-batch-backends">Shared volume (<code>[cluster.volume]</code>, Kubernetes and cloud batch backends)<a class="headerlink" href="#shared-volume-clustervolume-kubernetes-and-cloud-batch-backends" title="Permanent link">#</a></h3>
+<p>The shared volume declaration is rendered by Kubernetes and the three cloud
+batch backends (<code>aws-batch</code>, <code>gcp-batch</code>, <code>tencent-batch</code>); the HPC
+schedulers (<code>slurm</code>, <code>pbs</code>, <code>sge</code>, <code>lsf</code>) see the submit host's filesystem
+directly and reject it at admission. The default Kubernetes renderer mounts
+the run workdir (and array command directories) as <code>hostPath</code> volumes at
+their submit-host absolute paths — correct only on a <strong>single-node /
+shared-filesystem</strong> cluster. On a multi-node cluster the workdir must live on
+a filesystem every node sees; declare it once in the profile:</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-28-1"><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="c1"># profiles/k8s.toml</span>
 </span><span id="__span-28-2"><a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a><span class="k">[cluster]</span>
 </span><span id="__span-28-3"><a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="n">backend</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"kubernetes"</span>
@@ -6686,12 +6695,22 @@ run workdir <code>/exports/oxoflow/lab/rna</code>, the pod sees the workdir at
   command is mapped.</li>
 <li>Array dispatch paths map the same way: a command directory under the run
   workdir renders as <code>mount_root/&lt;relative-to-volume-root&gt;/cmd.$N.sh</code>.</li>
-<li><code>run --profile</code> fails at admission when the kind/field combination is
-  incomplete (<code>nfs</code> without <code>server</code>/<code>path</code>, <code>pvc</code> without <code>claim_name</code> or
-  <code>volume_root</code>, <code>hostpath</code> without <code>host_path</code>), when the volume is
-  declared for a backend that would silently ignore it (non-Kubernetes), or
-  — at render time — when the run workdir is not under the volume root
-  (that failure names both paths instead of mounting something wrong).</li>
+<li>Cloud compute nodes do not share the submit host's filesystem. A cloud
+  rule without <code>[cluster.volume]</code> runs in the vendor agent's default
+  directory (the folded <code>cd</code> guard is dropped instead of failing on a
+  missing path); file inputs and outputs still need a shared mount. Cloud
+  <strong>array</strong> jobs require the declaration: their per-index <code>cmd.N.sh</code> files
+  are read from the command directory on every node and are not uploaded to
+  the vendor, so an array without a shared volume is rejected before
+  submission. The cloud renderer maps the command directory the same way
+  and rewrites each per-index command file's <code>cd</code> guard onto the mount.</li>
+<li><code>run --profile</code> and <code>cluster submit</code> fail at admission when the
+  kind/field combination is incomplete (<code>nfs</code> without <code>server</code>/<code>path</code>, <code>pvc</code>
+  without <code>claim_name</code> or <code>volume_root</code>, <code>hostpath</code> without <code>host_path</code>),
+  when the volume is declared for a backend that would silently ignore it
+  (an HPC scheduler — only Kubernetes and the cloud batch backends render
+  it), or — at render time — when the run workdir is not under the volume
+  root (that failure names both paths instead of mounting something wrong).</li>
 </ul>
 <p>Live evidence: a two-node k3s cluster (separate kernels) with a network
 NFSv4.2 export, the run workdir inside the export, an Indexed array

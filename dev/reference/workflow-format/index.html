@@ -10438,7 +10438,7 @@ proceeds; the warning exists so long jobs don't fail mid-pipeline).</p>
 <td><code>partition</code></td>
 <td>String</td>
 <td><code>"gpu"</code></td>
-<td>HPC partition/queue to submit to</td>
+<td>HPC partition/queue to submit to. Must be a single token: non-empty, no control/ANSI escape characters, no whitespace or comma, and not starting with <code>-</code> (rejected at load time, issue #1794)</td>
 </tr>
 <tr>
 <td><code>groups</code></td>
@@ -10522,7 +10522,7 @@ is the scheduling truth.</p>
 <li><code>disk</code> — checked against the workdir volume before the run (a shortfall
   prints a warning) and monitored by the <code>[engine]</code> disk-pressure guard; it is
   never a per-rule reservation or a scheduler directive.</li>
-<li><code>partition</code> — cluster selection, ignored by the local executor.</li>
+<li><code>partition</code> — cluster selection, ignored by the local executor. Validated at load time like the profile <code>partition</code> (a plain partition/queue token: non-empty, no control/ANSI escape characters, no whitespace or comma, not starting with <code>-</code>); see the <code>[cluster]</code> section below.</li>
 <li><code>numa_node</code> / <code>numa_pin</code> — applied by wrapping the command with <code>numactl</code>
   (CPU/memory placement), not a scheduling reservation.</li>
 </ul>
@@ -14100,6 +14100,25 @@ written in <code>profiles/&lt;NAME&gt;.toml</code> and merged with <code>run --p
 The workflow-level profile reference, driver-default fallbacks, and
 precedence rules live in <a href="../../commands/cluster/#cluster-submission-run-profile">Cluster submission</a>;
 this section is the authoritative reference for the opt-in placement table.</p>
+<p><strong>Directive field validation (issue #1794).</strong> <code>partition</code>, <code>account</code>, and
+<code>extra_args</code> are interpolated into scheduler directive lines
+(<code>#SBATCH</code>/<code>#PBS</code>/<code>#$</code>/<code>#BSUB</code>), so they are validated at workflow load,
+after a profile merge, before <code>cluster submit</code>, and again in every
+submit-script renderer — a newline or other control character cannot inject
+an arbitrary line into the job script body:</p>
+<ul>
+<li><code>partition</code> (and a rule's <code>resources.partition</code>): a plain partition/queue
+  token — non-empty, no control/ANSI escape characters, no whitespace or
+  comma, and not starting with <code>-</code>. The same validator checks
+  <code>[cluster.placement] partitions</code> entries.</li>
+<li><code>account</code>: a single token — non-empty, no control/ANSI escape characters,
+  no whitespace or comma, and not starting with <code>-</code>.</li>
+<li><code>extra_args</code> entries: non-empty, no control characters (including <code>\n</code>,
+  <code>\r</code>, and <code>\x1b</code>), and each must start with <code>-</code>; internal spaces are
+  allowed (<code>"-l ngpus=2:type=a100"</code>). Entries are still emitted verbatim —
+  a typo reaches the scheduler as written, but cannot break out of the
+  directive line.</li>
+</ul>
 <h3 id="clusterplacement-opt-in-hpc-placement-issue-1663"><code>[cluster.placement]</code> — Opt-in HPC placement (issue #1663)<a class="headerlink" href="#clusterplacement-opt-in-hpc-placement-issue-1663" title="Permanent link">#</a></h3>
 <p>Without <code>[cluster.placement]</code>, behavior is byte-identical to previous
 releases: no probe runs, rendered scripts and submission argv are unchanged,

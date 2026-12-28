@@ -6069,7 +6069,7 @@ ships it, and falls back to <code>sh</code> when it does not.</p>
   <code>OXO_FLOW_MODULE_INIT_PATHS</code> overrides the list (relative entries resolve
   against the engine cwd), and an empty value disables init sourcing. Prefers
   <code>command -v module</code> first (a sourced init-script function <strong>or</strong> a <code>module</code>
-  executable on PATH), then <code>$LMOD_CMD</code> (must be absolute), then <code>modulecmd</code>
+  executable on PATH), then an absolute <code>$LMOD_CMD</code> (a relative value is ignored and falls through), then <code>modulecmd</code>
   (shell-first or direct invocation; the shell-first probe's exit status and
   version shape select the mode). Requires a version-shaped probe response
   (<code>Modules Release</code>, <code>VERSION=</code>, Lmod/Lua, or a version keyword paired with

@@ -5479,16 +5479,24 @@ scripts with the existing directive generator (<code>core/cluster.rs</code>, unc
 and performs real submission and tracking:</p>
 <ul>
 <li><code>submit</code> — <code>sbatch --parsable &lt;script&gt;</code> for SLURM (bare job id on stdout,
-  fixing the <code>--dependency=afterok:Submitted batch job N</code> trap the old
-  wrapper script had); PBS prints a bare id; SGE/LSF ids are parsed out of
-  their submission sentences. All id capture shares one helper
-  (<code>parse_job_id</code>), as does status-line parsing (<code>parse_status_line</code>),
+  or <code>&lt;jobid&gt;;&lt;cluster&gt;</code> when a cluster name is configured — the numeric
+  head is taken — fixing the <code>--dependency=afterok:Submitted batch job N</code>
+  trap the old wrapper script had); PBS prints a bare id; SGE/LSF ids are
+  parsed out of their submission sentences. All id capture shares one
+  helper (<code>parse_job_id</code>), as does status-line parsing (<code>parse_status_line</code>),
   including array elements like <code>12345_12</code>.</li>
 <li><code>poll</code> — <code>squeue -j &lt;ids&gt; --noheader -o "%i|%T"</code> and per-backend
-  equivalents.</li>
+  equivalents. PBS and LSF by-id listings share one invocation table with
+  <code>cluster status</code> (<code>qstat -x &lt;ids&gt;</code> / <code>bjobs -a &lt;ids&gt;</code>), and the poller
+  parses stdout rows even when the scheduler exits non-zero: a mixed
+  live/finished id list makes OpenPBS <code>qstat</code> exit 35 or <code>bjobs</code> exit 1
+  while still printing the live rows, and that is a normal poll, not an
+  empty answer. Only a spawn failure or a non-zero exit with no parseable
+  rows leaves the ids absent for the accounting probe.</li>
 <li><code>cancel</code> / <code>logs</code> — <code>scancel</code> / scheduler records (<code>sacct</code> and
   equivalents; <code>cluster logs</code> additionally falls back to <code>scontrol show
-  job</code> on SLURM).</li>
+  job</code> on SLURM). A <code>sacct</code> state carrying the truncation marker (<code>+</code>, as
+  in <code>CANCELLED+</code> / <code>COMPLETED+</code>) settles on the same state word.</li>
 </ul>
 <h2 id="backenddriver"><code>BackendDriver</code><a class="headerlink" href="#backenddriver" title="Permanent link">#</a></h2>
 <p><code>oxo_flow_core::backend::driver::BackendDriver</code> executes a <code>ScheduledPlan</code>
@@ -5823,6 +5831,15 @@ time, peak RSS and total CPU from <code>sacct</code> (peak memory comes from the
 rows, which is where SLURM puts it — the allocation row leaves it blank), PBS
 and SGE report the equivalent <code>resources_used</code> / <code>ru_*</code> fields, and LSF
 reports state alone.</p>
+<p>A polled verdict is not the final word: the driver reconciles a polled
+completion against the accounting store before settling it. SGE deletion
+states (<code>d</code>, <code>dr</code>, <code>dt</code>, <code>dR</code>) are not a verdict — <code>qstat</code> reports them as
+<code>unknown</code>, and the poller then asks <code>qacct</code> for the job's terminal status.
+When a job polls as completed but accounting says failed or cancelled (or
+reports a non-zero exit code), the job settles as failed/cancelled with an
+<code>skip_reason</code> naming the accounting verdict — a run never records <code>Success</code>
+with a non-zero accounting exit code. <code>cluster status</code> uses the same state
+table, so a deleting job shows <code>unknown</code> there too.</p>
 <h3 id="resource-accounting-coverage">Resource accounting coverage<a class="headerlink" href="#resource-accounting-coverage" title="Permanent link">#</a></h3>
 <p>The normalized <code>oxo-flow.resource-ledger/v1</code> document (<code>oxo-flow report
 --resource-ledger</code>) reads the cluster path's persisted <code>resource_usage</code>
