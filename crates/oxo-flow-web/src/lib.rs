@@ -141,6 +141,11 @@ pub fn broadcast_event_for(event_type: &str, data: &serde_json::Value, user: Opt
     crate::sse::broadcast_event_for(event_type, data, user);
 }
 
+/// Broadcast an SSE event that is always scoped to an owning user (#1797).
+pub fn broadcast_user_event(event_type: &str, data: &serde_json::Value, user: &str) {
+    crate::sse::broadcast_user_event(event_type, data, user);
+}
+
 /// The host a server should actually bind, given the requested mode and
 /// host. Single source of truth for both entry points (`oxo-flow serve`
 /// and the standalone web binary):

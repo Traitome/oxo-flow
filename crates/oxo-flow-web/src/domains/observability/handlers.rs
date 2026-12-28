@@ -355,17 +355,59 @@ pub async fn verify_audit_chain(headers: axum::http::HeaderMap) -> ApiResult<ser
     tag = "hpc",
     responses(
         (status = 200, description = "Success", body = crate::hpc::HpcStatus),
+        (status = 500, description = "HPC status computation failed", body = ApiError),
     )
 )]
 /// GET /api/hpc — scheduler status (hpc mode only).
-pub async fn hpc_status() -> axum::Json<crate::hpc::HpcStatus> {
+pub async fn hpc_status() -> ApiResult<crate::hpc::HpcStatus> {
     // get_hpc_status shells out synchronously to scheduler CLIs
     // (sinfo/squeue/…); on a loaded controller that takes seconds, so keep
     // it off the async worker the dashboard polls with.
-    let status = tokio::task::spawn_blocking(crate::hpc::get_hpc_status)
-        .await
-        .unwrap_or_default();
-    axum::Json(status)
+    hpc_status_from_task(tokio::task::spawn_blocking(crate::hpc::get_hpc_status).await)
+}
+
+/// Map the blocking status task's join result to the HTTP contract (#1806):
+/// a panicked/cancelled worker is `500 HPC_STATUS_FAILED`, never a
+/// fabricated default `200`.
+fn hpc_status_from_task(
+    joined: Result<crate::hpc::HpcStatus, tokio::task::JoinError>,
+) -> ApiResult<crate::hpc::HpcStatus> {
+    match joined {
+        Ok(status) => Ok(Json(status)),
+        Err(e) => {
+            tracing::error!("hpc status task failed: {e}");
+            Err(err(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "HPC_STATUS_FAILED",
+                "Failed to compute HPC status".into(),
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hpc_status_from_task_propagates_success() {
+        let status = crate::hpc::HpcStatus::default();
+        let mapped = hpc_status_from_task(Ok(status.clone())).expect("ok status");
+        assert_eq!(mapped.0.available, status.available);
+    }
+
+    #[tokio::test]
+    async fn hpc_status_from_task_answers_500_on_join_error() {
+        let joined = tokio::task::spawn_blocking(|| -> crate::hpc::HpcStatus {
+            panic!("simulated hpc probe panic")
+        })
+        .await;
+        assert!(joined.is_err(), "the worker must produce a JoinError");
+        let (status, body) =
+            hpc_status_from_task(joined).expect_err("a join error must not become a default 200");
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body.0.code, "HPC_STATUS_FAILED");
+    }
 }
 
 // ---------------------------------------------------------------------------

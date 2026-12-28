@@ -65,7 +65,16 @@ pub async fn load_settings() -> Option<WebhookSettings> {
         .await
         .map_err(|e| tracing::warn!("webhook config read failed: {e}"))
         .ok()??;
-    let events: Vec<String> = serde_json::from_str(&row.events).unwrap_or_default();
+    let events = match parse_events_json(&row.events) {
+        Ok(events) => events,
+        Err(e) => {
+            // Corrupt subscription JSON must fail closed (#1807): defaulting
+            // to an empty list means "both terminal events", which would
+            // BROADEN delivery. Treat the row as unconfigured until fixed.
+            tracing::warn!("webhook config events JSON is invalid: {e}");
+            return None;
+        }
+    };
     Some(WebhookSettings {
         url: row.url,
         // `open` transparently passes legacy plaintext through (pre-sealing
@@ -75,6 +84,14 @@ pub async fn load_settings() -> Option<WebhookSettings> {
         events,
         signature_scheme: row.signature_scheme,
     })
+}
+
+/// Parse the persisted webhook `events` column (#1807).
+///
+/// Kept separate so the corrupt-JSON refusal is unit-testable without a
+/// storage backend.
+fn parse_events_json(raw: &str) -> Result<Vec<String>, serde_json::Error> {
+    serde_json::from_str(raw)
 }
 
 /// Pick the event for a terminal run state and apply the configured
@@ -254,9 +271,15 @@ mod tests {
     fn empty_subscription_notifies_both_terminal_states() {
         // Explicitly-saved `[]` and pre-existing rows keep the historical
         // both-terminal-events behaviour.
+        let parsed = parse_events_json("[]").expect("empty array is valid JSON");
+        assert_eq!(parsed, Vec::<String>::new());
         assert_eq!(
-            terminal_event("completed", &[]),
+            terminal_event("completed", &parsed),
             Some(WebhookEvent::WorkflowCompleted)
+        );
+        assert_eq!(
+            terminal_event("failed", &parsed),
+            Some(WebhookEvent::WorkflowFailed)
         );
         assert_eq!(
             terminal_event("failed", &[]),
@@ -268,6 +291,26 @@ mod tests {
                 &events(&["workflow_completed", "workflow_failed"])
             ),
             Some(WebhookEvent::WorkflowFailed)
+        );
+    }
+
+    #[test]
+    fn corrupt_events_json_is_rejected_not_defaulted_to_broad_delivery() {
+        // #1807: malformed JSON must fail closed. Defaulting to `[]` would
+        // mean "both terminal events" and silently broaden delivery.
+        assert!(parse_events_json(r#"["workflow_completed""#).is_err());
+        assert!(parse_events_json("not json").is_err());
+        assert!(parse_events_json(r#"{"workflow_completed":true}"#).is_err());
+
+        let parsed = parse_events_json(r#"["workflow_completed"]"#).expect("valid array");
+        assert_eq!(
+            terminal_event("completed", &parsed),
+            Some(WebhookEvent::WorkflowCompleted)
+        );
+        assert_eq!(
+            terminal_event("failed", &parsed),
+            None,
+            "a valid completed-only subscription stays silent on failure"
         );
     }
 }

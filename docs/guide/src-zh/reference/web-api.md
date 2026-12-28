@@ -54,8 +54,14 @@ oxo-flow 内置 REST API 服务，用于构建、验证、运行和监控生物�
 - `500 AUDIT_WRITE_FAILED` 在 `detail` 中携带存储错误（见上文[审计持久性](#audit-durability)）：失败的写入正是调用方必须诊断的信息。
 - `POST /api/users` 将插入失败映射为 `409 {"code":"DB_ERROR","message":"Failed to create user (duplicate username or invalid role)"}`；对于重复或无效账户，409 是已记录的用户侧契约。
 - 取消操作无法解析其持久化集群行时，在 `unresolved_jobs[].reason` 中报告通用原因 `cluster resolution failed; the remote job could not be signalled`；驱动错误仅记录在服务端。
+- 本地取消若无法读取持久化 PID（存储错误）不会返回 500：取消继续执行，并在 `unresolved_jobs` 中报告 `cluster_id: ""` 及原因 `process id lookup failed; the local process could not be signalled`；驱动错误仅记录在服务端。
+- 运行报告的检查点读取不会失败：不可读检查点记录警告并贡献空失败数据（`failed_rules: []`）。
 
 登录会话持久性遵循同样的划分：缺少后端时在凭据检查前返回 `503 DB_ERROR`；认证成功但会话/身份写入失败时返回 `500 DB_ERROR`（绝不会返回 200 并附一个无效令牌）。
+
+凭据查询遵循同样的规则：解析 API 密钥（受保护路由、`/api/auth/me`、管理路由上的 `X-API-Key`）、会话或 SSE 票据用户角色时的存储失败返回 `500 DB_ERROR`——绝不是 `401`、`403` 或 `{"authenticated": false}`。只有真正未知或已撤销的凭据才会被作为未认证拒绝；已删除用户的 SSE 票据仍返回 `401 INVALID_TOKEN`。
+
+当存储无法说明运行的当前状态时，服务器会失败关闭而非猜测：取消状态未知会中止启动、终止已启动的进程组，并在远程派发中拒绝启动或取消包装器——而 `finalize_run` 以其 compare-and-set 终态写入继续（那里的存储错误不能让已完成的运行永远停留在 running）。无法读取所有者行的终态广播会记录错误并跳过，而不是在无用户的情况下发出（见[服务器发送事件](#server-sent-events)）。输掉 compare-and-set 的取消或暂停/恢复会重新读取该行；若重读失败则返回 `500 DB_ERROR` 而不是捏造状态，且暂停/恢复让进程组保持当前状态（不发送 `SIGCONT`/`SIGSTOP`）。共享落地页读取将存储错误映射为 `500 DB_ERROR`——`owner: null` / `recent_run: null` 仅用于真正缺失的行。
 
 ---
 
@@ -237,7 +243,7 @@ Accept: text/event-stream
 ```
 用于实时工作流执行事件的 SSE 流：终态事件（`run_completed`、`run_failed`、`run_cancelled`）以及逐规则事件（`rule_started`、`rule_completed`、`rule_failed`、`rule_skipped`——从引擎执行日志实时解析）。保活是 axum 的 15 秒注释 ping；客户端若落后于广播缓冲区，流会携带合成的 `{"type":"lagged","data":{"missed":N}}` 事件——看到时应重新获取运行状态。
 
-**team/hpc 模式需要一次性的 `?ticket=`**，通过普通 Bearer 认证下的 `POST /api/events/ticket` 获取（EventSource 无法设置 Authorization 头；票据一次性使用、30 秒过期，取代过去放在 URL 中并可能泄露的会话令牌）。`POST /api/events/ticket` 返回 `{"ticket": "...", "expires_in_secs": 30}`。流按订阅者自己的运行过滤——管理员可见全部。事件带有 `user` 字段（所有者用户 id，系统级事件为 `null`）。`run_started` 事件的 `data.username` 字段早于规范用户模型，同时携带规范用户 id（为兼容线上格式而保留——应读取封装的 `user` 字段）。
+**team/hpc 模式需要一次性的 `?ticket=`**，通过普通 Bearer 认证下的 `POST /api/events/ticket` 获取（EventSource 无法设置 Authorization 头；票据一次性使用、30 秒过期，取代过去放在 URL 中并可能泄露的会话令牌）。`POST /api/events/ticket` 返回 `{"ticket": "...", "expires_in_secs": 30}`。流按订阅者自己的运行过滤——管理员可见全部。事件带有 `user` 字段（所有者用户 id，系统级事件为 `null`）。运行范围事件仅投递给所有者用户：若服务器在运行终结时无法解析其所有者（读取 `runs` 行的存储错误，或该行已不存在），它会记录错误并跳过广播，而不是发出无用户（系统级）事件——所有者解析失败绝不会将可见性扩大到所有订阅者。`run_started` 事件的 `data.username` 字段早于规范用户模型，同时携带规范用户 id（为兼容线上格式而保留——应读取封装的 `user` 字段）。
 
 `run_completed` 带有 `summary` 字段：从执行日志提取的 CLI 失效摘要——使本次运行的检查点记录失效的配置变更、规则定义编辑和输入集变更（无失效活动时为 `null`）。
 
@@ -268,6 +274,7 @@ GET /api/auth/me
 Authorization: Bearer <token>
 ```
 返回 `{"authenticated": true, "username": "admin", "role": "admin"}` 或 `{"authenticated": false}`。
+查询 `X-API-Key` 或会话时的存储失败返回 `500 DB_ERROR`——`{"authenticated": false}` 仅用于真正未知或已过期的凭据（以及没有存储后端的服务器）。
 
 ### 登出 {#sign-out}
 ```
@@ -650,7 +657,7 @@ GET /api/runs/{id}/ai-status
 ```
 GET /api/runs/{id}/report
 ```
-报告页面渲染的确定性报告对象：运行身份、带时间的节点状态、输出文件树。零 AI——同一对象也用于回答 `report/ask` 并为 `report/visualize` 提供数据。`file_tree[].path` 相对于运行工作目录、使用正斜杠（与 `/results` 同源的列表：`name` 是基名，该路径可直接用于 `GET /api/runs/{id}/files?path=`，绝不返回绝对宿主机路径；引擎的 `execution.log` / `workflow.oxoflow` 簿记文件不会进入文件树）。与诊断端点一样，报告只汇总 `execution.log` 最新 256 KiB；完整日志仍在 `GET /api/runs/{id}/logs`。报告**能感知失败**：失败运行的叙述标题指出失败规则和退出码，并携带来自检查点结构化失败数据的 `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]`。`key_findings` 根据诊断引擎的结构化模式 id 分类——OOM 发现要求引擎的 `oom_killed` 模式，该模式在退出码 137/SIGKILL 或 OOM-killer 日志模式与 OOM 退出码（137/9）**同时**匹配时发出；仅记录“out of memory”后以退出码 3 结束的规则不会分类为 OOM。规则名称和自由文本绝不进行子串匹配，因此名为 `boom` 但退出码为 3 的规则不会被当作内存问题。`qc_summary.total_files` 统计**文件**（目录单独在 `qc_summary.directories` 报告），与报告页面渲染的“Output Files”统计一致。
+报告页面渲染的确定性报告对象：运行身份、带时间的节点状态、输出文件树。零 AI——同一对象也用于回答 `report/ask` 并为 `report/visualize` 提供数据。`file_tree[].path` 相对于运行工作目录、使用正斜杠（与 `/results` 同源的列表：`name` 是基名，该路径可直接用于 `GET /api/runs/{id}/files?path=`，绝不返回绝对宿主机路径；引擎的 `execution.log` / `workflow.oxoflow` 簿记文件不会进入文件树）。与诊断端点一样，报告只汇总 `execution.log` 最新 256 KiB；完整日志仍在 `GET /api/runs/{id}/logs`。报告**能感知失败**：失败运行的叙述标题指出失败规则和退出码，并携带来自检查点结构化失败数据的 `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]`。`key_findings` 根据诊断引擎的结构化模式 id 分类——OOM 发现要求引擎的 `oom_killed` 模式，该模式在退出码 137/SIGKILL 或 OOM-killer 日志模式与 OOM 退出码（137/9）**同时**匹配时发出；仅记录“out of memory”后以退出码 3 结束的规则不会分类为 OOM。规则名称和自由文本绝不进行子串匹配，因此名为 `boom` 但退出码为 3 的规则不会被当作内存问题。`qc_summary.total_files` 统计**文件**（目录单独在 `qc_summary.directories` 报告），与报告页面渲染的“Output Files”统计一致。检查点无法读取时报告仍不会失败：它记录警告并提供空失败数据（`failed_rules: []`）——见[检查点读取门禁](#checkpoint-read-gates)。
 
 规范化资源/成本账本（`oxo-flow.resource-ledger/v1`）是 **CLI 界面**：`oxo-flow report --run <DIR> --resource-ledger -f json|csv`（与 `--acct <sacct.csv>` 对账仅支持 JSON——CSV + `--acct` 作为用法错误失败关闭，因为 CSV 无法携带调度器总计、对账或冲突）。本端点返回 SPA 的报告对象，不流式传输账本文档；没有账本路由。schema 和“未知不等于零”语义见 [`report`](../commands/report.md#resource-ledger-resource-ledger)，逐调度器覆盖矩阵见 [`run-on-cluster`](../how-to/run-on-cluster.md#resource-ledger-and-scheduler-limits)。
 
@@ -669,7 +676,7 @@ Content-Type: application/json
 
 ### 检查点读取门禁 {#checkpoint-read-gates}
 
-每个运行监控端点都通过引擎的 stat-first、大小上限读取器加载运行检查点（上限 `OXO_FLOW_CHECKPOINT_MAX_BYTES`，默认 64 MiB）。检查点**不存在**表示运行从未开始，保留历史契约：`/status`、`/dag-status` 和其他读取端点返回正常的空 200。检查点**存在但不可信**时绝不打开或缓冲：非常规文件（预置 FIFO、socket 或设备——对无写入者的 FIFO 调用 `open` 会永远阻塞轮询端点）、超过读取上限的文件和损坏 JSON 都返回 `400 INVALID_CHECKPOINT`，消息为 `run checkpoint could not be read: …`（结构化 `{code, message, detail, suggestion}` 格式）。该映射适用于 `GET /api/runs/{id}/status`、`/dag-status`、`/diagnostics`、`/instances`、`/ai-status`、`POST /api/runs/{id}/report/visualize`、`POST /api/runs/{id}/retry` 和 `POST /api/ai/explain`；AI 聊天的 `get_run_status` 工具以相同条件抛出工具错误。有两个使用方有意降级而非失败：运行报告（不可读检查点贡献空诊断——报告保持不会失败）和终态 webhook 投递（best-effort；规则计数回退为零）。监控端点背后的解析工作流快照读取（`<workdir>/.oxo-flow/resolved-workflow.oxoflow`）使用相同门禁（常规文件、16 MiB 上限），但**静默**回退：非常规或超大的快照使端点使用运行行的宿主快照——暂存 include 运行的已记录来源——而不是报错。
+每个运行监控端点都通过引擎的 stat-first、大小上限读取器加载运行检查点（上限 `OXO_FLOW_CHECKPOINT_MAX_BYTES`，默认 64 MiB）。检查点**不存在**表示运行从未开始，保留历史契约：`/status`、`/dag-status` 和其他读取端点返回正常的空 200。检查点**存在但不可信**时绝不打开或缓冲：非常规文件（预置 FIFO、socket 或设备——对无写入者的 FIFO 调用 `open` 会永远阻塞轮询端点）、超过读取上限的文件和损坏 JSON 都返回 `400 INVALID_CHECKPOINT`，消息为 `run checkpoint could not be read: …`（结构化 `{code, message, detail, suggestion}` 格式）。该映射适用于 `GET /api/runs/{id}/status`、`/dag-status`、`/diagnostics`、`/instances`、`/ai-status`、`POST /api/runs/{id}/report/visualize`、`POST /api/runs/{id}/retry` 和 `POST /api/ai/explain`；AI 聊天的 `get_run_status` 工具以相同条件抛出工具错误。有两个使用方有意降级而非失败：运行报告（不可读检查点记录警告并报告为空失败数据——报告保持不会失败）和终态 webhook 投递（best-effort；规则计数回退为零）。监控端点背后的解析工作流快照读取（`<workdir>/.oxo-flow/resolved-workflow.oxoflow`）使用相同门禁（常规文件、16 MiB 上限），但**静默**回退：非常规或超大的快照使端点使用运行行的宿主快照——暂存 include 运行的已记录来源——而不是报错。
 
 ### 轮询路径缓存 {#poll-path-caching}
 
@@ -766,7 +773,7 @@ POST /api/runs/{id}/cancel
 ```
 取消运行中/等待中的运行。响应为 `{run_id, status, cancelled_at, unresolved_jobs}`。
 
-**远程**运行根据持久化 `runs.cluster_id` 列中记录的集群取消，因此取消能在服务器重启后存活——内存路由注册表只作为快速路径查阅，而不是事实来源。由于被路由的作业可能比启动它的包装器活得更久，端点不再把 best-effort 信号当作无条件成功：取消路径已发送信号但无法**确认**其死亡的每个作业都出现在 `unresolved_jobs` 中，这是一个 `{run_id, cluster_id, reason}` 数组（所有目标确认消失时为空）。这涵盖在 `SIGTERM`/`SIGKILL` 后仍存活的远程进程、运行期间配置被删除的集群，以及解析集群时的数据库错误。非空 `unresolved_jobs` 应视为“已尝试杀死但未验证”，并继续跟进指定作业。
+**远程**运行根据持久化 `runs.cluster_id` 列中记录的集群取消，因此取消能在服务器重启后存活——内存路由注册表只作为快速路径查阅，而不是事实来源。由于被路由的作业可能比启动它的包装器活得更久，端点不再把 best-effort 信号当作无条件成功：取消路径已发送信号但无法**确认**其死亡的每个作业都出现在 `unresolved_jobs` 中，这是一个 `{run_id, cluster_id, reason}` 数组（所有目标确认消失时为空）。这涵盖在 `SIGTERM`/`SIGKILL` 后仍存活的远程进程、运行期间配置被删除的集群、解析集群时的数据库错误，以及本地运行无法读取持久化 PID（存储错误）：该本地目标以 `cluster_id: ""` 和原因 `process id lookup failed; the local process could not be signalled` 列出，绝不会是干净的 `[]`。非空 `unresolved_jobs` 应视为“已尝试杀死但未验证”，并继续跟进指定作业。若取消自己在终态写入 compare-and-set 中输给竞争的终结者，处理器会重读获胜行（`409 RUN_NOT_ACTIVE` 并给出其真实状态，行已消失时为 `404 NOT_FOUND`）；该重读的存储错误返回 `500 DB_ERROR`——绝不虚构状态。
 
 ### 暂停/恢复 {#pause-resume}
 ```
@@ -777,7 +784,7 @@ POST /api/runs/{id}/resume
 
 两个端点都向运行的活跃进程组发送信号，因此没有注册进程组的行会被拒绝并返回 `409`，而不会在数据库中翻转状态：**暂停**返回 `409 NO_PROCESS_GROUP`（排队运行没有可冻结的进程），**恢复**返回 `409 RUN_NOT_RESUMABLE`（进程已退出的暂停运行没有可解冻的进程——写入 `running` 会显示它正在执行但背后空无一物）。两种情况下已存状态均保持不变。
 
-状态翻转本身是 compare-and-set：**暂停**只将仍为 `running` 的行移走，**恢复**只将仍为 `paused` 的行移走。如果行在处理器读取与受保护写入之间离开该状态，转换输掉竞态，端点返回 `409 RUN_STATE_CHANGED` 且不重写该行。失败的请求会重新读取该行，并按所见状态协调进程组，使行与进程不会分歧。只有当运行不再为 `paused` 时才解冻进程组（`SIGCONT`）——即它已进入终态；如果观察到 `paused`，冻结来自并发的**同目标暂停**且对方获胜，失败方保持冻结。只有当运行不再为 `running` 时才重新冻结进程组（`SIGSTOP`）——即它已进入终态；如果观察到 `running`，解冻来自并发的**同目标恢复**且对方获胜，失败方保持运行。因此两个处理器在并发同目标请求下幂等，绝不会留下进程被冻结的终态行（或进程仍在运行的暂停行）。
+状态翻转本身是 compare-and-set：**暂停**只将仍为 `running` 的行移走，**恢复**只将仍为 `paused` 的行移走。如果行在处理器读取与受保护写入之间离开该状态，转换输掉竞态，端点返回 `409 RUN_STATE_CHANGED` 且不重写该行。失败的请求会重新读取该行，并按所见状态协调进程组，使行与进程不会分歧。只有当运行不再为 `paused` 时才解冻进程组（`SIGCONT`）——即它已进入终态；如果观察到 `paused`，冻结来自并发的**同目标暂停**且对方获胜，失败方保持冻结。只有当运行不再为 `running` 时才重新冻结进程组（`SIGSTOP`）——即它已进入终态；如果观察到 `running`，解冻来自并发的**同目标恢复**且对方获胜，失败方保持运行。因此两个处理器在并发同目标请求下幂等，绝不会留下进程被冻结的终态行（或进程仍在运行的暂停行）。若输掉 compare-and-set 后的重读失败（存储错误），端点返回 `500 DB_ERROR` 并让进程组保持当前状态——它不猜测获胜状态，也不发送 `SIGCONT`/`SIGSTOP`；若获胜状态是行已缺失，则端点返回 `409 RUN_STATE_CHANGED`（`row no longer exists`）。
 
 ### 日志 {#logs}
 ```
@@ -1040,6 +1047,8 @@ personal 模式是 loopback 单用户（无角色），因此本地调用方保�
 
 `api_url` 在任一配置端点写入存储**之前**经过 SSRF 筛查（issue #1779）：`PUT /api/ai/config/user`、`PUT /api/ai/config/server` 和 `POST /api/ai/config` 以 `400 INVALID_AI_API_URL` 拒绝非 `http(s)` 协议、`localhost`/`.localhost`/`.local`/`.internal` 主机，以及处于禁止地址空间的字面 IP（loopback、私有、链路本地、未指定、组播、广播、CGNAT、ULA、NAT64、6to4 及 IPv4 映射形式）——结构化 `suggestion` 会指出 `OXO_FLOW_AI_FETCH_ALLOW` 豁免与 personal 模式规则，且已存行保持不变。该筛查是纯语法、不做 DNS 解析的（保存绝不解析主机）。team/hpc 模式拒绝 loopback；**personal 模式继续允许 loopback**（单用户本地部署及其文档化的本地 Ollama 端点）。`OXO_FLOW_AI_FETCH_ALLOW` 中列出的每个主机在任意模式下都豁免。同一筛查作为纵深防御也运行在 `resolve_provider_for`（不允许的已存 URL 失败关闭为 Noop，不回退共享运行时）和 `restore_ai_config_from_db`（跳过不允许的已存行）中，且提供商 HTTP 客户端绝不跟随重定向（`reqwest::redirect::Policy::none()`），因此响应 3xx 的公共端点无法变成对内部目标的同源探测。操作者可信的环境变量（`OXO_FLOW_AI_API_URL`、`OPENAI_BASE_URL`）和 CLI 不在该筛查范围内。
 
+启动恢复（`restore_ai_config_from_db`）从存储读取其提供商行。该读取的存储错误会记录警告（仅含驱动错误——绝不含行的 URL、模型或密钥），并让其余配置层级（平台文件、环境变量）继续生效；它绝不会用部分数据重配置运行时。
+
 ### 固定禁用 AI（`OXO_FLOW_AI_PROVIDER=disabled`） {#pinned-disabled-ai-oxo_flow_ai_providerdisabled}
 
 显式 `disabled` 是操作者级开关：优先于所有配置层级和所有运行时更新。设置期间：
@@ -1202,7 +1211,7 @@ POST /api/pipelines/{id}/share   # Share (link/public only; URL follows the actu
 POST /api/pipelines/import       # Import from oxo+http(s):// share URL
 GET  /api/share/{token}          # PUBLIC landing payload (no session required)
 ```
-`GET /api/share/{token}` 为共享落地页提供数据：流水线身份、DAG 规则顺序、TOML、所有者、过期时间和最近终态运行——令牌本身就是授权。过期链接返回 `410`。
+`GET /api/share/{token}` 为共享落地页提供数据：流水线身份、DAG 规则顺序、TOML、所有者、过期时间和最近终态运行——令牌本身就是授权。过期链接返回 `410`。读取所有者或最近终态运行时的存储错误返回 `500 DB_ERROR`（`owner: null` / `recent_run: null` 表示行确实不存在，而非读取失败）；源流水线缺失返回 `404`。
 
 `POST .../share` 签发的共享 URL 默认使用 `oxo+http://`（服务器没有原生 TLS），只有 `OXO_FLOW_PUBLIC_URL` 声明公开 HTTPS origin 时才使用 `oxo+https://`；导入端点接受两种方案。覆盖值若自带挂载路径（例如子路径代理后的 `https://flows.example.com/oxo-flow`），会替换本地 `--base-path` 前缀，而不是追加到它后面。
 
@@ -1243,7 +1252,7 @@ PUT /api/webhook   # admin-only outside personal mode — {"enabled": true, "url
 
 未知或非字符串 `signature_scheme` 返回 `400 INVALID_SIGNATURE_SCHEME`，不会被静默转换。PUT 响应和后续 GET 报告实际存储的方案。设置 UI 提供选择，并将旧方案标记为仅兼容。
 
-`events` 是精确订阅：终态运行只 POST 实际到达的事件，因此 `["workflow_completed"]` 在失败运行时保持静默，`["workflow_failed"]` 在成功运行时保持静默。空列表（已保存 `[]`，或逐事件过滤引入前的行）订阅两个终态事件。
+`events` 是精确订阅：终态运行只 POST 实际到达的事件，因此 `["workflow_completed"]` 在失败运行时保持静默，`["workflow_failed"]` 在成功运行时保持静默。空列表（已保存 `[]`，或逐事件过滤引入前的行）订阅两个终态事件。存储的 `events` 值若不是有效 JSON，会记录警告（`webhook config events JSON is invalid`）并失败关闭——绝不会回退为空列表（那会把投递扩大到两个事件）：在行被修复前投递处于禁用状态，且 `GET` 与 `PUT /api/webhook` 都将这样的行（以及不可读的配置读取）视为未配置，因此此后启用投递需要新的 `secret`（否则返回 `400 WEBHOOK_SECRET_REQUIRED`）。
 
 PUT 验证：`url` 必须可解析为带 host 的绝对 `http://` 或 `https://` URL，否则返回 `400 INVALID_URL`——仅有 `https://` 前缀不再通过。启用投递需要可用的签名密钥：请求中提供 `secret`，或保留先前已存密钥，否则返回 `400 WEBHOOK_SECRET_REQUIRED`——webhook URL 是 Bearer 凭据，未签名投递会让任何知道 URL 的人伪造事件。禁用（`enabled: false`）绝不要求密钥。已存密钥解密失败（例如主密钥已轮换）视为缺失：必须提供新的 `secret` 才允许启用——静默使用空密钥签名会产生可伪造投递。
 
@@ -1431,7 +1440,7 @@ POST   /api/clusters/{id}/probe       # SSH connectivity + scheduler detection (
 ```
 GET /api/hpc
 ```
-返回调度器状态（SLURM、PBS/Torque、LSF、SGE）、可用队列和节点数。节点按名称去重（SLURM 对节点所属的每个分区各列一次）。只有服务器以 `hpc` 模式运行时才挂载此路由，生成的 OpenAPI 文档也只在该模式下宣传它。
+返回调度器状态（SLURM、PBS/Torque、LSF、SGE）、可用队列和节点数。节点按名称去重（SLURM 对节点所属的每个分区各列一次）。如果阻塞式状态探测失败（任务 panic 或被取消），该路由返回 `500 HPC_STATUS_FAILED` 并记录失败——绝不会返回默认的 `200` 快照。只有服务器以 `hpc` 模式运行时才挂载此路由，生成的 OpenAPI 文档也只在该模式下宣传它。
 
 ---
 

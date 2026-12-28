@@ -340,17 +340,28 @@ pub async fn get_share_landing(Path(token): Path<String>) -> ApiResult<serde_jso
         .and_then(|d| d.execution_order().ok())
         .unwrap_or_default();
 
-    // Most recent terminal run as provenance evidence.
+    // Most recent terminal run as provenance evidence. `None` only when no
+    // terminal run exists; a storage failure is 500 DB_ERROR (#1803).
     let recent: Option<(String, Option<String>)> = backend
         .get_latest_terminal_run_for_pipeline(&share.pipeline_id)
         .await
-        .unwrap_or(None);
+        .map_err(|e| {
+            db_err(format!(
+                "DB error fetching recent run for share landing: {e}"
+            ))
+        })?;
 
+    // `None` only when the owner row is genuinely gone; a storage failure is
+    // 500 DB_ERROR (#1803).
     let owner_username: Option<String> = backend
         .get_user_by_id(&share.owner_id)
         .await
-        .ok()
-        .flatten()
+        .map_err(|e| {
+            db_err(format!(
+                "DB error fetching share owner {}: {e}",
+                share.owner_id
+            ))
+        })?
         .map(|u| u.username);
 
     Ok(Json(serde_json::json!({

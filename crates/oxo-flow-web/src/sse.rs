@@ -172,6 +172,10 @@ pub fn broadcast_event(event_type: &str, data: &Value) {
 }
 
 /// Send an SSE event scoped to one user's run (issue #82 P0-5).
+///
+/// `None` produces a userless event that every subscriber receives; prefer
+/// [`broadcast_user_event`] for run-scoped events so a missing owner can
+/// never silently widen delivery (#1797).
 pub fn broadcast_event_for(event_type: &str, data: &Value, user: Option<&str>) {
     let user_json = match user {
         Some(u) => serde_json::to_string(u).unwrap_or_else(|_| "null".to_string()),
@@ -190,6 +194,31 @@ pub fn broadcast_event_for(event_type: &str, data: &Value, user: Option<&str>) {
     });
 }
 
+/// Send an SSE event that is always scoped to an owning user (#1797).
+///
+/// Run-, rule-, and terminal-state events must use this form: the owner is
+/// known at the call site, so the event can never degrade into a userless
+/// broadcast that reaches every tenant. If the owner lookup fails, callers
+/// skip the broadcast instead of calling this with a placeholder.
+pub fn broadcast_user_event(event_type: &str, data: &Value, user: &str) {
+    broadcast_event_for(event_type, data, Some(user));
+}
+
+/// Whether a subscriber may see `event`.
+///
+/// `me == None` is personal mode (single-tenant, no filtering). In
+/// team/hpc modes, userless events are system-wide; user-scoped events
+/// reach only their owner and admins.
+pub fn event_visible_to(
+    event: &SseEvent,
+    me: Option<&crate::domains::auth::current_user::CurrentUser>,
+) -> bool {
+    let Some(me) = me else {
+        return true;
+    };
+    event.user.is_none() || event.user.as_deref() == Some(me.id.as_str()) || me.is_admin()
+}
+
 #[utoipa::path(
     get,
     path = "/api/events",
@@ -198,6 +227,7 @@ pub fn broadcast_event_for(event_type: &str, data: &Value, user: Option<&str>) {
     responses(
         (status = 200, description = "Success", content_type = "text/event-stream"),
         (status = 401, description = "Error", body = crate::domains::workflow::handlers::ApiError),
+        (status = 500, description = "Credential store unavailable", body = crate::domains::workflow::handlers::ApiError),
     )
 )]
 /// `GET /api/events` — SSE endpoint for real-time execution events.
@@ -228,14 +258,19 @@ pub async fn sse_events(ApiQuery(params): ApiQuery<HashMap<String, String>>) -> 
             );
         };
         // Resolve role from the canonical row; fail closed when the user
-        // has vanished since the ticket was minted (#516 policy).
+        // has vanished since the ticket was minted (#516 policy). A storage
+        // failure is 500 DB_ERROR — never a 401 "user no longer exists"
+        // (#1798).
         let role = match crate::infra::db::global_backend() {
-            Some(backend) => backend
-                .get_user_by_id(&user_id)
-                .await
-                .ok()
-                .flatten()
-                .map(|u| u.role),
+            Some(backend) => match backend.get_user_by_id(&user_id).await {
+                Ok(Some(user)) => Some(user.role),
+                Ok(None) => None,
+                Err(e) => {
+                    return crate::server::db_error_response(format!(
+                        "SSE ticket: DB error looking up user role: {e}"
+                    ));
+                }
+            },
             None => None,
         };
         let Some(role) = role else {
@@ -278,13 +313,8 @@ pub async fn sse_events(ApiQuery(params): ApiQuery<HashMap<String, String>>) -> 
                 recv = rx.recv() => {
                     match recv {
                         Ok(event) => {
-                            if let Some(me) = &me {
-                                let user_ok = event.user.is_none()
-                                    || event.user.as_deref() == Some(me.id.as_str())
-                                    || me.is_admin();
-                                if !user_ok {
-                                    continue;
-                                }
+                            if !event_visible_to(&event, me.as_ref()) {
+                                continue;
                             }
                             yield Ok::<_, Infallible>(Event::default().data(event.payload));
                         }
@@ -343,10 +373,50 @@ mod tests {
         assert_eq!(payload["user"], "alice");
         assert_eq!(payload["data"]["run_id"], "r1");
 
+        broadcast_user_event("run_progress", &serde_json::json!({"run_id": "r2"}), "bob");
+        let event = rx.recv().await.expect("event arrives");
+        assert_eq!(event.user.as_deref(), Some("bob"));
+        let payload: serde_json::Value = serde_json::from_str(&event.payload).unwrap();
+        assert_eq!(payload["user"], "bob");
+
         broadcast_event("engine_ready", &serde_json::json!({}));
         let event = rx.recv().await.expect("event arrives");
         assert!(event.user.is_none());
         let payload: serde_json::Value = serde_json::from_str(&event.payload).unwrap();
         assert!(payload["user"].is_null());
+    }
+
+    fn current_user(id: &str, role: &str) -> crate::domains::auth::current_user::CurrentUser {
+        crate::domains::auth::current_user::CurrentUser {
+            id: id.to_string(),
+            role: role.to_string(),
+        }
+    }
+
+    fn event(user: Option<&str>) -> SseEvent {
+        SseEvent {
+            user: user.map(String::from),
+            payload: String::new(),
+        }
+    }
+
+    #[test]
+    fn event_visible_to_matrix() {
+        let alice = current_user("alice", "user");
+        let admin = current_user("admin", "admin");
+
+        // Personal mode (no subscriber identity): everything is visible.
+        assert!(event_visible_to(&event(Some("alice")), None));
+        assert!(event_visible_to(&event(None), None));
+
+        // Team/hpc: owner sees own and system-wide events, never another
+        // user's run events.
+        assert!(event_visible_to(&event(Some("alice")), Some(&alice)));
+        assert!(event_visible_to(&event(None), Some(&alice)));
+        assert!(!event_visible_to(&event(Some("bob")), Some(&alice)));
+
+        // Admins see every user's events.
+        assert!(event_visible_to(&event(Some("bob")), Some(&admin)));
+        assert!(event_visible_to(&event(None), Some(&admin)));
     }
 }

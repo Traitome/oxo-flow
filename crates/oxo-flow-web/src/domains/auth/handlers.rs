@@ -165,15 +165,17 @@ async fn resolve_admin(
         .and_then(|v| v.to_str().ok())
         .filter(|k| !k.is_empty())
     {
-        let user = resolve_api_key_with_backend(backend, key)
-            .await
-            .ok_or_else(|| {
-                err(
+        let user = match resolve_api_key_with_backend(backend, key).await {
+            Ok(Some(user)) => user,
+            Ok(None) => {
+                return Err(err(
                     StatusCode::UNAUTHORIZED,
                     "INVALID_API_KEY",
                     "Invalid or revoked API key".into(),
-                )
-            })?;
+                ));
+            }
+            Err(e) => return Err(db_err(format!("DB error resolving API key: {e}"))),
+        };
         (user.id, user.role)
     } else {
         return Err(err(
@@ -383,12 +385,13 @@ fn result_is_admin_identity(response: &LoginResponse) -> bool {
     responses(
         (status = 200, description = "Success", body = AuthMeResponse),
         (status = 401, description = "Error", body = ApiError),
+        (status = 500, description = "Credential store unavailable", body = ApiError),
     )
 )]
 /// GET /api/auth/me
 pub async fn auth_me(headers: axum::http::HeaderMap) -> ApiResult<AuthMeResponse> {
     let response = match crate::infra::db::global_backend() {
-        Some(backend) => auth_me_in(backend.as_ref(), &headers).await,
+        Some(backend) => auth_me_in(backend.as_ref(), &headers).await?,
         None => AuthMeResponse {
             authenticated: false,
             username: None,
@@ -399,40 +402,54 @@ pub async fn auth_me(headers: axum::http::HeaderMap) -> ApiResult<AuthMeResponse
 }
 
 /// Storage-backed core of [`auth_me`] (testable against an in-memory backend).
+///
+/// A storage failure is `500 DB_ERROR`; only credential outcomes (unknown
+/// key, unknown/expired session) answer `authenticated: false` (#1798).
 async fn auth_me_in(
     backend: &dyn crate::infra::db::StorageBackend,
     headers: &axum::http::HeaderMap,
-) -> AuthMeResponse {
+) -> Result<AuthMeResponse, (StatusCode, Json<ApiError>)> {
     if let Some(key) = headers
         .get("x-api-key")
         .and_then(|v| v.to_str().ok())
         .filter(|k| !k.is_empty())
-        && let Some(user) = resolve_api_key_with_backend(backend, key).await
     {
-        return AuthMeResponse {
-            authenticated: true,
-            username: Some(user.id),
-            role: Some(user.role),
-        };
+        match resolve_api_key_with_backend(backend, key).await {
+            Ok(Some(user)) => {
+                return Ok(AuthMeResponse {
+                    authenticated: true,
+                    username: Some(user.id),
+                    role: Some(user.role),
+                });
+            }
+            Ok(None) => {}
+            Err(e) => return Err(db_err(format!("DB error resolving API key: {e}"))),
+        }
     }
 
     let token = extract_token(headers).unwrap_or_default();
 
-    if !token.is_empty()
-        && let Ok((username, role)) = validate_token_with_backend(backend, &token).await
-    {
-        return AuthMeResponse {
-            authenticated: true,
-            username: Some(username),
-            role: Some(role),
-        };
+    if !token.is_empty() {
+        match validate_token_with_backend(backend, &token).await {
+            Ok((username, role)) => {
+                return Ok(AuthMeResponse {
+                    authenticated: true,
+                    username: Some(username),
+                    role: Some(role),
+                });
+            }
+            // Credential outcome (unknown / expired token): status probe
+            // reports unauthenticated rather than failing the request.
+            Err((status, _)) if status == StatusCode::UNAUTHORIZED => {}
+            Err(e) => return Err(e),
+        }
     }
 
-    AuthMeResponse {
+    Ok(AuthMeResponse {
         authenticated: false,
         username: None,
         role: None,
-    }
+    })
 }
 
 /// Map a `delete_session` outcome to the logout response (#1135).
@@ -1068,8 +1085,17 @@ pub async fn revoke_api_key(
 
 /// Resolve an `X-API-Key` header to a CurrentUser, touching last_used_at.
 /// Used by the auth middleware when no Bearer session is present.
-pub async fn resolve_api_key(key: &str) -> Option<crate::domains::auth::current_user::CurrentUser> {
-    let backend = crate::infra::db::global_backend()?;
+///
+/// `Ok(None)` means the key is unknown or revoked; `Err` means the
+/// credential store failed and the caller must answer `500 DB_ERROR`
+/// instead of `401 INVALID_API_KEY` (#1798). A missing backend keeps the
+/// fail-secure `Ok(None)` outcome.
+pub async fn resolve_api_key(
+    key: &str,
+) -> Result<Option<crate::domains::auth::current_user::CurrentUser>, String> {
+    let Some(backend) = crate::infra::db::global_backend() else {
+        return Ok(None);
+    };
     resolve_api_key_with_backend(backend.as_ref(), key).await
 }
 
@@ -1077,11 +1103,16 @@ pub async fn resolve_api_key(key: &str) -> Option<crate::domains::auth::current_
 pub async fn resolve_api_key_with_backend(
     backend: &dyn crate::infra::db::StorageBackend,
     key: &str,
-) -> Option<crate::domains::auth::current_user::CurrentUser> {
+) -> Result<Option<crate::domains::auth::current_user::CurrentUser>, String> {
     let hash = hash_api_key(key);
     let now = now_iso();
-    let (user_id, role) = backend.resolve_api_key(&hash, &now).await.ok()??;
-    Some(crate::domains::auth::current_user::CurrentUser { id: user_id, role })
+    match backend.resolve_api_key(&hash, &now).await? {
+        Some((user_id, role)) => Ok(Some(crate::domains::auth::current_user::CurrentUser {
+            id: user_id,
+            role,
+        })),
+        None => Ok(None),
+    }
 }
 
 #[cfg(test)]
@@ -1213,25 +1244,52 @@ mod tests {
 
         // Valid admin key → authenticated with identity.
         let admin = headers_with("x-api-key", "oxo_admin_key");
-        let me = auth_me_in(&backend, &admin).await;
+        let me = auth_me_in(&backend, &admin).await.expect("auth me ok");
         assert!(me.authenticated);
         assert_eq!(me.username.as_deref(), Some("u-admin"));
         assert_eq!(me.role.as_deref(), Some("admin"));
 
         // Valid non-admin key → authenticated with its role.
         let user = headers_with("x-api-key", "oxo_user_key");
-        let me = auth_me_in(&backend, &user).await;
+        let me = auth_me_in(&backend, &user).await.expect("auth me ok");
         assert!(me.authenticated);
         assert_eq!(me.role.as_deref(), Some("user"));
 
         // Invalid key → not authenticated (status probe, not a gate).
         let bad = headers_with("x-api-key", "not-a-key");
-        let me = auth_me_in(&backend, &bad).await;
+        let me = auth_me_in(&backend, &bad).await.expect("auth me ok");
         assert!(!me.authenticated);
 
         // No credential → not authenticated.
-        let me = auth_me_in(&backend, &axum::http::HeaderMap::new()).await;
+        let me = auth_me_in(&backend, &axum::http::HeaderMap::new())
+            .await
+            .expect("auth me ok");
         assert!(!me.authenticated);
+    }
+
+    /// #1798: a credential-store failure must answer 500 DB_ERROR, never
+    /// `200 authenticated:false` or `401 INVALID_API_KEY`.
+    #[tokio::test]
+    async fn auth_me_and_admin_surface_storage_failure_as_db_error() {
+        let backend = admin_backend().await;
+        seed_key(&backend, "u-admin", "admin", "oxo_admin_key").await;
+        sqlx::query("DROP TABLE api_keys")
+            .execute(backend.inner_pool())
+            .await
+            .unwrap();
+
+        let admin = headers_with("x-api-key", "oxo_admin_key");
+        let (status, body) = auth_me_in(&backend, &admin)
+            .await
+            .expect_err("storage failure must not be reported as unauthenticated");
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body.0.code, "DB_ERROR");
+        assert_eq!(body.0.message, "Internal database error");
+        assert!(!body.0.message.contains("api_keys"));
+
+        let (status, body) = resolve_admin(&backend, &admin).await.unwrap_err();
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body.0.code, "DB_ERROR");
     }
 
     // ---- #1135: logout must fail closed on a real delete error ----

@@ -253,7 +253,7 @@ pub async fn reap_stale(backend: &dyn StorageBackend) -> Result<usize, String> {
         // row: the terminal write is first-wins. This is a system
         // reconciliation, not a user action, so it writes no `audit_logs`
         // row (the audit chain records API mutations by an acting user).
-        crate::executor::finalize_run(&run.id, exit_code, &log_path).await;
+        crate::executor::finalize_run(&run.id, exit_code, &log_path, Some(&run.user_id)).await;
         if backend
             .get_run(&run.id)
             .await

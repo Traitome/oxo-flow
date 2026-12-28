@@ -102,6 +102,9 @@ pub struct StaleRunLease {
     /// The run's execution start, used to reject a predecessor's
     /// `.exit-code` record in a reused workdir (issue #1402 review, HIGH).
     pub started_at: Option<String>,
+    /// Owning user id, carried so terminal events emitted by the reaper
+    /// stay user-scoped without a second lookup (#1797).
+    pub user_id: String,
 }
 
 /// Run statuses that are terminal — final and never overwritable.

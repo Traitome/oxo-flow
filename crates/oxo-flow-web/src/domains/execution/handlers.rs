@@ -148,8 +148,10 @@ fn pre_spawn_stage_fault(stage: &str) -> bool {
 /// the process and before the guarded compare-and-set. The real CAS then
 /// genuinely loses, proving the rollback (SIGCONT after a refused pause,
 /// SIGSTOP after a refused resume) runs and the terminal row is never
-/// resurrected. Only an exact match on a known site injects, so a stray value
-/// cannot alter production behavior.
+/// resurrected. `cancel` simulates a competing terminal write landing just
+/// before `cancel_run`'s CAS so its re-read path is reachable (#1804). Only an
+/// exact match on a known site injects, so a stray value cannot alter
+/// production behavior.
 fn finalize_before_cas_fault(site: &str) -> bool {
     std::env::var("OXO_FLOW_TEST_FINALIZE_BEFORE_CAS")
         .ok()
@@ -4046,23 +4048,34 @@ pub async fn cancel_run(
     // early-returns for cancelled runs and never reaches its own release.
     crate::infra::quota::release_and_complete(&id).await;
     let now = now_iso();
+    if finalize_before_cas_fault("cancel") {
+        let _ = backend
+            .record_run_terminal(&id, "cancelled", "cancelled", &now)
+            .await;
+    }
     let cancelled = backend
         .record_run_terminal(&id, "cancelled", "cancelled", &now)
         .await
         .map_err(|e| db_err(format!("DB error cancelling run {id}: {e}")))?;
     if !cancelled {
-        let current = backend
-            .get_run(&id)
-            .await
-            .ok()
-            .flatten()
-            .map(|r| r.status)
-            .unwrap_or_else(|| "terminal".into());
-        return Err(err(
-            StatusCode::CONFLICT,
-            "RUN_NOT_ACTIVE",
-            format!("Run {id} is already {current} — cannot cancel"),
-        ));
+        // A competing terminal write landed first. Report the winning state
+        // truthfully: a storage error on the re-read is 500 DB_ERROR, never
+        // a fabricated "terminal" or "no longer exists" status (#1804).
+        return match backend.get_run(&id).await {
+            Ok(Some(row)) => Err(err(
+                StatusCode::CONFLICT,
+                "RUN_NOT_ACTIVE",
+                format!("Run {id} is already {} — cannot cancel", row.status),
+            )),
+            Ok(None) => Err(err(
+                StatusCode::NOT_FOUND,
+                "NOT_FOUND",
+                format!("Run {id} not found"),
+            )),
+            Err(e) => Err(db_err(format!(
+                "cancel for run {id}: DB error re-reading state after CAS conflict: {e}"
+            ))),
+        };
     }
 
     // Issue #1257 / audit RB-05: jobs the cancel path could not confirm dead.
@@ -4090,11 +4103,11 @@ pub async fn cancel_run(
     // gone, the identity guard is applied to the group's surviving members
     // instead, so a recycled pgid belonging to unrelated processes is never
     // signalled.
+    let mut pid_lookup_failed = false;
     let pgid = match crate::process_control::pgid(&id) {
         Some(pgid) => Some(pgid),
-        None => {
-            let db_pid: Option<i64> = backend.get_run_pid(&id).await.unwrap_or(None);
-            match db_pid {
+        None => match backend.get_run_pid(&id).await {
+            Ok(db_pid) => match db_pid {
                 Some(pid) if pid > 0 => {
                     let pid = pid as i32;
                     // Leader alive: probe + identity guard on the pid itself.
@@ -4117,8 +4130,16 @@ pub async fn cancel_run(
                     }
                 }
                 _ => None,
+            },
+            // Storage error reading the persisted pid (#1800): a local run
+            // cannot be signalled, and the caller must see that as an
+            // unresolved job — never a clean "no process" outcome.
+            Err(e) => {
+                tracing::error!("cancel for run {id}: DB error reading run pid: {e}");
+                pid_lookup_failed = true;
+                None
             }
-        }
+        },
     };
 
     if let Some(pgid) = pgid {
@@ -4215,16 +4236,27 @@ pub async fn cancel_run(
                 });
             }
         }
+    } else if pid_lookup_failed {
+        // The persisted pid could not be read (#1800): the local process
+        // could not be signalled — surface it instead of an empty list.
+        tracing::warn!(
+            "cancel for run {id}: process id lookup failed; the local process could not be signalled"
+        );
+        unresolved_jobs.push(UnresolvedJob {
+            run_id: id.clone(),
+            cluster_id: String::new(),
+            reason: "process id lookup failed; the local process could not be signalled".into(),
+        });
     } else {
         tracing::warn!(
             "cancel for run {id}: no live process group registered (already finished or server restarted)"
         );
     }
 
-    crate::broadcast_event_for(
+    crate::broadcast_user_event(
         "run_cancelled",
         &serde_json::json!({"run_id": id, "cancelled_at": now}),
-        Some(&run.user_id),
+        &run.user_id,
     );
 
     Ok(Json(serde_json::json!({
@@ -4347,20 +4379,46 @@ pub async fn pause_run(
             // Only (a) warrants unfreezing: blindly SIGCONTing case (b) would
             // leave row=`paused` with a running process and nothing left to
             // re-freeze it (RB-07 / #1256 review). Re-read to tell them apart.
-            let observed = backend.get_run(&id).await.ok().flatten().map(|r| r.status);
-            if observed.as_deref() != Some("paused") {
-                // Terminal (or any non-paused state): this run must not be
-                // frozen, so undo the SIGSTOP we already sent.
-                let _ = crate::process_control::signal_group(pgid, crate::process_control::SIGCONT);
-            }
-            return Err(err(
-                StatusCode::CONFLICT,
-                "RUN_STATE_CHANGED",
-                format!(
-                    "Run {id} changed state concurrently (now {}) — it is no longer running, so it was not paused",
-                    observed.as_deref().unwrap_or("unknown")
-                ),
-            ));
+            //
+            // A storage error on that re-read is 500 DB_ERROR with NO signal
+            // (#1801): guessing the winning state could unfreeze a paused run
+            // (or leave a terminal one frozen); the process group is left in
+            // its current state and the error is surfaced.
+            return match backend.get_run(&id).await {
+                Ok(Some(row)) => {
+                    if row.status != "paused" {
+                        // Terminal (or any non-paused state): this run must
+                        // not be frozen, so undo the SIGSTOP we already sent.
+                        let _ = crate::process_control::signal_group(
+                            pgid,
+                            crate::process_control::SIGCONT,
+                        );
+                    }
+                    Err(err(
+                        StatusCode::CONFLICT,
+                        "RUN_STATE_CHANGED",
+                        format!(
+                            "Run {id} changed state concurrently (now {}) — it is no longer running, so it was not paused",
+                            row.status
+                        ),
+                    ))
+                }
+                Ok(None) => {
+                    // Row gone: not in the target state — undo the freeze.
+                    let _ =
+                        crate::process_control::signal_group(pgid, crate::process_control::SIGCONT);
+                    Err(err(
+                        StatusCode::CONFLICT,
+                        "RUN_STATE_CHANGED",
+                        format!(
+                            "Run {id} changed state concurrently (row no longer exists) — it is no longer running, so it was not paused"
+                        ),
+                    ))
+                }
+                Err(e) => Err(db_err(format!(
+                    "pause for run {id}: DB error re-reading state after CAS conflict: {e}; process group left in its current state"
+                ))),
+            };
         }
         Err(e) => {
             // The group is already SIGSTOPped but the DB still says 'running':
@@ -4376,10 +4434,10 @@ pub async fn pause_run(
         }
     }
 
-    crate::broadcast_event_for(
+    crate::broadcast_user_event(
         "run_paused",
         &serde_json::json!({"run_id": id, "reason": reason}),
-        Some(&run.user_id),
+        &run.user_id,
     );
 
     Ok(Json(serde_json::json!({
@@ -4493,20 +4551,44 @@ pub async fn resume_run(
             // case (b) would leave row=`running` with a frozen process
             // (SIGSTOP is uncatchable — the run would hang until a manual
             // kill -CONT; RB-07 / #1256 review). Re-read to tell them apart.
-            let observed = backend.get_run(&id).await.ok().flatten().map(|r| r.status);
-            if observed.as_deref() != Some("running") {
-                // Terminal (or any non-running state): this run must stay
-                // frozen, so undo the SIGCONT we already sent.
-                let _ = crate::process_control::signal_group(pgid, crate::process_control::SIGSTOP);
-            }
-            return Err(err(
-                StatusCode::CONFLICT,
-                "RUN_STATE_CHANGED",
-                format!(
-                    "Run {id} changed state concurrently (now {}) — it is no longer paused, so it was not resumed",
-                    observed.as_deref().unwrap_or("unknown")
-                ),
-            ));
+            //
+            // A storage error on that re-read is 500 DB_ERROR with NO signal
+            // (#1801): the process group is left in its current state.
+            return match backend.get_run(&id).await {
+                Ok(Some(row)) => {
+                    if row.status != "running" {
+                        // Terminal (or any non-running state): this run must
+                        // stay frozen, so undo the SIGCONT we already sent.
+                        let _ = crate::process_control::signal_group(
+                            pgid,
+                            crate::process_control::SIGSTOP,
+                        );
+                    }
+                    Err(err(
+                        StatusCode::CONFLICT,
+                        "RUN_STATE_CHANGED",
+                        format!(
+                            "Run {id} changed state concurrently (now {}) — it is no longer paused, so it was not resumed",
+                            row.status
+                        ),
+                    ))
+                }
+                Ok(None) => {
+                    // Row gone: not in the target state — re-freeze.
+                    let _ =
+                        crate::process_control::signal_group(pgid, crate::process_control::SIGSTOP);
+                    Err(err(
+                        StatusCode::CONFLICT,
+                        "RUN_STATE_CHANGED",
+                        format!(
+                            "Run {id} changed state concurrently (row no longer exists) — it is no longer paused, so it was not resumed"
+                        ),
+                    ))
+                }
+                Err(e) => Err(db_err(format!(
+                    "resume for run {id}: DB error re-reading state after CAS conflict: {e}; process group left in its current state"
+                ))),
+            };
         }
         Err(e) => {
             // Mirror of the pause path: the group is already SIGCONTinued but
@@ -4521,10 +4603,10 @@ pub async fn resume_run(
         }
     }
 
-    crate::broadcast_event_for(
+    crate::broadcast_user_event(
         "run_resumed",
         &serde_json::json!({"run_id": id}),
-        Some(&run.user_id),
+        &run.user_id,
     );
 
     Ok(Json(serde_json::json!({
@@ -4972,8 +5054,20 @@ async fn build_report_for_run(
         Some(wd) => {
             let dir = std::path::Path::new(wd);
             // The shared chain gate refuses a symlinked workdir/.oxo-flow/
-            // leaf (issue #1520 fourth delta).
-            let ck = checkpoint_status::load_web_checkpoint(dir).ok().flatten();
+            // leaf (issue #1520 fourth delta). The report stays infallible,
+            // but an unreadable checkpoint is logged rather than silently
+            // dropped (#1805).
+            let ck = match checkpoint_status::load_web_checkpoint(dir) {
+                Ok(ck) => ck,
+                Err(e) => {
+                    tracing::warn!(
+                        "report: checkpoint unreadable for run {} at {}: {e}",
+                        run.id,
+                        dir.display()
+                    );
+                    None
+                }
+            };
             let failed = ck
                 .as_ref()
                 .map(|ck| {
@@ -6825,5 +6919,155 @@ mod diagnostics_input_tests {
         assert!(input.node_items.is_ok());
         assert!(input.log.is_empty());
         assert!(input.benchmarks.is_empty());
+    }
+}
+
+/// Issue #1805: `build_report_for_run` must not silently discard an
+/// unreadable checkpoint. A corrupt or refused checkpoint keeps the report
+/// infallible (`failed_rules` empty) but is logged as a warning naming the
+/// run and path, instead of vanishing with no signal.
+#[cfg(test)]
+mod report_checkpoint_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[derive(Clone, Default)]
+    struct CapturedWarnLog(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl CapturedWarnLog {
+        fn text(&self) -> String {
+            let buffer = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            String::from_utf8_lossy(&buffer).to_string()
+        }
+    }
+
+    impl Write for CapturedWarnLog {
+        fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .extend_from_slice(buffer);
+            Ok(buffer.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedWarnLog {
+        type Writer = CapturedWarnLog;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    fn failed_run_row(id: &str, workdir: &std::path::Path) -> models::RunRow {
+        models::RunRow {
+            id: id.to_string(),
+            user_id: "default".to_string(),
+            pipeline_id: None,
+            pipeline_snapshot: String::new(),
+            workflow_name: Some("report-checkpoint".to_string()),
+            status: "failed".to_string(),
+            phase: "failed".to_string(),
+            dry_run: false,
+            pid: None,
+            workdir: Some(workdir.to_string_lossy().into_owned()),
+            config_overrides: None,
+            artifacts_incomplete: None,
+            cluster_id: None,
+            started_at: Some("2026-01-01T00:00:00Z".to_string()),
+            finished_at: Some("2026-01-01T00:05:00Z".to_string()),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    fn capture_subscriber(captured: &CapturedWarnLog) -> impl tracing::Subscriber + Send + Sync {
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(captured.clone())
+            .finish()
+    }
+
+    #[tokio::test]
+    async fn corrupt_checkpoint_is_logged_and_report_stays_infallible() {
+        let dir = tempfile::tempdir().expect("workdir tempdir");
+        let oxo_dir = dir.path().join(".oxo-flow");
+        std::fs::create_dir_all(&oxo_dir).expect("create .oxo-flow");
+        std::fs::write(oxo_dir.join("checkpoint.json"), "{not valid json")
+            .expect("write corrupt checkpoint");
+        let run = failed_run_row("w9a-report-corrupt", dir.path());
+
+        let captured = CapturedWarnLog::default();
+        let subscriber = capture_subscriber(&captured);
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let report = build_report_for_run(&run).await;
+
+        // The report stays infallible: a failed run with an unreadable
+        // checkpoint reports no structured failed rules and no panic.
+        assert_eq!(report.run_status, "failed");
+        assert!(
+            report.failed_rules.is_empty(),
+            "an unreadable checkpoint yields no failed-rule data: {:?}",
+            report.failed_rules
+        );
+
+        let logged = captured.text();
+        assert!(
+            logged.contains("report: checkpoint unreadable for run w9a-report-corrupt"),
+            "the unreadable checkpoint must be logged as a warning: {logged}"
+        );
+        assert!(
+            logged.contains(
+                &dir.path()
+                    .join(".oxo-flow")
+                    .join("checkpoint.json")
+                    .display()
+                    .to_string()
+            ),
+            "the warning must name the checkpoint path: {logged}"
+        );
+    }
+
+    #[tokio::test]
+    async fn readable_checkpoint_still_populates_failed_rules() {
+        let dir = tempfile::tempdir().expect("workdir tempdir");
+        let mut checkpoint = oxo_flow_core::executor::CheckpointState::new();
+        checkpoint.failed_rules.insert("align".to_string());
+        let record = oxo_flow_core::executor::checkpoint::RuleRunRecord {
+            exit_code: Some(2),
+            stderr_tail: Some("samtools: boom".to_string()),
+            ..Default::default()
+        };
+        checkpoint.rule_runs.insert("align".to_string(), record);
+        checkpoint
+            .save_to_file(&oxo_flow_core::executor::CheckpointState::default_path(
+                dir.path(),
+            ))
+            .expect("save checkpoint");
+        let run = failed_run_row("w9a-report-healthy", dir.path());
+
+        let captured = CapturedWarnLog::default();
+        let subscriber = capture_subscriber(&captured);
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let report = build_report_for_run(&run).await;
+
+        assert_eq!(report.failed_rules.len(), 1, "{:?}", report.failed_rules);
+        assert_eq!(report.failed_rules[0].rule, "align");
+        assert_eq!(report.failed_rules[0].exit_code, Some(2));
+        assert_eq!(
+            report.failed_rules[0].stderr_tail.as_deref(),
+            Some("samtools: boom")
+        );
+        assert!(
+            !captured.text().contains("checkpoint unreadable"),
+            "a readable checkpoint must not warn: {}",
+            captured.text()
+        );
     }
 }

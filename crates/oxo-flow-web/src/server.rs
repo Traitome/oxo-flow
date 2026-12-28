@@ -1305,6 +1305,15 @@ pub(crate) fn json_error(status: StatusCode, error: ApiError) -> axum::response:
         .into_response()
 }
 
+/// Middleware-level counterpart of [`crate::domains::workflow::handlers::db_err`]:
+/// logs the storage context and answers the shared `500 DB_ERROR` JSON
+/// response, so auth middleware and handlers cannot drift in message shape
+/// (#1798).
+pub(crate) fn db_error_response(context: impl std::fmt::Display) -> axum::response::Response {
+    let (status, axum::Json(error)) = crate::domains::workflow::handlers::db_err(context);
+    json_error(status, error)
+}
+
 /// Whether `path` bypasses the team/hpc auth middleware for this request.
 ///
 /// THE single source of truth shared by the `require_auth` middleware and the generated
@@ -1383,19 +1392,28 @@ async fn require_auth(
     if let Some(api_key) = headers.get("x-api-key").and_then(|v| v.to_str().ok())
         && !api_key.is_empty()
     {
-        if let Some(user) = auth::handlers::resolve_api_key(api_key).await {
-            request.extensions_mut().insert(user);
-            return next.run(request).await;
+        match auth::handlers::resolve_api_key(api_key).await {
+            Ok(Some(user)) => {
+                request.extensions_mut().insert(user);
+                return next.run(request).await;
+            }
+            Ok(None) => {
+                return json_error(
+                    StatusCode::UNAUTHORIZED,
+                    ApiError {
+                        code: "INVALID_API_KEY".into(),
+                        message: "Invalid or revoked API key".into(),
+                        detail: None,
+                        suggestion: Some("Check the X-API-Key header or mint a new key.".into()),
+                    },
+                );
+            }
+            // A storage failure is never "invalid key" — answer the shared
+            // 500 DB_ERROR contract (#1798).
+            Err(e) => {
+                return db_error_response(format!("require_auth: failed to resolve API key: {e}"));
+            }
         }
-        return json_error(
-            StatusCode::UNAUTHORIZED,
-            ApiError {
-                code: "INVALID_API_KEY".into(),
-                message: "Invalid or revoked API key".into(),
-                detail: None,
-                suggestion: Some("Check the X-API-Key header or mint a new key.".into()),
-            },
-        );
     }
 
     // Extract Bearer token
@@ -1427,9 +1445,10 @@ async fn require_auth(
     let session = match &backend {
         Some(backend) => match backend.get_session(&token).await {
             Ok(session) => session,
+            // A storage failure is never "invalid token" — answer the shared
+            // 500 DB_ERROR contract (#1798).
             Err(e) => {
-                tracing::error!("require_auth: failed to query session: {e}");
-                None
+                return db_error_response(format!("require_auth: failed to query session: {e}"));
             }
         },
         None => {
@@ -1475,17 +1494,10 @@ async fn require_auth(
                         },
                     );
                 }
+                // A storage failure is never "unauthenticated" — answer the
+                // shared 500 DB_ERROR contract (#1798).
                 Err(e) => {
-                    tracing::error!("require_auth: failed to query user: {e}");
-                    return json_error(
-                        StatusCode::UNAUTHORIZED,
-                        ApiError {
-                            code: "AUTH_REQUIRED".into(),
-                            message: "Authentication required in team/hpc mode".into(),
-                            detail: None,
-                            suggestion: None,
-                        },
-                    );
+                    return db_error_response(format!("require_auth: failed to query user: {e}"));
                 }
             },
             // DB unavailable — reject everything (fail-secure).

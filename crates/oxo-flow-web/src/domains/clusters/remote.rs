@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
-use crate::broadcast_event_for;
+use crate::broadcast_user_event;
 use crate::infra::db::models::ClusterRow;
 
 use super::service::{SshIdentity, ssh_base_args, ssh_target_string};
@@ -1129,10 +1129,10 @@ pub fn spawn_remote_run(
         // Wire-shape note (#914 review NIT): `data.username` carries the
         // canonical users.id (kept for wire compatibility, mirroring
         // executor.rs); new consumers should read the envelope `user`.
-        broadcast_event_for(
+        broadcast_user_event(
             "run_started",
             &serde_json::json!({"run_id": run_id, "username": username, "status": "running", "started_at": started.to_rfc3339()}),
-            Some(&username),
+            &username,
         );
 
         // 1. stage: workflow + local inputs over tar-over-ssh.
@@ -1140,6 +1140,7 @@ pub fn spawn_remote_run(
             mark_failed(
                 &run_id,
                 &format!("staging to {} failed: {e}", cluster.ssh_host),
+                &username,
             )
             .await;
             return;
@@ -1148,11 +1149,24 @@ pub fn spawn_remote_run(
         // A cancel landing DURING staging must win too: re-check before the
         // wrapper is written and launched, or the cancel that already
         // returned 200 silently executes anyway (audit #659).
-        let cancelled_during_staging = backend.is_run_cancelled(&run_id).await.unwrap_or(false);
-        if cancelled_during_staging {
-            tracing::info!("remote run {run_id} was cancelled during staging — not launching");
-            unregister_remote(&run_id);
-            return;
+        match backend.is_run_cancelled(&run_id).await {
+            Ok(true) => {
+                tracing::info!("remote run {run_id} was cancelled during staging — not launching");
+                unregister_remote(&run_id);
+                return;
+            }
+            // Cancel state unknown (#1799): fail safe by refusing to launch;
+            // the lease reaper reconciles the row instead of a fabricated
+            // terminal write.
+            Err(e) => {
+                tracing::error!(
+                    "remote run {run_id}: cancel state unknown after staging ({e}) — \
+                     refusing to launch"
+                );
+                unregister_remote(&run_id);
+                return;
+            }
+            Ok(false) => {}
         }
 
         // 2. write the per-run wrapper into the remote dir and launch it
@@ -1166,7 +1180,7 @@ pub fn spawn_remote_run(
         if let Err(message) =
             launch_remote(&cluster, &run_id, &remote_dir, &wrapper, &run_cmd).await
         {
-            mark_failed(&run_id, &message).await;
+            mark_failed(&run_id, &message, &username).await;
             return;
         }
 
@@ -1183,9 +1197,22 @@ pub fn spawn_remote_run(
             // Checked before the first sleep too: a cancel that landed
             // while the launch call was in flight is killed immediately,
             // not after the first poll interval.
-            if backend.is_run_cancelled(&run_id).await.unwrap_or(false) {
-                cancel_and_unregister(&cluster, &run_id).await;
-                return;
+            match backend.is_run_cancelled(&run_id).await {
+                Ok(true) => {
+                    cancel_and_unregister(&cluster, &run_id).await;
+                    return;
+                }
+                // Unknown cancel state (#1799): treat as cancelled and tear
+                // the remote wrapper down rather than let it keep running.
+                Err(e) => {
+                    tracing::error!(
+                        "remote run {run_id}: cancel state unknown during polling ({e}) — \
+                         cancelling the remote wrapper"
+                    );
+                    cancel_and_unregister(&cluster, &run_id).await;
+                    return;
+                }
+                Ok(false) => {}
             }
             tokio::time::sleep(POLL_INTERVAL).await;
 
@@ -1221,6 +1248,7 @@ pub fn spawn_remote_run(
                                 &run_id,
                                 Some(code),
                                 &local_workdir.join("execution.log"),
+                                Some(&username),
                             )
                             .await;
                             unregister_remote(&run_id);
@@ -1244,7 +1272,7 @@ pub fn spawn_remote_run(
                                     "failed to record incomplete-artifacts note for {run_id}: {e}"
                                 );
                             }
-                            mark_failed(&run_id, &reason).await;
+                            mark_failed(&run_id, &reason, &username).await;
                         }
                     }
                     return;
@@ -1274,6 +1302,7 @@ pub fn spawn_remote_run(
                         &format!(
                             "remote poll failed {poll_errors} times in a row (last error: {detail})"
                         ),
+                        &username,
                     )
                     .await;
                     return;
@@ -1283,7 +1312,7 @@ pub fn spawn_remote_run(
     });
 }
 
-async fn mark_failed(run_id: &str, message: &str) {
+async fn mark_failed(run_id: &str, message: &str, owner: &str) {
     tracing::error!("{message}");
     // Quota release must happen even without the SQLite pool — it is
     // in-memory state and leaking it pins resources until restart.
@@ -1318,18 +1347,22 @@ async fn mark_failed(run_id: &str, message: &str) {
         Err(e) => tracing::error!("Failed to record remote run failure for {run_id}: {e}"),
     }
     // Remote failure is a terminal path that bypasses finalize_run — the
-    // quota reservation was released above before the pool guard.
-    let user_id: Option<String> = backend
-        .get_run(run_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| r.user_id);
-    broadcast_event_for(
-        "run_failed",
-        &serde_json::json!({"run_id": run_id, "status": "failed", "finished_at": end.to_rfc3339(), "error": message}),
-        user_id.as_deref(),
-    );
+    // quota reservation was released above before the pool guard. The
+    // spawn task knows the owner, so the event is always user-scoped
+    // (#1797); a missing owner skips the broadcast instead of emitting a
+    // userless event.
+    match crate::executor::resolve_broadcast_owner(backend.as_ref(), run_id, Some(owner)).await {
+        Some(user_id) => broadcast_user_event(
+            "run_failed",
+            &serde_json::json!({"run_id": run_id, "status": "failed", "finished_at": end.to_rfc3339(), "error": message}),
+            &user_id,
+        ),
+        None => {
+            tracing::error!(
+                "remote run {run_id}: owner unknown — skipping the run_failed broadcast"
+            );
+        }
+    }
     crate::domains::observability::webhook::notify_terminal(run_id, "failed").await;
     unregister_remote(run_id);
 }

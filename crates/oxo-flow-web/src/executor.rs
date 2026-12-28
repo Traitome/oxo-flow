@@ -6,9 +6,15 @@ use std::sync::OnceLock;
 use tokio::process::Command;
 use tracing::{error, info, warn};
 
-use crate::broadcast_event_for;
+use crate::broadcast_user_event;
 use crate::domains::execution::checkpoint_status;
 use crate::workspace::get_run_directory;
+
+/// Consecutive storage-error budget for the background status pollers
+/// (log tailer, resource sampler) before they give up (#1797). A transient
+/// error is logged and retried; a permanently dead store must not spin
+/// forever.
+const MAX_STATUS_POLL_ERRORS: u32 = 10;
 
 /// Locate the `oxo-flow` CLI binary.
 ///
@@ -860,7 +866,7 @@ pub fn spawn_background_run_with_args(
                 // database is still unreachable this also fails; the lease
                 // is no longer renewed (the guard drops on return), so the
                 // reaper finalizes the queued row once the TTL expires.
-                mark_run_failed(&run_id).await;
+                mark_run_failed(&run_id, Some(&username)).await;
                 return;
             }
             Ok(true) => {}
@@ -874,7 +880,7 @@ pub fn spawn_background_run_with_args(
         // canonical users.id — identical to the envelope-level `user`
         // field. It is kept for wire compatibility; new consumers should
         // read the envelope `user` instead.
-        broadcast_event_for(
+        broadcast_user_event(
             "run_started",
             &serde_json::json!({
                 "run_id": run_id,
@@ -882,7 +888,7 @@ pub fn spawn_background_run_with_args(
                 "status": "running",
                 "started_at": now.to_rfc3339(),
             }),
-            Some(&username),
+            &username,
         );
 
         let run_dir = match workdir {
@@ -891,7 +897,7 @@ pub fn spawn_background_run_with_args(
                 Ok(d) => d,
                 Err(e) => {
                     error!("Invalid run directory for {run_id}: {e}");
-                    mark_run_failed(&run_id).await;
+                    mark_run_failed(&run_id, Some(&username)).await;
                     return;
                 }
             },
@@ -917,7 +923,7 @@ pub fn spawn_background_run_with_args(
                     &run_dir.join("execution.log"),
                     &format!("run failed before spawn: isolation knob invalid: {e}\n"),
                 );
-                mark_run_failed(&run_id).await;
+                mark_run_failed(&run_id, Some(&username)).await;
                 return;
             }
         };
@@ -930,7 +936,7 @@ pub fn spawn_background_run_with_args(
                          workdir may not receive privileged pre-setup writes",
                         run_dir.display()
                     );
-                    mark_run_failed(&run_id).await;
+                    mark_run_failed(&run_id, Some(&username)).await;
                     return;
                 }
                 // A missing dir is not this guard's concern: the normal
@@ -942,7 +948,7 @@ pub fn spawn_background_run_with_args(
                         "Cannot stat run workdir {} — refusing to spawn (fail-closed): {e}",
                         run_dir.display()
                     );
-                    mark_run_failed(&run_id).await;
+                    mark_run_failed(&run_id, Some(&username)).await;
                     return;
                 }
             }
@@ -960,7 +966,7 @@ pub fn spawn_background_run_with_args(
             .expect("Static regex pattern should always compile");
         if auth_type == "sudo" && !os_user_regex.is_match(&os_user) {
             error!("Invalid OS username format: {os_user}");
-            mark_run_failed(&run_id).await;
+            mark_run_failed(&run_id, Some(&username)).await;
             return;
         }
 
@@ -1007,7 +1013,7 @@ pub fn spawn_background_run_with_args(
             Ok(f) => f,
             Err(e) => {
                 error!("Failed to create log file for run {run_id}: {e}");
-                mark_run_failed(&run_id).await;
+                mark_run_failed(&run_id, Some(&username)).await;
                 return;
             }
         };
@@ -1015,7 +1021,7 @@ pub fn spawn_background_run_with_args(
             Ok(f) => f,
             Err(e) => {
                 error!("Failed to clone log file handle for run {run_id}: {e}");
-                mark_run_failed(&run_id).await;
+                mark_run_failed(&run_id, Some(&username)).await;
                 return;
             }
         };
@@ -1061,7 +1067,7 @@ pub fn spawn_background_run_with_args(
                     &run_dir.join("execution.log"),
                     &format!("run failed before spawn: sandbox unavailable: {e}\n"),
                 );
-                mark_run_failed(&run_id).await;
+                mark_run_failed(&run_id, Some(&username)).await;
                 return;
             }
         };
@@ -1087,7 +1093,7 @@ pub fn spawn_background_run_with_args(
                                 "run failed before spawn: namespace isolation unavailable: {e}\n"
                             ),
                         );
-                        mark_run_failed(&run_id).await;
+                        mark_run_failed(&run_id, Some(&username)).await;
                         return;
                     }
                 }
@@ -1134,7 +1140,7 @@ pub fn spawn_background_run_with_args(
                                 "run failed before spawn: uid/cgroup isolation unavailable: {e}\n"
                             ),
                         );
-                        mark_run_failed(&run_id).await;
+                        mark_run_failed(&run_id, Some(&username)).await;
                         return;
                     }
                 }
@@ -1194,9 +1200,22 @@ pub fn spawn_background_run_with_args(
             .unwrap_or(0);
         let mut spawn_attempts = 0u32;
         let spawn_result = loop {
-            if run_is_cancelled(&run_id).await {
-                warn!("Run {run_id} cancelled during spawn retries — aborting spawn");
-                return;
+            match run_is_cancelled(&run_id).await {
+                Ok(true) => {
+                    warn!("Run {run_id} cancelled during spawn retries — aborting spawn");
+                    return;
+                }
+                // Cancel state unknown (#1799): never spawn a run whose
+                // cancel state cannot be confirmed. Do not fabricate a
+                // terminal state — the lease reaper reconciles the row.
+                Err(e) => {
+                    error!(
+                        "Run {run_id}: cancel state unknown during spawn retries ({e}) — \
+                         aborting spawn"
+                    );
+                    return;
+                }
+                Ok(false) => {}
             }
             let spawned = if spawn_attempts < fail_first {
                 Err(std::io::Error::from_raw_os_error(nix::libc::EAGAIN))
@@ -1228,23 +1247,27 @@ pub fn spawn_background_run_with_args(
                 if let Some(pid) = child.id() {
                     crate::process_control::register(&run_id, pid as i32);
                 }
-                if run_is_cancelled(&run_id).await {
-                    // The cancel won the race against the final spawn
-                    // attempt: nothing was registered at cancel time, so the
-                    // group was never signalled — kill it here. A cancelled
-                    // run must not execute (issue #136 tier-2).
-                    info!("Run {run_id} cancelled while spawning — killing the late-spawned group");
-                    if let Some(pid) = child.id() {
-                        let _ = crate::process_control::signal_group(
-                            pid as i32,
-                            crate::process_control::SIGTERM,
-                        );
-                        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                        let _ = crate::process_control::signal_group(
-                            pid as i32,
-                            crate::process_control::SIGKILL,
-                        );
+                match run_is_cancelled(&run_id).await {
+                    Ok(true) => {
+                        // The cancel won the race against the final spawn
+                        // attempt: nothing was registered at cancel time, so
+                        // the group was never signalled — kill it here. A
+                        // cancelled run must not execute (issue #136 tier-2).
+                        kill_late_spawned_group(&run_id, child.id(), "cancelled while spawning")
+                            .await;
                     }
+                    // Unknown cancel state (#1799): fail safe by terminating
+                    // the freshly spawned group — a run the user may have
+                    // cancelled must not keep executing.
+                    Err(e) => {
+                        error!(
+                            "Run {run_id}: cancel state unknown after spawn ({e}) — \
+                             terminating the spawned group"
+                        );
+                        kill_late_spawned_group(&run_id, child.id(), "has unknown cancel state")
+                            .await;
+                    }
+                    Ok(false) => {}
                 }
                 if let Some(pid) = child.id()
                     && let Some(backend) = crate::infra::db::global_backend()
@@ -1259,7 +1282,7 @@ pub fn spawn_background_run_with_args(
                 if let Some(pid) = child.id() {
                     spawn_resource_sampler(run_id.clone(), pid, run_dir.clone());
                 }
-                spawn_log_tailer(run_id.clone(), run_dir.clone());
+                spawn_log_tailer(run_id.clone(), run_dir.clone(), username.clone());
 
                 // Wait for process completion
                 match child.wait().await {
@@ -1267,12 +1290,12 @@ pub fn spawn_background_run_with_args(
                         // Keep `.exit-code` until the terminal write succeeds:
                         // if the database is unavailable, the reaper retries
                         // from the record instead of losing the true outcome.
-                        finalize_run(&run_id, status.code(), &log_file_path).await;
+                        finalize_run(&run_id, status.code(), &log_file_path, Some(&username)).await;
                     }
                     Err(e) => {
                         crate::process_control::unregister(&run_id);
                         error!("Failed to wait on child process for run {run_id}: {e}");
-                        mark_run_failed(&run_id).await;
+                        mark_run_failed(&run_id, Some(&username)).await;
                     }
                 }
             }
@@ -1290,30 +1313,82 @@ pub fn spawn_background_run_with_args(
                 }
                 // A cancel that landed during the retry window is the
                 // terminal truth — never overwrite 'cancelled' with a
-                // fabricated 'failed' (issue #136 tier-2).
-                if !run_is_cancelled(&run_id).await {
-                    mark_run_failed(&run_id).await;
+                // fabricated 'failed' (issue #136 tier-2). When the cancel
+                // state is unknown (#1799) write nothing either: the CAS
+                // would protect a cancelled row, but the reaper is the
+                // right owner of an unconfirmed outcome.
+                match run_is_cancelled(&run_id).await {
+                    Ok(true) => {}
+                    Ok(false) => mark_run_failed(&run_id, Some(&username)).await,
+                    Err(e) => {
+                        error!(
+                            "Run {run_id}: cancel state unknown after spawn failure ({e}) — \
+                             leaving the run for lease reconciliation"
+                        );
+                    }
                 }
             }
         }
     });
 }
 
-/// Persist the terminal state of a finished run and broadcast the SSE event.
-///
-/// Shared by the live wait path and crash-recovery monitoring so both
-/// attribute runs with identical semantics. `exit_code` is the CLI's exit
-/// code; `None` means the process was killed without leaving a record and is
-/// attributed as failed. A run already marked 'cancelled' is left untouched:
-/// the terminal write happened at cancel time and the kill fallout must not
-/// overwrite it back to completed/failed.
+/// Terminate a just-spawned process group whose run was cancelled (or whose
+/// cancel state is unknown, #1799): SIGTERM, a short grace window, then
+/// SIGKILL. Shared by the `Ok(true)` and `Err` branches of the post-spawn
+/// cancel check.
+async fn kill_late_spawned_group(run_id: &str, pid: Option<u32>, why: &str) {
+    info!("Run {run_id} {why} — killing the late-spawned group");
+    let Some(pid) = pid else {
+        return;
+    };
+    let _ = crate::process_control::signal_group(pid as i32, crate::process_control::SIGTERM);
+    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    let _ = crate::process_control::signal_group(pid as i32, crate::process_control::SIGKILL);
+}
+
 /// True when the run row has been cancelled — the terminal state that must
 /// never be overwritten nor executed past (a cancel is the user's last
 /// word; the kill fallout must not rewrite it).
-async fn run_is_cancelled(run_id: &str) -> bool {
+///
+/// A storage failure is `Err`, never "not cancelled" (#1799): every caller
+/// fails safe on `Err` (abort the spawn, kill the spawned group, cancel a
+/// remote wrapper). Without a backend no cancel can have been recorded,
+/// so that case is `Ok(false)`.
+async fn run_is_cancelled(run_id: &str) -> Result<bool, String> {
     match crate::infra::db::global_backend() {
-        Some(backend) => backend.is_run_cancelled(run_id).await.unwrap_or(false),
-        None => false,
+        Some(backend) => backend.is_run_cancelled(run_id).await,
+        None => Ok(false),
+    }
+}
+
+/// Resolve the owner id for a run-scoped SSE broadcast (#1797).
+///
+/// Returns the caller-known owner without a query when available. Otherwise
+/// the row is read explicitly: `Err(e)` is logged and yields `None`, which
+/// makes the caller SKIP the broadcast. A run event must never fall back to
+/// `user: None` (system-wide, delivered to every tenant).
+///
+/// `#[doc(hidden)] pub` so the fault-wrapper integration test can drive the
+/// unknown-owner path directly.
+#[doc(hidden)]
+pub async fn resolve_broadcast_owner(
+    backend: &dyn crate::infra::db::StorageBackend,
+    run_id: &str,
+    known: Option<&str>,
+) -> Option<String> {
+    if let Some(owner) = known {
+        return Some(owner.to_string());
+    }
+    match backend.get_run(run_id).await {
+        Ok(Some(row)) => Some(row.user_id),
+        Ok(None) => {
+            warn!("Run {run_id}: row missing while resolving broadcast owner");
+            None
+        }
+        Err(e) => {
+            error!("Run {run_id}: DB error resolving broadcast owner: {e}");
+            None
+        }
     }
 }
 
@@ -1439,7 +1514,21 @@ pub(crate) fn clear_exit_record(workdir: &std::path::Path) {
     }
 }
 
-pub(crate) async fn finalize_run(run_id: &str, exit_code: Option<i32>, log_path: &std::path::Path) {
+/// Persist the terminal state of a finished run and broadcast the SSE event
+/// to its owner (#1797).
+///
+/// The owner-scoped broadcast is skipped (and the error logged) when the
+/// owner is unknown — a run event is never downgraded to a userless one.
+///
+/// `#[doc(hidden)] pub` so the fault-wrapper integration test can exercise
+/// the unknown-owner path directly.
+#[doc(hidden)]
+pub async fn finalize_run(
+    run_id: &str,
+    exit_code: Option<i32>,
+    log_path: &std::path::Path,
+    owner: Option<&str>,
+) {
     crate::infra::run_lease::unregister_monitored(run_id);
     crate::process_control::unregister(run_id);
     let success = exit_code == Some(0);
@@ -1454,12 +1543,26 @@ pub(crate) async fn finalize_run(run_id: &str, exit_code: Option<i32>, log_path:
     // cancelled runs burned active_runs/threads/memory until restart).
     crate::infra::quota::release_and_complete(run_id).await;
 
-    if run_is_cancelled(run_id).await {
-        info!("Run {run_id} exited after cancel; keeping 'cancelled'");
-        if let Some(dir) = &exit_dir {
-            clear_exit_record(dir);
+    match run_is_cancelled(run_id).await {
+        Ok(true) => {
+            info!("Run {run_id} exited after cancel; keeping 'cancelled'");
+            if let Some(dir) = &exit_dir {
+                clear_exit_record(dir);
+            }
+            return;
         }
-        return;
+        // Cancel state unknown (#1799): proceed with the terminal write.
+        // It is CAS-guarded (`record_run_terminal` keeps any existing
+        // terminal state), so a cancelled row is still preserved, while a
+        // genuinely finished run with a transient read failure still
+        // finalizes.
+        Err(e) => {
+            error!(
+                "finalize_run: cancel state unknown for run {run_id}: {e} — \
+                 proceeding with terminal write"
+            );
+        }
+        Ok(false) => {}
     }
 
     let end = Utc::now();
@@ -1586,24 +1689,27 @@ pub(crate) async fn finalize_run(run_id: &str, exit_code: Option<i32>, log_path:
     // rule-definition edits, and input-set changes that invalidated
     // checkpoint records this run.
     let summary = log.as_deref().and_then(extract_invalidation_summary);
-    // Scope the terminal event to the run owner (issue #82 P0-5); the
-    // backend resolved above serves this lookup too.
-    let user_id: Option<String> = backend
-        .get_run(run_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| r.user_id);
-    broadcast_event_for(
-        event,
-        &serde_json::json!({
-            "run_id": run_id,
-            "status": final_state,
-            "finished_at": end.to_rfc3339(),
-            "summary": summary,
-        }),
-        user_id.as_deref(),
-    );
+    // Scope the terminal event to the run owner (issue #82 P0-5). The owner
+    // is known at every live caller; if it is absent (a recovery path that
+    // lost the row), resolve it explicitly and skip the broadcast on error
+    // — never degrade a run event into a userless, all-tenant broadcast
+    // (#1797).
+    match resolve_broadcast_owner(backend.as_ref(), run_id, owner).await {
+        Some(user_id) => broadcast_user_event(
+            event,
+            &serde_json::json!({
+                "run_id": run_id,
+                "status": final_state,
+                "finished_at": end.to_rfc3339(),
+                "summary": summary,
+            }),
+            &user_id,
+        ),
+        None => error!(
+            "Run {run_id}: owner unknown — skipping the {event} broadcast \
+             instead of emitting a userless event"
+        ),
+    }
 
     // Configured webhooks fire on terminal states (issue #82 P1-12).
     crate::domains::observability::webhook::notify_terminal(run_id, final_state).await;
@@ -1617,13 +1723,19 @@ pub(crate) async fn finalize_run(run_id: &str, exit_code: Option<i32>, log_path:
 /// moment the CLI exits — the primary signal) and process liveness (the
 /// fallback for a process killed without a record). Finalization goes
 /// through `finalize_run` so semantics match the live wait path exactly.
-pub fn resume_monitoring(run_id: String, pid: i32, workdir: PathBuf, started_at: Option<String>) {
+pub fn resume_monitoring(
+    run_id: String,
+    pid: i32,
+    workdir: PathBuf,
+    started_at: Option<String>,
+    owner: String,
+) {
     // Crash-recovery re-attach also samples resources and tails the log
     // (issue #82 P1-2 / P1-18).
     if pid > 0 {
         spawn_resource_sampler(run_id.clone(), pid as u32, workdir.clone());
     }
-    spawn_log_tailer(run_id.clone(), workdir.clone());
+    spawn_log_tailer(run_id.clone(), workdir.clone(), owner.clone());
     tokio::spawn(async move {
         // Re-attached runs are monitored by this task, so they heartbeat
         // (issue #1402 review, MEDIUM); the guard unregisters on exit.
@@ -1649,12 +1761,12 @@ pub fn resume_monitoring(run_id: String, pid: i32, workdir: PathBuf, started_at:
                 None => None,
             };
             if let Some(code) = code {
-                finalize_run(&run_id, Some(code), &log_path).await;
+                finalize_run(&run_id, Some(code), &log_path, Some(&owner)).await;
                 break;
             }
             if !crate::process_control::probe_alive_async(pid).await {
                 // Killed without leaving a record (SIGKILL to the group).
-                finalize_run(&run_id, None, &log_path).await;
+                finalize_run(&run_id, None, &log_path, Some(&owner)).await;
                 break;
             }
         }
@@ -1666,7 +1778,10 @@ pub fn resume_monitoring(run_id: String, pid: i32, workdir: PathBuf, started_at:
 /// frontend polled to fill the gap). Parses the CLI's stable log lines:
 /// `Running: <rule>` / `✓ <rule>` / `✗ rule '<rule>' failed` /
 /// `⊝ <rule>` (skipped).
-fn spawn_log_tailer(run_id: String, workdir: PathBuf) {
+///
+/// The owner id is required (#1797): rule events are always user-scoped,
+/// so a missing owner can never widen them to every tenant.
+fn spawn_log_tailer(run_id: String, workdir: PathBuf, user_id: String) {
     tokio::spawn(async move {
         let backend = match crate::infra::db::global_backend() {
             Some(backend) => backend,
@@ -1677,35 +1792,48 @@ fn spawn_log_tailer(run_id: String, workdir: PathBuf) {
         };
         let log_path = workdir.join("execution.log");
         let mut offset: u64 = 0;
-        let user_id: Option<String> = backend
-            .get_run(&run_id)
-            .await
-            .ok()
-            .flatten()
-            .map(|r| r.user_id);
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(1500));
         ticker.tick().await; // fire immediately
+        let mut status_errors: u32 = 0;
         loop {
             ticker.tick().await;
             // The backend was resolved once at spawn; per-tick re-entry would
             // re-read the OnceLock every 1.5 s for the same value.
-            let active: Option<String> = backend
-                .get_run(&run_id)
-                .await
-                .ok()
-                .flatten()
-                .map(|r| r.status);
-            match active.as_deref() {
-                Some("running") | Some("paused") | Some("queued") => {}
-                _ => break,
+            //
+            // A storage error is logged and retried (bounded), never a silent
+            // break that drops the rest of the run's rule events (#1797).
+            match backend.get_run(&run_id).await {
+                Ok(Some(row)) => {
+                    status_errors = 0;
+                    match row.status.as_str() {
+                        "running" | "paused" | "queued" => {}
+                        _ => break,
+                    }
+                }
+                // Row deleted — nothing left to tail for.
+                Ok(None) => break,
+                Err(e) => {
+                    status_errors += 1;
+                    if status_errors >= MAX_STATUS_POLL_ERRORS {
+                        error!(
+                            "Log tailer for run {run_id}: status poll failed \
+                             {status_errors} times in a row ({e}) — stopping"
+                        );
+                        break;
+                    }
+                    warn!(
+                        "Log tailer for run {run_id}: status poll failed \
+                         ({status_errors}/{MAX_STATUS_POLL_ERRORS}): {e}"
+                    );
+                }
             }
-            drain_log_events(&log_path, &mut offset, &run_id, user_id.as_deref()).await;
+            drain_log_events(&log_path, &mut offset, &run_id, &user_id).await;
         }
         // The run just reached a terminal state, but the CLI may have
         // narrated rule completions after the final 1.5 s poll (the live
         // check showed the last rule_completed dropped when the tailer
         // exited on the status flip). Drain once more before exiting.
-        drain_log_events(&log_path, &mut offset, &run_id, user_id.as_deref()).await;
+        drain_log_events(&log_path, &mut offset, &run_id, &user_id).await;
     });
 }
 
@@ -1714,7 +1842,7 @@ async fn drain_log_events(
     log_path: &std::path::Path,
     offset: &mut u64,
     run_id: &str,
-    user_id: Option<&str>,
+    user_id: &str,
 ) {
     // symlink_metadata + O_NOFOLLOW: a rule can plant execution.log as a
     // symlink; the root-side tailer must neither read nor stat through it
@@ -1760,7 +1888,7 @@ async fn drain_log_events(
         if let Some((event_type, rule)) = event
             && !rule.is_empty()
         {
-            broadcast_event_for(
+            broadcast_user_event(
                 event_type,
                 &serde_json::json!({"run_id": run_id, "rule": rule}),
                 user_id,
@@ -1870,18 +1998,37 @@ fn spawn_resource_sampler(run_id: String, cli_pid: u32, workdir: PathBuf) {
                 content.lines().count()
             }
         };
+        let mut status_errors: u32 = 0;
         loop {
             ticker.tick().await;
             // Resolved once at spawn (same backend as the log tailer).
-            let active: Option<String> = backend
-                .get_run(&run_id)
-                .await
-                .ok()
-                .flatten()
-                .map(|r| r.status);
-            match active.as_deref() {
-                Some("running") | Some("paused") | Some("queued") => {}
-                _ => break,
+            // Mirrors the tailer's bounded retry: a transient storage error
+            // is logged and retried instead of silently stopping sampling
+            // (#1797).
+            match backend.get_run(&run_id).await {
+                Ok(Some(row)) => {
+                    status_errors = 0;
+                    match row.status.as_str() {
+                        "running" | "paused" | "queued" => {}
+                        _ => break,
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    status_errors += 1;
+                    if status_errors >= MAX_STATUS_POLL_ERRORS {
+                        error!(
+                            "Resource sampler for run {run_id}: status poll failed \
+                             {status_errors} times in a row ({e}) — stopping"
+                        );
+                        break;
+                    }
+                    warn!(
+                        "Resource sampler for run {run_id}: status poll failed \
+                         ({status_errors}/{MAX_STATUS_POLL_ERRORS}): {e}"
+                    );
+                    continue;
+                }
             }
             if let Some((memory_mb, cpu_pct, processes)) = crate::sys::process_tree_usage(cli_pid) {
                 let line = format!(
@@ -1986,7 +2133,11 @@ async fn append_metrics(workdir: &std::path::Path, line: &str, existing_lines: u
 }
 
 /// Mark a run as failed with the current timestamp.
-async fn mark_run_failed(run_id: &str) {
+///
+/// `owner` is the user id known at the spawn site; when absent it is
+/// resolved explicitly and a failed lookup skips the broadcast rather than
+/// emitting a userless event (#1797).
+async fn mark_run_failed(run_id: &str, owner: Option<&str>) {
     let end = Utc::now();
     let end_str = end.to_rfc3339();
     // One backend for the whole helper, mirroring finalize_run: the
@@ -2018,21 +2169,21 @@ async fn mark_run_failed(run_id: &str) {
     }
 
     // Broadcast run failure event, scoped to the run owner (issue #82 P0-5).
-    let user_id: Option<String> = backend
-        .get_run(run_id)
-        .await
-        .ok()
-        .flatten()
-        .map(|r| r.user_id);
-    broadcast_event_for(
-        "run_failed",
-        &serde_json::json!({
-            "run_id": run_id,
-            "status": "failed",
-            "finished_at": end.to_rfc3339(),
-        }),
-        user_id.as_deref(),
-    );
+    match resolve_broadcast_owner(backend.as_ref(), run_id, owner).await {
+        Some(user_id) => broadcast_user_event(
+            "run_failed",
+            &serde_json::json!({
+                "run_id": run_id,
+                "status": "failed",
+                "finished_at": end.to_rfc3339(),
+            }),
+            &user_id,
+        ),
+        None => error!(
+            "Run {run_id}: owner unknown — skipping the run_failed broadcast \
+             instead of emitting a userless event"
+        ),
+    }
 
     crate::infra::quota::release_and_complete(run_id).await;
     crate::domains::observability::webhook::notify_terminal(run_id, "failed").await;
