@@ -757,8 +757,9 @@ impl EnvironmentSpec {
     /// Validate that the backend specification is unambiguous: `prefer`
     /// entries must be known and unique, and a spec declaring more than one
     /// runnable backend must carry a non-empty `prefer` (issue #1605,
-    /// diagnostic `E026`). Returns the diagnostic message and a suggested
-    /// fix when it fails.
+    /// diagnostic `E026`). Returns the diagnostic message (problem only) and
+    /// the suggested fix when it fails — renderers append the suggestion once
+    /// (issue #1842).
     pub fn backend_conflict_message(&self) -> Option<(String, String)> {
         // A modules combination has its own dedicated diagnostic; do not
         // additionally suggest `prefer` for it.
@@ -774,7 +775,7 @@ impl EnvironmentSpec {
             );
             return Some((
                 format!(
-                    "environment declares multiple backends ({list}) without an explicit `prefer` order — the engine must not silently pick one by source order; {suggestion}"
+                    "environment declares multiple backends ({list}) without an explicit `prefer` order — the engine must not silently pick one by source order"
                 ),
                 suggestion,
             ));
@@ -793,7 +794,7 @@ impl EnvironmentSpec {
             );
             return Some((
                 format!(
-                    "`prefer = [{}]` names no backend this rule declares ({declared_list}) — no backend can be selected; {suggestion}",
+                    "`prefer = [{}]` names no backend this rule declares ({declared_list}) — no backend can be selected",
                     self.prefer.join(", ")
                 ),
                 suggestion,
@@ -4131,14 +4132,32 @@ mod tests {
     fn backend_conflict_and_prefer_validation() {
         let ambiguous: EnvironmentSpec =
             toml::from_str("conda = \"a.yaml\"\ndocker = \"img:1\"").unwrap();
-        assert!(ambiguous.backend_conflict_message().is_some());
+        let (msg, suggestion) = ambiguous
+            .backend_conflict_message()
+            .expect("multi-backend without prefer must conflict");
+        // Issue #1842: the message is the problem only; the suggestion is
+        // returned separately and appended once by renderers.
+        assert!(msg.contains("multiple backends"), "{msg}");
+        assert!(
+            !msg.contains("add `prefer"),
+            "the message must not embed its own suggestion: {msg}"
+        );
+        assert!(suggestion.contains("add `prefer"), "{suggestion}");
         // A prefer list naming no declared backend is a validation error too.
         let nothing: EnvironmentSpec =
             toml::from_str("conda = \"a.yaml\"\nprefer = [\"pixi\"]").unwrap();
-        let (msg, _) = nothing
+        let (msg, suggestion) = nothing
             .backend_conflict_message()
             .expect("prefer selects nothing");
         assert!(msg.contains("names no backend"), "{msg}");
+        assert!(
+            !msg.contains("name a backend the environment declares"),
+            "the message must not embed its own suggestion: {msg}"
+        );
+        assert!(
+            suggestion.contains("name a backend the environment declares"),
+            "{suggestion}"
+        );
         let prefer = vec!["bogus".to_string()];
         assert!(validate_prefer_list(&prefer).is_err());
         let dup = vec!["conda".to_string(), "conda".to_string()];

@@ -158,7 +158,7 @@ impl WorkflowConfig {
             if self.config.contains_key(key) {
                 return Err(OxoFlowError::Config {
                     message: format!(
-                        "[config] key '{key}' is computed by the engine from [[pairs]]                          ({detail}); remove the declaration"
+                        "[config] key '{key}' is computed by the engine from [[pairs]] ({detail}); remove the declaration"
                     ),
                 });
             }

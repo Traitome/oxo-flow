@@ -1237,10 +1237,11 @@ fn ensure_no_backend_conflict(env_spec: &EnvironmentSpec) -> Result<()> {
             message: err.to_string(),
         });
     }
-    if let Some((message, _suggestion)) = env_spec.backend_conflict_message() {
+    if let Some((message, suggestion)) = env_spec.backend_conflict_message() {
         return Err(OxoFlowError::Environment {
             kind: kind.to_string(),
-            message,
+            // The message is the problem only; append the fix once (issue #1842).
+            message: format!("{message} ({suggestion})"),
         });
     }
     Ok(())

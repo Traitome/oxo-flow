@@ -90,8 +90,9 @@ pub fn handle_graph(
     if json && (format != GraphFormat::Ascii || granularity.is_some()) {
         anyhow::bail!(
             "--json emits the machine-readable DAG document and cannot be combined with \
-             -f/--format or --granularity; drop the format option (or drop --json to render \
-             a diagram)"
+             a non-default diagram format (-f dot/dot-clustered/tree/mermaid/metro) or \
+             --granularity; the default ascii format is accepted — drop the format option \
+             (or drop --json to render a diagram)"
         );
     }
     print_banner();
@@ -1974,10 +1975,33 @@ fn wkhtmltopdf_available() -> bool {
 
 pub fn handle_diff(workflow_a: PathBuf, workflow_b: PathBuf, json: bool) -> Result<()> {
     print_banner();
-    let config_a = WorkflowConfig::from_file(&workflow_a)
-        .with_context(|| format!("failed to parse {}", workflow_a.display()))?;
-    let config_b = WorkflowConfig::from_file(&workflow_b)
-        .with_context(|| format!("failed to parse {}", workflow_b.display()))?;
+    let loaded = WorkflowConfig::from_file(&workflow_a)
+        .with_context(|| format!("failed to parse {}", workflow_a.display()))
+        .and_then(|config_a| {
+            WorkflowConfig::from_file(&workflow_b)
+                .with_context(|| format!("failed to parse {}", workflow_b.display()))
+                .map(|config_b| (config_a, config_b))
+        });
+    let (config_a, config_b) = match loaded {
+        Ok(pair) => pair,
+        Err(error) => {
+            // Issue #1843: a `--json` consumer must never receive an empty
+            // stdout — emit the shared structured error envelope alongside
+            // the propagated (stderr) error.
+            if json {
+                crate::commands::json_error::emit(
+                    "diff",
+                    crate::commands::json_error::code_for(&error, "ERROR"),
+                    &format!("{error:#}"),
+                    serde_json::json!({
+                        "workflow_a": workflow_a.display().to_string(),
+                        "workflow_b": workflow_b.display().to_string(),
+                    }),
+                );
+            }
+            return Err(error);
+        }
+    };
 
     let diffs = oxo_flow_core::format::diff_workflows(&config_a, &config_b);
 

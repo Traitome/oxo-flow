@@ -450,11 +450,57 @@ fn json_rejects_diagram_format_options() {
     let dir = tempfile::tempdir().unwrap();
     let wf = write_workflow(dir.path(), "w.oxoflow", two_step());
     let (ok, stdout, stderr) = run_graph(dir.path(), &wf, &["--json", "-f", "dot"]);
-    assert!(!ok, "combining --json with -f must fail");
+    assert!(!ok, "combining --json with -f dot must fail");
     assert!(stdout.is_empty());
     assert!(
         stderr.contains("--json"),
         "the error must name the conflicting flag:\n{stderr}"
+    );
+    // Issue #1841: the wording must name the rejected non-default formats
+    // and must not claim the default ascii format is rejected too.
+    assert!(
+        stderr.contains("non-default diagram format"),
+        "the error must say only non-default formats are rejected:\n{stderr}"
+    );
+    for fmt in ["dot", "dot-clustered", "tree", "mermaid", "metro"] {
+        assert!(
+            stderr.contains(fmt),
+            "the error must name the rejected format {fmt:?}:\n{stderr}"
+        );
+    }
+    assert!(
+        !stderr.contains("cannot be combined with -f/--format"),
+        "the blanket -f/--format rejection wording is wrong:\n{stderr}"
+    );
+}
+
+/// `--json -f ascii` is the default format and therefore accepted.
+#[test]
+fn json_accepts_default_ascii_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = write_workflow(dir.path(), "w.oxoflow", two_step());
+    let (ok, stdout, stderr) = run_graph(dir.path(), &wf, &["--json", "-f", "ascii"]);
+    assert!(ok, "--json -f ascii must succeed:\n{stderr}");
+    let doc: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(doc["metrics"]["critical_path_length"], 2);
+}
+
+/// `--json --granularity module` (metro-only) is rejected with the same
+/// non-default-format wording.
+#[test]
+fn json_rejects_metro_granularity() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = write_workflow(dir.path(), "w.oxoflow", two_step());
+    let (ok, stdout, stderr) = run_graph(
+        dir.path(),
+        &wf,
+        &["--json", "-f", "metro", "--granularity", "module"],
+    );
+    assert!(!ok, "combining --json with --granularity must fail");
+    assert!(stdout.is_empty());
+    assert!(
+        stderr.contains("--granularity"),
+        "the error must name --granularity:\n{stderr}"
     );
 }
 
