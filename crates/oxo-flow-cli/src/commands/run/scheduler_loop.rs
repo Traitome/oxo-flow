@@ -496,14 +496,13 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
     // common completion funnel below; cleanup on every terminal path.
     let mut running_since: std::collections::HashMap<String, std::time::Instant> =
         Default::default();
-    // Watchdog fire counters (issue #872): the watchdog re-arms every
-    // threshold interval instead of reporting once per rule per run, and
-    // counts consecutive fires per rule. A rule reaching
-    // `watchdog_requeue_fires` on the ERROR branch (dispatched but never
-    // forked) is requeued to Pending; queued (WARN) rules never escalate.
-    let mut watchdog_fires: std::collections::HashMap<String, u32> = Default::default();
+    // Fire counters (issue #872): the watchdog re-arms every threshold
+    // interval instead of reporting once per rule per run. A rule reaching
+    // `watchdog_requeue_fires` idle fires (dispatched but never forked) is
+    // requeued to Pending; time spent queued in the pool never counts.
     let watchdog_requeue_fires = watchdog_requeue_fires();
     let watchdog_threshold = spawn_watchdog_threshold();
+    let mut spawn_watchdog = SpawnWatchdog::new(watchdog_threshold, watchdog_requeue_fires);
     let mut watchdog_tick =
         tokio::time::interval(std::time::Duration::from_secs(SPAWN_WATCHDOG_TICK_SECS));
 
@@ -1240,79 +1239,77 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                     diagnostic_narrate(args, Some(run_log));
                 };
                 for rule in sched.running_rules() {
-                    if live_rules.contains(&rule) {
-                        watchdog_fires.remove(&rule);
-                        continue;
-                    }
-                    let Some(started) = running_since.get(&rule) else {
+                    let Some(started) = running_since.get(&rule).copied() else {
                         continue;
                     };
-                    if started.elapsed() < watchdog_threshold {
-                        continue;
-                    }
+                    let activity = if live_rules.contains(&rule) {
+                        RuleActivity::Live
+                    } else if queued.contains(&rule) {
+                        RuleActivity::Queued
+                    } else {
+                        RuleActivity::Idle
+                    };
                     let running_secs = started.elapsed().as_secs();
-                    if queued.contains(&rule) {
-                        let fires = watchdog_fires.entry(rule.clone()).or_insert(0);
-                        *fires += 1;
-                        n(format_args!(
-                            "{} rule '{rule}' has been Running for {running_secs}s while \
-                             queued in the resource pool — benign wait (watchdog fire {}), \
-                             the scheduler reports blockage details every 60s (issue #847). \
-                             The engine will keep waiting.",
-                            "Watchdog:".yellow().bold(),
-                            *fires
-                        ));
-                        continue;
-                    }
-                    // Not queued and no live child: dispatched but never
-                    // forked (issue #872 dispatch-state wording).
-                    let fires = watchdog_fires.entry(rule.clone()).or_insert(0);
-                    *fires += 1;
-                    if *fires < watchdog_requeue_fires {
-                        n(format_args!(
-                            "{} rule '{rule}' has been Running for {running_secs}s but never \
-                             spawned a child process (dispatched but not forked, fire {} of {}) \
-                             — likely causes: environment setup still in progress, or a lost \
-                             scheduler wakeup (issue #685). The engine will keep waiting; at \
-                             fire {} the rule is requeued to Pending.",
-                            "Watchdog ERROR:".yellow().bold(),
-                            *fires,
-                            watchdog_requeue_fires,
-                            watchdog_requeue_fires
-                        ));
-                        tracing::error!(
-                            rule = %rule,
-                            running_secs,
-                            fires = *fires,
-                            state = "dispatched-not-forked",
-                            "rule has been Running for over {}s but never spawned a child \
-                             process (issue #685)",
-                            watchdog_threshold.as_secs()
-                        );
-                        continue;
-                    }
+                    let now = std::time::Instant::now();
+                    let (fires, idle_secs) =
+                        match spawn_watchdog.observe(&rule, activity, started, now) {
+                            WatchdogVerdict::Quiet => continue,
+                            WatchdogVerdict::Queued { fires } => {
+                                n(format_args!(
+                                    "{} rule '{rule}' has been Running for {running_secs}s while \
+                                     queued in the resource pool — benign wait (watchdog fire \
+                                     {fires}), the scheduler reports blockage details every 60s \
+                                     (issue #847). The engine will keep waiting.",
+                                    "Watchdog:".yellow().bold(),
+                                ));
+                                continue;
+                            }
+                            // Not queued and no live child: dispatched but
+                            // never forked (issue #872 dispatch-state wording).
+                            WatchdogVerdict::Stalled { fires, idle } => {
+                                let idle_secs = idle.as_secs();
+                                n(format_args!(
+                                    "{} rule '{rule}' has had no child process for {idle_secs}s \
+                                     (dispatched but not forked, fire {fires} of \
+                                     {watchdog_requeue_fires}) — likely causes: environment \
+                                     setup still in progress, or a lost scheduler wakeup (issue \
+                                     #685). The engine will keep waiting; at fire \
+                                     {watchdog_requeue_fires} the rule is requeued to Pending.",
+                                    "Watchdog ERROR:".yellow().bold(),
+                                ));
+                                tracing::error!(
+                                    rule = %rule,
+                                    running_secs,
+                                    idle_secs,
+                                    fires,
+                                    state = "dispatched-not-forked",
+                                    "rule has had no child process for over {}s (issue #685)",
+                                    watchdog_threshold.as_secs()
+                                );
+                                continue;
+                            }
+                            WatchdogVerdict::Requeue { fires, idle } => (fires, idle.as_secs()),
+                        };
                     // Escalation: requeue the stuck rule (issue #872). Abort
                     // its spawn task so the submit-cap slot is freed; the
                     // reap path routes the resulting non-panic cancellation
                     // to a no-op — all cleanup happens here.
                     n(format_args!(
-                        "{} rule '{rule}' has been Running for {running_secs}s but never \
-                         spawned a child process after {} watchdog fires (~{}s) — requeueing \
+                        "{} rule '{rule}' has had no child process for {idle_secs}s, \
+                         {fires} watchdog fires in a row — requeueing \
                          it to Pending. Its submit slot is released and the rule is \
                          re-dispatched when it next becomes ready; if it wedges again the \
                          watchdog will re-report and requeue it (issue #872).",
                         "Watchdog ERROR:".yellow().bold(),
-                        *fires,
-                        running_secs
                     ));
                     tracing::error!(
                         rule = %rule,
                         running_secs,
-                        fires = *fires,
+                        idle_secs,
+                        fires,
                         state = "requeued",
-                        "rule requeued to Pending after {} watchdog fires without a child \
-                         process (issue #872)",
-                        *fires
+                        "rule requeued to Pending after {fires} watchdog fires without a child \
+                         process (issue #872)"
                     );
                     let stuck_id = task_rule
                         .iter()
@@ -1403,7 +1400,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                     }
                     running_since.remove(&rule);
                     submitted.remove(&rule);
-                    watchdog_fires.remove(&rule);
+                    spawn_watchdog.forget(&rule);
                 }
                 None
             }
@@ -1569,6 +1566,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
 
         sched.mark_completed(record);
         running_since.remove(&completed_rule);
+        spawn_watchdog.forget(&completed_rule);
         progress.inc(1);
 
         // ── Checkpoint re-entry processing (issue #78 P3) ───────────────────

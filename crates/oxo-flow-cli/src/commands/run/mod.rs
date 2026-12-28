@@ -44,6 +44,7 @@ mod run_log;
 mod scheduler_loop;
 mod settle;
 pub(crate) mod signals;
+mod spawn_watchdog;
 pub mod status;
 mod task;
 
@@ -70,6 +71,7 @@ pub(crate) use run_log::*;
 pub(crate) use scheduler_loop::*;
 pub(crate) use settle::*;
 pub(crate) use signals::*;
+pub(crate) use spawn_watchdog::*;
 pub use status::handle_status;
 pub(crate) use status::*;
 pub(crate) use task::*;
