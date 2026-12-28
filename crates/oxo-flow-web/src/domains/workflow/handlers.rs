@@ -109,7 +109,7 @@ fn applied_revision(
 /// the documented four-field contract holds on the common paths instead of
 /// varying per endpoint. Both fields are nullable in the schema, so
 /// generated clients already accept the null form.
-#[derive(serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 pub struct ApiError {
     pub code: String,
     pub message: String,
@@ -1048,7 +1048,11 @@ pub async fn save_template(
     // Updating a system template is an admin operation (issue #81).
     let backend = get_backend()?;
     if !template_id.is_empty() {
-        let existing = backend.get_template(&id).await.unwrap_or(None);
+        // A storage failure is 500 DB_ERROR — never a 404 "not found" (#1802).
+        let existing = backend
+            .get_template(&id)
+            .await
+            .map_err(|e| db_err(format!("DB error fetching template {id}: {e}")))?;
         let Some(existing) = existing else {
             return Err(err(
                 StatusCode::NOT_FOUND,

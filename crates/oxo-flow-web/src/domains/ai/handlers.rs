@@ -1141,16 +1141,25 @@ pub async fn restore_ai_config_from_db() {
     // team/hpc modes read the server row alone.
     let mode = crate::server::running_mode();
     let default_row = if mode == "personal" {
-        backend
-            .get_ai_provider_config(Some("default"))
-            .await
-            .ok()
-            .flatten()
+        match backend.get_ai_provider_config(Some("default")).await {
+            Ok(row) => row,
+            Err(e) => {
+                // Log the storage error only — never a row value (key/URL).
+                tracing::warn!("AI config restore: failed to read default provider row: {e}");
+                None
+            }
+        }
     } else {
         None
     };
     let server_row = if default_row.is_none() {
-        backend.get_ai_provider_config(None).await.ok().flatten()
+        match backend.get_ai_provider_config(None).await {
+            Ok(row) => row,
+            Err(e) => {
+                tracing::warn!("AI config restore: failed to read server provider row: {e}");
+                None
+            }
+        }
     } else {
         None
     };

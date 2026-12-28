@@ -100,11 +100,38 @@ Named exceptions to those defaults are deliberate and test-pinned:
   generic reason `cluster resolution failed; the remote job could not be
   signalled` in `unresolved_jobs[].reason`; the driver error is logged
   server-side only.
+- A local cancel whose persisted PID cannot be read (storage error) is not a
+  500: the cancel proceeds and reports `cluster_id: ""` with reason
+  `process id lookup failed; the local process could not be signalled` in
+  `unresolved_jobs`; the driver error is logged server-side only.
+- The run report's checkpoint read is infallible: an unreadable checkpoint
+  logs a warning and contributes empty failure data (`failed_rules: []`).
 
 Sign-in session persistence follows the same split: a missing backend answers
 `503 DB_ERROR` before any credential check; a failed session/identity write
 after a successful authentication answers `500 DB_ERROR` (never a 200 with a
 dead token).
+
+Credential lookups follow the same rule: a storage failure resolving an API
+key (`X-API-Key` on protected routes, `/api/auth/me`, admin routes), a
+session, or an SSE ticket's user role answers `500 DB_ERROR` — never `401`,
+`403`, or `{"authenticated": false}`. Only a genuinely unknown or revoked
+credential is rejected as unauthenticated; an SSE ticket for a deleted user
+stays `401 INVALID_TOKEN`.
+
+When storage cannot say what state a run is in, the server fails safe instead
+of guessing: an unknown cancel state aborts a spawn, terminates an
+already-spawned process group, and in remote dispatch refuses to launch or
+cancels the wrapper — while `finalize_run` proceeds with its compare-and-set
+terminal write (a storage error there cannot leave a completed run marked
+running forever). A terminal broadcast whose owner row cannot be read is
+skipped with an error log rather than emitted without a user (see
+[Server-Sent Events](#server-sent-events)). A cancel or pause/resume that
+loses its compare-and-set re-reads the row; if that re-read fails it answers
+`500 DB_ERROR` instead of fabricating a state, and pause/resume leaves the
+process group in its current state (no `SIGCONT`/`SIGSTOP` is sent). Share
+landing reads map storage errors to `500 DB_ERROR` — `owner: null` /
+`recent_run: null` are reserved for genuinely missing rows.
 
 ---
 
@@ -426,7 +453,12 @@ replaces the session token that used to travel — and leak — in the URL).
 `POST /api/events/ticket` responds
 `{"ticket": "...", "expires_in_secs": 30}`. The stream is filtered to the
 subscriber's own runs — admins see everything. Events carry a `user` field
-(the owning user id, or `null` for system-wide events). The `run_started`
+(the owning user id, or `null` for system-wide events). Run-scoped events
+are delivered only to the owning user: if the server cannot resolve a run's
+owner when it finalizes (a storage error on the `runs` row, or a row that no
+longer exists), it logs an error and skips the broadcast rather than
+emitting a userless (system-wide) event — a failed owner lookup never widens
+visibility to every subscriber. The `run_started`
 event's `data.username` field predates the canonical user model and also
 carries the canonical user id (kept for wire compatibility — read the
 envelope `user` field instead).
@@ -485,6 +517,9 @@ GET /api/auth/me
 Authorization: Bearer <token>
 ```
 Returns `{"authenticated": true, "username": "admin", "role": "admin"}` or `{"authenticated": false}`.
+A storage failure looking up the `X-API-Key` or the session answers
+`500 DB_ERROR` — `{"authenticated": false}` is reserved for a genuinely
+unknown or expired credential (and for a server with no storage backend).
 
 ### Sign Out
 ```
@@ -1305,7 +1340,7 @@ The memory figures come from the run's process-tree sampler (`metrics.jsonl`, re
 ```
 GET /api/runs/{id}/report
 ```
-The deterministic report object the report page renders: run identity, node statuses with timings, output file tree. Zero AI — the same object answers `report/ask` and feeds `report/visualize`. `file_tree[].path` is relative to the run workdir with forward slashes (same listing source as `/results`: `name` is the basename, the path feeds straight into `GET /api/runs/{id}/files?path=`, and no absolute host path is returned; the engine's `execution.log` / `workflow.oxoflow` bookkeeping files stay out of the tree). Like the diagnostics endpoint, the report summarizes only the newest 256 KiB of `execution.log`; the full log stays on `GET /api/runs/{id}/logs`. The report is **failure-aware**: a failed run's narrative headline names the failed rules and exit codes, and carries `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]` from the checkpoint's structured failure data. `key_findings` are classified from the diagnostics engine's structured pattern ids — an OOM finding requires the engine's `oom_killed` pattern, which is emitted for exit 137/SIGKILL or for an OOM-killer log pattern matched **together with** an OOM exit code (137/9); an exit-3 rule that merely logs "out of memory" is not classified as OOM. Rule names and free text are never substring-matched, so a rule called `boom` that exits 3 is not a memory issue. `qc_summary.total_files` counts FILES (directories are reported separately in `qc_summary.directories`), matching the "Output Files" stat the report page renders.
+The deterministic report object the report page renders: run identity, node statuses with timings, output file tree. Zero AI — the same object answers `report/ask` and feeds `report/visualize`. `file_tree[].path` is relative to the run workdir with forward slashes (same listing source as `/results`: `name` is the basename, the path feeds straight into `GET /api/runs/{id}/files?path=`, and no absolute host path is returned; the engine's `execution.log` / `workflow.oxoflow` bookkeeping files stay out of the tree). Like the diagnostics endpoint, the report summarizes only the newest 256 KiB of `execution.log`; the full log stays on `GET /api/runs/{id}/logs`. The report is **failure-aware**: a failed run's narrative headline names the failed rules and exit codes, and carries `run_status` + `failed_rules: [{rule, exit_code, stderr_tail, stdout_tail}]` from the checkpoint's structured failure data. `key_findings` are classified from the diagnostics engine's structured pattern ids — an OOM finding requires the engine's `oom_killed` pattern, which is emitted for exit 137/SIGKILL or for an OOM-killer log pattern matched **together with** an OOM exit code (137/9); an exit-3 rule that merely logs "out of memory" is not classified as OOM. Rule names and free text are never substring-matched, so a rule called `boom` that exits 3 is not a memory issue. `qc_summary.total_files` counts FILES (directories are reported separately in `qc_summary.directories`), matching the "Output Files" stat the report page renders. The report stays infallible when the checkpoint cannot be read: it logs a warning and serves empty failure data (`failed_rules: []`) — see [Checkpoint read gates](#checkpoint-read-gates).
 
 The normalized resource/cost ledger (`oxo-flow.resource-ledger/v1`) is a **CLI surface**: `oxo-flow report --run <DIR> --resource-ledger -f json|csv` (reconciliation against `--acct <sacct.csv>` is JSON-only — CSV + `--acct` fails closed as a usage error, because CSV cannot carry scheduler totals, reconciliation, or conflicts). This endpoint answers the SPA's report object and does not stream the ledger document; there is no ledger route. See [`report`](../commands/report.md#resource-ledger-resource-ledger) for the schema and unknown-vs-zero semantics, and [`run-on-cluster`](../how-to/run-on-cluster.md#resource-ledger-and-scheduler-limits) for the per-scheduler coverage matrix.
 
@@ -1338,9 +1373,9 @@ all answer `400 INVALID_CHECKPOINT` with the message
 `/ai-status`, `POST /api/runs/{id}/report/visualize`,
 `POST /api/runs/{id}/retry`, and `POST /api/ai/explain`; the AI chat
 `get_run_status` tool raises the same condition as a tool error. Two consumers deliberately degrade instead of
-failing: the run report (an unreadable checkpoint contributes empty
-diagnostics — the report stays infallible) and terminal webhook delivery
-(best-effort; rule counts fall back to zero). The resolved-workflow snapshot
+failing: the run report (an unreadable checkpoint is logged as a warning and
+reported as empty failure data — the report stays infallible) and terminal
+webhook delivery (best-effort; rule counts fall back to zero). The resolved-workflow snapshot
 read behind the monitor endpoints
 (`<workdir>/.oxo-flow/resolved-workflow.oxoflow`) is gated the same way
 (regular file, 16 MiB cap) but falls back **silently**: a non-regular or
@@ -1596,8 +1631,15 @@ could not **confirm** dead appears in `unresolved_jobs`, an array of
 `{run_id, cluster_id, reason}` (empty when every target was confirmed gone).
 This covers a remote process that survived `SIGTERM`/`SIGKILL`, a cluster
 whose configuration was deleted out from under the run, and a DB error
-resolving the cluster. Treat a non-empty `unresolved_jobs` as "the kill was
-attempted but not verified" and follow up on the named job.
+resolving the cluster, and a local run whose persisted PID could not be read
+(a storage error): that local target is listed with `cluster_id: ""` and
+reason `process id lookup failed; the local process could not be signalled`,
+never as a clean `[]`. Treat a non-empty `unresolved_jobs` as "the kill was
+attempted but not verified" and follow up on the named job. If the cancel
+itself loses the terminal-write compare-and-set to a competing finalizer, the
+handler re-reads the winning row (`409 RUN_NOT_ACTIVE` naming its real
+status, `404 NOT_FOUND` if the row is gone); a storage error on that re-read
+answers `500 DB_ERROR` — it never invents a status.
 
 ### Pause / Resume
 ```
@@ -1633,7 +1675,11 @@ went terminal; if it observes `running` the unfreeze came from a concurrent
 **same-target resume** that won, and the loser leaves it running. The two
 handlers are therefore idempotent under concurrent same-target requests and never
 leave a terminal row whose process is frozen (or a paused row whose process is
-running).
+running). If the re-read after a lost compare-and-set fails (storage error),
+the endpoint answers `500 DB_ERROR` and leaves the process group in its
+current state — it does not guess the winning state and does not send
+`SIGCONT`/`SIGSTOP`; when the winning state is instead a missing row the
+endpoint answers `409 RUN_STATE_CHANGED` (`row no longer exists`).
 
 ### Logs
 ```
@@ -2178,6 +2224,12 @@ endpoint answering 3xx cannot become a same-origin probe of an internal
 target. Operator-trusted env vars (`OXO_FLOW_AI_API_URL`, `OPENAI_BASE_URL`)
 and the CLI are outside this screen.
 
+Startup restore (`restore_ai_config_from_db`) reads its provider row from
+storage. A storage error on that read logs a warning (with the driver error
+only — never the row's URL, model, or key) and leaves the remaining
+configuration tiers (platform file, environment) in control; it never
+reconfigures the runtime from partial data.
+
 ### Pinned disabled AI (`OXO_FLOW_AI_PROVIDER=disabled`)
 
 An explicit `disabled` is an operator-level switch: it outranks every
@@ -2524,6 +2576,9 @@ GET  /api/share/{token}          # PUBLIC landing payload (no session required)
 `GET /api/share/{token}` powers the share landing page: pipeline identity,
 DAG rule order, TOML, owner, expiry, and the most recent terminal run —
 the token itself is the authorization. Expired links return `410`.
+A storage error reading the owner or the recent terminal run answers
+`500 DB_ERROR` (`owner: null` / `recent_run: null` mean the row is genuinely
+absent, not that the read failed); a missing source pipeline returns `404`.
 
 Share URLs minted by `POST .../share` use `oxo+http://` by default (the
 server has no native TLS) and `oxo+https://` only when `OXO_FLOW_PUBLIC_URL`
@@ -2613,7 +2668,13 @@ UI exposes the choice and labels the legacy scheme as compatibility-only.
 actually reached, so `["workflow_completed"]` stays silent on a failed run
 and `["workflow_failed"]` stays silent on a successful one. An empty list
 (a saved `[]`, or a row predating per-event filtering) subscribes to both
-terminal events.
+terminal events. A stored `events` value that is not valid JSON logs a
+warning (`webhook config events JSON is invalid`) and fails closed — it is
+never defaulted to an empty list (which would broaden delivery to both
+events): delivery is disabled until the row is fixed, and both `GET` and
+`PUT /api/webhook` treat such a row (and an unreadable config read) as
+unconfigured, so enabling delivery after that requires a fresh `secret`
+(`400 WEBHOOK_SECRET_REQUIRED` otherwise).
 
 Validation on `PUT`: `url` must parse as an absolute
 `http://` or `https://` URL with a host (`400 INVALID_URL` otherwise — a
@@ -3209,7 +3270,7 @@ remote directory. See
 ```
 GET /api/hpc
 ```
-Returns scheduler status (SLURM, PBS/Torque, LSF, SGE), available queues, and node count. Nodes are deduplicated by name (SLURM lists a node once per partition it belongs to). This route is only mounted when the server runs in `hpc` mode, and the generated OpenAPI document only advertises it in that mode.
+Returns scheduler status (SLURM, PBS/Torque, LSF, SGE), available queues, and node count. Nodes are deduplicated by name (SLURM lists a node once per partition it belongs to). If the blocking status probe fails (task panic or cancellation), the route answers `500 HPC_STATUS_FAILED` and logs the failure — never a default `200` snapshot. This route is only mounted when the server runs in `hpc` mode, and the generated OpenAPI document only advertises it in that mode.
 
 ---
 

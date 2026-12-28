@@ -299,7 +299,7 @@ pub(crate) fn heartbeat_runs_sql(dialect: SqlPlaceholder, run_count: usize) -> S
 /// filters the ones it is still monitoring.
 pub(crate) fn stale_run_leases_sql(dialect: SqlPlaceholder) -> String {
     format!(
-        "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at FROM runs \
+        "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at, user_id FROM runs \
          WHERE status IN {RUN_LIVE_STATUSES_SQL} \
            AND owner_instance IS NOT NULL \
            AND heartbeat_at IS NOT NULL AND heartbeat_at < {} \
@@ -682,7 +682,7 @@ mod sql_text_tests {
     fn stale_run_leases_selects_the_reaper_columns_in_order() {
         assert_sql(
             stale_run_leases_sql(SqlPlaceholder::QuestionMark),
-            "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at FROM runs \
+            "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at, user_id FROM runs \
              WHERE status IN ('queued', 'running', 'paused') \
                AND owner_instance IS NOT NULL \
                AND heartbeat_at IS NOT NULL AND heartbeat_at < ? \
@@ -690,7 +690,7 @@ mod sql_text_tests {
         );
         assert_sql(
             stale_run_leases_sql(SqlPlaceholder::DollarNumber),
-            "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at FROM runs \
+            "SELECT id, status, workdir, owner_instance, heartbeat_at, started_at, user_id FROM runs \
              WHERE status IN ('queued', 'running', 'paused') \
                AND owner_instance IS NOT NULL \
                AND heartbeat_at IS NOT NULL AND heartbeat_at < $1 \

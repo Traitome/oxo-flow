@@ -43,15 +43,15 @@ pub async fn init_db(database_url: &str) -> Result<()> {
 /// interrupted when no record exists. Rows without a pid keep the old
 /// grace-period blind marking for legacy data.
 pub async fn recover_orphaned_runs() -> Result<()> {
-    /// `(id, pid, workdir, started_at)` of an in-flight row.
-    type OrphanedRun = (String, Option<i64>, Option<String>, Option<String>);
+    /// `(id, pid, workdir, started_at, user_id)` of an in-flight row.
+    type OrphanedRun = (String, Option<i64>, Option<String>, Option<String>, String);
     let rows: Vec<OrphanedRun> = sqlx::query_as(
-        "SELECT id, pid, workdir, started_at FROM runs WHERE status IN ('running', 'paused')",
+        "SELECT id, pid, workdir, started_at, user_id FROM runs WHERE status IN ('running', 'paused')",
     )
     .fetch_all(crate::infra::db::sqlite::pool())
     .await?;
 
-    for (id, pid, workdir, started_at) in rows {
+    for (id, pid, workdir, started_at, user_id) in rows {
         match pid {
             Some(pid) => {
                 let pid = pid as i32;
@@ -69,6 +69,7 @@ pub async fn recover_orphaned_runs() -> Result<()> {
                                 .as_deref()
                                 .map(|wd| std::path::Path::new(wd).join("execution.log"))
                                 .unwrap_or_default(),
+                            Some(&user_id),
                         )
                         .await;
                         continue;
@@ -111,7 +112,13 @@ pub async fn recover_orphaned_runs() -> Result<()> {
                     }
                     tracing::info!("Run {id}: re-attached live CLI (pid {pid}) after restart");
                     if let Some(wd) = workdir {
-                        crate::executor::resume_monitoring(id, pid, wd.into(), started_at.clone());
+                        crate::executor::resume_monitoring(
+                            id,
+                            pid,
+                            wd.into(),
+                            started_at.clone(),
+                            user_id,
+                        );
                     }
                 } else {
                     // The CLI died while the server was down: attribute from
@@ -136,6 +143,7 @@ pub async fn recover_orphaned_runs() -> Result<()> {
                         &id,
                         exit_code,
                         &std::path::Path::new(&workdir).join("execution.log"),
+                        Some(&user_id),
                     )
                     .await;
                 }
