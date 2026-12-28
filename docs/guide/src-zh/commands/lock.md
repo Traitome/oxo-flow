@@ -40,6 +40,10 @@ oxo-flow lock --check my_pipeline.oxoflow
 工作流发现失败和显式错误路径的行为完全相同
 （`4`），在两种模式下都是如此。
 
+加载失败会打印完整的错误原因链——与 `run`、`validate` 打印的诊断相同，例如
+`cannot load workflow bad.oxoflow: failed to load bad.oxoflow: config error: [resource_budget] max_cost amount = 0 must be a finite value greater than 0`
+——同时出现在人类可读消息和 `--json` 的 `error` 字段中；文件缺失时报告 `workflow file not found`，而不是解析失败。
+
 ## 锁固定了什么 {#what-the-lock-pins}
 
 该文档是规范化的按键排序 JSON，格式标签为

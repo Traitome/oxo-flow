@@ -555,17 +555,65 @@ fn malformed_budget_is_rejected_by_validate_and_lock() {
             "validate error must carry the budget message ({needle}): {doc}"
         );
 
-        // `lock` fails non-zero (its load error carries the parse context,
-        // like a zero `max_threads`) and writes no lock file.
+        // `lock` fails with the documented usage code (4) and prints the
+        // full cause chain — the same budget diagnostic `run`/`validate`
+        // print — instead of only the outer "failed to load" context, and
+        // writes no lock file (issue #1836).
         let (code, _stdout, stderr) = run_in(dir.path(), &["lock", "wf.oxoflow"]);
-        assert_ne!(code, 0, "lock must reject: {budget_line}: {stderr}");
+        assert_eq!(code, 4, "lock must reject: {budget_line}: {stderr}");
         assert!(
-            stderr.contains("failed to parse"),
+            stderr.contains("failed to load"),
             "lock reports the workflow load failure: {stderr}"
+        );
+        assert!(
+            stderr.contains(needle),
+            "lock stderr must carry the budget diagnostic ({needle}): {stderr}"
+        );
+        let (code, stdout, _stderr) = run_in(dir.path(), &["lock", "--json", "wf.oxoflow"]);
+        assert_eq!(code, 4, "lock --json uses the same usage exit code");
+        let doc = parse_json(&stdout);
+        assert_eq!(doc["ok"], serde_json::json!(false), "{doc}");
+        assert!(
+            doc["error"]
+                .as_str()
+                .is_some_and(|error| error.contains(needle)),
+            "lock --json error must carry the budget diagnostic ({needle}): {doc}"
         );
         assert!(
             !dir.path().join("oxo-flow.lock").exists(),
             "a malformed budget must not be pinned into a lock file"
         );
     }
+}
+
+// 13. Issue #1836: a missing workflow is a load/not-found error, not
+// "failed to parse", and the JSON error field carries the full cause chain.
+#[test]
+fn lock_reports_missing_workflow_as_load_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, _stdout, stderr) = run_in(dir.path(), &["lock", "nosuch.oxoflow"]);
+    assert_eq!(code, 4, "{stderr}");
+    assert!(
+        stderr.contains("failed to load"),
+        "missing workflow is a load failure: {stderr}"
+    );
+    assert!(
+        stderr.contains("workflow file not found") && stderr.contains("nosuch.oxoflow"),
+        "the cause chain names the missing file: {stderr}"
+    );
+    assert!(
+        !stderr.contains("failed to parse"),
+        "a missing file must not be reported as a parse failure: {stderr}"
+    );
+
+    let (code, stdout, _stderr) = run_in(dir.path(), &["lock", "--json", "nosuch.oxoflow"]);
+    assert_eq!(code, 4);
+    let doc = parse_json(&stdout);
+    assert_eq!(doc["ok"], serde_json::json!(false), "{doc}");
+    assert!(
+        doc["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("not found")),
+        "the JSON error field carries the cause: {doc}"
+    );
 }

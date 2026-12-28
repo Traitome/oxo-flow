@@ -125,7 +125,10 @@ fn usage_failure(
             document.insert("lock".to_string(), json!(lock_path.display().to_string()));
         }
         document.insert("ok".to_string(), json!(false));
-        document.insert("error".to_string(), json!(error.to_string()));
+        // The full cause chain (`{:#}`) — the bare `{error}` Display prints
+        // only the outermost context, hiding the malformed-budget or
+        // not-found diagnostic the user needs (issue #1836).
+        document.insert("error".to_string(), json!(format!("{error:#}")));
         println!(
             "{}",
             serde_json::to_string_pretty(&serde_json::Value::Object(document))
@@ -139,7 +142,7 @@ fn usage_failure(
     eprintln!(
         "{} {}",
         "Lock:".bold().red(),
-        format!("cannot load workflow {target}: {error}").red()
+        format!("cannot load workflow {target}: {error:#}").red()
     );
     std::process::exit(EXIT_USAGE);
 }
@@ -171,7 +174,7 @@ fn prepare_state(
 ) -> Result<(LockState, Vec<String>)> {
     let workflow_dir = oxo_flow_core::parent_dir(workflow);
     let mut config = oxo_flow_core::config::WorkflowConfig::from_file(workflow)
-        .with_context(|| format!("failed to parse {}", workflow.display()))?;
+        .with_context(|| format!("failed to load {}", workflow.display()))?;
     let declared_before: std::collections::BTreeSet<String> =
         config.declared_config_keys().into_iter().collect();
     if !config_args.is_empty() {
