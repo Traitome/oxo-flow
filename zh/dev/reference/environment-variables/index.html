@@ -5590,13 +5590,13 @@
 <td><code>OXO_FLOW_SPAWN_WATCHDOG_SECS</code></td>
 <td>否</td>
 <td><code>600</code></td>
-<td>本地运行调度器检查仍标记为 <em>Running</em> 却无活动子进程的规则的秒数阈值（issue #685）。看门狗每 30 s 固定触发。正整数；无法解析或 <code>0</code> 值静默回退默认值——拼写错误绝不会禁用看门狗。资源池中等待的规则报告为良性 WARN；未排队规则在触发次数低于重新排队阈值时记录状态 <code>dispatched-not-forked</code> 的 ERROR，升级触发时记录状态 <code>requeued</code>。排队 WARN 和未排队 ERROR 均增加同一逐规则触发计数；规则在首次未排队且共享计数达到 <code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code> 时重新排队（规则排队期间排队触发绝不升级，因此累积排队触发的规则可在首次 ERROR 时重排队）。仅本地执行（集群配置运行使用集群驱动）；本地 Web 生成白名单转发此变量和 <code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code>，使 Web 生成 CLI 运行使用相同阈值和重排队升级。参见<a href="../workflow-format/">工作流格式</a>中的 Spawn watchdog 说明</td>
+<td>本地运行调度器检查仍标记为 <em>Running</em> 却无活动子进程的规则的秒数阈值（issue #685）。看门狗每 30 s 固定触发。正整数；无法解析或 <code>0</code> 值静默回退默认值——拼写错误绝不会禁用看门狗。资源池中等待的规则报告为良性 WARN；未排队规则在触发次数低于重新排队阈值时记录状态 <code>dispatched-not-forked</code> 的 ERROR，升级触发时记录状态 <code>requeued</code>。阈值从规则最近一次在资源池中等待或拥有活动子进程的触发时刻起算，因此结束长时间排队的规则仍有完整的阈值时间来启动子进程。排队 WARN 使用独立计数，绝不计入重新排队。仅本地执行（集群配置运行使用集群驱动）；本地 Web 生成白名单转发此变量和 <code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code>，使 Web 生成 CLI 运行使用相同阈值和重排队升级。参见<a href="../workflow-format/">工作流格式</a>中的 Spawn watchdog 说明</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code></td>
 <td>否</td>
 <td><code>6</code></td>
-<td>本地调度器将未排队规则重新排为 Pending、而非任其泳道卡死的共享逐规则触发计数（issue #872）。正整数；无法解析或 <code>0</code> 值回退默认值——拼写错误绝不会禁用重排队。超过阈值后每次无活动子进程的触发均增加计数，无论良性资源池 WARN 还是未排队 ERROR；排队规则在排队期间绝不升级，并在计数达到此值的首次未排队触发时重排队（超阈值后 N−1 次排队 WARN 加一次 ERROR 会立即重排队）。默认下首次触发在 600 s，此后每 30 s，因此 6 次约 13 分钟；看到活动子进程或规则重排队时计数重置（无累计重排队上限）。重排队杀死卡死进程树、中止从未 fork 的生成任务、释放资源池预留、清除检查点 running-set 条目，并在规则再次就绪时重新派发。仅本地执行；本地 Web 生成白名单转发此变量（以及 <code>OXO_FLOW_SPAWN_WATCHDOG_SECS</code>），使 Web 生成 CLI 运行使用相同重排队阈值。参见<a href="../workflow-format/">工作流格式</a>中的 Spawn watchdog 说明</td>
+<td>本地调度器将未排队规则重新排为 Pending、而非任其泳道卡死的连续未排队 ERROR 触发次数（issue #872）。正整数；无法解析或 <code>0</code> 值回退默认值——拼写错误绝不会禁用重排队。仅当规则既不在资源池中等待、也没有活动子进程，且该状态已持续超过 <code>OXO_FLOW_SPAWN_WATCHDOG_SECS</code> 时，触发才计数。默认下首次触发在 600 s，此后每 30 s，因此 6 次约 13 分钟；看到活动子进程、规则在资源池中等待或规则重排队时计数重置（无累计重排队上限）。重排队杀死卡死进程树、中止从未 fork 的生成任务、释放资源池预留、清除检查点 running-set 条目，并在规则再次就绪时重新派发。仅本地执行；本地 Web 生成白名单转发此变量（以及 <code>OXO_FLOW_SPAWN_WATCHDOG_SECS</code>），使 Web 生成 CLI 运行使用相同重排队阈值。参见<a href="../workflow-format/">工作流格式</a>中的 Spawn watchdog 说明</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_WEB_RLIMIT_CPU_SECS</code></td>
