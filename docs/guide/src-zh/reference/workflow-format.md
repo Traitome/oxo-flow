@@ -320,7 +320,7 @@ min_quality = "30"
 有几个键由**引擎注入**：
 
 - `config.samples_list`（所有样本名，逗号连接）和 `config.pairs_list`（所有配对 ID，逗号连接）— 在 `expand_inputs` 中使用，无需手动维护并行列表即可跨样本或配对汇集。用户声明的 `config.samples_list` 与发现的样本取并集，两个列表也都会被 `--samples` 过滤重写。
-- `config.paired_pairs_list`（control 非空的配对 ID，逗号连接）和 `config.paired_pairs_count`（其数量，整数；仅肿瘤队列为 `0`）— 即 `[[pairs]]` 的已配对子集。在 `expand_inputs` 中使用 `paired_pairs_list`，将队列聚合规则限定为真正配对的样本对，并用 `when = "config.paired_pairs_count != 0"` 门控仅配对规则（不要加引号 — 比较求值器直接解析整数右值，并将 `'0'` 视为不可解析），使仅肿瘤队列跳过它们，而非引用不可生产的输入。“已配对”指 control 字符串非空：TSV/CSV `pairs_file` 行将空白 control 单元格保留为空字符串。两个键始终存在（无配对含 control 时为空列表 / `0`），并遵循与 `pairs_list` 相同的 `--samples` 过滤重写和失效差异豁免。
+- `config.paired_pairs_list`（control 非空的配对 ID，逗号连接）和 `config.paired_pairs_count`（其数量，整数；仅肿瘤队列为 `0`）— 即 `[[pairs]]` 的已配对子集。在 `expand_inputs` 中使用 `paired_pairs_list`，将队列聚合规则限定为真正配对的样本对，并用 `when = "config.paired_pairs_count != 0"` 门控仅配对规则（不要加引号 — 比较求值器直接解析整数右值，并将 `'0'` 视为不可解析），使仅肿瘤队列跳过它们，而非引用不可生产的输入。“已配对”指 control 字符串非空：TSV/CSV `pairs_file` 行将空白 control 单元格保留为空字符串。两个键始终存在（无配对含 control 时为空列表 / `0`），并遵循与 `pairs_list` 相同的 `--samples` 过滤重写和失效差异豁免。它们由引擎从 `[[pairs]]` 计算得出——在 `[config]` 中声明 `paired_pairs_list` 或 `paired_pairs_count`（普通或声明式）会在加载时以配置错误拒绝，这与会与用户声明取并集的 `samples_list` / `pairs_list` 不同。
 - `config.samples_<group>`（每个 `[[sample_groups]]` 条目一个）。
 - `config.<reference name>`（每个 `[[references]]` 条目的 `output`）；设置 `reference_dir` 时还包括十个派生路径（`reference_fasta`、`gene_annotation`、`bwa_index`、`bwamem2_index`、`bowtie2_index`、`star_index`、`hisat2_index`、`minimap2_index`、`gatk_dict`、`samtools_faidx`）。同名的显式 `[config]` 条目绝不覆盖它们。
 

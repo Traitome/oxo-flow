@@ -52,6 +52,8 @@ impl WorkflowConfig {
         known_keys::check(&raw)?;
         let mut config = Self::deserialize(toml::Value::Table(raw))?;
         config.extract_declarative_config()?;
+        config.reject_user_declared_paired_keys()?;
+        config.capture_authored_snapshot();
         // Inline `[metadata]` rows only on the string path (no file load):
         // build the effective table + canonical digest from them, so the
         // validator and provenance see the same contract `from_file` sees.
@@ -100,6 +102,66 @@ impl WorkflowConfig {
         for (key, def, runtime_val) in updates {
             self.config_meta.insert(key.clone(), def);
             self.config.insert(key, toml::Value::String(runtime_val));
+        }
+        Ok(())
+    }
+
+    /// Snapshot the authored `[config]` keys and inline `[metadata]` rows
+    /// before any engine derivation (declarative extraction, include merge,
+    /// `metadata_file` rows, sample/pair list injection, reference-derived
+    /// keys). `format_workflow` emits this snapshot so formatting
+    /// round-trips user-authored input instead of baking derived state into
+    /// the file (issues #1832, #1833).
+    fn capture_authored_snapshot(&mut self) {
+        if self.authored_config.is_none() {
+            self.authored_config = Some(
+                self.config
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+            );
+        }
+        if self.authored_metadata.is_none() {
+            self.authored_metadata = Some(
+                self.metadata
+                    .iter()
+                    .map(|(id, columns)| {
+                        (
+                            id.clone(),
+                            columns
+                                .iter()
+                                .map(|(column, value)| (column.clone(), value.clone()))
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    /// Reject user-declared `paired_pairs_list` / `paired_pairs_count`
+    /// (issue #1838): both are computed from `[[pairs]]` on every parse
+    /// (the subset of pairs whose control is non-empty), so a declaration
+    /// would be silently overwritten / union-merged and then excluded from
+    /// the config snapshot as an engine-injected key. Fail closed instead.
+    fn reject_user_declared_paired_keys(&self) -> Result<()> {
+        for (key, detail) in [
+            (
+                "paired_pairs_list",
+                "the pair ids whose control is non-empty, comma-joined",
+            ),
+            (
+                "paired_pairs_count",
+                "the number of pairs with a non-empty control",
+            ),
+        ] {
+            if self.config.contains_key(key) {
+                return Err(OxoFlowError::Config {
+                    message: format!(
+                        "[config] key '{key}' is computed by the engine from [[pairs]]                          ({detail}); remove the declaration"
+                    ),
+                });
+            }
         }
         Ok(())
     }
@@ -204,6 +266,16 @@ impl WorkflowConfig {
         // stay nested tables, `--key` validation and sensitive masking
         // silently no-op.
         config.extract_declarative_config()?;
+        config.reject_user_declared_paired_keys()?;
+
+        // Snapshot the authored `[config]` / `[metadata]` input AFTER
+        // declarative extraction (so the snapshot holds runtime string
+        // values, not raw declaration tables) and BEFORE any engine step
+        // rewrites it (include merge, metadata_file rows, sample/pair list
+        // injection, reference-derived keys) — `format_workflow` emits this
+        // snapshot so formatting round-trips user-authored input
+        // (issues #1832, #1833).
+        config.capture_authored_snapshot();
 
         // input_groups patterns resolve against the workflow root — the
         // workflow file's parent, the same root sample_pattern scans.
@@ -862,6 +934,7 @@ impl WorkflowConfig {
             // are extracted exactly as they would be standalone, so their
             // defaults merge below as plain values (issue #142 M3).
             inc_config.extract_declarative_config()?;
+            inc_config.reject_user_declared_paired_keys()?;
 
             // Recursively resolve nested includes. `base_dir` is rebased to
             // the including module's directory for path joining, while

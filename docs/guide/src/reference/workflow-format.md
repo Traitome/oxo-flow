@@ -397,7 +397,11 @@ Several keys are **engine-injected**:
   non-empty control string: TSV/CSV `pairs_file` rows keep blank control
   cells as empty strings. Both keys always exist (empty list / `0` when no
   pair has a control) and follow the same `--samples`-filter rewriting and
-  invalidation-diff exemption as `pairs_list`.
+  invalidation-diff exemption as `pairs_list`. They are computed by the
+  engine from `[[pairs]]` — declaring `paired_pairs_list` or
+  `paired_pairs_count` in `[config]` (plain or declarative) is rejected at
+  load with a config error, unlike `samples_list` / `pairs_list` which are
+  union-merged with a user declaration.
 - `config.samples_<group>` (one per `[[sample_groups]]` entry).
 - `config.<reference name>` (each `[[references]]` entry's `output`) and,
   with `reference_dir`, the ten derived paths (`reference_fasta`,

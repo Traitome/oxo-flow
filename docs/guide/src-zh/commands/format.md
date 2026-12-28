@@ -84,12 +84,20 @@ version = "0.1.0"
   **排序后**的键顺序输出，因此同一文件始终格式化为相同的
   字节——这正是 `--check` 所依赖的性质
 - 内部解析状态绝不会被输出：声明式 `[config]` 条目
-  （`key = { default = …, … }`）以自身形式往返，而不是作为
-  `[config_meta]` 节
-- 始终派生的扇出键 `config.paired_pairs_list` /
-  `config.paired_pairs_count`（由解析器从 `[[pairs]]` 注入）
-  **不会**被输出——它们在每次解析时都会重新派生，因此
-  将它们排除在外正是使 `format` 与 `format --check` 收敛的原因。
-  用户声明的 `samples_list` / `pairs_list` 条目会逐字保留
+  （`key = { default = …, required = true, sensitive = true, … }`）以声明形式往返，
+  并保留全部字段（`default`、`required`、`help`、
+  `sensitive`、`type`、`choices`、`range`、`must_exist`）——绝不会作为
+  `[config_meta]` 节输出。标量默认值会规范化为字符串，因此源文件写
+  `default = 4` 的条目在格式化后为 `default = "4"`。
+  因此 `sensitive = true`、`required` 等校验在格式化往返后仍然生效。
+  格式化器以 `[config.<key>]` 子表形式输出的键与内联表在 TOML 上等价，
+  重新解析后得到相同的声明
+- 引擎注入的键**不会**被输出——它们在每次解析时都会重新派生，因此
+  将它们排除在外正是使 `format` 与 `format --check` 收敛的原因：
+  扇出列表 `samples_list`、`samples_<group>`、`pairs_list`、
+  `paired_pairs_list`、`paired_pairs_count`，以及引用派生键
+  `config.<name>`（`[[references]]` 的 `output` 与 `reference_dir` 派生路径）。
+  从 `metadata_file` 加载的行同样不会被输出——仅保留内联的
+  `[metadata.<id>]` 行。用户声明的值（例如手写的 `samples_list = "manual"`）会逐字保留
 - 建议在 CI/CD 流水线中使用 `--check`，以强制保持风格一致
 - 文件会根据解析后的配置重新序列化，因此注释不会被保留

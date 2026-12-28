@@ -3303,7 +3303,8 @@ fn format_roundtrip() {
 /// Declarative `[config]` entries (`key = { default = … }`) populate the
 /// internal `config_meta` map. That map must never leak into formatted
 /// output: `config_meta` is not a .oxoflow top-level key, so a formatted
-/// workflow that emitted it would fail reparse with E017.
+/// workflow that emitted it would fail reparse with E017. Instead the
+/// declaration itself is re-emitted (issue #1832).
 #[test]
 fn format_omits_config_meta_and_output_reparses() {
     let src = r#"
@@ -3312,7 +3313,7 @@ name = "declarative"
 version = "1.0.0"
 
 [config]
-threads = { default = 4, description = "thread count" }
+threads = { default = 4, help = "thread count" }
 results = "out"
 
 [[rules]]
@@ -3330,10 +3331,18 @@ shell = "echo done > {config.results}/done.txt"
         !formatted.contains("config_meta"),
         "config_meta leaked into formatted output:\n{formatted}"
     );
-    // The default survives as the runtime value for `{config.threads}`.
-    assert!(formatted.contains("threads = \"4\""), "{formatted}");
-    WorkflowConfig::parse(&formatted)
-        .unwrap_or_else(|e| panic!("formatted declarative workflow must reparse: {e}"));
+    let reparsed = WorkflowConfig::parse(&formatted).unwrap_or_else(|e| {
+        panic!("formatted declarative workflow must reparse: {e}\n{formatted}")
+    });
+    // The declaration survives (default + help), and the default remains the
+    // runtime value for `{config.threads}`.
+    let threads = &reparsed.config_meta["threads"];
+    assert_eq!(threads.default.as_deref(), Some("4"));
+    assert_eq!(threads.help.as_deref(), Some("thread count"));
+    assert_eq!(
+        reparsed.config.get("threads").and_then(|v| v.as_str()),
+        Some("4")
+    );
 }
 
 /// `format` output must be byte-identical across runs: WorkflowConfig has
@@ -8488,4 +8497,464 @@ fn defined_config_refs_in_env_specs_are_clean() {
     let config = WorkflowConfig::parse(toml).unwrap();
     assert!(undefined_config_env_refs(&config).is_empty());
     assert!(undefined_config_findings(&config).is_empty());
+}
+
+// ---- Wave 10 #1832/#1833: format round-trips authored input ---------------
+
+/// True when `formatted` defines `key` as a `[config]` entry (plain key or
+/// declarative sub-table), without matching rule text that merely mentions
+/// the placeholder.
+fn formatted_lines_define_key(formatted: &str, key: &str) -> bool {
+    formatted.lines().any(|line| {
+        let trimmed = line.trim_start();
+        trimmed.starts_with(&format!("{key} ="))
+            || trimmed.starts_with(&format!("{key}="))
+            || trimmed == format!("[config.{key}]")
+    })
+}
+
+#[test]
+fn format_roundtrips_declarative_config_fields() {
+    // Every ConfigDef field (default, required, help, sensitive, type,
+    // choices, range, must_exist) must survive format → reparse: the
+    // flattened runtime value alone loses the declaration (issue #1832).
+    let src = r#"
+[workflow]
+name = "declarative-full"
+version = "1.0.0"
+
+[config]
+threads = { default = 4, help = "thread count", type = "int", range = "1..16" }
+mode = { default = "dna", choices = ["dna", "rna"], help = "mode" }
+db = { required = true, type = "path", must_exist = true, help = "reference db" }
+token = { default = "dummy", sensitive = true, help = "hidden" }
+results = "out"
+
+[[rules]]
+name = "step1"
+output = ["{config.results}/done.txt"]
+shell = "echo {config.threads} {config.mode} {config.db} > {config.results}/done.txt"
+"#;
+    let config = WorkflowConfig::parse(src).unwrap();
+    assert_eq!(
+        config.config_meta.len(),
+        4,
+        "precondition: four declarative keys"
+    );
+    assert!(config.sensitive_config_keys().contains("token"));
+
+    let formatted = format_workflow(&config);
+    assert!(
+        !formatted.contains("config_meta"),
+        "config_meta must never leak into formatted output:\n{formatted}"
+    );
+    let reparsed = WorkflowConfig::parse(&formatted).unwrap_or_else(|e| {
+        panic!("formatted declarative workflow must reparse: {e}\n{formatted}")
+    });
+
+    // Declaration fields survive verbatim.
+    assert_eq!(reparsed.config_meta.len(), 4, "formatted:\n{formatted}");
+    let threads = &reparsed.config_meta["threads"];
+    assert_eq!(threads.default.as_deref(), Some("4"));
+    assert_eq!(threads.help.as_deref(), Some("thread count"));
+    assert_eq!(threads.type_.as_deref(), Some("int"));
+    assert_eq!(threads.range.as_deref(), Some("1..16"));
+
+    let mode = &reparsed.config_meta["mode"];
+    assert_eq!(mode.default.as_deref(), Some("dna"));
+    assert_eq!(
+        mode.choices.as_deref(),
+        Some(&["dna".to_string(), "rna".to_string()][..])
+    );
+    assert_eq!(mode.help.as_deref(), Some("mode"));
+
+    let db = &reparsed.config_meta["db"];
+    assert!(db.required, "required must survive: {db:?}");
+    assert!(db.must_exist, "must_exist must survive: {db:?}");
+    assert_eq!(db.type_.as_deref(), Some("path"));
+    assert_eq!(db.default, None);
+
+    let token = &reparsed.config_meta["token"];
+    assert!(token.sensitive, "sensitive must survive: {token:?}");
+    assert_eq!(token.default.as_deref(), Some("dummy"));
+    assert!(
+        reparsed.sensitive_config_keys().contains("token"),
+        "sensitive key must stay masked after format"
+    );
+
+    // The plain key and runtime default are preserved; the engine's flattened
+    // runtime value for a required-without-default key is empty.
+    assert_eq!(
+        reparsed.config.get("results").and_then(|v| v.as_str()),
+        Some("out")
+    );
+    assert_eq!(
+        reparsed.config.get("threads").and_then(|v| v.as_str()),
+        Some("4")
+    );
+    assert_eq!(reparsed.config.get("db").and_then(|v| v.as_str()), Some(""));
+
+    // The declaration itself is emitted (no `required = false`/`sensitive =
+    // false`/`must_exist = false` noise for the keys that did not set them).
+    assert!(formatted.contains("sensitive = true"), "{formatted}");
+    assert!(!formatted.contains("required = false"), "{formatted}");
+    assert!(!formatted.contains("sensitive = false"), "{formatted}");
+    assert!(!formatted.contains("must_exist = false"), "{formatted}");
+
+    // Idempotence: format(parse(format(x))) == format(x).
+    assert_eq!(
+        formatted,
+        format_workflow(&reparsed),
+        "format must be a fixed point"
+    );
+}
+
+#[test]
+fn format_preserves_validation_enforcement_after_roundtrip() {
+    // A formatted `required = true` / `choices` workflow must still reject
+    // bad values and missing required keys (the issue's failure scenario).
+    let src = r#"
+[workflow]
+name = "enforce"
+version = "1.0.0"
+
+[config]
+db = { required = true, help = "reference db" }
+mode = { default = "dna", choices = ["dna", "rna"] }
+
+[[rules]]
+name = "step1"
+shell = "echo {config.db} {config.mode}"
+"#;
+    let formatted = format_workflow(&WorkflowConfig::parse(src).unwrap());
+    let mut reparsed = WorkflowConfig::parse(&formatted)
+        .unwrap_or_else(|e| panic!("formatted workflow must reparse: {e}\n{formatted}"));
+
+    // Missing required key fails closed.
+    let err =
+        crate::config::apply_config_overrides(&mut reparsed, &std::collections::HashMap::new())
+            .expect_err("required key must still fail after format");
+    assert!(err.contains("db"), "error names the required key: {err}");
+
+    // Invalid choice fails closed.
+    let mut overrides = std::collections::HashMap::new();
+    overrides.insert("db".to_string(), "/tmp/ref.fa".to_string());
+    overrides.insert("mode".to_string(), "bad".to_string());
+    let err = crate::config::apply_config_overrides(&mut reparsed, &overrides)
+        .expect_err("invalid choice must still fail after format");
+    assert!(
+        err.contains("mode"),
+        "error names the invalid choice: {err}"
+    );
+}
+
+#[test]
+fn format_omits_engine_injected_sample_group_lists() {
+    // #1833: [[sample_groups]] must not materialize samples_list /
+    // samples_<group> into the formatted file; a later edit to the group
+    // must drive the expansion instead of union-merging with stale values.
+    let src = r#"
+[workflow]
+name = "groups"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "g1"
+samples = ["S1", "S2"]
+
+[[rules]]
+name = "step1"
+shell = "echo {config.samples_list} {config.samples_g1}"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let wf_path = dir.path().join("groups.oxoflow");
+    std::fs::write(&wf_path, src).unwrap();
+    let config = WorkflowConfig::from_file(&wf_path).unwrap();
+    assert_eq!(
+        config.config.get("samples_list").and_then(|v| v.as_str()),
+        Some("S1,S2"),
+        "precondition: from_file injects samples_list"
+    );
+    let formatted = format_workflow(&config);
+    assert!(
+        !formatted.contains("[config"),
+        "engine-injected sample lists must not create a [config] table:\n{formatted}"
+    );
+    assert!(
+        !formatted_lines_define_key(&formatted, "samples_list"),
+        "samples_list is engine-injected and must not be emitted:\n{formatted}"
+    );
+    assert!(
+        !formatted_lines_define_key(&formatted, "samples_g1"),
+        "samples_<group> is engine-injected and must not be emitted:\n{formatted}"
+    );
+
+    // Editing the group in the formatted source behaves like a fresh file.
+    let edited = formatted.replace("\"S2\"", "\"S3\"");
+    assert_ne!(edited, formatted, "the edit must land: {formatted}");
+    let edited_path = dir.path().join("groups-edited.oxoflow");
+    std::fs::write(&edited_path, &edited).unwrap();
+    let reparsed = WorkflowConfig::from_file(&edited_path).unwrap();
+    assert_eq!(
+        reparsed.config.get("samples_list").and_then(|v| v.as_str()),
+        Some("S1,S3"),
+        "edited group must expand to the new samples only"
+    );
+    assert_eq!(
+        reparsed.config.get("samples_g1").and_then(|v| v.as_str()),
+        Some("S1,S3")
+    );
+}
+
+#[test]
+fn format_omits_engine_injected_pair_lists() {
+    // #1833: [[pairs]] must not materialize pairs_list / paired_pairs_list /
+    // paired_pairs_count / samples_list; deleting a pair after format must
+    // drop it from the derived lists.
+    let src = r#"
+[workflow]
+name = "pairs-fmt"
+version = "1.0.0"
+
+[[pairs]]
+pair_id = "P1"
+experiment = "N1"
+control = "T1"
+
+[[pairs]]
+pair_id = "P2"
+experiment = "N2"
+
+[[rules]]
+name = "step1"
+shell = "echo {config.pairs_list} {config.paired_pairs_list} {config.paired_pairs_count}"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let wf_path = dir.path().join("pairs.oxoflow");
+    std::fs::write(&wf_path, src).unwrap();
+    let config = WorkflowConfig::from_file(&wf_path).unwrap();
+    assert_eq!(
+        config.config.get("pairs_list").and_then(|v| v.as_str()),
+        Some("P1,P2"),
+        "precondition: from_file injects pairs_list"
+    );
+    let formatted = format_workflow(&config);
+    assert!(
+        !formatted.contains("[config"),
+        "engine-injected pair lists must not create a [config] table:\n{formatted}"
+    );
+    for key in [
+        "pairs_list",
+        "paired_pairs_list",
+        "paired_pairs_count",
+        "samples_list",
+    ] {
+        assert!(
+            !formatted_lines_define_key(&formatted, key),
+            "engine-injected key `{key}` must not be emitted:\n{formatted}"
+        );
+    }
+    assert!(
+        !formatted.contains("[pairs.metadata]"),
+        "empty pair metadata must not be emitted:\n{formatted}"
+    );
+    assert!(
+        !formatted.contains("[sample_groups.metadata]"),
+        "empty group metadata must not be emitted:\n{formatted}"
+    );
+
+    // Delete the P2 pair from the formatted source: fresh parse must see
+    // only P1 in the derived lists.
+    let p2_start = formatted
+        .find("[[pairs]]\npair_id = \"P2\"")
+        .or_else(|| formatted.find("pair_id = \"P2\""))
+        .expect("P2 block present");
+    // Cut from the opening [[pairs]] preceding P2 through the next section.
+    let block_start = formatted[..p2_start]
+        .rfind("[[pairs]]")
+        .expect("P2 table start");
+    let block_end = formatted[p2_start..]
+        .find("\n\n[[")
+        .map(|offset| p2_start + offset + 1)
+        .unwrap_or(formatted.len());
+    let mut edited = String::new();
+    edited.push_str(&formatted[..block_start]);
+    edited.push_str(&formatted[block_end..]);
+    let edited_path = dir.path().join("pairs-edited.oxoflow");
+    std::fs::write(&edited_path, &edited).unwrap();
+    let reparsed = WorkflowConfig::from_file(&edited_path)
+        .unwrap_or_else(|e| panic!("edited pair source must load: {e}\n{edited}"));
+    assert_eq!(
+        reparsed.config.get("pairs_list").and_then(|v| v.as_str()),
+        Some("P1")
+    );
+    assert_eq!(
+        reparsed
+            .config
+            .get("paired_pairs_list")
+            .and_then(|v| v.as_str()),
+        Some("P1")
+    );
+    assert_eq!(
+        reparsed
+            .config
+            .get("paired_pairs_count")
+            .and_then(|v| v.as_integer()),
+        Some(1)
+    );
+    assert_eq!(
+        reparsed.config.get("samples_list").and_then(|v| v.as_str()),
+        Some("N1,T1")
+    );
+}
+
+#[test]
+fn format_omits_engine_injected_reference_config_keys() {
+    // #1833: reference_dir-derived paths and [[references]] keyed config.<name>
+    // are engine-injected and must not be baked into the formatted source.
+    let toml = r#"
+reference_dir = "/refs"
+
+[workflow]
+name = "refs"
+version = "1.0.0"
+
+[[rules]]
+name = "step1"
+shell = "echo {config.reference_fasta} {config.star_index}"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let wf_path = dir.path().join("refs.oxoflow");
+    std::fs::write(&wf_path, toml).unwrap();
+    let config = WorkflowConfig::from_file(&wf_path).unwrap();
+    assert!(
+        config.is_injected_config_key("reference_fasta"),
+        "precondition: the reference-derived path is injected"
+    );
+    let formatted = format_workflow(&config);
+    assert!(
+        !formatted_lines_define_key(&formatted, "reference_fasta"),
+        "derived reference path must not be emitted:\n{formatted}"
+    );
+    let formatted_path = dir.path().join("refs-formatted.oxoflow");
+    std::fs::write(&formatted_path, &formatted).unwrap();
+    let reparsed = WorkflowConfig::from_file(&formatted_path)
+        .unwrap_or_else(|e| panic!("formatted reference workflow must load: {e}\n{formatted}"));
+    assert_eq!(
+        reparsed
+            .config
+            .get("reference_fasta")
+            .and_then(|v| v.as_str()),
+        Some("/refs/genome.fa"),
+        "reparse re-injects the derived reference path"
+    );
+}
+
+#[test]
+fn format_omits_metadata_file_rows_but_keeps_inline_rows() {
+    // #1833: rows loaded from metadata_file must not be serialized into the
+    // formatted file; inline [metadata.<id>] rows are authored and survive.
+    let dir = tempfile::tempdir().unwrap();
+    let meta_path = dir.path().join("meta.tsv");
+    std::fs::write(&meta_path, "sample\tage\nS1\t30\nS2\t40\n").unwrap();
+    let wf_path = dir.path().join("wf.oxoflow");
+    std::fs::write(
+        &wf_path,
+        r#"
+[workflow]
+name = "meta"
+version = "1.0.0"
+metadata_file = "meta.tsv"
+
+[metadata.S9]
+age = "99"
+
+[[rules]]
+name = "step1"
+shell = "echo {meta.age}"
+"#,
+    )
+    .unwrap();
+    let config = WorkflowConfig::from_file(&wf_path).unwrap();
+    assert!(
+        config.metadata.contains_key("S1"),
+        "precondition: file rows loaded"
+    );
+    assert!(
+        config.metadata.contains_key("S9"),
+        "precondition: inline row present"
+    );
+
+    let formatted = format_workflow(&config);
+    assert!(
+        !formatted.contains("[metadata.S1]") && !formatted.contains("[metadata.S2]"),
+        "metadata_file rows must not be baked into the formatted file:\n{formatted}"
+    );
+    assert!(
+        formatted.contains("[metadata.S9]") && formatted.contains("age = \"99\""),
+        "inline metadata rows must survive:\n{formatted}"
+    );
+
+    // Editing the file after format behaves like a fresh workflow: S1's row
+    // is gone (not kept by a baked-in inline row).
+    let rewritten = dir.path().join("wf-formatted.oxoflow");
+    std::fs::write(&rewritten, &formatted).unwrap();
+    std::fs::write(&meta_path, "sample\tage\nS2\t99\n").unwrap();
+    let reloaded = WorkflowConfig::from_file(&rewritten).unwrap();
+    assert!(
+        !reloaded.metadata.contains_key("S1"),
+        "file row must not be resurrected: {:?}",
+        reloaded.metadata
+    );
+    assert_eq!(
+        reloaded
+            .metadata
+            .get("S2")
+            .and_then(|r| r.get("age"))
+            .map(String::as_str),
+        Some("99")
+    );
+    assert_eq!(
+        reloaded
+            .metadata
+            .get("S9")
+            .and_then(|r| r.get("age"))
+            .map(String::as_str),
+        Some("99"),
+        "inline row preserved"
+    );
+}
+
+#[test]
+fn format_reparsed_declarative_with_json_style_and_converges() {
+    // Declarative defaults that were authored as non-strings are stringified
+    // by parse (scalars → string), so format re-emits `default = "4"` and
+    // reparsing stays convergent.
+    let src = r#"
+[workflow]
+name = "scalar-defaults"
+version = "1.0.0"
+
+[config]
+flag = { default = false }
+count = { default = 3 }
+ratio = { default = 0.5 }
+
+[[rules]]
+name = "step1"
+shell = "echo {config.flag} {config.count} {config.ratio}"
+"#;
+    let config = WorkflowConfig::parse(src).unwrap();
+    let formatted = format_workflow(&config);
+    let reparsed = WorkflowConfig::parse(&formatted).unwrap();
+    assert_eq!(
+        reparsed.config_meta["flag"].default.as_deref(),
+        Some("false")
+    );
+    assert_eq!(reparsed.config_meta["count"].default.as_deref(), Some("3"));
+    assert_eq!(
+        reparsed.config_meta["ratio"].default.as_deref(),
+        Some("0.5")
+    );
+    assert_eq!(formatted, format_workflow(&reparsed));
 }

@@ -13878,3 +13878,69 @@ fn merge_profile_validates_cluster_directives_issue_1794() {
     let cluster = config.cluster.as_ref().expect("cluster merged");
     assert_eq!(cluster.partition.as_deref(), Some("compute"));
 }
+
+#[test]
+fn user_declared_paired_pairs_keys_are_rejected() {
+    // Issue #1838: paired_pairs_list / paired_pairs_count are computed by
+    // the engine from [[pairs]]; a user declaration must fail closed instead
+    // of being silently rewritten and hidden as an engine-injected key.
+    for (key, value) in [
+        ("paired_pairs_list", "\"MINE\""),
+        ("paired_pairs_count", "7"),
+        ("paired_pairs_list", "{ default = \"MINE\" }"),
+        ("paired_pairs_count", "{ default = 7 }"),
+    ] {
+        let toml = format!(
+            r#"
+            [workflow]
+            name = "declared-paired"
+            version = "1.0.0"
+
+            [config]
+            {key} = {value}
+
+            [[rules]]
+            name = "step1"
+            shell = "echo {{config.samples_list}}"
+            "#
+        );
+        let err = WorkflowConfig::parse(&toml)
+            .expect_err("user-declared paired key must be rejected")
+            .to_string();
+        assert!(err.contains(key), "error names '{key}': {err}");
+        assert!(err.contains("[[pairs]]"), "error names [[pairs]]: {err}");
+        assert!(err.contains("remove the declaration"), "{err}");
+    }
+}
+
+#[test]
+fn user_declared_paired_pairs_keys_rejected_from_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf_path = dir.path().join("paired.oxoflow");
+    std::fs::write(
+        &wf_path,
+        r#"
+        [workflow]
+        name = "declared-paired"
+        version = "1.0.0"
+
+        [config]
+        paired_pairs_count = 7
+
+        [[pairs]]
+        pair_id = "P1"
+        experiment = "T1"
+        control = "N1"
+
+        [[rules]]
+        name = "step1"
+        shell = "echo hi"
+        "#,
+    )
+    .unwrap();
+    let err = WorkflowConfig::from_file(&wf_path)
+        .expect_err("from_file must reject a declared paired_pairs_count")
+        .to_string();
+    assert!(err.contains("paired_pairs_count"), "{err}");
+    assert!(err.contains("[[pairs]]"), "{err}");
+}
