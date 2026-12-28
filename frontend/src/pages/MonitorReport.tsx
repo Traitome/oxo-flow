@@ -3,6 +3,9 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { api, describeApiError } from '../api/client';
 import type { ProtectedDriftResponse, ProvenanceVerifyResponse } from '../api/types';
 import { RotateCcw, Loader2, Bot, Download, Folder, File, CircleX, TriangleAlert, ShieldCheck, Eye, X } from 'lucide-react';
+import Modal from '../components/Modal';
+import Tabs from '../components/Tabs';
+import { tabPanelProps } from '../components/tabIds';
 import WorkflowCanvas from '../components/WorkflowCanvas';
 import StatCard from '../components/monitor/StatCard';
 import ReportMarkdown from '../components/monitor/ReportMarkdown';
@@ -11,10 +14,23 @@ import InstancesPanel from '../components/monitor/InstancesPanel';
 import { usePipelineSession } from '../context/PipelineSession';
 import { useI18n, getLocale } from '../context/I18n';
 import { useReportData } from '../hooks/useReportData';
+import type { MonitorTab } from '../hooks/useReportData';
 import { RUN_PAGE_SIZE, useReportFilters } from '../hooks/useReportFilters';
 import { useReportDownloads } from '../hooks/useReportDownloads';
-import { useDiagnosticsExplain } from '../hooks/useDiagnosticsExplain';
+import { useRunExplain } from '../hooks/useDiagnosticsExplain';
 import { ANSI_PATTERN, toRunRelPath } from '../utils/reportFormat';
+
+const MONITOR_TAB_KEYS: MonitorTab[] = [
+  'monitor', 'report', 'diagnostics', 'dag', 'logs', 'instances', 'verification',
+];
+
+/** A verification result stamped with the selection token it was produced
+ *  for (issue #1813): async responses for an earlier run are dropped before
+ *  setState and never rendered under a newer run. */
+interface TokenResult<T> {
+  token: number;
+  value: T;
+}
 
 export default function MonitorReport() {
   const session = usePipelineSession();
@@ -29,15 +45,48 @@ export default function MonitorReport() {
   const [qaInput, setQaInput] = useState('');
   const [qaAnswer, setQaAnswer] = useState<string | null>(null);
   // Ask round-trips through the AI surface — keep the button in a visible
-  // loading state so a slow answer cannot look like a dead click.
+  // loading state so a slow answer cannot look like a dead click, and a
+  // synchronous ref so the keyboard Enter path shares the button's
+  // single-flight guard (issue #1814). qaSeq invalidates an in-flight
+  // answer on selection/tab change so a late response from another run (or
+  // a tab the answer does not belong to) is never rendered.
   const [asking, setAsking] = useState(false);
-  const [provResult, setProvResult] = useState<ProvenanceVerifyResponse | null>(null);
-  const [driftResult, setDriftResult] = useState<ProtectedDriftResponse | null>(null);
+  const askingRef = useRef(false);
+  const qaSeqRef = useRef(0);
+  const [provResult, setProvResult] = useState<TokenResult<ProvenanceVerifyResponse> | null>(null);
+  const [driftResult, setDriftResult] = useState<TokenResult<ProtectedDriftResponse> | null>(null);
+  const [verifyingProv, setVerifyingProv] = useState(false);
+  const [verifyingDrift, setVerifyingDrift] = useState(false);
+  // Selection token of the in-flight verify/drift request (null when idle):
+  // single-flight for the same selection, while a new selection starts its
+  // own request — the old response is dropped by the token check (#1813).
+  const provBusyRef = useRef<number | null>(null);
+  const driftBusyRef = useRef<number | null>(null);
 
   const onSelectionStart = useCallback(() => {
     resetForSelection();
+    qaSeqRef.current += 1;
+    askingRef.current = false;
+    setAsking(false);
     setQaAnswer(null);
+    setQaInput('');
+    setProvResult(null);
+    setDriftResult(null);
+    provBusyRef.current = null;
+    driftBusyRef.current = null;
+    setVerifyingProv(false);
+    setVerifyingDrift(false);
   }, [resetForSelection]);
+
+  const handleTabChange = useCallback((key: string) => {
+    // Switching tabs invalidates an in-flight answer and clears the card
+    // (issue #1814); the answer belongs to the report tab it was asked on.
+    qaSeqRef.current += 1;
+    askingRef.current = false;
+    setAsking(false);
+    setQaAnswer(null);
+    filters.setTab(key as MonitorTab);
+  }, [filters]);
   const onDetailReady = useCallback(() => {
     requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
   }, []);
@@ -52,15 +101,18 @@ export default function MonitorReport() {
     onDetailReady,
   });
   const downloads = useReportDownloads(report.selId, t, report.setActionError);
-  const { explainState, explain } = useDiagnosticsExplain(report.selId, lang, t);
+  const { entry: explainEntry, explain } = useRunExplain(
+    report.selId, report.selectionToken, report.isCurrentSelection, lang, t,
+  );
 
   const {
-    runs, nextCursor, selId, monitorStatus, reportData, dagStatus, diagnostics, preview,
-    logs, setLogs, instances, actionError, setActionError,
+    runs, nextCursor, selId, selectionToken, isCurrentSelection, monitorStatus, reportData, dagStatus,
+    diagnostics, preview, selectedRun, logs, logsError, reloadLogs, instances, instancesError,
+    reloadInstances, actionError, setActionError, loadingMore,
     refreshRuns, loadMoreRuns, pause, resume, retry, cancel, resumeCheckpoint, clean,
   } = report;
   const {
-    tab, setTab, logQuery, setLogQuery, logRule, setLogRule, onlyFailed, setOnlyFailed,
+    tab, logQuery, setLogQuery, logRule, setLogRule, onlyFailed, setOnlyFailed,
     visibleCount, showMore, collapsedAlerts, toggleAlert, eventsOpen, toggleEvents,
   } = filters;
   const {
@@ -77,18 +129,28 @@ export default function MonitorReport() {
     }
   }, [setPipelineToml, navigate, setActionError, t]);
 
-  const handleAsk = async () => {
-    if (!qaInput.trim() || !selId) return;
+  // Q&A (issue #1814): the answer is only applied if the selection (and
+  // therefore the run) is still the one it was asked for — a late answer
+  // from run A used to render under run B.
+  const handleAsk = useCallback(async () => {
+    const question = qaInput.trim();
+    if (!question || !selId || askingRef.current) return;
+    const reqSeq = ++qaSeqRef.current;
+    askingRef.current = true;
     setAsking(true);
+    const token = selectionToken;
     try {
-      const answer = await api.askReport(selId, qaInput);
-      setQaAnswer(answer);
+      const answer = await api.askReport(selId, question);
+      if (reqSeq === qaSeqRef.current && isCurrentSelection(token)) setQaAnswer(answer);
     } catch {
-      setQaAnswer(t('monitor.askError'));
+      if (reqSeq === qaSeqRef.current && isCurrentSelection(token)) setQaAnswer(t('monitor.askError'));
     } finally {
-      setAsking(false);
+      if (reqSeq === qaSeqRef.current) {
+        askingRef.current = false;
+        setAsking(false);
+      }
     }
-  };
+  }, [qaInput, selId, selectionToken, isCurrentSelection, t]);
 
   // ── Logs ── (issue #82 P0-7: the raw execution.log with search,
   // per-rule filtering, failure highlighting, and download)
@@ -121,11 +183,18 @@ export default function MonitorReport() {
         <button className="btn-sm" onClick={() => downloadLogs(logs)} title={t('monitor.logs.download')}>
           <Download size={13} /> {t('monitor.logs.download')}
         </button>
-        <button className="btn-sm" onClick={() => setLogs(null)} title={t('monitor.logs.reloadLabel')} aria-label={t('monitor.logs.reloadLabel')}>
+        <button className="btn-sm" onClick={reloadLogs} title={t('monitor.logs.reloadLabel')} aria-label={t('monitor.logs.reloadLabel')}>
           <RotateCcw size={13} />
         </button>
       </div>
-      {logs === null ? (
+      {logsError ? (
+        <div className="tool-palette-hint error" role="alert">
+          {logsError}
+          <button type="button" className="btn-sm" onClick={reloadLogs} style={{ marginLeft: '0.5rem' }}>
+            {t('common.retry')}
+          </button>
+        </div>
+      ) : logs === null ? (
         <div className="empty-state">{t('monitor.logs.loading')}</div>
       ) : logs === '' || filteredSections.length === 0 ? (
         <div className="empty-state">{t('monitor.logs.empty')}</div>
@@ -282,7 +351,15 @@ export default function MonitorReport() {
               type="text"
               value={qaInput}
               onChange={e => setQaInput(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && handleAsk()}
+              onKeyDown={e => {
+                // IME composition Enter commits the candidate, not the ask;
+                // otherwise Enter shares the button's single-flight guard
+                // (issue #1814).
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void handleAsk();
+                }
+              }}
               placeholder={t('monitor.askPlaceholder')}
               className="search-input"
               style={{ flex: 1, minWidth: 0 }}
@@ -306,82 +383,90 @@ export default function MonitorReport() {
     if (!diagnostics) return <div className="empty-state">{t('monitor.noDiagnostics')}</div>;
     const hasIssues = diagnostics.failed_nodes.length > 0 || diagnostics.warnings.length > 0;
     if (!hasIssues) return <div className="empty-state">{t('monitor.noIssues')}</div>;
+    // Run-level AI explanation (issue #1831): `/api/ai/explain` is scoped to
+    // the run (no rule field), so ONE explanation per run covers every
+    // failed node — a per-rule button paid for the same provider call again
+    // for each card. Only an entry produced for the current selection
+    // renders (issue #1813).
+    const exp = explainEntry && explainEntry.token === selectionToken ? explainEntry : null;
     return (
       <div>
-        {diagnostics.failed_nodes.map((fn, i) => {
-          const exp = explainState[fn.rule];
-          return (
-            <div key={i} className="dash-card" style={{ background: 'var(--color-error-bg)', border: '1px solid var(--color-error)', marginBottom: '8px' }}>
-              <div style={{ fontWeight: 600, color: 'var(--color-error)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                <CircleX size={14} /> {fn.rule}
-                <a
-                  href={`vscode://traitome.oxo-flow/open?rule=${encodeURIComponent(fn.rule)}`}
-                  style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--color-accent)', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 4 }}
-                  title={t('monitor.vscodeOpen')}
-                >
-                  {t('monitor.vscodeLink')}
-                </a>
-              </div>
-              <div style={{ fontSize: '0.85rem' }}>{fn.likely_cause}</div>
-              {fn.suggestions.length > 0 && (
-                <ul style={{ margin: '4px 0', paddingLeft: '1.2rem', fontSize: '0.82rem' }}>
-                  {fn.suggestions.map((s, j) => <li key={j}>{s}</li>)}
-                </ul>
-              )}
-              {/* The engine's fix_action is ADVISORY (issue #1146): the
-                  diagnostics layer never reads the live config, so
-                  `config_change` carries placeholder values ("current" →
-                  "increase") and no server endpoint applies it — the retry
-                  endpoint accepts only `from_rule`/`skip_succeeded`. Render
-                  the suggestion as something the user applies, never as a
-                  one-click mutation that did not happen. */}
-              {fn.fix_action && (
-                <div data-testid="fix-suggestion" style={{ marginTop: '6px', padding: '6px 8px', background: 'var(--color-bg-secondary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-border)' }}>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--color-text)' }}>
-                    <span style={{ color: 'var(--color-warning)', fontWeight: 600, marginRight: 6 }}>{t('monitor.suggestedFix')}</span>
-                    {fn.fix_action.description}
-                  </div>
-                  {fn.fix_action.config_change && (
-                    <div className="mono" style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginTop: 2 }}>
-                      {`${fn.fix_action.config_change.path}: ${fn.fix_action.config_change.old_value} → ${fn.fix_action.config_change.new_value}`}
-                    </div>
-                  )}
-                  {fn.fix_action.command && (
-                    <pre className="log-view" style={{ maxHeight: 120, marginTop: 4 }}>{fn.fix_action.command}</pre>
-                  )}
-                </div>
-              )}
-              <button
-                className="btn-sm"
-                data-testid="retry-unchanged"
-                style={{ marginTop: '6px', marginRight: '6px' }}
-                title={t('monitor.retryUnchangedHint')}
-                onClick={() => {
-                  // Route through retry so the RetryPlan is honored
-                  // (new_run_id navigation) and failures surface in the
-                  // shared actionError banner — a fire-and-forget call
-                  // would leave the user staring at a silent no-op.
-                  if (selId) void retry();
-                }}
-              >
-                <RotateCcw size={13} /> {t('monitor.retryUnchanged')}
-              </button>
-              {/* AI explanation grounded in the deterministic diagnosis
-                  (issue #82 P1-10: the explain endpoint existed but the
-                  UI never called it). */}
-              <button className="btn-sm" style={{ marginTop: '6px' }}
-                disabled={exp?.loading}
-                onClick={() => void explain(fn.rule)}>
-                {exp?.loading ? t('run.explaining') : <><Bot size={13} /> {t('run.aiExplain')}</>}
-              </button>
-              {exp?.text && (
-                <div style={{ marginTop: '6px', fontSize: '0.82rem', background: 'var(--color-bg-tertiary)', padding: '8px', borderRadius: 'var(--radius-sm)' }}>
-                  {exp.text}
-                </div>
-              )}
+        <div className="dash-card" data-testid="run-ai-explain">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn-sm"
+              disabled={exp?.loading === true}
+              onClick={() => void explain()}
+            >
+              {exp?.loading ? t('run.explaining') : <><Bot size={13} /> {t('run.aiExplain')}</>}
+            </button>
+            <span className="muted" style={{ fontSize: '0.78rem' }}>{t('monitor.aiExplainRunHint')}</span>
+          </div>
+          {exp?.text && (
+            <div style={{ marginTop: '8px', fontSize: '0.82rem', background: 'var(--color-bg-tertiary)', padding: '8px', borderRadius: 'var(--radius-sm)', whiteSpace: 'pre-wrap' }}>
+              {exp.text}
             </div>
-          );
-        })}
+          )}
+        </div>
+        {diagnostics.failed_nodes.map((fn, i) => (
+          <div key={i} className="dash-card" style={{ background: 'var(--color-error-bg)', border: '1px solid var(--color-error)', marginBottom: '8px' }}>
+            <div style={{ fontWeight: 600, color: 'var(--color-error)', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <CircleX size={14} /> {fn.rule}
+              <a
+                href={`vscode://traitome.oxo-flow/open?rule=${encodeURIComponent(fn.rule)}`}
+                style={{ marginLeft: 'auto', fontSize: '0.75rem', color: 'var(--color-accent)', textDecoration: 'none', display: 'flex', alignItems: 'center', gap: 4 }}
+                title={t('monitor.vscodeOpen')}
+              >
+                {t('monitor.vscodeLink')}
+              </a>
+            </div>
+            <div style={{ fontSize: '0.85rem' }}>{fn.likely_cause}</div>
+            {fn.suggestions.length > 0 && (
+              <ul style={{ margin: '4px 0', paddingLeft: '1.2rem', fontSize: '0.82rem' }}>
+                {fn.suggestions.map((s, j) => <li key={j}>{s}</li>)}
+              </ul>
+            )}
+            {/* The engine's fix_action is ADVISORY (issue #1146): the
+                diagnostics layer never reads the live config, so
+                `config_change` carries placeholder values ("current" →
+                "increase") and no server endpoint applies it — the retry
+                endpoint accepts only `from_rule`/`skip_succeeded`. Render
+                the suggestion as something the user applies, never as a
+                one-click mutation that did not happen. */}
+            {fn.fix_action && (
+              <div data-testid="fix-suggestion" style={{ marginTop: '6px', padding: '6px 8px', background: 'var(--color-bg-secondary)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-border)' }}>
+                <div style={{ fontSize: '0.8rem', color: 'var(--color-text)' }}>
+                  <span style={{ color: 'var(--color-warning)', fontWeight: 600, marginRight: 6 }}>{t('monitor.suggestedFix')}</span>
+                  {fn.fix_action.description}
+                </div>
+                {fn.fix_action.config_change && (
+                  <div className="mono" style={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', marginTop: 2 }}>
+                    {`${fn.fix_action.config_change.path}: ${fn.fix_action.config_change.old_value} → ${fn.fix_action.config_change.new_value}`}
+                  </div>
+                )}
+                {fn.fix_action.command && (
+                  <pre className="log-view" style={{ maxHeight: 120, marginTop: 4 }}>{fn.fix_action.command}</pre>
+                )}
+              </div>
+            )}
+            <button
+              className="btn-sm"
+              data-testid="retry-unchanged"
+              style={{ marginTop: '6px', marginRight: '6px' }}
+              title={t('monitor.retryUnchangedHint')}
+              onClick={() => {
+                // Route through retry so the RetryPlan is honored
+                // (new_run_id navigation) and failures surface in the
+                // shared actionError banner — a fire-and-forget call
+                // would leave the user staring at a silent no-op.
+                if (selId) void retry();
+              }}
+            >
+              <RotateCcw size={13} /> {t('monitor.retryUnchanged')}
+            </button>
+          </div>
+        ))}
         {diagnostics.warnings.map((w, i) => (
           <div key={i} className="dash-card" style={{ background: 'var(--color-warning-bg)', border: '1px solid var(--color-warning)', marginBottom: '6px', fontSize: '0.85rem' }}>
             <TriangleAlert size={14} style={{ verticalAlign: '-3px', marginRight: 5 }} /><strong>{w.rule}</strong>: {w.pattern} — {w.suggestion}
@@ -397,6 +482,7 @@ export default function MonitorReport() {
   // in its deps and would tear down all nodes/edges).
   const dagCanvasData = useMemo(() => {
     if (!dagStatus) return null;
+    const unknownEnv = t('monitor.environmentUnknown');
     return {
       nodes: dagStatus.nodes.map(n => ({
         id: n.id,
@@ -407,7 +493,7 @@ export default function MonitorReport() {
         // was drawn as a system rule. The engine-reported kind comes from
         // the run's own snapshot; an orphaned instance (no matching rule
         // any more) is honestly "unknown", never a guessed "system".
-        environment: n.environment ?? 'unknown',
+        environment: n.environment ?? unknownEnv,
         rule: {},
       })),
       edges: dagStatus.edges.map(e => ({ from: e.source, to: e.target, kind: 'declared' as const })),
@@ -422,7 +508,7 @@ export default function MonitorReport() {
         parallel_group_count: 0,
       },
     };
-  }, [dagStatus]);
+  }, [dagStatus, t]);
   const statusById = useMemo(
     () => Object.fromEntries((dagStatus?.nodes ?? []).map(n => [n.id, n.status])),
     [dagStatus],
@@ -463,10 +549,54 @@ export default function MonitorReport() {
     );
   };
 
-  const selectedRun = runs.find(r => r.id === selId);
+  const handleVerifyProvenance = useCallback(async () => {
+    if (!selId || provBusyRef.current === selectionToken) return;
+    provBusyRef.current = selectionToken;
+    setVerifyingProv(true);
+    const token = selectionToken;
+    try {
+      const res = await api.verifyRunProvenance(selId);
+      if (!isCurrentSelection(token)) return;
+      setProvResult({ token, value: res });
+      setActionError(null);
+    } catch (err: unknown) {
+      if (!isCurrentSelection(token)) return;
+      setActionError(describeApiError(err, t('monitor.provFailed')));
+    } finally {
+      if (provBusyRef.current === token) {
+        provBusyRef.current = null;
+        setVerifyingProv(false);
+      }
+    }
+  }, [selId, selectionToken, isCurrentSelection, setActionError, t]);
+
+  const handleCheckDrift = useCallback(async () => {
+    if (!selId || driftBusyRef.current === selectionToken) return;
+    driftBusyRef.current = selectionToken;
+    setVerifyingDrift(true);
+    const token = selectionToken;
+    try {
+      const res = await api.getRunProtectedDrift(selId);
+      if (!isCurrentSelection(token)) return;
+      setDriftResult({ token, value: res });
+      setActionError(null);
+    } catch (err: unknown) {
+      if (!isCurrentSelection(token)) return;
+      setActionError(describeApiError(err, t('monitor.driftFailed')));
+    } finally {
+      if (driftBusyRef.current === token) {
+        driftBusyRef.current = null;
+        setVerifyingDrift(false);
+      }
+    }
+  }, [selId, selectionToken, isCurrentSelection, setActionError, t]);
 
   const renderVerification = () => {
     if (!selId) return null;
+    // Results are only rendered for the selection they were produced for
+    // (issue #1813): a stale run-A result never renders under run B.
+    const prov = provResult && provResult.token === selectionToken ? provResult.value : null;
+    const drift = driftResult && driftResult.token === selectionToken ? driftResult.value : null;
     return (
       <div className="verify-grid">
         <div className="verify-card">
@@ -477,40 +607,34 @@ export default function MonitorReport() {
             <button
               type="button"
               className="btn-run"
-              onClick={async () => {
-                try {
-                  const res = await api.verifyRunProvenance(selId);
-                  setProvResult(res);
-                  setActionError(null);
-                } catch (err: unknown) {
-                  setActionError(describeApiError(err, t('monitor.provFailed')));
-                }
-              }}
+              disabled={verifyingProv}
+              aria-busy={verifyingProv}
+              onClick={() => void handleVerifyProvenance()}
             >
-              <ShieldCheck size={14} /> {t('monitor.verifyProvenance')}
+              {verifyingProv ? <Loader2 size={14} className="spin" /> : <ShieldCheck size={14} />} {t('monitor.verifyProvenance')}
             </button>
           </div>
           <p className="muted">
             {t('monitor.provHintPre')} <code>.oxo-flow/checkpoint.json</code> {t('monitor.provHintPost')}
           </p>
-          {provResult && (
+          {prov && (
             <div>
               <div className="row" style={{ gap: 8, marginBottom: 8 }}>
-                <span className={`status-badge ${provResult.ok ? 'success' : 'failed'}`}>
-                  {provResult.ok ? t('monitor.provOk') : t('monitor.provDrift')}
+                <span className={`status-badge ${prov.ok ? 'success' : 'failed'}`}>
+                  {prov.ok ? t('monitor.provOk') : t('monitor.provDrift')}
                 </span>
-                <span className="status-badge success">{t('editor.data.matched')}: {provResult.matched}</span>
-                <span className={`status-badge ${provResult.mismatched > 0 ? 'failed' : 'skipped'}`}>{t('editor.data.mismatched')}: {provResult.mismatched}</span>
-                <span className={`status-badge ${provResult.missing > 0 ? 'failed' : 'skipped'}`}>{t('editor.data.missing')}: {provResult.missing}</span>
-                <span className="status-badge">{t('monitor.cleaned')}: {provResult.cleaned}</span>
+                <span className="status-badge success">{t('editor.data.matched')}: {prov.matched}</span>
+                <span className={`status-badge ${prov.mismatched > 0 ? 'failed' : 'skipped'}`}>{t('editor.data.mismatched')}: {prov.mismatched}</span>
+                <span className={`status-badge ${prov.missing > 0 ? 'failed' : 'skipped'}`}>{t('editor.data.missing')}: {prov.missing}</span>
+                <span className="status-badge">{t('monitor.cleaned')}: {prov.cleaned}</span>
               </div>
-              {provResult.note && <div className="muted" style={{ marginBottom: 6 }}>{provResult.note}</div>}
-              {provResult.entries.length > 0 && (
+              {prov.note && <div className="muted" style={{ marginBottom: 6 }}>{prov.note}</div>}
+              {prov.entries.length > 0 && (
                 <div className="overflow-x" style={{ maxHeight: 200 }}>
                   <table className="data-table">
                     <thead><tr><th>{t('monitor.file')}</th><th>{t('monitor.status')}</th></tr></thead>
                     <tbody>
-                      {provResult.entries.map((e, i) => (
+                      {prov.entries.map((e, i) => (
                         <tr key={i}>
                           <td className="mono">{e.file}</td>
                           <td><span className={`status-badge ${e.status === 'matched' ? 'success' : e.status === 'cleaned' ? 'skipped' : 'failed'}`}>{e.status}</span></td>
@@ -532,33 +656,27 @@ export default function MonitorReport() {
             <button
               type="button"
               className="btn-sm"
-              onClick={async () => {
-                try {
-                  const res = await api.getRunProtectedDrift(selId);
-                  setDriftResult(res);
-                  setActionError(null);
-                } catch (err: unknown) {
-                  setActionError(describeApiError(err, t('monitor.driftFailed')));
-                }
-              }}
+              disabled={verifyingDrift}
+              aria-busy={verifyingDrift}
+              onClick={() => void handleCheckDrift()}
             >
-              {t('monitor.checkProtectedDrift')}
+              {verifyingDrift ? <Loader2 size={13} className="spin" /> : null} {t('monitor.checkProtectedDrift')}
             </button>
           </div>
           <p className="muted">
             {t('monitor.driftHintPre')} <code>[engine] protected_data_trees</code> {t('monitor.driftHintPost')}
           </p>
-          {driftResult && (
+          {drift && (
             <div>
               <div className="row" style={{ gap: 8, marginBottom: 8 }}>
-                <span className={`status-badge ${driftResult.drifted_files.length === 0 ? 'success' : 'failed'}`}>
-                  {t('monitor.driftFilesCount').replace('{{count}}', String(driftResult.drifted_files.length))}
+                <span className={`status-badge ${drift.drifted_files.length === 0 ? 'success' : 'failed'}`}>
+                  {t('monitor.driftFilesCount').replace('{{count}}', String(drift.drifted_files.length))}
                 </span>
-                <span className="status-badge">{t('monitor.driftNewTrees').replace('{{count}}', String(driftResult.new_trees))}</span>
+                <span className="status-badge">{t('monitor.driftNewTrees').replace('{{count}}', String(drift.new_trees))}</span>
               </div>
-              {driftResult.drifted_files.length > 0 && (
+              {drift.drifted_files.length > 0 && (
                 <pre className="log-view" style={{ maxHeight: 160 }}>
-                  {driftResult.drifted_files.join('\n')}
+                  {drift.drifted_files.join('\n')}
                 </pre>
               )}
             </div>
@@ -567,6 +685,11 @@ export default function MonitorReport() {
       </div>
     );
   };
+
+  const tabItems = MONITOR_TAB_KEYS.map((key) => ({
+    key,
+    label: t(`monitor.tabs.${key}`),
+  }));
 
   return (
     <div className="page">
@@ -601,8 +724,7 @@ export default function MonitorReport() {
               {runs.slice(0, visibleCount).map((r) => (
                 <tr
                   key={r.id}
-                  onClick={() => navigate(`/runs/${r.id}`)}
-                  style={selId === r.id ? { background: 'var(--color-primary-light)', cursor: 'pointer' } : { cursor: 'pointer' }}
+                  style={selId === r.id ? { background: 'var(--color-primary-light)' } : undefined}
                 >
                   <td className="mono">{r.id.slice(0, 8)}</td>
                   <td>
@@ -634,10 +756,11 @@ export default function MonitorReport() {
               </button>
             )}
             {/* The API returns at most 100 runs per response; the cursor is
-                the only way past that page (audit #16). */}
+                the only way past that page (audit #16). Single-flight with a
+                disabled + loading state (issue #1815). */}
             {nextCursor && (
-              <button className="btn-sm" onClick={() => void loadMoreRuns()}>
-                {t('monitor.loadMore')}
+              <button className="btn-sm" disabled={loadingMore} onClick={() => void loadMoreRuns()}>
+                {loadingMore ? t('monitor.loadMoreLoading') : t('monitor.loadMore')}
               </button>
             )}
           </div>
@@ -694,87 +817,90 @@ export default function MonitorReport() {
                 · {t('monitor.phaseLabel')} {selectedRun?.phase || '-'}
               </div>
             </div>
-            <div
+            <Tabs
+              tabs={tabItems}
+              active={tab}
+              onChange={handleTabChange}
+              ariaLabel={t('monitor.tabs.label')}
+              idPrefix="monitor"
               className="row"
-              role="tablist"
               style={{ gap: '4px', position: 'sticky', top: 0, zIndex: 5, background: 'var(--color-bg)', paddingBottom: '6px' }}
-            >
-              {(['monitor', 'report', 'diagnostics', 'dag', 'logs', 'instances', 'verification'] as const).map((tabKey) => (
-                <button
-                  key={tabKey}
-                  role="tab"
-                  aria-selected={tab === tabKey}
-                  onClick={() => { setTab(tabKey); setQaAnswer(null); }}
-                  className={tab === tabKey ? 'btn-run' : 'btn-sm'}
-                >
-                  {t(`monitor.tabs.${tabKey}` as const)}
-                </button>
-              ))}
-            </div>
+              tabClassName={(isActive) => (isActive ? 'btn-run' : 'btn-sm')}
+            />
           </div>
 
-          {tab === 'monitor' && (
-            <MonitorDashboard
-              monitorStatus={monitorStatus}
-              runs={runs}
-              dagStatus={dagStatus}
-              selId={selId}
-              t={t}
-              locale={locale}
-              collapsedAlerts={collapsedAlerts}
-              toggleAlert={toggleAlert}
-              eventsOpen={eventsOpen}
-              toggleEvents={toggleEvents}
-              pause={pause}
-              resume={resume}
-              retry={retry}
-              cancel={cancel}
-              resumeCheckpoint={resumeCheckpoint}
-              clean={clean}
-              editSnapshot={handleEditSnapshot}
-            />
-          )}
-          {tab === 'report' && renderReport()}
-          {tab === 'diagnostics' && renderDiagnostics()}
-          {tab === 'dag' && renderDag()}
-          {tab === 'logs' && renderLogs()}
-          {tab === 'instances' && <InstancesPanel instances={instances} onlyFailed={onlyFailed} setOnlyFailed={setOnlyFailed} t={t} />}
-          {tab === 'verification' && renderVerification()}
+          <div {...tabPanelProps('monitor', tab)}>
+            {tab === 'monitor' && (
+              <MonitorDashboard
+                monitorStatus={monitorStatus}
+                selectedRun={selectedRun}
+                dagStatus={dagStatus}
+                selId={selId}
+                t={t}
+                locale={locale}
+                collapsedAlerts={collapsedAlerts}
+                toggleAlert={toggleAlert}
+                eventsOpen={eventsOpen}
+                toggleEvents={toggleEvents}
+                pause={pause}
+                resume={resume}
+                retry={retry}
+                cancel={cancel}
+                resumeCheckpoint={resumeCheckpoint}
+                clean={clean}
+                editSnapshot={handleEditSnapshot}
+              />
+            )}
+            {tab === 'report' && renderReport()}
+            {tab === 'diagnostics' && renderDiagnostics()}
+            {tab === 'dag' && renderDag()}
+            {tab === 'logs' && renderLogs()}
+            {tab === 'instances' && (
+              <InstancesPanel
+                instances={instances}
+                error={instancesError}
+                onRetry={reloadInstances}
+                onlyFailed={onlyFailed}
+                setOnlyFailed={setOnlyFailed}
+                t={t}
+              />
+            )}
+            {tab === 'verification' && renderVerification()}
+          </div>
         </div>
       )}
 
       {filePreview && (() => {
         // Content-type discriminated preview (#1761): text envelope, inline
-        // image from an object URL, or an explicit unsupported note.
+        // image from an object URL, or an explicit unsupported note. Uses
+        // the shared Modal for Escape-close, focus trap and focus restore.
         const previewName = filePreview.kind === 'text' ? filePreview.preview.name : filePreview.name;
         const sizeLabel = filePreview.kind === 'text'
           ? ` (${(filePreview.preview.size_bytes / 1024).toFixed(1)} KB)`
           : '';
         return (
-          <div className="modal-overlay" onClick={() => setFilePreview(null)}>
-            <div className="modal-dialog" style={{ maxWidth: 680 }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={previewName}>
-              <div className="inspector-header" style={{ padding: '0 0 10px 0', marginBottom: 10 }}>
-                <h3 className="mono" style={{ margin: 0 }}>{previewName}{sizeLabel}</h3>
-                <button className="btn-sm" onClick={() => setFilePreview(null)} aria-label={t('common.close')}><X size={14} /></button>
-              </div>
-              {filePreview.kind === 'text' && (
-                <>
-                  <pre className="log-view" style={{ maxHeight: 420 }}>{filePreview.preview.content}</pre>
-                  {filePreview.preview.truncated && <div className="muted" style={{ marginTop: 6 }}>{t('monitor.previewTruncated')}</div>}
-                </>
-              )}
-              {filePreview.kind === 'image' && (
-                <img
-                  src={filePreview.objectUrl}
-                  alt={previewName}
-                  style={{ maxWidth: '100%', maxHeight: 420, display: 'block', margin: '0 auto' }}
-                />
-              )}
-              {filePreview.kind === 'unsupported' && (
-                <p className="muted" data-testid="preview-unsupported">{t('monitor.previewUnsupported')}</p>
-              )}
+          <Modal onClose={() => setFilePreview(null)} label={previewName} maxWidth={680}>
+            <div className="inspector-header" style={{ padding: '0 0 10px 0', marginBottom: 10 }}>
+              <h3 className="mono" style={{ margin: 0 }}>{previewName}{sizeLabel}</h3>
+              <button className="btn-sm" onClick={() => setFilePreview(null)} aria-label={t('common.close')}><X size={14} /></button>
             </div>
-          </div>
+            {filePreview.kind === 'text' && (
+              <>
+                <pre className="log-view" style={{ maxHeight: 420 }}>{filePreview.preview.content}</pre>
+                {filePreview.preview.truncated && <div className="muted" style={{ marginTop: 6 }}>{t('monitor.previewTruncated')}</div>}
+              </>
+            )}
+            {filePreview.kind === 'image' && (
+              <img
+                src={filePreview.objectUrl}
+                alt={previewName}
+                style={{ maxWidth: '100%', maxHeight: 420, display: 'block', margin: '0 auto' }}
+              />
+            )}
+            {filePreview.kind === 'unsupported' && (
+              <p className="muted" data-testid="preview-unsupported">{t('monitor.previewUnsupported')}</p>
+            )}
+          </Modal>
         );
       })()}
     </div>

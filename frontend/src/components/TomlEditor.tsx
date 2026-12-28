@@ -1,9 +1,10 @@
 import { useRef, useEffect, useState } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
-import { EditorState } from '@codemirror/state';
+import { Compartment, EditorState } from '@codemirror/state';
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from '@codemirror/language';
 import { toml } from '@codemirror/legacy-modes/mode/toml';
 import { tags } from '@lezer/highlight';
+import { useI18n } from '../context/I18n';
 
 // #1223 UX-09: CodeMirror's built-in defaultHighlightStyle is a LIGHT
 // palette; on the dark editor background its key/string/atom/comment colors
@@ -32,8 +33,13 @@ interface TomlEditorProps {
 }
 
 export default function TomlEditor({ value, onChange, readOnly, highlightLine }: TomlEditorProps) {
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  // The content aria-label is a localized string (issue #1821); a Compartment
+  // lets the label update when the language changes without recreating the
+  // editor (which would drop cursor/history state).
+  const ariaLabelCompartment = useRef(new Compartment());
   // #580: CodeMirror catches plugin crashes internally (logException →
   // window.onerror → console.error) before React's error boundaries ever
   // see them, leaving a silently-dead editor. exceptionSink hands those
@@ -61,7 +67,9 @@ export default function TomlEditor({ value, onChange, readOnly, highlightLine }:
         syntaxHighlighting(tomlHighlightStyle),
         // CodeMirror renders a role="textbox" with no name unless one is
         // supplied; axe reports aria-input-field-name without this (#1151).
-        EditorView.contentAttributes.of({ 'aria-label': 'Workflow TOML' }),
+        ariaLabelCompartment.current.of(
+          EditorView.contentAttributes.of({ 'aria-label': t('editor.tomlLabel') }),
+        ),
         updateListener,
         EditorView.exceptionSink.of((error) => {
           console.error('[TomlEditor] CodeMirror plugin crashed:', error);
@@ -112,6 +120,19 @@ export default function TomlEditor({ value, onChange, readOnly, highlightLine }:
     view.focus();
   }, [highlightLine]);
 
+  // Reconfigure the localized aria-label when the active language changes
+  // (issue #1821) — the editor itself is created once per mount.
+  const ariaLabel = t('editor.tomlLabel');
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: ariaLabelCompartment.current.reconfigure(
+        EditorView.contentAttributes.of({ 'aria-label': ariaLabel }),
+      ),
+    });
+  }, [ariaLabel]);
+
   // Update content when value changes externally
   useEffect(() => {
     const view = viewRef.current;
@@ -129,7 +150,7 @@ export default function TomlEditor({ value, onChange, readOnly, highlightLine }:
       <div>
         <div className="result-bar error" role="alert">
           <span>
-            Editor extension crashed ({crashCount} {crashCount === 1 ? 'time' : 'times'}). Editing still works, but highlighting or autocompletion may be degraded — switch modes or reload to fully reset.
+            {t('editor.crashBanner').replace('{{count}}', String(crashCount))}
           </span>
         </div>
         <div

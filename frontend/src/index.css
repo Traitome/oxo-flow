@@ -958,3 +958,20 @@ select.search-input{padding-right:1.75rem}
 @media (max-width: 640px) {
   .cmd-trigger span { display: none; }
 }
+
+/* Result-bar dismiss button (issue #1822): a real button inside the bar
+   instead of a clickable div; inherits the bar's status color, looks like
+   the old "click to dismiss" hint. */
+.result-bar-dismiss{border:none;background:none;cursor:pointer;font:inherit;font-size:.7rem;opacity:.7;color:inherit;padding:0;margin-left:auto}
+.result-bar-dismiss:hover{opacity:1}
+
+/* Visually-hidden label text (issue #1817): real <label>s for inputs whose
+   visible cue is a placeholder; focusable/clickable, kept in the a11y tree. */
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* Full-width button variants of the notice/error bars (issue #1822): the
+   bars used to be clickable <div>s; as real <button>s they need the UA
+   button chrome removed so the existing .result-bar / .tool-palette-hint
+   look and text are unchanged. */
+button.result-bar{width:100%;font-family:inherit;text-align:left;cursor:pointer}
+button.tool-palette-hint{display:block;width:100%;font-family:inherit;text-align:left;cursor:pointer;border:none;background:none}

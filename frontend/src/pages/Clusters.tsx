@@ -30,6 +30,12 @@ export default function Clusters() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [probeResults, setProbeResults] = useState<Record<string, { ok: boolean; text: string }>>({});
+  // Per-cluster probe in flight (issue #1829): keeps the Probe button (now
+  // always rendered for admins so a probe can be repeated) disabled while
+  // its request runs and guards against double clicks.
+  const [probing, setProbing] = useState<Record<string, boolean>>({});
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [form, setForm] = useState({
     id: '', name: '', ssh_host: '', ssh_port: '22', ssh_user: '',
     ssh_key: '', scheduler: 'auto', remote_dir: '',
@@ -38,7 +44,12 @@ export default function Clusters() {
   const reload = () => {
     api
       .listClusters()
-      .then(setClusters)
+      .then((list) => {
+        // A reload invalidates every probe result: a cluster may have been
+        // edited or removed since the probe ran (issue #1829).
+        setProbeResults({});
+        setClusters(list);
+      })
       .catch((e: unknown) => setError(describeApiError(e, t('clusters.loadFailed'))));
   };
   useEffect(reload, [t]);
@@ -59,11 +70,14 @@ export default function Clusters() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saving) return;
+    setSaving(true);
     setError(null);
     setNotice(null);
     try {
+      const savedId = form.id.trim();
       await api.upsertCluster({
-        id: form.id.trim(),
+        id: savedId,
         name: form.name.trim(),
         ssh_host: form.ssh_host.trim(),
         ssh_port: Number(form.ssh_port) || 22,
@@ -73,15 +87,26 @@ export default function Clusters() {
         remote_dir: form.remote_dir.trim() || undefined,
         enabled: true,
       });
+      // The connection details may have changed (host, user, key): a probe
+      // result from before the save describes the old definition.
+      setProbeResults((prev) => {
+        const next = { ...prev };
+        delete next[savedId];
+        return next;
+      });
       setNotice(t('clusters.saved').replace('{{name}}', form.name.trim()));
       setForm({ ...form, id: '', name: '', ssh_host: '', ssh_user: '', ssh_key: '', remote_dir: '' });
       reload();
     } catch (err: unknown) {
       setError(describeApiError(err, t('clusters.saveFailed')));
+    } finally {
+      setSaving(false);
     }
   };
 
   const handleProbe = async (id: string) => {
+    if (probing[id]) return;
+    setProbing((prev) => ({ ...prev, [id]: true }));
     setProbeResults((prev) => ({ ...prev, [id]: { ok: false, text: t('clusters.probing') } }));
     try {
       const r = await api.probeCluster(id);
@@ -96,19 +121,50 @@ export default function Clusters() {
     } catch (err: unknown) {
       setProbeResults((prev) => ({
         ...prev,
-        [id]: { ok: false, text: sanitizeClusterError(describeApiError(err, t('clusters.loadFailed'))) },
+        [id]: {
+          ok: false,
+          text: sanitizeClusterError(
+            t('clusters.probeFailed').replace(
+              '{{error}}',
+              describeApiError(err, t('common.unknownError')),
+            ),
+          ),
+        },
       }));
+    } finally {
+      setProbing((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
 
+  const clearProbe = (id: string) => {
+    setProbeResults((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+  };
+
   const handleDelete = async (id: string, name: string) => {
+    if (deletingId) return;
     if (!window.confirm(t('clusters.removeConfirm').replace('{{name}}', name))) return;
+    setDeletingId(id);
     try {
       await api.deleteCluster(id);
       setNotice(t('clusters.removed').replace('{{name}}', name));
+      setProbeResults((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
       reload();
     } catch (err: unknown) {
       setError(describeApiError(err, t('clusters.removeFailed')));
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -124,8 +180,8 @@ export default function Clusters() {
       <h1 className="page-title">{t('clusters.title')}</h1>
       <p className="page-subtitle">{t('clusters.subtitle')}</p>
 
-      {notice && <div className="tool-palette-hint">{notice}</div>}
-      {error && <div className="tool-palette-hint error">{error}</div>}
+      {notice && <div className="tool-palette-hint" role="status">{notice}</div>}
+      {error && <div className="tool-palette-hint error" role="alert">{error}</div>}
 
       {roleResolved && !isAdmin && (
         <p className="page-subtitle" data-testid="clusters-admin-only">{t('clusters.adminOnly')}</p>
@@ -150,7 +206,7 @@ export default function Clusters() {
           </label>
           {field(t('clusters.remoteDir'), form.remote_dir, (v) => setForm({ ...form, remote_dir: v }), '~/oxo-flow-jobs')}
         </div>
-        <button className="btn-run" type="submit" disabled={!form.id.trim() || !form.name.trim() || !form.ssh_host.trim()}>
+        <button className="btn-run" type="submit" disabled={saving || !form.id.trim() || !form.name.trim() || !form.ssh_host.trim()} aria-busy={saving}>
           <Server size={14} /> {t('clusters.save')}
         </button>
       </form>
@@ -177,25 +233,35 @@ export default function Clusters() {
                 <td>
                   {c.ssh_user ? `${c.ssh_user}@` : ''}
                   {c.ssh_host}:{c.ssh_port}
-                  {c.remote_dir && <div style={{ fontSize: '0.72rem', opacity: 0.65 }}>remote: {c.remote_dir}</div>}
+                  {c.remote_dir && <div style={{ fontSize: '0.72rem', opacity: 0.65 }}>{t('common.remote')}: {c.remote_dir}</div>}
                 </td>
-                <td>{c.scheduler ?? 'auto'}</td>
+                <td>{c.scheduler ?? t('clusters.schedulerAuto')}</td>
                 {isAdmin && (
                   <td>
-                    {probeResults[c.id] ? (
-                      <span style={{ fontSize: '0.78rem', color: probeResults[c.id].ok ? 'var(--color-success)' : 'var(--color-error)' }}>
-                        {probeResults[c.id].text}
-                      </span>
-                    ) : (
-                      <button className="btn-sm" onClick={() => handleProbe(c.id)}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <button className="btn-sm" disabled={!!probing[c.id]} aria-busy={!!probing[c.id]} onClick={() => handleProbe(c.id)}>
                         <Activity size={13} /> {t('clusters.probe')}
                       </button>
-                    )}
+                      {probeResults[c.id] && (
+                        <>
+                          <span
+                            role={probeResults[c.id].ok ? 'status' : 'alert'}
+                            aria-live="polite"
+                            style={{ fontSize: '0.78rem', color: probeResults[c.id].ok ? 'var(--color-success)' : 'var(--color-error)' }}
+                          >
+                            {probeResults[c.id].text}
+                          </span>
+                          {!probing[c.id] && (
+                            <button type="button" className="btn-sm" onClick={() => clearProbe(c.id)}>{t('clusters.clearProbe')}</button>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </td>
                 )}
                 {isAdmin && (
                   <td>
-                    <button className="icon-btn danger" title={t('clusters.removeConfirm').replace('{{name}}', c.name)} aria-label={t('clusters.removeConfirm').replace('{{name}}', c.name)} onClick={() => handleDelete(c.id, c.name)}>
+                    <button className="icon-btn danger" title={t('clusters.removeConfirm').replace('{{name}}', c.name)} aria-label={t('clusters.removeConfirm').replace('{{name}}', c.name)} disabled={deletingId === c.id} onClick={() => handleDelete(c.id, c.name)}>
                       <Trash2 size={14} />
                     </button>
                   </td>

@@ -5,6 +5,8 @@ import { api, describeApiError } from '../api/client';
 import type { Pipeline, Template, DiffEntry } from '../api/types';
 import { useI18n } from '../context/I18n';
 import Modal from '../components/Modal';
+import Tabs from '../components/Tabs';
+import { tabPanelProps } from '../components/tabIds';
 
 type Tab = 'templates' | 'mine';
 
@@ -25,9 +27,17 @@ export default function Pipelines() {
   const [activeCat, setActiveCat] = useState('');
   const [showImportModal, setShowImportModal] = useState(false);
   const [importUrl, setImportUrl] = useState('');
+  // Modal-local failure + in-flight state (issue #1827): a failed import or
+  // diff used to write the page-level banner hidden behind the modal overlay,
+  // and neither action had an in-flight guard (double clicks sent duplicate
+  // imports / diffs).
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const [diffSource, setDiffSource] = useState<Pipeline | null>(null);
   const [diffTargetId, setDiffTargetId] = useState('');
   const [diffEntries, setDiffEntries] = useState<DiffEntry[] | null>(null);
+  const [diffError, setDiffError] = useState<string | null>(null);
+  const [diffLoading, setDiffLoading] = useState(false);
 
   useEffect(() => {
     api
@@ -131,31 +141,26 @@ export default function Pipelines() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
         <h1 className="page-title" style={{ margin: 0 }}>{t('pipelines.title')}</h1>
         <div className="row">
-          <button className="btn-sm" onClick={() => setShowImportModal(true)}>
+          <button className="btn-sm" onClick={() => { setImportError(null); setShowImportModal(true); }}>
             <Upload size={14} /> {t('pipelines.importUrl')}
           </button>
         </div>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap', marginBottom: 16 }}>
-        <div className="left-rail-tabs" role="tablist" style={{ maxWidth: 320, flex: '1 1 260px' }}>
-          <button
-            role="tab"
-            aria-selected={tab === 'templates'}
-            className={`left-rail-tab ${tab === 'templates' ? 'active' : ''}`}
-            onClick={() => setTab('templates')}
-          >
-            {t('pipelines.templates')} ({templates.length})
-          </button>
-          <button
-            role="tab"
-            aria-selected={tab === 'mine'}
-            className={`left-rail-tab ${tab === 'mine' ? 'active' : ''}`}
-            onClick={() => setTab('mine')}
-          >
-            {t('pipelines.mine')}
-          </button>
-        </div>
+        <Tabs
+          tabs={[
+            { key: 'templates', label: `${t('pipelines.templates')} (${templates.length})` },
+            { key: 'mine', label: t('pipelines.mine') },
+          ]}
+          active={tab}
+          onChange={(key) => setTab(key as Tab)}
+          ariaLabel={t('pipelines.tabs.label')}
+          idPrefix="pipelines"
+          className="left-rail-tabs"
+          style={{ maxWidth: 320, flex: '1 1 260px' }}
+          tabClassName={(isActive) => `left-rail-tab ${isActive ? 'active' : ''}`}
+        />
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 260px', maxWidth: 420 }}>
           <Search size={15} color="var(--color-text-tertiary)" />
           <input
@@ -171,7 +176,7 @@ export default function Pipelines() {
       {tab === 'templates' && categories.length > 1 && (
         <div className="pill-bar">
           <button type="button" className={`pill-chip ${activeCat === '' ? 'active' : ''}`} onClick={() => setActiveCat('')}>
-            All ({templates.length})
+            {t('pipelines.allCount').replace('{{count}}', String(templates.length))}
           </button>
           {categories.map((cat) => (
             <button key={cat} type="button" className={`pill-chip ${activeCat === cat ? 'active' : ''}`} onClick={() => setActiveCat(cat)}>
@@ -182,18 +187,24 @@ export default function Pipelines() {
       )}
 
       {notice && (
-        <div
+        <button
+          type="button"
           className={`result-bar ${notice.error ? 'error' : 'success'}`}
-          style={{ cursor: 'pointer' }}
+          role={notice.error ? 'alert' : 'status'}
           onClick={() => setNotice(null)}
         >
-          {notice.text}
+          <span style={{ whiteSpace: 'pre-line', flex: 1, textAlign: 'left' }}>{notice.text}</span>
           <span style={{ marginLeft: 'auto', fontSize: '0.7rem', opacity: 0.7 }}>{t('common.dismiss')}</span>
-        </div>
+        </button>
       )}
 
-      {error && <div className="tool-palette-hint error" style={{ cursor: 'pointer' }} onClick={() => setError(null)}>{error}</div>}
+      {error && (
+        <button type="button" className="tool-palette-hint error" role="alert" onClick={() => setError(null)}>
+          {error}
+        </button>
+      )}
 
+      <div {...tabPanelProps('pipelines', tab)}>
       {tab === 'templates' &&
         (visibleCategories.length === 0 ? (
           <div className="empty-state">{t('pipelines.emptyTemplates')}</div>
@@ -267,8 +278,10 @@ export default function Pipelines() {
                               const full = await api.getPipeline(p.id);
                               await api.saveTemplate({
                                 name: full.name,
-                                category: 'Custom',
-                                description: `Saved from pipeline ${full.name} (v${full.version})`,
+                                category: t('pipelines.customCategory'),
+                                description: t('pipelines.savedFromTemplate')
+                                  .replace('{{name}}', full.name)
+                                  .replace('{{version}}', full.version),
                                 tags: ['custom'],
                                 toml_content: full.toml_content,
                               });
@@ -291,6 +304,7 @@ export default function Pipelines() {
                               const other = pipelines.find((x) => x.id !== p.id);
                               setDiffTargetId(other?.id ?? '');
                               setDiffEntries(null);
+                              setDiffError(null);
                             }}
                           >
                             <GitCompare size={13} /> {t('pipelines.diffWith')}
@@ -317,6 +331,7 @@ export default function Pipelines() {
           )}
         </>
       )}
+      </div>
 
       {deleteTarget && (
         <Modal onClose={() => setDeleteTarget(null)} labelledBy="delete-confirm-title">
@@ -340,20 +355,28 @@ export default function Pipelines() {
       )}
 
       {showImportModal && (
-        <Modal onClose={() => setShowImportModal(false)} labelledBy="import-share-title">
+        <Modal onClose={() => { setShowImportModal(false); setImportError(null); }} labelledBy="import-share-title">
           <h3 id="import-share-title" style={{ marginTop: 0 }}>{t('pipelines.importModalTitle')}</h3>
           <input
             className="mono"
+            aria-label={t('pipelines.importLabel')}
             placeholder={t('pipelines.importPlaceholder')}
             value={importUrl}
-            onChange={(e) => setImportUrl(e.target.value)}
+            onChange={(e) => { setImportUrl(e.target.value); setImportError(null); }}
           />
+          {importError && (
+            <div className="result-bar error" role="alert" style={{ whiteSpace: 'pre-line' }}>{importError}</div>
+          )}
           <div className="modal-actions">
-            <button className="btn-sm" onClick={() => setShowImportModal(false)}>{t('inspector.cancel')}</button>
+            <button className="btn-sm" onClick={() => { setShowImportModal(false); setImportError(null); }}>{t('inspector.cancel')}</button>
             <button
               className="btn-run"
-              disabled={!importUrl.trim()}
+              disabled={!importUrl.trim() || importing}
+              aria-busy={importing}
               onClick={async () => {
+                if (importing) return;
+                setImporting(true);
+                setImportError(null);
                 try {
                   const raw = importUrl.trim();
                   const normalized = raw.startsWith('http://') || raw.startsWith('https://') ? `oxo+${raw}` : raw;
@@ -363,7 +386,9 @@ export default function Pipelines() {
                   setNotice({ text: t('share.imported') });
                   navigate(`/editor?pipeline=${res.pipeline_id}`);
                 } catch (err: unknown) {
-                  setError(describeApiError(err, t('share.importFailed')));
+                  setImportError(describeApiError(err, t('share.importFailed')));
+                } finally {
+                  setImporting(false);
                 }
               }}
             >
@@ -374,11 +399,11 @@ export default function Pipelines() {
       )}
 
       {diffSource && (
-        <Modal onClose={() => setDiffSource(null)} labelledBy="diff-modal-title">
+        <Modal onClose={() => { setDiffSource(null); setDiffError(null); }} labelledBy="diff-modal-title">
           <h3 id="diff-modal-title" style={{ marginTop: 0 }}>{t('pipelines.diffWith')}: {diffSource.name}</h3>
           <label className="inspector-field" style={{ marginBottom: 10 }}>
             <span>{t('pipelines.diffCompareTarget')}</span>
-            <select value={diffTargetId} onChange={(e) => setDiffTargetId(e.target.value)}>
+            <select value={diffTargetId} onChange={(e) => { setDiffTargetId(e.target.value); setDiffError(null); }}>
               {pipelines.filter((x) => x.id !== diffSource.id).map((x) => (
                 <option key={x.id} value={x.id}>{x.name} (v{x.version})</option>
               ))}
@@ -387,19 +412,28 @@ export default function Pipelines() {
           <div className="row" style={{ marginBottom: 10 }}>
             <button
               className="btn-run"
-              disabled={!diffTargetId}
+              disabled={!diffTargetId || diffLoading}
+              aria-busy={diffLoading}
               onClick={async () => {
+                if (diffLoading) return;
+                setDiffLoading(true);
+                setDiffError(null);
                 try {
                   const res = await api.diffPipelines({ pipeline_a_id: diffSource.id, pipeline_b_id: diffTargetId });
                   setDiffEntries(res.diffs);
                 } catch (err: unknown) {
-                  setError(describeApiError(err, t('pipelines.diffFailed')));
+                  setDiffError(describeApiError(err, t('pipelines.diffFailed')));
+                } finally {
+                  setDiffLoading(false);
                 }
               }}
             >
               <GitCompare size={14} /> {t('pipelines.diffRun')}
             </button>
           </div>
+          {diffError && (
+            <div className="result-bar error" role="alert" style={{ whiteSpace: 'pre-line' }}>{diffError}</div>
+          )}
           {diffEntries && (
             diffEntries.length === 0 ? (
               <div className="result-bar success">{t('pipelines.diffIdentical')}</div>
@@ -421,7 +455,7 @@ export default function Pipelines() {
             )
           )}
           <div className="modal-actions" style={{ marginTop: 12 }}>
-            <button className="btn-sm" onClick={() => setDiffSource(null)}>{t('common.close')}</button>
+            <button className="btn-sm" onClick={() => { setDiffSource(null); setDiffError(null); }}>{t('common.close')}</button>
           </div>
         </Modal>
       )}

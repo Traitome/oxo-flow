@@ -29,6 +29,11 @@ export default function Dashboard() {
   // Server-side count of matching runs: `runs` is one capped page, so
   // runs.length is not a total (audit #16).
   const [runTotal, setRunTotal] = useState<number | null>(null);
+  // Server-side active count (running + queued) from the filtered totals
+  // (issue #1830): the first page of listRuns capped at 100 used to undercount
+  // when many runs existed. null while loading or when the filtered query
+  // failed (falls back to the visible list).
+  const [activeTotal, setActiveTotal] = useState<number | null>(null);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [aiConfigured, setAiConfigured] = useState(true);
   const [showOnboarding, setShowOnboarding] = useState(
@@ -40,23 +45,36 @@ export default function Dashboard() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadDashboard = useCallback(() => {
-    const fail = (what: string) => (err: unknown) => {
-      setLoadError(describeApiError(err, what));
+    const fail = (key: string) => (err: unknown) => {
+      setLoadError(describeApiError(err, t(key)));
     };
     // A successful health probe clears the banner asynchronously (sync
     // setState inside the effect trips the cascading-render rule).
     api.health()
       .then(setHealth)
       .then(() => setLoadError(null))
-      .catch(fail('health'));
-    api.system().then(setSys).catch(fail('system info'));
-    api.metrics().then(setMetrics).catch(fail('metrics'));
-    api.listRuns().then((r) => { setRuns(r.items); setRunTotal(r.total); }).catch(fail('runs'));
-    api.listTemplates().then(setTemplates).catch(fail('templates'));
+      .catch(fail('dashboard.loadFailed.health'));
+    api.system().then(setSys).catch(fail('dashboard.loadFailed.system'));
+    api.metrics().then(setMetrics).catch(fail('dashboard.loadFailed.metrics'));
+    api.listRuns().then((r) => { setRuns(r.items); setRunTotal(r.total); }).catch(fail('dashboard.loadFailed.runs'));
+    // The run-list status filter is single-value, so the active total is the
+    // sum of the running and queued totals (limit=1 keeps the payload tiny).
+    // A failed count leaves activeTotal null and the visible list is counted.
+    Promise.allSettled([
+      api.listRuns({ status: 'running', limit: 1 }),
+      api.listRuns({ status: 'queued', limit: 1 }),
+    ]).then(([running, queued]) => {
+      if (running.status === 'fulfilled' && queued.status === 'fulfilled') {
+        setActiveTotal(running.value.total + queued.value.total);
+      } else {
+        setActiveTotal(null);
+      }
+    });
+    api.listTemplates().then(setTemplates).catch(fail('dashboard.loadFailed.templates'));
     // Caller-effective AI availability (issue #1751): a team non-admin's own
     // key counts even when the shared runtime reports is_configured: false.
-    fetchCallerAiConfigured().then(setAiConfigured);
-  }, []);
+    fetchCallerAiConfigured().then(setAiConfigured).catch(() => { /* keep enabled default */ });
+  }, [t]);
 
   useEffect(() => {
     void loadDashboard();
@@ -67,7 +85,8 @@ export default function Dashboard() {
     setShowOnboarding(false);
   };
 
-  const activeRuns = runs.filter((r) => r.status === 'running' || r.status === 'queued').length;
+  const visibleActiveRuns = runs.filter((r) => r.status === 'running' || r.status === 'queued').length;
+  const activeRuns = activeTotal ?? visibleActiveRuns;
   // Derived: once the user has real runs, the onboarding strip steps aside
   // even if it was never explicitly dismissed.
   const showOnboardingNow = showOnboarding && runs.length === 0;
@@ -77,14 +96,15 @@ export default function Dashboard() {
   return (
     <div className="page">
       {loadError && (
-        <div
+        <button
+          type="button"
           className="tool-palette-hint error"
-          style={{ cursor: 'pointer' }}
+          role="alert"
           onClick={() => void loadDashboard()}
-          title="Click to retry"
+          title={t('common.retryHint')}
         >
           {loadError}
-        </div>
+        </button>
       )}
       <h1 className="page-title">{t('dashboard.title')}</h1>
       <p className="page-subtitle">{t('dashboard.subtitle')}</p>
@@ -152,7 +172,7 @@ export default function Dashboard() {
       </div>
 
       {/* 5-Stage End-to-End Workflow Lifecycle Architecture */}
-      <div className="lifecycle-grid" role="region" aria-label="Workflow Lifecycle">
+      <div className="lifecycle-grid" role="region" aria-label={t('dashboard.lifecycleRegion')}>
         <button
           type="button"
           className="lifecycle-stage-card"

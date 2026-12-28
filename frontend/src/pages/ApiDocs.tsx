@@ -104,6 +104,7 @@ export default function ApiDocs() {
           style={{ flex: 1, minWidth: '200px', padding: '0.5rem 0.75rem', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', fontSize: '0.9rem', background: 'var(--color-bg)', color: 'var(--color-text)' }}
         />
         <select value={selectedTag} onChange={(e) => setSelectedTag(e.target.value)}
+          aria-label={t('apiDocs.domainFilter')}
           title={selectedTagDescription || undefined}
           style={{ padding: '0.5rem', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', fontSize: '0.9rem', background: 'var(--color-bg)', color: 'var(--color-text)' }}>
           <option value="">{t('apiDocs.allDomains')}</option>

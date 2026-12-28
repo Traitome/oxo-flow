@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, describeApiError } from '../api/client';
 import type { AiConfig, AiConfigEffective, HealthResponse, QuotaInfo, ReferenceStatus } from '../api/types';
 import { ChevronDown, FlaskConical, Cpu, HardDrive, Database, Shield } from 'lucide-react';
 import StatCard from '../components/StatCard';
 import { useI18n, getLocale } from '../context/I18n';
+import { ENV_BACKENDS } from '../utils/environmentBackends';
 
 interface QuotaFormState {
   max_concurrent_runs: number;
@@ -89,7 +90,8 @@ export default function Settings() {
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refs, setRefs] = useState<ReferenceStatus | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
+  const [savingAdvanced, setSavingAdvanced] = useState(false);
   const [adv, setAdv] = useState({ search_enabled: true, monitor_enabled: true, auto_retry_enabled: false, max_correction_rounds: 3 });
   const [webhook, setWebhook] = useState<{ enabled: boolean; url: string; secret_set: boolean; events: string[]; signature_scheme: string }>({ enabled: false, url: '', secret_set: false, events: [], signature_scheme: 'hmac-sha256' });
   const [webhookSecret, setWebhookSecret] = useState('');
@@ -174,7 +176,7 @@ export default function Settings() {
       const tasks: Array<Promise<unknown>> = [
         loadAiSettings(),
         api.aiConfigEffective().then(setEffectiveAiConfig).catch(loadFailed('settings.loadFailed.aiConfigEffective')),
-        api.quota().then((q) => { setQuota(q); setQuotaForm(q.limits); }).catch(() => setNotice(t('settings.quota.loadFailed'))),
+        api.quota().then((q) => { setQuota(q); setQuotaForm(q.limits); }).catch(() => setNotice({ text: t('settings.quota.loadFailed'), error: true })),
         api.referenceStatus().then(setRefs).catch(loadFailed('settings.loadFailed.references')),
         api.listApiKeys().then(setApiKeys).catch(() => setApiKeys([])),
       ];
@@ -191,10 +193,26 @@ export default function Settings() {
     return () => { cancelled = true; };
   }, [t]);
 
+  // Re-read the stored snapshot and the resolved chain after either save
+  // path (issue #1816) so the status panel reflects the saved configuration
+  // without a reload. Both reads are best-effort: a failed refresh must not
+  // report the save itself as failed.
+  const refreshAiStatus = useCallback(async (): Promise<AiConfig | null> => {
+    let config: AiConfig | null = null;
+    try {
+      config = await api.aiConfig();
+      setAiConfig(config);
+    } catch { /* keep the previous status */ }
+    try {
+      setEffectiveAiConfig(await api.aiConfigEffective());
+    } catch { /* keep the previous resolved chain */ }
+    return config;
+  }, []);
+
   const handleSave = async () => {
     // The provider select only ever holds a valid kind after load; an empty
     // value would be rejected by the server as 400 INVALID_AI_PROVIDER.
-    if (!provider) return;
+    if (!provider || saving) return;
     setSaving(true); setTestResult(null);
     try {
       // Role/state-aware durable save (Task 7b I1):
@@ -229,26 +247,29 @@ export default function Settings() {
       } else {
         saved = await api.aiUpdateConfigUser(payload);
       }
-      const c = await api.aiConfig(); setAiConfig(c);
-      // The status panel renders the resolved chain; refresh it too so a
-      // save that changes the model is visible without a reload.
-      api.aiConfigEffective().then(setEffectiveAiConfig).catch(() => { /* keep the previous status */ });
+      const c = await refreshAiStatus();
+      // A stored key must not stay in the field (issue #1816): switching the
+      // provider afterwards would resend it as a non-blank key for the new
+      // vendor, storing one vendor's credential against another vendor.
+      setApiKey('');
       if (saved.disabled_by_env) {
         setTestResult({ ok: true, text: t('settings.ai.savePersistedNotApplied').replace('{{provider}}', saved.provider) });
       } else if (isAdmin) {
-        setTestResult({ ok: true, text: t('settings.ai.saveSuccess').replace('{{provider}}', c.provider || saved.provider) });
+        setTestResult({ ok: true, text: t('settings.ai.saveSuccess').replace('{{provider}}', c?.provider || saved.provider) });
       } else {
         setTestResult({ ok: true, text: t('settings.ai.saveUserSuccess').replace('{{provider}}', saved.provider) });
       }
     } catch (err: unknown) {
       const msg = describeApiError(err, t('common.unknownError'));
       setTestResult({ ok: false, text: t('settings.ai.saveFailed').replace('{{error}}', msg) });
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   const handleSaveAdvanced = async () => {
-    if (!provider) return;
+    if (!provider || savingAdvanced) return;
+    setSavingAdvanced(true);
     setTestResult(null);
     setNotice(null);
     try {
@@ -266,11 +287,17 @@ export default function Settings() {
         auto_retry_enabled: adv.auto_retry_enabled,
         max_correction_rounds: adv.max_correction_rounds,
       });
-      setNotice(t('settings.ai.saveAdvancedSuccess'));
+      setApiKey('');
+      // The status panel reads the stored snapshot + resolved chain; refresh
+      // both so an advanced save is visible without a page reload (#1816).
+      await refreshAiStatus();
+      setNotice({ text: t('settings.ai.saveAdvancedSuccess') });
     } catch (err: unknown) {
       // Surface the structured server error in the same result bar the
       // primary Save uses instead of a generic one-line notice.
       setTestResult({ ok: false, text: describeApiError(err, t('settings.ai.advancedSaveFailed')) });
+    } finally {
+      setSavingAdvanced(false);
     }
   };
 
@@ -301,12 +328,13 @@ export default function Settings() {
       const q = await api.quota();
       setQuota(q);
       setQuotaForm(q.limits);
-      setNotice(t('settings.quota.saved'));
+      setNotice({ text: t('settings.quota.saved') });
     } catch (err: unknown) {
       const msg = describeApiError(err, t('common.unknownError'));
-      setNotice(t('settings.quota.saveFailed').replace('{{error}}', msg));
+      setNotice({ text: t('settings.quota.saveFailed').replace('{{error}}', msg), error: true });
+    } finally {
+      setQuotaSaving(false);
     }
-    setQuotaSaving(false);
   };
 
   const formatMemory = (mb: number) => {
@@ -324,10 +352,16 @@ export default function Settings() {
   return (
     <div className="page">
       <h1 className="page-title">{t('settings.title')}</h1>
-      {notice && <div className="result-bar success" style={{ cursor: 'pointer' }} onClick={() => setNotice(null)}>{notice}</div>}
+      {notice && (
+        <div className={`result-bar ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'}>
+          <span style={{ whiteSpace: 'pre-line', flex: 1 }}>{notice.text}</span>
+          <button type="button" className="result-bar-dismiss" onClick={() => setNotice(null)}>{t('common.dismiss')}</button>
+        </div>
+      )}
       {loadErrors.length > 0 && (
-        <div className="result-bar error" style={{ cursor: 'pointer' }} onClick={() => setLoadErrors([])}>
-          {loadErrors.join(' · ')}
+        <div className="result-bar error" role="alert">
+          <span style={{ whiteSpace: 'pre-line', flex: 1 }}>{loadErrors.join(' · ')}</span>
+          <button type="button" className="result-bar-dismiss" onClick={() => setLoadErrors([])}>{t('common.dismiss')}</button>
         </div>
       )}
       <p className="page-subtitle">{t('settings.subtitle')}</p>
@@ -342,18 +376,18 @@ export default function Settings() {
             <div className="settings-form">
               <div>
                 <SettingLabel text={t('settings.ai.provider')} htmlFor="settings-ai-provider" />
-                <select id="settings-ai-provider" value={provider} onChange={(e) => setProvider(e.target.value)}
+                <select id="settings-ai-provider" value={provider} onChange={(e) => { setProvider(e.target.value); setApiKey(''); }}
                   className="search-input" style={{ width: '100%' }}>
                   {PROVIDER_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>{t(option.labelKey)}</option>
                   ))}
                 </select>
               </div>
-              <div><SettingLabel text={t('settings.ai.key')} /><SettingInput type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." /></div>
-              <div><SettingLabel text={t('settings.ai.model')} /><SettingInput type="text" value={model} onChange={(e) => setModel(e.target.value)} placeholder="deepseek-v4-pro" /></div>
-              <div><SettingLabel text={t('settings.ai.url')} /><SettingInput type="text" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api.deepseek.com/v1/chat/completions" /></div>
+              <div><SettingLabel text={t('settings.ai.key')} htmlFor="settings-ai-key" /><SettingInput id="settings-ai-key" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." /></div>
+              <div><SettingLabel text={t('settings.ai.model')} htmlFor="settings-ai-model" /><SettingInput id="settings-ai-model" type="text" value={model} onChange={(e) => setModel(e.target.value)} placeholder="deepseek-v4-pro" /></div>
+              <div><SettingLabel text={t('settings.ai.url')} htmlFor="settings-ai-url" /><SettingInput id="settings-ai-url" type="text" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api.deepseek.com/v1/chat/completions" /></div>
               <div className="row">
-                <button onClick={handleSave} disabled={saving || !roleResolved || !provider} className="btn-run">{saving ? t('settings.ai.saving') : t('settings.ai.save')}</button>
+                <button onClick={handleSave} disabled={saving || !roleResolved || !provider} aria-busy={saving} className="btn-run">{saving ? t('settings.ai.saving') : t('settings.ai.save')}</button>
                 {/* POST /api/ai/test is admin-only outside personal mode
                     (review Minor 6): a regular user saw an "Admin role
                     required" error on the page this change role-adapted. */}
@@ -364,9 +398,9 @@ export default function Settings() {
           </div>
           <div className="settings-side">
             <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>{t('settings.ai.status')}</div>
-            <div>{t('settings.ai.providerLabel')}: <strong>{statusConfig?.provider || 'unknown'}</strong></div>
-            <div>{t('settings.ai.modelLabel')}: <strong>{statusConfig?.model || 'default'}</strong></div>
-            <div>{t('settings.ai.urlLabel')}: <code style={{ fontSize: '0.7rem', overflowWrap: 'anywhere' }}>{statusConfig?.api_url || 'default'}</code></div>
+            <div>{t('settings.ai.providerLabel')}: <strong>{statusConfig?.provider || t('settings.ai.statusUnknown')}</strong></div>
+            <div>{t('settings.ai.modelLabel')}: <strong>{statusConfig?.model || t('settings.ai.statusDefault')}</strong></div>
+            <div>{t('settings.ai.urlLabel')}: <code style={{ fontSize: '0.7rem', overflowWrap: 'anywhere' }}>{statusConfig?.api_url || t('settings.ai.statusDefault')}</code></div>
             <div style={{ marginTop: '4px' }}>{t('settings.license.status')}: <span className={`status-badge ${statusConfig?.is_configured ? 'success' : 'failed'}`}>{statusConfig?.is_configured ? t('settings.ai.configured') : t('settings.ai.notConfigured')}</span></div>
             <div className="settings-note" style={{ marginTop: '1rem', marginBottom: 0 }}>
               <div style={{ fontWeight: 600, marginBottom: '4px' }}>{t('settings.ai.advanced')}</div>
@@ -389,7 +423,7 @@ export default function Settings() {
                 </select>
               </div>
               <div style={{ marginTop: '8px' }}>
-                <button className="btn-sm" disabled={!provider} onClick={() => { void handleSaveAdvanced(); }}>
+                <button className="btn-sm" disabled={!provider || savingAdvanced} aria-busy={savingAdvanced} onClick={() => { void handleSaveAdvanced(); }}>
                   {t('settings.ai.saveAdvanced')}
                 </button>
               </div>
@@ -457,7 +491,7 @@ export default function Settings() {
             {/* Backend availability is not reported by any API endpoint, so
                 the rows list the supported backends without a fabricated
                 per-backend status. */}
-            {['conda', 'docker', 'singularity', 'pixi'].map(envName => (
+            {ENV_BACKENDS.map(envName => (
               <div key={envName} className="ref-row">
                 <div>
                   <strong>{envName}</strong>
@@ -541,7 +575,7 @@ export default function Settings() {
                     <td>
                       <button className="btn-sm btn-error" onClick={() => {
                         if (!window.confirm(t('settings.keys.revokeConfirm').replace('{{name}}', k.name))) return;
-                        api.revokeApiKey(k.id).then(() => loadApiKeys()).catch(() => setNotice(t('settings.keys.revokeFailed')));
+                        api.revokeApiKey(k.id).then(() => loadApiKeys()).catch(() => setNotice({ text: t('settings.keys.revokeFailed'), error: true }));
                       }}>{t('settings.keys.revoke')}</button>
                     </td>
                   </tr>
@@ -550,16 +584,17 @@ export default function Settings() {
             </table>
           )}
           <div style={{ marginTop: '0.75rem', display: 'flex', gap: '8px' }}>
-            <input className="search-input" placeholder={t('settings.keys.name')} value={newKeyName}
+            <label htmlFor="settings-keys-name" className="visually-hidden">{t('settings.keys.name')}</label>
+            <input id="settings-keys-name" className="search-input" placeholder={t('settings.keys.name')} value={newKeyName}
               onChange={(e) => setNewKeyName(e.target.value)} style={{ flex: 1, maxWidth: 240 }} />
             <button className="btn-sm" onClick={async () => {
               const name = newKeyName.trim() || 'unnamed';
               try {
                 const created = await api.createApiKey(name);
                 setNewKeyName('');
-                setNotice(t('settings.keys.created').replace('{{key}}', created.key));
+                setNotice({ text: t('settings.keys.created').replace('{{key}}', created.key) });
                 await loadApiKeys();
-              } catch { setNotice(t('settings.keys.createFailed')); }
+              } catch { setNotice({ text: t('settings.keys.createFailed'), error: true }); }
             }}>{t('settings.keys.create')}</button>
           </div>
         </div>
@@ -572,8 +607,8 @@ export default function Settings() {
           <p style={{ color: 'var(--color-text-secondary)', marginBottom: '0.5rem' }}>
             {t('settings.webhook.hint')}
           </p>
-          <SettingLabel text={t('settings.webhook.url')} />
-          <SettingInput placeholder="https://example.com/oxo-webhook" value={webhook.url}
+          <SettingLabel text={t('settings.webhook.url')} htmlFor="settings-webhook-url" />
+          <SettingInput id="settings-webhook-url" placeholder="https://example.com/oxo-webhook" value={webhook.url}
             onChange={(e) => setWebhook({ ...webhook, url: e.target.value })} />
           <div style={{ marginTop: '0.5rem' }}>
             <SettingLabel text={t('settings.webhook.scheme')} htmlFor="settings-webhook-scheme" />
@@ -585,8 +620,8 @@ export default function Settings() {
             </select>
           </div>
           <div style={{ marginTop: '0.5rem' }}>
-            <SettingLabel text={webhook.secret_set ? t('settings.webhook.secretSet') : t('settings.webhook.secret')} />
-            <SettingInput type="password" placeholder={webhook.secret_set ? '••••••••' : 'secret'} value={webhookSecret}
+            <SettingLabel text={webhook.secret_set ? t('settings.webhook.secretSet') : t('settings.webhook.secret')} htmlFor="settings-webhook-secret" />
+            <SettingInput id="settings-webhook-secret" type="password" placeholder={webhook.secret_set ? '••••••••' : 'secret'} value={webhookSecret}
               onChange={(e) => setWebhookSecret(e.target.value)} />
           </div>
           <label className="check-label" style={{ marginTop: '0.5rem' }}>
@@ -601,8 +636,8 @@ export default function Settings() {
                 secret: webhookSecret || undefined,
                 signature_scheme: webhook.signature_scheme,
               })
-                .then(() => { setWebhookSecret(''); api.webhookConfig().then(setWebhook); setNotice(t('settings.webhook.saved')); })
-                .catch(() => setNotice(t('settings.webhook.saveFailed')));
+                .then(() => { setWebhookSecret(''); api.webhookConfig().then(setWebhook); setNotice({ text: t('settings.webhook.saved') }); })
+                .catch(() => setNotice({ text: t('settings.webhook.saveFailed'), error: true }));
             }}>{t('settings.webhook.save')}</button>
           </div>
         </div>
@@ -633,8 +668,8 @@ export default function Settings() {
                 const file = e.target.files?.[0];
                 if (!file) return;
                 file.text().then((text) => api.uploadLicense(text))
-                  .then(() => setNotice(t('settings.license.submitted')))
-                  .catch(() => setNotice(t('settings.license.uploadFailed')));
+                  .then(() => setNotice({ text: t('settings.license.submitted') }))
+                  .catch(() => setNotice({ text: t('settings.license.uploadFailed'), error: true }));
               }} />
           </div>
         </div>

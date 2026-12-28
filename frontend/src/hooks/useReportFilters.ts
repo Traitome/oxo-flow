@@ -58,6 +58,13 @@ export function useReportFilters(): ReportFiltersResult {
     // expanded to its one-line summary (issue #907 NIT-4).
     setCollapsedAlerts(new Set());
     setEventsOpen(false);
+    // Per-run filters must not leak into the next run (issue #1822): a rule
+    // filter from run A that does not exist in run B made B's logs look
+    // empty, and "failed only" hid every row of B's instances table.
+    setLogQuery('');
+    setLogRule('');
+    setOnlyFailed(false);
+    setVisibleCount(RUN_PAGE_SIZE);
   }, []);
 
   return {

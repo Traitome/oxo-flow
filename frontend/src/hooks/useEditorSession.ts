@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { api, describeApiError } from '../api/client';
+import { api, ApiError, describeApiError } from '../api/client';
 import type { DagJson, KnowledgeTool, ValidateResponse } from '../api/types';
 import type { RunOptions } from '../components/RunDialog';
 import type { RunResult } from '../context/PipelineSession';
@@ -69,6 +69,15 @@ export interface EditorSessionResult {
   showErrors: boolean;
   setShowErrors: Dispatch<SetStateAction<boolean>>;
   running: boolean;
+  /** True while a save (validate + create/update) is in flight (issue #1823);
+   *  Save buttons disable on it and a second call is refused. */
+  saving: boolean;
+  /** Set when the last save hit a 409 PIPELINE_VERSION_CONFLICT (issue #1824):
+   *  the local text is stale — the editor offers "Reload latest". */
+  saveConflict: boolean;
+  /** Re-fetch the saved pipeline and replace the editor content with it
+   *  (the conflict recovery path, issue #1824). */
+  reloadLatest: () => Promise<void>;
   pipelineId: string;
   guidedUnsupported: string[];
   runEdit: (operation: string, payload: Record<string, unknown>, baseToml?: string) => Promise<string | null>;
@@ -111,7 +120,16 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
   // P1-09: stale responses interleaved content into garbled state).
   const editSeq = useRef(0);
   const [running, setRunning] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveConflict, setSaveConflict] = useState(false);
   const [pipelineId] = useState(() => 'draft-' + Math.random().toString(36).slice(2, 9));
+  // Optimistic concurrency (issue #1824): the ETag of the saved pipeline
+  // this editor last loaded/created/updated, sent as If-Match on the next
+  // update. null means unknown → the PUT stays unconditional.
+  const pipelineEtagRef = useRef<string | null>(null);
+  // Synchronous single-flight guard for save(): a double click fires before
+  // React has re-rendered the disabled Save buttons.
+  const savingRef = useRef(false);
 
   // Issue #1143 (audit UX-01): the guided form cannot represent advanced
   // TOML constructs. The builder renders a refusal instead of editable
@@ -131,9 +149,11 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
       if (pipelineId === selfManagedId.current) return;
       let cancelled = false;
       api
-        .getPipeline(pipelineId)
-        .then((pl) => {
+        .getPipelineWithEtag(pipelineId)
+        .then(({ data: pl, etag }) => {
           if (cancelled) return;
+          pipelineEtagRef.current = etag;
+          setSaveConflict(false);
           setToml(pl.toml_content);
           session.setRunResult({
             message: t('editor.load.opened').replace('{{name}}', pl.name),
@@ -148,6 +168,9 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
         cancelled = true;
       };
     }
+    // Leaving a saved pipeline (no ?pipeline=) drops its ETag: the next save
+    // creates a new row instead of guarding a different pipeline.
+    pipelineEtagRef.current = null;
     if (!templateId) return;
     let cancelled = false;
     api
@@ -285,7 +308,7 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
       }
       return res.toml_content;
     } catch (err: unknown) {
-      const msg = err instanceof Error && err.message ? err.message : t('common.unknownError');
+      const msg = describeApiError(err, t('common.unknownError'));
       session.setRunResult({ message: t('editor.editFailed').replace('{{error}}', msg), type: 'error' });
       return null;
     }
@@ -362,6 +385,14 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
     }
   }, [pipelineId, toml, t, session]);
 
+  // Status-message composition for a conflict (issue #1824): the server's
+  // suggestion is already folded in by describeApiError; the headline names
+  // the conflict so the reload action makes sense.
+  const saveConflictMessage = useCallback(
+    (err: unknown) => `${t('editor.saveConflict')}: ${describeApiError(err, t('editor.saveFailed'))}`,
+    [t],
+  );
+
   const save = useCallback(async () => {
     // Issue #1143: a guided save on a document the guided form does not
     // model is refused outright — never write a lossy document. The TOML
@@ -373,37 +404,43 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
       });
       return;
     }
-    // Issue #79 P1-09: Save reported success even for TOML with 23 errors
-    // or cycles. Invalid content is refused with the error list instead.
-    // Validate the exact content being saved: the debounced result can be
-    // stale by up to 300ms (and was never populated at all in guided mode).
-    let current: ValidateResponse;
+    // Issue #1823: a second click while the validate+save round trip is in
+    // flight would POST a second row (or a concurrent PUT). The synchronous
+    // ref blocks the same-tick double click before the disabled state paints.
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
     try {
-      current = await api.validate(toml);
-      setValidation(current);
-    } catch (err: unknown) {
-      // UX-03 (issue #1145): the validation request itself failed, so the
-      // content was never judged. Fail closed: invalidate the prior result,
-      // refuse to report a save of unvalidated content, and leave the Run
-      // affordances disabled until a validation actually succeeds.
-      const msg = describeApiError(err, t('editor.validationUnavailable'));
-      markValidationUnavailable(msg);
-      setShowErrors(true);
-      session.setRunResult({
-        message: t('editor.notSavedValidation').replace('{{error}}', msg),
-        type: 'error',
-      });
-      return;
-    }
-    if (!current.valid) {
-      setShowErrors(true);
-      session.setRunResult({
-        message: t('editor.notSaved').replace('{{n}}', String(current.errors.length)),
-        type: 'error',
-      });
-      return;
-    }
-    try {
+      // Issue #79 P1-09: Save reported success even for TOML with 23 errors
+      // or cycles. Invalid content is refused with the error list instead.
+      // Validate the exact content being saved: the debounced result can be
+      // stale by up to 300ms (and was never populated at all in guided mode).
+      let current: ValidateResponse;
+      try {
+        current = await api.validate(toml);
+        setValidation(current);
+      } catch (err: unknown) {
+        // UX-03 (issue #1145): the validation request itself failed, so the
+        // content was never judged. Fail closed: invalidate the prior result,
+        // refuse to report a save of unvalidated content, and leave the Run
+        // affordances disabled until a validation actually succeeds.
+        const msg = describeApiError(err, t('editor.validationUnavailable'));
+        markValidationUnavailable(msg);
+        setShowErrors(true);
+        session.setRunResult({
+          message: t('editor.notSavedValidation').replace('{{error}}', msg),
+          type: 'error',
+        });
+        return;
+      }
+      if (!current.valid) {
+        setShowErrors(true);
+        session.setRunResult({
+          message: t('editor.notSaved').replace('{{n}}', String(current.errors.length)),
+          type: 'error',
+        });
+        return;
+      }
       // Scope the name lookup to [workflow]: a first-match regex over the
       // whole file picks up [[rule]] or [ai] names instead (fix 7).
       const sections = scanTomlTopLevelSections(toml);
@@ -414,12 +451,30 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
       const savedId = searchParams.get('pipeline') ?? selfManagedId.current;
       if (savedId) {
         // Editing an existing saved pipeline updates it in place (the old
-        // behavior always created a duplicate row).
-        await api.updatePipeline(savedId, { name, toml_content: toml });
-        session.setRunResult({ message: t('editor.saved').replace('{{name}}', name), type: 'success' });
+        // behavior always created a duplicate row). The captured ETag goes
+        // out as If-Match so a concurrent edit answers 409 instead of being
+        // silently overwritten (issue #1824).
+        try {
+          const { etag } = await api.updatePipelineWithEtag(
+            savedId,
+            { name, toml_content: toml },
+            pipelineEtagRef.current,
+          );
+          pipelineEtagRef.current = etag;
+          setSaveConflict(false);
+          session.setRunResult({ message: t('editor.saved').replace('{{name}}', name), type: 'success' });
+        } catch (err: unknown) {
+          if (err instanceof ApiError && err.code === 'PIPELINE_VERSION_CONFLICT') {
+            setSaveConflict(true);
+            session.setRunResult({ message: saveConflictMessage(err), type: 'error' });
+            return;
+          }
+          throw err;
+        }
         return;
       }
-      const res = await api.createPipeline({ name, toml_content: toml });
+      const { data: res, etag } = await api.createPipelineWithEtag({ name, toml_content: toml });
+      pipelineEtagRef.current = etag;
       // Switch to update mode (#1758): remember the created id and reflect
       // it in the URL so later saves PUT and the history tab loads it.
       selfManagedId.current = res.id;
@@ -437,8 +492,35 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
     } catch (err: unknown) {
       const msg = describeApiError(err, t('editor.saveFailed'));
       session.setRunResult({ message: t('editor.saveError').replace('{{message}}', msg), type: 'error' });
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-  }, [viewMode, guidedUnsupported, searchParams, setSearchParams, toml, t, session, markValidationUnavailable]);
+  }, [viewMode, guidedUnsupported, searchParams, setSearchParams, toml, t, session, markValidationUnavailable, saveConflictMessage]);
+
+  // Conflict recovery (issue #1824): fetch the server's current content and
+  // replace the editor draft (the explicit user action behind "Reload
+  // latest"), updating the stored ETag so the next save is conditional on the
+  // fresh revision. Runs through the guarded writer so an edit that lands
+  // while the fetch is in flight is not clobbered silently.
+  const reloadLatest = useCallback(async () => {
+    const id = searchParams.get('pipeline') ?? selfManagedId.current;
+    if (!id) return;
+    const seq = ++editSeq.current;
+    try {
+      const { data: pl, etag } = await api.getPipelineWithEtag(id);
+      if (seq !== editSeq.current) return;
+      pipelineEtagRef.current = etag;
+      setSaveConflict(false);
+      setToml(pl.toml_content);
+      session.setRunResult({ message: t('editor.reloaded'), type: 'success' });
+    } catch (err: unknown) {
+      session.setRunResult({
+        message: `${t('editor.reloadFailed')}: ${describeApiError(err, t('editor.reloadFailed'))}`,
+        type: 'error',
+      });
+    }
+  }, [searchParams, t, session]);
 
   const format = useCallback(async () => {
     // Review follow-up (issue #1147): the guarded-writer ticket. A format
@@ -457,8 +539,13 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
   }, [toml, t, session]);
 
   const lint = useCallback(async () => {
+    // Issue #1823: lint takes the editSeq ticket like updateDag/runEdit — a
+    // slow lint response from old text must not overwrite the newer verdict
+    // (or flip showErrors) once an edit has superseded it.
+    const seq = ++editSeq.current;
     try {
       const res = await api.lint(toml);
+      if (seq !== editSeq.current) return; // superseded by a newer edit
       const issues = [...(res.errors ?? []), ...(res.warnings ?? [])];
       if (issues.length === 0) {
         session.setRunResult({ message: t('editor.lintClean'), type: 'success' });
@@ -471,6 +558,7 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
         });
       }
     } catch (err: unknown) {
+      if (seq !== editSeq.current) return;
       const msg = describeApiError(err, t('editor.lintFailed'));
       session.setRunResult({ message: msg, type: 'error' });
     }
@@ -499,6 +587,9 @@ export function useEditorSession(options: UseEditorSessionOptions): EditorSessio
     showErrors,
     setShowErrors,
     running,
+    saving,
+    saveConflict,
+    reloadLatest,
     pipelineId,
     guidedUnsupported,
     runEdit,
