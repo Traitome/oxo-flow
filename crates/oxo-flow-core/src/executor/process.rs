@@ -7524,7 +7524,7 @@ fn evaluate_condition_inner(
         // (`len(config.flag) != 'few'`) decides false for EVERY operator,
         // including `!=` — before, a non-numeric threshold parsed to
         // `i64::MIN` and `!=` evaluated true.
-        return compare_runtime_count(n, after, eval.config_values);
+        return compare_runtime_number(n.map(RuntimeNumber::Integer), after, eval.config_values);
     }
     if let Some(inner) = s
         .strip_prefix("file_exists(")
@@ -7551,10 +7551,11 @@ fn evaluate_condition_inner(
         return ConditionVerdict::decided(exists);
     }
     // Runtime regex extraction (issue #312): `regex_extract(path, pattern,
-    // group?)` parses an integer out of a text report — the flagstat
+    // group?)` parses a number out of a text report — the flagstat
     // mapped-count and bcftools-stats record-count gates no counting fn
-    // can express. The captured text must parse as an integer (when-
-    // language comparisons are numeric); the group defaults to 0 (the
+    // can express, and metrics such as a rate of 92.7. The captured text
+    // must parse as an integer or a decimal (when-language comparisons
+    // are numeric); the group defaults to 0 (the
     // whole match). Line-oriented (`(?m)`) so `^`/`$` anchor per line.
     // Malformed CALLS defer at plan time like every other gate that
     // cannot yet be established (the instance survives to the execution
@@ -7622,9 +7623,9 @@ fn evaluate_condition_inner(
         };
         let n = read_text_report(&candidate).and_then(|content| {
             let caps = re.captures(&content)?;
-            caps.get(group)?.as_str().trim().parse::<i64>().ok()
+            RuntimeNumber::parse(caps.get(group)?.as_str())
         });
-        return compare_runtime_count(n, after, eval.config_values);
+        return compare_runtime_number(n, after, eval.config_values);
     }
     // Runtime file-reading functions (issue #282): `reads_count(path)`,
     // `wc_lines(path)`, `file_size(path)` — a small pure-read stdlib so
@@ -7684,7 +7685,7 @@ fn evaluate_condition_inner(
             "reads_count" => count_fastq_records(&candidate),
             _ => count_text_lines(&candidate),
         };
-        return compare_runtime_count(n, after, eval.config_values);
+        return compare_runtime_number(n.map(RuntimeNumber::Integer), after, eval.config_values);
     }
     // Comparison operands are decoded symmetrically (issue #1717) and every
     // undecidable comparison fails closed; see [`evaluate_comparison`].
@@ -7812,15 +7813,56 @@ fn count_lines_streamed(path: &Path, gzip: bool) -> Option<i64> {
     Some(lines)
 }
 
-/// Numeric threshold for a runtime file-function comparison: typed config
-/// integers/floats read directly, strings parsed (values merged from
-/// wildcard bindings arrive as strings).
-fn runtime_threshold_as_i64(value: &toml::Value) -> Option<i64> {
-    match value {
-        toml::Value::Integer(i) => Some(*i),
-        toml::Value::Float(f) => Some(*f as i64),
-        toml::Value::String(s) => s.trim().parse::<i64>().ok(),
-        _ => None,
+/// A number in a runtime comparison. Integers stay integers, so counts and
+/// file sizes compare exactly; only a decimal operand compares as `f64`.
+#[derive(Debug, Clone, Copy)]
+enum RuntimeNumber {
+    Integer(i64),
+    Decimal(f64),
+}
+
+impl RuntimeNumber {
+    /// Integer or finite decimal text; `NaN` and infinities are no numbers.
+    fn parse(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if let Ok(i) = text.parse::<i64>() {
+            return Some(Self::Integer(i));
+        }
+        text.parse::<f64>().ok().and_then(Self::finite)
+    }
+
+    /// Threshold from `config.*`: typed integers/floats read directly,
+    /// strings parsed (values merged from wildcard bindings arrive as
+    /// strings).
+    fn from_config(value: &toml::Value) -> Option<Self> {
+        match value {
+            toml::Value::Integer(i) => Some(Self::Integer(*i)),
+            toml::Value::Float(f) => Self::finite(*f),
+            toml::Value::String(s) => Self::parse(s),
+            _ => None,
+        }
+    }
+
+    fn finite(f: f64) -> Option<Self> {
+        f.is_finite().then_some(Self::Decimal(f))
+    }
+
+    fn as_f64(self) -> f64 {
+        match self {
+            Self::Integer(i) => i as f64,
+            Self::Decimal(f) => f,
+        }
+    }
+
+    fn compare(self, other: Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (Self::Integer(a), Self::Integer(b)) => a.cmp(&b),
+            // Both sides are finite, so an order always exists.
+            _ => self
+                .as_f64()
+                .partial_cmp(&other.as_f64())
+                .unwrap_or(std::cmp::Ordering::Equal),
+        }
     }
 }
 
@@ -8091,8 +8133,8 @@ fn read_text_report(path: &Path) -> Option<String> {
 /// Shared comparison tail of the runtime file-reading atoms (issues #282
 /// and #312): compare a read value against number literals or `config.*`
 /// thresholds, fail-closed on missing/unparseable values.
-fn compare_runtime_count(
-    n: Option<i64>,
+fn compare_runtime_number(
+    n: Option<RuntimeNumber>,
     after: &str,
     config_values: &HashMap<String, toml::Value>,
 ) -> ConditionVerdict {
@@ -8104,7 +8146,7 @@ fn compare_runtime_count(
     if after.is_empty() {
         // Bare `reads_count('x')` — true when a non-empty value was read
         // (consistent with bare `len(config.x)`).
-        return ConditionVerdict::decided(n > 0);
+        return ConditionVerdict::decided(n.compare(RuntimeNumber::Integer(0)).is_gt());
     }
     for op in &["==", "!=", ">=", "<=", ">", "<"] {
         if let Some(rhs_text) = after.strip_prefix(op) {
@@ -8118,9 +8160,9 @@ fn compare_runtime_count(
             let rhs_num = if let Some(key) = rhs_text.strip_prefix("config.") {
                 config_values
                     .get(key.trim())
-                    .and_then(runtime_threshold_as_i64)
+                    .and_then(RuntimeNumber::from_config)
             } else {
-                rhs_text.parse::<i64>().ok()
+                RuntimeNumber::parse(rhs_text)
             };
             let Some(rhs_num) = rhs_num else {
                 // Unresolvable threshold (absent config key, non-numeric):
@@ -8128,13 +8170,14 @@ fn compare_runtime_count(
                 // behavior as `compare_config_value`.
                 return ConditionVerdict::No;
             };
+            let order = n.compare(rhs_num);
             return ConditionVerdict::decided(match *op {
-                "==" => n == rhs_num,
-                "!=" => n != rhs_num,
-                ">=" => n >= rhs_num,
-                "<=" => n <= rhs_num,
-                ">" => n > rhs_num,
-                "<" => n < rhs_num,
+                "==" => order.is_eq(),
+                "!=" => order.is_ne(),
+                ">=" => order.is_ge(),
+                "<=" => order.is_le(),
+                ">" => order.is_gt(),
+                "<" => order.is_lt(),
                 _ => false,
             });
         }

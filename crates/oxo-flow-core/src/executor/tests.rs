@@ -5032,6 +5032,46 @@ async fn meta_when_gate_runs_se_and_skips_pe_instances() {
 }
 
 #[test]
+fn runtime_comparisons_keep_decimals() {
+    use super::process::evaluate_condition_with_workdir_and_base_dir;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("qc.txt"),
+        "rate 92.7\nsmall 1.5e-3\ncount 92\nbig 9007199254740993\nbad nan\n",
+    )
+    .unwrap();
+    let config = HashMap::from([
+        ("low".to_string(), toml::Value::Float(92.5)),
+        ("high".to_string(), toml::Value::String("92.8".to_string())),
+        ("nan".to_string(), toml::Value::Float(f64::NAN)),
+    ]);
+    let ev = |name: &str, tail: &str| {
+        evaluate_condition_with_workdir_and_base_dir(
+            &format!("regex_extract('qc.txt', '{name} (\\S+)', 1) {tail}"),
+            &config,
+            &HashMap::new(),
+            Some(dir.path()),
+            None,
+        )
+    };
+    // Exactly one of two complementary gates is open.
+    assert!(ev("rate", ">= config.low") && !ev("rate", "< config.low"));
+    assert!(!ev("rate", ">= config.high") && ev("rate", "< config.high"));
+    assert!(ev("rate", "== 92.7") && ev("rate", "> 92") && ev("rate", "!= 92"));
+    assert!(ev("small", "< 0.01") && ev("small", ""));
+    // A decimal threshold is not cut to 92 for an integer value either.
+    assert!(!ev("count", ">= config.low") && ev("count", "< 92.5"));
+    assert!(ev("count", "== 92.0"));
+    // Integers above 2^53 still compare exactly.
+    assert!(ev("big", "> 9007199254740992") && !ev("big", "== 9007199254740992"));
+    // What is not a finite number keeps every gate closed.
+    assert!(!ev("bad", "> 0") && !ev("bad", "<= 0") && !ev("bad", "!= 0"));
+    assert!(!ev("rate", "> config.nan") && !ev("rate", "!= config.nan"));
+    assert!(!ev("rate", "< inf"));
+}
+
+#[test]
 fn regex_extract_review_hardening_cases() {
     // Issue #312 review regressions: quotes, commas and anchors inside
     // pattern arguments; group-0 strictness; quoted numeric group; gz;
