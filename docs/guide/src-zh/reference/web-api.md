@@ -486,6 +486,8 @@ HTTP/1.1 409 Conflict
 
 成功的 PUT 返回 `200`，带有响应体和**新** `ETag`。省略 `If-Match` 会保留历史上的无条件更新以向后兼容（已存 revision 仍推进，因此后续条件写入者能检测到中间写入）；关心丢失更新的客户端应始终发送它。`POST /api/pipelines/{id}/rollback` 遵循同一契约。格式错误的验证器——非整数、零、负数、弱 `W/"7"` 形式、多令牌列表或 `*`——返回 `400 INVALID_IF_MATCH`，不会被静默忽略。
 
+Web 编辑器是条件写入方：它记录 `GET /api/pipelines/{id}`、`POST /api/pipelines` 和 `PUT /api/pipelines/{id}` 返回的 `ETag`，每次更新都将其作为 `If-Match` 发送，并在每次成功响应后用新的 `ETag` 更新已保存的验证器（未打开已保存流水线的编辑器不发送该头）。`409 PIPELINE_VERSION_CONFLICT` 会在编辑器中显示服务端消息和建议，并提供**重新加载最新版本**操作——重新读取流水线及其当前 `ETag`，使下一次保存以新头为条件，而不是覆盖并发编辑。
+
 ---
 
 ## 执行与运行 {#execution-runs}
@@ -1214,6 +1216,8 @@ GET  /api/share/{token}          # PUBLIC landing payload (no session required)
 `GET /api/share/{token}` 为共享落地页提供数据：流水线身份、DAG 规则顺序、TOML、所有者、过期时间和最近终态运行——令牌本身就是授权。过期链接返回 `410`。读取所有者或最近终态运行时的存储错误返回 `500 DB_ERROR`（`owner: null` / `recent_run: null` 表示行确实不存在，而非读取失败）；源流水线缺失返回 `404`。
 
 `POST .../share` 签发的共享 URL 默认使用 `oxo+http://`（服务器没有原生 TLS），只有 `OXO_FLOW_PUBLIC_URL` 声明公开 HTTPS origin 时才使用 `oxo+https://`；导入端点接受两种方案。覆盖值若自带挂载路径（例如子路径代理后的 `https://flows.example.com/oxo-flow`），会替换本地 `--base-path` 前缀，而不是追加到它后面。
+
+在 SPA 中，未认证的 `POST /api/pipelines/import` 会重定向到 `/login?reason=share-import&next=%2Fshare%2F<token>`：登录后访客回到来源共享落地页，而不是控制台。仅当 `next` 是同源绝对路径（以 `/` 开头，绝不以 `//` 或 `/\` 开头，不含控制字符或协议）时才启用；其他值一律丢弃，登录后落在 `/`。
 
 详情见[协作](../how-to/collaboration.md)。
 

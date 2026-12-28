@@ -830,6 +830,8 @@ the same contract. A malformed validator — non-integer, zero, negative, a
 weak `W/"7"` form, a multi-token list, or `*` — is rejected with
 `400 INVALID_IF_MATCH` rather than silently ignored.
 
+The web editor is a conditional writer: it records the `ETag` returned by `GET /api/pipelines/{id}`, `POST /api/pipelines`, and `PUT /api/pipelines/{id}`, sends it as `If-Match` on every update, and replaces the stored validator with the new `ETag` from each successful response (an editor opened without a saved pipeline omits the header). A `409 PIPELINE_VERSION_CONFLICT` surfaces the server message and suggestion in the editor and offers a **Reload latest** action that re-reads the pipeline and its current `ETag`, so the next save is conditional on the new head instead of overwriting the concurrent edit.
+
 ---
 
 ## Execution & Runs
@@ -2586,6 +2588,8 @@ declares a public HTTPS origin; the import endpoint accepts both schemes.
 An override that carries its own mount path (e.g.
 `https://flows.example.com/oxo-flow` behind a sub-path proxy) replaces the
 local `--base-path` prefix instead of being appended to it.
+
+In the SPA, an unauthenticated `POST /api/pipelines/import` redirects to `/login?reason=share-import&next=%2Fshare%2F<token>`: after signing in, the visitor resumes the share landing page they came from instead of the dashboard. `next` is honored only when it is a same-origin absolute path (leading `/`, never `//` or `/\`, no control characters or scheme); any other value is dropped and the login lands on `/`.
 
 See [Collaboration](../how-to/collaboration.md) for details.
 

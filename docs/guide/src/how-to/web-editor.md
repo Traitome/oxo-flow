@@ -89,7 +89,12 @@ including unsaved hand edits — until **Apply to editor** is clicked;
   editing while a proposal is pending, **Apply** states exactly what changes.
 - An accepted proposal replaces the editor content as one edit; the usual
   debounced validation and (for a saved pipeline) **Save** flow applies
-  afterwards — acceptance does not save or run anything.
+  afterwards — in the editor, acceptance stages the proposal and does not
+  save or run anything (it never creates a second pipeline row).
+- On the standalone `/chat` page (no editor proposal gate) **Accept**
+  validates, saves the pipeline once, and opens it in the editor in update
+  mode (`/editor?pipeline=<id>`), so the next **Save** updates that same
+  row instead of creating a duplicate.
 
 ## Adding a rule from the tool palette
 
