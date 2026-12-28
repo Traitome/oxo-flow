@@ -1047,8 +1047,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "aace001ce8660b8aa3a0b88d9df8450ab65ed0c02e7cdf7c89b877e1038479f6",
-      "target_sha256": "c5776e38f8ac707e9e69f92d1a05341802b3c2d83c268c7afe31de27511b79e0",
+      "source_sha256": "d96e3e1ab56b4bb07407ae67434760ba5f77bf526a09ed997662644d91667e7e",
+      "target_sha256": "da92ff8d4a6beada9230ac896edd092f6ca24c256707a44dbe59d64a9f6a26a1",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1372,8 +1372,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "0a85c8b039176f3a0626f6e3fd7cc5ba4ae2c179acced5b43956c32f50c6542f",
-      "target_sha256": "065f6c3cbfbdd4b09ca144d0a975584dd5558fab56de523b07e16cfea6f9f498",
+      "source_sha256": "21b349c23955ce96fe912621897ad72427de5bd273af7029c558c45d3d737bf0",
+      "target_sha256": "821b6151e49bbff4a0880196f60ce38a53f2bdf8e4721e4b04563d8e9f70881e",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
@@ -1385,8 +1385,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "8bbca57ac9ac991bdc2f0eab4d1208a6d29fe570fd60f9bef3acda7a6f34ac72",
-      "target_sha256": "8276409c83ec43f8a9ceb0ec0de790dd2ef6f47f56e13210730a7c396284bbea",
+      "source_sha256": "d557e6fc629dc1115b2ba17718cd37e67147f918b21f7b83686951141b1fb8c8",
+      "target_sha256": "f8c7394285b4c676e4b5e3064f1fce580a6852916d6e72377377701854227e96",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

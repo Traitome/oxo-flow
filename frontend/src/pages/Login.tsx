@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { KeyRound } from 'lucide-react';
-import { api, describeApiError } from '../api/client';
+import { api, describeApiError, sanitizeNextPath } from '../api/client';
 import { useI18n } from '../context/I18n';
 import { AUTH_CHANGED_EVENT, AUTH_TOKEN_KEY, writeIdentityHint } from '../utils/identityStorage';
 
@@ -43,7 +43,12 @@ export default function Login() {
       // #907 T1: Layout stays mounted across this client-side navigate(), so
       // its mount-time authMe would leave the identity chip stale. Notify it.
       window.dispatchEvent(new Event(AUTH_CHANGED_EVENT));
-      navigate('/');
+      // Issue #1828: resume a same-origin path the 401 redirect carried
+      // (e.g. the share landing page after a signed-out import attempt).
+      // Only a validated app path is honored — anything else lands on `/`.
+      const next = sanitizeNextPath(new URLSearchParams(window.location.search).get('next'));
+      if (next) navigate(next, { replace: true });
+      else navigate('/');
     } catch (err: unknown) {
       setError(describeApiError(err, t('login.failed')));
     } finally {
@@ -74,7 +79,7 @@ export default function Login() {
               autoComplete="current-password"
             />
           </label>
-          {error && <div className="tool-palette-hint error">{error}</div>}
+          {error && <div className="tool-palette-hint error" role="alert">{error}</div>}
           <button className="btn-run" type="submit" disabled={loading || !username.trim() || !password}>
             <KeyRound size={14} /> {loading ? t('login.signingIn') : t('login.submit')}
           </button>

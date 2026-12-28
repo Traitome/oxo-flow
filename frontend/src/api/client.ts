@@ -75,23 +75,85 @@ async function toApiError(res: Response): Promise<ApiError> {
 // session would name an owner the server no longer vouches for. The
 // identity-scoped draft buckets stay put so the same user's unsaved work
 // survives a session expiry and is restored when they sign in again.
-function redirectToLoginOn401(loginReason?: string): never {
+function redirectToLoginOn401(loginReason?: string, nextPath?: string): never {
   const hadToken = !!localStorage.getItem(AUTH_TOKEN_KEY);
   forgetSessionIdentity();
   const reason = hadToken ? 'expired' : (loginReason ?? 'invalid');
-  window.location.assign(`${oxoBase()}/login?reason=${reason}`);
+  // Issue #1828: a caller that knows where the visitor was can hand the
+  // login page a same-origin path to resume. Only a validated app path is
+  // appended — an arbitrary value must never become an open redirect.
+  const safeNext = sanitizeNextPath(nextPath);
+  const nextParam = safeNext ? `&next=${encodeURIComponent(safeNext)}` : '';
+  window.location.assign(`${oxoBase()}/login?reason=${reason}${nextParam}`);
   throw new ApiError('SESSION_EXPIRED', 'Session expired — sign in again');
 }
 
-async function request<T>(url: string, options?: RequestInit, loginReason?: string): Promise<T> {
+/**
+ * Validate a post-login `next` path (issue #1828): same-origin absolute path
+ * only (`/…`, never `//…` or `/\…`, no control chars, no scheme). Anything
+ * else answers null so callers fall back to `/`. Exported for Login.tsx so
+ * the guard is shared, never retyped.
+ */
+export function sanitizeNextPath(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (!raw.startsWith('/') || raw.startsWith('//')) return null;
+  if (raw.includes('\\') || raw.includes('://')) return null;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return null;
+  }
+  return raw;
+}
+
+/**
+ * Reduce an import URL to its SPA landing path (`/share/<token>`) so a 401
+ * during import can return the visitor to the share page (issue #1828).
+ * Accepts `oxo+http(s)://…/share/<token>` and bare `/share/<token>`; anything
+ * else answers undefined (no `next`).
+ */
+function sharePathForImport(url: string): string | undefined {
+  const raw = url.trim();
+  const shareMatch = raw.match(/^\/share\/([^/?#]+)/);
+  if (shareMatch) return `/share/${shareMatch[1]}`;
+  try {
+    const parsed = new URL(raw.replace(/^oxo\+/, ''));
+    const match = parsed.pathname.match(/\/share\/([^/]+)$/);
+    return match ? `/share/${match[1]}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Strip weak/quote wrappers from an ETag header value (`W/"3"` → `3`). */
+function normalizeEtag(header: string | null): string | null {
+  if (!header) return null;
+  const stripped = header.trim().replace(/^W\//, '').replace(/^"|"$/g, '');
+  return stripped || null;
+}
+
+interface ResponseMeta<T> {
+  data: T;
+  etag: string | null;
+}
+
+async function requestWithMeta<T>(
+  url: string,
+  options?: RequestInit,
+  loginReason?: string,
+  loginNext?: string,
+): Promise<ResponseMeta<T>> {
   const headers = authHeaders({ 'Content-Type': 'application/json', ...(options?.headers as Record<string, string> || {}) });
 
   const res = await fetch(apiUrl(url), { ...options, headers });
   if (res.status === 401 && !url.startsWith('/api/auth/')) {
-    redirectToLoginOn401(loginReason);
+    redirectToLoginOn401(loginReason, loginNext);
   }
   if (!res.ok) throw await toApiError(res);
-  return res.json();
+  return { data: await res.json(), etag: normalizeEtag(res.headers.get('ETag')) };
+}
+
+async function request<T>(url: string, options?: RequestInit, loginReason?: string, loginNext?: string): Promise<T> {
+  return (await requestWithMeta<T>(url, options, loginReason, loginNext)).data;
 }
 
 // Streaming POST: same base-path/auth handling as request(), but returns the
@@ -149,6 +211,7 @@ async function download(url: string, signal?: AbortSignal): Promise<Response> {
 
 function get<T>(url: string, signal?: AbortSignal) { return request<T>(url, signal ? { signal } : undefined); }
 function post<T>(url: string, body: unknown, signal?: AbortSignal) { return request<T>(url, { method: 'POST', body: JSON.stringify(body), signal }); }
+function postWithMeta<T>(url: string, body: unknown) { return requestWithMeta<T>(url, { method: 'POST', body: JSON.stringify(body) }); }
 function put<T>(url: string, body: unknown, signal?: AbortSignal) { return request<T>(url, { method: 'PUT', body: JSON.stringify(body), signal }); }
 function del<T>(url: string, signal?: AbortSignal) { return request<T>(url, { method: 'DELETE', signal }); }
 
@@ -161,8 +224,8 @@ export const api = {
   // private get() wrapper instead of a hand-rolled fetch in the page.
   openApiSpec: () => get<Record<string, unknown>>('/api/openapi.json'),
   quota: () => get<QuotaInfo>('/api/quota'),
-  audit: (days = 7, page = 1, perPage = 50) =>
-    get<AuditLogResponse>(`/api/audit?days=${days}&page=${page}&per_page=${perPage}`),
+  audit: (days = 7, page = 1, perPage = 50, signal?: AbortSignal) =>
+    get<AuditLogResponse>(`/api/audit?days=${days}&page=${page}&per_page=${perPage}`, signal),
   updateQuota: (config: { max_concurrent_runs: number; max_total_threads: number; max_total_memory_mb: number; max_runs_per_day: number }) =>
     put<{ updated: boolean; limits: typeof config }>('/api/quota', config),
   listClusters: () => get<ClusterInfo[]>('/api/clusters'),
@@ -203,11 +266,26 @@ export const api = {
   exportPipeline: (id: string, format?: string) => post<{ content: string }>('/api/pipelines/export', { pipeline_id: id, format }),
 
   // ── Pipeline CRUD ──
+  // Optimistic concurrency (issue #1824): the pipeline endpoints answer an
+  // `ETag: "<revision>"`; the `*WithEtag` variants surface it alongside the
+  // body and `updatePipeline` sends `If-Match: "<etag>"` when one is known
+  // (without an ETag the request stays unconditional — last-write-wins).
   createPipeline: (data: { name: string; toml_content: string; version?: string; visibility?: string }) =>
     post<Pipeline>('/api/pipelines', data),
+  createPipelineWithEtag: (data: { name: string; toml_content: string; version?: string; visibility?: string }) =>
+    postWithMeta<Pipeline>('/api/pipelines', data),
   listPipelines: () => get<Pipeline[]>('/api/pipelines'),
   getPipeline: (id: string) => get<Pipeline>(`/api/pipelines/${id}`),
-  updatePipeline: (id: string, data: Record<string, unknown>) => put<Pipeline>(`/api/pipelines/${id}`, data),
+  getPipelineWithEtag: (id: string, signal?: AbortSignal) =>
+    requestWithMeta<Pipeline>(`/api/pipelines/${id}`, signal ? { signal } : undefined),
+  updatePipeline: async (id: string, data: Record<string, unknown>, ifMatch?: string | null): Promise<Pipeline> =>
+    (await api.updatePipelineWithEtag(id, data, ifMatch)).data,
+  updatePipelineWithEtag: (id: string, data: Record<string, unknown>, ifMatch?: string | null) =>
+    requestWithMeta<Pipeline>(`/api/pipelines/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+      ...(ifMatch ? { headers: { 'If-Match': `"${ifMatch.replace(/^"|"$/g, '')}"` } } : {}),
+    }),
   deletePipeline: (id: string) => del<{ deleted: string }>(`/api/pipelines/${id}`),
 
   // ── DAG Editor ──
@@ -368,11 +446,14 @@ export const api = {
       '/api/pipelines/import',
       { method: 'POST', body: JSON.stringify({ url }) },
       'share-import',
+      sharePathForImport(url),
     ),
   shareLanding: (token: string) => get<ShareLanding>(`/api/share/${token}`),
   listRevisions: (id: string) => get<Array<{ id: string; version: string; actor: string; created_at: string }>>(`/api/pipelines/${id}/revisions`),
   getRevision: (id: string, rev: string) => get<{ id: string; version: string; actor: string; toml_content: string }>(`/api/pipelines/${id}/revisions/${rev}`),
   rollbackPipeline: (id: string, revision_id: string) => post<Pipeline>(`/api/pipelines/${id}/rollback`, { revision_id }),
+  rollbackPipelineWithEtag: (id: string, revision_id: string) =>
+    postWithMeta<Pipeline>(`/api/pipelines/${id}/rollback`, { revision_id }),
 
   // ── Webhooks (issue #82 P1-12) ──
   webhookConfig: () => get<{ enabled: boolean; url: string; secret_set: boolean; events: string[]; signature_scheme: string }>('/api/webhook'),

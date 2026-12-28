@@ -27,11 +27,26 @@ export default function Audit() {
   };
 
   useEffect(() => {
+    // Issue #1823: abort the previous query and drop a late response, so a
+    // slow page-N+1 reply cannot overwrite the page the user actually chose.
+    const controller = new AbortController();
+    let active = true;
     api
-      .audit(days, page, perPage)
+      .audit(days, page, perPage, controller.signal)
       // A later success must clear the banner from an earlier failed load.
-      .then((d) => { setData(d); setError(null); })
-      .catch((e: unknown) => setError(describeApiError(e, t('audit.loadFailed'))));
+      .then((d) => {
+        if (!active) return;
+        setData(d);
+        setError(null);
+      })
+      .catch((e: unknown) => {
+        if (!active || (e instanceof DOMException && e.name === 'AbortError')) return;
+        setError(describeApiError(e, t('audit.loadFailed')));
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [days, page, perPage, t]);
 
   const totalPages = useMemo(() => {
@@ -91,7 +106,7 @@ export default function Audit() {
         </button>
       </div>
 
-      {error && <div className="tool-palette-hint error">{error}</div>}
+      {error && <div className="tool-palette-hint error" role="alert">{error}</div>}
 
       <div className="overflow-x">
         <table className="data-table">

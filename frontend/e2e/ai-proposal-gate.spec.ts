@@ -325,3 +325,85 @@ test.describe('AI proposal acceptance gate (UX-05)', () => {
     await expect(page.locator('.cm-content')).not.toContainText('ai_align_v1');
   });
 });
+
+// Issue #1820: the chat bubble's Accept must not persist a pipeline row.
+//  - In the editor (acceptance gate present) Accept stages the proposal and
+//    tells the user to review + Save — no POST /api/pipelines.
+//  - On the standalone /chat route (no gate) Accept creates the pipeline
+//    once and opens it at /editor?pipeline=<id> so the next Save updates that
+//    row instead of creating a duplicate.
+test.describe('Chat bubble Accept persistence (#1820)', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('oxo_editor_mode', 'canvas'));
+  });
+
+  test('editor chat Accept stages the proposal and does not POST /api/pipelines', async ({ page }) => {
+    await mockAi(page, [pipelineReadySSE(V1_TOML)]);
+    let createCalls = 0;
+    await page.route('**/api/pipelines', (route) => {
+      if (route.request().method() === 'POST') createCalls += 1;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ id: 'pl-should-not-exist', name: 'ai-generated-v1', version: '1.0.0', toml_content: V1_TOML, rules_count: 1, visibility: 'private' }),
+      });
+    });
+
+    await page.goto('/editor');
+    await expect(page.locator('.cm-content')).toContainText('fastqc');
+    await openAssistant(page);
+    await sendChat(page, 'Build an alignment pipeline');
+    await expect(page.getByTestId('ai-proposal')).toBeVisible({ timeout: 15_000 });
+
+    // Click the chat bubble's primary Accept action (not the diff panel).
+    const accept = page.locator('.chat-actions').getByRole('button', { name: /Accept/ });
+    await expect(accept).toBeVisible();
+    await accept.click();
+
+    await expect(page.getByText('Staged in the editor — review, then Save to persist.')).toBeVisible({ timeout: 10_000 });
+    expect(createCalls, 'editor Accept must not persist a pipeline row').toBe(0);
+    // The proposal is still staged for review; the editor content is untouched.
+    await expect(page.getByTestId('ai-proposal')).toBeVisible();
+    await expect(page.locator('.cm-content')).not.toContainText('ai_align_v1');
+    await expect(page).toHaveURL(/\/editor(\?|$)/);
+  });
+
+  test('standalone /chat Accept creates one pipeline and opens the editor at ?pipeline=<id>', async ({ page }) => {
+    await mockAi(page, [pipelineReadySSE(V1_TOML)]);
+    const createBodies: Array<{ name?: string; toml_content?: string }> = [];
+    await page.route('**/api/pipelines', (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      createBodies.push(route.request().postDataJSON() as { name?: string; toml_content?: string });
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        headers: { ETag: '"1"' },
+        body: JSON.stringify({
+          id: 'pl-created-1',
+          user_id: 'default',
+          name: 'ai-generated-v1',
+          version: '1.0.0',
+          toml_content: V1_TOML,
+          rules_count: 1,
+          visibility: 'private',
+          created_at: '2026-12-28T00:00:00Z',
+          updated_at: '2026-12-28T00:00:00Z',
+        }),
+      });
+    });
+
+    await page.goto('/chat');
+    await expect(page.locator('textarea.intent-input')).toBeVisible({ timeout: 15_000 });
+    await sendChat(page, 'Build an alignment pipeline');
+    const accept = page.locator('.chat-actions').getByRole('button', { name: /Accept/ });
+    await expect(accept).toBeVisible({ timeout: 15_000 });
+    await accept.click();
+
+    await expect(page).toHaveURL(/\/editor\?pipeline=pl-created-1/);
+    expect(createBodies).toHaveLength(1);
+    expect(createBodies[0].name).toBe('ai-generated-v1');
+    expect(createBodies[0].toml_content).toBe(V1_TOML);
+    // The editor shows the saved pipeline content.
+    await expect(page.locator('.cm-content')).toContainText('ai_align_v1', { timeout: 15_000 });
+  });
+});

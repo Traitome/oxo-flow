@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { ChevronDown, Save, X } from 'lucide-react';
 import Modal from './Modal';
 import { useI18n } from '../context/I18n';
+import { ENV_BACKENDS, isEnvBackend } from '../utils/environmentBackends';
 
 /** The fields the inspector edits; everything else stays in the TOML pane. */
 interface RuleFormState {
@@ -27,8 +28,6 @@ interface RuleFormState {
   log: string;
   benchmark: string;
 }
-
-const ENV_BACKENDS = ['system', 'conda', 'mamba', 'pixi', 'docker', 'singularity', 'venv', 'modules'];
 
 function emptyForm(name: string): RuleFormState {
   return {
@@ -75,7 +74,7 @@ function formFromRule(name: string, rule: Record<string, unknown>): RuleFormStat
   const env = typeof rawEnv === 'string'
     ? (() => {
         const [backend, spec] = rawEnv.split('::');
-        const key = ENV_BACKENDS.includes(backend) ? backend : 'conda';
+        const key = isEnvBackend(backend) ? backend : 'conda';
         const out: Record<string, unknown> = {};
         out[key] = spec || backend || rawEnv;
         return out;

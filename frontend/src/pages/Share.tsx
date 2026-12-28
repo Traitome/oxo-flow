@@ -85,7 +85,7 @@ export default function Share() {
                 <h2 style={{ fontSize: '1.15rem' }}>{state.data.pipeline.name}</h2>
                 <div style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>
                   {t('dashboard.version')} {state.data.pipeline.version}
-                  {' · '}{state.data.pipeline.rules_count} rule{state.data.pipeline.rules_count === 1 ? '' : 's'}
+                  {' · '}{t('share.rulesCount').replace('{{count}}', String(state.data.pipeline.rules_count))}
                   {state.data.owner ? ` · ${t('pipelines.share')} ${state.data.owner}` : ''}
                 </div>
               </div>
@@ -138,7 +138,7 @@ export default function Share() {
       )}
 
       {notice && (
-        <div className={`result-bar ${notice.error ? 'error' : 'success'}`} style={{ marginTop: '0.75rem' }}>
+        <div className={`result-bar ${notice.error ? 'error' : 'success'}`} role={notice.error ? 'alert' : 'status'} style={{ marginTop: '0.75rem' }}>
           {notice.text}
         </div>
       )}

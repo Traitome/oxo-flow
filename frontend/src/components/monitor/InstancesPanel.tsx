@@ -2,6 +2,10 @@ import type { RunInstance } from '../../api/types';
 
 interface InstancesPanelProps {
   instances: RunInstance[] | null;
+  /** Fetch failure (issue #1825) — rendered with a retry instead of the
+   *  empty state, which used to be indistinguishable from a backend error. */
+  error: string | null;
+  onRetry: () => void;
   onlyFailed: boolean;
   setOnlyFailed: (onlyFailed: boolean) => void;
   t: (key: string) => string;
@@ -11,6 +15,8 @@ interface InstancesPanelProps {
 // (issue #82 P1-1). Extracted from MonitorReport.tsx (issue #1490 P3).
 export default function InstancesPanel({
   instances,
+  error,
+  onRetry,
   onlyFailed,
   setOnlyFailed,
   t,
@@ -24,10 +30,19 @@ export default function InstancesPanel({
             {t('monitor.instances.showFailed')}
           </label>
           <span className="muted">
-            {instances === null ? t('monitor.logs.loading') : `${rows.length} ${t('monitor.instances.instance')}${rows.length === 1 ? '' : 's'}`}
+            {instances === null
+              ? t('monitor.instances.loading')
+              : t('monitor.instances.count').replace('{{count}}', String(rows.length))}
           </span>
         </div>
-        {instances === null ? (
+        {error ? (
+          <div className="tool-palette-hint error" role="alert">
+            {error}
+            <button type="button" className="btn-sm" onClick={onRetry} style={{ marginLeft: '0.5rem' }}>
+              {t('common.retry')}
+            </button>
+          </div>
+        ) : instances === null ? (
           <div className="empty-state">{t('monitor.instances.loading')}</div>
         ) : rows.length === 0 ? (
           <div className="empty-state">{t('monitor.instances.empty')}</div>

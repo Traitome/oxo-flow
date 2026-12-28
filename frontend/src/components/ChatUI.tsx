@@ -366,7 +366,7 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
           // of leaving the send button disabled forever.
           ac.abort();
         }
-        const errMsg = e instanceof Error ? e.message : 'Connection error.';
+        const errMsg = e instanceof Error ? e.message : t('chat.connectionError');
         setMessages(prev => prev.map(m =>
           m.id === assistantId ? {
             ...m,
@@ -389,28 +389,35 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
 
   const handleAction = async (action: ChatAction) => {
     if (action.action === 'accept' && action.data) {
-      // Issue #79 P1-10: Accept claimed "saved" without saving anything.
-      // The pipeline is persisted for real, gated by the validation the
-      // backend attached to the pipeline_ready payload.
+      // The validation attached to the pipeline_ready payload gates
+      // acceptance in every context (issue #79 P1-10).
       const data = action.data as { toml_content?: string; validation?: { valid?: boolean } | null };
       if (data.validation && data.validation.valid === false) {
         setMessages(prev => [...prev, { id: uuid(), role: 'system', content: `❌ ${t('chat.validationFailed')}` }]);
         return;
       }
+      const toml = data.toml_content ?? '';
+      const name = toml.match(/name\s*=\s*"([^"]+)"/)?.[1] || 'ai-generated-pipeline';
+      // UX-05 (issue #1147) + #1820: in the editor the host renders an
+      // acceptance gate (the proposal diff), and accepting a proposal is not
+      // saving — it stages the proposal and leaves persistence to the
+      // editor's Save flow. Persisting here created row #1 up front and a
+      // duplicate row #2 on the following Save.
+      if (onPipelineReady) {
+        onPipelineReady(action.data);
+        setMessages(prev => [...prev, { id: uuid(), role: 'system', content: `✅ ${t('chat.staged')}` }]);
+        return;
+      }
+      // Standalone /chat (no gate): Accept persists the pipeline for real and
+      // opens it in the editor in update mode (?pipeline=<id>), so the next
+      // Save updates that row instead of creating a duplicate (#1820).
       try {
-        const toml = data.toml_content ?? '';
-        const name = toml.match(/name\s*=\s*"([^"]+)"/)?.[1] || 'ai-generated-pipeline';
-        await api.createPipeline({ name, toml_content: toml });
-        // UX-05 (issue #1147): when the host renders an acceptance gate (the
-        // editor's proposal diff), the shared session must not be pre-applied
-        // — the editor would restore that content on remount without the user
-        // ever accepting the diff. The gate applies it on explicit Apply.
-        if (!onPipelineReady) session.setPipelineToml(toml);
-        onPipelineReady?.(action.data);
+        const res = await api.createPipeline({ name, toml_content: toml });
+        session.setPipelineToml(toml);
         setMessages(prev => [...prev, { id: uuid(), role: 'system', content: `✅ ${t('chat.saved').replace('{{name}}', name)}` }]);
-        navigate('/editor');
+        navigate(`/editor?pipeline=${encodeURIComponent(res.id)}`);
       } catch (err: unknown) {
-        setMessages(prev => [...prev, { id: uuid(), role: 'system', content: `❌ ${t('chat.saveFailed').replace('{{error}}', describeApiError(err, 'unknown error'))}` }]);
+        setMessages(prev => [...prev, { id: uuid(), role: 'system', content: `❌ ${t('chat.saveFailed').replace('{{error}}', describeApiError(err, t('common.unknownError')))}` }]);
       }
     } else if (action.action === 'regenerate' || action.action === 'retry') {
       // #550: input was cleared on the first send — the button read empty
@@ -459,9 +466,9 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
             <p style={{ fontSize: '0.9rem' }}>{placeholders[context]}</p>
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'center', marginTop: 8 }}>
               {[
-                'RNA-seq paired-end hg38: fastp + STAR + featureCounts + MultiQC',
-                'WGS germline variant calling: bwa-mem2 + samtools + GATK4 HaplotypeCaller',
-                'scRNA-seq CellRanger + Seurat QC pipeline',
+                t('chat.prompt.rnaseq'),
+                t('chat.prompt.wgs'),
+                t('chat.prompt.scrna'),
               ].map((prompt) => (
                 <button
                   key={prompt}
@@ -499,7 +506,9 @@ export default function ChatUI({ context = 'dashboard', onPipelineReady }: ChatU
                   )}
                   {(msg.progress.prompt_tokens > 0 || msg.progress.completion_tokens > 0) && (
                     <span className="chat-progress-meta">
-                      {msg.progress.prompt_tokens.toLocaleString()} + {msg.progress.completion_tokens.toLocaleString()} tok
+                      {t('chat.tokens')
+                        .replace('{{prompt}}', msg.progress.prompt_tokens.toLocaleString())
+                        .replace('{{completion}}', msg.progress.completion_tokens.toLocaleString())}
                     </span>
                   )}
                 </div>

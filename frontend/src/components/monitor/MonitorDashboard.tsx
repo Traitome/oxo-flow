@@ -7,7 +7,9 @@ import { isTerminalRunStatus } from '../../utils/runStatus';
 
 interface MonitorDashboardProps {
   monitorStatus: MonitorStatus | null;
-  runs: RunItem[];
+  /** The selected run row — from the loaded list or the fetched detail when
+   *  the run is outside the loaded page (issue #1815). */
+  selectedRun: RunItem | null;
   dagStatus: DagStatus | null;
   selId: string | null;
   t: (key: string) => string;
@@ -30,7 +32,7 @@ interface MonitorDashboardProps {
 // P3) so the page stays a rendering shell over the state hooks.
 export default function MonitorDashboard({
   monitorStatus,
-  runs,
+  selectedRun,
   dagStatus,
   selId,
   t,
@@ -53,7 +55,6 @@ export default function MonitorDashboard({
     // RB-05 (issue #1112): a terminal run whose remote result pull failed
     // cannot be told apart from a complete one by `status` alone — surface
     // the artifacts-incomplete marker the list endpoint carries.
-    const selectedRun = selId ? runs.find((r) => r.id === selId) : undefined;
     const artifactsIncomplete = selectedRun?.artifacts_incomplete === true;
     const isTerminal = isTerminalRunStatus(selectedRun?.status ?? monitorStatus.overall);
 

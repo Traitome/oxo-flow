@@ -6,9 +6,13 @@ export interface ModalProps {
   /** Called on Escape or backdrop click. */
   onClose: () => void;
   /** id of the element that labels the dialog (aria-labelledby). */
-  labelledBy: string;
+  labelledBy?: string;
+  /** Accessible name when no visible heading has an id (aria-label). */
+  label?: string;
   /** Extra class on the dialog panel (e.g. 'inspector-dialog'). */
   className?: string;
+  /** Inline max-width (px) for wider dialogs (e.g. preview 680). */
+  maxWidth?: number;
   children: React.ReactNode;
 }
 
@@ -19,7 +23,7 @@ export interface ModalProps {
  * focus moves into the dialog on open, Tab/Shift+Tab cycle within it, and
  * focus returns to the previously focused element on close.
  */
-export default function Modal({ onClose, labelledBy, className, children }: ModalProps) {
+export default function Modal({ onClose, labelledBy, label, className, maxWidth, children }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   // Keep the latest onClose without re-running the focus effect (the parent
   // passes an inline closure whose identity changes on every render).
@@ -78,6 +82,8 @@ export default function Modal({ onClose, labelledBy, className, children }: Moda
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
+        aria-label={labelledBy ? undefined : label}
+        style={maxWidth ? { maxWidth } : undefined}
         onClick={(e) => e.stopPropagation()}
       >
         {children}

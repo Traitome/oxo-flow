@@ -4,6 +4,9 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, describeApiError } from '../api/client';
 import ChatUI from '../components/ChatUI';
 import ErrorBoundary from '../components/ErrorBoundary';
+import Modal from '../components/Modal';
+import Tabs from '../components/Tabs';
+import { tabPanelProps } from '../components/tabIds';
 import ToolPalette from '../components/ToolPalette';
 import RuleInspector from '../components/RuleInspector';
 import RunDialog from '../components/RunDialog';
@@ -52,9 +55,9 @@ export default function PipelineEditor() {
   });
 
   const {
-    toml, setToml, dagJson, validation, showErrors, setShowErrors, running, pipelineId,
-    guidedUnsupported, runEdit, connect, disconnect, removeRules, addTool, undo, redo,
-    format, lint, save, run, beginEdit, applyIfCurrent,
+    toml, setToml, dagJson, validation, showErrors, setShowErrors, running, saving, saveConflict,
+    reloadLatest, pipelineId, guidedUnsupported, runEdit, connect, disconnect, removeRules, addTool,
+    undo, redo, format, lint, save, run, beginEdit, applyIfCurrent,
   } = editor;
   const {
     proposals, activeProposal, proposalBatchTotal, stagePipelineProposal,
@@ -135,6 +138,10 @@ export default function PipelineEditor() {
                   await api.rollbackPipeline(savedPipelineId, r.id);
                   const next = await api.getPipeline(savedPipelineId);
                   if (!applyIfCurrent(seq, next.toml_content)) return;
+                  // The rollback created a new revision: refresh the stored
+                  // ETag through the same re-read path as conflict recovery
+                  // so the next save's If-Match matches the new head.
+                  await reloadLatest();
                   api.listRevisions(savedPipelineId).then(setRevisions);
                   session.setRunResult({ message: t('editor.history.rolledBack'), type: 'success' });
                 } catch (err: unknown) {
@@ -324,6 +331,7 @@ export default function PipelineEditor() {
             <button
               className="btn-sm"
               data-testid="guided-save"
+              disabled={saving}
               onClick={() => void save()}
               title={guidedUnsupported.length > 0
                 ? t('editor.guidedSaveRefused').replace('{{features}}', guidedUnsupported.join(', '))
@@ -364,36 +372,23 @@ export default function PipelineEditor() {
       <Suspense fallback={<div className="empty-state">{t('common.loading')}</div>}>
       <div className={`editor-layout ${leftCollapsed ? 'editor-layout--left-collapsed' : ''} ${fullscreen ? 'editor-layout--fullscreen' : ''}`}>
         <div className={`left-rail ${leftCollapsed ? 'left-rail--collapsed' : ''}`}>
-          <div className="left-rail-tabs" role="tablist">
-            <button
-              role="tab"
-              aria-selected={leftTab === 'palette'}
-              className={`left-rail-tab ${leftTab === 'palette' ? 'active' : ''}`}
-              onClick={() => setLeftTab('palette')}
-            >
-              <Blocks size={14} /> {t('editor.tools')}
-            </button>
-            <button
-              role="tab"
-              aria-selected={leftTab === 'assistant'}
-              className={`left-rail-tab ${leftTab === 'assistant' ? 'active' : ''}`}
-              onClick={() => setLeftTab('assistant')}
-            >
-              <Wand2 size={14} /> {t('editor.assistant')}
-            </button>
-            <button
-              role="tab"
-              aria-selected={leftTab === 'history'}
-              className={`left-rail-tab ${leftTab === 'history' ? 'active' : ''}`}
-              onClick={() => {
-                setLeftTab('history');
-                setRevisions(null);
-              }}
-            >
-              <History size={14} /> {t('editor.history')}
-            </button>
-          </div>
-          <div className="left-rail-body">
+          <Tabs
+            tabs={[
+              { key: 'palette', label: <><Blocks size={14} /> <span>{t('editor.tools')}</span></> },
+              { key: 'assistant', label: <><Wand2 size={14} /> <span>{t('editor.assistant')}</span></> },
+              { key: 'history', label: <><History size={14} /> <span>{t('editor.history')}</span></> },
+            ]}
+            active={leftTab}
+            onChange={(key) => {
+              setLeftTab(key as typeof leftTab);
+              if (key === 'history') setRevisions(null);
+            }}
+            ariaLabel={t('editor.leftTabs.label')}
+            idPrefix="editor-left"
+            className="left-rail-tabs"
+            tabClassName={(isActive) => `left-rail-tab ${isActive ? 'active' : ''}`}
+          />
+          <div className="left-rail-body" {...tabPanelProps('editor-left', leftTab)}>
             {leftTab === 'palette' ? (
               <ToolPalette onAddTool={addTool} />
             ) : leftTab === 'history' ? (
@@ -482,7 +477,7 @@ export default function PipelineEditor() {
                       : ` ${t('editor.validation.errors').replace('{{count}}', String(validation.errors.length))}`}
                 </button>
               )}
-              <button onClick={() => void save()} className="btn-sm" style={{ background: 'transparent', border: '1px solid var(--color-border)' }}>
+              <button onClick={() => void save()} disabled={saving} className="btn-sm" style={{ background: 'transparent', border: '1px solid var(--color-border)' }}>
                 <Save size={14} /> {t('editor.save')}
               </button>
               <button onClick={() => setShowRunDialog(true)} disabled={running || !validation?.valid} className="btn-run">
@@ -532,13 +527,27 @@ export default function PipelineEditor() {
       )}
 
       {session.state.lastRunResult && (
-        <div
-          className={`result-bar ${session.state.lastRunResult.type}`}
-          style={{ cursor: 'pointer' }}
-          onClick={() => session.setRunResult(null)}
-        >
-          {session.state.lastRunResult.message}
-          <span style={{ marginLeft: 'auto', fontSize: '0.7rem', opacity: 0.7 }}>{t('common.dismiss')}</span>
+        <div className={`result-bar ${session.state.lastRunResult.type}`}>
+          <span style={{ whiteSpace: 'pre-line', flex: 1 }}>{session.state.lastRunResult.message}</span>
+          {saveConflict && (
+            <button
+              type="button"
+              className="btn-sm"
+              data-testid="editor-reload-latest"
+              onClick={() => void reloadLatest()}
+            >
+              {t('editor.reloadLatest')}
+            </button>
+          )}
+          <button
+            type="button"
+            className="result-bar-dismiss"
+            onClick={() => session.setRunResult(null)}
+            aria-label={t('common.dismiss')}
+            title={t('common.dismiss')}
+          >
+            {t('common.dismiss')}
+          </button>
         </div>
       )}
 
@@ -563,10 +572,9 @@ export default function PipelineEditor() {
       )}
 
       {showDataModal && (
-        <div className="modal-overlay" onClick={closeDataModal}>
-          <div className="modal-dialog" style={{ maxWidth: 640 }} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t('editor.data.title')}>
+        <Modal onClose={closeDataModal} labelledBy="data-modal-title" maxWidth={640}>
             <div className="inspector-header" style={{ padding: '0 0 10px 0', marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>{t('editor.data.title')}</h3>
+              <h3 id="data-modal-title" style={{ margin: 0 }}>{t('editor.data.title')}</h3>
               <button className="btn-sm" onClick={closeDataModal} aria-label={t('common.close')}><X size={14} /></button>
             </div>
             <div className="pill-bar">
@@ -686,15 +694,13 @@ export default function PipelineEditor() {
                 )}
               </div>
             )}
-          </div>
-        </div>
+        </Modal>
       )}
 
       {showEngineModal && (
-        <div className="modal-overlay" onClick={closeEngineModal}>
-          <div className="modal-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={t('editor.engineGuard.title')}>
+        <Modal onClose={closeEngineModal} labelledBy="engine-modal-title">
             <div className="inspector-header" style={{ padding: '0 0 10px 0', marginBottom: 10 }}>
-              <h3 style={{ margin: 0 }}>{t('editor.engineGuard.title')}</h3>
+              <h3 id="engine-modal-title" style={{ margin: 0 }}>{t('editor.engineGuard.title')}</h3>
               <button className="btn-sm" onClick={closeEngineModal} aria-label={t('common.close')}><X size={14} /></button>
             </div>
             <div className="inspector-body" style={{ padding: 0 }}>
@@ -727,8 +733,7 @@ export default function PipelineEditor() {
                 <Shield size={14} /> {t('editor.engineGuard.apply')}
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

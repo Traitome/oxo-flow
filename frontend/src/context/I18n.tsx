@@ -4,7 +4,7 @@
 // Simplified Chinese. Domain content (workflow TOML, tool names) stays in
 // English — it is the lingua franca of bioinformatics pipelines.
 
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 
 export type Lang = 'en' | 'zh';
@@ -522,6 +522,7 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     'apiDocs.specLink': 'Spec available at',
     'apiDocs.searchPlaceholder': 'Search endpoints...',
     'apiDocs.allDomains': 'All Domains',
+    'apiDocs.domainFilter': 'Filter by domain',
     'apiDocs.empty': 'No endpoints match',
     'apiDocs.rawSpec': 'Raw OpenAPI Spec',
     'monitor.title': 'Monitor & Reports',
@@ -793,6 +794,49 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     'identity.unconfirmedKept': 'Your saved work is kept — it returns as soon as the server confirms your account.',
     'identity.retry': 'Retry',
     'identity.signInAgain': 'Sign in again',
+    // Wave 9b (#1813-#1831): localization gaps
+    'chat.staged': 'Staged in the editor — review, then Save to persist.',
+    'chat.connectionError': 'Connection error.',
+    'chat.prompt.rnaseq': 'RNA-seq paired-end hg38: fastp + STAR + featureCounts + MultiQC',
+    'chat.prompt.wgs': 'WGS germline variant calling: bwa-mem2 + samtools + GATK4 HaplotypeCaller',
+    'chat.prompt.scrna': 'scRNA-seq CellRanger + Seurat QC pipeline',
+    'chat.tokens': '{{prompt}} + {{completion}} tok',
+    'monitor.loadMoreLoading': 'Loading older runs…',
+    'monitor.loadMoreFailed': 'Failed to load older runs',
+    'monitor.runsLoadFailed': 'Failed to load runs',
+    'monitor.logs.loadFailed': 'Failed to load logs',
+    'monitor.instances.loadFailed': 'Failed to load instances',
+    'monitor.instances.count': 'Instances: {{count}}',
+    'monitor.environmentUnknown': 'unknown',
+    'monitor.tabs.label': 'Run sections',
+    'monitor.aiExplainRunHint': 'One AI explanation covers every failed rule in this run (run-level).',
+    'editor.tomlLabel': 'Workflow TOML',
+    'editor.crashBanner': 'Editor extension crashed ({{count}} times). Editing still works, but highlighting or autocompletion may be degraded — switch modes or reload to fully reset.',
+    'editor.saveConflict': 'Save conflict — the pipeline changed on the server',
+    'editor.reloadLatest': 'Reload latest',
+    'editor.reloaded': 'Reloaded the latest pipeline content from the server',
+    'editor.reloadFailed': 'Reload failed',
+    'editor.leftTabs.label': 'Editor panels',
+    'settings.ai.statusUnknown': 'unknown',
+    'settings.ai.statusDefault': 'default',
+    'pipelines.allCount': 'All ({{count}})',
+    'pipelines.customCategory': 'Custom',
+    'pipelines.savedFromTemplate': 'Saved from pipeline {{name}} (v{{version}})',
+    'pipelines.importLabel': 'Share URL',
+    'pipelines.tabs.label': 'Pipeline views',
+    'share.rulesCount': '{{count}} rules',
+    'clusters.clearProbe': 'Clear',
+    'clusters.schedulerAuto': 'auto',
+    'dashboard.loadFailed.health': 'Failed to load server health',
+    'dashboard.loadFailed.system': 'Failed to load system info',
+    'dashboard.loadFailed.metrics': 'Failed to load metrics',
+    'dashboard.loadFailed.runs': 'Failed to load runs',
+    'dashboard.loadFailed.activeRuns': 'Failed to load active runs',
+    'dashboard.loadFailed.templates': 'Failed to load templates',
+    'dashboard.lifecycleRegion': 'Workflow Lifecycle',
+    'common.retry': 'Retry',
+    'common.retryHint': 'Click to retry',
+    'common.remote': 'remote',
   },
   zh: {
     'nav.dashboard': '仪表盘',
@@ -1302,6 +1346,7 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     'apiDocs.specLink': '规范地址：',
     'apiDocs.searchPlaceholder': '搜索端点…',
     'apiDocs.allDomains': '所有领域',
+    'apiDocs.domainFilter': '按领域筛选',
     'apiDocs.empty': '没有匹配的端点',
     'apiDocs.rawSpec': '原始 OpenAPI 规范',
     'monitor.title': '监控与报告',
@@ -1571,6 +1616,49 @@ const TRANSLATIONS: Record<Lang, Record<string, string>> = {
     'identity.unconfirmedKept': '已保存的内容会保留 — 服务器确认你的账户后会立即恢复。',
     'identity.retry': '重试',
     'identity.signInAgain': '重新登录',
+    // Wave 9b (#1813-#1831): localization gaps
+    'chat.staged': '已载入编辑器 — 请检查后点击保存',
+    'chat.connectionError': '连接错误。',
+    'chat.prompt.rnaseq': 'RNA-seq 双端 hg38：fastp + STAR + featureCounts + MultiQC',
+    'chat.prompt.wgs': 'WGS 胚系变异检测：bwa-mem2 + samtools + GATK4 HaplotypeCaller',
+    'chat.prompt.scrna': 'scRNA-seq CellRanger + Seurat 质控流程',
+    'chat.tokens': '{{prompt}} + {{completion}} 词元',
+    'monitor.loadMoreLoading': '正在加载更早的运行…',
+    'monitor.loadMoreFailed': '加载更早的运行失败',
+    'monitor.runsLoadFailed': '加载运行列表失败',
+    'monitor.logs.loadFailed': '加载日志失败',
+    'monitor.instances.loadFailed': '加载实例失败',
+    'monitor.instances.count': '实例：{{count}}',
+    'monitor.environmentUnknown': '未知',
+    'monitor.tabs.label': '运行分区',
+    'monitor.aiExplainRunHint': '一次 AI 解释涵盖本次运行的全部失败规则（运行级）。',
+    'editor.tomlLabel': '流程 TOML',
+    'editor.crashBanner': '编辑器扩展已崩溃（{{count}} 次）。编辑仍可继续，但高亮或自动补全可能降级 — 请切换模式或重新加载以完全重置。',
+    'editor.saveConflict': '保存冲突 — 服务端上的流程已被修改',
+    'editor.reloadLatest': '重新加载最新版本',
+    'editor.reloaded': '已从服务器重新加载最新的流程内容',
+    'editor.reloadFailed': '重新加载失败',
+    'editor.leftTabs.label': '编辑器面板',
+    'settings.ai.statusUnknown': '未知',
+    'settings.ai.statusDefault': '默认',
+    'pipelines.allCount': '全部 ({{count}})',
+    'pipelines.customCategory': '自定义',
+    'pipelines.savedFromTemplate': '保存自流程 {{name}}（v{{version}}）',
+    'pipelines.importLabel': '分享 URL',
+    'pipelines.tabs.label': '流程视图',
+    'share.rulesCount': '{{count}} 条规则',
+    'clusters.clearProbe': '清除',
+    'clusters.schedulerAuto': '自动',
+    'dashboard.loadFailed.health': '加载服务器健康状态失败',
+    'dashboard.loadFailed.system': '加载系统信息失败',
+    'dashboard.loadFailed.metrics': '加载运行指标失败',
+    'dashboard.loadFailed.runs': '加载运行列表失败',
+    'dashboard.loadFailed.activeRuns': '加载活跃运行数失败',
+    'dashboard.loadFailed.templates': '加载模板失败',
+    'dashboard.lifecycleRegion': '工作流生命周期',
+    'common.retry': '重试',
+    'common.retryHint': '点击重试',
+    'common.remote': '远端',
   },
 };
 
@@ -1604,6 +1692,12 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(LANG_STORAGE_KEY, next);
     setLangState(next);
   }, []);
+
+  // Issue #1819: keep <html lang> in sync with the active locale (screen
+  // readers and browser hyphenation rely on it; it lived at "en" forever).
+  useEffect(() => {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  }, [lang]);
 
   const value = useMemo<I18nValue>(() => {
     const t = (key: string) => TRANSLATIONS[lang][key] ?? key;

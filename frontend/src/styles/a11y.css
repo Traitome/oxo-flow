@@ -81,3 +81,10 @@
   border-color: var(--color-primary-hover);
   color: var(--color-bg);
 }
+
+/* Chat context tag (issue #1830 route scan): --color-primary on
+   --color-primary-light measured 3.79:1 in the dark palette; the hover shade
+   measures 4.79:1 there and 6.89:1 in light. */
+.chat-context-tag {
+  color: var(--color-primary-hover);
+}

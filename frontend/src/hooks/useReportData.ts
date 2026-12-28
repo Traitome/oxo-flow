@@ -6,6 +6,7 @@ import type {
   DryRunPreview,
   MonitorStatus,
   ReportData,
+  RunDetail,
   RunInstance,
   RunItem,
 } from '../api/types';
@@ -33,7 +34,8 @@ interface UseReportDataOptions {
   runId: string | undefined;
   session: ReportSessionBridge;
   t: (key: string) => string;
-  /** Active tab; only the monitor tab keeps the 5s fallback poll running. */
+  /** Active tab; the fallback poll runs at 5 s on the monitor tab and at a
+   *  slower cadence elsewhere. */
   tab: MonitorTab;
   /** Reset per-run UI state (tab, collapsed alerts) when a selection starts. */
   onSelectionStart?: () => void;
@@ -46,16 +48,33 @@ export interface ReportDataResult {
   runs: RunItem[];
   nextCursor: string | null;
   selId: string | null;
+  /**
+   * Monotonic selection token (issue #1813): bumped on every selection so
+   * consumers can bind async results (verification, Q&A, AI explain) to the
+   * run they were produced for. Display-time check: `stored.token ===
+   * selectionToken`; late-response check: `isCurrentSelection(token)`.
+   */
+  selectionToken: number;
+  isCurrentSelection: (token: number) => boolean;
   monitorStatus: MonitorStatus | null;
   reportData: ReportData | null;
   dagStatus: DagStatus | null;
   diagnostics: Diagnostics | null;
   preview: DryRunPreview | null;
+  /** The selected run row: from the loaded list, or from `GET /api/runs/:id`
+   *  when the run is not in the loaded page (deep link to an older run). */
+  selectedRun: RunItem | null;
   logs: string | null;
   setLogs: (logs: string | null) => void;
+  logsError: string | null;
+  reloadLogs: () => void;
   instances: RunInstance[] | null;
+  instancesError: string | null;
+  reloadInstances: () => void;
   actionError: string | null;
   setActionError: (message: string | null) => void;
+  /** True while a "Load more" page request is in flight (#1815). */
+  loadingMore: boolean;
   refreshRuns: () => Promise<void>;
   loadMoreRuns: () => Promise<void>;
   pause: () => Promise<void>;
@@ -66,9 +85,46 @@ export interface ReportDataResult {
   clean: () => Promise<void>;
 }
 
+// Run-list paging (issue #1815): the endpoint caps one response at 500 rows
+// and defaults to 100. Refreshes request enough to cover what is loaded so a
+// refresh never collapses the list back to page 1.
+const RUNS_REFRESH_MIN_LIMIT = 100;
+const RUNS_MAX_LIMIT = 500;
+// SSE reconnect (issue #1825): capped exponential backoff with jitter; never
+// gives up while the page is mounted (the poll covers a dead stream).
+const SSE_BACKOFF_BASE_MS = 1000;
+const SSE_BACKOFF_MAX_MS = 30000;
+const SSE_BACKOFF_JITTER_MS = 500;
+const SSE_BACKOFF_MAX_EXPONENT = 5;
+// Fallback status poll: 5 s while the Monitor tab is visible, slower elsewhere
+// so a dead SSE stream degrades to polling instead of silence.
+const POLL_MS_MONITOR_TAB = 5000;
+const POLL_MS_OTHER_TABS = 15000;
+
+/** Merge a refreshed page with already-loaded rows (issue #1815): dedupe by
+ *  id, refreshed rows first, any already-loaded tail the refreshed page did
+ *  not cover appended after them. A null refresh cursor means the server's
+ *  walk reached the end, so rows missing from the refreshed page are gone
+ *  and the refreshed page IS the complete list. */
+function mergeRefreshedRuns(
+  loaded: RunItem[],
+  refreshed: RunItem[],
+  refreshedNextCursor: string | null,
+): { runs: RunItem[]; nextCursor: string | null } {
+  if (refreshedNextCursor === null) {
+    return { runs: refreshed, nextCursor: null };
+  }
+  const seen = new Set(refreshed.map((r) => r.id));
+  const tail = loaded.filter((r) => !seen.has(r.id));
+  return {
+    runs: tail.length > 0 ? [...refreshed, ...tail] : refreshed,
+    nextCursor: refreshedNextCursor,
+  };
+}
+
 /**
  * The monitor's report-fetch / refresh state machine: run list, URL-owned
- * selection, the five detail panes, the SSE stream with its 5s fallback poll,
+ * selection, the five detail panes, the SSE stream with its fallback poll,
  * per-tab logs/instances loaders, and the run lifecycle actions. Extracted
  * verbatim from MonitorReport.tsx (issue #1490 P3) — every fetch, sequence
  * guard, abort and reconnect follows the original logic.
@@ -78,20 +134,26 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
   const { setActiveRunId, setChatContext } = session;
 
   const [runs, setRuns] = useState<RunItem[]>([]);
-  // Cursor for the next page of /api/runs (the endpoint caps one response at
-  // 100 rows); null means the loaded list is complete.
+  // Cursor for the next page of /api/runs; null means the loaded list is
+  // complete.
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [selId, setSelId] = useState<string | null>(null);
+  const [selectionToken, setSelectionToken] = useState(0);
   const [monitorStatus, setMonitorStatus] = useState<MonitorStatus | null>(null);
   const [reportData, setReportData] = useState<ReportData | null>(null);
   const [dagStatus, setDagStatus] = useState<DagStatus | null>(null);
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
   const [preview, setPreview] = useState<DryRunPreview | null>(null);
+  // Deep-link fallback for the selected run's list-row fields (#1815).
+  const [selectedDetail, setSelectedDetail] = useState<{ id: string; detail: RunDetail | null } | null>(null);
   // #549: destructive-action failures used to vanish — the user believed a
   // failed cancel/clean had succeeded.
   const [actionError, setActionError] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [logs, setLogs] = useState<string | null>(null);
+  const [logsError, setLogsError] = useState<string | null>(null);
   const [instances, setInstances] = useState<RunInstance[] | null>(null);
+  const [instancesError, setInstancesError] = useState<string | null>(null);
 
   // The session object gets a new identity on every session-state update
   // (chat messages included). Callbacks and the SSE effect therefore read
@@ -111,11 +173,25 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
   const runsRef = useRef<RunItem[]>([]);
   useEffect(() => { runsRef.current = runs; }, [runs]);
 
+  // Current tab read through a ref: the SSE effect must not tear down and
+  // re-subscribe on tab switches (issue #1825); the poll reads it per tick.
+  const tabRef = useRef<MonitorTab>(tab);
+  useEffect(() => { tabRef.current = tab; }, [tab]);
+
+  // Latest translator, read by long-lived callbacks (SSE / poll / list).
+  const tRef = useRef(t);
+  useEffect(() => { tRef.current = t; }, [t]);
+
   // Monotonic selection sequence + abort: a slow response for run A must
   // never overwrite the state of run B (same pattern as the editor's
   // editSeq), and a new selection aborts the previous one in flight.
   const selectSeq = useRef(0);
   const selectAbort = useRef<AbortController | null>(null);
+  const isCurrentSelection = useCallback((token: number) => token === selectSeq.current, []);
+
+  // Single-flight guards for the run-list mutators (issue #1815).
+  const refreshRunsRef = useRef<() => Promise<void>>(async () => {});
+  const loadingMoreRef = useRef(false);
 
   // The five detail panes, fetched together: both the selection and the SSE
   // terminal-event refetch (#577) go through this loader, so a run that
@@ -145,21 +221,36 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
       (r) => r.status === 'rejected' && !isAbortError(r.reason),
     );
     if (failure) {
-      setActionError(describeApiError((failure as PromiseRejectedResult).reason, t('monitor.detailLoadFailed')));
+      setActionError(describeApiError((failure as PromiseRejectedResult).reason, tRef.current('monitor.detailLoadFailed')));
     }
-  }, [t]);
+  }, []);
+
+  const reloadLogs = useCallback(() => {
+    setLogsError(null);
+    setLogs(null);
+  }, []);
+
+  const reloadInstances = useCallback(() => {
+    setInstancesError(null);
+    setInstances(null);
+  }, []);
 
   const selectRun = useCallback(async (id: string) => {
     selectAbort.current?.abort();
     const ctrl = new AbortController();
     selectAbort.current = ctrl;
     selectSeq.current += 1;
+    const token = selectSeq.current;
+    setSelectionToken(token);
     setSelId(id);
     onSelectionStart?.();
     // Per-run data must not leak across selections: the null-guarded log and
     // instance loaders would otherwise keep showing run A's content for run B.
     setLogs(null);
+    setLogsError(null);
     setInstances(null);
+    setInstancesError(null);
+    setSelectedDetail(null);
     // Selecting a historical run must not light the sidebar's "active run"
     // dot: only a run the list still reports as live is the active one
     // (issue #1040 B5). An unknown id (deep link) is kept and re-validated
@@ -168,9 +259,11 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
     setActiveRunId(known && isTerminalRunStatus(known.status) ? null : id);
     setChatContext('monitor');
     await fetchDetail(id, ctrl.signal);
-    // A row click means the user wants the detail — bring it into view
-    // instead of leaving it below a long list (issue #79 P2).
-    onDetailReady?.();
+    if (token === selectSeq.current) {
+      // A row click means the user wants the detail — bring it into view
+      // instead of leaving it below a long list (issue #79 P2).
+      onDetailReady?.();
+    }
   }, [fetchDetail, onSelectionStart, onDetailReady, setActiveRunId, setChatContext]);
 
   // Abort in-flight detail loads when the page unmounts.
@@ -189,10 +282,15 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
   }, [runId, selectRun, selId]);
 
   const refreshRuns = useCallback(async () => {
+    const loadedCount = runsRef.current.length;
+    const limit = Math.min(RUNS_MAX_LIMIT, Math.max(RUNS_REFRESH_MIN_LIMIT, loadedCount));
     try {
-      const page = await api.listRuns();
-      setRuns(page.items);
-      setNextCursor(page.next_cursor);
+      const page = await api.listRuns({ limit });
+      // Merge rather than replace (issue #1815): rows loaded beyond the
+      // refreshed page (e.g. past the 500 cap) stay in the list, deduped.
+      const merged = mergeRefreshedRuns(runsRef.current, page.items, page.next_cursor);
+      setRuns(merged.runs);
+      setNextCursor(merged.nextCursor);
       // The list is the cheapest "is my run still going?" oracle: once the
       // tracked run reports a terminal status, the sidebar dot must drop —
       // including when the refreshed list contains no active runs at all
@@ -201,46 +299,88 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
       if (active && page.items.some((r) => r.id === active && isTerminalRunStatus(r.status))) {
         setActiveRunIdRef.current(null);
       }
-    } catch { /* keep the previous list on a failed refresh */ }
+    } catch (err: unknown) {
+      // Keep the previous list on a failed refresh, but say so through the
+      // shared action banner (issue #1815: a failed manual refresh used to
+      // fail silently).
+      setActionError(describeApiError(err, tRef.current('monitor.runsLoadFailed')));
+    }
   }, []);
+  useEffect(() => { refreshRunsRef.current = refreshRuns; }, [refreshRuns]);
 
-  const loadMoreRuns = async () => {
-    if (!nextCursor) return;
+  const loadMoreRuns = useCallback(async () => {
+    if (!nextCursor || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
     try {
-      const page = await api.listRuns({ cursor: nextCursor });
-      setRuns((prev) => [...prev, ...page.items]);
+      const page = await api.listRuns({ cursor: nextCursor, limit: RUNS_MAX_LIMIT });
+      setRuns((prev) => {
+        const seen = new Set(prev.map((r) => r.id));
+        return [...prev, ...page.items.filter((r) => !seen.has(r.id))];
+      });
       setNextCursor(page.next_cursor);
-    } catch { /* keep the loaded pages */ }
-  };
+    } catch (err: unknown) {
+      setActionError(describeApiError(err, tRef.current('monitor.loadMoreFailed')));
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [nextCursor]);
 
   useEffect(() => {
     // Initial page only; the refresh button and SSE handler call refreshRuns.
     api
       .listRuns()
       .then((page) => { setRuns(page.items); setNextCursor(page.next_cursor); })
-      .catch(() => { /* leave the list empty */ });
+      .catch((err: unknown) => {
+        setActionError(describeApiError(err, tRef.current('monitor.runsLoadFailed')));
+      });
   }, []);
 
-  // Update monitor status in real-time via SSE; the 5s fallback poll only
-  // runs while the monitor tab is actually visible. The stream authenticates
-  // with a one-time ticket minted per connection (#522): on error (expired
-  // ticket, dropped socket) the stream is closed and recreated with a FRESH
-  // ticket — an expired credential used to kill live updates silently.
+  // Deep link to a run outside the loaded page (issue #1815): the header and
+  // MonitorDashboard read the loaded detail instead of "unknown" / "-".
+  useEffect(() => {
+    if (!selId || runs.some((r) => r.id === selId)) return;
+    const seq = selectSeq.current;
+    let cancelled = false;
+    api
+      .getRun(selId)
+      .then((detail) => {
+        if (cancelled || seq !== selectSeq.current) return;
+        setSelectedDetail({ id: selId, detail });
+      })
+      .catch(() => { /* the row fields stay unknown; other panes still load */ });
+    return () => { cancelled = true; };
+  }, [selId, runs]);
+
+  // Update monitor status in real-time via SSE; the fallback poll (below)
+  // runs on every tab — 5 s on the monitor tab, slower elsewhere — so a dead
+  // stream degrades to polling instead of silence (issue #1825). The stream
+  // authenticates with a one-time ticket minted per connection (#522): on
+  // error (expired ticket, dropped socket) the stream is closed and recreated
+  // with a FRESH ticket — an expired credential used to kill live updates
+  // silently. Reconnection uses capped exponential backoff with jitter and
+  // never gives up while the page is mounted.
   useEffect(() => {
     if (!selId) return;
     let closed = false;
     let es: EventSource | null = null;
     let reconnectTimer: number | undefined;
     let attempts = 0;
-    const MAX_RECONNECTS = 5;
+
+    const reconnectDelay = () =>
+      Math.min(SSE_BACKOFF_MAX_MS, SSE_BACKOFF_BASE_MS * 2 ** Math.min(attempts, SSE_BACKOFF_MAX_EXPONENT))
+      + Math.random() * SSE_BACKOFF_JITTER_MS;
 
     const connect = async () => {
       if (closed) return;
       try {
         es = await createEventSource();
       } catch {
-        // Ticket minting failed (e.g. 401 with an expired session) — leave
-        // the 5s poll as the fallback instead of spinning.
+        // Ticket minting failed (e.g. 401 with an expired session) — retry
+        // with backoff while the poll keeps status fresh.
+        attempts += 1;
+        reconnectTimer = window.setTimeout(() => void connect(), reconnectDelay());
         return;
       }
       // Cleanup may have run while the ticket POST was in flight (closed
@@ -260,8 +400,7 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
         es = null;
         if (closed) return;
         attempts += 1;
-        if (attempts > MAX_RECONNECTS) return;
-        reconnectTimer = window.setTimeout(() => void connect(), 2000 * attempts);
+        reconnectTimer = window.setTimeout(() => void connect(), reconnectDelay());
       };
       es.onmessage = (evt) => {
         try {
@@ -272,9 +411,11 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
           // same path terminal events use, instead of showing stale status
           // until the next manual action.
           if (event.type === 'lagged') {
-            void refreshRuns();
+            void refreshRunsRef.current();
             setLogs(null);
+            setLogsError(null);
             setInstances(null);
+            setInstancesError(null);
             selectAbort.current?.abort();
             const ctrl = new AbortController();
             selectAbort.current = ctrl;
@@ -318,9 +459,11 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
               ) {
                 if (activeRunIdRef.current === selId) setActiveRunIdRef.current(null);
               }
-              void refreshRuns();
+              void refreshRunsRef.current();
               setLogs(null);
+              setLogsError(null);
               setInstances(null);
+              setInstancesError(null);
               selectAbort.current?.abort();
               const ctrl = new AbortController();
               selectAbort.current = ctrl;
@@ -332,25 +475,36 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
     };
     void connect();
 
-    const interval = tab === 'monitor'
-      ? setInterval(async () => {
-          // Same seq guard as fetchDetail: a slow poll for run A must not
-          // overwrite the state of a newer selection (issue #547 pattern).
-          const seq = selectSeq.current;
-          try {
-            const status = await api.aiStatus(selId);
-            if (seq === selectSeq.current) setMonitorStatus(status);
-          } catch { /* ignore */ }
-        }, 5000)
-      : null;
-
     return () => {
       closed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
-      if (interval) clearInterval(interval);
       es?.close();
     };
-  }, [selId, tab, refreshRuns, fetchDetail]);
+  }, [selId, fetchDetail]);
+
+  // Fallback status poll (issue #1825): decoupled from the SSE subscription
+  // and runs on every tab — 5 s while the monitor tab is visible, slower on
+  // the other tabs — so a dead stream still refreshes the header.
+  useEffect(() => {
+    if (!selId) return;
+    let timer: number | undefined;
+    let cancelled = false;
+    const tick = async () => {
+      const seq = selectSeq.current;
+      try {
+        const status = await api.aiStatus(selId);
+        if (!cancelled && seq === selectSeq.current) setMonitorStatus(status);
+      } catch { /* keep the last status; the next tick retries */ }
+      if (cancelled) return;
+      const delay = tabRef.current === 'monitor' ? POLL_MS_MONITOR_TAB : POLL_MS_OTHER_TABS;
+      timer = window.setTimeout(() => void tick(), delay);
+    };
+    timer = window.setTimeout(() => void tick(), tabRef.current === 'monitor' ? POLL_MS_MONITOR_TAB : POLL_MS_OTHER_TABS);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [selId]);
 
   const pause = useCallback(async () => {
     if (!selId) return;
@@ -396,7 +550,7 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
     try {
       await api.cancelRun(selId);
       setActionError(null);
-      void refreshRuns();
+      void refreshRunsRef.current();
       const s = await api.aiStatus(selId);
       setMonitorStatus(s);
     } catch (err: unknown) {
@@ -404,7 +558,7 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
       // visible — silence read as success.
       setActionError(describeApiError(err, t('common.unknownError')));
     }
-  }, [selId, t, refreshRuns]);
+  }, [selId, t]);
 
   const resumeCheckpoint = useCallback(async () => {
     if (!selId) return;
@@ -424,56 +578,73 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
     try {
       await api.cleanRun(selId);
       setActionError(null);
-      void refreshRuns();
+      void refreshRunsRef.current();
     } catch (err: unknown) {
       setActionError(describeApiError(err, t('common.unknownError')));
     }
-  }, [selId, t, refreshRuns]);
+  }, [selId, t]);
 
   // ── Logs ── (issue #82 P0-7: the raw execution.log with search,
   // per-rule filtering, failure highlighting, and download)
   // #547: the multi-MB log response must not land under a newer
   // selection — check selectSeq before setState, exactly like the
-  // Promise.allSettled loader above.
+  // Promise.allSettled loader above. #1825: a failure sets logsError and
+  // leaves logs null (never the "" empty state).
   useEffect(() => {
-    if (tab === 'logs' && selId && logs === null) {
+    if (tab === 'logs' && selId && logs === null && !logsError) {
       const seq = selectSeq.current;
       api.getRunLogs(selId).then((text) => {
         if (seq === selectSeq.current) setLogs(text);
-      }).catch(() => {
-        if (seq === selectSeq.current) setLogs('');
+      }).catch((err: unknown) => {
+        if (seq !== selectSeq.current) return;
+        if (isAbortError(err)) return;
+        setLogsError(describeApiError(err, t('monitor.logs.loadFailed')));
       });
     }
-  }, [tab, selId, logs]);
+  }, [tab, selId, logs, logsError, t]);
 
   // ── Instances ── (issue #82 P1-1: the sample×rule table answering
   // "which sample under which rule failed")
   useEffect(() => {
-    if (tab === 'instances' && selId && instances === null) {
+    if (tab === 'instances' && selId && instances === null && !instancesError) {
       // #547: same seq guard as the logs loader.
       const seq = selectSeq.current;
       api.getRunInstances(selId).then((rows) => {
         if (seq === selectSeq.current) setInstances(rows);
-      }).catch(() => {
-        if (seq === selectSeq.current) setInstances([]);
+      }).catch((err: unknown) => {
+        if (seq !== selectSeq.current) return;
+        if (isAbortError(err)) return;
+        setInstancesError(describeApiError(err, t('monitor.instances.loadFailed')));
       });
     }
-  }, [tab, selId, instances]);
+  }, [tab, selId, instances, instancesError, t]);
+
+  const listingRun = runs.find((r) => r.id === selId) ?? null;
+  const selectedRun: RunItem | null =
+    listingRun ?? (selectedDetail && selectedDetail.id === selId ? selectedDetail.detail : null);
 
   return {
     runs,
     nextCursor,
     selId,
+    selectionToken,
+    isCurrentSelection,
     monitorStatus,
     reportData,
     dagStatus,
     diagnostics,
     preview,
+    selectedRun,
     logs,
     setLogs,
+    logsError,
+    reloadLogs,
     instances,
+    instancesError,
+    reloadInstances,
     actionError,
     setActionError,
+    loadingMore,
     refreshRuns,
     loadMoreRuns,
     pause,
