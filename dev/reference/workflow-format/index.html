@@ -12090,11 +12090,11 @@ lost-wakeup signature — with the explicit dispatch state
 run log as well as stderr. The watchdog re-arms: once a rule is past
 the threshold it is re-reported on every 30s tick, and each report
 carries the per-rule fire count (reset when a live child is seen or
-the rule is requeued). The counter is shared: queued WARN ticks and
-unqueued ERROR fires both increment it, so a rule that waited in the
-pool for several ticks past the threshold can requeue on its first
-ERROR fire. Queued ticks never escalate while the rule remains queued;
-on the first unqueued tick where the shared count reaches or exceeds
+the rule is requeued). Only time in which the rule neither waits in
+the pool nor has a child counts towards a requeue: queued WARN ticks
+have a counter of their own, and a pool wait restarts the idle clock
+and clears the ERROR fires. A rule that leaves a long pool wait thus
+gets the full threshold to spawn its child. When the ERROR fires reach
 <code>OXO_FLOW_SPAWN_WATCHDOG_REQUEUE_FIRES</code> (default 6 — about 13 minutes
 at the defaults: the first fire lands at the 600s threshold,
 subsequent fires land on every 30s tick), the stuck rule is requeued
