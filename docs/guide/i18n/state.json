@@ -475,8 +475,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "c4070196575378819c8767f0de5f9296dd331cee7670394985f803f6c6aa820d",
-      "target_sha256": "a4d100765777ba59b3304554a518ac4d138f6f437e6f6e009465e69f69f7d255",
+      "source_sha256": "d66728b709b62c7b06abc782659f3ca16f87945897269c9170cd3acb99184be1",
+      "target_sha256": "e05de8e280a3f28292a40ce05823b4072169539b0e400a727f84cbed88cbd1d3",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0
