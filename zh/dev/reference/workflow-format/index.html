@@ -9910,7 +9910,7 @@
 <td><code>partition</code></td>
 <td>String</td>
 <td><code>"gpu"</code></td>
-<td>提交的 HPC 分区/队列</td>
+<td>提交的 HPC 分区/队列。必须是单一 token：非空，不含控制/ANSI 转义字符，不含空白或逗号，且不以 <code>-</code> 开头（加载时拒绝，issue #1794）</td>
 </tr>
 <tr>
 <td><code>groups</code></td>
@@ -9950,7 +9950,7 @@
 <ul>
 <li><code>gpu</code> / <code>gpu_spec</code>——运行未设置本地 GPU 容量时，本地路径的 GPU 声明只是元数据，不控制派发也不串行化 GPU 规则（本地执行器在规则启动时警告，<code>lint</code> 报告 <code>W044</code>）。通过 <code>--max-gpus N</code> / <code>OXO_FLOW_MAX_GPUS=N</code> 启用容量强制，或声明 <code>[resource_groups.&lt;pool&gt;]</code> 池并经 <code>resources.groups</code> 消费，或通过映射 GPU 指令的集群 profile 运行。</li>
 <li><code>disk</code>——运行前对照工作目录卷检查（不足打印警告），并由 <code>[engine]</code> 磁盘压力防护监控；绝不是逐规则预留或调度器指令。</li>
-<li><code>partition</code>——用于集群选择，本地执行器忽略。</li>
+<li><code>partition</code>——用于集群选择，本地执行器忽略。加载时与 profile <code>partition</code> 同样验证（普通分区/队列 token：非空，不含控制/ANSI 转义字符，不含空白或逗号，且不以 <code>-</code> 开头）；见下文 <code>[cluster]</code> 节。</li>
 <li><code>numa_node</code> / <code>numa_pin</code>——用 <code>numactl</code> 包装命令应用（CPU/内存放置），不是调度预留。</li>
 </ul>
 <p><strong>HPC 集群：</strong></p>
@@ -12314,6 +12314,12 @@ to no values</code>，之后才会考虑任何 <code>--arg</code>。</p>
 </ul>
 <h2 id="cluster-cluster-execution-profile"><code>[cluster]</code> — 集群执行配置<a class="headerlink" href="#cluster-cluster-execution-profile" title="Permanent link">#</a></h2>
 <p>可选的 <code>[cluster]</code> 表声明调度器部署设置（也写入 <code>profiles/&lt;NAME&gt;.toml</code>，并与 <code>run --profile</code> / <code>dry-run --profile</code> 合并）。其键为 <code>account</code>、<code>backend</code>、<code>extra_args</code>、<code>environment_prefer</code>、<code>max_array_size</code>、<code>max_submitted</code>、<code>partition</code>、<code>placement</code>、<code>poll_interval</code>、<code>singularity_sifs</code>、<code>volume</code> 和 <code>walltime</code>。工作流级 profile 参考、驱动默认值回退和优先级规则位于<a href="../../commands/cluster/#cluster-submission-run-profile">集群提交</a>；本节是可选的放置表的权威参考。</p>
+<p><strong>指令字段验证（issue #1794）。</strong> <code>partition</code>、<code>account</code> 和 <code>extra_args</code> 会被插值进调度器指令行（<code>#SBATCH</code>/<code>#PBS</code>/<code>#$</code>/<code>#BSUB</code>），因此会在工作流加载、profile 合并之后、<code>cluster submit</code> 之前，以及每个提交脚本渲染器中验证——换行或其他控制字符无法再向作业脚本正文注入任意行：</p>
+<ul>
+<li><code>partition</code>（以及规则的 <code>resources.partition</code>）：普通分区/队列 token——非空，不含控制/ANSI 转义字符，不含空白或逗号，且不以 <code>-</code> 开头。同一验证器也检查 <code>[cluster.placement] partitions</code> 条目。</li>
+<li><code>account</code>：单一 token——非空，不含控制/ANSI 转义字符，不含空白或逗号，且不以 <code>-</code> 开头。</li>
+<li><code>extra_args</code> 条目：非空，不含控制字符（包括 <code>\n</code>、<code>\r</code> 和 <code>\x1b</code>），且每个条目必须以 <code>-</code> 开头；允许内部空格（<code>"-l ngpus=2:type=a100"</code>）。条目仍原样输出——拼写错误会按原样到达调度器，但无法突破指令行。</li>
+</ul>
 <h3 id="clusterplacement-opt-in-hpc-placement-issue-1663"><code>[cluster.placement]</code> — Opt-in HPC 放置（issue #1663）<a class="headerlink" href="#clusterplacement-opt-in-hpc-placement-issue-1663" title="Permanent link">#</a></h3>
 <p>没有 <code>[cluster.placement]</code> 时，行为与之前版本逐字节相同：不运行探测，渲染脚本和提交 argv 不变，<code>run --profile</code> 按调度器自身的节点选择向规则/profile 分区提交。</p>
 <p>有放置表时，每次提交前会探测调度器的归一化节点清单，并从操作者声明的池中选择一个 <code>(partition, node)</code> 再提交。它仅在文件型 HPC 调度器（<code>slurm</code>、<code>pbs</code>、<code>sge</code>、<code>lsf</code>）上支持；在 <code>kubernetes</code> 或云批处理后端上声明它会在计划期被拒绝（dry-run 报告 <code>CLUSTER_PLACEMENT</code> 阻断器；<code>run --profile</code> 和 <code>cluster submit</code> 在提交任何调度器作业前失败——<code>run --profile</code> 在提交主机完成 <code>[[references]]</code> 自动构建后的集群设置阶段验证，<code>cluster submit</code> 在渲染脚本前验证）。静态 <code>cluster submit</code> 渲染脚本时没有运行循环，因此它验证该表后失败关闭，而不是发出忽略策略的脚本——动态放置请使用 <code>run --profile</code>。</p>

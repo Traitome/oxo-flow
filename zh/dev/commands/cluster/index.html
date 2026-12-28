@@ -3084,10 +3084,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#shared-volume-clustervolume-kubernetes" class="md-nav__link">
+  <a href="#shared-volume-clustervolume-kubernetes-and-cloud-batch-backends" class="md-nav__link">
     <span class="md-ellipsis">
       
-        共享卷（[cluster.volume]，Kubernetes）
+        共享卷（[cluster.volume]，Kubernetes 与云批处理后端）
       
     </span>
   </a>
@@ -5927,10 +5927,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#shared-volume-clustervolume-kubernetes" class="md-nav__link">
+  <a href="#shared-volume-clustervolume-kubernetes-and-cloud-batch-backends" class="md-nav__link">
     <span class="md-ellipsis">
       
-        共享卷（[cluster.volume]，Kubernetes）
+        共享卷（[cluster.volume]，Kubernetes 与云批处理后端）
       
     </span>
   </a>
@@ -6261,7 +6261,7 @@
 <p><code>cluster submit</code> 两种模式都不提交任何内容：默认写逐规则脚本，并在 <code>--with-dependencies</code> 时写由你运行的 <code>submit.sh</code>；<code>--dry-run</code> 只写逐规则脚本且省略包装器。需要实际提交并跟踪作业，请使用带 <code>[cluster]</code> 配置的 <code>run --profile &lt;NAME&gt;</code>。</p>
 <p>计划有规则依赖边但省略 <code>submit.sh</code> 时（无 <code>--with-dependencies</code>，或任何 <code>--dry-run</code>），汇总不会把扁平调度器 glob 当作无条件下一步：它警告手动命令忽略依赖顺序，并指向 <code>--with-dependencies</code>（SLURM/PBS/SGE/LSF）或 <code>run --profile</code>（云后端的 <code>submit.sh</code> 不连接作业依赖）。扁平/单规则计划保留普通 <code>Submit with:</code> 提示。</p>
 <p>每个<strong>规则实例</strong>写一个脚本：通配符先展开，因此三样本 scatter 生成三个脚本，名称与 <code>dry-run</code> 规划的实例匹配。</p>
-<p>规则自身 <code>time_limit</code> 优先于 <code>--walltime</code>。<code>--extra-arg</code> 值作为调度器指令原样输出且不验证——拼写错误会按原样到达调度器。</p>
+<p>规则自身 <code>time_limit</code> 优先于 <code>--walltime</code>。<code>--extra-arg</code> 值作为调度器指令原样输出——拼写错误会按原样到达调度器。它们会先经过验证：每个条目非空、不含控制字符或换行，且必须以 <code>-</code> 开头（允许内部空格）。<code>--queue</code> 和 <code>--account</code> 必须是单一 token，不含控制字符、空白或逗号，且不以 <code>-</code> 开头。</p>
 <hr />
 <h2 id="examples">示例<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <h3 id="submit-to-slurm">提交到 SLURM<a class="headerlink" href="#submit-to-slurm" title="Permanent link">#</a></h3>
@@ -6551,7 +6551,7 @@
 </span></code></pre></div>
 <p>每次提交前，引擎探测调度器的归一化节点清单（只读、受 <code>probe_timeout</code> 约束，超时后杀死进程组，失败或不完整快照时重试一次），按状态以及 <code>match</code> 中的请求维度过滤节点（仅扣除本次运行尚未被调度器反映的在途预留；只有新快照分配完全覆盖预留时才视为已反映），并用 <code>first-fit</code>、<code>most-free</code> 或 <code>least-allocated</code> 选择一个 <code>(partition, node)</code>。它通过调度器原生的覆盖标志提交（SLURM <code>--partition=&lt;p&gt; [--nodelist=&lt;n&gt;]</code>；PBS Pro/OpenPBS <code>-q &lt;p&gt; -l</code> 加脚本资源及 <code>host=&lt;n&gt;</code>；TORQUE <code>-q &lt;p&gt; -l</code> 加 <code>nodes=&lt;n&gt;:ppn=&lt;threads&gt;</code> 及脚本资源；SGE <code>-q &lt;p&gt; [-l h=&lt;n&gt;]</code>；LSF <code>-q &lt;p&gt; [-m &lt;n&gt;]</code>）。完整的 PBS/TORQUE <code>-l</code> 列表保留 mem/gpu/walltime，因为命令行 <code>qsub -l</code> 会替换脚本的 <code>#PBS -l</code> 列表。放置的 CLI 覆盖优先于脚本指令，包括 <code>extra_args</code>；没有 <code>[cluster.placement]</code> 时不运行探测，渲染脚本和提交 argv 与之前版本逐字节一致。终止性探测失败在本次运行内缓存 30s，使大规模就绪波次不会重复超时链。</p>
 <p>完整契约——验证、各调度器的状态规则、策略与决胜规则、数组行为（每个块一个决策、逐元素检查资源，预留跨正在结算的元素引用计数）、CR_CPU 内存、TORQUE/SGE/LSF 解析、回退模式、可观测性（<code>status.json</code>、<code>events.jsonl</code>、<code>cluster status</code>、检查点 <code>rule_runs.&lt;rule&gt;.placement</code>）以及调度器限制——见<a href="../../reference/workflow-format/">工作流格式参考</a>。放置仅支持 <code>slurm</code>、<code>pbs</code>、<code>sge</code> 与 <code>lsf</code>；<code>CLUSTER_PLACEMENT</code> 计划期错误/阻断器会在云后端上拒绝它，无效值会在 <code>run --profile</code>、<code>cluster submit</code>（真实与 <code>--dry-run</code>）以及集群路由的 <code>dry-run --profile</code> 上失败关闭。静态 <code>cluster submit</code> 无法应用逐提交放置，因此它会验证该表，然后拒绝渲染带该表的脚本——请改用 <code>run --profile</code>。使用集群路由的 <code>dry-run --profile</code> 预览策略和合格池（不探测）；<code>dry-run --profile &lt;NAME&gt; --resolve-placement</code> 执行一次只读探测，并打印近似预览（按静态签名分批，上限为 <code>min(max_array_size, max_submitted)</code>；不模拟每轮配额/运行时 <code>when</code>/结算），以 JSON 中的 <code>placement.resolved</code> 数组给出。</p>
-<p>配置省略的键回退到驱动器默认值：<code>max_submitted</code> 50、<code>max_array_size</code> 1001、<code>poll_interval</code> 5s（<code>poll_interval</code> 接受整秒时长如 <code>30s</code>/<code>2m</code>，以及毫秒时长如 <code>200ms</code>）——完整参数列表以 <a href="../../reference/execution-backends/#backenddriver"><code>DriverConfig</code> 表</a>为准。<code>extra_args</code> 条目作为调度器指令原样输出且不验证——拼写错误会按原样到达调度器。放置的命令行覆盖标志优先于这些条目写入脚本的任何分区/节点指令。</p>
+<p>配置省略的键回退到驱动器默认值：<code>max_submitted</code> 50、<code>max_array_size</code> 1001、<code>poll_interval</code> 5s（<code>poll_interval</code> 接受整秒时长如 <code>30s</code>/<code>2m</code>，以及毫秒时长如 <code>200ms</code>）——完整参数列表以 <a href="../../reference/execution-backends/#backenddriver"><code>DriverConfig</code> 表</a>为准。<code>extra_args</code> 条目作为调度器指令原样输出——拼写错误会按原样到达调度器；它们会先经过验证（非空、无控制字符或换行、每个条目以 <code>-</code> 开头），profile 的 <code>partition</code>/<code>account</code> 必须是单一 token（不含控制字符、空白或逗号，且不以 <code>-</code> 开头）。放置的命令行覆盖标志优先于这些条目写入脚本的任何分区/节点指令。</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-27-1"><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--profile<span class="w"> </span>slurm
 </span><span id="__span-27-2"><a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>
 </span><span id="__span-27-3"><a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a><span class="c1"># one-off override of the profile's queue cap</span>
@@ -6564,8 +6564,8 @@
 <p>运行临时目录（<code>[engine] tmp_dir</code> / <code>OXO_FLOW_TMPDIR</code>）也进入集群：每个提交作业脚本在规则命令前将 <code>TMPDIR</code>/<code>TMP</code>/<code>TEMP</code> 导出到解析目录。每个脚本置于与本地路径相同的环境允许列表后，因此作业绝不继承提交主机环境；导出烘焙在各作业渲染命令中——位于工作目录 <code>cd</code> 守卫之后、环境包装器之外，使包装子进程（<code>conda run</code>、<code>pixi run</code>、venv 激活）和遵循 <code>TMPDIR</code> 的工具都落在临时卷。目录必须存在于节点可见共享文件系统；在提交主机运行启动时创建（与本地相同的快速失败 mkdir），且 <code>OXO_FLOW_TMPDIR</code> 覆盖在那里保持逐字绝对路径。独立 <code>cluster submit</code> 也遵循相同两个来源并导出到生成脚本——两条提交路径不会漂移。</p>
 <p>与 <code>localrule = true</code> 和 <code>checkpoint = true</code> 一样，<code>scratch = true</code> 仅限本地执行器：可运行规则声明它的工作流会在集群路径<strong>计划期被拒绝</strong>（列出每个违规者），而不是让作业在共享工作目录静默运行——工具写固定文件名时会在并发实例间冲突。<strong>相同</strong>的共享计划门禁（issue #1659）在所有集群路由界面以相同可操作消息拒绝这三条指令：<code>run --profile</code>、<code>cluster submit</code>（实际提交和 <code>--dry-run</code> 均如此——在写输出目录或任何脚本/包装器前拒绝），以及路由到集群的 <code>dry-run --profile</code>（标记不可运行/非零，JSON <code>blocked</code> 中为 <code>kind: "cluster_plan_gate"</code>，无 <code>To execute:</code> 提示）。违规者按序列出，包括展开/默认的 <code>sample_pattern</code> 实例和重入重放实例。延迟 <code>output_pattern</code> 使用方模板由 <code>cluster submit</code> 和集群路由的 <code>dry-run --profile</code> 保守检查（按模板名报告，因为实例仅在生产者运行后实例化）；<code>run --profile</code> 则在提交前重新检查每个运行时发现的实例。集群路由 dry-run 还从失效后检查点只读重放持久化 <code>checkpoint.output_pattern_domains</code>（已应用配置/输入失效——与 <code>run --profile</code> 相同快照），因此重放使用方实例出现在计划中；即使生产者是已完成跳过，非跳过实例也受相同门禁。失效生产者的陈旧域不重放。静态 <code>when</code>-false 规则在所有界面均视为不可运行（<code>cluster submit</code> 在门禁判断前从渲染集剪除它们及不可达依赖，与 <code>run --profile</code>/<code>dry-run --profile</code> 一致）。云后端（<code>kubernetes</code>、<code>aws-batch</code>、<code>gcp-batch</code>、<code>tencent-batch</code>）应用相同门禁。本地计划和非集群配置继续遵循这些指令。见<a href="../../reference/workflow-format/#scratch-tier-ladder">临时目录阶梯</a>。</p>
 <p><strong>生命周期钩子：<code>run --profile</code> 支持，<code>cluster submit</code> 部分支持。</strong> 在 <code>run --profile &lt;name&gt;</code> 中，规则级 <code>pre_exec</code> 渲染进作业脚本（计算节点、规则正文前快速失败），规则级 <code>on_success</code> / <code>on_failure</code> 在作业结算时于提交主机运行（<code>Success</code> → <code>on_success</code>；<code>Failed</code>/<code>TimedOut</code> → <code>on_failure</code>；<code>Cancelled</code>/<code>Skipped</code> → 均不运行），工作流级 <code>on_complete</code> / <code>on_error</code> 在终止结果时触发一次（中断选择 <code>on_error</code>）。独立 <code>cluster submit</code> 只渲染脚本：接受 <code>pre_exec</code>（嵌入生成脚本），但在计划期<strong>拒绝</strong>结算钩子（<code>on_success</code> / <code>on_failure</code>）和工作流终止钩子（<code>on_complete</code> / <code>on_error</code>），指明违规规则和字段，而非在调度器上静默丢弃。见<a href="../../reference/workflow-format/#lifecycle-hooks">生命周期钩子</a>。</p>
-<h3 id="shared-volume-clustervolume-kubernetes">共享卷（<code>[cluster.volume]</code>，Kubernetes）<a class="headerlink" href="#shared-volume-clustervolume-kubernetes" title="Permanent link">#</a></h3>
-<p>默认 Kubernetes 渲染器将运行工作目录（及数组命令目录）作为 <code>hostPath</code> 卷挂载到提交主机绝对路径——仅在<strong>单节点/共享文件系统</strong>集群正确。多节点集群的工作目录必须位于每个节点可见的文件系统；在配置中声明一次：</p>
+<h3 id="shared-volume-clustervolume-kubernetes-and-cloud-batch-backends">共享卷（<code>[cluster.volume]</code>，Kubernetes 与云批处理后端）<a class="headerlink" href="#shared-volume-clustervolume-kubernetes-and-cloud-batch-backends" title="Permanent link">#</a></h3>
+<p>共享卷声明由 Kubernetes 和三个云批处理后端（<code>aws-batch</code>、<code>gcp-batch</code>、<code>tencent-batch</code>）渲染；HPC 调度器（<code>slurm</code>、<code>pbs</code>、<code>sge</code>、<code>lsf</code>）直接看到提交主机的文件系统，在准入时拒绝该声明。默认 Kubernetes 渲染器将运行工作目录（及数组命令目录）作为 <code>hostPath</code> 卷挂载到提交主机绝对路径——仅在<strong>单节点/共享文件系统</strong>集群正确。多节点集群的工作目录必须位于每个节点可见的文件系统；在配置中声明一次：</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-28-1"><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="c1"># profiles/k8s.toml</span>
 </span><span id="__span-28-2"><a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a><span class="k">[cluster]</span>
 </span><span id="__span-28-3"><a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="n">backend</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"kubernetes"</span>
@@ -6590,7 +6590,8 @@
 <li>Pod 在 <code>mount_root</code>（默认 <code>/oxoflow</code>）挂载卷——一个 <code>oxoflow-shared</code> 卷挂载替代所有逐运行 <code>hostPath</code>。</li>
 <li>渲染命令中折叠的 <code>cd '&lt;submit-host-workdir&gt;'</code> 守卫和每个工作目录锚定绝对路径（docker <code>-v</code> 绑定、经展开路径的重定向）在清单渲染时重写到 Pod 内工作目录路径（<code>mount_root/&lt;workdir relative to the volume root&gt;</code>）。检查点保留提交主机路径——仅渲染命令映射。</li>
 <li>数组派发路径同样映射：运行工作目录下命令目录渲染为 <code>mount_root/&lt;relative-to-volume-root&gt;/cmd.$N.sh</code>。</li>
-<li><code>run --profile</code> 在类型/字段组合不完整（<code>nfs</code> 缺 <code>server</code>/<code>path</code>、<code>pvc</code> 缺 <code>claim_name</code> 或 <code>volume_root</code>、<code>hostpath</code> 缺 <code>host_path</code>）、为非 Kubernetes 后端声明卷（会被静默忽略），或渲染时运行工作目录不在卷根下时失败（后者注明两个路径，而非挂错）。</li>
+<li>云计算节点不与提交主机共享文件系统。没有 <code>[cluster.volume]</code> 的云规则在供应商代理的默认目录中运行（折叠的 <code>cd</code> 守卫被丢弃，而不是因路径缺失失败）；文件输入和输出仍需共享挂载。云<strong>数组</strong>任务要求此声明：其逐索引 <code>cmd.N.sh</code> 文件会在每个节点上从命令目录读取，不会上传给供应商，因此没有共享卷的数组会在提交前被拒绝。云渲染器同样映射命令目录，并把每个逐索引命令文件的 <code>cd</code> 守卫重写到挂载点。</li>
+<li><code>run --profile</code> 和 <code>cluster submit</code> 在类型/字段组合不完整（<code>nfs</code> 缺 <code>server</code>/<code>path</code>、<code>pvc</code> 缺 <code>claim_name</code> 或 <code>volume_root</code>、<code>hostpath</code> 缺 <code>host_path</code>）、为会静默忽略它的后端声明卷（HPC 调度器——只有 Kubernetes 和云批处理后端渲染它），或渲染时运行工作目录不在卷根下时失败（后者注明两个路径，而非挂错）。</li>
 </ul>
 <p>实测证据：双节点 k3s 集群（独立内核）、网络 NFSv4.2 导出、导出内运行工作目录、跨两节点逐元素结算的 Indexed 数组，以及因资源适配强制到第二节点的依赖规则——见 <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/superpowers/audits/kubernetes-multinode-2026-11-26.md"><code>kubernetes-multinode-2026-11-26.md</code></a>。该演练中 <code>kind = "nfs"</code> 已实测合格；<code>kind = "pvc"</code> 仍仅渲染测试，<code>kind = "hostpath"</code> 保持单节点语义。</p>
 <h3 id="singularity-sif-mapping-clustersingularity_sifs">Singularity SIF 映射（<code>[cluster.singularity_sifs]</code>）<a class="headerlink" href="#singularity-sif-mapping-clustersingularity_sifs" title="Permanent link">#</a></h3>
