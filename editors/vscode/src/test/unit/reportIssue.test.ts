@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  appendLogText,
   buildIssueBody,
   buildIssueUrl,
   maskHomeDirs,
+  redactPipelineContent,
   truncateTail,
 } from "../../core/reportIssue";
 
@@ -89,4 +91,80 @@ test("buildIssueUrl survives one server-side decode byte-for-byte", () => {
   assert.ok(url.includes("%23%23%23"), "headings must be percent-encoded on the wire");
   assert.ok(url.includes("%26"), "ampersands inside the body must be percent-encoded");
   assert.ok(!/\s/.test(url), "the URL must not contain raw whitespace");
+});
+
+test("appendLogText keeps non-reportable output out of the tail", () => {
+  const start = ["[diagnostics] one"];
+  assert.deepEqual(appendLogText(start, "[ai:ide] draft toml...", false, 60), start);
+  const next = appendLogText(start, "line1\nline2", true, 60);
+  assert.deepEqual([...next], [...start, "line1", "line2"]);
+  const capped = appendLogText(["a", "b"], "c\nd", true, 3);
+  assert.deepEqual([...capped], ["b", "c", "d"]);
+});
+
+test("redactPipelineContent strips TOML drafts, parse-error echoes, and rejected drafts", () => {
+  const tail = [
+    "[diagnostics] could not run oxo-flow",
+    "[ai:ide] draft NOT written — validation failed:",
+    "E005: when condition references undefined config variable 'mode' (rule: conditional_step)",
+    "Rejected draft (NOT written to pipeline.oxoflow):",
+    "[workflow]",
+    'name = "generated"',
+    "[[rules]]",
+    'name = "step"',
+    'shell = "rm -rf /tmp/out > {output[0]}"',
+    "output = [",
+    '  "out.txt",',
+    "]",
+    "TOML parse error at line 8, column 7",
+    "  |",
+    '8 | shell = "echo hi"',
+    "  |       ^",
+    "unexpected `=` in array, expected value, `]`",
+    "[ai:ide] next message",
+  ].join("\n");
+  const redacted = redactPipelineContent(tail);
+  assert.ok(!redacted.includes("[workflow]"), redacted);
+  assert.ok(!redacted.includes("[[rules]]"), redacted);
+  assert.ok(!redacted.includes("shell ="), redacted);
+  assert.ok(!redacted.includes("output ="), redacted);
+  assert.ok(!redacted.includes("name = "), redacted);
+  assert.ok(redacted.includes("[diagnostics] could not run oxo-flow"), "benign diagnostic line survives");
+  assert.ok(redacted.includes("E005:"), "finding line survives");
+  assert.match(redacted, /\[redacted \d+ lines: may contain pipeline content\]/);
+  assert.ok(redacted.includes("[ai:ide] next message"), "log after the draft survives");
+});
+
+test("redactPipelineContent strips a JSON-escaped parse-error echo and is idempotent", () => {
+  const line =
+    '      "message": "parse error in bad.oxoflow: TOML parse error at line 8, column 7\\n  |\\n8 | shell = \\"echo hi\\"\\n  |       ^"';
+  const benign = "Summary: 1 error, 0 warnings";
+  const once = redactPipelineContent(`${benign}\n${line}`);
+  assert.ok(!once.includes("shell ="), once);
+  assert.ok(once.includes(benign), once);
+  assert.equal(redactPipelineContent(once), once, "redaction must be idempotent");
+});
+
+test("buildIssueBody and buildIssueUrl never carry pipeline content", () => {
+  const tail = [
+    "[diagnostics] could not run oxo-flow",
+    "Rejected draft (NOT written to pipeline.oxoflow):",
+    "[workflow]",
+    'name = "generated"',
+    "[[rules]]",
+    'shell = "echo hello > {output[0]}"',
+    'output = ["out.txt"]',
+  ].join("\n");
+  const body = buildIssueBody(ENV, { outputTail: tail }, HOME);
+  for (const needle of ["[workflow]", "[[rules]]", "shell =", "output = "]) {
+    assert.ok(!body.includes(needle), `body leaked ${needle}: ${body}`);
+  }
+  assert.ok(body.includes("[diagnostics] could not run oxo-flow"));
+  assert.ok(body.includes("may contain pipeline content"));
+  const url = buildIssueUrl(body);
+  assert.ok(url, "small report must still fit the URL");
+  const decoded = decodeURIComponent(url!);
+  for (const needle of ["[workflow]", "[[rules]]", "shell =", "output = "]) {
+    assert.ok(!decoded.includes(needle), `url leaked ${needle}`);
+  }
 });

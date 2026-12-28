@@ -21,6 +21,24 @@ export interface ReportContext {
   readonly outputTail?: string;
 }
 
+/**
+ * Collect every contributed setting for the issue report, sorted by key.
+ * `keys` comes from `package.json` `contributes.configuration.properties`,
+ * so a newly added setting is included automatically (issue #1865).
+ * `read` returns the effective value (`undefined` when unset).
+ */
+export function buildReportSettings(
+  keys: readonly string[],
+  read: (key: string) => unknown
+): Record<string, unknown> {
+  const settings: Record<string, unknown> = {};
+  for (const key of [...keys].sort()) {
+    const value = read(key);
+    settings[key] = value === undefined ? null : value;
+  }
+  return settings;
+}
+
 const MAX_TAIL_CHARS = 4000;
 export const ISSUE_NEW_URL = "https://github.com/Traitome/oxo-flow/issues/new";
 /** GitHub silently drops very long query strings; stay well under the limit. */
@@ -37,6 +55,88 @@ export function truncateTail(text: string, maxChars: number = MAX_TAIL_CHARS): s
   const trimmed = text.trimEnd();
   if (trimmed.length <= maxChars) return trimmed;
   return `…(truncated)\n${trimmed.slice(-maxChars)}`;
+}
+
+/**
+ * Append `text` to the rolling output-channel tail, bounded to `maxLines`.
+ * A non-reportable write (pipeline content: model replies, rejected drafts,
+ * validation details that echo source lines) never reaches the tail — it
+ * only goes to the visible output channel. Returns a new array (never
+ * mutates `tail`).
+ */
+export function appendLogText(
+  tail: readonly string[],
+  text: string,
+  reportable: boolean,
+  maxLines: number
+): readonly string[] {
+  if (!reportable) return tail;
+  const next = [...tail, ...text.split("\n")];
+  return next.length > maxLines ? next.slice(next.length - maxLines) : next;
+}
+
+const PIPELINE_TABLE_LINE =
+  /^\s*\[\[?[A-Za-z0-9_.-]+(?:\.[A-Za-z0-9_.-]+)*\]\]?\s*(?:#.*)?$/;
+const PIPELINE_ASSIGNMENT = /^\s*[A-Za-z_][A-Za-z0-9_.-]*\s*=/;
+const TOML_ECHO_LINE =
+  /(?:^\s*\d+\s*\|.*|^\s*\|(?:\s*\^+)?\s*$|^\s*\^+\s*$|TOML parse error|^\s*"message":\s*"parse error\b)/;
+const REPORTABLE_PREFIX =
+  /^(?:\[ai:ide(?::|\])|\[diagnostics\]|\$ oxo-flow|Summary:|Cannot run |oxo-flow )/;
+
+function isPipelineContentLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("Rejected draft (NOT written")) return true;
+  if (PIPELINE_TABLE_LINE.test(line)) return true;
+  if (PIPELINE_ASSIGNMENT.test(line)) return true;
+  if (TOML_ECHO_LINE.test(line)) return true;
+  return false;
+}
+
+/** Track `[`/`]` depth across the lines of a multi-line TOML array value. */
+function bracketDepthDelta(line: string, depth: number): number {
+  let next = depth;
+  for (const ch of line) {
+    if (ch === "[") next += 1;
+    else if (ch === "]") next = Math.max(0, next - 1);
+  }
+  return next;
+}
+
+/**
+ * Structural filter applied to the output-channel tail before it is attached
+ * to an issue report: drops `.oxoflow` TOML lines (table headers, key
+ * assignments, parse-error source echoes) and everything inside a rejected
+ * draft block, rendering each run of dropped lines as one placeholder.
+ * Ordinary diagnostic lines (`[diagnostics] ...`, `E005: ...`, `Summary: ...`,
+ * `[ai:ide] ...`) pass through untouched. Idempotent.
+ */
+export function redactPipelineContent(tail: string): string {
+  const out: string[] = [];
+  let redacted = 0;
+  let inDraft = false;
+  let arrayDepth = 0;
+  const flush = (): void => {
+    if (redacted > 0) {
+      out.push(`[redacted ${redacted} lines: may contain pipeline content]`);
+      redacted = 0;
+    }
+  };
+  for (const line of tail.split("\n")) {
+    const trimmed = line.trim();
+    if (inDraft && REPORTABLE_PREFIX.test(trimmed)) inDraft = false;
+    if (trimmed.startsWith("Rejected draft (NOT written")) inDraft = true;
+    const isContent = inDraft || isPipelineContentLine(line) || arrayDepth > 0;
+    if (isContent) {
+      arrayDepth = bracketDepthDelta(line, arrayDepth);
+      redacted += 1;
+      continue;
+    }
+    flush();
+    out.push(line);
+  }
+  flush();
+  return out.join("\n");
 }
 
 /**
@@ -67,7 +167,8 @@ export function buildIssueBody(
     lines.push("", "### Error at report time", "", "```", maskHomeDirs(context.lastError, home), "```");
   }
   if (context.outputTail) {
-    lines.push("", "### Output channel tail", "", "```", maskHomeDirs(truncateTail(context.outputTail), home), "```");
+    const tail = maskHomeDirs(truncateTail(redactPipelineContent(context.outputTail)), home);
+    lines.push("", "### Output channel tail", "", "```", tail, "```");
   }
   lines.push(
     "",

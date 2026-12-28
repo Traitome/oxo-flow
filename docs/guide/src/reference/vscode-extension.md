@@ -15,8 +15,9 @@ and publishes it to [Open VSX](https://open-vsx.org/).
 
     CI publishes the extension to both marketplaces — the [VS Code
     Marketplace](https://marketplace.visualstudio.com/items?itemName=traitome.oxo-flow)
-    (`VSCE_PAT`, live since v0.31.0) and [Open VSX](https://open-vsx.org/)
-    (`OVSX_PAT`) — so every VS Code variant is covered:
+    (`VSCE_PAT`, live since v0.23.0, 2026-10-03) and
+    [Open VSX](https://open-vsx.org/) (`OVSX_PAT`) — so every VS Code
+    variant is covered:
 
     1. **VS Code Marketplace** — stock VS Code searches it by default.
     2. **Open VSX** — VSCodium, Cursor, Windsurf and most forks search it by
@@ -65,7 +66,9 @@ exports) at build time, so the editor can never drift from the engine. It
 covers:
 
 - top-level tables and their properties (`[workflow]`, `[ai]`,
-  `[wildcard_constraints]`, `[cluster]`, …)
+  `[wildcard_constraints]`, `[cluster]`, …) — arrays of tables
+  (`[[rules]]`, `[[sample_groups]]`, `[[include]]`, `[[pairs]]`, …) insert
+  the `[[key]]` header, while scalar arrays insert `key = [ … ]`
 - every `[[rules]]` property, with hover documentation for each
 - enum values where the schema constrains them (rule `checksum`, cluster
   `backend`, config `type`, …)
@@ -84,7 +87,12 @@ Problems-panel diagnostics:
 - findings are **anchored to the failing rule's `name = "..."` line** when
   the CLI reports a rule
 - validate errors, lint warnings/best-practice hints, and missing-input
-  warnings are deduplicated across the two commands
+  warnings are deduplicated across the two commands (one missing-input
+  finding per path, carrying the rule and wording of the lint copy)
+- if the CLI cannot be launched, the Problems panel shows a `CLI_MISSING`
+  diagnostic with a **Set CLI executable path** quick fix (one entry per
+  document, not one per command); a CLI run whose output cannot be parsed
+  surfaces as `CLI_OUTPUT`
 - trigger on save by default (`oxo-flow.diagnosticMode: save`); switch to
   `type` for debounced live diagnostics or `off` to disable
 
@@ -114,7 +122,8 @@ CLI's structured findings — code, message, rule and hint, parsed from the
 repaired draft is validated again. Only a passing pipeline is written to the
 chosen destination — an invalid generation (including a failed repair) is
 surfaced as an error, the findings and the rejected draft appear in the
-*oxo-flow* output channel, and the destination file is left untouched.
+*oxo-flow* output channel (the draft is never included in an issue report),
+and the destination file is left untouched.
 
 Infrastructure failures are reported as such, not as validation failures: if
 `oxo-flow` cannot be launched (check `oxo-flow.executablePath`), the check
@@ -168,7 +177,8 @@ command palette): four checklist steps that light up as you go —
 ## CLI lifecycle commands
 
 All commands are prefixed `oxo-flow:` in the command palette; the status bar
-item shows the detected CLI version and opens a quick pick of all of them.
+item shows the detected CLI version and opens a quick pick of all of them
+(the same picker as `oxo-flow: Show Commands…`).
 `.oxoflow` editors also get **Run** and **Validate** buttons in the editor
 title bar.
 
@@ -183,22 +193,25 @@ title bar.
 | Show DAG Graph (<kbd>Cmd/Ctrl+Alt+G</kbd>) | `oxo-flow graph <file> [-f <format>]` — quick pick over `ascii`, `mermaid`, `dot`, `dot-clustered`, `tree`, `metro` (last choice remembered) |
 | Resume from Checkpoint | `oxo-flow resume <checkpoint>` (quick pick over `**/.oxo-flow/checkpoint.json`) |
 | Apply Reviewed Repair… | `oxo-flow run <workflow> --apply-patch <patch> --workdir <workdir>` — pick a failed run's checkpoint, then the reviewed patch file (see below) |
-| Show Run Status | `oxo-flow status <checkpoint> --timing` (quick pick over checkpoint files) |
+| Show Run Status | `oxo-flow status <checkpoint> --timing` (quick pick over checkpoint files, newest first) |
 | Clean Outputs… | `oxo-flow clean <file> -n` preview → confirmation → `--force` (optionally `--orphans`) |
 | Generate Pipeline with AI… | CLI backend: `oxo-flow template "<description>" --ai -o <file>` as a task; editor-model backend: `oxo-flow validate` gate before writing (see [AI pipeline generation](#ai-pipeline-generation)) |
 | Show AI Provider Status | `oxo-flow ai` |
 | Export JSON Schema (for Even Better TOML) | `oxo-flow schema > oxo-flow-schema.json` |
 | Open Documentation | opens the guide in the system browser |
 | Open Settings | jumps to `oxo-flow.executablePath` in VS Code settings |
-| Report Issue / Suggest Improvement | opens a pre-filled GitHub issue with sanitized diagnostics (versions, platform, remote, settings, output tail — home paths masked; pipeline content is never attached) |
+| Report Issue / Suggest Improvement | opens a pre-filled GitHub issue with sanitized diagnostics (versions, platform, remote, settings, output tail — home paths masked; pipeline content is never attached: pipeline/TOML lines and rejected drafts are dropped from the attached tail before the report is built) |
+| Show Commands… | opens the same command quick pick as the status bar item |
 
 The core pipeline commands (Run Pipeline, Run Rule Targets…, Dry Run,
 Validate, Lint, Format Document, Show DAG Graph) surface in the command palette only while an
 `.oxoflow` editor is active, so the palette stays quiet in other files; the
 remaining commands (Resume, Generate with AI, Clean, Status, AI Status,
-Export Schema, Open Docs/Settings, Report Issue, command picker) are always
-available. Long-running operations (validate, lint, clean preview, status,
-AI status) show a progress notification. Error toasts carry a **Report Issue** button that opens the
+Export Schema, Open Docs/Settings, Report Issue, Show Commands…) are always
+available. (`oxo-flow: Jump to Rule` is an internal entry point used by
+CodeLens/URI links and is hidden from the palette.) Long-running operations
+(validate, lint, clean preview, status, AI status) show a progress
+notification. Error toasts carry a **Report Issue** button that opens the
 report with the error pre-attached.
 
 Run / Dry Run / Graph execute as **tasks** (`type: "oxo-flow"`), so they get
@@ -222,7 +235,13 @@ a dedicated terminal panel, re-run support, and `tasks.json` customization:
 `oxo-flow template "<description>" --ai -o <file>` with `extraArgs[0]` as
 the description; for `apply-repair`, the task runs
 `oxo-flow run <workflow> --apply-patch <patch> --workdir <workdir>` with the
-`patch` and `workdir` definition fields.
+`patch` and `workdir` definition fields; for `graph`, `format` selects the
+`-f` output format (`ascii`, `dot`, `dot-clustered`, `tree`, `mermaid`,
+`metro`; ASCII is the CLI default). A relative `workflow` resolves against
+the task's workspace folder (the `tasks.json` scope) in multi-root
+workspaces, not always the first folder. `oxo-flow.autoOpenGraph` opens the
+graph only after a successful `run` task — never after `dry-run`, `graph`,
+`resume`, `generate`, `apply-repair`, or the internal `clean` tasks.
 
 ### Apply Reviewed Repair (remediation continuity)
 
@@ -259,9 +278,9 @@ that would drop rules or sections is refused, never blind-written.
 | `oxo-flow.enableLintDiagnostics` | `true` | Merge `lint` findings into the Problems panel |
 | `oxo-flow.runArgs` | `[]` | Extra arguments for Run Pipeline |
 | `oxo-flow.formatOnSave` | `false` | Format the document with `oxo-flow format` on every save |
-| `oxo-flow.autoOpenGraph` | `false` | Open the DAG graph after a successful run (last picked format, default ASCII) |
+| `oxo-flow.autoOpenGraph` | `false` | Open the DAG graph after a successful `run` task only (last picked format, default ASCII) |
 | `oxo-flow.ai.backend` | `auto` | Backend for **Generate Pipeline with AI**: `auto` uses the CLI provider when configured, else the editor language model; `cli` / `ide` force one path (the `ide` path validates every draft, re-validates the one repair round, and only then writes the file) |
-| `oxo-flow.trace` | `false` | Log CLI invocations to the *oxo-flow* output channel |
+| `oxo-flow.trace` | `false` | Log every CLI invocation to the *oxo-flow* output channel — each spawned CLI command as `[cli] …` and each task launch as `[task] …` |
 
 ## Remote and untrusted workspaces
 

@@ -26,7 +26,7 @@
       "input = [\"${2:in.txt}\"]",
       "output = [\"${3:out.txt}\"]",
       "threads = ${4:1}",
-      "memory = \"${5:4GB}\"",
+      "memory = \"${5:4G}\"",
       "shell = \"${6:mytool -i {input[0]} -o {output[0]}}\""
     ],
     "description": "Basic rule with input/output/shell"
@@ -74,9 +74,14 @@
       "name = \"${1:conditional_step}\"",
       "when = \"${2:config.mode == 'deep'}\"",
       "output = [\"${3:out.txt}\"]",
-      "shell = \"${4:echo gated > {output[0]}}\""
+      "shell = \"${4:echo gated > {output[0]}}\"",
+      "",
+      "[config.mode]",
+      "type = \"string\"",
+      "default = \"fast\"",
+      "choices = [\"fast\", \"deep\"]"
     ],
-    "description": "Rule that only enters the DAG when the condition holds"
+    "description": "Rule that only enters the DAG when the condition holds (declares the [config.mode] knob it tests)"
   },
   "Config section": {
     "prefix": "config",
@@ -92,7 +97,8 @@
   "Sample groups": {
     "prefix": "sample-groups",
     "body": [
-      "[[sample_groups.${1:cohort}]]",
+      "[[sample_groups]]",
+      "name = \"${1:cohort}\"",
       "samples = [\"${2:S1}\", \"${3:S2}\"]"
     ],
     "description": "Named cohort of samples"

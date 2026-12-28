@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { existsSync } from "node:fs";
 import {
   aiStatusArgs,
   cleanArgs,
@@ -9,10 +10,11 @@ import {
   lintArgs,
   versionArgs,
 } from "./core/cliArgs";
-import { DEFAULT_EXECUTABLE, parseCliVersion, runCli, type CliResult } from "./core/exec";
+import { parseCliVersion, runCli, setInvocationSink, type CliResult } from "./core/exec";
 import { runArgs, type GraphFormat } from "./core/cliArgs";
 import { parseReport } from "./core/jsonReport";
 import {
+  appendLogText,
   buildIssueBody,
   buildIssueUrl,
   ISSUE_NEW_URL,
@@ -23,6 +25,8 @@ import { pipelineSlug, resolveBackend } from "./core/aiBackend";
 import { generateValidatedDraft, type DraftChatTurn, type DraftOutcome } from "./core/aiDraft";
 import { isSnapshotBasename, withContentSnapshot } from "./core/contentSnapshot";
 import { ruleLensInfos } from "./core/ruleIndex";
+import { sortByMtimeDesc } from "./core/checkpointPicker";
+import { buildReportSettings } from "./core/reportIssue";
 import { OxoflowCodeLensProvider } from "./providers/codelens";
 import { OxoflowCodeActionProvider } from "./providers/codeActions";
 import { OxoflowCompletionProvider } from "./providers/completion";
@@ -36,8 +40,10 @@ import {
   OxoflowTaskProvider,
   relativeWorkflow,
   resolveFolder,
+  shouldOpenGraphAfterTask,
   type OxoflowTaskDefinition,
 } from "./providers/taskProvider";
+import { resolveTaskFolder, scopeFolder, type TaskFolderLike } from "./core/taskDefinition";
 
 const DOCS_URL = "https://traitome.github.io/oxo-flow/";
 
@@ -55,16 +61,39 @@ interface IdeLanguageModel {
   ): { text: AsyncIterable<string> };
 }
 
-// Rolling tail of everything written to the output channel — Report Issue
-// attaches the last lines so bug reports carry the failing CLI output.
+// Rolling tail of the output channel — Report Issue attaches the last lines
+// so bug reports carry the failing CLI output. Pipeline content (model
+// replies, rejected drafts, validation details that may echo TOML source)
+// is written with `reportable = false`: it stays in the output channel and
+// never enters the tail (see core/reportIssue.ts for the belt-and-braces
+// structural filter applied at report time).
 const LOG_TAIL_LINES = 60;
-const logTail: string[] = [];
+let logTail: readonly string[] = [];
 let extensionVersion = "unknown";
 
-function appendLog(channel: vscode.OutputChannel, text: string): void {
+function appendLog(channel: vscode.OutputChannel, text: string, reportable = true): void {
   channel.appendLine(text);
-  logTail.push(...text.split("\n"));
-  while (logTail.length > LOG_TAIL_LINES) logTail.shift();
+  logTail = appendLogText(logTail, text, reportable, LOG_TAIL_LINES);
+}
+
+/**
+ * Central trace gate for `oxo-flow.trace`. The invocation sink installed in
+ * `activate` receives every spawned CLI child (from `runCli`, which every
+ * command and provider goes through) and every task launch (from
+ * `createTask`) as a `[cli]` / `[task]` line in the output channel.
+ */
+function traceEnabled(): boolean {
+  return vscode.workspace.getConfiguration("oxo-flow").get<boolean>("trace", false);
+}
+
+/** Every `oxo-flow.*` key contributed in package.json, sorted. */
+function contributedSettingKeys(extContext: vscode.ExtensionContext): string[] {
+  const pkg = extContext.extension.packageJSON as {
+    contributes?: { configuration?: { properties?: Record<string, unknown> } };
+  };
+  return Object.keys(pkg.contributes?.configuration?.properties ?? {})
+    .filter((key) => key.startsWith("oxo-flow."))
+    .sort();
 }
 
 /** Error toast that always offers a one-click, context-aware issue report. */
@@ -84,6 +113,13 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const output = vscode.window.createOutputChannel("oxo-flow");
   context.subscriptions.push(output);
+  // `oxo-flow.trace`: one `[cli]` line per spawned child (all paths go
+  // through `runCli`'s invocation sink) and one `[task]` line per task
+  // launch (`createTask` reports through the same sink).
+  setInvocationSink((kind, line) => {
+    if (traceEnabled()) output.appendLine(`[${kind}] ${line}`);
+  });
+  context.subscriptions.push({ dispose: () => setInvocationSink(undefined) });
 
   const statusBar = new StatusBar();
   statusBar.activate(context);
@@ -120,7 +156,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.tasks.registerTaskProvider(TASK_TYPE, taskProvider),
     vscode.languages.registerCompletionItemProvider("oxoflow", new OxoflowCompletionProvider(), "[", "{", ".", '"'),
     vscode.languages.registerHoverProvider("oxoflow", new OxoflowHoverProvider()),
-    vscode.languages.registerDocumentFormattingEditProvider("oxoflow", new OxoflowFormattingProvider()),
+    vscode.languages.registerDocumentFormattingEditProvider(
+      "oxoflow",
+      new OxoflowFormattingProvider((message) => void showErrorWithReport(message))
+    ),
     vscode.languages.registerCodeLensProvider("oxoflow", new OxoflowCodeLensProvider()),
     vscode.languages.registerCodeActionsProvider(
       "oxoflow",
@@ -147,7 +186,7 @@ export function activate(context: vscode.ExtensionContext): void {
       // below and is garbage-collected with it — a disposal registration per
       // save event would outlive its usefulness.
       event.waitUntil(
-        new OxoflowFormattingProvider().provideDocumentFormattingEdits(
+        new OxoflowFormattingProvider((message) => void showErrorWithReport(message)).provideDocumentFormattingEdits(
           doc,
           { insertSpaces: true, tabSize: 4 },
           new vscode.CancellationTokenSource().token
@@ -161,15 +200,32 @@ export function activate(context: vscode.ExtensionContext): void {
   // via "Show DAG Graph" (default ASCII) so the flow stays hands-off.
   context.subscriptions.push(
     vscode.tasks.onDidEndTaskProcess((event) => {
-      if (event.exitCode !== 0) return;
       const runDef = event.execution.task.definition as OxoflowTaskDefinition;
-      if (runDef?.type !== TASK_TYPE || (runDef.kind ?? "run") !== "run") return;
+      // Only a successful pipeline `run` — clean tasks carry the internal
+      // `clean` kind, so they never pop a graph (issue #1862).
+      if (!shouldOpenGraphAfterTask(runDef, event.exitCode ?? 1)) return;
       const cfg = vscode.workspace.getConfiguration("oxo-flow");
       if (!cfg.get<boolean>("autoOpenGraph", false)) return;
-      const folder = folderFor(vscode.Uri.file(runDef.workflow));
-      if (!folder) return;
+      // Resolve the folder the task actually ran in (its tasks.json scope /
+      // the folder containing the relative workflow), not always folder 1
+      // in a multi-root workspace (issue #1863).
+      const resolved = resolveTaskFolder(
+        runDef.workflow,
+        scopeFolder(event.execution.task.scope) as TaskFolderLike | undefined,
+        vscode.workspace.workspaceFolders ?? [],
+        (candidate) => {
+          try {
+            return existsSync(candidate);
+          } catch {
+            return false;
+          }
+        }
+      );
+      if (!resolved) return;
+      const folder = resolved.folder as vscode.WorkspaceFolder;
+      const workflow = relativeWorkflow(folder, vscode.Uri.file(resolved.workflowPath));
       const format = context.workspaceState.get<GraphFormat>("graphFormat") ?? "ascii";
-      const graphDef: OxoflowTaskDefinition = { type: TASK_TYPE, workflow: runDef.workflow, kind: "graph", format };
+      const graphDef: OxoflowTaskDefinition = { type: TASK_TYPE, workflow, kind: "graph", format };
       void vscode.tasks.executeTask(createTask(statusBar.executable(), folder, graphDef, "graph"));
     })
   );
@@ -199,7 +255,7 @@ export function activate(context: vscode.ExtensionContext): void {
   register("oxo-flow.pickCommand", () => pickCommand());
   register("oxo-flow.reportIssue", (...args: unknown[]) => {
     const ctx = (args[0] ?? {}) as ReportContext;
-    return reportIssue(statusBar, ctx);
+    return reportIssue(context, statusBar, ctx);
   });
   register("oxo-flow.jumpToRule", (rule: unknown) => {
     if (typeof rule === "string") {
@@ -249,7 +305,7 @@ async function pipelineTarget(): Promise<{ folder: vscode.WorkspaceFolder; file:
   if (!file) return undefined;
   const folder = folderFor(file);
   if (!folder) {
-    void vscode.window.showErrorMessage(`Cannot determine the workspace folder for ${file.fsPath}.`);
+    void showErrorWithReport(`Cannot determine the workspace folder for ${file.fsPath}.`);
     return undefined;
   }
   return { folder, file };
@@ -651,7 +707,7 @@ async function generateWithIdeModel(
       const request = await pick.model.sendRequest(messages, {});
       let text = "";
       for await (const chunk of request.text) text += chunk;
-      appendLog(output, `[ai:ide:${pick.model.family}] ${text.slice(0, 500)}`);
+      appendLog(output, `[ai:ide:${pick.model.family}] ${text.slice(0, 500)}`, false);
       return text;
     };
 
@@ -681,7 +737,7 @@ async function generateWithIdeModel(
       return;
     }
     if (outcome.status === "unavailable") {
-      appendLog(output, `[ai:ide] cannot validate the draft — ${outcome.detail}`);
+      appendLog(output, `[ai:ide] cannot validate the draft — ${outcome.detail}`, false);
       output.show(true);
       void showErrorWithReport(
         `AI generation could not validate the draft: ${outcome.detail}. Nothing was written.`
@@ -689,14 +745,21 @@ async function generateWithIdeModel(
       return;
     }
     if (outcome.status === "rejected") {
+      const findingCount = outcome.detail.split("\n").filter((l) => /^[A-Z]+[0-9]*:/.test(l)).length;
+      appendLog(
+        output,
+        `[ai:ide] draft rejected by validation (${findingCount || "?"} findings, ${outcome.toml.length} bytes) — see the output panel; not attached to reports`,
+        false
+      );
       appendLog(
         output,
         `[ai:ide] draft NOT written — validation failed:\n${outcome.detail}\n\n` +
-          `Rejected draft (NOT written to ${vscode.workspace.asRelativePath(target)}):\n${outcome.toml}`
+          `Rejected draft (NOT written to ${vscode.workspace.asRelativePath(target)}):\n${outcome.toml}`,
+        false
       );
       output.show(true);
       void showErrorWithReport(
-        "The generated pipeline failed oxo-flow validation and was NOT written. The findings and the rejected draft are in the oxo-flow output panel."
+        "The generated pipeline failed oxo-flow validation and was NOT written. The rejected draft is in the oxo-flow output panel; it is not included in an issue report."
       );
       return;
     }
@@ -732,7 +795,7 @@ async function showAiStatus(output: vscode.OutputChannel, statusBar: StatusBar):
 async function exportSchema(statusBar: StatusBar): Promise<void> {
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
-    void vscode.window.showErrorMessage("Open a workspace folder first.");
+    void showErrorWithReport("Open a workspace folder first.");
     return;
   }
   const executable = statusBar.executable();
@@ -786,7 +849,7 @@ async function cleanOutputs(output: vscode.OutputChannel, statusBar: StatusBar):
   output.show(true);
 
   if (preview.exitCode !== 0) {
-    void vscode.window.showErrorMessage("Clean preview failed — see the oxo-flow output panel.");
+    void showErrorWithReport("Clean preview failed — see the oxo-flow output panel.");
     return;
   }
 
@@ -801,8 +864,8 @@ async function cleanOutputs(output: vscode.OutputChannel, statusBar: StatusBar):
       createTask(
         executable,
         target.folder,
-        { type: TASK_TYPE, workflow: rel, kind: "run" },
-        "run",
+        { type: TASK_TYPE, workflow: rel, kind: "clean" },
+        "clean",
         cleanArgs(target.file.fsPath, { force: true, orphans: true }),
         `clean (orphans) ${rel}`
       )
@@ -814,8 +877,8 @@ async function cleanOutputs(output: vscode.OutputChannel, statusBar: StatusBar):
     createTask(
       executable,
       target.folder,
-      { type: TASK_TYPE, workflow: rel, kind: "run" },
-      "run",
+      { type: TASK_TYPE, workflow: rel, kind: "clean" },
+      "clean",
       cleanArgs(target.file.fsPath, { force: true }),
       `clean ${rel}`
     )
@@ -833,11 +896,28 @@ async function showRunStatus(output: vscode.OutputChannel, statusBar: StatusBar)
     void vscode.window.showInformationMessage("No .oxo-flow/checkpoint.json found in this workspace.");
     return;
   }
-  const picks = checkpoints.map((c) => ({ label: vscode.workspace.asRelativePath(c), file: c }));
+  // Newest first: a workspace can hold many runs; the one just executed is
+  // almost always the one being inspected (issue #1866).
+  const withTimes = await Promise.all(
+    checkpoints.map(async (uri) => {
+      let mtimeMs = 0;
+      try {
+        mtimeMs = (await vscode.workspace.fs.stat(uri)).mtime;
+      } catch {
+        // Unreadable stat sorts last rather than dropping the checkpoint.
+      }
+      return { path: uri.toString(), mtimeMs, uri };
+    })
+  );
+  const picks = sortByMtimeDesc(withTimes).map((entry) => ({
+    label: vscode.workspace.asRelativePath(entry.uri),
+    description: entry.mtimeMs > 0 ? new Date(entry.mtimeMs).toLocaleString() : undefined,
+    file: entry.uri,
+  }));
   const pick =
     picks.length === 1
       ? picks[0]
-      : await vscode.window.showQuickPick(picks, { placeHolder: "Select a checkpoint" });
+      : await vscode.window.showQuickPick(picks, { placeHolder: "Select a checkpoint (newest first)" });
   if (!pick) return;
   const folder = folderFor(pick.file);
   if (!folder) return;
@@ -862,6 +942,7 @@ async function showRunStatus(output: vscode.OutputChannel, statusBar: StatusBar)
 
 const COMMAND_PICKS: { label: string; command: string }[] = [
   { label: "$(play) Run Pipeline", command: "oxo-flow.run" },
+  { label: "$(play-circle) Run Rule Targets", command: "oxo-flow.runTargets" },
   { label: "$(debug-step-over) Dry Run (plan only)", command: "oxo-flow.dryRun" },
   { label: "$(checklist) Validate Pipeline", command: "oxo-flow.validate" },
   { label: "$(shield) Lint Pipeline", command: "oxo-flow.lint" },
@@ -884,8 +965,12 @@ const COMMAND_PICKS: { label: string; command: string }[] = [
  * Pipeline content is never attached — only environment facts, the
  * extension's own settings, and the output-channel tail (home paths masked).
  */
-async function reportIssue(statusBar: StatusBar, context: ReportContext): Promise<void> {
-  const cfg = vscode.workspace.getConfiguration("oxo-flow");
+async function reportIssue(
+  extContext: vscode.ExtensionContext,
+  statusBar: StatusBar,
+  context: ReportContext
+): Promise<void> {
+  const cfg = vscode.workspace.getConfiguration();
   const executable = statusBar.executable();
   let cliVersion: string | undefined;
   await withOxoProgress("oxo-flow: preparing the issue report…", async () => {
@@ -902,14 +987,10 @@ async function reportIssue(statusBar: StatusBar, context: ReportContext): Promis
     arch: process.arch,
     cliExecutable: executable,
     cliVersion,
-    settings: {
-      "oxo-flow.executablePath": cfg.get("executablePath", DEFAULT_EXECUTABLE),
-      "oxo-flow.diagnosticMode": cfg.get("diagnosticMode", "save"),
-      "oxo-flow.enableLintDiagnostics": cfg.get("enableLintDiagnostics", true),
-      "oxo-flow.formatOnSave": cfg.get("formatOnSave", false),
-      "oxo-flow.autoOpenGraph": cfg.get("autoOpenGraph", false),
-      "oxo-flow.runArgs": cfg.get("runArgs", []),
-    },
+    // Every contributed `oxo-flow.*` setting, read from the extension's own
+    // package.json so a new setting can never be omitted from bug reports
+    // (issue #1865).
+    settings: buildReportSettings(contributedSettingKeys(extContext), (key: string) => cfg.get(key)),
   };
   const body = buildIssueBody(env, { lastError: context.lastError, outputTail: logTail.join("\n") });
   const url = buildIssueUrl(body);

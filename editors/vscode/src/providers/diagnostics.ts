@@ -1,16 +1,11 @@
 import * as vscode from "vscode";
 import { DEFAULT_EXECUTABLE, runCli, type CliResult } from "../core/exec";
-import {
-  dedupeFindings,
-  findingsFromLint,
-  findingsFromValidate,
-  parseReport,
-  saveFirstFinding,
-  type Finding,
-} from "../core/jsonReport";
+import { collectFindings, type SettledLike } from "../core/diagnosticsFindings";
+import { dedupeFindings, saveFirstFinding, type Finding } from "../core/jsonReport";
 import { indexToml } from "../core/tomlIndex";
 import { lintArgs, validateArgs } from "../core/cliArgs";
 import { withContentSnapshot } from "../core/contentSnapshot";
+import { KillRegistry } from "../core/killRegistry";
 
 const DEBOUNCE_MS = 600;
 
@@ -24,7 +19,7 @@ export class OxoflowDiagnostics implements vscode.Disposable {
   private readonly collection = vscode.languages.createDiagnosticCollection("oxo-flow");
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly generations = new Map<string, number>();
-  private readonly killCurrent = new Map<string, (() => void) | undefined>();
+  private readonly kills = new KillRegistry();
   private readonly subscriptions: vscode.Disposable[] = [this.collection];
 
   constructor(private readonly output: vscode.OutputChannel) {}
@@ -55,8 +50,10 @@ export class OxoflowDiagnostics implements vscode.Disposable {
     const uriKey = doc.uri.toString();
     const generation = (this.generations.get(uriKey) ?? 0) + 1;
     this.generations.set(uriKey, generation);
-    this.killCurrent.get(uriKey)?.();
-    this.killCurrent.set(uriKey, undefined);
+    // Supersede any in-flight run for this document: every child it spawned
+    // (validate AND lint) is killed, and later registrations from it are
+    // killed on arrival (see KillRegistry).
+    this.kills.begin(uriKey);
 
     const cfg = vscode.workspace.getConfiguration("oxo-flow", doc.uri);
     const executable = cfg.get<string>("executablePath", DEFAULT_EXECUTABLE);
@@ -70,17 +67,21 @@ export class OxoflowDiagnostics implements vscode.Disposable {
     };
 
     const onSpawn = (kill: () => void) => {
-      if (this.generations.get(uriKey) === generation) this.killCurrent.set(uriKey, kill);
+      this.kills.add(uriKey, generation, kill);
     };
 
     /** Run both checks against ONE path (the saved file or a buffer snapshot). */
     const runChecks = async (file: string): Promise<Finding[]> => {
-      log(`[diagnostics] ${executable} validate ${file}${includeLint ? " + lint" : ""}`);
+      // The spawned command itself is logged by the central `oxo-flow.trace`
+      // invocation sink (`[cli] …`), so this context line names only the run.
+      log(`[diagnostics] checking ${file}${includeLint ? " (validate + lint)" : " (validate)"}`);
       const [validateRes, lintRes] = await Promise.allSettled([
         runCli(executable, validateArgs(file), { cwd, onSpawn }),
         includeLint ? runCli(executable, lintArgs(file), { cwd, onSpawn }) : Promise.resolve(null),
       ]);
-      return collectFindings(validateRes, lintRes, executable, log);
+      const settled = (r: PromiseSettledResult<CliResult | null>): SettledLike =>
+        r.status === "fulfilled" ? { ok: true, value: r.value } : { ok: false, reason: r.reason };
+      return collectFindings(settled(validateRes), settled(lintRes), executable, log);
     };
 
     let findings: Finding[];
@@ -103,7 +104,9 @@ export class OxoflowDiagnostics implements vscode.Disposable {
       findings = await runChecks(doc.uri.fsPath);
     }
 
-    // A newer run superseded this one — drop the result.
+    // Release the finished generation's handles (children already exited),
+    // then drop the result when a newer run superseded this one.
+    this.kills.finish(uriKey, generation);
     if (this.generations.get(uriKey) !== generation) return;
 
     this.collection.set(doc.uri, toDiagnostics(text, dedupeFindings(findings)));
@@ -112,7 +115,7 @@ export class OxoflowDiagnostics implements vscode.Disposable {
   dispose(): void {
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
-    for (const kill of this.killCurrent.values()) kill?.();
+    this.kills.dispose();
     for (const d of this.subscriptions) d.dispose();
   }
 
@@ -155,69 +158,13 @@ export class OxoflowDiagnostics implements vscode.Disposable {
     const t = this.timers.get(key);
     if (t) clearTimeout(t);
     this.timers.delete(key);
-    this.killCurrent.get(key)?.();
+    this.kills.cancel(key);
     this.generations.delete(key);
   }
 }
 
 function dirname(uri: vscode.Uri): string {
   return uri.with({ path: uri.path.replace(/\/[^/]*$/, "") }).fsPath;
-}
-
-/** Turn the two CLI results into findings (shared by file and snapshot runs). */
-function collectFindings(
-  validateRes: PromiseSettledResult<CliResult>,
-  lintRes: PromiseSettledResult<CliResult | null>,
-  executable: string,
-  log: (msg: string) => void
-): Finding[] {
-  const findings: Finding[] = [];
-  if (validateRes.status === "fulfilled") {
-    const res = validateRes.value;
-    if (res.spawnError) {
-      log(`[diagnostics] cannot run ${executable}: ${res.spawnError}`);
-    } else {
-      try {
-        const report = parseReport(res.stdout);
-        if (report.command === "validate") findings.push(...findingsFromValidate(report));
-      } catch (e) {
-        log(`[diagnostics] validate parse failure: ${e instanceof Error ? e.message : String(e)}`);
-        findings.push(unparseable("validate", res));
-      }
-    }
-  } else {
-    log(`[diagnostics] validate failed: ${String(validateRes.reason)}`);
-    findings.push(unparseable("validate", null));
-  }
-
-  if (lintRes.status === "fulfilled" && lintRes.value) {
-    const res = lintRes.value;
-    if (res.spawnError) {
-      log(`[diagnostics] cannot run ${executable} (lint): ${res.spawnError}`);
-    } else {
-      try {
-        const report = parseReport(res.stdout);
-        if (report.command === "lint") findings.push(...findingsFromLint(report));
-      } catch (e) {
-        log(`[diagnostics] lint parse failure: ${e instanceof Error ? e.message : String(e)}`);
-        findings.push(unparseable("lint", res));
-      }
-    }
-  }
-  return findings;
-}
-
-/** Human-output fallback when the JSON document cannot be recovered. */
-function unparseable(command: string, res: { stderr: string; exitCode: number | null } | null): Finding {
-  const detail = res?.stderr.split("\n").filter(Boolean).slice(-3).join(" ") ?? "CLI invocation failed";
-  return {
-    severity: "error",
-    code: "CLI_OUTPUT",
-    message: `could not parse oxo-flow ${command} output (exit ${res?.exitCode ?? "?"}): ${detail}`,
-    rule: null,
-    suggestion: `Run \`oxo-flow ${command} --json\` in a terminal to see the raw output; also check oxo-flow.executablePath.`,
-    source: "validate",
-  };
 }
 
 function toDiagnostics(text: string, findings: Finding[]): vscode.Diagnostic[] {

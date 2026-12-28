@@ -124,22 +124,66 @@ export function saveFirstFinding(reason: string): Finding {
   };
 }
 
+const LINT_MISSING_INPUT = /^input (?:file|directory) '(.*)' does not exist$/;
+const E010_QUOTED_PATH = /'(.*)'/;
+
+/** Path from a validate MISSING_INPUT finding, or null when absent. */
+function missingInputPath(f: Finding): string | null {
+  if (f.code !== "MISSING_INPUT") return null;
+  const prefix = "input file does not exist: ";
+  return f.message.startsWith(prefix) ? f.message.slice(prefix.length) : null;
+}
+
+/** Path from a lint W020 finding, or null when the message is not one. */
+function lintMissingInputPath(f: Finding): string | null {
+  if (f.code !== "W020") return null;
+  return LINT_MISSING_INPUT.exec(f.message)?.[1] ?? null;
+}
+
 /**
  * Validate and lint intentionally overlap (lint re-runs the format checks), so
  * running both produces duplicates. Two findings are the same when code,
  * message and rule agree — the marketplace cannot merge them, so we do. The
  * first occurrence wins: the provider pushes validate findings before lint,
  * so the authoritative validate copy survives an overlap.
+ *
+ * Missing inputs need one extra rule: validate lists every absent path in
+ * `missing_inputs` (a separate MISSING_INPUT warning) while lint reports the
+ * SAME path as W020 with the rule name, exact CLI wording and CLI suggestion
+ * (or, for an absolute path, as the E010 error itself — validate still adds
+ * the MISSING_INPUT warning alongside its own E010). After key dedupe:
+ *
+ * 1. drop MISSING_INPUT(P) when any E010 error names P (the error already
+ *    says it, and lint deliberately suppresses W020 for an E010 path);
+ * 2. drop MISSING_INPUT(P) when a lint W020 names P (step 3 keeps that one).
+ *
+ * Then the lint copy is the single surviving finding for W020 paths, and the
+ * E010 copy (identical across both commands, first-occurrence) for E010 ones.
  */
 export function dedupeFindings(findings: Finding[]): Finding[] {
   const seen = new Set<string>();
-  const out: Finding[] = [];
+  const unique: Finding[] = [];
   for (const f of findings) {
     const key = `${f.code}\u0000${f.message}\u0000${f.rule ?? ""}`;
     if (!seen.has(key)) {
       seen.add(key);
-      out.push(f);
+      unique.push(f);
     }
   }
-  return out;
+  const e010Paths = new Set<string>();
+  for (const f of unique) {
+    if (f.code !== "E010") continue;
+    const path = E010_QUOTED_PATH.exec(f.message)?.[1];
+    if (path) e010Paths.add(path);
+  }
+  const w020Paths = new Set<string>();
+  for (const f of unique) {
+    const path = lintMissingInputPath(f);
+    if (path) w020Paths.add(path);
+  }
+  return unique.filter((f) => {
+    const path = missingInputPath(f);
+    if (path === null) return true;
+    return !e010Paths.has(path) && !w020Paths.has(path);
+  });
 }

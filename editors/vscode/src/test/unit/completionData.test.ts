@@ -3,7 +3,16 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { completionData, contextKeys, contextNames, enumFor } from "../../core/completionData";
+import {
+  completionData,
+  contextKeys,
+  contextNames,
+  enumFor,
+  headerSnippet,
+  insertionFor,
+  propInfoFor,
+  typeHeaderEligible,
+} from "../../core/completionData";
 
 const extRoot = join(__dirname, "..", "..", "..");
 const repoRoot = join(extRoot, "..", "..");
@@ -52,4 +61,45 @@ test("every context has unique, non-empty keys and string descriptions", () => {
       assert.equal(typeof info.description, "string");
     }
   }
+});
+
+test("root arrays of tables insert [[key]] (issue #1858)", () => {
+  const aotKeys = ["include", "pairs", "reference_db", "references", "rules", "sample_groups", "values"];
+  for (const key of aotKeys) {
+    const info = propInfoFor("root", key);
+    assert.ok(info, `root context missing ${key}`);
+    assert.equal(info!.arrayOfTables, true, `${key} must be flagged as an array of tables`);
+    assert.equal(insertionFor(info!), `[[${key}]]`);
+    assert.equal(typeHeaderEligible(info!), true, `${key} must be offered in header position`);
+    assert.equal(headerSnippet(info!), `[[${key}]]\n$0`);
+  }
+});
+
+test("scalar arrays keep the key = [...] insertion", () => {
+  for (const [context, key] of [
+    ["rules", "tags"],
+    ["rules", "depends_on"],
+    ["report", "format"],
+  ] as const) {
+    const info = propInfoFor(context, key);
+    assert.ok(info, `${context} context missing ${key}`);
+    assert.ok(!info!.arrayOfTables, `${key} is a scalar array, not an array of tables`);
+    assert.equal(insertionFor(info!), `${key} = [\n\t"$1"\n]`);
+    assert.equal(typeHeaderEligible(info!), false);
+  }
+});
+
+test("rule sub-array-of-tables items are flagged too", () => {
+  const info = propInfoFor("rules", "expand_inputs");
+  assert.ok(info);
+  assert.equal(info!.arrayOfTables, true, "expand_inputs items resolve to an object");
+  assert.equal(insertionFor(info!), "[[expand_inputs]]");
+});
+
+test("plain tables keep [key] insertion", () => {
+  const info = propInfoFor("root", "workflow");
+  assert.ok(info);
+  assert.ok(!info!.arrayOfTables);
+  assert.equal(insertionFor(info!), "[workflow]");
+  assert.equal(headerSnippet(info!), "[workflow]\n$0");
 });
