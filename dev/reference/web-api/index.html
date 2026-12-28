@@ -8162,6 +8162,7 @@ updates SHOULD always send it. <code>POST /api/pipelines/{id}/rollback</code> sh
 the same contract. A malformed validator — non-integer, zero, negative, a
 weak <code>W/"7"</code> form, a multi-token list, or <code>*</code> — is rejected with
 <code>400 INVALID_IF_MATCH</code> rather than silently ignored.</p>
+<p>The web editor is a conditional writer: it records the <code>ETag</code> returned by <code>GET /api/pipelines/{id}</code>, <code>POST /api/pipelines</code>, and <code>PUT /api/pipelines/{id}</code>, sends it as <code>If-Match</code> on every update, and replaces the stored validator with the new <code>ETag</code> from each successful response (an editor opened without a saved pipeline omits the header). A <code>409 PIPELINE_VERSION_CONFLICT</code> surfaces the server message and suggestion in the editor and offers a <strong>Reload latest</strong> action that re-reads the pipeline and its current <code>ETag</code>, so the next save is conditional on the new head instead of overwriting the concurrent edit.</p>
 <hr />
 <h2 id="execution-runs">Execution &amp; Runs<a class="headerlink" href="#execution-runs" title="Permanent link">#</a></h2>
 <h3 id="create-run">Create Run<a class="headerlink" href="#create-run" title="Permanent link">#</a></h3>
@@ -9781,6 +9782,7 @@ declares a public HTTPS origin; the import endpoint accepts both schemes.
 An override that carries its own mount path (e.g.
 <code>https://flows.example.com/oxo-flow</code> behind a sub-path proxy) replaces the
 local <code>--base-path</code> prefix instead of being appended to it.</p>
+<p>In the SPA, an unauthenticated <code>POST /api/pipelines/import</code> redirects to <code>/login?reason=share-import&amp;next=%2Fshare%2F&lt;token&gt;</code>: after signing in, the visitor resumes the share landing page they came from instead of the dashboard. <code>next</code> is honored only when it is a same-origin absolute path (leading <code>/</code>, never <code>//</code> or <code>/\</code>, no control characters or scheme); any other value is dropped and the login lands on <code>/</code>.</p>
 <p>See <a href="../../how-to/collaboration/">Collaboration</a> for details.</p>
 <h3 id="version-history">Version History<a class="headerlink" href="#version-history" title="Permanent link">#</a></h3>
 <p><div class="language-text highlight"><pre><span></span><code><span id="__span-77-1"><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>GET  /api/pipelines/{id}/revisions        # Snapshot list (newest first, ≤ 50)

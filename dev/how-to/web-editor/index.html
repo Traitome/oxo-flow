@@ -5705,7 +5705,12 @@ including unsaved hand edits — until <strong>Apply to editor</strong> is click
   editing while a proposal is pending, <strong>Apply</strong> states exactly what changes.</li>
 <li>An accepted proposal replaces the editor content as one edit; the usual
   debounced validation and (for a saved pipeline) <strong>Save</strong> flow applies
-  afterwards — acceptance does not save or run anything.</li>
+  afterwards — in the editor, acceptance stages the proposal and does not
+  save or run anything (it never creates a second pipeline row).</li>
+<li>On the standalone <code>/chat</code> page (no editor proposal gate) <strong>Accept</strong>
+  validates, saves the pipeline once, and opens it in the editor in update
+  mode (<code>/editor?pipeline=&lt;id&gt;</code>), so the next <strong>Save</strong> updates that same
+  row instead of creating a duplicate.</li>
 </ul>
 <h2 id="adding-a-rule-from-the-tool-palette">Adding a rule from the tool palette<a class="headerlink" href="#adding-a-rule-from-the-tool-palette" title="Permanent link">#</a></h2>
 <ol>
