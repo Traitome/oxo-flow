@@ -2105,7 +2105,7 @@ shell = "samtools stats {input[0]} > {output[0]}"
 
 ### 元数据契约（`workflow.metadata_schema`） {#metadata-contract-workflowmetadata_schema}
 
-元数据表默认仅作查找；`[workflow.metadata_schema]` 将其变为**受检契约**。契约是可选的；省略契约时表保持**自由格式**：无需声明列的内置数据发现 — 重复 ID（`META-003`）和配对冲突（`META-008`）— 报告为**警告**而非错误，因此已有表不会突然开始失败。声明 `[workflow.metadata_schema]`（即使为空表）即选择严格验证：所有非覆盖类发现均成为错误，`validate` 失败，`run` 拒绝启动。`validate --json` 和 `dry-run --json` 在稳定的 `metadata` 数组中暴露全部发现，契约加行的规范摘要会记录到运行检查点的溯源信息中。
+元数据表默认仅作查找；`[workflow.metadata_schema]` 将其变为**受检契约**。契约是可选的；省略契约时表保持**自由格式**：无需声明列的内置数据发现 — 重复 ID（`META-003`）和配对冲突（`META-008`）— 报告为**警告**而非错误，因此已有表不会突然开始失败。声明 `[workflow.metadata_schema]`（即使为空表）即选择严格验证：所有非覆盖类发现均成为错误，`validate` 失败，`run` 拒绝启动。`validate --json`、`lint --json` 和 `dry-run --json` 在稳定的 `metadata` 数组中暴露全部发现（错误发现也使 `lint` 失败，退出码 1，计入 `error_count`/`passed`），契约加行的规范摘要会记录到运行检查点的溯源信息中。
 
 ```toml
 [workflow]

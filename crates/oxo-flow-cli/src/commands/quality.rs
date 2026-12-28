@@ -676,7 +676,11 @@ pub async fn validate_command(
 }
 
 pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool) -> Result<()> {
-    print_banner();
+    // `--json` owns stderr too (issue #1834): no banner, no AI narrative,
+    // no human diagnostics — only the JSON document on stdout.
+    if !json {
+        print_banner();
+    }
 
     // AI: auto-detect from workflow [ai] or explicit --ai flag. Suppressed
     // under --json (#539): same contract as validate.
@@ -705,6 +709,7 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
                         "rule": serde_json::Value::Null,
                         "suggestion": serde_json::Value::Null,
                     }],
+                    "metadata": [],
                     "error_count": 1,
                     "warning_count": 0,
                     "info_count": 0,
@@ -728,6 +733,11 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
         }
     };
 
+    // Metadata contract (issue #1368, #1834): lint evaluates it exactly like
+    // validate — the findings live in the dedicated `metadata` array/block
+    // and count into the error/warning totals (so `Summary`, `passed`, exit
+    // status and `--strict` stay truthful).
+    let metadata_report = config.metadata_contract_report();
     let validation = oxo_flow_core::format::validate_format(&config);
     let lint_diags = oxo_flow_core::format::lint_format(&config, workflow.parent());
 
@@ -771,19 +781,18 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
         .chain(schema_diags.iter())
         .chain(secret_diags.iter())
     {
+        match d.severity {
+            oxo_flow_core::format::Severity::Error => error_count += 1,
+            oxo_flow_core::format::Severity::Warning => warning_count += 1,
+            oxo_flow_core::format::Severity::Info => info_count += 1,
+        }
+        if json {
+            continue;
+        }
         let prefix = match d.severity {
-            oxo_flow_core::format::Severity::Error => {
-                error_count += 1;
-                "error".red().bold().to_string()
-            }
-            oxo_flow_core::format::Severity::Warning => {
-                warning_count += 1;
-                "warning".yellow().bold().to_string()
-            }
-            oxo_flow_core::format::Severity::Info => {
-                info_count += 1;
-                "info".blue().to_string()
-            }
+            oxo_flow_core::format::Severity::Error => "error".red().bold().to_string(),
+            oxo_flow_core::format::Severity::Warning => "warning".yellow().bold().to_string(),
+            oxo_flow_core::format::Severity::Info => "info".blue().to_string(),
         };
         eprint!("  {} [{}]: {}", prefix, d.code, d.message);
         if let Some(ref rule) = d.rule {
@@ -800,16 +809,10 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
             eprintln!("    coercion: {}", coercion);
         }
     }
+    error_count += metadata_report.error_count;
+    warning_count += metadata_report.warning_count;
 
-    eprintln!(
-        "\n{} {}, {}, {}",
-        "Summary:".bold(),
-        plural(error_count, "error", "errors"),
-        plural(warning_count, "warning", "warnings"),
-        plural(info_count, "info", "info")
-    );
-
-    // JSON output mode
+    // JSON output mode: only the document is written (issue #1834).
     if json {
         let diagnostics: Vec<serde_json::Value> = validation
             .diagnostics
@@ -825,6 +828,7 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
             "workflow": workflow.display().to_string(),
             "strict": strict,
             "diagnostics": diagnostics,
+            "metadata": metadata_findings_json(&metadata_report.findings),
             "error_count": error_count,
             "warning_count": warning_count,
             "info_count": info_count,
@@ -842,6 +846,17 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
         }
         return Ok(());
     }
+
+    // Human mode: metadata findings print one line each, like validate.
+    print_metadata_findings(&metadata_report.findings);
+
+    eprintln!(
+        "\n{} {}, {}, {}",
+        "Summary:".bold(),
+        plural(error_count, "error", "errors"),
+        plural(warning_count, "warning", "warnings"),
+        plural(info_count, "info", "info")
+    );
 
     if error_count > 0 || (strict && warning_count > 0) {
         anyhow::bail!(

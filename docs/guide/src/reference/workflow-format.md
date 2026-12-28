@@ -3447,9 +3447,11 @@ built-in data findings that do not need a declared column — duplicate ids
 **warnings**, never errors, so a pre-existing table cannot start failing.
 Declaring `[workflow.metadata_schema]` (even an empty table) opts into
 strict validation: every non-coverage finding becomes an error, `validate`
-fails, and `run` refuses to start. `validate --json` and `dry-run --json`
-expose every finding in a stable `metadata` array, and the canonical digest
-of the contract plus rows is recorded in the run checkpoint's provenance.
+fails, and `run` refuses to start. `validate --json`, `lint --json` and
+`dry-run --json` expose every finding in a stable `metadata` array (an
+error finding also fails `lint`, exit 1, counted in `error_count`/`passed`),
+and the canonical digest of the contract plus rows is recorded in the run
+checkpoint's provenance.
 
 ```toml
 [workflow]

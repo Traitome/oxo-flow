@@ -34,7 +34,7 @@ oxo-flow lint [OPTIONS] <WORKFLOW>
 | `--verbose` | `-v` | — | 启用详细（调试级）日志 |
 | `--quiet` | — | — | 抑制信息输出——省略版本横幅；lint 诊断和摘要仍打印（已验证：使用 `--quiet` 输出逐字节相同） |
 | `--no-color` | — | — | 禁用彩色输出 |
-| `--json` | — | — | 向 stdout 输出机器可读 JSON |
+| `--json` | — | — | 向 stdout 输出机器可读 JSON；`--json` 下不向 stderr 写入任何人类可读输出（与 `validate --json` 约定相同） |
 
 ---
 
@@ -74,7 +74,11 @@ Summary: 0 errors, 1 warning, 3 info
 
 `Summary: N errors, M warnings, K info` 属于输出契约，在**每次**人类可读运行时打印——包括解析失败：lint 在错误块和退出 1 结果前打印 `Summary: 1 error, 0 warnings, 0 info`（解析错误计为一个错误）。因此抓取摘要的脚本在 lint 失败时也能依赖它。在 `--json` 下，同一失败作为单个 `diagnostics` 条目到达，`severity: "error"`，语法/反序列化错误的 `code` 为 `PARSE`，工作流文件不存在时为 `NOT_FOUND`（与 `validate --json` 和 `dry-run --json` 报告相同的代码）。
 
-`lint` 包含每个 `validate` 错误，包括 [E024](../reference/glossary.md#diagnostic-codes)：引擎保留占位符在当前界面永远无法替换（无 `log =` 的 `{log}`/`{log[0]}`，N > 0 的 `{log[N]}`，无内存的 `{memory}`，transform combine shell 外的 `{chunks}`，以及无 `[[values]]` 表或规则扇出绑定可提供的 `{values.<name>}` 引用——这是无歧义命名空间形式，而裸 `{name}` 可能是合法 shell 花括号程序并保持字面）。声明表、样本对/组元数据列、`sample`/`group`、`input_groups` 键，或真实使用方上发现的 `output_pattern` 通配符，都会绑定 `{values.<name>}` 并抑制发现；scatter 变量不会（scatter 仅处理通配符——裸 `{scatter_variable}` 有效，`{values.<scatter_variable>}` 为 E024），`envvars` 值、字符串参数值和 `benchmark` 路径也不会——即使声明表或绑定组合名称，这些界面也绝不接受命名空间展开。完整界面列表见 [`validate`](validate.md)。
+在 `--json` 下，命令只向 stdout 写入 JSON 文档，不向 stderr 写入任何人类可读输出——无横幅、无诊断块、无 `Summary:` 行、无 AI 叙述（与 `validate --json` 相同的 `--json` 约定；stderr 上只剩追踪层输出以及失败退出时的最终 `Error:` 行）。文档携带 `command`、`workflow`、`strict`、`diagnostics`（每个含 `severity`、`code`、`message`、`rule`、`suggestion`，存在时还有 `coercion_rule`）、`metadata`（元数据契约发现，见下文）、`error_count`、`warning_count`、`info_count` 与 `passed`（`error_count == 0 && (!strict || warning_count == 0)`）。解析失败时携带 `"metadata": []`，确保每个文档都含该键。
+
+`lint` 与 `validate` 完全相同地评估[元数据契约](validate.md#metadata-contract-findings-meta-)（`META-001`–`META-012`）：发现位于 `--json` 输出的专用 `metadata` 数组（绝不重复进 `diagnostics`），错误发现计入 `error_count` 并以退出码 1 失败，警告计入 `warning_count`（及 `--strict`），人类可读输出在 `Summary:` 行前为每个发现打印一行。
+
+`lint` 运行与 `validate` 相同的格式/DAG 验证流程，因此包含每个格式层 `validate` 错误，包括 [E024](../reference/glossary.md#diagnostic-codes)：引擎保留占位符在当前界面永远无法替换（无 `log =` 的 `{log}`/`{log[0]}`，N > 0 的 `{log[N]}`，无内存的 `{memory}`，transform combine shell 外的 `{chunks}`，以及无 `[[values]]` 表或规则扇出绑定可提供的 `{values.<name>}` 引用——这是无歧义命名空间形式，而裸 `{name}` 可能是合法 shell 花括号程序并保持字面）。声明表、样本对/组元数据列、`sample`/`group`、`input_groups` 键，或真实使用方上发现的 `output_pattern` 通配符，都会绑定 `{values.<name>}` 并抑制发现；scatter 变量不会（scatter 仅处理通配符——裸 `{scatter_variable}` 有效，`{values.<scatter_variable>}` 为 E024），`envvars` 值、字符串参数值和 `benchmark` 路径也不会——即使声明表或绑定组合名称，这些界面也绝不接受命名空间展开。完整界面列表见 [`validate`](validate.md)。
 
 `W034`（越界 `{input[N]}`/`{output[N]}` 引用或规则未声明的命名键）和 `W024`（无声明来源通配符）为警告；措辞现区分界面：`output` 路径未绑定通配符由 `run` 在规则派生前拒绝，`input` 路径未绑定通配符保持字面，仅 shell token 按字面执行。通配符名匹配 `[config]` 键时，W024 提示可能拼写错误（`{outdir}` → `{config.outdir}`）。
 
@@ -124,7 +128,8 @@ api_token = { default = "sk-...", sensitive = true }
 
 ## 说明 {#notes}
 
-- `lint` 是 [`validate`](validate.md) 的严格超集：运行全部 `validate` 检查（解析、DAG、输入存在性）加风格 `lint` 和秘密扫描——`lint` 后再运行 `validate` 不会增加信息
+- `lint` 与 `validate` 完全相同地评估[元数据契约](validate.md#metadata-contract-findings-meta-)（`META-001`–`META-012`）：错误发现使 `lint` 失败（退出码 1，计入 `error_count` 与 `passed`），警告计入 `warning_count`（及 `--strict`），发现出现在 `lint --json` 的 `metadata` 数组（人类可读输出每个发现一行）
+- `lint` 与 `validate` 共享格式/DAG 检查（解析、E 类错误码、E024、W020 输入存在性、W042）并加最佳实践 lint 和秘密扫描，但它不是完整超集：它不重复 `validate` 依赖主机的可运行性门禁——静态环境规格预检（E019）、缺失脚本文件（E025；`lint` 报告警告 W045）、操作员偏好 E026、静态 GPU 选择 E002，以及 `SCI-AGG-RACE` / 数据检查建议。请与 `lint` 一起运行 [`validate`](validate.md)（或 `dry-run`）——它仍是可运行性门禁
 - Lint 检查常见错误、缺失元数据和潜在性能问题
 - 检查规则输入/输出模式和环境声明有效性
 - 输入存在性（W020）及其他相对路径检查相对于工作流文件所在目录解析，而非调用时的当前工作目录，因此从父目录运行 `oxo-flow lint sub/pipeline.oxoflow` 与在 `sub/` 内运行会报告相同的发现结果

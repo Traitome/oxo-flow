@@ -29,7 +29,7 @@ oxo-flow lint [OPTIONS] <WORKFLOW>
 | `--verbose` | `-v` | — | Enable verbose (debug-level) logging |
 | `--quiet` | — | — | Suppress informational output — the version banner is omitted; lint diagnostics and the summary are printed regardless (verified: output is byte-identical with `--quiet`) |
 | `--no-color` | — | — | Disable colored output |
-| `--json` | — | — | Output machine-readable JSON to stdout |
+| `--json` | — | — | Output machine-readable JSON to stdout; under `--json` nothing human is written to stderr (same convention as `validate --json`) |
 
 ---
 
@@ -78,7 +78,28 @@ when lint fails. Under `--json` the same failure arrives as one
 syntax/deserialization error or `NOT_FOUND` when the workflow file does not
 exist (the same codes `validate --json` and `dry-run --json` report).
 
-`lint` includes every `validate` error, including
+Under `--json` the command writes only the JSON document to stdout and
+nothing human to stderr — no banner, no diagnostic blocks, no `Summary:`
+line, no AI narrative (the same `--json` convention as `validate --json`;
+the only stderr output is the tracing layer and the final `Error:` line on
+a failing exit). The document carries `command`, `workflow`, `strict`,
+`diagnostics` (each with `severity`, `code`, `message`, `rule`,
+`suggestion`, and `coercion_rule` when present), `metadata` (the
+metadata-contract findings, see below), `error_count`, `warning_count`,
+`info_count`, and `passed` (`error_count == 0 && (!strict || warning_count
+== 0)`). A parse failure carries `"metadata": []` so the key is present on
+every document.
+
+`lint` evaluates the [metadata contract](validate.md#metadata-contract-findings-meta-)
+(`META-001`–`META-012`) exactly like `validate`: the findings live in the
+dedicated `metadata` array of `--json` output (never duplicated in
+`diagnostics`), error findings count into `error_count` and fail the
+command with exit 1, warnings count into `warning_count` (and `--strict`),
+and the human output prints one line per finding before the `Summary:`
+line.
+
+`lint` runs the same format/DAG validation pass as `validate`, so it
+includes every format-level `validate` error, including
 [E024](../reference/glossary.md#diagnostic-codes) for an engine-reserved
 placeholder that can never be substituted where it appears (`{log}`/
 `{log[0]}` without `log =`, `{log[N]}` with N > 0, `{memory}` without
@@ -349,9 +370,20 @@ directory stays silent, and `lint --json` carries the warning in its
 
 ## Notes
 
-- `lint` is a strict superset of [`validate`](validate.md): it runs every
-  validate check (parsing, DAG, input existence) plus style linting and
-  secret scanning — running `validate` separately after `lint` adds nothing
+- `lint` evaluates the [metadata contract](validate.md#metadata-contract-findings-meta-)
+  (`META-001`–`META-012`) exactly like `validate`: error findings fail
+  `lint` (exit 1, counted in `error_count` and `passed`), warnings count
+  into `warning_count` (and `--strict`), and the findings appear in the
+  `metadata` array of `lint --json` (one line per finding in human output)
+- `lint` shares `validate`'s format/DAG checks (parsing, E-codes, E024,
+  W020 input existence, W042) plus best-practice linting and secret
+  scanning, but it is not a full superset: it does not duplicate
+  `validate`'s host-dependent runnability gates — the static
+  environment-spec preflight (E019), missing script files (E025; `lint`
+  reports warning W045), operator-preference E026, static GPU-selection
+  E002, and the `SCI-AGG-RACE` / data-inspecting advisories. Run
+  [`validate`](validate.md) (or `dry-run`) alongside `lint` — it remains
+  the runnability gate
 - Linting checks for common mistakes, missing metadata, and potential performance issues
 - Rules are checked for valid input/output patterns and environment declarations
 - Input existence (W020) and other relative-path checks resolve against the

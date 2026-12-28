@@ -468,7 +468,7 @@ oxo-flow 每个静态检查都带稳定码，便于工具和你编程分支：
 
 ### 元数据契约发现（`META-*`） {#metadata-contract-findings-meta-}
 
-工作流有每样本元数据表或声明 `[workflow.metadata_schema]` 时，由 `validate`、`dry-run` 发出并由 `run` 强制执行。稳定、行级、按 `(code, row, column, id)` 排序，暴露于 `--json` 的 `metadata` 数组。错误使验证失败，警告不会。只有声明 schema 时 `META-001`–`META-008` 和 `META-012` 才是错误；无 schema 时表自由形式，均为警告（依赖 schema 的 `META-001`、`META-002`、`META-004`–`META-007`、`META-012` 完全不能触发）。字段语义见[元数据契约参考](./workflow-format.md#metadata-contract-workflowmetadata_schema)。
+工作流有每样本元数据表或声明 `[workflow.metadata_schema]` 时，由 `validate`、`lint`、`dry-run` 发出并由 `run` 强制执行。稳定、行级、按 `(code, row, column, id)` 排序，暴露于 `--json` 的 `metadata` 数组。错误使验证失败（也使 `lint` 失败，退出码 1，计入 `error_count`/`passed`），警告不会。只有声明 schema 时 `META-001`–`META-008` 和 `META-012` 才是错误；无 schema 时表自由形式，均为警告（依赖 schema 的 `META-001`、`META-002`、`META-004`–`META-007`、`META-012` 完全不能触发）。字段语义见[元数据契约参考](./workflow-format.md#metadata-contract-workflowmetadata_schema)。
 
 | 码 | 含义 |
 |---|---|
