@@ -35,9 +35,18 @@ const LINT_JSON = JSON.stringify({
     { severity: "error", code: "E002", message: "rule has no output", rule: "qc", suggestion: null },
     { severity: "warning", code: "W001", message: "rule without threads", rule: "qc", suggestion: "set threads" },
     { severity: "info", code: "S001", message: "consider a description", rule: null, suggestion: null },
+    // Real lint output for the same missing relative input validate reports
+    // in `missing_inputs` — see the CLI probes in jsonReport.ts.
+    {
+      severity: "warning",
+      code: "W020",
+      message: "input file 'data/missing.fastq.gz' does not exist",
+      rule: "qc",
+      suggestion: "verify the file path relative to the workflow directory or ensure it is generated upstream",
+    },
   ],
   error_count: 1,
-  warning_count: 1,
+  warning_count: 2,
   info_count: 1,
   passed: false,
 } satisfies LintReport);
@@ -63,7 +72,7 @@ test("parseReport accepts validate documents", () => {
 test("parseReport accepts lint documents", () => {
   const r = lintFixture();
   assert.equal(r.passed, false);
-  assert.equal(r.diagnostics.length, 3);
+  assert.equal(r.diagnostics.length, 4);
 });
 
 test("parseReport tolerates leading non-JSON output (banners, warnings)", () => {
@@ -92,7 +101,7 @@ test("findingsFromLint maps severities 1:1", () => {
   const findings = findingsFromLint(lintFixture());
   assert.deepEqual(
     findings.map((f) => f.severity),
-    ["error", "warning", "info"]
+    ["error", "warning", "info", "warning"]
   );
   assert.equal(findings[1].rule, "qc");
 });
@@ -111,7 +120,101 @@ test("dedupeFindings keeps validate/lint overlap once", () => {
   const validate = findingsFromValidate(validateFixture());
   const lint = findingsFromLint(lintFixture());
   const merged = dedupeFindings([...validate, ...lint, ...lint]);
-  assert.equal(merged.length, validate.length + lint.length);
+  // The missing input appears twice legitimately (validate `missing_inputs`
+  // + lint W020); it must collapse to ONE logical finding, carrying the lint
+  // copy (rule anchor, exact CLI wording, CLI suggestion).
+  assert.equal(merged.length, validate.length + lint.length - 1);
+  const missing = merged.filter((f) => f.code === "MISSING_INPUT" || f.code === "W020");
+  assert.equal(missing.length, 1, JSON.stringify(missing));
+  assert.equal(missing[0].code, "W020");
+  assert.equal(missing[0].rule, "qc");
+  assert.equal(missing[0].source, "lint");
+  // validate-only usage still maps the missing input (see findingsFromValidate test);
+  // the merged list keeps the lint W020 as the single logical finding.
+  assert.ok(!merged.some((f) => f.code === "MISSING_INPUT"));
+});
+
+test("dedupeFindings collapses relative and directory missing inputs against W020", () => {
+  const validate: Finding[] = [
+    {
+      severity: "warning",
+      code: "MISSING_INPUT",
+      message: "input file does not exist: data/dirinput",
+      rule: null,
+      suggestion: "Create the file or fix the path.",
+      source: "validate",
+    },
+  ];
+  const lint: Finding[] = [
+    {
+      severity: "warning",
+      code: "W020",
+      message: "input directory 'data/dirinput' does not exist",
+      rule: "qc",
+      suggestion: "verify the file path",
+      source: "lint",
+    },
+  ];
+  const merged = dedupeFindings([...validate, ...lint]);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].code, "W020");
+  assert.equal(merged[0].rule, "qc");
+});
+
+test("dedupeFindings collapses the absolute-path E010 duplicate and its missing_input", () => {
+  // Real CLI output for an absolute path that does not exist: validate emits
+  // E010 AND lists the path in `missing_inputs`; lint emits the same E010 plus
+  // W017 (absolute path warning). One error + one W017 must survive — never a
+  // SECOND E010 nor a MISSING_INPUT warning for the same path.
+  const path = "/nonexistent/dir/data/x.fastq.gz";
+  const validate = findingsFromValidate({
+    command: "validate",
+    workflow: "abs.oxoflow",
+    valid: false,
+    rules: 1,
+    dependencies: 0,
+    errors: [
+      {
+        code: "E010",
+        message: `input file '${path}' does not exist`,
+        rule: "qc",
+        suggestion: "verify the absolute file path; this file must exist before workflow execution",
+      },
+    ],
+    missing_inputs: [path],
+  });
+  const lint = findingsFromLint({
+    command: "lint",
+    workflow: "abs.oxoflow",
+    strict: false,
+    diagnostics: [
+      {
+        severity: "error",
+        code: "E010",
+        message: `input file '${path}' does not exist`,
+        rule: "qc",
+        suggestion: "verify the absolute file path; this file must exist before workflow execution",
+      },
+      {
+        severity: "warning",
+        code: "W017",
+        message: `input path '${path}' is an absolute path`,
+        rule: "qc",
+        suggestion: "use relative paths within the workflow directory",
+      },
+    ],
+    error_count: 1,
+    warning_count: 1,
+    info_count: 0,
+    passed: false,
+  });
+  const merged = dedupeFindings([...validate, ...lint]);
+  assert.deepEqual(
+    merged.map((f) => f.code),
+    ["E010", "W017"],
+    JSON.stringify(merged.map((f) => [f.code, f.message]))
+  );
+  assert.equal(merged[0].rule, "qc");
 });
 
 test("dedupeFindings merges the same finding across validate and lint", () => {

@@ -77,8 +77,12 @@ own engine, exactly the engine the release server serves to.
 
 ## Prerequisites
 
-1. Build the frontend first — a prebuilt SPA ships in
-   `crates/oxo-flow-web/static/`, but rebuild it to bundle the latest UI:
+1. Build the frontend first — the committed `crates/oxo-flow-web/static/`
+   directory holds only `index.html` and the svg icons; the JS/CSS bundle is
+   gitignored build output, so building the frontend is **required**
+   (`crates/oxo-flow-web/static/assets/` is empty in a fresh checkout, and
+   the packaging script fails if assets referenced by `index.html` are
+   missing):
 
    ```bash
    cd frontend && npm install && npm run build && cd ..
@@ -102,26 +106,44 @@ on Windows 10/11) and MSVC Build Tools.
 
 ## macOS (.app + .dmg)
 
-The GitHub release ships a hand-rolled `.app` + `.dmg` built by CI
-(desktop-shell binary, icon, SPA, and ad-hoc code signature included).
+The GitHub release ships an `.app` + `.dmg` built by CI with
+`scripts/package-macos-app.sh` (desktop-shell binary, icon, SPA,
+`Info.plist`, and ad-hoc code signature included).
 To run the shell locally without packaging:
 
 ```bash
 cd crates/oxo-flow-desktop && cargo run --release
 ```
 
-To assemble the same bundle CI builds (`.app` + ad-hoc signature + DMG):
+To assemble the same bundle CI builds (`.app` + ad-hoc signature + `.zip` +
+`.dmg`), use the packaging script — the single packaging path shared by CI
+and local builds — after building the frontend and desktop shell above:
 
 ```bash
-APP=oxo-flow.app
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp crates/oxo-flow-desktop/target/release/oxo-flow-desktop \
-   "$APP/Contents/MacOS/oxo-flow"
-cp -r crates/oxo-flow-web/static "$APP/Contents/Resources/static"
-cp assets/oxo-flow.icns "$APP/Contents/Resources/oxo-flow.icns"
-codesign --force --deep --sign - "$APP"
-hdiutil create -volname "oxo-flow" -srcfolder "$APP" -ov -format UDZO oxo-flow.dmg
+make bundle-macos
+# or, with both artifacts already built:
+bash scripts/package-macos-app.sh '' "v<version>" dist
 ```
+
+The script writes `oxo-flow.app` in the repository root and the artifacts
+`dist/oxo-flow-<label>-desktop-<target>-app.zip` and
+`dist/oxo-flow-<label>-desktop-<target>.dmg` (target is `host` unless a
+target triple is passed as the first argument). The bundle contains:
+
+- `Contents/MacOS/oxo-flow` — the desktop shell binary
+- `Contents/Resources/static/` — the built SPA (the script verifies the
+  assets referenced by `index.html` exist and fails with a
+  `npm run build` hint when the frontend was not built)
+- `Contents/Resources/oxo-flow.icns` — the app icon
+- `Contents/Info.plist` — bundle metadata (`CFBundleIdentifier`
+  `org.oxoflow.oxoflow`, `CFBundleExecutable` `oxo-flow`,
+  `CFBundleIconFile` `oxo-flow`, `CFBundleShortVersionString` from the
+  version label argument, e.g. `vX.Y.Z` → `X.Y.Z`)
+
+The script is idempotent: it removes any previous `oxo-flow.app` and the
+old `.zip`/`.dmg` outputs before rebuilding and ad-hoc signing
+(`codesign --force --deep --sign -`), so running it twice never nests
+`Resources/static/static` or leaves stale artifacts.
 
 The `.app` is self-contained: drag it to /Applications, double-click, and
 the interface opens in a native window. Data (SQLite + workspace) lives
@@ -187,10 +209,15 @@ in `$HOME` (see the `cwd=/` note above).
 
 ## Linux (.deb / .rpm / .AppImage)
 
+The `make` targets run `bundle-static` first; when invoking `cargo bundle`
+directly, build the frontend first (`cd frontend && npm install && npm run
+build`) — the committed `crates/oxo-flow-web/static/` holds only `index.html`
+and the svg icons, and the JS/CSS bundle is gitignored build output.
+
 ```bash
 make bundle-deb    # Debian/Ubuntu package
 make bundle-rpm    # RHEL/Fedora package
-# or directly:
+# or directly (after building the frontend):
 cargo bundle --release --format deb
 ```
 

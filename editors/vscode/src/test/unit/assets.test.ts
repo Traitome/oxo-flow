@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const extRoot = join(__dirname, "..", "..", "..");
@@ -105,4 +105,37 @@ test("generated completion data is committed and loadable", () => {
   assert.equal(data.version, 1);
   assert.match(data.schemaSha256, /^[0-9a-f]{64}$/);
   assert.ok(Object.keys(data.contexts).length >= 10);
+});
+
+test("every walkthrough example is version-free", () => {
+  const dir = join(extRoot, "walkthroughs");
+  const files = readdirSync(dir).filter((f) => f.endsWith(".md"));
+  assert.ok(files.length >= 4, "expected the shipped walkthrough pages");
+  for (const file of files) {
+    const text = readFileSync(join(dir, file), "utf8");
+    const match = text.match(/oxo-flow \d+\.\d+\.\d+/);
+    assert.equal(match, null, `${file} embeds a literal version: ${match?.[0]}`);
+  }
+});
+
+test("Marketplace history is stated consistently across release docs", () => {
+  const files = [
+    join(repoRoot, "RELEASING.md"),
+    join(repoRoot, "README.md"),
+    join(repoRoot, "docs", "guide", "src", "reference", "vscode-extension.md"),
+    join(repoRoot, "docs", "guide", "src-zh", "reference", "vscode-extension.md"),
+  ];
+  const texts = files.map((file) => readFileSync(file, "utf8"));
+  const versions = new Set<string>();
+  for (let i = 0; i < files.length; i += 1) {
+    const text = texts[i];
+    for (const stale of ["live since v0.31.0", "live since v0.25.0", "自 v0.31.0", "自 v0.25.0"]) {
+      assert.ok(!text.includes(stale), `${files[i]} still claims ${stale}`);
+    }
+    for (const match of text.matchAll(/(?:live since|published (?:to the Marketplace |on the Marketplace )?since|自)\s*(v\d+\.\d+\.\d+)/g)) {
+      versions.add(match[1]);
+    }
+  }
+  assert.equal(versions.size, 1, `Marketplace-since versions disagree: ${[...versions].join(", ")}`);
+  assert.ok(versions.has("v0.23.0"), `Marketplace history must name v0.23.0, got ${[...versions].join(", ")}`);
 });

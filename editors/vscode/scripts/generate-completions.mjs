@@ -41,9 +41,7 @@ function resolveRef(node) {
 function propInfo(key, rawProp) {
   const prop = resolveRef(rawProp);
   const info = { key, description: prop.description ?? "" };
-  // `type` is always a plain string in this schema ("array" included); the
-  // old per-item branch (item enums / itemsType) never fired on any schema
-  // version so far, and nothing downstream consumes itemsType.
+  // `type` is always a plain string in this schema ("array" included).
   if (typeof prop.type === "string") info.type = prop.type;
   else if (rawProp && typeof rawProp === "object" && rawProp.$ref) {
     info.type = info.type ?? "object";
@@ -53,6 +51,15 @@ function propInfo(key, rawProp) {
   }
   if (prop.$ref === undefined && rawProp && typeof rawProp === "object" && rawProp.$ref) {
     info.ref = rawProp.$ref;
+  }
+  // Arrays whose items resolve to an object are arrays of tables in TOML:
+  // completion must insert `[[key]]` (headers) / `[[key]]` (keys), never a
+  // scalar `key = ["$1"]` literal (issue #1858). Scalar arrays stay unflagged.
+  if (prop.type === "array" && prop.items) {
+    const items = resolveRef(prop.items);
+    if (items && (items.type === "object" || items.properties)) {
+      info.arrayOfTables = true;
+    }
   }
   return info;
 }

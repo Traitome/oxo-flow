@@ -92,10 +92,11 @@
               "dry-run",
               "graph",
               "resume",
-              "generate"
+              "generate",
+              "apply-repair"
             ],
             "default": "run",
-            "description": "Which CLI lifecycle the task drives."
+            "description": "Which CLI lifecycle the task drives. `run` (default) executes the pipeline, `dry-run` prints the plan, `graph` prints the DAG, `resume` continues from a checkpoint, `generate` runs AI template generation, and `apply-repair` applies a reviewed repair patch."
           },
           "target": {
             "type": "string",
@@ -108,6 +109,26 @@
           "keepGoing": {
             "type": "boolean",
             "description": "Keep going after a rule fails (`-k`)."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "ascii",
+              "dot",
+              "dot-clustered",
+              "tree",
+              "mermaid",
+              "metro"
+            ],
+            "description": "`graph` tasks only: output format for `oxo-flow graph -f` (ASCII is the CLI default)."
+          },
+          "patch": {
+            "type": "string",
+            "description": "`apply-repair` tasks only: path to the reviewed repair patch JSON/TOML document (a whole `.oxoflow` workflow) passed to `--apply-patch`."
+          },
+          "workdir": {
+            "type": "string",
+            "description": "`apply-repair` tasks only: the failed run's workdir forwarded as `--workdir` when the workflow lives outside it."
           },
           "extraArgs": {
             "type": "array",
@@ -217,6 +238,16 @@
         "title": "Report Issue / Suggest Improvement",
         "category": "oxo-flow",
         "icon": "$(feedback)"
+      },
+      {
+        "command": "oxo-flow.pickCommand",
+        "title": "Show Commands…",
+        "category": "oxo-flow"
+      },
+      {
+        "command": "oxo-flow.jumpToRule",
+        "title": "Jump to Rule",
+        "category": "oxo-flow"
       }
     ],
     "keybindings": [
@@ -274,6 +305,10 @@
         {
           "command": "oxo-flow.graph",
           "when": "editorLangId == oxoflow"
+        },
+        {
+          "command": "oxo-flow.jumpToRule",
+          "when": "false"
         }
       ],
       "editor/title": [
@@ -414,12 +449,12 @@
         "oxo-flow.autoOpenGraph": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "After a successful pipeline run, open the DAG graph automatically (uses the last format chosen via **oxo-flow: Show DAG Graph**, default ASCII)."
+          "markdownDescription": "After a successful pipeline run, open the DAG graph automatically (uses the last format chosen via **oxo-flow: Show DAG Graph**, default ASCII). Never fires after dry-run, graph, resume, generate, apply-repair, or clean tasks."
         },
         "oxo-flow.trace": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Log every CLI invocation to the `oxo-flow` output channel."
+          "markdownDescription": "Log every CLI invocation to the `oxo-flow` output channel: each spawned CLI command as `[cli] …` and each task launch as `[task] …`."
         },
         "oxo-flow.ai.backend": {
           "type": "string",

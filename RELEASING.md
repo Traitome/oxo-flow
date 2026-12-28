@@ -148,18 +148,21 @@ and the crates.io publish job succeeded.
 
 ### 4. VS Code Extension Publishing
 
-The `publish-vsix` job runs after the release job on every tag. It packages
-`editors/vscode` into `oxo-flow-vscode-vX.Y.Z.vsix`, asserts the extension
-manifest version equals the tag (`scripts/bump-version.sh --print` is the
-arbitrator), attaches the VSIX + `.sha256` to the GitHub release, and
-publishes the **same artifact** to:
+The `publish-vsix` job runs after the `release` and `extension` jobs on every
+tag. The `extension` job builds, tests, and packages `editors/vscode` into a
+VSIX and uploads it as the `vscode-extension` artifact; `publish-vsix`
+depends on that job, downloads the **same tested VSIX** (it does not package
+a second copy), renames it to `oxo-flow-vscode-vX.Y.Z.vsix`, asserts the
+extension manifest version equals the tag (`scripts/bump-version.sh --print`
+is the arbitrator), attaches the VSIX + `.sha256` to the GitHub release, and
+publishes that artifact to:
 
 - **Open VSX** (`open-vsx.org/extension/traitome/oxo-flow`) — requires the
   `OVSX_PAT` secret (**currently configured**, org-level)
 - **VS Code Marketplace**
   (`marketplace.visualstudio.com/items?itemName=traitome.oxo-flow`) —
   requires the `VSCE_PAT` secret (**currently configured**, org-level, since
-  2026-10-03; the listing is live since v0.25.0); the step
+  2026-10-03; the listing is live since v0.23.0, 2026-10-03); the step
   passes `--skip-duplicate`, so re-running the job is idempotent for the
   Marketplace but NOT for Open VSX (re-publishing an existing Open VSX
   version fails — if Open VSX succeeded and only the Marketplace step

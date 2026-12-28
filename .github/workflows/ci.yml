@@ -629,8 +629,9 @@ jobs:
 
   # ─── VS Code extension: build, test, and package the VSIX ──────────────────
   # editors/vscode is a self-contained npm project (zero runtime deps, esbuild
-  # bundle). The extension job gates every PR; publish-vsix re-runs the
-  # packaging on release tags and ships it to the marketplaces.
+  # bundle). The extension job gates every PR and uploads the packaged VSIX as
+  # the `vscode-extension` artifact on release tags; publish-vsix depends on
+  # this job and ships that exact tested VSIX to the marketplaces.
   extension:
     name: VS Code extension (build + test + package)
     runs-on: ubuntu-latest
@@ -1454,7 +1455,7 @@ jobs:
     name: Publish VS Code extension
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [sync-version, release]
+    needs: [sync-version, release, extension]
     permissions:
       contents: write
     if: >-
@@ -1462,7 +1463,8 @@ jobs:
       (startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) &&
       inputs.publish_images_only != true &&
       (needs.sync-version.result == 'success' || needs.sync-version.result == 'skipped') &&
-      needs.release.result == 'success'
+      needs.release.result == 'success' &&
+      needs.extension.result == 'success'
     env:
       OVSX_PAT: ${{ secrets.OVSX_PAT }}
       VSCE_PAT: ${{ secrets.VSCE_PAT }}
@@ -1512,9 +1514,10 @@ jobs:
           fi
           echo "version ${VERSION} consistent across tag, Cargo.toml and extension manifest"
 
-      # Reuse the exact VSIX the extension job already built and tested
-      # (identical trigger conditions) instead of packaging a second copy —
-      # saves ~5-8 min and removes the two-VSIX-per-tag drift surface.
+      # Reuse the exact VSIX the extension job already built and tested:
+      # publish-vsix depends on `extension` (see `needs` / `if`), which
+      # uploads the `vscode-extension` artifact on the same tag/dispatch
+      # trigger conditions, so there is no second, untested package.
       - name: Download the VSIX built by the extension job
         uses: actions/download-artifact@v8
         with:

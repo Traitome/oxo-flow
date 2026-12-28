@@ -49,7 +49,7 @@ oxo-flow.app (macOS)
 
 ## 前提条件 {#prerequisites}
 
-1. 先构建前端 —— `crates/oxo-flow-web/static/` 随附预构建 SPA，但应重新构建以打包最新 UI：
+1. 先构建前端 —— 仓库提交的 `crates/oxo-flow-web/static/` 目录只包含 `index.html` 和 svg 图标；JS/CSS 包是被 gitignore 的构建产物，因此**必须**构建前端（新检出的 `crates/oxo-flow-web/static/assets/` 为空，打包脚本在 `index.html` 引用的资源缺失时会失败）：
 
    ```bash
    cd frontend && npm install && npm run build && cd ..
@@ -67,24 +67,28 @@ oxo-flow.app (macOS)
 
 ## macOS（.app + .dmg） {#macos-app-dmg}
 
-GitHub 发布版提供 CI 构建的手工打包 `.app` + `.dmg`（包含桌面 shell 二进制、图标、SPA 和临时签名）。若要在不打包的情况下本地运行 shell：
+GitHub 发布版提供 CI 用 `scripts/package-macos-app.sh` 构建的 `.app` + `.dmg`（包含桌面 shell 二进制、图标、SPA、`Info.plist` 和临时签名）。若要在不打包的情况下本地运行 shell：
 
 ```bash
 cd crates/oxo-flow-desktop && cargo run --release
 ```
 
-组装与 CI 相同的包（`.app` + 临时签名 + DMG）：
+组装与 CI 相同的包（`.app` + 临时签名 + `.zip` + `.dmg`），在完成上文的前端和桌面 shell 构建后使用打包脚本——CI 与本地构建共享的单一打包路径：
 
 ```bash
-APP=oxo-flow.app
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp crates/oxo-flow-desktop/target/release/oxo-flow-desktop \
-   "$APP/Contents/MacOS/oxo-flow"
-cp -r crates/oxo-flow-web/static "$APP/Contents/Resources/static"
-cp assets/oxo-flow.icns "$APP/Contents/Resources/oxo-flow.icns"
-codesign --force --deep --sign - "$APP"
-hdiutil create -volname "oxo-flow" -srcfolder "$APP" -ov -format UDZO oxo-flow.dmg
+make bundle-macos
+# or, with both artifacts already built:
+bash scripts/package-macos-app.sh '' "v<version>" dist
 ```
+
+脚本在仓库根目录写入 `oxo-flow.app`，并生成产物 `dist/oxo-flow-<label>-desktop-<target>-app.zip` 和 `dist/oxo-flow-<label>-desktop-<target>.dmg`（未传目标三元组作为第一参数时 target 为 `host`）。包内包含：
+
+- `Contents/MacOS/oxo-flow` —— 桌面 shell 二进制
+- `Contents/Resources/static/` —— 已构建的 SPA（脚本验证 `index.html` 引用的资源存在；前端未构建时失败并提示 `npm run build`）
+- `Contents/Resources/oxo-flow.icns` —— 应用图标
+- `Contents/Info.plist` —— 包元数据（`CFBundleIdentifier` `org.oxoflow.oxoflow`、`CFBundleExecutable` `oxo-flow`、`CFBundleIconFile` `oxo-flow`、`CFBundleShortVersionString` 来自版本标签参数，如 `vX.Y.Z` → `X.Y.Z`）
+
+脚本是幂等的：重建前删除旧的 `oxo-flow.app` 以及旧 `.zip`/`.dmg` 产物，并执行临时签名（`codesign --force --deep --sign -`），因此运行两次不会嵌套 `Resources/static/static` 或留下陈旧产物。
 
 `.app` 自包含：拖到 /Applications，双击即在原生窗口打开界面。数据（SQLite + 工作区）位于 `$HOME`（见上述 `cwd=/` 说明）。
 
@@ -121,10 +125,12 @@ hdiutil create -volname "oxo-flow" -srcfolder "$APP" -ov -format UDZO oxo-flow.d
 
 ## Linux（.deb / .rpm / .AppImage） {#linux-deb-rpm-appimage}
 
+`make` 目标会先运行 `bundle-static`；直接调用 `cargo bundle` 时必须先构建前端（`cd frontend && npm install && npm run build`）—— 仓库提交的 `crates/oxo-flow-web/static/` 只含 `index.html` 和 svg 图标，JS/CSS 包是被 gitignore 的构建产物。
+
 ```bash
 make bundle-deb    # Debian/Ubuntu package
 make bundle-rpm    # RHEL/Fedora package
-# or directly:
+# or directly (after building the frontend):
 cargo bundle --release --format deb
 ```
 

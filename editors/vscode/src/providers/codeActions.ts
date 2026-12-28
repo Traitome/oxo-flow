@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { offersExecutablePathFix } from "../core/diagnosticsFindings";
 
 const REVALIDATE_TITLE = "oxo-flow: Re-validate this file";
 const SET_PATH_TITLE = "oxo-flow: Set CLI executable path";
@@ -38,7 +39,7 @@ export class OxoflowCodeActionProvider implements vscode.CodeActionProvider {
       };
       actions.push(report);
 
-      if (diag.message.includes("could not parse")) {
+      if (offersExecutablePathFix(diag)) {
         const setPath = new vscode.CodeAction(SET_PATH_TITLE, vscode.CodeActionKind.QuickFix);
         setPath.command = { command: "oxo-flow.openSettings", title: SET_PATH_TITLE };
         actions.push(setPath);

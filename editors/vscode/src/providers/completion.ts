@@ -2,8 +2,10 @@ import * as vscode from "vscode";
 import {
   contextKeys,
   enumFor,
+  headerSnippet,
   insertionFor,
   propInfoFor,
+  typeHeaderEligible,
   type PropInfo,
 } from "../core/completionData";
 import { resolveEditContext } from "../core/editContext";
@@ -43,12 +45,10 @@ function filterByTyped<T extends { key: string }>(items: T[], typed: string): T[
 
 function headerItems(typed: string, position: vscode.Position): vscode.CompletionItem[] {
   return filterByTyped(contextKeys("root"), typed)
-    .filter((info) => info.key === "rules" || info.type === "object" || info.ref)
+    .filter(typeHeaderEligible)
     .map((info) => {
       const item = new vscode.CompletionItem(info.key, vscode.CompletionItemKind.Module);
-      item.insertText = new vscode.SnippetString(
-        insertionFor(info).startsWith("[[") ? `[[${info.key}]]\n$0` : `[${info.key}]\n$0`
-      );
+      item.insertText = new vscode.SnippetString(headerSnippet(info));
       item.detail = info.type === "array" ? "array of tables" : "table";
       if (info.description) item.documentation = new vscode.MarkdownString(info.description);
       item.range = wordRangeAt(position);
@@ -68,7 +68,7 @@ function keyItems(
   return filterByTyped(contextKeys(contextName), typed)
     .filter((info) => info.key === "name" || !used.includes(info.key))
     .map((info) => {
-      const isTable = info.key === "rules" || info.type === "object" || info.ref;
+      const isTable = info.key === "rules" || info.type === "object" || info.ref || info.arrayOfTables === true;
       const item = new vscode.CompletionItem(
         info.key,
         isTable ? vscode.CompletionItemKind.Module : vscode.CompletionItemKind.Property

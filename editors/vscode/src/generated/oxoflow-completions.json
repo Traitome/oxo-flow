@@ -43,7 +43,8 @@
         {
           "key": "include",
           "description": "Include external workflow files",
-          "type": "array"
+          "type": "array",
+          "arrayOfTables": true
         },
         {
           "key": "metadata",
@@ -52,7 +53,8 @@
         {
           "key": "pairs",
           "description": "Experiment-control sample pairs",
-          "type": "array"
+          "type": "array",
+          "arrayOfTables": true
         },
         {
           "key": "plugins",
@@ -62,7 +64,8 @@
         {
           "key": "reference_db",
           "description": "Tracked reference database versions",
-          "type": "array"
+          "type": "array",
+          "arrayOfTables": true
         },
         {
           "key": "reference_dir",
@@ -72,7 +75,8 @@
         {
           "key": "references",
           "description": "Auto-built reference artifacts (indexes, data files). Auto-derived from reference_dir if empty.",
-          "type": "array"
+          "type": "array",
+          "arrayOfTables": true
         },
         {
           "key": "report",
@@ -92,12 +96,14 @@
         {
           "key": "rules",
           "description": "Workflow execution rules",
-          "type": "array"
+          "type": "array",
+          "arrayOfTables": true
         },
         {
           "key": "sample_groups",
           "description": "Named sample groups for cohort-level analysis",
-          "type": "array"
+          "type": "array",
+          "arrayOfTables": true
         },
         {
           "key": "types",
@@ -107,7 +113,8 @@
         {
           "key": "values",
           "description": "Named value groups bind key/value lists that rules can iterate over (e.g. [[values]] name = \"assembler\", values = [\"spades\", \"megahit\"]), usable as {assembler} wildcards",
-          "type": "array"
+          "type": "array",
+          "arrayOfTables": true
         },
         {
           "key": "webhook",
@@ -678,7 +685,8 @@
         {
           "key": "expand_inputs",
           "description": "",
-          "type": "array"
+          "type": "array",
+          "arrayOfTables": true
         },
         {
           "key": "extends",
@@ -707,7 +715,8 @@
         {
           "key": "input_groups",
           "description": "",
-          "type": "array"
+          "type": "array",
+          "arrayOfTables": true
         },
         {
           "key": "interpreter",

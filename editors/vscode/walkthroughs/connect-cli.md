@@ -14,4 +14,4 @@ devcontainers each machine can point at its own binary — the extension
 runs on the remote where your pipelines live.
 
 Once the status bar shows the version (e.g. `$(circle-filled) oxo-flow
-0.22.0`), everything below — diagnostics, formatting, run — lights up.
+<version>`), everything below — diagnostics, formatting, run — lights up.

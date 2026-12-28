@@ -27,6 +27,43 @@ export interface RunCliOptions {
   cwd?: string;
   timeoutMs?: number;
   onSpawn?: (kill: () => void) => void;
+  /**
+   * Called with the shell-quoted command line before the child spawns —
+   * the single hook `oxo-flow.trace` logs every CLI invocation through.
+   */
+  onInvocation?: (commandLine: string) => void;
+}
+
+/** Minimal quoting for the trace line: bare words stay bare, others quoted. */
+function quoteArg(arg: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`;
+}
+
+/**
+ * Deterministic, copy-pasteable command line for trace logs: the executable
+ * followed by each argument, quoting only what needs it.
+ */
+export function formatCommandLine(executable: string, args: readonly string[]): string {
+  return [executable, ...args].map(quoteArg).join(" ");
+}
+
+/** Origin of a traced invocation: a spawned child or a VS Code task. */
+export type InvocationKind = "cli" | "task";
+type InvocationSink = (kind: InvocationKind, line: string) => void;
+let invocationSink: InvocationSink | undefined;
+
+/**
+ * Install the single trace sink behind `oxo-flow.trace`. `runCli` reports
+ * every spawned CLI child through it; task launches report via
+ * `traceInvocation("task", …)`. No sink installed means no logging.
+ */
+export function setInvocationSink(sink: InvocationSink | undefined): void {
+  invocationSink = sink;
+}
+
+/** Report an invocation to the trace sink (no-op when none is installed). */
+export function traceInvocation(kind: InvocationKind, executable: string, args: readonly string[]): void {
+  invocationSink?.(kind, formatCommandLine(executable, args));
 }
 
 export async function runCli(
@@ -34,6 +71,8 @@ export async function runCli(
   args: string[],
   opts: RunCliOptions = {}
 ): Promise<CliResult> {
+  traceInvocation("cli", executable, args);
+  opts.onInvocation?.(formatCommandLine(executable, args));
   return new Promise((resolve) => {
     const child = execFile(
       executable,

@@ -31,7 +31,9 @@ Completion data is **generated from the canonical `oxoflow-v1` JSON Schema**
 engine:
 
 - top-level tables and their properties (`[workflow]`, `[ai]`,
-  `[wildcard_constraints]`, …)
+  `[wildcard_constraints]`, …); arrays of tables (`[[rules]]`,
+  `[[sample_groups]]`, `[[include]]`, …) insert the `[[key]]` header while
+  scalar arrays insert `key = [ … ]`
 - every `[[rules]]` property with documentation on hover
 - enum values where the schema constrains them (`checksum`, cluster
   `backend`, …)
@@ -44,7 +46,10 @@ engine:
 
 - Background diagnostics via `oxo-flow validate --json` and
   `oxo-flow lint --json`; findings are anchored to the failing rule's
-  `name = "..."` line and deduplicated across the two commands.
+  `name = "..."` line and deduplicated across the two commands (one
+  missing-input finding per path). If the CLI cannot be launched, a
+  `CLI_MISSING` diagnostic with a **Set CLI executable path** quick fix
+  appears in the Problems panel.
 - **Document formatting** through the engine's canonical TOML formatter
   (`oxo-flow format`), including unsaved buffers — with an opt-in
   `oxo-flow.formatOnSave` mode.
@@ -60,7 +65,8 @@ engine:
   carries a **Report Issue** button that opens a pre-filled GitHub issue
   with sanitized diagnostics (versions, platform, remote, settings, and the
   output-channel tail — home paths are masked; pipeline content is never
-  attached).
+  attached: pipeline/TOML lines and rejected drafts are dropped from the
+  attached tail before the report is built).
 
 ### CLI lifecycle
 
@@ -74,12 +80,13 @@ engine:
 | `oxo-flow: Format Document` | Canonical TOML formatting |
 | `oxo-flow: Show DAG Graph` | Renders the rule graph (ascii, mermaid, dot, dot-clustered, tree, metro) |
 | `oxo-flow: Resume from Checkpoint` | Picks a `.oxo-flow/checkpoint.json` and resumes |
-| `oxo-flow: Show Run Status` | `oxo-flow status` over the latest checkpoint, with timings |
+| `oxo-flow: Show Run Status` | `oxo-flow status` over a checkpoint (quick pick, newest first), with timings |
 | `oxo-flow: Clean Outputs…` | Preview → confirm → delete rule outputs (or orphan chunks only) |
 | `oxo-flow: Generate Pipeline with AI…` | `oxo-flow template "<desc>" --ai` |
 | `oxo-flow: Show AI Provider Status` | `oxo-flow ai` status |
 | `oxo-flow: Export JSON Schema (for Even Better TOML)` | Writes `oxo-flow-schema.json` for [Even Better TOML](https://marketplace.visualstudio.com/items?itemName=tamasfe.even-better-toml) |
 | `oxo-flow: Report Issue / Suggest Improvement` | Pre-filled GitHub issue with sanitized diagnostics |
+| `oxo-flow: Show Commands…` | Opens the same command quick pick as the status bar item |
 
 Keybindings (inside `.oxoflow` files; <kbd>⌘</kbd> on macOS,
 <kbd>Ctrl</kbd> elsewhere): <kbd>Alt+R</kbd> run, <kbd>Alt+V</kbd> validate,
@@ -114,7 +121,7 @@ highlighting, snippets, completion, and hover docs.
 | `oxo-flow.formatOnSave` | `false` | Format `.oxoflow` files on save |
 | `oxo-flow.autoOpenGraph` | `false` | Open the DAG graph after a successful run |
 | `oxo-flow.ai.backend` | `auto` | AI generation backend: `auto` (CLI provider → editor language model), `cli`, or `ide` |
-| `oxo-flow.trace` | `false` | Log CLI invocations to the output channel |
+| `oxo-flow.trace` | `false` | Log every CLI invocation to the output channel (`[cli]` spawned commands, `[task]` task launches) |
 
 ## Tasks
 
@@ -129,6 +136,12 @@ Define an `oxo-flow` task in `tasks.json`:
   "target": "results/all"
 }
 ```
+
+`kind` selects the lifecycle: `run` (default), `dry-run`, `graph`,
+`resume`, `generate`, or `apply-repair`. `graph` tasks take `format`
+(`ascii`, `dot`, `dot-clustered`, `tree`, `mermaid`, `metro`); `apply-repair`
+tasks take `patch` and `workdir`. A relative `workflow` resolves against the
+task's workspace folder (the `tasks.json` scope) in multi-root workspaces.
 
 ## Source & license
 
