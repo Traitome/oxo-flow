@@ -6058,11 +6058,15 @@ inline and no sidecar reference, and remain readable as-is.</p>
 <p>Every key above is omitted from the JSON when empty — a minimal workflow
 with no <code>[config]</code> section, no temporaries, no when-gates, and no
 re-entries writes a much smaller checkpoint containing only
-15 keys: <code>checkpoint_format_version</code>, <code>completed_rules</code>, <code>failed_rules</code>,
+16 keys: <code>checkpoint_format_version</code>, <code>completed_rules</code>, <code>failed_rules</code>,
 <code>benchmarks</code>, <code>workflow_path</code>, <code>workdir</code>, <code>env_lock_identity</code>, <code>hostname</code>,
-<code>rule_fingerprints</code>, <code>rule_fingerprints_no_input</code>, <code>output_manifests</code>,
+<code>rule_fingerprints</code>, <code>rule_fingerprints_no_input</code>,
+<code>rule_fingerprint_fields</code>, <code>output_manifests</code>,
 <code>resource_usage</code>, <code>rule_runs</code>, <code>workflow_content_hash</code>, and
-<code>workflow_resolved_hash</code>.</p>
+<code>workflow_resolved_hash</code>. Per-field digests are stored sparsely in a
+compact 128-bit hex form — only fields whose content is non-empty, never
+the rule's own name — so a 1000-rule quiet chain's checkpoint stays
+around 1.1 MB.</p>
 <hr />
 <h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
 <ul>
