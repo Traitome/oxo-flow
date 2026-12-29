@@ -4198,6 +4198,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#content-aware-cutoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        内容感知截断
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#error-conditions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5866,6 +5877,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#content-aware-cutoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        内容感知截断
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#error-conditions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6380,6 +6402,27 @@
 </span></code></pre></div>
 <p>为每规则设置不同输出路径解决（如 <code>caller_a/{sample}.vcf</code>、<code>caller_b/{sample}.vcf</code>）。参见<a href="../../how-to/troubleshooting/#output-collisions-silent-overwrite">故障排除 → 输出冲突（静默覆盖）</a>。</p>
 <hr />
+<h2 id="content-aware-cutoff">内容感知截断<a class="headerlink" href="#content-aware-cutoff" title="Permanent link">#</a></h2>
+<p>默认情况下，规则重新运行会带动其全部下游，即使新输出与旧输出完全相同。设置</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">[engine]</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">content_aware_cutoff</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+</span></code></pre></div>
+<p>后，每条下游规则在轮到它时、即上游规则完成之后才作判断。仅当以下各项<strong>全部</strong>得到证明时，才作为最新跳过（<code>inputs unchanged, outputs up-to-date</code>）：</p>
+<ul>
+<li>它仅因上游规则重新运行才要运行——而不是因为自身的定义、脚本、环境、配置值、<code>when</code> 结果或外部输入发生变化，也不是因为 <code>--from-rule</code>；</li>
+<li>每个输入文件都有记录的内容哈希，当前哈希相同，且输入仍解析为同一文件集；</li>
+<li>每个记录的输出都存在，并与记录的哈希一致。</li>
+</ul>
+<p>该跳过的计数和记录与其他“已是最新”的跳过相同：不运行钩子，并保留真实执行的基准数据。被跳过的规则对其自身的下游视为未变化，因此整条链都可以被截断。一旦某个输出不同，其下游就会运行。</p>
+<p>无法证明的情况一律运行，与未设置该键时相同：</p>
+<ul>
+<li>超过 64 MiB 哈希上限的输入、超过 <code>OXO_FLOW_MANIFEST_HASH_MAX_BYTES</code> 的输出、远程对象、<code>ancient()</code> 输入，以及清单出现之前记录的完成；</li>
+<li>运行开始时尚未完成的规则，例如中止运行之后；</li>
+<li>没有输入或输出的规则，以及上游规则重新运行但不为其提供任何输入的规则（仅 <code>depends_on</code>）；</li>
+<li><code>temporary</code> 规则、<code>checkpoint = true</code> 规则、<code>output_pattern</code> 生产者及由其文件创建的规则、清理分块的使用方，以及插入引擎填充的样本或配对列表的规则。</li>
+</ul>
+<p><code>--rerun</code> 绕过截断。提交到集群的运行在任何规则运行之前就选定作业，因此该键在那里不起作用。</p>
+<hr />
 <h2 id="error-conditions">错误条件<a class="headerlink" href="#error-conditions" title="Permanent link">#</a></h2>
 <table>
 <thead>
@@ -6439,7 +6482,7 @@
 <li><strong>FIFO 资源获取（保证）。</strong> 资源池严格按到达顺序授予容量：最老等待者优先，其余排队。保证为归纳式——等待者存在时空闲容量只增不减（持有者总会释放），因此队首最终适配，队列排空。后到者绝不能越过资深等待者，等待规则不持有任何资源（预留为原子），因此等待环无法形成：<strong>就绪规则总有界运行，无论优先级模式如何。</strong></li>
 <li><strong>等待可见。</strong> 等待 60 秒后，运行日志为每等待规则输出：</li>
 </ol>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>waiting for resources: group 'limit_merge': need 1, have 0 held by [merge_R1_data, merge_R2_data]; top thread holders: [...]
+<div class="language-text highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>waiting for resources: group 'limit_merge': need 1, have 0 held by [merge_R1_data, merge_R2_data]; top thread holders: [...]
 </span></code></pre></div>
 <p>仍等待的工作流：移除共享组声明（每组规则独立组），补回缺失 <code>depends_on</code> 边使下游不能在生产者前启动，或为执行命令却不声明输出的生产者声明 <code>output</code>（<code>lint</code> 以 <a href="../glossary/#diagnostic-codes">W019</a> 警告）。</p>
 <h3 id="a-rule-i-expect-to-run-is-being-skipped">“预期运行的规则被跳过”<a class="headerlink" href="#a-rule-i-expect-to-run-is-being-skipped" title="Permanent link">#</a></h3>
