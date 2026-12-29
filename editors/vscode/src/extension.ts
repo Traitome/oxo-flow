@@ -178,7 +178,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.workspace.onWillSaveTextDocument((event) => {
       const doc = event.document;
       if (doc.languageId !== "oxoflow") return;
-      const cfg = vscode.workspace.getConfiguration("oxo-flow", doc.uri);
+      // formatOnSave is window-scoped: read it without a resource so VS Code
+      // does not warn about a resource-scoped access to a window setting.
+      const cfg = vscode.workspace.getConfiguration("oxo-flow");
       if (!cfg.get<boolean>("formatOnSave", false)) return;
       const editorCfg = vscode.workspace.getConfiguration("editor", doc.uri);
       if (editorCfg.get<boolean>("formatOnSave", false)) return;
@@ -345,7 +347,7 @@ async function executePipelineTask(
     workflow: relativeWorkflow(target.folder, target.file),
     kind,
   };
-  const cfg = vscode.workspace.getConfiguration("oxo-flow", target.file);
+  const cfg = vscode.workspace.getConfiguration("oxo-flow");
   if (kind === "run") {
     def.extraArgs = cfg.get<string[]>("runArgs", []);
   }
@@ -389,7 +391,7 @@ async function executeRunTargets(statusBar: StatusBar, rawTargets: unknown): Pro
   if (targets.length === 0) return;
   const target = await pipelineTarget();
   if (!target) return;
-  const cfg = vscode.workspace.getConfiguration("oxo-flow", target.file);
+  const cfg = vscode.workspace.getConfiguration("oxo-flow");
   const runOpts = {
     file: relativeWorkflow(target.folder, target.file),
     targets,
@@ -600,7 +602,7 @@ async function generateWithAI(
     return;
   }
 
-  const cfg = vscode.workspace.getConfiguration("oxo-flow", folder.uri);
+  const cfg = vscode.workspace.getConfiguration("oxo-flow");
   const configured = cfg.get<"auto" | "cli" | "ide">("ai.backend", "auto");
   // Feature-detect the language-model API: forks (VSCodium, some Trae builds)
   // omit it entirely, and Copilot-signed stock VS Code is where it yields.

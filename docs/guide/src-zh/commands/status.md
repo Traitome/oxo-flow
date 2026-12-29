@@ -358,7 +358,7 @@ written its state there`（`wait` 保持其文档规定的 no-run 退出码 `4`�
 
 `rule_runs` 按规则实例记录上次执行尝试实际做了什么：退出码、展开命令、终止 `status`、`skip_reason`、`signal`、`started_at`/`finished_at` 和捕获输出尾部。自 issue #1520 OPT-02 起，内联 `stdout_tail` / `stderr_tail` 是**有界摘录**——每流最多 2 KiB（前 1 KiB + 后 1 KiB，`OXO_FLOW_TAIL_EXCERPT_BYTES`），由 `…` 标记连接——而完整受限尾部（`OXO_FLOW_OUTPUT_TAIL_BYTES`，默认每流 64 KiB）位于检查点旁 `.oxo-flow/rule-logs/` 下的每运行**伴随文件**，由记录的 `stdout_tail_sidecar` / `stderr_tail_sidecar` 引用（相对于工作目录的路径，实例名称百分号编码，例如 `trim%3Afastq.stderr.tail`），并附带精确 `*_tail_sidecar_bytes` 长度。输出可装入摘录的安静规则完全不记录伴随文件；需要完整尾部的 `report` 和 AI 入口通过 stat-first 门禁读取伴随文件，缺失、非普通、截断或超限伴随文件会报告为未知（摘录加明确的不可用说明）——绝不会是空成功。OPT-02 前写入的检查点将完整尾部内联且无伴随文件引用，仍可原样读取。
 
-上述每个键为空时都会从 JSON 中省略——没有 `[config]`、临时规则、when 门禁和重入的最小工作流写入小得多的检查点，仅含 15 个键：`checkpoint_format_version`、`completed_rules`、`failed_rules`、`benchmarks`、`workflow_path`、`workdir`、`env_lock_identity`、`hostname`、`rule_fingerprints`、`rule_fingerprints_no_input`、`output_manifests`、`resource_usage`、`rule_runs`、`workflow_content_hash` 和 `workflow_resolved_hash`。
+上述每个键为空时都会从 JSON 中省略——没有 `[config]`、临时规则、when 门禁和重入的最小工作流写入小得多的检查点，仅含 16 个键：`checkpoint_format_version`、`completed_rules`、`failed_rules`、`benchmarks`、`workflow_path`、`workdir`、`env_lock_identity`、`hostname`、`rule_fingerprints`、`rule_fingerprints_no_input`、`rule_fingerprint_fields`、`output_manifests`、`resource_usage`、`rule_runs`、`workflow_content_hash` 和 `workflow_resolved_hash`。逐字段摘要以紧凑的 128 位十六进制形式稀疏存储——只存内容非空的字段，从不存规则名本身——因此 1000 条规则的安静链检查点保持在约 1.1 MB。
 
 ---
 

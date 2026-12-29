@@ -67,7 +67,7 @@ when = 'file_exists("panel_of_controls.vcf.gz")'
 | `reads_count(path)` | FASTQ（纯文本或 `.gz`） | 记录数（行数 ÷ 4，截断） |
 | `wc_lines(path)` | 任意文本文件（纯文本或 `.gz`） | 解压后内容的行数 |
 | `file_size(path)` | 任意文件 | 字节大小 |
-| `regex_extract(path, pattern, group?)` | 任意文本文件 | 从首个正则匹配解析出的整数（group 默认 0 = 整个匹配；捕获文本必须是数字） |
+| `regex_extract(path, pattern, group?)` | 任意文本文件 | 从首个正则匹配解析出的数字，可为整数或小数（如 `92.7`）（group 默认 0 = 整个匹配；捕获文本必须是数字） |
 | `file_exists(path)` | — | 真值探测 —— 仅路径存在时为 `true`（不要写 `== 1`） |
 
 ```toml

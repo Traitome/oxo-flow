@@ -1121,17 +1121,23 @@ pub struct CheckpointState {
     #[serde(default)]
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub rule_fingerprints_no_input: BTreeMap<String, String>,
-    /// Per-field fingerprint digests at completion time (issue #1719).
-    /// Maps rule name → `{field label → sha256:<hex>}` from the same
-    /// collection as `rule_fingerprints`, so a config-change mismatch can
-    /// report WHICH fields changed. Absent in checkpoints written by older
-    /// binaries — those fall back to the un-detailed mismatch path.
+    /// Per-field fingerprint digests at completion time (issue #1719),
+    /// stored sparsely and compactly (issue #1872): maps rule name →
+    /// `{field label → 128-bit hex digest}` for the labels whose content is
+    /// non-empty only (an absent label means empty content), never `name`
+    /// (the map key is the rule name). The config-change summary diffs these
+    /// maps to report WHICH fields changed; a stored full `sha256:<hex>` map
+    /// written by earlier builds is compared by its 128-bit prefix. Absent
+    /// in checkpoints written by older binaries — those fall back to the
+    /// un-detailed mismatch path.
     #[serde(default)]
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub rule_fingerprint_fields: BTreeMap<String, BTreeMap<String, String>>,
     /// Human-readable environment spec summary at completion time (issue
     /// #1719), for the old → new environment detail on a rule-definition
-    /// change. Absent in older checkpoints.
+    /// change. Written only for rules that declare an environment: an absent
+    /// entry means "no environment spec" (issue #1872). Absent in older
+    /// checkpoints.
     #[serde(default)]
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub rule_environment_summary: BTreeMap<String, String>,

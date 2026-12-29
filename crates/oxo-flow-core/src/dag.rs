@@ -2095,6 +2095,18 @@ impl WorkflowDag {
         if !compiled.filter_valid {
             return Vec::new();
         }
+        if compiled.is_exact_path() && self.protected_output_claims.is_empty() {
+            // Only the output spelled exactly like the input can match, so a
+            // lookup replaces the scan over every output of the workflow.
+            let names: BTreeSet<&str> = self
+                .output_to_node
+                .get(input)
+                .into_iter()
+                .flatten()
+                .map(|&node| self.graph[node].name.as_str())
+                .collect();
+            return names.into_iter().collect();
+        }
         let input_is_glob = compiled.input_is_glob;
         let mut producers: BTreeSet<&str> = BTreeSet::new();
         for (output, nodes) in &self.output_to_node {
@@ -3489,6 +3501,19 @@ impl<'a> CompiledInput<'a> {
         }
     }
 
+    /// Whether this input is an ordinary file path: no glob, no directory
+    /// candidate. A literal output then satisfies it only by the same
+    /// spelling, so callers may look the path up instead of testing every
+    /// output. Protected glob claims can still match it.
+    fn is_exact_path(&self) -> bool {
+        matches!(self.kind, InputPathKind::Plain)
+            && !self.empty
+            && !self.input_is_glob
+            && !self.relative_root_input
+            && self.input_regex.is_none()
+            && self.directory_matcher.is_none()
+    }
+
     /// Whether one declared producer output satisfies this input expression.
     ///
     /// `output_is_glob_pattern` is true only for origin-tagged
@@ -3703,6 +3728,10 @@ fn input_is_produced_excluding_impl(
     }
     if !compiled.input_is_glob && !compiled.relative_root_input && produced.contains(input) {
         return true;
+    }
+    if compiled.is_exact_path() && glob_patterns.is_none_or(HashSet::is_empty) {
+        // The exact path was looked up above and nothing else can match.
+        return false;
     }
     produced.iter().any(|output| {
         !excluded_outputs.is_some_and(|excluded| excluded.contains(output))
@@ -6363,6 +6392,44 @@ mod tests {
             dag.producers_for_input("data", InputPathKind::of(&consumer), Some("consume")),
             vec!["prep_bam"]
         );
+    }
+
+    /// An ordinary file path is looked up instead of being tested against
+    /// every output. The lookup must keep all answers of the scan: shared
+    /// outputs, the consumer's own exact output, misses, and protected glob
+    /// claims, which can match a path that no rule spells out.
+    #[test]
+    fn exact_path_lookup_keeps_the_answers_of_the_scan() {
+        let mut rules = vec![
+            make_rule("a", vec![], vec!["shared.txt", "out/s1.bam"]),
+            make_rule("b", vec![], vec!["shared.txt", "out/data[1].txt"]),
+        ];
+        let ask = |rules: &[Rule], input: &str, consumer: Option<&str>| -> Vec<String> {
+            let dag = WorkflowDag::from_rules(rules).unwrap();
+            dag.producers_for_input(input, InputPathKind::Plain, consumer)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        };
+        assert_eq!(ask(&rules, "shared.txt", None), ["a", "b"]);
+        assert_eq!(ask(&rules, "shared.txt", Some("a")), ["a", "b"]);
+        assert_eq!(ask(&rules, "out/s1.bam", None), ["a"]);
+        assert!(ask(&rules, "out/s2.bam", None).is_empty());
+        assert!(ask(&rules, "./out/s1.bam", None).is_empty());
+        assert!(ask(&rules, "out/data1.txt", None).is_empty());
+
+        rules[0].protected_output = vec!["logs/*.log".to_string()];
+        assert_eq!(ask(&rules, "logs/x.log", None), ["a"]);
+        assert_eq!(ask(&rules, "out/s1.bam", None), ["a"]);
+
+        let mut produced = ProducedPaths::default();
+        produced.insert_literal("out/s1.bam".to_string());
+        let is = |p: &ProducedPaths, i: &str| input_is_produced_paths(p, i, InputPathKind::Plain);
+        assert!(is(&produced, "out/s1.bam"));
+        assert!(!is(&produced, "logs/x.log"));
+        produced.insert_protected("logs/*.log".to_string());
+        assert!(is(&produced, "logs/x.log"));
+        assert!(!is(&produced, "out/s2.bam"));
     }
 
     #[test]

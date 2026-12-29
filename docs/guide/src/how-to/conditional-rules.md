@@ -67,7 +67,7 @@ available in `when` strings:
 | `reads_count(path)` | FASTQ (plain or `.gz`) | record count (lines ÷ 4, truncated) |
 | `wc_lines(path)` | any text file (plain or `.gz`) | line count of the decompressed content |
 | `file_size(path)` | any file | size in bytes |
-| `regex_extract(path, pattern, group?)` | any text file | integer parsed from the first regex match (group defaults to 0 = whole match; the captured text must be a number) |
+| `regex_extract(path, pattern, group?)` | any text file | number parsed from the first regex match, an integer or a decimal such as `92.7` (group defaults to 0 = whole match; the captured text must be a number) |
 | `file_exists(path)` | — | truth probe — `true` only when the path exists (don't write `== 1`) |
 
 ```toml

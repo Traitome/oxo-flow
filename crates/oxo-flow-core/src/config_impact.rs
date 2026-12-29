@@ -395,9 +395,11 @@ pub fn rule_fingerprint(
 /// input list IS the `--samples` selection, so the full fingerprint differs
 /// on every subset run while this one stays identical. A match proves the
 /// rule definition — shell, outputs, env, conditions, everything else — is
-/// unchanged. Single source for every input-excluded comparison in this
-/// module: callers pass the same roots and `config_vars` they hashed the
-/// full fingerprint with.
+/// unchanged. The detection loop takes this view from
+/// [`rule_fingerprint_bundle_with_cache`]'s single pass (issue #1872); this
+/// standalone form serves the unit pins. `content_aware_env` follows
+/// `base_dir.is_some()`, matching the detection loop's bundle.
+#[cfg(test)]
 fn rule_fingerprint_no_input(
     rule: &Rule,
     interpreter_map: &HashMap<String, String>,
@@ -420,15 +422,11 @@ fn rule_fingerprint_no_input(
     )
 }
 
-/// Per-field SHA-256 digests of the rule-fingerprint inputs (issue #1719).
-///
-/// Uses the SAME collection as [`rule_fingerprint_impl`] (one source of
-/// labels and content), returning `label -> sha256:<hex>` where each digest
-/// covers the exact `label\0content\0` bytes the whole fingerprint hashes.
-/// The config-change summary diffs these maps to report WHICH field changed.
-/// `environment` is content-aware for local singularity images, exactly like
-/// the detection pass that produced the stored fingerprint. Test-only helper
-/// (the detection pass uses `rule_fingerprint_fields_with_cache` directly).
+/// Per-field SHA-256 digests of the rule-fingerprint inputs (issue #1719),
+/// compacted (issue #1872). Test-only helper over the detection pass's
+/// [`rule_fingerprint_bundle_with_cache`], returning the same sparse map the
+/// checkpoint persists: `label -> 128-bit hex digest` for every label whose
+/// content is non-empty, never `name` (the map key is the rule name).
 #[cfg(test)]
 fn rule_fingerprint_fields(
     rule: &Rule,
@@ -439,7 +437,7 @@ fn rule_fingerprint_fields(
     script_base: Option<&Path>,
 ) -> BTreeMap<String, String> {
     let mut cache = FingerprintTagCache::new();
-    rule_fingerprint_fields_with_cache(
+    rule_fingerprint_bundle_with_cache(
         rule,
         interpreter_map,
         shell_prelude,
@@ -448,12 +446,72 @@ fn rule_fingerprint_fields(
         script_base,
         &mut cache,
     )
+    .fields
 }
 
-/// `rule_fingerprint_fields` sharing the caller's file-tag cache, so the
-/// detection pass does not re-read the same spec/script files per rule.
+/// Hex characters kept in a stored per-field digest (128 bits, issue #1872).
+/// A stored label is compared by this prefix; the whole-rule fingerprint
+/// stays a full `sha256:<64 hex>`.
+const STORED_FIELD_DIGEST_HEX_LEN: usize = 32;
+
+/// Compact per-field digest: the first [`STORED_FIELD_DIGEST_HEX_LEN`] hex
+/// characters of SHA-256 over the `label\0content\0` framed field — the
+/// exact bytes the whole fingerprint hashes, without the `sha256:` prefix.
+fn field_digest(label: &str, content: &str) -> String {
+    let mut hasher = Sha256::new();
+    write_framed_field(&mut hasher, label, content);
+    hex::encode(hasher.finalize())[..STORED_FIELD_DIGEST_HEX_LEN].to_string()
+}
+
+/// Comparison form of a stored per-field digest: strips an optional
+/// `sha256:` prefix and keeps the first 128 bits, so the compact form
+/// (issue #1872) and the full `sha256:<64 hex>` maps written by earlier
+/// builds compare equal for equal content.
+fn compact_stored_field_digest(digest: &str) -> String {
+    let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+    hex.chars().take(STORED_FIELD_DIGEST_HEX_LEN).collect()
+}
+
+/// Whether a stored per-field map agrees with the current one on `label`.
+///
+/// Both maps are sparse (an absent label means empty content); a legacy
+/// full map stores the empty-content digest explicitly, which is what an
+/// absent label compares equal to.
+fn stored_field_matches(
+    stored: &BTreeMap<String, String>,
+    current: &BTreeMap<String, String>,
+    label: &str,
+) -> bool {
+    match (current.get(label), stored.get(label)) {
+        (Some(current), Some(stored)) => *current == compact_stored_field_digest(stored),
+        (None, None) => true,
+        (Some(current), None) => *current == field_digest(label, ""),
+        (None, Some(stored)) => compact_stored_field_digest(stored) == field_digest(label, ""),
+    }
+}
+
+/// The three fingerprint views of one rule, computed from a SINGLE
+/// [`fingerprint_entries`] pass (issue #1872).
+struct RuleFingerprintBundle {
+    /// Whole-definition fingerprint (`sha256:<64 hex>`), before operator
+    /// environment preference folding.
+    fingerprint: String,
+    /// Fingerprint with the `input` field excluded (issue #142 M1); equal to
+    /// [`rule_fingerprint_no_input`] whenever the content-aware environment
+    /// identity applies (it needs a `base_dir`, without which both modes
+    /// degrade to the path-string-only environment).
+    no_input_fingerprint: String,
+    /// Sparse compact per-field digests: labels with non-empty content only,
+    /// never `name`.
+    fields: BTreeMap<String, String>,
+}
+
+/// Compute the whole fingerprint, the input-excluded fingerprint, and the
+/// sparse per-field digests from one collection pass over the rule, sharing
+/// the caller's file-tag cache (issue #1872: the detection loop used to walk
+/// the entries three times per rule and persist all 19 labels).
 #[allow(clippy::too_many_arguments)] // mirrors the fingerprint inputs
-fn rule_fingerprint_fields_with_cache(
+fn rule_fingerprint_bundle_with_cache(
     rule: &Rule,
     interpreter_map: &HashMap<String, String>,
     shell_prelude: Option<&str>,
@@ -461,8 +519,8 @@ fn rule_fingerprint_fields_with_cache(
     config_vars: Option<&HashMap<String, String>>,
     script_base: Option<&Path>,
     env_tag_cache: &mut FingerprintTagCache,
-) -> BTreeMap<String, String> {
-    fingerprint_entries(
+) -> RuleFingerprintBundle {
+    let entries = fingerprint_entries(
         rule,
         interpreter_map,
         shell_prelude,
@@ -472,14 +530,27 @@ fn rule_fingerprint_fields_with_cache(
         env_tag_cache,
         true,
         true,
-    )
-    .into_iter()
-    .map(|(label, content)| {
-        let mut hasher = Sha256::new();
-        write_framed_field(&mut hasher, &label, &content);
-        (label, format!("sha256:{}", hex::encode(hasher.finalize())))
-    })
-    .collect()
+    );
+    let mut whole = Sha256::new();
+    let mut without_input = Sha256::new();
+    let mut fields = BTreeMap::new();
+    for (label, content) in &entries {
+        write_framed_field(&mut whole, label, content);
+        if label != "input" {
+            write_framed_field(&mut without_input, label, content);
+        }
+        // Storing an empty-content digest per label would repeat a
+        // constant: an absent label means empty content (issue #1872).
+        // `name` is redundant too — the map key is the rule name.
+        if label != "name" && !content.is_empty() {
+            fields.insert(label.clone(), field_digest(label, content));
+        }
+    }
+    RuleFingerprintBundle {
+        fingerprint: format!("sha256:{}", hex::encode(whole.finalize())),
+        no_input_fingerprint: format!("sha256:{}", hex::encode(without_input.finalize())),
+        fields,
+    }
 }
 
 /// Fold the operator backend preference (issue #1605) into a rule
@@ -957,6 +1028,12 @@ pub fn reference_fingerprint_with_selected(
     )
 }
 
+/// Display text for "no environment spec" in a rule-definition change detail.
+/// A rule without an environment stores no summary (issue #1872); when the
+/// environment field changes from or to "no environment", the detail line
+/// renders this text for that side.
+const NO_ENVIRONMENT_SUMMARY: &str = "(none)";
+
 /// Human-readable one-line summary of an environment spec (issue #1719).
 ///
 /// A spec with exactly one scalar backend (the common `singularity =
@@ -994,7 +1071,7 @@ pub fn rule_environment_summary(env: &crate::rule::EnvironmentSpec) -> String {
         }
     }
     if parts.is_empty() {
-        return "(none)".to_string();
+        return NO_ENVIRONMENT_SUMMARY.to_string();
     }
     if parts.len() == 1 && scalar_parts == 1 {
         // A lone scalar backend: show just the value (field label is noise).
@@ -1175,6 +1252,25 @@ pub struct ConfigChangeReport {
     pub invalidated: Vec<String>,
 }
 
+/// Apply the per-rule environment-summary updates from one detection pass:
+/// insert the masked summary where the rule has an environment, drop any
+/// stale entry where it no longer does (issue #1872).
+fn apply_env_summaries(
+    stored: &mut BTreeMap<String, String>,
+    updates: BTreeMap<String, Option<String>>,
+) {
+    for (rule, summary) in updates {
+        match summary {
+            Some(summary) => {
+                stored.insert(rule, summary);
+            }
+            None => {
+                stored.remove(&rule);
+            }
+        }
+    }
+}
+
 /// Compare the checkpoint against the current workflow and config, mutate the
 /// checkpoint accordingly, and report what changed.
 ///
@@ -1333,7 +1429,10 @@ pub fn detect_config_changes_with_replay_and_prefer(
     let mut current_fingerprints: HashMap<String, String> = HashMap::new();
     let mut current_no_input_fingerprints: HashMap<String, String> = HashMap::new();
     let mut current_fields: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    let mut current_env_summaries: BTreeMap<String, String> = BTreeMap::new();
+    // `Some(summary)` records the rule's masked environment summary; `None`
+    // drops a stale stored entry for a rule that now has no environment
+    // (issue #1872: absent means "no environment").
+    let mut current_env_summaries: BTreeMap<String, Option<String>> = BTreeMap::new();
     let mut fingerprint_mismatches: Vec<String> = Vec::new();
     let mut fingerprint_change_details: Vec<RuleFingerprintChange> = Vec::new();
     let mut sample_selection_exempt: Vec<String> = Vec::new();
@@ -1357,34 +1456,7 @@ pub fn detect_config_changes_with_replay_and_prefer(
         } else {
             base_dir
         };
-        let fingerprint = with_operator_env_preference(
-            rule_fingerprint_impl(
-                rule,
-                interpreter_map,
-                shell_prelude,
-                base_dir,
-                Some(&config_vars),
-                script_base,
-                &mut env_tag_cache,
-                true,
-                true,
-            ),
-            rule,
-            operator_prefer,
-        );
-        let no_input_fingerprint = with_operator_env_preference(
-            rule_fingerprint_no_input(
-                rule,
-                interpreter_map,
-                shell_prelude,
-                base_dir,
-                Some(&config_vars),
-                script_base,
-            ),
-            rule,
-            operator_prefer,
-        );
-        let fields = rule_fingerprint_fields_with_cache(
+        let bundle = rule_fingerprint_bundle_with_cache(
             rule,
             interpreter_map,
             shell_prelude,
@@ -1393,10 +1465,25 @@ pub fn detect_config_changes_with_replay_and_prefer(
             script_base,
             &mut env_tag_cache,
         );
-        let env_summary = crate::executor::process::mask_sensitive(
-            &rule_environment_summary(&rule.environment),
-            &sensitive_values,
-        );
+        let fingerprint = with_operator_env_preference(bundle.fingerprint, rule, operator_prefer);
+        let no_input_fingerprint =
+            with_operator_env_preference(bundle.no_input_fingerprint, rule, operator_prefer);
+        let fields = bundle.fields;
+        // A spec with no environment summary stores no entry: absent means
+        // "no environment" (issue #1872). Keyed on the rendered summary, not
+        // on `is_empty()` — a prefix-only spec (e.g. `conda_prefix` alone)
+        // is non-empty but has no rendered field.
+        let env_summary = {
+            let summary = rule_environment_summary(&rule.environment);
+            if summary == NO_ENVIRONMENT_SUMMARY {
+                None
+            } else {
+                Some(crate::executor::process::mask_sensitive(
+                    &summary,
+                    &sensitive_values,
+                ))
+            }
+        };
         if let Some(stored) = checkpoint.rule_fingerprints.get(&rule.name)
             && *stored != fingerprint
             && checkpoint.is_completed(&rule.name)
@@ -1445,7 +1532,11 @@ pub fn detect_config_changes_with_replay_and_prefer(
                         let mut changed: Vec<&str> = stored_fields
                             .keys()
                             .chain(fields.keys())
-                            .filter(|label| stored_fields.get(*label) != fields.get(*label))
+                            // The current map never stores `name` (the key is
+                            // the rule name); a legacy full map does. Skip it
+                            // before comparing so it is not reported changed.
+                            .filter(|label| label.as_str() != "name")
+                            .filter(|label| !stored_field_matches(stored_fields, &fields, label))
                             .map(String::as_str)
                             .collect();
                         changed.sort_unstable();
@@ -1461,12 +1552,19 @@ pub fn detect_config_changes_with_replay_and_prefer(
                     // and it must not be echoed back (issue #1719). Compare
                     // masked old against masked new so a secret-only change
                     // (both sides `***`) reports no no-op `old → old` line.
+                    // With per-field data recorded, an absent stored summary
+                    // (or the `(none)` an earlier build stored explicitly)
+                    // means the rule had no environment spec (issue #1872).
+                    let new_summary = env_summary
+                        .clone()
+                        .unwrap_or_else(|| NO_ENVIRONMENT_SUMMARY.to_string());
                     checkpoint
                         .rule_environment_summary
                         .get(&rule.name)
                         .map(|old| crate::executor::process::mask_sensitive(old, &sensitive_values))
-                        .filter(|old| old != &env_summary)
-                        .map(|old| (old, env_summary.clone()))
+                        .or_else(|| Some(NO_ENVIRONMENT_SUMMARY.to_string()))
+                        .filter(|old| old != &new_summary)
+                        .map(|old| (old, new_summary))
                 } else {
                     None
                 };
@@ -1529,9 +1627,10 @@ pub fn detect_config_changes_with_replay_and_prefer(
             .rule_fingerprints_no_input
             .extend(current_no_input_fingerprints);
         checkpoint.rule_fingerprint_fields.extend(current_fields);
-        checkpoint
-            .rule_environment_summary
-            .extend(current_env_summaries);
+        apply_env_summaries(
+            &mut checkpoint.rule_environment_summary,
+            current_env_summaries,
+        );
         checkpoint.when_verdicts.extend(current_verdicts);
         return ConfigChangeReport {
             is_legacy: true,
@@ -1675,9 +1774,10 @@ pub fn detect_config_changes_with_replay_and_prefer(
         .rule_fingerprints_no_input
         .extend(current_no_input_fingerprints);
     checkpoint.rule_fingerprint_fields.extend(current_fields);
-    checkpoint
-        .rule_environment_summary
-        .extend(current_env_summaries);
+    apply_env_summaries(
+        &mut checkpoint.rule_environment_summary,
+        current_env_summaries,
+    );
     checkpoint.when_verdicts.extend(current_verdicts);
 
     let mut directly_affected: Vec<String> = directly_affected.into_iter().collect();
@@ -4318,6 +4418,189 @@ mod rule_change_detail_tests {
                 .get("call")
                 .map(String::as_str),
             Some("img.sif")
+        );
+    }
+
+    #[test]
+    fn stored_fields_are_sparse_and_compact() {
+        // Issue #1872: the persisted per-field map stores ONLY the labels
+        // whose content is non-empty (in the 19-label chain probe: input,
+        // output, shell) in a compact digest form. Storing every empty-label
+        // digest at ~1.6 KB/rule inflated a 1000-rule checkpoint to 2.57 MB
+        // and broke bench-execution opt03-quiet-checkpoint-bytes.
+        let mk = |name: &str, shell: &str| Rule {
+            name: name.to_string(),
+            input: FilePatterns::List(vec![format!("{name}.in")]),
+            output: FilePatterns::List(vec![format!("{name}.out")]),
+            shell: Some(shell.to_string()),
+            ..Default::default()
+        };
+        let rules = vec![mk("a", "echo a"), mk("b", "echo b")];
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        let mut checkpoint = completed(&["a", "b"]);
+        let _ = detect(&mut checkpoint, &rules, &dag, None);
+
+        let a = checkpoint.rule_fingerprint_fields.get("a").unwrap();
+        let mut labels: Vec<&str> = a.keys().map(String::as_str).collect();
+        labels.sort_unstable();
+        assert_eq!(
+            labels,
+            vec!["input", "output", "shell"],
+            "only non-empty labels are stored (never the rule's own name or \
+             empty content digests): {a:?}"
+        );
+        for digest in a.values() {
+            assert!(
+                digest.len() <= 32 && digest.chars().all(|c| c.is_ascii_hexdigit()),
+                "digests stay compact (128-bit hex, no prefix): {digest}"
+            );
+        }
+        let none_rule = Rule {
+            name: "plain".to_string(),
+            output: FilePatterns::List(vec!["plain.out".to_string()]),
+            shell: Some("echo plain".to_string()),
+            ..Default::default()
+        };
+        let mut plain = completed(&["plain"]);
+        let plain_dag = WorkflowDag::from_rules(std::slice::from_ref(&none_rule)).unwrap();
+        let _ = detect(&mut plain, &[none_rule], &plain_dag, None);
+        let stored = plain.rule_fingerprint_fields.get("plain").unwrap();
+        assert!(
+            stored.len() <= 2,
+            "an input-less, environment-less rule stores only output and \
+             shell: {stored:?}"
+        );
+    }
+
+    #[test]
+    fn legacy_full_digest_field_map_still_reports_only_the_changed_field() {
+        // Issue #1872 compatibility: checkpoints written by main since #1795
+        // carry the full map (every label, `sha256:` prefix + 64 hex). Such a
+        // map must diff against the sparse current map with the SAME result
+        // as the current compact shape: only the real changed field, and a
+        // rule whose map is stored in a different encoding is not invalidated.
+        let rules = vec![Rule {
+            name: "b".to_string(),
+            output: FilePatterns::List(vec!["b.out".to_string()]),
+            shell: Some("echo two".to_string()),
+            ..Default::default()
+        }];
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        let mut checkpoint = completed(&["b"]);
+        let _ = detect(&mut checkpoint, &rules, &dag, None);
+        // Restore the pre-fix representation: every label, full
+        // `sha256:<64 hex>` digests, empty-content digests included (the
+        // exact shape the detection pass persisted before issue #1872).
+        let mut cache = FingerprintTagCache::new();
+        let full: BTreeMap<String, String> = fingerprint_entries(
+            &rules[0],
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            None,
+            &mut cache,
+            true,
+            true,
+        )
+        .into_iter()
+        .map(|(label, content)| {
+            let mut hasher = Sha256::new();
+            write_framed_field(&mut hasher, &label, &content);
+            (label, format!("sha256:{}", hex::encode(hasher.finalize())))
+        })
+        .collect();
+        assert!(
+            full.len() > checkpoint.rule_fingerprint_fields["b"].len(),
+            "the legacy map carries every label"
+        );
+        checkpoint
+            .rule_fingerprint_fields
+            .insert("b".to_string(), full.clone());
+        // Same definition: no mismatch, no invalidation.
+        let report = detect(&mut checkpoint, &rules, &dag, None);
+        assert!(
+            report.fingerprint_mismatches.is_empty(),
+            "a full digest map for the same definition must not invalidate: {:?}",
+            report.fingerprint_mismatches
+        );
+        // Now change shell: the detail names only `shell`, and the stored
+        // map is rewritten compactly.
+        let mut changed = rules.clone();
+        changed[0].shell = Some("echo changed".to_string());
+        let report = detect(&mut checkpoint, &changed, &dag, None);
+        assert_eq!(report.fingerprint_mismatches, vec!["b".to_string()]);
+        let change = &report.fingerprint_change_details[0];
+        assert_eq!(change.fields, vec!["shell".to_string()]);
+        assert_eq!(
+            checkpoint.rule_fingerprint_fields["b"]["shell"].len(),
+            32,
+            "the rewritten map is compact"
+        );
+    }
+
+    #[test]
+    fn environment_summary_is_absent_for_rules_without_environment() {
+        // Issue #1872: a rule with no environment spec stores no `(none)`
+        // summary — absent means "no environment" on read. A rule with an
+        // environment still stores its masked summary.
+        let no_env = Rule {
+            name: "a".to_string(),
+            output: FilePatterns::List(vec!["a.out".to_string()]),
+            shell: Some("echo a".to_string()),
+            ..Default::default()
+        };
+        let with_env = Rule {
+            name: "b".to_string(),
+            output: FilePatterns::List(vec!["b.out".to_string()]),
+            shell: Some("echo b".to_string()),
+            environment: crate::rule::EnvironmentSpec {
+                singularity: Some("images/x.sif".to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let rules = vec![no_env, with_env];
+        let dag = WorkflowDag::from_rules(&rules).unwrap();
+        let mut checkpoint = completed(&["a", "b"]);
+        let _ = detect(&mut checkpoint, &rules, &dag, None);
+        assert!(
+            !checkpoint.rule_environment_summary.contains_key("a"),
+            "no environment -> no stored summary: {:?}",
+            checkpoint.rule_environment_summary
+        );
+        assert_eq!(
+            checkpoint
+                .rule_environment_summary
+                .get("b")
+                .map(String::as_str),
+            Some("images/x.sif")
+        );
+        // Removing a rule's environment reports the old → new detail with
+        // `(none)` on the new side and drops the stored summary. (Run from a
+        // checkpoint bootstrapped with the environment in place.)
+        let mut to_none = completed(&["a", "b"]);
+        let _ = detect(&mut to_none, &rules, &dag, None);
+        assert!(to_none.rule_environment_summary.contains_key("b"));
+        let none_rules = vec![
+            rules[0].clone(),
+            Rule {
+                environment: crate::rule::EnvironmentSpec::default(),
+                ..rules[1].clone()
+            },
+        ];
+        let report = detect(&mut to_none, &none_rules, &dag, None);
+        assert_eq!(report.fingerprint_mismatches, vec!["b".to_string()]);
+        let change = &report.fingerprint_change_details[0];
+        assert_eq!(change.fields, vec!["environment".to_string()]);
+        assert_eq!(
+            change.environment,
+            Some(("images/x.sif".to_string(), "(none)".to_string()))
+        );
+        assert!(
+            !to_none.rule_environment_summary.contains_key("b"),
+            "the stale summary is dropped: {:?}",
+            to_none.rule_environment_summary
         );
     }
 
