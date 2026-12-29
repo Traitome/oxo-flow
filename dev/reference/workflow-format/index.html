@@ -13066,7 +13066,7 @@ Use shell conditionals or declarative <code>[config]</code> entries to handle th
 <tr>
 <td><code>regex_extract("path", "pattern", group?)</code></td>
 <td><code>regex_extract('alignment/{sample}.flagstat', '(\\d+) \\+ \\d+ mapped', 1) &gt; config.min_mapped_reads</code></td>
-<td>Data-dependent gate — parse an integer out of a text report's first regex match. <code>group</code> defaults to 0 (the whole match — the pattern must then match a bare number); use group 1+ to extract a number embedded in surrounding text (samtools flagstat's mapped count, bcftools-stats record counts). The captured text must parse as an integer; missing file / no match / non-numeric capture fail closed at execution time. Malformed calls (wrong arity, non-numeric group, uncompilable pattern) are flagged as W030</td>
+<td>Data-dependent gate — parse a number out of a text report's first regex match. <code>group</code> defaults to 0 (the whole match — the pattern must then match a bare number); use group 1+ to extract a number embedded in surrounding text (samtools flagstat's mapped count, bcftools-stats record counts). The captured text must parse as an integer or a finite decimal (<code>92.7</code>, <code>1.5e-3</code>); missing file / no match / non-numeric capture fail closed at execution time. Malformed calls (wrong arity, non-numeric group, uncompilable pattern) are flagged as W030</td>
 </tr>
 <tr>
 <td><code>wildcard.&lt;key&gt; == "value"</code></td>
@@ -13176,14 +13176,16 @@ records:</p>
 <li><strong>Regex extraction</strong> — <code>regex_extract(path, pattern, group?)</code> reads the
   whole file (plain or <code>.gz</code>, up to 16 MiB) and takes the <strong>first</strong> regex
   match; the captured text (group <code>0</code> = whole match by default, or an
-  explicit capture group) must parse as an integer. Matching is
+  explicit capture group) must parse as an integer or a finite decimal
+  (<code>92.7</code>, <code>1.5e-3</code>). Matching is
   line-oriented (<code>(?m)</code> is applied automatically), so <code>^</code> and <code>$</code> anchor
   per line. Commas inside the pattern's <code>{}</code> quantifiers, <code>[]</code> character
   classes, or quoted arguments do not split arguments. Parentheses inside a
   quoted pattern — capture groups and escaped literals such as <code>\(</code> / <code>\)</code>
   — never affect <code>when</code> grouping or operator splitting. The extracted
   value compares against literals and <code>config.*</code> thresholds exactly like
-  the counting functions.</li>
+  the counting functions; a decimal threshold is used as written, never
+  rounded.</li>
 <li><strong>Change tracking</strong> — recorded verdicts participate in config-change
   replay: changing a threshold referenced by such a gate (e.g.
   <code>config.min_reads</code>) re-evaluates only the instances whose verdict
