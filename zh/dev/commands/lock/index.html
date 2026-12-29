@@ -5518,6 +5518,9 @@
 </table>
 <p>工作流发现失败和显式错误路径的行为完全相同
 （<code>4</code>），在两种模式下都是如此。</p>
+<p>加载失败会打印完整的错误原因链——与 <code>run</code>、<code>validate</code> 打印的诊断相同，例如
+<code>cannot load workflow bad.oxoflow: failed to load bad.oxoflow: config error: [resource_budget] max_cost amount = 0 must be a finite value greater than 0</code>
+——同时出现在人类可读消息和 <code>--json</code> 的 <code>error</code> 字段中；文件缺失时报告 <code>workflow file not found</code>，而不是解析失败。</p>
 <h2 id="what-the-lock-pins">锁固定了什么<a class="headerlink" href="#what-the-lock-pins" title="Permanent link">#</a></h2>
 <p>该文档是规范化的按键排序 JSON，格式标签为
 <code>oxo-flow.lock/v1</code>：</p>

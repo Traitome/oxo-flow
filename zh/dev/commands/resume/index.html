@@ -5664,7 +5664,7 @@
 </tr>
 </tbody>
 </table>
-<p>对于<strong>本地</strong>检查点，非 <code>--json</code> 路径保留历史退出码和输出格式；唯一状态为陈旧 <code>running</code>/中断条目的检查点会有意改变行为：现在恢复其规则，而不是报告 <code>nothing_to_resume</code>，并且会清除已从工作流移除或被 <code>when</code> 跳过规则的瞬态标记，而不是留下幽灵运行状态（其不可信输出否决保留在 <code>rerun_required</code> 中，因此后续符合条件的运行仍会重新执行它们）。记录调度器作业的集群检查点还会叙述重新附着（每个核对的作业一行），并可能在运行循环开始前等待活跃作业——这些叙述是新增的，失败关闭的核对会以非零退出。检查点格式错误或工作流缺失仍以非零退出；在 <code>--json</code> 下，输出共享结构化错误信封（<code>{"command":"resume","errors":[{"code":...,"message":...}]}</code>），而不是空 stdout。</p>
+<p>对于<strong>本地</strong>检查点，非 <code>--json</code> 路径保留历史退出码和输出格式；唯一状态为陈旧 <code>running</code>/中断条目的检查点会有意改变行为：现在恢复其规则，而不是报告 <code>nothing_to_resume</code>，并且会清除已从工作流移除或被 <code>when</code> 跳过规则的瞬态标记，而不是留下幽灵运行状态（其不可信输出否决保留在 <code>rerun_required</code> 中，因此后续符合条件的运行仍会重新执行它们）。记录调度器作业的集群检查点还会叙述重新附着（每个核对的作业一行），并可能在运行循环开始前等待活跃作业——这些叙述是新增的，失败关闭的核对会以非零退出。检查点格式错误或工作流缺失仍以非零退出；在 <code>--json</code> 下，输出共享结构化错误信封（<code>{"command":"resume","errors":[{"code":...,"message":...}]}</code>），而不是空 stdout。检查点解析/加载失败（缺失、不可读、格式错误，或把工作流文件当作检查点）报告 <code>code: "CHECKPOINT"</code>——对同一路径与 <a href="../status/#-json-error-contract"><code>status --json</code></a> 相同——而工作流 TOML/配置解析错误仍为 <code>PARSE</code>。</p>
 <h2 id="examples">示例<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># Resume from the default checkpoint</span>
 </span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>oxo-flow<span class="w"> </span>resume<span class="w"> </span>.oxo-flow/checkpoint.json

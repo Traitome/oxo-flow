@@ -5530,13 +5530,21 @@
   <strong>排序后</strong>的键顺序输出，因此同一文件始终格式化为相同的
   字节——这正是 <code>--check</code> 所依赖的性质</li>
 <li>内部解析状态绝不会被输出：声明式 <code>[config]</code> 条目
-  （<code>key = { default = …, … }</code>）以自身形式往返，而不是作为
-  <code>[config_meta]</code> 节</li>
-<li>始终派生的扇出键 <code>config.paired_pairs_list</code> /
-  <code>config.paired_pairs_count</code>（由解析器从 <code>[[pairs]]</code> 注入）
-  <strong>不会</strong>被输出——它们在每次解析时都会重新派生，因此
-  将它们排除在外正是使 <code>format</code> 与 <code>format --check</code> 收敛的原因。
-  用户声明的 <code>samples_list</code> / <code>pairs_list</code> 条目会逐字保留</li>
+  （<code>key = { default = …, required = true, sensitive = true, … }</code>）以声明形式往返，
+  并保留全部字段（<code>default</code>、<code>required</code>、<code>help</code>、
+  <code>sensitive</code>、<code>type</code>、<code>choices</code>、<code>range</code>、<code>must_exist</code>）——绝不会作为
+  <code>[config_meta]</code> 节输出。标量默认值会规范化为字符串，因此源文件写
+  <code>default = 4</code> 的条目在格式化后为 <code>default = "4"</code>。
+  因此 <code>sensitive = true</code>、<code>required</code> 等校验在格式化往返后仍然生效。
+  格式化器以 <code>[config.&lt;key&gt;]</code> 子表形式输出的键与内联表在 TOML 上等价，
+  重新解析后得到相同的声明</li>
+<li>引擎注入的键<strong>不会</strong>被输出——它们在每次解析时都会重新派生，因此
+  将它们排除在外正是使 <code>format</code> 与 <code>format --check</code> 收敛的原因：
+  扇出列表 <code>samples_list</code>、<code>samples_&lt;group&gt;</code>、<code>pairs_list</code>、
+  <code>paired_pairs_list</code>、<code>paired_pairs_count</code>，以及引用派生键
+  <code>config.&lt;name&gt;</code>（<code>[[references]]</code> 的 <code>output</code> 与 <code>reference_dir</code> 派生路径）。
+  从 <code>metadata_file</code> 加载的行同样不会被输出——仅保留内联的
+  <code>[metadata.&lt;id&gt;]</code> 行。用户声明的值（例如手写的 <code>samples_list = "manual"</code>）会逐字保留</li>
 <li>建议在 CI/CD 流水线中使用 <code>--check</code>，以强制保持风格一致</li>
 <li>文件会根据解析后的配置重新序列化，因此注释不会被保留</li>
 </ul>

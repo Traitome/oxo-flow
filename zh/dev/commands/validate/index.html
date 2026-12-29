@@ -5777,7 +5777,7 @@
 <li>相对路径相对于工作流文件目录解析——与运行基础规则相同——因此从其他目录调用时警告仍准确。包括静态环境规格预检：<code>pixi = "envs/x.toml"</code> 或 <code>conda = "envs/qc.yaml"</code> 在 <code>&lt;workflow dir&gt;/…</code> 检查，绝不针对调用 CWD</li>
 <li>此处不验证环境和工具——静态规格文件检查仅确认竞争候选的声明文件存在且 conda/mamba 依赖列表非空，不确认后端二进制文件已安装或环境可解。环境验证请使用 <a href="../test/#deep-checks-deep"><code>oxo-flow test --deep</code></a>（检查环境定义文件 <a href="../../reference/glossary/#diagnostic-codes">D002</a> 和 PATH 中的二进制文件 <a href="../../reference/glossary/#diagnostic-codes">D003</a>）或 <code>oxo-flow env check</code></li>
 <li><code>run</code> 前先 <code>validate</code>，尽早捕获错误而不消耗计算资源</li>
-<li><a href="../lint/"><code>lint</code></a> 是严格超集：运行全部 <code>validate</code> 检查加风格 <code>lint</code> 和秘密扫描</li>
+<li><a href="../lint/"><code>lint</code></a> 共享 <code>validate</code> 的格式/DAG 检查与元数据契约，但不是严格超集</li>
 </ul>
 
 

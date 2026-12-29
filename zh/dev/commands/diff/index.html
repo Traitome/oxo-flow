@@ -5497,7 +5497,20 @@
 <li>当工作流相同时，<code>equal</code> 为 <code>true</code>（此时 <code>differences</code> 为 <code>{}</code>，<code>difference_count</code> 为 <code>0</code>）。</li>
 <li><code>differences</code> 是一个以差异类别为键的对象（<code>workflow</code>、<code>rules</code>、<code>config</code>、<code>defaults</code>、<code>pairs</code>、<code>sample_groups</code>）；键按排序顺序出现，每个类别内的描述也经过排序，因此对同一对工作流重复运行会输出字节完全一致的 JSON。</li>
 <li>退出码保持不变：相同时为 <code>0</code>，发现差异时为 <code>1</code>。</li>
+<li>使用 <code>--json</code> 时，如果任一工作流无法加载（文件缺失、TOML 或配置解析错误），<code>diff</code> 仍以 <code>1</code> 退出，但会在 stdout 输出共享的错误信封而不是留空——文件缺失时 <code>code</code> 为 <code>NOT_FOUND</code>，解析/配置错误时为 <code>PARSE</code>：</li>
 </ul>
+<div class="language-json highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">"command"</span><span class="p">:</span><span class="w"> </span><span class="s2">"diff"</span><span class="p">,</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">"errors"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">      </span><span class="nt">"code"</span><span class="p">:</span><span class="w"> </span><span class="s2">"NOT_FOUND"</span><span class="p">,</span>
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">      </span><span class="nt">"message"</span><span class="p">:</span><span class="w"> </span><span class="s2">"failed to parse nosuch.oxoflow: workflow file not found: nosuch.oxoflow"</span>
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="w">  </span><span class="nt">"workflow_a"</span><span class="p">:</span><span class="w"> </span><span class="s2">"nosuch.oxoflow"</span><span class="p">,</span>
+</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="w">  </span><span class="nt">"workflow_b"</span><span class="p">:</span><span class="w"> </span><span class="s2">"w1.oxoflow"</span>
+</span><span id="__span-5-11"><a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="p">}</span>
+</span></code></pre></div>
 <hr />
 <h2 id="notes">说明<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
 <ul>

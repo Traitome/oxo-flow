@@ -5452,7 +5452,7 @@
 </tr>
 <tr>
 <td><code>[OVERRIDES]...</code></td>
-<td>以尾随位置参数形式直接覆盖配置：任意键都支持 <code>KEY=VALUE</code> 和 <code>--KEY=VALUE</code>；裸空格形式 <code>--KEY VALUE</code> 仅对使用声明式内联表语法（<code>key = { default = … }</code>）声明的键有效。对于普通的 <code>key = "value"</code> 键，它会被当作未知参数拒绝，因为 touch 的覆盖校验只能看到声明式键，空格形式的普通键覆盖无法与拼写错误的选项区分。当输出或通配符展开依赖 <code>{config.*}</code> 时，需要此参数。命令选项必须放在覆盖参数之前。</td>
+<td>以尾随位置参数形式直接覆盖配置——与 <code>run</code> 接受的形式相同：任意键都支持 <code>KEY=VALUE</code> 和 <code>--KEY=VALUE</code>；空格形式 <code>--KEY VALUE</code> 对 <code>[config]</code> 中存在的任意键都有效（包括普通的 <code>key = "value"</code> 条目）——不在 <code>[config]</code> 中的键会作为未知参数被拒绝。当输出或通配符展开依赖 <code>{config.*}</code> 时，需要此参数。命令选项必须放在覆盖参数<strong>之前</strong>：放在覆盖参数之后的 <code>touch</code> 选项（如 <code>--workdir</code>）或全局选项会报告为错位的选项并给出 <code>touch</code> 示例，而仅属于 <code>run</code> 的选项会报告 "not supported by touch"。</td>
 </tr>
 </tbody>
 </table>
@@ -5480,7 +5480,7 @@
 <tr>
 <td><code>--arg &lt;KEY=VALUE&gt;</code></td>
 <td></td>
-<td>配置覆盖（<code>KEY=VALUE</code> 或 <code>--KEY VALUE</code>）；touch 会依据覆盖后的值校验输出路径，与 <code>[OVERRIDES]...</code> 位置参数使用相同机制</td>
+<td>配置覆盖（<code>KEY=VALUE</code> 或 <code>--KEY=VALUE</code>，每次 <code>--arg</code> 只接受一个 token；空格分隔的 <code>--KEY VALUE</code> 形式是位置参数 <code>[OVERRIDES]...</code> 的语法）；可重复，若同一个键同时以位置参数设置，<code>--arg</code> 优先。touch 会依据覆盖后的值校验输出路径，与 <code>[OVERRIDES]...</code> 位置参数使用相同机制</td>
 </tr>
 <tr>
 <td><code>--verbose</code></td>

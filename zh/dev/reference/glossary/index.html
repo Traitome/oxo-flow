@@ -7213,7 +7213,7 @@
 </tbody>
 </table>
 <h3 id="metadata-contract-findings-meta-">元数据契约发现（<code>META-*</code>）<a class="headerlink" href="#metadata-contract-findings-meta-" title="Permanent link">#</a></h3>
-<p>工作流有每样本元数据表或声明 <code>[workflow.metadata_schema]</code> 时，由 <code>validate</code>、<code>dry-run</code> 发出并由 <code>run</code> 强制执行。稳定、行级、按 <code>(code, row, column, id)</code> 排序，暴露于 <code>--json</code> 的 <code>metadata</code> 数组。错误使验证失败，警告不会。只有声明 schema 时 <code>META-001</code>–<code>META-008</code> 和 <code>META-012</code> 才是错误；无 schema 时表自由形式，均为警告（依赖 schema 的 <code>META-001</code>、<code>META-002</code>、<code>META-004</code>–<code>META-007</code>、<code>META-012</code> 完全不能触发）。字段语义见<a href="../workflow-format/#metadata-contract-workflowmetadata_schema">元数据契约参考</a>。</p>
+<p>工作流有每样本元数据表或声明 <code>[workflow.metadata_schema]</code> 时，由 <code>validate</code>、<code>lint</code>、<code>dry-run</code> 发出并由 <code>run</code> 强制执行。稳定、行级、按 <code>(code, row, column, id)</code> 排序，暴露于 <code>--json</code> 的 <code>metadata</code> 数组。错误使验证失败（也使 <code>lint</code> 失败，退出码 1，计入 <code>error_count</code>/<code>passed</code>），警告不会。只有声明 schema 时 <code>META-001</code>–<code>META-008</code> 和 <code>META-012</code> 才是错误；无 schema 时表自由形式，均为警告（依赖 schema 的 <code>META-001</code>、<code>META-002</code>、<code>META-004</code>–<code>META-007</code>、<code>META-012</code> 完全不能触发）。字段语义见<a href="../workflow-format/#metadata-contract-workflowmetadata_schema">元数据契约参考</a>。</p>
 <table>
 <thead>
 <tr>
