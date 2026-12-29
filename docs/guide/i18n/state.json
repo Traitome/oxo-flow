@@ -513,9 +513,9 @@
       "fingerprint": "da2ff2a118fe07165a782052c7db8ed1fb90d7ffb96bebb132898187d25cb564",
       "model": "codex-direct",
       "provider": "coding_agent",
-      "review_status": "version_rebased_agent_authored",
-      "source_sha256": "0c6ae88d1042bdffb96d8b742da51cf85561267de0a6d1530482e02e36664776",
-      "target_sha256": "4d5ae8d8ebd07e75250afc2fdb34c82ed319a260c87d2f59b86192a801c6feee",
+      "review_status": "agent_authored_unreviewed",
+      "source_sha256": "341e0e345c9931be790f3a2bdd0d0df464d486e961ed5aa2be47738e7db300fd",
+      "target_sha256": "f255125d81c3e91c77fc3349b397cd5f8c7c2d2260cf5fb3e23b3b942570a623",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

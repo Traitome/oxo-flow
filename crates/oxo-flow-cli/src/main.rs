@@ -928,7 +928,7 @@ pub enum Commands {
         #[arg(
             long = "arg",
             value_name = "KEY=VALUE",
-            help = "Config override (KEY=VALUE or --KEY VALUE); touch validates output paths against overridden values"
+            help = "Config override (KEY=VALUE or --KEY=VALUE, one token per --arg; the space-separated --KEY VALUE form is the positional override syntax)"
         )]
         args: Vec<String>,
         #[arg(

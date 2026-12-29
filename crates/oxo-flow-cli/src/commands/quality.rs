@@ -1084,12 +1084,11 @@ pub fn touch_command(
     // Config overrides first: rules may branch on {config.*} before the
     // engine ever expands wildcards (issue #432). Parsing/validation reuses
     // the exact `run`/`dry-run` machinery so `touch` and `run` agree on
-    // what an override means.
-    let declared_config_keys: std::collections::HashSet<String> =
-        config.config_meta.keys().cloned().collect();
-    let cli_arg_values = super::run::parse_cli_overrides(cli_args, &declared_config_keys, "touch")?;
-    super::run::apply_cli_overrides(&mut config, &cli_arg_values)?;
-    super::run::warn_unknown_override_keys(&cli_arg_values, &declared_config_keys, &workflow);
+    // what an override means — `config.config` holds both plain values
+    // (`key = "v"`) and declarative entries (`key = { default = ... }`), so
+    // the space form `--KEY VALUE` works for every declared key exactly as
+    // it does under `run` (issue #1845).
+    super::run::apply_cli_override_phase(&mut config, &workflow, cli_args, "touch")?;
 
     config.apply_defaults();
     // Expand wildcards so output patterns are concrete paths
@@ -2174,7 +2173,8 @@ shell = "touch {output[0]}"
     #[test]
     fn test_touch_unknown_flag_is_command_aware() {
         // A run-only flag must be rejected with a touch-aware message
-        // (issue #430 contract shared via parse_cli_overrides).
+        // (issue #430 contract shared via parse_cli_overrides; issue #1845
+        // classifies it against touch's own flag set first).
         let fragment = r#"
 [workflow]
 name = "touch-flag"
@@ -2190,14 +2190,18 @@ shell = "touch a.txt"
 
         let assert = Command::cargo_bin("oxo-flow")
             .unwrap()
-            .args(["touch", file.path().to_str().unwrap(), "--force"])
+            .args(["touch", file.path().to_str().unwrap(), "--provenance"])
             .assert()
             .failure();
 
         let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
         assert!(
-            stderr.contains("touch"),
-            "flag error must name the touch command, got: {stderr}"
+            stderr.contains("is a run flag and is not supported by touch"),
+            "a run-only flag must name the touch command, got: {stderr}"
+        );
+        assert!(
+            stderr.contains("oxo-flow touch <workflow.oxoflow> --rule <RULES>"),
+            "the ordering example must use a touch flag, got: {stderr}"
         );
     }
 }

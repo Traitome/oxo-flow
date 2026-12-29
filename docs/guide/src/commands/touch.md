@@ -17,7 +17,7 @@ oxo-flow touch [OPTIONS] <WORKFLOW> [OVERRIDES]...
 | Argument | Description |
 |---|---|
 | `<WORKFLOW>` | Path to the `.oxoflow` workflow file |
-| `[OVERRIDES]...` | Direct config overrides as trailing positionals — the forms `KEY=VALUE` and `--KEY=VALUE` work for any key; the bare space form `--KEY VALUE` is accepted only for keys declared with the declarative inline-table syntax (`key = { default = … }`) and is rejected as an unknown argument for plain `key = "value"` keys (touch's override gate sees only the declarative keys, so a space-form plain-key override is indistinguishable from a mistyped option). Needed when outputs or wildcard expansion branch on `{config.*}`. Command flags must come **before** the overrides. |
+| `[OVERRIDES]...` | Direct config overrides as trailing positionals — the same forms `run` accepts: `KEY=VALUE` and `--KEY=VALUE` work for any key; the space form `--KEY VALUE` also works for any key present in `[config]` (plain `key = "value"` entries included) — a key absent from `[config]` is rejected as an unknown argument. Needed when outputs or wildcard expansion branch on `{config.*}`. Command flags must come **before** the overrides: a `touch` flag (e.g. `--workdir`) or a global flag placed after them is reported as a misordered flag with a `touch` example, and a run-only flag reads "not supported by touch". |
 
 ---
 
@@ -27,7 +27,7 @@ oxo-flow touch [OPTIONS] <WORKFLOW> [OVERRIDES]...
 |---|---|---|
 | `--rule` | `-r` | Specific rule(s) whose outputs to touch |
 | `--workdir <DIR>` | `-d` | Working directory the outputs live in (default: the workflow file's directory) |
-| `--arg <KEY=VALUE>` | | Config override (`KEY=VALUE` or `--KEY VALUE`); touch validates output paths against the overridden values — the same machinery as the `[OVERRIDES]...` positionals |
+| `--arg <KEY=VALUE>` | | Config override (`KEY=VALUE` or `--KEY=VALUE`, one token per `--arg`; the space-separated `--KEY VALUE` form is the positional `[OVERRIDES]...` syntax); repeatable, and if the same key is also set positionally, `--arg` wins. Touch validates output paths against the overridden values — the same machinery as the `[OVERRIDES]...` positionals |
 | `--verbose` | `-v` | Enable debug-level logging (global) |
 | `--quiet` | — | Suppress informational output — the version banner is omitted; the per-file `✓` confirmations, the `Done:` summary, errors, and warnings are unaffected (verified: touch prints them under `--quiet`) (global) |
 | `--no-color` | — | Disable colored output, also respects the `NO_COLOR` environment variable (global) |
