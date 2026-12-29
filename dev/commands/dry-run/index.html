@@ -6356,6 +6356,11 @@ their work stays untouched, counted as <code>protected</code>.</p>
 </tr>
 </tbody>
 </table>
+<p>With <code>[engine] content_aware_cutoff = true</code>, a rule that would run only because
+of an upstream rule carries an extra line, <code>may be skipped if the output of X stays the same</code>. It is still counted under <code>would run</code>: whether the output
+stays the same is known only after X has run. With <code>--json</code> the same rules
+carry <code>may_skip_if_unchanged</code>, the list of those upstream rules. See
+<a href="../../reference/dag-engine/#content-aware-cutoff">Content-aware cutoff</a>.</p>
 <p>The headline (<code>Plan: would run: N | skip: M | completed: K</code>) answers the
 question that matters before any run: <strong>what happens next</strong> — how many
 rules execute, how many are skipped, and how much completed work the

@@ -4198,6 +4198,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#content-aware-cutoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Content-Aware Cutoff
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#error-conditions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5866,6 +5877,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#content-aware-cutoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Content-Aware Cutoff
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#error-conditions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6398,6 +6420,42 @@ a warning, because the second to finish silently overwrites the first.</p>
 <p>Resolve by giving each rule distinct output paths (e.g., <code>caller_a/{sample}.vcf</code>, <code>caller_b/{sample}.vcf</code>). See
 <a href="../../how-to/troubleshooting/#output-collisions-silent-overwrite">Troubleshooting → Output collisions</a>.</p>
 <hr />
+<h2 id="content-aware-cutoff">Content-Aware Cutoff<a class="headerlink" href="#content-aware-cutoff" title="Permanent link">#</a></h2>
+<p>By default a rule that runs again takes everything downstream of it along,
+even when its new output is identical to the old one. With</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">[engine]</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">content_aware_cutoff</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+</span></code></pre></div>
+<p>each downstream rule is judged when its turn comes, after its upstream rules
+have finished. It is skipped as up to date (<code>inputs unchanged, outputs up-to-date</code>) only when <strong>all</strong> of this is proven:</p>
+<ul>
+<li>it would run only because an upstream rule ran again — not because its own
+  definition, script, environment, config value, <code>when</code> result or external
+  input changed, and not because of <code>--from-rule</code>;</li>
+<li>every input file has a recorded content hash, the hash is the same now,
+  and the inputs still resolve to the same set of files;</li>
+<li>every recorded output exists and matches its recorded hash.</li>
+</ul>
+<p>The skip counts and is recorded like any other up-to-date skip: hooks do not
+run and the benchmark of the real execution is kept. A skipped rule counts as
+unchanged for its own dependents, so a whole chain can be cut off. As soon as
+an output differs, its dependents run.</p>
+<p>Whatever cannot be proven runs, as without the key:</p>
+<ul>
+<li>inputs above the 64 MiB hash limit, outputs above
+  <code>OXO_FLOW_MANIFEST_HASH_MAX_BYTES</code>, remote objects, <code>ancient()</code> inputs, and
+  completions recorded before manifests existed;</li>
+<li>rules that had not completed when the run started, for example after an
+  aborted run;</li>
+<li>rules without inputs or outputs, and rules whose upstream rule ran again
+  without feeding one of their inputs (<code>depends_on</code> alone);</li>
+<li><code>temporary</code> rules, <code>checkpoint = true</code> rules, <code>output_pattern</code> producers and
+  the rules created from their files, consumers that clean up chunks, and
+  rules that interpolate the sample or pair lists the engine fills in.</li>
+</ul>
+<p><code>--rerun</code> bypasses the cutoff. Cluster-submitted runs choose their jobs before
+anything has run, so the key has no effect there.</p>
+<hr />
 <h2 id="error-conditions">Error Conditions<a class="headerlink" href="#error-conditions" title="Permanent link">#</a></h2>
 <table>
 <thead>
@@ -6481,7 +6539,7 @@ starvation <strong>impossible</strong>, not merely unlikely:</p>
 <li><strong>The wait is visible.</strong> After 60 seconds of waiting, the run log
    emits, for each waiting rule:</li>
 </ol>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>waiting for resources: group 'limit_merge': need 1, have 0 held by [merge_R1_data, merge_R2_data]; top thread holders: [...]
+<div class="language-text highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>waiting for resources: group 'limit_merge': need 1, have 0 held by [merge_R1_data, merge_R2_data]; top thread holders: [...]
 </span></code></pre></div>
 <p>For workflows that still wait: remove the shared-group claim (give each
 rule set its own group), restore the missing <code>depends_on</code> edge so
