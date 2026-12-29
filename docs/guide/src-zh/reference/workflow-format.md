@@ -984,13 +984,14 @@ accrued = cpu_second_rate * sum(rule.cpu_seconds)
         + gb_second_rate   * sum(max_rss_bytes/1e9 * wall_time_secs)
 ```
 
-**未知绝不是零。** 配置费率依赖的指标被任一执行规则漏报时，累计值为 `null`（绝不是 `0`），并列出问题规则。预算运行随后拒绝（`on_unknown = "refuse"`，默认失败关闭），或继续运行并报告无界残余（`on_unknown = "report"`）。`"report"` 下累计值未知时上限**不**约束——运行继续派发，未知残余只在账本和运行摘要中呈现，因此绝不静默忽略，也不强制。预算与规则自报成本的币种不一致**始终**失败关闭。
+**未知绝不是零。** 配置费率依赖的指标被任一执行规则漏报时，累计值为 `null`（绝不是 `0`），并列出问题规则。预算运行随后拒绝（`on_unknown = "refuse"`，默认失败关闭），或继续运行并报告无界残余（`on_unknown = "report"`）。`"report"` 下累计值未知时上限**不**约束——运行继续派发，完成时未知残余呈现在运行摘要（`--json` 的 `cost_budget`，含 `accrued: null`、`unknown_rules`、`on_unknown: "report"` 和 `pending_ready: []`）、列出问题规则的 `Cost budget:` 控制台行，以及账本的 `cost_accrual` 中——因此绝不静默忽略，也不强制。预算与规则自报成本的币种不一致**始终**失败关闭。
 
 强制发生在调度器派发门禁——与磁盘压力防护扣留新工作的位置相同：
 
 - `accrued >= limit`（或 `refuse` 下累计值未知）时不派发新的就绪规则。在途规则运行完成，不被杀死或回滚。
 - 没有在途规则且不能派发新工作时，运行以结构化状态 `cost_budget_exceeded` 可观察地中止——形状与磁盘压力 Hold 中止相同：保存检查点，消息指出方法、累计值（或“未知”）、上限和未知残余，然后非零退出。锁存的预算停止优先于 DAG 死锁诊断（与磁盘压力 Hold 完全相同）：剩余规则阻塞于失败上游的预算运行以预算结果结束，绝不会误报“Deadlock detected”。
 - 运行**最后**结算时突破上限不会遗留任何东西：运行按自身计数结束（`completed` 或 `failed`），但 `--json` 摘要携带 `cost_budget` 详情（最终累计值对上限），控制台大声提示——终态突破在本地或集群路径都绝不隐形。
+- 在 `on_unknown = "report"` 下完成且累计值未知的运行携带同一 `cost_budget` 详情（`accrued: null`、`pending_ready: []`），并打印列出问题规则的 `Cost budget:` 行；其状态与退出码仍由运行自身计数决定。
 - 没有 `max_cost` 的工作流行为与以前字节一致。
 - 集群路径（`run --profile`）强制相同累计值，并在上限处停止新提交。其成本停止由驱动自身携带门禁消息的错误识别——锁存上限后出现的 deadline/stall 失败保留真实身份，绝不会重标为预算停止。
 

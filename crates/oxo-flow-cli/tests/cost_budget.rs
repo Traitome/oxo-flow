@@ -10,7 +10,8 @@
 //!    `on_unknown = "refuse"` (the default) the run stops with `accrued: null`
 //!    and the offending rule named.
 //! 3. `on_unknown = "report"` keeps running on the same unknown input: the run
-//!    completes and carries no `cost_budget` key (the gate never fired).
+//!    completes (the gate never stops dispatch) and carries the unbounded
+//!    residual in its `cost_budget` summary + console line (issue #1837).
 //! 4. A budget-free workflow is byte-compatible: its `run --json` carries no
 //!    `cost_budget` key.
 //! 5. `report --resource-ledger` attaches `budget` + `cost_accrual` from the
@@ -183,7 +184,9 @@ fn unknown_accounting_refuses_when_default() {
     );
 }
 
-// 3. `on_unknown = "report"` keeps running; no gate fired.
+// 3. `on_unknown = "report"` keeps running (the gate never stops dispatch),
+// and the unbounded residual is surfaced in the run summary and console
+// (issue #1837) — not in the ledger alone.
 #[test]
 fn unknown_accounting_reports_when_policy_report() {
     let dir = tempfile::tempdir().unwrap();
@@ -192,12 +195,80 @@ fn unknown_accounting_reports_when_policy_report() {
     assert_eq!(code, 0, "report lets the run complete: {stderr}");
     let doc = parse_json(&stdout);
     assert_eq!(doc["status"], "completed", "{doc}");
+    let cb = doc
+        .get("cost_budget")
+        .and_then(Value::as_object)
+        .unwrap_or_else(|| {
+            panic!("the report-policy residual must ride the run summary: {doc}")
+        });
     assert!(
-        doc.get("cost_budget").is_none(),
-        "the gate never fired, so no cost_budget key: {doc}"
+        cb["accrued"].is_null(),
+        "the residual is an explicit unknown, never a number: {doc}"
+    );
+    assert_eq!(cb["on_unknown"], "report", "{doc}");
+    assert_eq!(cb["limit"], serde_json::json!(1.0), "{doc}");
+    assert_eq!(cb["currency"], "USD", "{doc}");
+    assert_eq!(
+        cb["unknown_rules"],
+        serde_json::json!(["a", "b"]),
+        "every executed rule missing the configured-rate metric is named: {doc}"
+    );
+    assert_eq!(
+        cb["pending_ready"],
+        serde_json::json!([]),
+        "nothing was withheld or stranded — the run completed: {doc}"
+    );
+    assert!(
+        cb["gb_cost"].is_null() && cb["cpu_cost"].is_null(),
+        "no contribution is derived from a partial sum: {doc}"
+    );
+    // The human summary/console carries the same residual.
+    assert!(
+        stderr.contains("Cost budget:") && stderr.contains("on_unknown = \"report\""),
+        "the console must surface the residual: {stderr}"
+    );
+    assert!(
+        stderr.contains("a, b"),
+        "the console must name the offending rules: {stderr}"
     );
     assert!(dir.path().join("a.txt").exists());
     assert!(dir.path().join("b.txt").exists());
+}
+
+// 3b. Issue #1837: a known accrual under the cap keeps the pre-existing
+// behavior — `on_unknown = "report"` with every metric reported attaches no
+// `cost_budget` key and prints no cost-budget console line.
+#[test]
+fn known_accrual_under_cap_carries_no_cost_budget_key() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "wf.oxoflow",
+        r#"
+[workflow]
+name = "cost-budget-known"
+version = "1.0"
+
+[resource_budget]
+max_cost = { amount = 1000000.0, currency = "USD", gb_second_rate = 0.00001, on_unknown = "report" }
+
+[[rules]]
+name = "a"
+shell = "sleep 1; echo a > a.txt"
+"#,
+    );
+    let (code, stdout, stderr) = run_in(dir.path(), &["run", "wf.oxoflow", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let doc = parse_json(&stdout);
+    assert_eq!(doc["status"], "completed", "{doc}");
+    assert!(
+        doc.get("cost_budget").is_none(),
+        "a known accrual under a report-policy cap must not gain a cost_budget key: {doc}"
+    );
+    assert!(
+        !stderr.contains("Cost budget:"),
+        "no residual console line when the accrual is known: {stderr}"
+    );
 }
 
 // 4. Budget-free workflow is unchanged.

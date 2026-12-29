@@ -121,6 +121,20 @@ impl CostAccrual {
     pub fn must_stop(&self) -> bool {
         self.exceeded() || self.refuses_on_unknown() || !self.currency_mismatch.is_empty()
     }
+
+    /// Whether this accrual is an **unknown residual reported rather than
+    /// enforced** (issue #1837): accrual is unknown, the policy is
+    /// `"report"`, an executed rule lacked a configured-rate metric, and no
+    /// fail-closed condition (`must_stop`) applies. The run keeps dispatching;
+    /// the residual is attached to the run summary and console at completion
+    /// so it is never silently ignored.
+    #[must_use]
+    pub fn reports_unknown_residual(&self) -> bool {
+        self.accrued.is_none()
+            && self.on_unknown == REPORT_ON_UNKNOWN
+            && !self.unknown_rules.is_empty()
+            && !self.must_stop()
+    }
 }
 
 /// Accrue a [`CostBudget`] over `rules` (pure; no I/O).
@@ -465,6 +479,38 @@ mod tests {
         // would still stop. No mismatch here, so the gate lets work continue.
         assert!(!acc.must_stop());
         assert_eq!(acc.on_unknown, "report");
+        // Issue #1837: the non-stopping outcome is a reported residual.
+        assert!(acc.reports_unknown_residual());
+    }
+
+    #[test]
+    fn reported_residual_requires_unknown_report_policy_records() {
+        // Issue #1837: only an unknown accrual under "report" with named
+        // offending rules is a residual. A known accrual, a refuse-policy
+        // unknown (which stops), an empty rule set, and a currency mismatch
+        // (which always stops) are not.
+        let unknown = vec![rule("noc", None, None, None)];
+        let known = vec![rule("cpu", Some(1.0), None, None)];
+        let mut report = budget(Some(0.001), None);
+        report.on_unknown = Some("report".to_string());
+        let refuse = budget(Some(0.001), None);
+
+        assert!(accrue_cost(&unknown, &report).reports_unknown_residual());
+        assert!(!accrue_cost(&unknown, &refuse).reports_unknown_residual());
+        assert!(!accrue_cost(&known, &report).reports_unknown_residual());
+        assert!(!accrue_cost(&[], &report).reports_unknown_residual());
+        // A currency mismatch stops regardless of "report", so it is a breach
+        // (must_stop), never a reported residual.
+        let mut mismatched = rule("eur", None, None, None);
+        mismatched.cost = Some(crate::resource_ledger::Cost {
+            amount: 1.0,
+            currency: "EUR".to_string(),
+            method: "test".to_string(),
+            source: None,
+        });
+        let acc = accrue_cost(&[mismatched], &report);
+        assert!(acc.must_stop());
+        assert!(!acc.reports_unknown_residual());
     }
 
     #[test]

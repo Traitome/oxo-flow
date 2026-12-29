@@ -24,9 +24,12 @@ done
 [ -d "$dir/jobs/$id" ] || { echo "slurm_load_jobs error: Invalid job id specified" >&2; exit 1; }
 state=$(cat "$dir/jobs/$id/state")
 code=$(cat "$dir/jobs/$id/exit_code" 2>/dev/null || echo "")
-elapsed="${MOCK_SACCT_ELAPSED:-00:00:05}"
-maxrss="${MOCK_SACCT_MAXRSS:-1234K}"
-totalcpu="${MOCK_SACCT_TOTALCPU:-00:00:04}"
+# `-` (not `:-`): a variable set to the EMPTY string stays empty, so a test can
+# blank a metric (`MOCK_SACCT_TOTALCPU=""`) to exercise the unknown-accounting
+# paths; an unset variable still gets the default.
+elapsed="${MOCK_SACCT_ELAPSED-00:00:05}"
+maxrss="${MOCK_SACCT_MAXRSS-1234K}"
+totalcpu="${MOCK_SACCT_TOTALCPU-00:00:04}"
 if [ "$parsable2" = 1 ]; then
   echo "JobID|State|ExitCode|Elapsed|MaxRSS|TotalCPU"
   echo "$id|$state|$code|$elapsed||"

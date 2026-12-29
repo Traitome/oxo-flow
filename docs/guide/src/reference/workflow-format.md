@@ -1620,8 +1620,11 @@ offending rule names are listed. A budgeted run then either refuses
 (`on_unknown = "refuse"`, the fail-closed default) or keeps running and
 reports the unbounded residual (`on_unknown = "report"`). Under `"report"`
 the cap does **not** bind while the accrual is unknown — the run continues to
-dispatch, and the unknown residual is surfaced only in the ledger and the run
-summary, so it is never silently ignored but is also not enforced. A currency
+dispatch, and at completion the unknown residual is surfaced in the run
+summary (`--json` `cost_budget` with `accrued: null`, `unknown_rules`,
+`on_unknown: "report"`, and `pending_ready: []`), a `Cost budget:` console
+line naming the offending rules, and the ledger's `cost_accrual` — so it is
+never silently ignored but is also not enforced. A currency
 mismatch between the budget and a rule's own reported cost is **always**
 fail-closed.
 
@@ -1645,6 +1648,10 @@ disk-pressure guard withholds new work:
   summary carries the `cost_budget` detail (final accrual against the cap)
   and the console says so loudly — a terminal breach is never invisible,
   locally or on the cluster path.
+- A run that completed under `on_unknown = "report"` with an unknown accrual
+  carries the same `cost_budget` detail with `accrued: null` and
+  `pending_ready: []` and prints a `Cost budget:` line naming the offending
+  rules; its status and exit code stay governed by the run's own counts.
 - A workflow with no `max_cost` behaves byte-identically to before.
 - The cluster path (`run --profile`) enforces the same accrual and stops new
   submissions at the cap. Its cost stop is identified by the driver's own

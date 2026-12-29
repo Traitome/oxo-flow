@@ -860,6 +860,86 @@ poll_interval = "1s"
     assert!(!dir.path().join("after.txt").exists());
 }
 
+/// Issue #1837: the cluster path mirrors the local `on_unknown = "report"`
+/// residual — a run that completed under the cap policy with an unknown
+/// accrual attaches `cost_budget` (`accrued: null`, `unknown_rules`,
+/// `on_unknown: "report"`, `pending_ready: []`) and prints the `Cost budget:`
+/// residual line, without changing its `completed` status or exit code.
+#[test]
+fn cluster_cost_report_policy_residual_rides_summary_and_console() {
+    let dir = tempfile::tempdir().unwrap();
+    let workflow = r#"
+[workflow]
+name = "cluster-cost-residual"
+
+[resource_budget]
+max_cost = { amount = 1.0, currency = "USD", cpu_second_rate = 0.001, on_unknown = "report" }
+
+[[rules]]
+name = "a"
+output = ["a.txt"]
+shell = "echo a > a.txt"
+"#;
+    std::fs::write(dir.path().join("wf.oxoflow"), workflow).unwrap();
+    let profiles = dir.path().join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("slurm.toml"),
+        r#"
+[cluster]
+backend = "slurm"
+partition = "compute"
+max_submitted = 4
+poll_interval = "200ms"
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("sched")).unwrap();
+
+    // sacct reports no TotalCPU/MaxRSS: the executed rule's CPU metric is
+    // unknown, so the accrual is unknown under the "report" policy.
+    let out = run_with_env(
+        dir.path(),
+        &["--profile", "slurm", "--json"],
+        &[("MOCK_SACCT_TOTALCPU", ""), ("MOCK_SACCT_MAXRSS", "")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "the report policy lets the run complete:\n{stderr}"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_slice(&out.stdout).expect("the --json summary must parse from stdout");
+    assert_eq!(doc["status"], "completed", "{doc}");
+    let cb = doc
+        .get("cost_budget")
+        .and_then(|v| v.as_object())
+        .unwrap_or_else(|| panic!("the residual must ride the cluster summary: {doc}"));
+    assert!(cb["accrued"].is_null(), "unknown is an explicit null: {doc}");
+    assert_eq!(cb["on_unknown"], "report", "{doc}");
+    assert_eq!(cb["limit"], serde_json::json!(1.0), "{doc}");
+    assert_eq!(cb["currency"], "USD", "{doc}");
+    assert_eq!(
+        cb["unknown_rules"],
+        serde_json::json!(["a"]),
+        "the executed rule missing the configured-rate metric is named: {doc}"
+    );
+    assert_eq!(
+        cb["pending_ready"],
+        serde_json::json!([]),
+        "nothing was withheld or stranded — the run completed: {doc}"
+    );
+    assert!(
+        stderr.contains("Cost budget:") && stderr.contains("on_unknown = \"report\""),
+        "the console must surface the residual:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("rule(s) a "),
+        "the console must name the offending rules:\n{stderr}"
+    );
+    assert!(dir.path().join("a.txt").exists());
+}
+
 /// Condition 4: a profile without a `[cluster]` block keeps the local path,
 /// so existing config-only profiles are unaffected.
 #[test]
