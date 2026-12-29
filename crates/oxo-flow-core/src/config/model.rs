@@ -1705,6 +1705,16 @@ pub struct EngineConfig {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locked: Option<bool>,
+
+    /// Content-aware early cutoff. `true` skips a rule as up to date when it
+    /// would run only because an upstream rule ran again, but every input is
+    /// proven byte-identical to the recorded one, the rule itself is
+    /// unchanged, and its recorded outputs are intact. Decided at dispatch
+    /// time; anything that cannot be proven runs. Local runs only.
+    /// Unset/`false` = every dependent of a rule that ran again runs too.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_aware_cutoff: Option<bool>,
 }
 
 impl EngineConfig {

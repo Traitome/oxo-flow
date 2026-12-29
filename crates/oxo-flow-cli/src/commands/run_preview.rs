@@ -193,6 +193,10 @@ pub struct PreviewRule {
     /// e.g. `shell`, `params, shell`, or `environment: a.sif → b.sif`.
     /// `Some` only for `RuleStatus::ConfigInvalidated` entries.
     pub detail: Option<String>,
+    /// Direct upstream rules this rule's execution depends on under
+    /// `[engine] content_aware_cutoff`: it MAY be skipped if their outputs
+    /// come out unchanged. Never a promise; empty when no cutoff is possible.
+    pub cutoff_upstreams: Vec<String>,
 }
 
 /// Whether a predicted rule status leaves the rule's declared outputs
@@ -487,6 +491,49 @@ pub struct PreviewOptions<'a> {
     /// review). `None` falls back to the preview's `workdir` argument; dry-run
     /// passes its normalized `executor_workdir` explicitly.
     pub when_workdir: Option<&'a Path>,
+    /// Name the rules a content-aware cutoff may skip (local runs with
+    /// `[engine] content_aware_cutoff`).
+    pub content_cutoff: bool,
+}
+
+/// Fill [`PreviewRule::cutoff_upstreams`]: rules that would run only because
+/// an upstream rule runs, and whose checkpoint evidence would allow a cutoff.
+/// Whether the upstream output stays the same is unknown until it has run.
+fn annotate_possible_cutoffs(
+    plan: &mut [PreviewRule],
+    ck: &CheckpointState,
+    config: &WorkflowConfig,
+    dag: &WorkflowDag,
+    own_cause: &HashSet<&String>,
+) {
+    let will_run: HashSet<String> = plan
+        .iter()
+        .filter(|entry| !entry.status.is_skip())
+        .map(|entry| entry.name.clone())
+        .collect();
+    let untracked = crate::commands::run::rules_with_untracked_config(config);
+    for entry in plan.iter_mut() {
+        let downstream_only = matches!(
+            entry.status,
+            RuleStatus::Cascaded { .. } | RuleStatus::ConfigInvalidated
+        ) && !own_cause.contains(&entry.name)
+            && !untracked.contains(&entry.name);
+        if !downstream_only
+            || !config
+                .get_rule(&entry.name)
+                .is_some_and(|rule| crate::commands::run::has_cutoff_evidence(ck, rule))
+        {
+            continue;
+        }
+        let mut upstreams: Vec<String> = dag
+            .dependencies(&entry.name)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|dependency| will_run.contains(dependency))
+            .collect();
+        upstreams.sort();
+        entry.cutoff_upstreams = upstreams;
+    }
 }
 
 /// Tombstone-aware skip set: tombstoned rules whose dependents are all still
@@ -629,6 +676,7 @@ pub fn preview_run_plan_with(
                 name: name.clone(),
                 status,
                 detail: None,
+                cutoff_upstreams: Vec::new(),
             });
         }
         return RunPreview {
@@ -966,7 +1014,16 @@ pub fn preview_run_plan_with(
             name: name.clone(),
             status,
             detail,
+            cutoff_upstreams: Vec::new(),
         });
+    }
+    if options.content_cutoff {
+        let own_cause: HashSet<&String> = config_report
+            .directly_affected
+            .iter()
+            .chain(&config_report.sample_selection_exempt)
+            .collect();
+        annotate_possible_cutoffs(&mut plan, ck, config, dag, &own_cause);
     }
 
     // 5. Cascade chains for display: from each seed that was previously

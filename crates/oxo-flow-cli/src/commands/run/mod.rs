@@ -22,6 +22,7 @@ use tokio::sync::Mutex;
 pub(crate) mod cluster_path;
 mod completion;
 pub(crate) mod counts;
+pub(crate) mod cutoff;
 pub mod debug;
 pub mod dry_run;
 mod env_knobs;
@@ -50,6 +51,7 @@ mod task;
 
 pub(crate) use completion::*;
 pub(crate) use counts::*;
+pub(crate) use cutoff::*;
 pub use debug::debug_command;
 pub use dry_run::dry_run_command;
 pub(crate) use env_knobs::*;
@@ -479,6 +481,13 @@ async fn run_command_inner(
     )
     .await?;
 
+    // Early cutoff: the evidence is captured before this invocation starts to
+    // invalidate records and overwrite fingerprints.
+    let mut cutoff = {
+        let ck = checkpoint.lock().await;
+        CutoffGate::capture(&config, &ck, &workflow_dir, rerun)
+    };
+
     let CheckpointReconciliation {
         sensitive_keys,
         run_workdir,
@@ -502,7 +511,7 @@ async fn run_command_inner(
     )
     .await?;
 
-    let mut force_rules = detect_config_changes(
+    let (mut force_rules, directly_affected) = detect_config_changes(
         &checkpoint,
         &config,
         &dag,
@@ -521,6 +530,10 @@ async fn run_command_inner(
     // Issue #1630: interrupted rules and their completed downstream closure
     // bypass the executor freshness gate even when their outputs exist.
     force_rules.extend(interrupted_invalidated);
+    if let Some(gate) = cutoff.as_mut() {
+        gate.exclude(&directly_affected);
+        gate.exclude(&from_closure);
+    }
 
     let PlanInputs {
         wildcard_values,
@@ -661,6 +674,10 @@ async fn run_command_inner(
     )
     .await?;
 
+    if let Some(gate) = cutoff.as_mut() {
+        gate.set_invalidated(&force_rules);
+    }
+
     execute_local(LocalRunContext {
         jobs,
         workflow_dir: &workflow_dir,
@@ -695,6 +712,7 @@ async fn run_command_inner(
         apply_patch: apply_patch.as_deref(),
         workflow: &workflow,
         skip_ref_build,
+        cutoff,
         rerun_config_args,
         timeout,
         retry,

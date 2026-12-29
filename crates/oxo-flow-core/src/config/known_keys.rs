@@ -290,6 +290,7 @@ const COST_BUDGET_KEYS: &[&str] = &[
 /// issue #907 global temp-directory routing; issue #935 protected-tree
 /// drift baselines; issue #1089 dispatch tie-break).
 const ENGINE_KEYS: &[&str] = &[
+    "content_aware_cutoff",
     "dispatch_order",
     "locked",
     "min_free_disk",

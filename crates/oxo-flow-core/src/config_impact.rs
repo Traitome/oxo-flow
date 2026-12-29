@@ -922,6 +922,34 @@ fn rule_fingerprint_impl(
     format!("sha256:{}", hex::encode(hasher.finalize()))
 }
 
+/// The fingerprint config-change detection would store for `rule` right now:
+/// same inputs, same script anchoring, same operator preference as
+/// [`detect_config_changes_with_replay_and_prefer`]. The early cutoff compares
+/// it with the recorded one at dispatch time.
+pub fn current_rule_fingerprint(
+    rule: &Rule,
+    interpreter_map: &HashMap<String, String>,
+    shell_prelude: Option<&str>,
+    base_dir: &Path,
+    workdir: &Path,
+    current: &HashMap<String, toml::Value>,
+    operator_prefer: Option<&[String]>,
+) -> String {
+    let script_base = if rule.scratch { workdir } else { base_dir };
+    let fingerprint = rule_fingerprint_impl(
+        rule,
+        interpreter_map,
+        shell_prelude,
+        Some(base_dir),
+        Some(&config_placeholder_map(current)),
+        Some(script_base),
+        &mut FingerprintTagCache::new(),
+        true,
+        true,
+    );
+    with_operator_env_preference(fingerprint, rule, operator_prefer)
+}
+
 /// SHA-256 fingerprint of a reference definition plus the config values its
 /// build command references.
 ///

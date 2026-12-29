@@ -822,16 +822,19 @@ name = "test"
                 name: "r1".to_string(),
                 status: crate::commands::run_preview::RuleStatus::NeverCompleted,
                 detail: None,
+                cutoff_upstreams: Vec::new(),
             },
             crate::commands::run_preview::PreviewRule {
                 name: "r2".to_string(),
                 status: crate::commands::run_preview::RuleStatus::Skipped,
                 detail: None,
+                cutoff_upstreams: Vec::new(),
             },
             crate::commands::run_preview::PreviewRule {
                 name: "r3".to_string(),
                 status: crate::commands::run_preview::RuleStatus::NeverCompleted,
                 detail: None,
+                cutoff_upstreams: Vec::new(),
             },
         ];
 

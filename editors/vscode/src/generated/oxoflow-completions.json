@@ -1,7 +1,7 @@
 {
   "version": 1,
   "source": "docs/schema/oxoflow-v1.schema.json",
-  "schemaSha256": "eb4c244cba50b2d987c501eb2744b54eb788743d0c8a9bc33a488f2116e91070",
+  "schemaSha256": "0d6417fb5703e674bddacf524988083da2d26224905c377143083bb22641a48a",
   "contexts": {
     "root": {
       "keys": [
@@ -32,7 +32,7 @@
         },
         {
           "key": "engine",
-          "description": "Runtime engine policies: disk-pressure monitoring thresholds, the global scratch directory, protected-tree drift baselines, ready-rule dispatch ordering, and workflow-lock enforcement. Sizes use T/G/M/K suffixes; a bare number means MiB.",
+          "description": "Runtime engine policies: disk-pressure monitoring thresholds, the global scratch directory, protected-tree drift baselines, ready-rule dispatch ordering, workflow-lock enforcement, and content-aware early cutoff. Sizes use T/G/M/K suffixes; a bare number means MiB.",
           "type": "object"
         },
         {
@@ -305,6 +305,11 @@
     },
     "engine": {
       "keys": [
+        {
+          "key": "content_aware_cutoff",
+          "description": "Content-aware early cutoff for incremental local runs: a rule that would run only because an upstream rule ran again is skipped as up to date when every input has a recorded content hash and is byte-identical, the resolved file set and the rule itself are unchanged, and its recorded outputs are intact. Anything that cannot be proven (e.g. a file over the manifest hash ceiling) runs. --rerun bypasses it. Unset/false: every dependent of a rule that ran again runs too.",
+          "type": "boolean"
+        },
         {
           "key": "dispatch_order",
           "description": "Tie-break for ready-rule dispatch when effective priorities are equal (priority stays the primary key). \"rule\" (default): alphabetical instance name — the historical phase-ordered behaviour. \"sample\": the instance's fan-out binding (sample/group/pair) first, then the rule's declaration order in the workflow file, so all ready stages of one sample are dispatched before the next sample's.",
