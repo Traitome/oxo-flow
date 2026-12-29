@@ -4958,6 +4958,7 @@ min_free_disk = "50G"        # required to enable: abort/park floor
 # tier2_shared_scratch = "/lustre/scratch"  # optional: shared cluster FS scratch tier
 # dispatch_order = "sample"   # optional: per-sample ready-rule tie-break; default "rule"
 # locked = true               # optional: verify oxo-flow.lock before every run (see commands/lock)
+# content_aware_cutoff = true # optional: skip downstream rules whose inputs came out unchanged (see reference/dag-engine)
 ```
 
 | Field | Type | Default | Description |
@@ -4974,6 +4975,7 @@ min_free_disk = "50G"        # required to enable: abort/park floor
 | `tier2_shared_scratch` | String | — | Tier 2 scratch root: shared cluster filesystem (Lustre / GPFS / BeeGFS / NFS) — largest capacity, shared with other nodes |
 | `dispatch_order` | String | `"rule"` | Tie-break for ready-rule dispatch when effective priorities are equal (the declared `priority` plus the aging counter). `"rule"`: sort by instance name — the historical behaviour. `"sample"`: sort by the instance's fan-out binding (sample / group / pair / `[[values]]` value), then by the rule's declaration order in the workflow file. See [Dispatch order](#dispatch-order) |
 | `locked` | Boolean | `false` | Workflow-lock enforcement. `true` makes **every** run of this workflow verify `oxo-flow.lock` before any rule executes and fail closed on a missing, stale, or malformed lock (`LOCK-001`–`LOCK-008`). This is the persistent form; `run --locked` is the explicit per-invocation form and wins. Unset/`false` reads no lock and behavior is unchanged. Enforcement reads `oxo-flow.lock` beside the workflow, so web/queued/remote-cluster runs that execute a staged copy must stage the lock beside it (web: an `include_files` entry keyed `oxo-flow.lock`), else they fail closed `LOCK-001`. See [lock](../commands/lock.md) |
+| `content_aware_cutoff` | Boolean | `false` | Content-aware early cutoff for local `run`. When an upstream rule re-runs and writes byte-identical outputs, a downstream rule that would run only because of that upstream is skipped as up-to-date (`inputs unchanged, outputs up-to-date`) instead of re-executing — but only when every input and output has a recorded content hash that still matches, the rule fingerprint is unchanged, and the skip is not caused by the rule's own definition, config, `when` result or `--from-rule`. `--rerun` bypasses the cutoff, interrupted and `--verify-outputs`-invalidated rules (and their completed downstream) always re-execute, and cluster-submitted runs (`run --profile`) ignore the key. `dry-run` only annotates the possible cut-off (`may be skipped if the output of X stays the same`; JSON `may_skip_if_unchanged`). See [Content-aware cutoff](./dag-engine.md#content-aware-cutoff) |
 
 ### Workflow lock
 

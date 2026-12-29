@@ -359,6 +359,9 @@ Whatever cannot be proven runs, as without the key:
   completions recorded before manifests existed;
 - rules that had not completed when the run started, for example after an
   aborted run;
+- a rule whose previous execution was interrupted, and the completed
+  downstream that is forced to re-execute with it; likewise an
+  `--verify-outputs` failure and its completed downstream;
 - rules without inputs or outputs, and rules whose upstream rule ran again
   without feeding one of their inputs (`depends_on` alone);
 - `temporary` rules, `checkpoint = true` rules, `output_pattern` producers and

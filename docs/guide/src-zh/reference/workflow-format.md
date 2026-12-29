@@ -2963,6 +2963,7 @@ min_free_disk = "50G"        # required to enable: abort/park floor
 # tier2_shared_scratch = "/lustre/scratch"  # optional: shared cluster FS scratch tier
 # dispatch_order = "sample"   # optional: per-sample ready-rule tie-break; default "rule"
 # locked = true               # optional: verify oxo-flow.lock before every run (see commands/lock)
+# content_aware_cutoff = true # optional: skip downstream rules whose inputs came out unchanged (see reference/dag-engine)
 ```
 
 | 字段 | 类型 | 默认值 | 描述 |
@@ -2979,6 +2980,7 @@ min_free_disk = "50G"        # required to enable: abort/park floor
 | `tier2_shared_scratch` | String | — | 第 2 层临时存储根：共享集群文件系统（Lustre / GPFS / BeeGFS / NFS）— 容量最大，与其他节点共享 |
 | `dispatch_order` | String | `"rule"` | 有效优先级相同（声明的 `priority` 加老化计数）时就绪规则调度的平局决胜。`"rule"`：按实例名排序 — 历史行为。`"sample"`：先按实例的扇出绑定（sample / group / pair / `[[values]]` 值），再按规则在工作流文件中的声明顺序。参见[调度顺序](#dispatch-order) |
 | `locked` | Boolean | `false` | 工作流锁强制执行。`true` 使此工作流的**每次**运行在任何规则执行前验证 `oxo-flow.lock`，并在锁缺失、过期或格式错误时失败关闭（`LOCK-001`–`LOCK-008`）。这是持久形式；`run --locked` 是显式的逐调用形式，且优先。未设置/`false` 时不读取锁，行为不变。强制执行读取工作流旁的 `oxo-flow.lock`，因此执行暂存副本的 web/排队/远程集群运行必须将锁一并暂存（web：以 `oxo-flow.lock` 为键的 `include_files` 条目），否则以 `LOCK-001` 失败关闭。参见 [lock](../commands/lock.md) |
+| `content_aware_cutoff` | Boolean | `false` | 本地 `run` 的内容感知提前截断。上游规则重新运行并写出逐字节相同的输出时，仅因该上游才要运行的下游规则会作为最新跳过（`inputs unchanged, outputs up-to-date`），而非重新执行——但仅当每个输入和输出都有仍然匹配的记录内容哈希、规则指纹未变，且跳过并非由规则自身的定义、配置、`when` 结果或 `--from-rule` 引起。`--rerun` 绕过截断；被中断以及被 `--verify-outputs` 失效的规则（及其已完成下游）总是重新执行；提交到集群的运行（`run --profile`）忽略该键。`dry-run` 只标注可能的截断（`may be skipped if the output of X stays the same`；JSON `may_skip_if_unchanged`）。参见[内容感知截断](./dag-engine.md#content-aware-cutoff) |
 
 ### 工作流锁 {#workflow-lock}
 
