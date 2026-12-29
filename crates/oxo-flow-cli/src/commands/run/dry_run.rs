@@ -608,10 +608,13 @@ async fn dry_run_command_inner(
     // The verbose plan print must not leak sensitive values (issue #99 B1).
     let sensitive_values = sensitive_values_of(&config);
     let interpreter_map = config.workflow.interpreter_map.clone();
+    // The cutoff is a local-executor decision, like the optional-input gate.
+    let content_cutoff = optional_skip_gate && content_cutoff_enabled(&config);
     let preview_options = crate::commands::run_preview::PreviewOptions {
         optional_skip_gate,
         strict_verification: None,
         when_workdir: Some(executor_workdir.as_path()),
+        content_cutoff,
     };
     let mut preview = crate::commands::run_preview::preview_run_plan_with(
         &checkpoint_state,
@@ -792,6 +795,7 @@ async fn dry_run_command_inner(
                     optional_skip_gate,
                     strict_verification: strict_verification.as_ref(),
                     when_workdir: Some(executor_workdir.as_path()),
+                    content_cutoff,
                 },
             );
         }
@@ -1164,6 +1168,21 @@ async fn dry_run_command_inner(
             .and_then(|r| r.detail.as_deref())
         {
             eprintln!("     {}", format!("changed: {detail}").dimmed());
+        }
+        let cutoff_upstreams = preview
+            .plan
+            .iter()
+            .find(|r| r.name == *rule_name)
+            .map_or(&[][..], |r| r.cutoff_upstreams.as_slice());
+        if !cutoff_upstreams.is_empty() {
+            eprintln!(
+                "     {}",
+                format!(
+                    "may be skipped if the output of {} stays the same",
+                    cutoff_upstreams.join(", ")
+                )
+                .dimmed()
+            );
         }
 
         let threads = rule.effective_threads();
@@ -1744,6 +1763,10 @@ async fn dry_run_command_inner(
                     if let Some(detail) = r.detail.as_deref() {
                         entry["detail"] = serde_json::json!(detail);
                     }
+                    // Additive: present only when a cutoff is possible.
+                    if !r.cutoff_upstreams.is_empty() {
+                        entry["may_skip_if_unchanged"] = serde_json::json!(r.cutoff_upstreams);
+                    }
                     entry
                 })
                 .collect();
@@ -1864,6 +1887,13 @@ async fn dry_run_command_inner(
                     .and_then(|r| r.detail.as_deref())
                 {
                     entry["detail"] = serde_json::json!(detail);
+                }
+                if let Some(planned) = preview
+                    .plan
+                    .iter()
+                    .find(|r| r.name == *name && !r.cutoff_upstreams.is_empty())
+                {
+                    entry["may_skip_if_unchanged"] = serde_json::json!(planned.cutoff_upstreams);
                 }
                 Some(entry)
             })

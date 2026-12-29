@@ -77,6 +77,8 @@ pub(crate) struct TaskContext {
     /// performs at most one content read per artifact.
     pub content_memo: std::sync::Arc<oxo_flow_core::executor::content_hash_memo::ContentHashMemo>,
     pub workflow_name: String,
+    /// Early-cutoff evidence; `None` unless `[engine] content_aware_cutoff`.
+    pub cutoff: Option<Arc<CutoffGate>>,
 }
 
 /// Parameters specific to one scheduled rule invocation.
@@ -84,6 +86,8 @@ pub(crate) struct TaskInvocation {
     pub rule: Rule,
     pub rule_caption: Option<String>,
     pub when_gated_off: bool,
+    /// Set when the rule runs only because upstream rules ran again.
+    pub cutoff: Option<CutoffCandidate>,
     pub instance_bindings: HashMap<String, String>,
     pub wildcard_values: Arc<HashMap<String, String>>,
     pub typed_config: HashMap<String, toml::Value>,
@@ -149,10 +153,47 @@ pub(crate) async fn execute_rule_task(
         }
     };
 
-    let result = ctx
-        .executor
-        .execute_rule_with_bindings(&rule, &wildcard_values, &typed_config, &instance_bindings)
-        .await;
+    // Early cutoff: the producers have settled, so the snapshot above shows
+    // whether running them again changed anything for this rule.
+    let cutoff_scope = match (&ctx.cutoff, &inv.cutoff) {
+        (Some(gate), Some(candidate)) => {
+            let mut scope = (*wildcard_values).clone();
+            scope.extend(instance_bindings.clone());
+            gate.is_proven_unchanged(
+                candidate,
+                &rule,
+                input_manifest.as_ref(),
+                &ctx.checkpoint,
+                ctx.workdir_actual.as_ref(),
+                &wildcard_values,
+                &scope,
+                &typed_config,
+            )
+            .await
+            .then_some(scope)
+        }
+        _ => None,
+    };
+    let cut_off = cutoff_scope.is_some();
+    let result = match cutoff_scope {
+        Some(scope) => Ok(cut_off_record(
+            &rule,
+            &ctx.executor,
+            ctx.workdir_actual.as_ref(),
+            &scope,
+            rule_caption.clone(),
+        )),
+        None => {
+            ctx.executor
+                .execute_rule_with_bindings(
+                    &rule,
+                    &wildcard_values,
+                    &typed_config,
+                    &instance_bindings,
+                )
+                .await
+        }
+    };
 
     // The child exited (or never spawned): free the -j permit AND — via the
     // exited set the run loop drains into
@@ -566,7 +607,11 @@ pub(crate) async fn execute_rule_task(
                 // never executes looks indistinguishable from one
                 // that ran.
                 if !ctx.is_tty {
-                    let reason = record.skip_reason.as_deref().unwrap_or("skipped");
+                    let reason = if cut_off {
+                        "inputs unchanged, outputs up-to-date"
+                    } else {
+                        record.skip_reason.as_deref().unwrap_or("skipped")
+                    };
                     narrate_console_line(format_args!(
                         "  {} {} ({reason})",
                         "⊝".dimmed(),

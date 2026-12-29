@@ -55,6 +55,8 @@ pub(crate) struct SchedulerLoopContext<'a> {
     /// forwarded to the failure-abort handler, which applies it through the
     /// same verified-repair path `--ai-recover` uses.
     pub apply_patch: Option<&'a Path>,
+    /// Early-cutoff evidence; `None` unless `[engine] content_aware_cutoff`.
+    pub cutoff: Option<CutoffGate>,
 }
 
 /// Record a post-completion processing failure (checkpoint re-entry,
@@ -256,8 +258,10 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
         samples_filter,
         workflow,
         apply_patch,
+        cutoff,
         json_summary,
     } = ctx;
+    let cutoff = cutoff.map(Arc::new);
 
     let success_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let fail_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -486,7 +490,15 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
         webhook: config.webhook.clone(),
         content_memo,
         workflow_name: config.workflow.name.clone(),
+        cutoff: cutoff.clone(),
     });
+
+    // How each rule settled, for the early cutoff's dispatch-time decision.
+    // Everything submitted so far was reused from the checkpoint.
+    let mut settled: HashMap<String, UpstreamOutcome> = submitted
+        .iter()
+        .map(|name| (name.clone(), UpstreamOutcome::Unchanged))
+        .collect();
 
     let mut waited_rounds: std::collections::HashMap<String, i32> = Default::default();
 
@@ -861,6 +873,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             instance_bindings: HashMap<String, String>,
             rule_caption: Option<String>,
             when_gated_off: bool,
+            cutoff: Option<CutoffCandidate>,
         }
         let mut spawn_batch: Vec<SpawnPlan> = Vec::new();
         let mut dispatch_abort_rule: Option<String> = None;
@@ -991,12 +1004,17 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 &rule,
                 workdir_actual.as_ref(),
             );
+            let cutoff_candidate = cutoff
+                .as_ref()
+                .filter(|_| !when_gated_off)
+                .and_then(|gate| gate.candidate(&rule, config, dag, &settled, wildcard_values));
             spawn_batch.push(SpawnPlan {
                 rule_name: rule_name.clone(),
                 rule,
                 instance_bindings: config.instance_bindings(rule_name),
                 rule_caption,
                 when_gated_off,
+                cutoff: cutoff_candidate,
             });
         }
 
@@ -1114,6 +1132,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 instance_bindings,
                 rule_caption,
                 when_gated_off,
+                cutoff,
             } = plan;
             running_since.insert(rule_name.clone(), std::time::Instant::now());
 
@@ -1137,6 +1156,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                     rule,
                     rule_caption,
                     when_gated_off,
+                    cutoff,
                     instance_bindings,
                     wildcard_values: wildcard_values.clone(),
                     typed_config,
@@ -1564,6 +1584,8 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             None => break,
         };
 
+        let up_to_date = record.skip_reason.as_deref()
+            == Some(oxo_flow_core::executor::checkpoint::OUTPUTS_UP_TO_DATE_MARKER);
         sched.mark_completed(record);
         running_since.remove(&completed_rule);
         spawn_watchdog.forget(&completed_rule);
@@ -1678,6 +1700,20 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
             .is_some_and(|r| r.output_pattern.is_some())
         {
             json_summary.set_plan_warnings(config.plan_warnings.clone());
+        }
+
+        // A rule whose post-completion processing failed is in
+        // `failed_rules_set` although its command succeeded.
+        if !failed_rules_set.lock().await.contains(&completed_rule) {
+            match status {
+                oxo_flow_core::executor::JobStatus::Success => {
+                    settled.insert(completed_rule.clone(), UpstreamOutcome::Executed);
+                }
+                oxo_flow_core::executor::JobStatus::Skipped if up_to_date => {
+                    settled.insert(completed_rule.clone(), UpstreamOutcome::Unchanged);
+                }
+                _ => {}
+            }
         }
 
         // Failure attribution for output_pattern producers (issue #227

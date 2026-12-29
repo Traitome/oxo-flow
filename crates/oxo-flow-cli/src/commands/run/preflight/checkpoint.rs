@@ -410,7 +410,9 @@ pub(crate) async fn reconcile_checkpoint(
 
 /// Detect config changes (with `when` replay), persist the invalidation,
 /// print the summary, and record the override-aware resolved workflow hash.
-/// Returns the rules the analysis forces to re-execute.
+/// Returns the rules the analysis forces to re-execute, and the subset that
+/// changed itself rather than being downstream of a change (including rules
+/// exempted for a `--samples` selection, whose definition did change).
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn detect_config_changes(
     checkpoint: &Arc<Mutex<CheckpointState>>,
@@ -426,7 +428,7 @@ pub(crate) async fn detect_config_changes(
     checkpoint_path: &Path,
     rerun: bool,
     run_log: &SharedRunLog,
-) -> HashSet<String> {
+) -> (HashSet<String>, HashSet<String>) {
     // Changed config keys → only rules referencing them (plus DAG downstream)
     // are invalidated; edited rule definitions are caught by fingerprints.
     // Engine-injected keys (samples_list, samples_<group>) are excluded:
@@ -530,5 +532,11 @@ pub(crate) async fn detect_config_changes(
         );
     }
 
-    force_rules
+    let directly_affected = change_report
+        .directly_affected
+        .iter()
+        .chain(&change_report.sample_selection_exempt)
+        .cloned()
+        .collect();
+    (force_rules, directly_affected)
 }

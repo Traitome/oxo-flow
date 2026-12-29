@@ -13354,6 +13354,20 @@ fn resource_budget_rejects_unreadable_or_zero_caps() {
 }
 
 #[test]
+fn engine_content_aware_cutoff_is_off_by_default_and_parses() {
+    let engine = |section: &str| {
+        WorkflowConfig::parse(&format!("{MINIMAL_WORKFLOW}\n[engine]\n{section}\n"))
+            .unwrap()
+            .engine
+            .unwrap()
+            .content_aware_cutoff
+    };
+    assert_eq!(engine(""), None);
+    assert_eq!(engine("content_aware_cutoff = true"), Some(true));
+    assert_eq!(engine("content_aware_cutoff = false"), Some(false));
+}
+
+#[test]
 fn engine_dispatch_order_defaults_to_rule_and_parses_sample() {
     // Issue #1089: an absent section / unset key keeps the historical
     // rule-name tie-break; "sample" opts into sample-aware dispatch ties;

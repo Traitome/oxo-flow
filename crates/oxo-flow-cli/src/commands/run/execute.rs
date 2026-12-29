@@ -566,6 +566,8 @@ pub(crate) struct LocalRunContext<'a> {
     pub apply_patch: Option<&'a Path>,
     pub workflow: &'a Path,
     pub skip_ref_build: bool,
+    /// Early-cutoff evidence; `None` unless `[engine] content_aware_cutoff`.
+    pub cutoff: Option<CutoffGate>,
     pub rerun_config_args: Vec<String>,
     pub timeout: String,
     pub retry: u32,
@@ -611,6 +613,7 @@ pub(crate) async fn execute_local(ctx: LocalRunContext<'_>) -> Result<()> {
         apply_patch,
         workflow,
         skip_ref_build,
+        cutoff,
         rerun_config_args,
         timeout,
         retry,
@@ -733,6 +736,7 @@ pub(crate) async fn execute_local(ctx: LocalRunContext<'_>) -> Result<()> {
         samples_filter,
         workflow,
         apply_patch,
+        cutoff,
         json_summary,
     })
     .await

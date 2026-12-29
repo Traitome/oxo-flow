@@ -561,8 +561,13 @@
     },
     "engine": {
       "type": "object",
-      "description": "Runtime engine policies: disk-pressure monitoring thresholds, the global scratch directory, protected-tree drift baselines, ready-rule dispatch ordering, and workflow-lock enforcement. Sizes use T/G/M/K suffixes; a bare number means MiB.",
+      "description": "Runtime engine policies: disk-pressure monitoring thresholds, the global scratch directory, protected-tree drift baselines, ready-rule dispatch ordering, workflow-lock enforcement, and content-aware early cutoff. Sizes use T/G/M/K suffixes; a bare number means MiB.",
       "properties": {
+        "content_aware_cutoff": {
+          "type": "boolean",
+          "default": false,
+          "description": "Content-aware early cutoff for incremental local runs: a rule that would run only because an upstream rule ran again is skipped as up to date when every input has a recorded content hash and is byte-identical, the resolved file set and the rule itself are unchanged, and its recorded outputs are intact. Anything that cannot be proven (e.g. a file over the manifest hash ceiling) runs. --rerun bypasses it. Unset/false: every dependent of a rule that ran again runs too."
+        },
         "dispatch_order": {
           "type": "string",
           "enum": [

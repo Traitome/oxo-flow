@@ -433,6 +433,24 @@ pub fn manifests_match(recorded: &[InputManifestEntry], current: &[InputManifest
         .all(|(r, c)| entry_matches(r, c))
 }
 
+/// Whether two input manifests are PROVEN to describe the same file set with
+/// the same content: same paths, and a matching content hash on every entry.
+///
+/// Stricter than [`manifests_match`], which accepts size+mtime (or a remote
+/// size) when no hash exists. Here an entry without a hash (over the size
+/// cap, a symlinked directory, a remote object, a legacy checkpoint) or an
+/// empty manifest proves nothing.
+pub fn manifests_proven_identical(
+    recorded: &[InputManifestEntry],
+    current: &[InputManifestEntry],
+) -> bool {
+    !recorded.is_empty()
+        && recorded.len() == current.len()
+        && recorded.iter().zip(current).all(|(r, c)| {
+            r.path == c.path && r.size == c.size && r.hash.is_some() && r.hash == c.hash
+        })
+}
+
 /// Whether one manifest entry still describes the current file state.
 fn entry_matches(recorded: &InputManifestEntry, current: &InputManifestEntry) -> bool {
     match (&recorded.remote, &current.remote) {
@@ -3380,6 +3398,31 @@ pub fn snapshot_input_manifest(
     Ok(Some(entries.into_values().collect()))
 }
 
+/// Whether [`snapshot_input_manifest`] covers every declared input of `rule`,
+/// so that an equal manifest speaks for all of them. The snapshot leaves out
+/// `ancient` inputs, unresolved wildcards, engine-managed chunks, unavailable
+/// remote objects, and absent inputs it tolerates; one of those means the
+/// manifest cannot vouch for the rule. An input expanded to the empty string
+/// contributes nothing and is fine.
+#[must_use]
+pub fn all_declared_inputs_tracked(
+    rule: &Rule,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+) -> bool {
+    rule.input.to_vec().iter().all(|pattern| {
+        let expanded = expand_config_in_path(pattern, wildcard_values);
+        if expanded.is_empty() {
+            return true;
+        }
+        !expanded.contains('{')
+            && !expanded.starts_with(".oxo-flow/chunks")
+            && !input_is_ancient(rule, &expanded, wildcard_values)
+            && !crate::storage::StoragePath::parse(&expanded).is_remote()
+            && (is_glob_pattern(&expanded) || workdir.join(&expanded).exists())
+    })
+}
+
 /// Resolve a remote object's metadata through the registered backend.
 ///
 /// The snapshot function is synchronous (the preview path calls it from
@@ -4863,6 +4906,62 @@ pub async fn cleanup_transform_chunks(rule: &Rule, workdir: &Path) -> Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_equal_hashes_prove_input_manifests_identical() {
+        fn entry(path: &str, mtime_nanos: i128, hash: Option<&str>) -> InputManifestEntry {
+            InputManifestEntry {
+                path: path.to_string(),
+                size: 4,
+                mtime_nanos,
+                hash: hash.map(str::to_string),
+                remote: None,
+                is_symlink: false,
+                link_target: None,
+            }
+        }
+        let recorded = vec![entry("a.txt", 1, Some("sha256:aa"))];
+        let rewritten = vec![entry("a.txt", 2, Some("sha256:aa"))];
+        assert!(manifests_proven_identical(&recorded, &rewritten));
+
+        let changed = vec![entry("a.txt", 1, Some("sha256:bb"))];
+        assert!(!manifests_proven_identical(&recorded, &changed));
+        let mut grown = rewritten.clone();
+        grown.push(entry("b.txt", 1, Some("sha256:bb")));
+        assert!(!manifests_proven_identical(&recorded, &grown));
+
+        // Equal size and mtime satisfy `manifests_match`, but prove nothing.
+        let unhashed = vec![entry("a.txt", 1, None)];
+        assert!(manifests_match(&unhashed, &unhashed));
+        assert!(!manifests_proven_identical(&unhashed, &unhashed));
+        assert!(!manifests_proven_identical(&recorded, &unhashed));
+        assert!(!manifests_proven_identical(&[], &[]));
+    }
+
+    #[test]
+    fn inputs_the_snapshot_leaves_out_are_not_tracked() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+        let tracked = |inputs: &[&str], ancient: &[&str]| {
+            let rule = Rule {
+                name: "r".to_string(),
+                input: inputs
+                    .iter()
+                    .map(|input| (*input).to_string())
+                    .collect::<Vec<_>>()
+                    .into(),
+                ancient: ancient.iter().map(|input| (*input).to_string()).collect(),
+                ..Default::default()
+            };
+            all_declared_inputs_tracked(&rule, dir.path(), &HashMap::new())
+        };
+        assert!(tracked(&["a.txt", "*.txt", "", "."], &[]));
+        assert!(!tracked(&["a.txt"], &["a.txt"]));
+        assert!(!tracked(&["a.txt", "absent.txt"], &[]));
+        assert!(!tracked(&["a.txt", "{sample}.txt"], &[]));
+        assert!(!tracked(&["a.txt", "s3://bucket/key"], &[]));
+        assert!(!tracked(&["a.txt", ".oxo-flow/chunks/1"], &[]));
+    }
     use crate::rule::FilePatterns;
     use crate::storage::{RemoteStat, StorageBackend, StoragePath, StorageResolver, StorageScheme};
     use std::path::PathBuf;
