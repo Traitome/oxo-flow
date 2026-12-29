@@ -552,7 +552,8 @@ the run directory no longer contains one.
     "amount": 10.0,
     "currency": "USD",
     "cpu_second_rate": 0.0001,
-    "gb_second_rate": 0.00002
+    "gb_second_rate": 0.00002,
+    "on_unknown": "refuse"
   },
   "cost_accrual": {
     "currency": "USD",
@@ -563,6 +564,7 @@ the run directory no longer contains one.
     "gb_cost": 0.015456,
     "accrued": 0.585456,
     "unknown_rules": [],
+    "currency_mismatch": [],
     "method": "cpu_second_rate * cpu_seconds + gb_second_rate * (max_rss_bytes/1e9 * wall_time_secs)",
     "on_unknown": "refuse"
   },
@@ -690,13 +692,22 @@ operator's declared rates and adds two objects to the JSON document (and a
 column group to the CSV — see [CSV format](#csv-format)):
 
 - `budget` echoes the declaration: `amount`, `currency`,
-  `cpu_second_rate` and/or `gb_second_rate`, and `on_unknown`.
+  `cpu_second_rate` and/or `gb_second_rate` (only the rates that were
+  declared), and `on_unknown` — the **effective** policy, with the default
+  `"refuse"` resolved when the workflow did not set one, so the ledger and
+  the plan-time `budget` object (`dry-run`/`validate`) report the same
+  declaration.
 - `cost_accrual` is the derived result: `currency`, `limit` (the `amount`),
   the summed `cpu_seconds` and `gb_seconds`, the per-rate contributions
-  `cpu_cost`/`gb_cost`, the total `accrued`, `method` (a stable string
-  naming the rates used), `on_unknown`, and `unknown_rules` — the names of
+  `cpu_cost`/`gb_cost`, the total `accrued`, `unknown_rules` — the names of
   executed rules whose metric a configured rate depends on but which did not
-  report it.
+  report it — `currency_mismatch` — executed rules whose own reported
+  `cost.currency` differs from the budget currency (always fail-closed,
+  never a converted figure) — `method` (a stable string naming the rates
+  used), and `on_unknown`. `cpu_seconds` stays `0.0` when no
+  `cpu_second_rate` is configured and `gb_seconds` stays `0.0` when no
+  `gb_second_rate` is configured: the metric only feeds a configured rate,
+  so a `0.0` there means "not priced", never a measured zero.
 
 The accrual formula is exactly:
 

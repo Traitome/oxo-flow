@@ -356,7 +356,8 @@ oxo-flow report --run results/experiment1 --resource-ledger -f csv -o ledger.csv
     "amount": 10.0,
     "currency": "USD",
     "cpu_second_rate": 0.0001,
-    "gb_second_rate": 0.00002
+    "gb_second_rate": 0.00002,
+    "on_unknown": "refuse"
   },
   "cost_accrual": {
     "currency": "USD",
@@ -367,6 +368,7 @@ oxo-flow report --run results/experiment1 --resource-ledger -f csv -o ledger.csv
     "gb_cost": 0.015456,
     "accrued": 0.585456,
     "unknown_rules": [],
+    "currency_mismatch": [],
     "method": "cpu_second_rate * cpu_seconds + gb_second_rate * (max_rss_bytes/1e9 * wall_time_secs)",
     "on_unknown": "refuse"
   },
@@ -420,8 +422,8 @@ oxo-flow report --run results/experiment1 --resource-ledger -f csv -o ledger.csv
 
 检查点工作流声明 `[resource_budget] max_cost` 表时，账本按操作者声明费率对自身记录指标计价，并向 JSON 文档增加两个对象（向 CSV 增加列组——见 [CSV 格式](#csv-format)）：
 
-- `budget` 复述声明：`amount`、`currency`、`cpu_second_rate` 和/或 `gb_second_rate`，以及 `on_unknown`。
-- `cost_accrual` 是推导结果：`currency`、`limit`（即 `amount`）、合计 `cpu_seconds` 和 `gb_seconds`、分费率贡献 `cpu_cost`/`gb_cost`、总计 `accrued`、`method`（稳定字符串，指明使用的费率）、`on_unknown` 和 `unknown_rules`——已执行规则中配置费率所需指标未报告者的名称。
+- `budget` 复述声明：`amount`、`currency`、`cpu_second_rate` 和/或 `gb_second_rate`（只回显实际声明的费率），以及 `on_unknown`——**生效**策略；工作流未设置时解析为默认值 `"refuse"`，因此账本与规划期（`dry-run`/`validate`）的 `budget` 对象报告同一份声明。
+- `cost_accrual` 是推导结果：`currency`、`limit`（即 `amount`）、合计 `cpu_seconds` 和 `gb_seconds`、分费率贡献 `cpu_cost`/`gb_cost`、总计 `accrued`、`unknown_rules`——已执行规则中配置费率所需指标未报告者的名称、`currency_mismatch`——自身报告 `cost.currency` 与预算币种不一致的已执行规则（始终失败关闭，绝不换算）——`method`（稳定字符串，指明使用的费率）和 `on_unknown`。未配置 `cpu_second_rate` 时 `cpu_seconds` 保持 `0.0`，未配置 `gb_second_rate` 时 `gb_seconds` 保持 `0.0`：该指标只服务于已配置的费率，因此这里的 `0.0` 表示“未计价”，绝非实测零。
 
 累计公式严格为：
 

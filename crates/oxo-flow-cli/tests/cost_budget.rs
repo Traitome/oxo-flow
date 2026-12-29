@@ -324,6 +324,24 @@ shell = "sleep 1; echo a > a.txt"
     assert_eq!(ledger["budget"]["currency"], "USD");
     assert_eq!(ledger["cost_accrual"]["limit"], serde_json::json!(1.0));
     assert_eq!(ledger["cost_accrual"]["on_unknown"], "refuse");
+    // Issue #1839: the ledger `budget` echoes the EFFECTIVE policy — the
+    // resolved default when the workflow did not declare `on_unknown` — and
+    // omits an undeclared rate, matching the plan-time budget object.
+    assert_eq!(ledger["budget"]["amount"], serde_json::json!(1.0));
+    assert_eq!(ledger["budget"]["cpu_second_rate"], serde_json::json!(0.001));
+    assert!(
+        ledger["budget"].get("gb_second_rate").is_none(),
+        "an undeclared rate is not echoed: {ledger}"
+    );
+    assert_eq!(
+        ledger["budget"]["on_unknown"], "refuse",
+        "the default policy is resolved, not omitted: {ledger}"
+    );
+    assert_eq!(
+        ledger["cost_accrual"]["currency_mismatch"],
+        serde_json::json!([]),
+        "the mismatch list is always present: {ledger}"
+    );
 
     // Legacy checkpoint: strip the maps #1371 added. The ledger must still
     // render (unknown metrics, never a crash).
@@ -347,6 +365,62 @@ shell = "sleep 1; echo a > a.txt"
     assert!(
         ledger.get("cost_accrual").is_some(),
         "budget still attaches on a legacy checkpoint: {ledger}"
+    );
+}
+
+// 5b. Issue #1839: the ledger `budget` carries the resolved `on_unknown`
+// (explicit `"report"` echoed) and agrees with the plan-time `budget` object
+// on every declaration field.
+#[test]
+fn report_ledger_budget_matches_plan_time_declaration() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "wf.oxoflow",
+        r#"
+[workflow]
+name = "ledger-plan-parity"
+version = "1.0"
+
+[resource_budget]
+max_cost = { amount = 2.5, currency = "USD", cpu_second_rate = 0.001, gb_second_rate = 0.00002, on_unknown = "report" }
+
+[[rules]]
+name = "a"
+shell = "echo a > a.txt"
+"#,
+    );
+    let (code, _stdout, stderr) = run_in(dir.path(), &["run", "wf.oxoflow", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+
+    let (code, stdout, stderr) = run_in(
+        dir.path(),
+        &["report", "--resource-ledger", "-f", "json", "wf.oxoflow"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let ledger = parse_json(&stdout);
+
+    let (code, stdout, stderr) = run_in(dir.path(), &["dry-run", "wf.oxoflow", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let plan = parse_json(&stdout);
+
+    for key in [
+        "amount",
+        "currency",
+        "cpu_second_rate",
+        "gb_second_rate",
+        "on_unknown",
+    ] {
+        assert_eq!(
+            ledger["budget"][key], plan["budget"][key],
+            "ledger and plan-time budget must agree on `{key}`: ledger={ledger} plan={plan}"
+        );
+    }
+    assert_eq!(ledger["budget"]["on_unknown"], "report");
+    assert_eq!(ledger["cost_accrual"]["on_unknown"], "report");
+    assert_eq!(
+        ledger["cost_accrual"]["currency_mismatch"],
+        serde_json::json!([])
     );
 }
 

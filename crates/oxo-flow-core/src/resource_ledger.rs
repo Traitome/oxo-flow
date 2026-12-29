@@ -438,10 +438,14 @@ pub struct ResourceLedger {
     /// Per-rule records, sorted by rule name.
     pub rules: Vec<LedgerRule>,
     /// The workflow's declared `[resource_budget] max_cost`, when present
-    /// (issue #1400). Absent for every workflow that declares none, so the
-    /// JSON document is byte-identical to a pre-#1400 ledger.
+    /// (issue #1400), echoed by [`crate::cost_budget::budget_declaration_json`]:
+    /// `amount`, `currency`, each declared rate, and the **effective**
+    /// `on_unknown` policy (issue #1839 — the resolved default `"refuse"` is
+    /// always named, matching the plan-time budget object). Absent for every
+    /// workflow that declares none, so the JSON document is byte-identical to
+    /// a pre-#1400 ledger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub budget: Option<CostBudget>,
+    pub budget: Option<serde_json::Value>,
     /// Cost accrual against `budget`, computed from the same per-rule records
     /// (issue #1400). `accrued` is `None` (never `0`) when a configured
     /// rate's input metric is missing; `unknown_rules` names the executed
@@ -517,7 +521,7 @@ impl ResourceLedger {
     /// and names itself in `unknown_rules`.
     #[must_use]
     pub fn with_cost_budget(mut self, budget: Option<&CostBudget>) -> Self {
-        self.budget = budget.cloned();
+        self.budget = budget.map(crate::cost_budget::budget_declaration_json);
         self.cost_accrual = budget.map(|b| crate::cost_budget::accrue_cost(&self.rules, b));
         self
     }
