@@ -459,4 +459,4 @@ file, not the eventual host workflow.
   definition files [D002](../reference/glossary.md#diagnostic-codes) and PATH binaries [D003](../reference/glossary.md#diagnostic-codes)) or `oxo-flow env check`
   for environment validation
 - Run `validate` before `run` to catch errors early without consuming compute resources
-- [`lint`](lint.md) evaluates the metadata contract (`META-*`) the same way `validate` does, and shares its format/DAG checks plus best-practice linting and secret scanning — but `validate` remains the runnability gate: its static environment-spec preflight (E019), missing-script E025 (lint's mirror is warning W045), operator-preference E026, static GPU-selection E002, and the `SCI-AGG-RACE` / data-inspecting advisories are not duplicated in `lint`, so run `validate` alongside `lint`
+- [`lint`](lint.md) shares `validate`'s format/DAG checks and metadata contract, but is not a strict superset

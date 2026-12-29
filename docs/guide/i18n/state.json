@@ -527,8 +527,8 @@
       "model": "codex-direct",
       "provider": "coding_agent",
       "review_status": "agent_authored_unreviewed",
-      "source_sha256": "5ed9cedeeaf9f0b69d5be7ebc2eed40d3eb57b101efba751d092efd4e994f175",
-      "target_sha256": "0e2a73e627b2013c9aa6e46882a452d5534c539cf9c9fed176c22aa6e3253ef3",
+      "source_sha256": "76d5895fa046198872eb7280f6d4fa97e95e7e3757aa07823dc4ad2c21a5792a",
+      "target_sha256": "b7f34760f7c4deea2a152c060eb51d31eee0df95da86b1aa9ed0a6c5985a70c0",
       "usage": {
         "input_tokens": 0,
         "output_tokens": 0

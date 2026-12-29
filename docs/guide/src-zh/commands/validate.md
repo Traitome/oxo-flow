@@ -209,4 +209,4 @@ oxo-flow validate pipeline.oxoflow
 - 相对路径相对于工作流文件目录解析——与运行基础规则相同——因此从其他目录调用时警告仍准确。包括静态环境规格预检：`pixi = "envs/x.toml"` 或 `conda = "envs/qc.yaml"` 在 `<workflow dir>/…` 检查，绝不针对调用 CWD
 - 此处不验证环境和工具——静态规格文件检查仅确认竞争候选的声明文件存在且 conda/mamba 依赖列表非空，不确认后端二进制文件已安装或环境可解。环境验证请使用 [`oxo-flow test --deep`](test.md#deep-checks-deep)（检查环境定义文件 [D002](../reference/glossary.md#diagnostic-codes) 和 PATH 中的二进制文件 [D003](../reference/glossary.md#diagnostic-codes)）或 `oxo-flow env check`
 - `run` 前先 `validate`，尽早捕获错误而不消耗计算资源
-- [`lint`](lint.md) 以与 `validate` 相同的方式评估元数据契约（`META-*`），并共享其格式/DAG 检查加最佳实践 lint 和秘密扫描——但 `validate` 仍是可运行性门禁：静态环境规格预检（E019）、缺失脚本 E025（lint 的镜像为警告 W045）、操作员偏好 E026、静态 GPU 选择 E002，以及 `SCI-AGG-RACE` / 数据检查建议不在 `lint` 中重复，因此请与 `lint` 一起运行 `validate`
+- [`lint`](lint.md) 共享 `validate` 的格式/DAG 检查与元数据契约，但不是严格超集
