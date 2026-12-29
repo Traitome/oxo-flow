@@ -18,7 +18,6 @@ const DEBOUNCE_MS = 600;
 export class OxoflowDiagnostics implements vscode.Disposable {
   private readonly collection = vscode.languages.createDiagnosticCollection("oxo-flow");
   private readonly timers = new Map<string, NodeJS.Timeout>();
-  private readonly generations = new Map<string, number>();
   private readonly kills = new KillRegistry();
   private readonly subscriptions: vscode.Disposable[] = [this.collection];
 
@@ -48,15 +47,21 @@ export class OxoflowDiagnostics implements vscode.Disposable {
   async diagnose(doc: vscode.TextDocument): Promise<void> {
     if (doc.languageId !== "oxoflow" || doc.uri.scheme !== "file") return;
     const uriKey = doc.uri.toString();
-    const generation = (this.generations.get(uriKey) ?? 0) + 1;
-    this.generations.set(uriKey, generation);
     // Supersede any in-flight run for this document: every child it spawned
     // (validate AND lint) is killed, and later registrations from it are
-    // killed on arrival (see KillRegistry).
-    this.kills.begin(uriKey);
+    // killed on arrival. The returned token identifies this run; it must be
+    // the registry's own token (never a per-document counter) so that handles
+    // registered after a supersession are recognised as stale.
+    const generation = this.kills.begin(uriKey);
 
-    const cfg = vscode.workspace.getConfiguration("oxo-flow", doc.uri);
-    const executable = cfg.get<string>("executablePath", DEFAULT_EXECUTABLE);
+    // Only `executablePath` (machine-overridable) is read through the
+    // resource-scoped view — a folder-level override wins in multi-root and
+    // SSH-remote workspaces. The remaining settings are window-scoped; asking
+    // for them with a resource makes VS Code warn that the configuration
+    // scope is not expected, so they come from the window-scoped view.
+    const resourceCfg = vscode.workspace.getConfiguration("oxo-flow", doc.uri);
+    const cfg = vscode.workspace.getConfiguration("oxo-flow");
+    const executable = resourceCfg.get<string>("executablePath", DEFAULT_EXECUTABLE);
     const includeLint = cfg.get<boolean>("enableLintDiagnostics", true);
     const trace = cfg.get<boolean>("trace", false);
     const cwd = dirname(doc.uri);
@@ -104,10 +109,11 @@ export class OxoflowDiagnostics implements vscode.Disposable {
       findings = await runChecks(doc.uri.fsPath);
     }
 
-    // Release the finished generation's handles (children already exited),
-    // then drop the result when a newer run superseded this one.
+    // Drop the result when a newer run superseded this one (or the document
+    // was closed): the registry no longer holds our token.
+    if (!this.kills.isCurrent(uriKey, generation)) return;
+    // Release the finished generation's handles (children already exited).
     this.kills.finish(uriKey, generation);
-    if (this.generations.get(uriKey) !== generation) return;
 
     this.collection.set(doc.uri, toDiagnostics(text, dedupeFindings(findings)));
   }
@@ -121,7 +127,7 @@ export class OxoflowDiagnostics implements vscode.Disposable {
 
   private maybeDiagnose(doc: vscode.TextDocument, trigger: "open" | "change" | "save" | "config"): void {
     if (doc.languageId !== "oxoflow" || doc.uri.scheme !== "file") return;
-    const mode = vscode.workspace.getConfiguration("oxo-flow", doc.uri).get<string>("diagnosticMode", "save");
+    const mode = vscode.workspace.getConfiguration("oxo-flow").get<string>("diagnosticMode", "save");
     if (mode === "off") {
       this.collection.delete(doc.uri);
       return;
@@ -159,7 +165,6 @@ export class OxoflowDiagnostics implements vscode.Disposable {
     if (t) clearTimeout(t);
     this.timers.delete(key);
     this.kills.cancel(key);
-    this.generations.delete(key);
   }
 }
 
