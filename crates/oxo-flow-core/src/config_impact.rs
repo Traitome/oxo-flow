@@ -64,10 +64,10 @@ pub fn is_engine_injected_key(key: &str) -> bool {
 /// `[[sample_groups]]` names, deciding which `samples_<name>` keys are
 /// engine-injected.
 pub fn is_engine_injected_key_with(key: &str, group_names: &[&str]) -> bool {
-    if matches!(
-        key,
-        "samples_list" | "pairs_list" | "paired_pairs_list" | "paired_pairs_count"
-    ) {
+    if matches!(key, "samples_list" | "pairs_list")
+        || key == crate::config::PAIRED_PAIRS_LIST_KEY
+        || key == crate::config::PAIRED_PAIRS_COUNT_KEY
+    {
         return true;
     }
     if let Some(group) = key.strip_prefix("samples_") {

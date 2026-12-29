@@ -730,9 +730,61 @@ fn declared_memory_mb(rule: &oxo_flow_core::Rule) -> u64 {
 }
 
 fn quota_usage_for(toml: &str, max_jobs: Option<usize>) -> RunDemand {
-    oxo_flow_core::config::WorkflowConfig::parse(toml)
+    parse_reloaded_workflow(toml)
         .map(|wf| quota_demand_for_config(&wf, max_jobs))
         .unwrap_or_else(|_| RunDemand::minimal())
+}
+
+/// Parse a workflow document through the pure string parser and restore the
+/// engine-computed paired-pair config keys (#881) from its `[[pairs]]`.
+///
+/// [`WorkflowConfig::parse`](oxo_flow_core::config::WorkflowConfig::parse)
+/// never injects derived keys (the string path runs no pair discovery), and
+/// the resolved-workflow snapshot deliberately omits the two paired keys
+/// because declaring them in `[config]` is rejected at load (issue #1838).
+/// Every reload path must still resolve `config.paired_pairs_list` /
+/// `config.paired_pairs_count` exactly as the `from_file` run did — `when`
+/// gating, `expand_inputs` fan-out and placeholder resolution read
+/// `wf.config`.
+fn parse_reloaded_workflow(
+    content: &str,
+) -> oxo_flow_core::Result<oxo_flow_core::config::WorkflowConfig> {
+    let mut wf = oxo_flow_core::config::WorkflowConfig::parse(content)?;
+    wf.sync_paired_pairs_config();
+    Ok(wf)
+}
+
+/// Parse the resolved-workflow snapshot, tolerating snapshots written before
+/// the paired-key omission: their `[config]` still carries the engine-computed
+/// `paired_pairs_list` / `paired_pairs_count`, which the string parser now
+/// rejects (issue #1838). Exactly those keys are stripped and the parse is
+/// retried once; any other failure propagates unchanged.
+fn parse_resolved_snapshot(
+    content: &str,
+) -> oxo_flow_core::Result<oxo_flow_core::config::WorkflowConfig> {
+    match parse_reloaded_workflow(content) {
+        Ok(wf) => Ok(wf),
+        Err(err) => {
+            let stripped = strip_engine_paired_config_keys(content).ok_or(err)?;
+            parse_reloaded_workflow(&stripped)
+        }
+    }
+}
+
+/// Remove the engine-computed paired-pair keys from a legacy snapshot's
+/// `[config]` table; `None` when the document is not TOML or carries neither
+/// key.
+fn strip_engine_paired_config_keys(content: &str) -> Option<String> {
+    let mut doc: toml::Value = toml::from_str(content).ok()?;
+    let config = doc.get_mut("config")?.as_table_mut()?;
+    let mut removed = false;
+    for (key, _) in oxo_flow_core::config::ENGINE_PAIRED_CONFIG_KEYS {
+        removed |= config.remove(key).is_some();
+    }
+    if !removed {
+        return None;
+    }
+    toml::to_string(&doc).ok()
 }
 
 /// Quota demand for an EXISTING run — resolved from the workflow it actually
@@ -816,11 +868,11 @@ pub(crate) fn load_run_workflow_sourced(
     let workdir = workdir.map(std::path::Path::new);
     if let Some(wd) = workdir
         && let Some(content) = load_resolved_snapshot(wd)
-        && let Ok(wf) = oxo_flow_core::config::WorkflowConfig::parse(&content)
+        && let Ok(wf) = parse_resolved_snapshot(&content)
     {
         return Some((wf, WorkflowSource::ResolvedSnapshot));
     }
-    if let Ok(wf) = oxo_flow_core::config::WorkflowConfig::parse(snapshot)
+    if let Ok(wf) = parse_reloaded_workflow(snapshot)
         && wf.includes.is_empty()
     {
         return Some((wf, WorkflowSource::HostSnapshot));
@@ -849,7 +901,7 @@ fn load_workflow_file(workdir: &std::path::Path) -> Option<oxo_flow_core::config
         .take(16 * 1024 * 1024)
         .read_to_string(&mut text)
         .ok()?;
-    oxo_flow_core::config::WorkflowConfig::parse(&text).ok()
+    parse_reloaded_workflow(&text).ok()
 }
 
 /// Read the resolved-workflow snapshot only when it is a regular file within
@@ -6876,6 +6928,253 @@ shell = "echo a > {output}"
         };
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(body.0.code, "RUN_ERROR");
+    }
+
+    /// Issue #1838 regression: a `from_file`-loaded workflow carries the
+    /// always-injected `paired_pairs_list` / `paired_pairs_count`; the
+    /// resolved snapshot omits them (a `[config]` declaration is rejected at
+    /// load), so the snapshot reparses through `WorkflowConfig::parse`
+    /// without a config error, and the reload restores both keys from the
+    /// serialized `[[pairs]]` — the `when = "config.paired_pairs_count !=
+    /// 0"` gate and `expand_inputs` fan-out see the same values the
+    /// `from_file` run did.
+    #[test]
+    fn resolved_snapshot_omits_paired_keys_and_reload_rederives_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let wf_path = dir.path().join("paired.oxoflow");
+        std::fs::write(
+            &wf_path,
+            r#"
+[workflow]
+name = "paired-reload"
+version = "1.0.0"
+
+[config]
+data = "raw"
+
+[[pairs]]
+pair_id = "P1"
+experiment = "T1"
+control = "N1"
+
+[[pairs]]
+pair_id = "P2"
+experiment = "T2"
+
+[[rules]]
+name = "align"
+input = ["{config.data}/{pair_id}.fq"]
+output = ["out/{pair_id}.bam"]
+shell = "cp {input[0]} {output[0]}"
+
+[[rules]]
+name = "paired_only"
+when = "config.paired_pairs_count != 0"
+input = []
+shell = "echo {config.paired_pairs_list}"
+"#,
+        )
+        .unwrap();
+        let mut wf = oxo_flow_core::config::WorkflowConfig::from_file(&wf_path).unwrap();
+        wf.config.insert(
+            "data".to_string(),
+            toml::Value::String("override".to_string()),
+        );
+        // Precondition: from_file injected both derived keys.
+        assert_eq!(
+            wf.config
+                .get("paired_pairs_list")
+                .and_then(toml::Value::as_str),
+            Some("P1")
+        );
+        assert_eq!(
+            wf.config
+                .get("paired_pairs_count")
+                .and_then(toml::Value::as_integer),
+            Some(1)
+        );
+
+        let snapshot = service::resolved_snapshot_toml(&wf).expect("snapshot serializes");
+        let doc: toml::Value = toml::from_str(&snapshot).expect("snapshot is TOML");
+        let cfg = doc.get("config").and_then(toml::Value::as_table);
+        assert!(
+            cfg.is_none_or(
+                |t| !t.contains_key("paired_pairs_list") && !t.contains_key("paired_pairs_count")
+            ),
+            "the snapshot [config] must omit the engine-computed paired keys:\n{snapshot}"
+        );
+        assert!(
+            snapshot.contains("data = \"override\""),
+            "the override survives in the snapshot:\n{snapshot}"
+        );
+
+        // Direct `parse` (rb04_admission_parity's contract) accepts it.
+        let plain =
+            oxo_flow_core::config::WorkflowConfig::parse(&snapshot).expect("snapshot reparses");
+        assert_eq!(
+            plain.config.get("data").and_then(toml::Value::as_str),
+            Some("override")
+        );
+
+        // Reload through the run-lifecycle loader: the paired keys are back.
+        let run_dir = tempfile::tempdir().unwrap();
+        let snapshot_path = run_resolved_snapshot_path(run_dir.path());
+        std::fs::create_dir_all(snapshot_path.parent().unwrap()).unwrap();
+        std::fs::write(&snapshot_path, &snapshot).unwrap();
+        let loaded = load_run_workflow("", Some(run_dir.path().to_str().unwrap()))
+            .expect("lifecycle loader reads the resolved snapshot");
+        assert_eq!(
+            loaded
+                .config
+                .get("paired_pairs_list")
+                .and_then(toml::Value::as_str),
+            Some("P1")
+        );
+        assert_eq!(
+            loaded
+                .config
+                .get("paired_pairs_count")
+                .and_then(toml::Value::as_integer),
+            Some(1)
+        );
+        assert!(
+            !service::gated_off_rule_names(&loaded).contains("paired_only"),
+            "a paired cohort keeps the paired-only rule live after reload"
+        );
+    }
+
+    /// Issue #1838 regression, tumor-only shape: a snapshot without pairs
+    /// still re-derives `paired_pairs_count = 0`, so the
+    /// `when = "config.paired_pairs_count != 0"` gate resolves to gated-off
+    /// exactly as on `from_file` (a missing key is not a decided-false
+    /// comparison).
+    #[test]
+    fn resolved_snapshot_reload_rederives_zero_count_for_tumor_only_cohort() {
+        let dir = tempfile::tempdir().unwrap();
+        let wf_path = dir.path().join("tumor-only.oxoflow");
+        std::fs::write(
+            &wf_path,
+            r#"
+[workflow]
+name = "tumor-only"
+version = "1.0.0"
+
+[[pairs]]
+pair_id = "P1"
+experiment = "T1"
+
+[[rules]]
+name = "paired_only"
+when = "config.paired_pairs_count != 0"
+shell = "echo never"
+"#,
+        )
+        .unwrap();
+        let wf = oxo_flow_core::config::WorkflowConfig::from_file(&wf_path).unwrap();
+        assert!(
+            service::gated_off_rule_names(&wf).contains("paired_only"),
+            "precondition: on from_file the 0 count gates the rule off"
+        );
+        let snapshot = service::resolved_snapshot_toml(&wf).expect("snapshot serializes");
+        let doc: toml::Value = toml::from_str(&snapshot).expect("snapshot is TOML");
+        assert!(
+            doc.get("config")
+                .and_then(toml::Value::as_table)
+                .is_none_or(|t| !t.contains_key("paired_pairs_count")),
+            "the snapshot [config] must omit paired_pairs_count:\n{snapshot}"
+        );
+
+        let run_dir = tempfile::tempdir().unwrap();
+        let snapshot_path = run_resolved_snapshot_path(run_dir.path());
+        std::fs::create_dir_all(snapshot_path.parent().unwrap()).unwrap();
+        std::fs::write(&snapshot_path, &snapshot).unwrap();
+        let loaded = load_run_workflow("", Some(run_dir.path().to_str().unwrap()))
+            .expect("lifecycle loader reads the resolved snapshot");
+        assert_eq!(
+            loaded
+                .config
+                .get("paired_pairs_count")
+                .and_then(toml::Value::as_integer),
+            Some(0)
+        );
+        assert!(
+            service::gated_off_rule_names(&loaded).contains("paired_only"),
+            "the re-derived 0 count keeps the gate off after reload"
+        );
+    }
+
+    /// A resolved snapshot written by an older release still carries the
+    /// engine-computed paired keys in `[config]`, which the parser now
+    /// rejects (issue #1838). The reload strips exactly those keys and
+    /// retries once, then re-derives them from `[[pairs]]` — a legacy run's
+    /// retry/dag-status keeps working after the upgrade.
+    #[test]
+    fn legacy_resolved_snapshot_with_paired_keys_still_reloads() {
+        let legacy = r#"
+[workflow]
+name = "legacy"
+version = "1.0.0"
+
+[config]
+data = "raw"
+paired_pairs_count = 0
+paired_pairs_list = ""
+
+[[pairs]]
+pair_id = "P1"
+experiment = "T1"
+control = "N1"
+
+[[rules]]
+name = "step1"
+output = ["a.txt"]
+shell = "echo a"
+"#;
+        assert!(
+            oxo_flow_core::config::WorkflowConfig::parse(legacy).is_err(),
+            "precondition: the strict parser rejects the legacy declaration"
+        );
+        let run_dir = tempfile::tempdir().unwrap();
+        let snapshot_path = run_resolved_snapshot_path(run_dir.path());
+        std::fs::create_dir_all(snapshot_path.parent().unwrap()).unwrap();
+        std::fs::write(&snapshot_path, legacy).unwrap();
+        let loaded = load_run_workflow("", Some(run_dir.path().to_str().unwrap()))
+            .expect("a legacy resolved snapshot must still load");
+        assert_eq!(loaded.rules.len(), 1);
+        assert_eq!(
+            loaded.config.get("data").and_then(toml::Value::as_str),
+            Some("raw")
+        );
+        assert_eq!(
+            loaded
+                .config
+                .get("paired_pairs_list")
+                .and_then(toml::Value::as_str),
+            Some("P1")
+        );
+        assert_eq!(
+            loaded
+                .config
+                .get("paired_pairs_count")
+                .and_then(toml::Value::as_integer),
+            Some(1)
+        );
+    }
+
+    /// The legacy fallback must not mask a genuine parse error: a snapshot
+    /// that is not TOML (or fails for another reason) still falls through to
+    /// the next source, and the stripping retry never invents a value.
+    #[test]
+    fn strip_engine_paired_config_keys_only_touches_legacy_paired_declarations() {
+        assert!(strip_engine_paired_config_keys("not valid toml [[").is_none());
+        assert!(strip_engine_paired_config_keys("[workflow]\nname = \"x\"\n").is_none());
+        let stripped = strip_engine_paired_config_keys(
+            "[workflow]\nname = \"x\"\n\n[config]\npaired_pairs_count = 0\npaired_pairs_list = \"\"\nother = 1\n",
+        )
+        .expect("legacy paired keys are stripped");
+        assert!(!stripped.contains("paired_pairs_count"), "{stripped}");
+        assert!(!stripped.contains("paired_pairs_list"), "{stripped}");
+        assert!(stripped.contains("other = 1"), "{stripped}");
     }
 }
 

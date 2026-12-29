@@ -14,6 +14,32 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// `[config]` key holding the sorted, comma-joined pair ids whose `control`
+/// is non-empty (issue #881). Computed from `[[pairs]]`; a user declaration
+/// is rejected at load (issue #1838).
+pub const PAIRED_PAIRS_LIST_KEY: &str = "paired_pairs_list";
+
+/// `[config]` key holding the integer count of paired pairs (issue #881),
+/// always present (`0` for a tumor-only cohort). Computed from `[[pairs]]`;
+/// a user declaration is rejected at load (issue #1838).
+pub const PAIRED_PAIRS_COUNT_KEY: &str = "paired_pairs_count";
+
+/// The engine-computed paired-pair config keys with their human-readable
+/// definitions, shared by the load-time rejection diagnostic (issue #1838)
+/// and the web resolved-workflow snapshot filter (which omits them so the
+/// pure string reload re-derives them via
+/// [`WorkflowConfig::sync_paired_pairs_config`]).
+pub const ENGINE_PAIRED_CONFIG_KEYS: [(&str, &str); 2] = [
+    (
+        PAIRED_PAIRS_LIST_KEY,
+        "the pair ids whose control is non-empty, comma-joined",
+    ),
+    (
+        PAIRED_PAIRS_COUNT_KEY,
+        "the number of pairs with a non-empty control",
+    ),
+];
+
 /// Options for [`WorkflowConfig::from_file_with_options`].
 #[derive(Debug, Clone, Copy)]
 pub struct FileLoadOptions<'a> {
@@ -145,16 +171,7 @@ impl WorkflowConfig {
     /// would be silently overwritten / union-merged and then excluded from
     /// the config snapshot as an engine-injected key. Fail closed instead.
     fn reject_user_declared_paired_keys(&self) -> Result<()> {
-        for (key, detail) in [
-            (
-                "paired_pairs_list",
-                "the pair ids whose control is non-empty, comma-joined",
-            ),
-            (
-                "paired_pairs_count",
-                "the number of pairs with a non-empty control",
-            ),
-        ] {
+        for (key, detail) in ENGINE_PAIRED_CONFIG_KEYS {
             if self.config.contains_key(key) {
                 return Err(OxoFlowError::Config {
                     message: format!(
@@ -164,6 +181,42 @@ impl WorkflowConfig {
             }
         }
         Ok(())
+    }
+
+    /// Recompute the engine-derived `config.paired_pairs_list` and
+    /// `config.paired_pairs_count` (issue #881) from `self.pairs`,
+    /// overwriting whatever those keys hold.
+    ///
+    /// "Paired" means a pair whose `control` is a non-empty string (TSV/CSV
+    /// rows keep blank control cells as `Some("")`). The ids are sorted,
+    /// deduplicated and comma-joined; the count is an integer. Both keys are
+    /// ALWAYS written — empty list / `0` for a tumor-only cohort — so
+    /// `when = "config.paired_pairs_count != 0"` never sees an unresolved
+    /// variable.
+    ///
+    /// Called after `[[pairs]]` loading and injection (`from_file`), after
+    /// `--samples` filtering (`filter_samples`, `override_sample_groups`),
+    /// and by the web resolved-snapshot reload: `parse` deliberately never
+    /// derives the keys (the string path has no pair discovery), and the
+    /// snapshot omits them because a user declaration is rejected (issue
+    /// #1838).
+    pub fn sync_paired_pairs_config(&mut self) {
+        let mut paired_ids: Vec<String> = self
+            .pairs
+            .iter()
+            .filter(|p| p.control.as_deref().is_some_and(|c| !c.is_empty()))
+            .map(|p| p.pair_id.clone())
+            .collect();
+        paired_ids.sort();
+        paired_ids.dedup();
+        self.config.insert(
+            PAIRED_PAIRS_LIST_KEY.to_string(),
+            toml::Value::String(paired_ids.join(",")),
+        );
+        self.config.insert(
+            PAIRED_PAIRS_COUNT_KEY.to_string(),
+            toml::Value::Integer(paired_ids.len() as i64),
+        );
     }
 
     /// Parse a workflow configuration from a `.oxoflow` file.
@@ -667,27 +720,10 @@ impl WorkflowConfig {
         // present (empty list / 0 for a tumor-only cohort) so the when-gate
         // never sees an unresolved variable — matching the filter_samples /
         // override_sample_groups re-sync paths, which also write the empty
-        // case.
-        let paired_pair_ids: Vec<String> = config
-            .pairs
-            .iter()
-            .filter(|p| p.control.as_deref().is_some_and(|c| !c.is_empty()))
-            .map(|p| p.pair_id.clone())
-            .collect();
-        let existing = config
-            .config
-            .get("paired_pairs_list")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let merged = merge_comma_list(existing, &paired_pair_ids);
-        config.config.insert(
-            "paired_pairs_list".to_string(),
-            toml::Value::String(merged.join(",")),
-        );
-        config.config.insert(
-            "paired_pairs_count".to_string(),
-            toml::Value::Integer(merged.len() as i64),
-        );
+        // case. `sync_paired_pairs_config` overwrites rather than unions: a
+        // `[config]` declaration is rejected above (#1838), and an include
+        // `params` / profile entry must not poison the computed value.
+        config.sync_paired_pairs_config();
 
         // Derive standard reference paths from reference_dir (e.g., reference_fasta = reference_dir + "/genome.fa")
         config = config.with_derived_references();
