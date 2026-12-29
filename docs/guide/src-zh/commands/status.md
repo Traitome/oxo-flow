@@ -278,7 +278,7 @@ Rule timings: (top 3, total 45.2s)
 }
 ```
 
-检查点解析/加载失败时 `code` 为 `CHECKPOINT`；消息携带与供人阅读的 stderr 报告相同的细节（包括将工作流文件当作检查点的错误）。因此使用方可在 `validate`、`lint`、`dry-run` 和 `status` 间解析同一种文档形状。
+检查点解析/加载失败时 `code` 为 `CHECKPOINT`；消息携带与供人阅读的 stderr 报告相同的细节（包括将工作流文件当作检查点的错误）。因此使用方可在 `validate`、`lint`、`dry-run`、`resume` 和 `status` 间解析同一种文档形状；对无法加载的检查点，[`resume --json`](resume.md#json-output) 报告与 `status` 相同的 `CHECKPOINT` 码。
 
 **零字节或仅空白**检查点会以相同 `CHECKPOINT` 信封被拒绝，而不是报告 `Completed: 0` 并退出 0——它不是“完成了零个工作”的运行，而是尚无运行写入状态的文件。措辞与 [`wait`](wait.md) **逐字**共享（同一句子，无命令前缀）：`the checkpoint at '…' is empty — no run has
 written its state there`（`wait` 保持其文档规定的 no-run 退出码 `4`；`status` 退出 `1`）。

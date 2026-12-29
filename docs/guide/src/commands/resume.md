@@ -363,7 +363,10 @@ new, and a fail-closed reconciliation exits non-zero. A
 malformed checkpoint or a missing workflow still fails with a non-zero exit
 and, under `--json`, the shared structured error envelope
 (`{"command":"resume","errors":[{"code":...,"message":...}]}`) instead of
-empty stdout.
+empty stdout. Checkpoint resolution/load failures (missing, unreadable,
+malformed, or a workflow file passed where a checkpoint belongs) report
+`code: "CHECKPOINT"` — identical to [`status --json`](status.md#-json-error-contract)
+for the same path — while workflow TOML/config parse errors remain `PARSE`.
 
 ## Examples
 

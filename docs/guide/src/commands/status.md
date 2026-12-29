@@ -402,7 +402,9 @@ and still exits 1:
 `code` is `CHECKPOINT` for checkpoint resolution/load failures; the message
 carries the same detail the human stderr report shows (including the
 workflow-file-as-checkpoint mistake). Consumers can therefore parse one
-document shape across `validate`, `lint`, `dry-run`, and `status`.
+document shape across `validate`, `lint`, `dry-run`, `resume`, and `status`;
+[`resume --json`](resume.md#json-output) reports the same `CHECKPOINT` code
+as `status` for a checkpoint that cannot be loaded.
 
 A **zero-byte or whitespace-only** checkpoint is refused with the same
 `CHECKPOINT` envelope instead of reporting `Completed: 0` and exiting 0 — it
