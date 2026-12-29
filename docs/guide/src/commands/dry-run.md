@@ -581,7 +581,7 @@ of an upstream rule carries an extra line, `may be skipped if the output of X
 stays the same`. It is still counted under `would run`: whether the output
 stays the same is known only after X has run. With `--json` the same rules
 carry `may_skip_if_unchanged`, the list of those upstream rules. See
-[Content-aware cutoff](run.md#content-aware-cutoff).
+[Content-aware cutoff](../reference/dag-engine.md#content-aware-cutoff).
 
 The headline (`Plan: would run: N | skip: M | completed: K`) answers the
 question that matters before any run: **what happens next** — how many

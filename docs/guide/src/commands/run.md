@@ -2121,48 +2121,6 @@ their outputs rebuild in the same run.
   reuses everything); changes made before that baseline cannot be
   detected.
 
-### Content-aware cutoff
-
-By default a rule that runs again takes everything downstream of it along,
-even when its new output is identical to the old one. With
-
-```toml
-[engine]
-content_aware_cutoff = true
-```
-
-each downstream rule is judged when its turn comes, after its upstream rules
-have finished. It is skipped as up to date (`inputs unchanged, outputs
-up-to-date`) only when **all** of this is proven:
-
-- it would run only because an upstream rule ran again — not because its own
-  definition, script, environment, config value, `when` result or external
-  input changed, and not because of `--from-rule`;
-- every input file has a recorded content hash, the hash is the same now,
-  and the inputs still resolve to the same set of files;
-- every recorded output exists and matches its recorded hash.
-
-The skip counts and is recorded like any other up-to-date skip: hooks do not
-run and the benchmark of the real execution is kept. A skipped rule counts as
-unchanged for its own dependents, so a whole chain can be cut off. As soon as
-an output differs, its dependents run.
-
-Whatever cannot be proven runs, as without the key:
-
-- inputs above the 64 MiB hash limit, outputs above
-  `OXO_FLOW_MANIFEST_HASH_MAX_BYTES`, remote objects, `ancient()` inputs, and
-  completions recorded before manifests existed;
-- rules that had not completed when the run started, for example after an
-  aborted run;
-- rules without inputs or outputs, and rules whose upstream rule ran again
-  without feeding one of their inputs (`depends_on` alone);
-- `temporary` rules, `checkpoint = true` rules, `output_pattern` producers and
-  the rules created from their files, consumers that clean up chunks, and
-  rules that interpolate the sample or pair lists the engine fills in.
-
-`--rerun` bypasses the cutoff. Cluster-submitted runs choose their jobs before
-anything has run, so the key has no effect there.
-
 ### Vanished sample files (orphaned completions)
 
 A [`sample_pattern`](../reference/workflow-format.md) discovery domain is

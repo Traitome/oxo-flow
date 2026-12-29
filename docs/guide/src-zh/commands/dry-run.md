@@ -224,7 +224,7 @@ Checkpoint: ./.oxo-flow/checkpoint.json (modified 2026-08-10 14:32)
 | `[run: interrupted mid-run — outputs may be partial]` | 上次执行中途死亡；输出不可信，重新运行 |
 | `[run: strict output verification failed: …]` | `--verify-outputs` 发现已完成规则的记录输出清单缺失/变化/无哈希——它及其已完成下游重跑 |
 
-设置 `[engine] content_aware_cutoff = true` 后，仅因上游规则才会运行的规则会多出一行 `may be skipped if the output of X stays the same`。它仍计入 `would run`：输出是否不变，只有在 X 运行之后才知道。使用 `--json` 时，这些规则带有 `may_skip_if_unchanged`，即相应上游规则的列表。参见[内容感知截断](run.md#content-aware-cutoff)。
+设置 `[engine] content_aware_cutoff = true` 后，仅因上游规则才会运行的规则会多出一行 `may be skipped if the output of X stays the same`。它仍计入 `would run`：输出是否不变，只有在 X 运行之后才知道。使用 `--json` 时，这些规则带有 `may_skip_if_unchanged`，即相应上游规则的列表。参见[内容感知截断](../reference/dag-engine.md#content-aware-cutoff)。
 
 标题（`Plan: would run: N | skip: M | completed: K`）回答运行前最重要的问题：**接下来会发生什么**——多少规则执行、多少跳过、检查点保留多少已完成工作。DAG 总规则数显示为 `DAG size`，不放在标题数字位置——标题回答“接下来发生什么”；如果只显示裸规则总数，在多数规则已是最新时可能被误读为“全部重跑”。汇总行还回答保留了多少先前工作（`protected`）：执行集外规则保持不变。级联行展示影响链——一个样本的数据变化会传到队列级规则，这正是只看 DAG 无法看到的部分。
 
