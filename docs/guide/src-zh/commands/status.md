@@ -285,6 +285,8 @@ written its state there`（`wait` 保持其文档规定的 no-run 退出码 `4`�
 
 读取本身先 stat 且大小受限（`OXO_FLOW_CHECKPOINT_MAX_BYTES`，默认 64 MiB）：路径存在但不是普通文件（FIFO、套接字或设备——打开无写入者的 FIFO 会永久阻塞）时会在打开前拒绝，超过上限的普通文件会在错误中指出其大小和上限——每种都是 `CHECKPOINT` 错误，绝不会挂起或一次读入整个文件。
 
+**clap 级参数错误退出 `2`**，而非 `1`：未知选项、缺少参数值，或约束冲突（例如 `--limit` 不带 `--timing`）会在命令运行前被 clap 拒绝——stderr 给出 clap 诊断，stdout 为空（无 JSON 文档；没有已解析的命令可报告），退出码为 `2`，与 [`run`](run.md#exit-codes) 的约定一致。解析之后的每个检查点级失败（缺失、不可读、格式错误或为空）仍退出 `1`——使用 `--json` 时为上述失败信封。
+
 ---
 
 ## 检查点文件格式 {#checkpoint-file-format}

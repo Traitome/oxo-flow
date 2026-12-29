@@ -36,7 +36,7 @@ auto-discovered — see [Workflow discovery](#workflow-discovery).
 | `--format` | `-f` | inferred | Output format: `html`, `json`, `md`, `pdf`, or `pdf-command`. Inferred from the `-o` extension when omitted, else from the first `[report].format` entry, else `html` |
 | `--output` | `-o` | stdout | Output file path (`-` writes to stdout). For auto-discovered runs, defaults to `.oxo-flow/reports/report-<UTC timestamp>.<ext>` — the extension follows the requested format (`md`/`json`/`pdf`/`html`) |
 | `--checkpoint` | — | `.oxo-flow/checkpoint.json` | Path to checkpoint file for execution metrics |
-| `--run` | — | — | `DIR` — workdir of a previous run: the workflow and checkpoint are auto-discovered there. Conflicts with an explicit `WORKFLOW` |
+| `--run` | — | — | `DIR` — workdir of a previous run: the workflow and checkpoint are auto-discovered there. Conflicts with an explicit `WORKFLOW` (a usage error, exit `1`) |
 | `--failed` | — | — | Failure-focused report: failure diagnosis is the first section (only when failures exist) |
 | `--plan` | — | — | Template-only report — ignores execution data (no checkpoint required, no "no checkpoint" warning) |
 | `--ai` | — | — | AI result interpretation — printed to stderr and included in the report as a marked AI-generated section |
@@ -59,8 +59,15 @@ auto-discovered — see [Workflow discovery](#workflow-discovery).
 | Code | Meaning |
 |---|---|
 | `0` | Report generated (including template-only reports without a checkpoint; `--diff` always exits 0) |
-| `1` | Rendering/usage error (e.g. unsupported format, multiple `[report].format` entries under `--strict`, `--diff` without both checkpoints, `--acct` with `--resource-ledger -f csv`) |
+| `1` | Rendering/usage error (e.g. unsupported format, multiple `[report].format` entries under `--strict`, `--diff` without both checkpoints, `--acct` with `--resource-ledger -f csv`, `--resource-ledger` combined with a report-only flag, `--run` combined with an explicit `WORKFLOW`) |
 | `2` | Data source unavailable — under `--strict` when the checkpoint is missing or the configured template fails to render; when `--resource-ledger` finds no checkpoint and no usage error precedes it (an unsupported format or CSV + `--acct` exits `1` first; a ledger without execution records is not an empty report) |
+
+Argument conflicts are ordinary usage errors (exit `1`), so every way of
+misusing the command shares one code and exit `2` stays reserved for "data
+source unavailable". The single exception is a clap-level parse error — an
+unknown option, a missing argument value, or a malformed value — which
+exits `2` with clap's stderr diagnostics and no report, exactly as
+documented for [`run`](run.md#json-output) and [`status`](status.md#-json-error-contract).
 
 The general `run`/`dry-run` exit-code contract (0 success, 1 failure) is
 documented in [`run`](run.md#exit-codes).
@@ -506,7 +513,9 @@ too (unlike a rendered report, it is never auto-written under
 `.oxo-flow/reports/`). `--resource-ledger` conflicts with the report-only
 flags (`--ai`, `--plan`, `--failed`, `--r-data`, `--diff`,
 `--versions-yml`, `--list-sections`, `--list-templates`,
-`--init-template`). `--acct` reconciliation is available only with
+`--init-template`): combining it with any of them is a usage error (exit
+`1`) that names the conflicting flag(s) and emits no ledger. `--acct`
+reconciliation is available only with
 `-f json`: CSV has no representation for scheduler totals, reconciliation,
 or conflicts, so combining the two is a usage error (exit `1`) raised
 before the export is read — never a clean table that silently dropped the

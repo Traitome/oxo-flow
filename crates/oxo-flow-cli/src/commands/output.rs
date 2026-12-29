@@ -542,6 +542,46 @@ pub async fn handle_report(args: ReportArgs) -> Result<()> {
         versions_yml,
     } = args;
 
+    // Issue #1840: `--resource-ledger` conflicts with the report-only flags,
+    // and `--run` conflicts with an explicit WORKFLOW. Both are validated
+    // here (usage errors, exit 1 — like every other report usage error)
+    // rather than in clap (`conflicts_with_all`, exit 2), because exit 2 on
+    // `report` is reserved for "data source unavailable". Checked before the
+    // banner and every early-exit path so a conflict never falls through to
+    // one of the flags' own early returns.
+    if let Some(dir) = run_dir.as_deref()
+        && workflow.is_some()
+    {
+        anyhow::bail!(
+            "--run {} cannot be combined with an explicit WORKFLOW — pass one or the other \
+             (--run discovers the workflow and checkpoint in a previous run's workdir)",
+            dir.display()
+        );
+    }
+    if resource_ledger {
+        let conflicts: Vec<&str> = [
+            (ai, "--ai"),
+            (plan, "--plan"),
+            (failed, "--failed"),
+            (r_data.is_some(), "--r-data"),
+            (diff.is_some(), "--diff"),
+            (versions_yml.is_some(), "--versions-yml"),
+            (list_sections, "--list-sections"),
+            (list_templates, "--list-templates"),
+            (init_template, "--init-template"),
+        ]
+        .into_iter()
+        .filter_map(|(set, name)| set.then_some(name))
+        .collect();
+        if !conflicts.is_empty() {
+            anyhow::bail!(
+                "--resource-ledger emits the ledger document and cannot be combined with \
+                 report-only flag(s) {} — drop one of them",
+                conflicts.join(", ")
+            );
+        }
+    }
+
     print_banner();
 
     // --list-sections: enumerate the registry and exit (issue #83 P2-7).

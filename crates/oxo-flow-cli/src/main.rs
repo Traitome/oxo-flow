@@ -988,8 +988,7 @@ pub enum Commands {
         #[arg(
             long = "run",
             value_name = "DIR",
-            conflicts_with = "workflow",
-            help = "Workdir of a previous run: the workflow and checkpoint are auto-discovered there"
+            help = "Workdir of a previous run: the workflow and checkpoint are auto-discovered there (conflicts with an explicit WORKFLOW)"
         )]
         run_dir: Option<PathBuf>,
         #[arg(long, help = "Failure-focused report: diagnosis first")]
@@ -1029,18 +1028,7 @@ pub enum Commands {
         acct: Option<PathBuf>,
         #[arg(
             long = "resource-ledger",
-            help = "Emit the normalized oxo-flow.resource-ledger/v1 document instead of a report (one row per rule + TOTAL; -f json default, -f csv; unknown metrics are empty, never 0)",
-            conflicts_with_all = [
-                "ai",
-                "plan",
-                "failed",
-                "r_data",
-                "diff",
-                "versions_yml",
-                "list_sections",
-                "list_templates",
-                "init_template"
-            ]
+            help = "Emit the normalized oxo-flow.resource-ledger/v1 document instead of a report (one row per rule + TOTAL; -f json default, -f csv; unknown metrics are empty, never 0)"
         )]
         resource_ledger: bool,
         #[arg(

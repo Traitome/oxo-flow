@@ -419,6 +419,15 @@ would block forever) is refused without being opened, and a regular file over
 the cap is rejected with its size and the cap named — each as a `CHECKPOINT`
 error, never a hang or a whole-file slurp.
 
+**Clap-level argument errors exit `2`**, not `1`: an unknown option, a
+missing argument value, or a constraint violation such as `--limit` without
+`--timing` is rejected by clap before the command runs — stderr carries
+clap's diagnostic, stdout is empty (no JSON document; there is no parsed
+command to report), and the exit code is `2`, the same convention as
+[`run`](run.md#exit-codes). Every checkpoint-level failure after parsing
+(missing, unreadable, malformed, or empty) stays exit `1` — with `--json`,
+the failure envelope above.
+
 ---
 
 ## Checkpoint File Format
