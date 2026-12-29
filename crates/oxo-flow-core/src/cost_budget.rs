@@ -51,9 +51,11 @@ pub fn is_valid_on_unknown(value: &str) -> bool {
 /// rule — a contribution is never a number derived from a partial sum (issue
 /// #1773). `cpu_seconds` / `gb_seconds` remain sums over the executed rules
 /// that reported the metric (a partial sum when `unknown_rules` is non-empty;
-/// see each field). `currency_mismatch` lists executed rules whose reported
-/// `cost.currency` differs from the budget currency — that is **always**
-/// fail-closed regardless of [`Self::on_unknown`].
+/// see each field) and stay `0.0` when their rate is not configured — the
+/// metric only feeds a configured rate, so a `0.0` there means "not priced",
+/// never a measured zero (issue #1839). `currency_mismatch` lists executed
+/// rules whose reported `cost.currency` differs from the budget currency —
+/// that is **always** fail-closed regardless of [`Self::on_unknown`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CostAccrual {
     /// Currency label of the budget (equality-only comparison).
@@ -120,6 +122,20 @@ impl CostAccrual {
     #[must_use]
     pub fn must_stop(&self) -> bool {
         self.exceeded() || self.refuses_on_unknown() || !self.currency_mismatch.is_empty()
+    }
+
+    /// Whether this accrual is an **unknown residual reported rather than
+    /// enforced** (issue #1837): accrual is unknown, the policy is
+    /// `"report"`, an executed rule lacked a configured-rate metric, and no
+    /// fail-closed condition (`must_stop`) applies. The run keeps dispatching;
+    /// the residual is attached to the run summary and console at completion
+    /// so it is never silently ignored.
+    #[must_use]
+    pub fn reports_unknown_residual(&self) -> bool {
+        self.accrued.is_none()
+            && self.on_unknown == REPORT_ON_UNKNOWN
+            && !self.unknown_rules.is_empty()
+            && !self.must_stop()
     }
 }
 
@@ -216,6 +232,41 @@ fn accrual_method(has_cpu: bool, has_gb: bool) -> String {
     }
 }
 
+/// The declared [`CostBudget`] as a JSON object with the effective policy
+/// resolved (issue #1839): `amount`, `currency`, each declared rate
+/// (`cpu_second_rate` / `gb_second_rate`, omitted when undeclared), and
+/// `on_unknown` — always the policy in force, `"refuse"` when the workflow did
+/// not set one. Shared by the ledger's `budget` echo and
+/// [`plan_time_budget_json`], so the two surfaces can never disagree about the
+/// same declaration.
+fn budget_declaration_map(budget: &CostBudget) -> serde_json::Map<String, serde_json::Value> {
+    let on_unknown = budget
+        .on_unknown
+        .clone()
+        .unwrap_or_else(|| DEFAULT_ON_UNKNOWN.to_string());
+    let mut obj = serde_json::Map::new();
+    obj.insert("amount".to_string(), serde_json::json!(budget.amount));
+    obj.insert("currency".to_string(), serde_json::json!(budget.currency));
+    if let Some(r) = budget.cpu_second_rate {
+        obj.insert("cpu_second_rate".to_string(), serde_json::json!(r));
+    }
+    if let Some(r) = budget.gb_second_rate {
+        obj.insert("gb_second_rate".to_string(), serde_json::json!(r));
+    }
+    obj.insert("on_unknown".to_string(), serde_json::json!(on_unknown));
+    obj
+}
+
+/// The declared [`CostBudget`] echoed as a JSON object, with the effective
+/// `on_unknown` policy resolved (issue #1839). The resource ledger embeds this
+/// as its `budget` field, so the ledger and the plan-time surfaces report the
+/// same declaration — the default `"refuse"` is always named, never implied by
+/// an absent key.
+#[must_use]
+pub fn budget_declaration_json(budget: &CostBudget) -> serde_json::Value {
+    serde_json::Value::Object(budget_declaration_map(budget))
+}
+
 /// Describe a declared [`CostBudget`] at **plan time** (`dry-run` / `validate`),
 /// where no rule has executed yet and the run-time accrual is therefore
 /// *unestimable*.
@@ -231,20 +282,7 @@ pub fn plan_time_budget_json(budget: &CostBudget) -> serde_json::Value {
     // method string — only that string is used; its `accrued` is discarded so
     // no plan-time total is ever derived from the empty set.
     let method = accrue_cost(&[], budget).method;
-    let on_unknown = budget
-        .on_unknown
-        .clone()
-        .unwrap_or_else(|| DEFAULT_ON_UNKNOWN.to_string());
-    let mut obj = serde_json::Map::new();
-    obj.insert("amount".to_string(), serde_json::json!(budget.amount));
-    obj.insert("currency".to_string(), serde_json::json!(budget.currency));
-    if let Some(r) = budget.cpu_second_rate {
-        obj.insert("cpu_second_rate".to_string(), serde_json::json!(r));
-    }
-    if let Some(r) = budget.gb_second_rate {
-        obj.insert("gb_second_rate".to_string(), serde_json::json!(r));
-    }
-    obj.insert("on_unknown".to_string(), serde_json::json!(on_unknown));
+    let mut obj = budget_declaration_map(budget);
     obj.insert("method".to_string(), serde_json::json!(method));
     obj.insert("accrued".to_string(), serde_json::Value::Null);
     obj.insert("estimate_available".to_string(), serde_json::json!(false));
@@ -465,6 +503,38 @@ mod tests {
         // would still stop. No mismatch here, so the gate lets work continue.
         assert!(!acc.must_stop());
         assert_eq!(acc.on_unknown, "report");
+        // Issue #1837: the non-stopping outcome is a reported residual.
+        assert!(acc.reports_unknown_residual());
+    }
+
+    #[test]
+    fn reported_residual_requires_unknown_report_policy_records() {
+        // Issue #1837: only an unknown accrual under "report" with named
+        // offending rules is a residual. A known accrual, a refuse-policy
+        // unknown (which stops), an empty rule set, and a currency mismatch
+        // (which always stops) are not.
+        let unknown = vec![rule("noc", None, None, None)];
+        let known = vec![rule("cpu", Some(1.0), None, None)];
+        let mut report = budget(Some(0.001), None);
+        report.on_unknown = Some("report".to_string());
+        let refuse = budget(Some(0.001), None);
+
+        assert!(accrue_cost(&unknown, &report).reports_unknown_residual());
+        assert!(!accrue_cost(&unknown, &refuse).reports_unknown_residual());
+        assert!(!accrue_cost(&known, &report).reports_unknown_residual());
+        assert!(!accrue_cost(&[], &report).reports_unknown_residual());
+        // A currency mismatch stops regardless of "report", so it is a breach
+        // (must_stop), never a reported residual.
+        let mut mismatched = rule("eur", None, None, None);
+        mismatched.cost = Some(crate::resource_ledger::Cost {
+            amount: 1.0,
+            currency: "EUR".to_string(),
+            method: "test".to_string(),
+            source: None,
+        });
+        let acc = accrue_cost(&[mismatched], &report);
+        assert!(acc.must_stop());
+        assert!(!acc.reports_unknown_residual());
     }
 
     #[test]
@@ -536,6 +606,43 @@ mod tests {
             accrue_cost(&[], &budget(Some(0.001), None)).method,
             "cpu_second_rate * cpu_seconds"
         );
+    }
+
+    #[test]
+    fn budget_declaration_json_resolves_the_effective_policy() {
+        // Issue #1839: the ledger `budget` echo always names the policy in
+        // force — the resolved default when the workflow did not declare one —
+        // and echoes only the rates that were declared.
+        let default = budget_declaration_json(&budget(Some(0.001), None));
+        assert_eq!(default["amount"], serde_json::json!(10.0));
+        assert_eq!(default["currency"], serde_json::json!("USD"));
+        assert_eq!(default["cpu_second_rate"], serde_json::json!(0.001));
+        assert!(
+            default.get("gb_second_rate").is_none(),
+            "an undeclared rate is not echoed: {default}"
+        );
+        assert_eq!(default["on_unknown"], serde_json::json!("refuse"));
+        assert!(
+            default.get("accrued").is_none() && default.get("method").is_none(),
+            "the declaration echo carries no plan-time fields: {default}"
+        );
+
+        // An explicit policy is echoed verbatim, and it is the same declaration
+        // the plan-time object embeds.
+        let mut explicit = budget(Some(0.5), Some(0.01));
+        explicit.on_unknown = Some("report".to_string());
+        let echo = budget_declaration_json(&explicit);
+        assert_eq!(echo["on_unknown"], serde_json::json!("report"));
+        let plan = plan_time_budget_json(&explicit);
+        for key in [
+            "amount",
+            "currency",
+            "cpu_second_rate",
+            "gb_second_rate",
+            "on_unknown",
+        ] {
+            assert_eq!(echo[key], plan[key], "declaration key `{key}` agrees");
+        }
     }
 
     #[test]

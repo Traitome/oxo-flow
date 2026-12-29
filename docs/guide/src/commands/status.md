@@ -402,7 +402,9 @@ and still exits 1:
 `code` is `CHECKPOINT` for checkpoint resolution/load failures; the message
 carries the same detail the human stderr report shows (including the
 workflow-file-as-checkpoint mistake). Consumers can therefore parse one
-document shape across `validate`, `lint`, `dry-run`, and `status`.
+document shape across `validate`, `lint`, `dry-run`, `resume`, and `status`;
+[`resume --json`](resume.md#json-output) reports the same `CHECKPOINT` code
+as `status` for a checkpoint that cannot be loaded.
 
 A **zero-byte or whitespace-only** checkpoint is refused with the same
 `CHECKPOINT` envelope instead of reporting `Completed: 0` and exiting 0 — it
@@ -418,6 +420,15 @@ not a regular file (a FIFO, socket, or device — opening a writer-less FIFO
 would block forever) is refused without being opened, and a regular file over
 the cap is rejected with its size and the cap named — each as a `CHECKPOINT`
 error, never a hang or a whole-file slurp.
+
+**Clap-level argument errors exit `2`**, not `1`: an unknown option, a
+missing argument value, or a constraint violation such as `--limit` without
+`--timing` is rejected by clap before the command runs — stderr carries
+clap's diagnostic, stdout is empty (no JSON document; there is no parsed
+command to report), and the exit code is `2`, the same convention as
+[`run`](run.md#exit-codes). Every checkpoint-level failure after parsing
+(missing, unreadable, malformed, or empty) stays exit `1` — with `--json`,
+the failure envelope above.
 
 ---
 

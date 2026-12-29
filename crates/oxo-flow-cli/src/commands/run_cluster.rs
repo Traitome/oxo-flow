@@ -194,7 +194,9 @@ pub(crate) struct ClusterRunSummary {
     pub interrupt_exit_code: Option<i32>,
     /// #1400 structured cost-budget detail, present whenever the cluster
     /// cost gate fired (the driver stops NEW dispatch; in-flight jobs settle
-    /// honestly). `None` for every ordinary run so the JSON summary stays
+    /// honestly) or, since issue #1837, when the run completed under
+    /// `on_unknown = "report"` with an unknown accrual (the reported
+    /// residual). `None` for every ordinary run so the JSON summary stays
     /// byte-identical to before.
     pub cost_budget: Option<serde_json::Value>,
     /// Review F2 (#1400): `true` only when the DRIVER ended the run on the
@@ -2830,14 +2832,20 @@ pub(crate) async fn run_on_cluster(
     // records decide the status, exactly like the local completion path.
     // An interrupted run (the Cancelled arm above) keeps its own truth: its
     // jobs did NOT settle, so no "settled" breach line and no detail.
+    //
+    // Issue #1837: the same recomputed accrual also catches the
+    // `on_unknown = "report"` unknown-accrual residual — the gate never
+    // latched (dispatch continued), and the run completed with no number to
+    // enforce. Mirror the local completion path: attach `cost_budget`
+    // (`accrued: null`, `unknown_rules`, `on_unknown: "report"`,
+    // `pending_ready: []`) and print the `Cost budget:` residual line.
     if summary.interrupt_exit_code.is_none()
-        && cost_slot
+        && let Some(budget) = post_cost_budget.as_ref()
+    {
+        let latched_cost = cost_slot
             .lock()
             .expect("cost-slot mutex is never held across a panic-prone operation")
-            .take()
-            .is_some()
-    {
-        let budget = post_cost_budget.expect("cost slot latched implies a declared max_cost");
+            .take();
         // Sorted (review finding 4): `pending_ready` must not depend on
         // HashSet iteration order — the persisted artifact is compared and
         // audited.
@@ -2866,23 +2874,32 @@ pub(crate) async fn run_on_cluster(
                 .collect();
             (rules, pending)
         };
-        let accrual = oxo_flow_core::cost_budget::accrue_cost(&rules, &budget);
-        eprintln!(
-            "{} the run ended with the declared [resource_budget] max_cost cap \
-             exceeded: accrued {} against the cap of {} {} — every dispatched \
-             job settled; the cost_budget detail rides the --json summary.",
-            "Cost budget:".red().bold(),
-            accrual
-                .accrued
-                .map(|v| format!("{v:.6} {}", accrual.currency))
-                .unwrap_or_else(|| "unknown".to_string()),
-            accrual.limit,
-            accrual.currency
-        );
-        summary.cost_budget = Some(crate::commands::run::cost_budget_detail(
-            &accrual,
-            &pending_names,
-        ));
+        let accrual = oxo_flow_core::cost_budget::accrue_cost(&rules, budget);
+        if latched_cost.is_some() {
+            eprintln!(
+                "{} the run ended with the declared [resource_budget] max_cost cap \
+                 exceeded: accrued {} against the cap of {} {} — every dispatched \
+                 job settled; the cost_budget detail rides the --json summary.",
+                "Cost budget:".red().bold(),
+                accrual
+                    .accrued
+                    .map(|v| format!("{v:.6} {}", accrual.currency))
+                    .unwrap_or_else(|| "unknown".to_string()),
+                accrual.limit,
+                accrual.currency
+            );
+            summary.cost_budget = Some(crate::commands::run::cost_budget_detail(
+                &accrual,
+                &pending_names,
+            ));
+        } else if accrual.reports_unknown_residual() {
+            eprintln!(
+                "{} {}",
+                "Cost budget:".yellow().bold(),
+                crate::commands::run::cost_residual_message(&accrual)
+            );
+            summary.cost_budget = Some(crate::commands::run::cost_budget_detail(&accrual, &[]));
+        }
     }
 
     for record in &records {

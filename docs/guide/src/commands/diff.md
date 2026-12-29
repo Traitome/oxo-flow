@@ -90,6 +90,24 @@ the human report, so CI and tooling can consume the diff directly:
   runs on the same pair emit byte-identical JSON.
 - The exit code is unchanged: `0` when identical, `1` when differences are
   found.
+- When either workflow cannot be loaded (missing file, TOML or config parse
+  error) with `--json`, `diff` still exits `1` but emits the shared error
+  envelope on stdout instead of leaving it empty — `code` is `NOT_FOUND` for
+  a missing file and `PARSE` for a parse/config error:
+
+```json
+{
+  "command": "diff",
+  "errors": [
+    {
+      "code": "NOT_FOUND",
+      "message": "failed to parse nosuch.oxoflow: workflow file not found: nosuch.oxoflow"
+    }
+  ],
+  "workflow_a": "nosuch.oxoflow",
+  "workflow_b": "w1.oxoflow"
+}
+```
 
 ---
 

@@ -320,7 +320,7 @@ min_quality = "30"
 有几个键由**引擎注入**：
 
 - `config.samples_list`（所有样本名，逗号连接）和 `config.pairs_list`（所有配对 ID，逗号连接）— 在 `expand_inputs` 中使用，无需手动维护并行列表即可跨样本或配对汇集。用户声明的 `config.samples_list` 与发现的样本取并集，两个列表也都会被 `--samples` 过滤重写。
-- `config.paired_pairs_list`（control 非空的配对 ID，逗号连接）和 `config.paired_pairs_count`（其数量，整数；仅肿瘤队列为 `0`）— 即 `[[pairs]]` 的已配对子集。在 `expand_inputs` 中使用 `paired_pairs_list`，将队列聚合规则限定为真正配对的样本对，并用 `when = "config.paired_pairs_count != 0"` 门控仅配对规则（不要加引号 — 比较求值器直接解析整数右值，并将 `'0'` 视为不可解析），使仅肿瘤队列跳过它们，而非引用不可生产的输入。“已配对”指 control 字符串非空：TSV/CSV `pairs_file` 行将空白 control 单元格保留为空字符串。两个键始终存在（无配对含 control 时为空列表 / `0`），并遵循与 `pairs_list` 相同的 `--samples` 过滤重写和失效差异豁免。
+- `config.paired_pairs_list`（control 非空的配对 ID，逗号连接）和 `config.paired_pairs_count`（其数量，整数；仅肿瘤队列为 `0`）— 即 `[[pairs]]` 的已配对子集。在 `expand_inputs` 中使用 `paired_pairs_list`，将队列聚合规则限定为真正配对的样本对，并用 `when = "config.paired_pairs_count != 0"` 门控仅配对规则（不要加引号 — 比较求值器直接解析整数右值，并将 `'0'` 视为不可解析），使仅肿瘤队列跳过它们，而非引用不可生产的输入。“已配对”指 control 字符串非空：TSV/CSV `pairs_file` 行将空白 control 单元格保留为空字符串。两个键始终存在（无配对含 control 时为空列表 / `0`），并遵循与 `pairs_list` 相同的 `--samples` 过滤重写和失效差异豁免。它们由引擎从 `[[pairs]]` 计算得出——在 `[config]` 中声明 `paired_pairs_list` 或 `paired_pairs_count`（普通或声明式）会在加载时以配置错误拒绝，这与会与用户声明取并集的 `samples_list` / `pairs_list` 不同。
 - `config.samples_<group>`（每个 `[[sample_groups]]` 条目一个）。
 - `config.<reference name>`（每个 `[[references]]` 条目的 `output`）；设置 `reference_dir` 时还包括十个派生路径（`reference_fasta`、`gene_annotation`、`bwa_index`、`bwamem2_index`、`bowtie2_index`、`star_index`、`hisat2_index`、`minimap2_index`、`gatk_dict`、`samtools_faidx`）。同名的显式 `[config]` 条目绝不覆盖它们。
 
@@ -984,13 +984,14 @@ accrued = cpu_second_rate * sum(rule.cpu_seconds)
         + gb_second_rate   * sum(max_rss_bytes/1e9 * wall_time_secs)
 ```
 
-**未知绝不是零。** 配置费率依赖的指标被任一执行规则漏报时，累计值为 `null`（绝不是 `0`），并列出问题规则。预算运行随后拒绝（`on_unknown = "refuse"`，默认失败关闭），或继续运行并报告无界残余（`on_unknown = "report"`）。`"report"` 下累计值未知时上限**不**约束——运行继续派发，未知残余只在账本和运行摘要中呈现，因此绝不静默忽略，也不强制。预算与规则自报成本的币种不一致**始终**失败关闭。
+**未知绝不是零。** 配置费率依赖的指标被任一执行规则漏报时，累计值为 `null`（绝不是 `0`），并列出问题规则。预算运行随后拒绝（`on_unknown = "refuse"`，默认失败关闭），或继续运行并报告无界残余（`on_unknown = "report"`）。`"report"` 下累计值未知时上限**不**约束——运行继续派发，完成时未知残余呈现在运行摘要（`--json` 的 `cost_budget`，含 `accrued: null`、`unknown_rules`、`on_unknown: "report"` 和 `pending_ready: []`）、列出问题规则的 `Cost budget:` 控制台行，以及账本的 `cost_accrual` 中——因此绝不静默忽略，也不强制。预算与规则自报成本的币种不一致**始终**失败关闭。
 
 强制发生在调度器派发门禁——与磁盘压力防护扣留新工作的位置相同：
 
 - `accrued >= limit`（或 `refuse` 下累计值未知）时不派发新的就绪规则。在途规则运行完成，不被杀死或回滚。
 - 没有在途规则且不能派发新工作时，运行以结构化状态 `cost_budget_exceeded` 可观察地中止——形状与磁盘压力 Hold 中止相同：保存检查点，消息指出方法、累计值（或“未知”）、上限和未知残余，然后非零退出。锁存的预算停止优先于 DAG 死锁诊断（与磁盘压力 Hold 完全相同）：剩余规则阻塞于失败上游的预算运行以预算结果结束，绝不会误报“Deadlock detected”。
 - 运行**最后**结算时突破上限不会遗留任何东西：运行按自身计数结束（`completed` 或 `failed`），但 `--json` 摘要携带 `cost_budget` 详情（最终累计值对上限），控制台大声提示——终态突破在本地或集群路径都绝不隐形。
+- 在 `on_unknown = "report"` 下完成且累计值未知的运行携带同一 `cost_budget` 详情（`accrued: null`、`pending_ready: []`），并打印列出问题规则的 `Cost budget:` 行；其状态与退出码仍由运行自身计数决定。
 - 没有 `max_cost` 的工作流行为与以前字节一致。
 - 集群路径（`run --profile`）强制相同累计值，并在上限处停止新提交。其成本停止由驱动自身携带门禁消息的错误识别——锁存上限后出现的 deadline/stall 失败保留真实身份，绝不会重标为预算停止。
 
@@ -2105,7 +2106,7 @@ shell = "samtools stats {input[0]} > {output[0]}"
 
 ### 元数据契约（`workflow.metadata_schema`） {#metadata-contract-workflowmetadata_schema}
 
-元数据表默认仅作查找；`[workflow.metadata_schema]` 将其变为**受检契约**。契约是可选的；省略契约时表保持**自由格式**：无需声明列的内置数据发现 — 重复 ID（`META-003`）和配对冲突（`META-008`）— 报告为**警告**而非错误，因此已有表不会突然开始失败。声明 `[workflow.metadata_schema]`（即使为空表）即选择严格验证：所有非覆盖类发现均成为错误，`validate` 失败，`run` 拒绝启动。`validate --json` 和 `dry-run --json` 在稳定的 `metadata` 数组中暴露全部发现，契约加行的规范摘要会记录到运行检查点的溯源信息中。
+元数据表默认仅作查找；`[workflow.metadata_schema]` 将其变为**受检契约**。契约是可选的；省略契约时表保持**自由格式**：无需声明列的内置数据发现 — 重复 ID（`META-003`）和配对冲突（`META-008`）— 报告为**警告**而非错误，因此已有表不会突然开始失败。声明 `[workflow.metadata_schema]`（即使为空表）即选择严格验证：所有非覆盖类发现均成为错误，`validate` 失败，`run` 拒绝启动。`validate --json`、`lint --json` 和 `dry-run --json` 在稳定的 `metadata` 数组中暴露全部发现（错误发现也使 `lint` 失败，退出码 1，计入 `error_count`/`passed`），契约加行的规范摘要会记录到运行检查点的溯源信息中。
 
 ```toml
 [workflow]

@@ -2358,6 +2358,135 @@ fn cli_targeted_rerun_ledger_excludes_preserved_completions() {
     );
 }
 
+/// Issue #1840: `--resource-ledger` conflicts with the report-only flags are
+/// usage errors (exit `1`, like every other report usage error), not clap
+/// argument errors (exit `2`). Exit `2` on `report` is reserved for the
+/// documented "data source unavailable" contract, so the two must never be
+/// conflated.
+#[test]
+fn cli_report_resource_ledger_conflict_is_a_usage_error_exit_1() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = two_rule_workflow(dir.path());
+    write_resource_checkpoint(dir.path());
+
+    // `--plan` is a report-only flag: combining it with the ledger is a usage
+    // error naming the conflicting flag, and it exits 1 (not clap's 2), with
+    // no ledger document on stdout.
+    let out = oxo_flow_cmd()
+        .args([
+            "report",
+            wf.to_str().unwrap(),
+            "--resource-ledger",
+            "--plan",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "an argument conflict is a usage error (exit 1), not clap's exit 2: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--resource-ledger"), "{stderr}");
+    assert!(
+        stderr.contains("--plan"),
+        "the error names the conflict: {stderr}"
+    );
+    assert!(
+        out.stdout.is_empty(),
+        "a rejected invocation must emit no ledger: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    // `--ai` is the other classic report-only flag.
+    let out = oxo_flow_cmd()
+        .args(["report", wf.to_str().unwrap(), "--resource-ledger", "--ai"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--ai"), "{stderr}");
+
+    // The format usage error keeps exit 1 too: every report usage error shares
+    // one code.
+    let out = oxo_flow_cmd()
+        .args([
+            "report",
+            wf.to_str().unwrap(),
+            "--resource-ledger",
+            "-f",
+            "xml",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("-f xml"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Sanity: the conflict check must NOT fire on a legal ledger invocation —
+    // a recorded checkpoint renders the ledger (exit 0).
+    let out = oxo_flow_cmd()
+        .args([
+            "report",
+            wf.to_str().unwrap(),
+            "--resource-ledger",
+            "-f",
+            "json",
+            "-o",
+            "-",
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "a legal ledger run must still work: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Issue #1840: `--run DIR` with an explicit WORKFLOW is the other
+/// argument-level conflict on `report`; it is validated in the handler like
+/// the ledger conflicts, so it also exits 1 (usage error) and names both
+/// sides of the conflict.
+#[test]
+fn cli_report_run_with_explicit_workflow_is_a_usage_error_exit_1() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = two_rule_workflow(dir.path());
+
+    let out = oxo_flow_cmd()
+        .args([
+            "report",
+            wf.to_str().unwrap(),
+            "--run",
+            dir.path().to_str().unwrap(),
+        ])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "an argument conflict is a usage error (exit 1), not clap's exit 2: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--run"), "{stderr}");
+    assert!(stderr.contains("WORKFLOW"), "{stderr}");
+}
+
 #[test]
 fn cli_report_resource_ledger_csv_has_a_total_row() {
     let dir = tempfile::tempdir().unwrap();
@@ -4403,11 +4532,22 @@ fn cli_status_json_includes_timings() {
 
 #[test]
 fn cli_status_limit_requires_timing() {
-    oxo_flow_cmd()
+    // Clap-level constraint violations exit 2 with clap's diagnostic and no
+    // JSON (documented in commands/status.md and commands/run.md); the
+    // checkpoint-level failures exit 1 with the `CHECKPOINT` envelope.
+    let out = oxo_flow_cmd()
         .args(["status", "checkpoint.json", "-n", "5"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("--timing"));
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "a clap argument error exits 2: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("--timing"), "{stderr}");
+    assert!(out.stdout.is_empty(), "no JSON document is emitted");
 }
 
 // ─── License subcommand ──────────────────────────────────────────────────────

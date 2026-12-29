@@ -84,6 +84,21 @@ Diff: 2 difference(s) between v1.oxoflow and v2.oxoflow:
 - 当工作流相同时，`equal` 为 `true`（此时 `differences` 为 `{}`，`difference_count` 为 `0`）。
 - `differences` 是一个以差异类别为键的对象（`workflow`、`rules`、`config`、`defaults`、`pairs`、`sample_groups`）；键按排序顺序出现，每个类别内的描述也经过排序，因此对同一对工作流重复运行会输出字节完全一致的 JSON。
 - 退出码保持不变：相同时为 `0`，发现差异时为 `1`。
+- 使用 `--json` 时，如果任一工作流无法加载（文件缺失、TOML 或配置解析错误），`diff` 仍以 `1` 退出，但会在 stdout 输出共享的错误信封而不是留空——文件缺失时 `code` 为 `NOT_FOUND`，解析/配置错误时为 `PARSE`：
+
+```json
+{
+  "command": "diff",
+  "errors": [
+    {
+      "code": "NOT_FOUND",
+      "message": "failed to parse nosuch.oxoflow: workflow file not found: nosuch.oxoflow"
+    }
+  ],
+  "workflow_a": "nosuch.oxoflow",
+  "workflow_b": "w1.oxoflow"
+}
+```
 
 ---
 

@@ -205,6 +205,11 @@ pub(crate) struct CompletionContext<'a> {
     /// reaches completion; here the breach is attached to the summary — the
     /// status stays `completed`/`failed` by the run's own counts, but the
     /// `cost_budget` detail makes the cap breach impossible to miss.
+    ///
+    /// Issue #1837: also carries the `on_unknown = "report"` unknown-accrual
+    /// residual (see [`oxo_flow_core::cost_budget::CostAccrual::reports_unknown_residual`]) — same
+    /// attachment, different (non-breach) console wording, selected by
+    /// [`oxo_flow_core::cost_budget::CostAccrual::must_stop`].
     pub cost_breach: Option<oxo_flow_core::cost_budget::CostAccrual>,
     pub json_summary: &'a mut RunJsonSummary,
 }
@@ -1036,25 +1041,42 @@ pub(crate) async fn handle_run_completion(ctx: CompletionContext<'_>) -> anyhow:
     // by the gate from the settled checkpoint) and say so loudly. The status
     // and exit contract stay governed by the run's own counts, mirroring the
     // cluster path's terminal-breach handling.
+    //
+    // Issue #1837: the same field also carries an `on_unknown = "report"`
+    // unknown-accrual residual — the run was allowed to continue and its
+    // final accrual is still unknown. That is not a breach (`must_stop()` is
+    // false), so it gets its own wording: the unbounded residual is surfaced
+    // in the summary and console instead of living only in the ledger.
     if let Some(accrual) = &ctx.cost_breach {
         ctx.json_summary
             .set_cost_budget(crate::commands::run::cost_budget_detail(accrual, &[]));
-        progress_narrate(
-            format_args!(
-                "\n{} the run finished while exceeding the declared [resource_budget] \
-                 max_cost cap: accrued {} against the cap of {} {} — every rule settled, \
-                 so nothing was killed, but the cap was breached (see the `cost_budget` \
-                 field of the --json summary).",
-                "Cost budget:".red().bold(),
-                accrual
-                    .accrued
-                    .map(|v| format!("{v:.6} {}", accrual.currency))
-                    .unwrap_or_else(|| "unknown".to_string()),
-                accrual.limit,
-                accrual.currency
-            ),
-            ctx.run_log,
-        );
+        if accrual.must_stop() {
+            progress_narrate(
+                format_args!(
+                    "\n{} the run finished while exceeding the declared [resource_budget] \
+                     max_cost cap: accrued {} against the cap of {} {} — every rule settled, \
+                     so nothing was killed, but the cap was breached (see the `cost_budget` \
+                     field of the --json summary).",
+                    "Cost budget:".red().bold(),
+                    accrual
+                        .accrued
+                        .map(|v| format!("{v:.6} {}", accrual.currency))
+                        .unwrap_or_else(|| "unknown".to_string()),
+                    accrual.limit,
+                    accrual.currency
+                ),
+                ctx.run_log,
+            );
+        } else {
+            progress_narrate(
+                format_args!(
+                    "\n{} {}",
+                    "Cost budget:".yellow().bold(),
+                    crate::commands::run::cost_residual_message(accrual)
+                ),
+                ctx.run_log,
+            );
+        }
     }
 
     // Issue #1625: runtime output_pattern instantiation can add W047

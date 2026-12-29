@@ -31,7 +31,7 @@ oxo-flow report [OPTIONS] [WORKFLOW]
 | `--format` | `-f` | 推断 | 输出格式：`html`、`json`、`md`、`pdf` 或 `pdf-command`。省略时依次从 `-o` 扩展名、第一条 `[report].format` 推断，否则为 `html` |
 | `--output` | `-o` | stdout | 输出文件路径（`-` 写入 stdout）。自动发现的运行默认为 `.oxo-flow/reports/report-<UTC timestamp>.<ext>`——扩展名跟随请求格式（`md`/`json`/`pdf`/`html`） |
 | `--checkpoint` | — | `.oxo-flow/checkpoint.json` | 用于执行指标的检查点文件路径 |
-| `--run` | — | — | `DIR`——先前运行的工作目录：自动发现其中的工作流和检查点。与显式 `WORKFLOW` 冲突 |
+| `--run` | — | — | `DIR`——先前运行的工作目录：自动发现其中的工作流和检查点。与显式 `WORKFLOW` 冲突（用法错误，退出 `1`） |
 | `--failed` | — | — | 以失败为重点的报告：失败诊断为第一节（仅在存在失败时） |
 | `--plan` | — | — | 仅模板报告——忽略执行数据（无需检查点，无“无检查点”警告） |
 | `--ai` | — | — | AI 结果解读——打印到 stderr，并作为明确标记的 AI 生成部分纳入报告 |
@@ -54,8 +54,10 @@ oxo-flow report [OPTIONS] [WORKFLOW]
 | 代码 | 含义 |
 |---|---|
 | `0` | 报告已生成（包括无检查点的仅模板报告；`--diff` 始终退出 0） |
-| `1` | 渲染/用法错误（例如不支持的格式、`--strict` 下多条 `[report].format`、`--diff` 缺少任一检查点、`--acct` 与 `--resource-ledger -f csv` 同用） |
+| `1` | 渲染/用法错误（例如不支持的格式、`--strict` 下多条 `[report].format`、`--diff` 缺少任一检查点、`--acct` 与 `--resource-ledger -f csv` 同用、`--resource-ledger` 与报告专用标志同用、`--run` 与显式 `WORKFLOW` 同用） |
 | `2` | 数据源不可用——`--strict` 下检查点缺失或配置模板渲染失败；`--resource-ledger` 找不到检查点且此前没有用法错误时（不支持的格式或 CSV + `--acct` 先以 1 退出；没有执行记录的账本并非空报告） |
+
+参数冲突属于普通用法错误（退出 `1`），因此误用命令的每种方式共用一个退出码，退出 `2` 保留给“数据源不可用”。唯一例外是 clap 级解析错误——未知选项、缺少参数值或参数值格式错误——它退出 `2`，stderr 给出 clap 诊断且不输出报告，与 [`run`](run.md#json-output) 和 [`status`](status.md#-json-error-contract) 的文档说明一致。
 
 通用 `run`/`dry-run` 退出码契约（0 成功、1 失败）见 [`run`](run.md#exit-codes)。
 
@@ -320,7 +322,7 @@ oxo-flow report --run results/experiment1 --resource-ledger -f json -o -
 oxo-flow report --run results/experiment1 --resource-ledger -f csv -o ledger.csv
 ```
 
-`-f json` 为默认；`-f csv`（或 `.csv` 输出扩展名）选择 CSV。其他 `-f` 值为用法错误——账本不是报告格式。`-o -` 写入 stdout；未给 `-o` 时文档也到 stdout（不同于渲染报告，绝不会自动写入 `.oxo-flow/reports/`）。`--resource-ledger` 与报告专用标志（`--ai`、`--plan`、`--failed`、`--r-data`、`--diff`、`--versions-yml`、`--list-sections`、`--list-templates`、`--init-template`）冲突。`--acct` 核对仅适用于 `-f json`：CSV 无法表示调度器总计、核对或冲突，因此组合为用法错误（退出 `1`），在读取导出前提出——绝不会以静默丢弃比较的干净表格冒充检查已执行。检查点缺失退出 `2`：账本描述已执行运行，因此“无执行记录”是数据源失败，不是空报告。
+`-f json` 为默认；`-f csv`（或 `.csv` 输出扩展名）选择 CSV。其他 `-f` 值为用法错误——账本不是报告格式。`-o -` 写入 stdout；未给 `-o` 时文档也到 stdout（不同于渲染报告，绝不会自动写入 `.oxo-flow/reports/`）。`--resource-ledger` 与报告专用标志（`--ai`、`--plan`、`--failed`、`--r-data`、`--diff`、`--versions-yml`、`--list-sections`、`--list-templates`、`--init-template`）冲突：与其中任一标志同用属于用法错误（退出 `1`），错误会点名冲突标志且不输出账本。`--acct` 核对仅适用于 `-f json`：CSV 无法表示调度器总计、核对或冲突，因此组合为用法错误（退出 `1`），在读取导出前提出——绝不会以静默丢弃比较的干净表格冒充检查已执行。检查点缺失退出 `2`：账本描述已执行运行，因此“无执行记录”是数据源失败，不是空报告。
 
 渲染前命令仍解析工作流文件（显式 `WORKFLOW`、`--run` 或目录发现），因为检查点靠它定位——裸复制的 `checkpoint.json` 若无可解析工作流尚无法渲染。运行目录不再包含工作流时，请传原工作流路径（及 `--checkpoint`）。
 
@@ -356,7 +358,8 @@ oxo-flow report --run results/experiment1 --resource-ledger -f csv -o ledger.csv
     "amount": 10.0,
     "currency": "USD",
     "cpu_second_rate": 0.0001,
-    "gb_second_rate": 0.00002
+    "gb_second_rate": 0.00002,
+    "on_unknown": "refuse"
   },
   "cost_accrual": {
     "currency": "USD",
@@ -367,6 +370,7 @@ oxo-flow report --run results/experiment1 --resource-ledger -f csv -o ledger.csv
     "gb_cost": 0.015456,
     "accrued": 0.585456,
     "unknown_rules": [],
+    "currency_mismatch": [],
     "method": "cpu_second_rate * cpu_seconds + gb_second_rate * (max_rss_bytes/1e9 * wall_time_secs)",
     "on_unknown": "refuse"
   },
@@ -420,8 +424,8 @@ oxo-flow report --run results/experiment1 --resource-ledger -f csv -o ledger.csv
 
 检查点工作流声明 `[resource_budget] max_cost` 表时，账本按操作者声明费率对自身记录指标计价，并向 JSON 文档增加两个对象（向 CSV 增加列组——见 [CSV 格式](#csv-format)）：
 
-- `budget` 复述声明：`amount`、`currency`、`cpu_second_rate` 和/或 `gb_second_rate`，以及 `on_unknown`。
-- `cost_accrual` 是推导结果：`currency`、`limit`（即 `amount`）、合计 `cpu_seconds` 和 `gb_seconds`、分费率贡献 `cpu_cost`/`gb_cost`、总计 `accrued`、`method`（稳定字符串，指明使用的费率）、`on_unknown` 和 `unknown_rules`——已执行规则中配置费率所需指标未报告者的名称。
+- `budget` 复述声明：`amount`、`currency`、`cpu_second_rate` 和/或 `gb_second_rate`（只回显实际声明的费率），以及 `on_unknown`——**生效**策略；工作流未设置时解析为默认值 `"refuse"`，因此账本与规划期（`dry-run`/`validate`）的 `budget` 对象报告同一份声明。
+- `cost_accrual` 是推导结果：`currency`、`limit`（即 `amount`）、合计 `cpu_seconds` 和 `gb_seconds`、分费率贡献 `cpu_cost`/`gb_cost`、总计 `accrued`、`unknown_rules`——已执行规则中配置费率所需指标未报告者的名称、`currency_mismatch`——自身报告 `cost.currency` 与预算币种不一致的已执行规则（始终失败关闭，绝不换算）——`method`（稳定字符串，指明使用的费率）和 `on_unknown`。未配置 `cpu_second_rate` 时 `cpu_seconds` 保持 `0.0`，未配置 `gb_second_rate` 时 `gb_seconds` 保持 `0.0`：该指标只服务于已配置的费率，因此这里的 `0.0` 表示“未计价”，绝非实测零。
 
 累计公式严格为：
 

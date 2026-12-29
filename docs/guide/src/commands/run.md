@@ -125,7 +125,11 @@ and was not interrupted; every other exit is `"failed"`. A run stopped by a `[re
 max_cost` cap reports the structured status `cost_budget_exceeded` in this
 summary; a run whose last settle breaches the cap with nothing left
 undispatched keeps its own `completed`/`failed` status and instead carries
-the `cost_budget` detail object with the final accrual (see
+the `cost_budget` detail object with the final accrual. A run that completed
+under `on_unknown = "report"` with an unknown accrual also carries the
+`cost_budget` detail — `accrued: null`, the offending `unknown_rules`,
+`on_unknown: "report"`, and `pending_ready: []` — so the unbounded residual
+is visible in the summary, not only in the ledger (see
 [Limit resource usage](#limit-resource-usage)).
 
 `results` follows one counting contract on the local and `run --profile`
@@ -547,8 +551,12 @@ run ends by its own counts and the summary carries the `cost_budget` detail
 instead of aborting. Because the ledger
 never reports a metric a rule did not produce, an accrual that depends on a
 missing metric is `null`, never `0`; the default `on_unknown = "refuse"` then
-fails closed, while `on_unknown = "report"` keeps running and reports the
-unbounded residual. A workflow with no `max_cost` behaves exactly as before.
+fails closed, while `on_unknown = "report"` keeps running and surfaces the
+unbounded residual in the run summary (`cost_budget` with `accrued: null`,
+`unknown_rules`, `on_unknown: "report"`, `pending_ready: []`), the console
+(a `Cost budget:` line naming the rules), and `report --resource-ledger`.
+A known accrual under the cap, and a workflow with no `max_cost`, attach no
+`cost_budget` detail and behave exactly as before.
 See [Resource budgets](../how-to/resource-tuning.md#resource-budgets).
 
 ### Local GPU capacity
@@ -863,8 +871,18 @@ master-key-sealed store rather than as `--arg` overrides.
     oxo-flow run pipeline.oxoflow --samplename S1
     Warning: override 'samplename' is not a declared [config] key and the
       workflow never references {config.samplename} — did you mean
-      'sample_name'? It changes nothing.
+      'sample_name'? No rule expands it, but the value is still recorded in
+      the run's config snapshot (and any lockfile), so changing or dropping
+      it later shows as config drift.
     ```
+
+    The warning is truthful about the bookkeeping: an undeclared override
+    enters the effective config, the checkpoint's `config_snapshot`, and a
+    `lock` config snapshot, so a later run without it reports `Config drift`
+    for that key (and a `run --locked` without it fails `LOCK-002`/`LOCK-003`).
+    Only keys the workflow never references get this warning — a key a rule
+    references as `{config.KEY}` is the documented escape hatch and stays
+    silent.
 
     The same heuristic powers `--rule` suggestions (`oxo-flow debug
     workflow.oxoflow --rule <typo>` lists the nearest rule names) and the
@@ -2728,7 +2746,7 @@ and [`test`](test.md#exit-codes).
 - A timeout of `0` means no timeout
 - Resource constraints (`threads`, `memory`) in rules are checked against available resources before execution
 - **Pre-flight budget check:** When `--max-threads`/`--max-memory` is explicitly set — or the workflow declares `[resource_budget] max_threads`/`max_memory` — the engine checks all rules *before* execution starts. Any rule whose requirements exceed the effective cap is reported immediately (fast-fail), preventing mid-pipeline failures. The workflow budget is a hard, versioned cap: it clamps a larger CLI request, a tighter CLI request still wins, and a silent CLI inherits it.
-- **Cost budget (`[resource_budget] max_cost`):** a workflow may declare a spend cap as `max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001 }`. The declaration itself is validated at load time — `validate` and `lock` reject a malformed budget (a zero or non-finite `amount`, a negative rate, no positive rate, or an unknown `on_unknown`) with the same message as `run`. Unlike the pre-flight caps above, enforcement is a **run-time** gate: cost accrues from the resource ledger as rules complete, and once accrued cost reaches `amount` — or accrual is unknown under the default `on_unknown = "refuse"` — the scheduler dispatches no new ready rules. In-flight rules settle honestly: they run to completion and are not killed or rolled back. When nothing remains in flight and rules are still pending, the run aborts with the structured status `cost_budget_exceeded` (checkpoint saved, message naming the method, the accrued amount or "unknown", the cap, and any unknown residual, non-zero exit); a latched stop outranks the DAG deadlock diagnosis, so a capped run whose remaining rules are blocked on a failed upstream is never mis-reported as "Deadlock detected". If the breach lands on the run's last settle (nothing left undispatched), the run ends by its own counts and the summary still carries the `cost_budget` detail — the breach is visible on both the local and the cluster path, and the cluster path never re-labels a later deadline/stall failure as a budget stop. Accrual depends on per-rule CPU-seconds and GB-seconds; a metric no rule reported makes the accrual `null`, never `0`. `on_unknown = "report"` keeps the run going and records the unbounded residual instead. A currency mismatch is always fail-closed. A workflow with no `max_cost` is unchanged. See [Resource budgets](../how-to/resource-tuning.md#resource-budgets).
+- **Cost budget (`[resource_budget] max_cost`):** a workflow may declare a spend cap as `max_cost = { amount = 10.0, currency = "USD", cpu_second_rate = 0.0001 }`. The declaration itself is validated at load time — `validate` and `lock` reject a malformed budget (a zero or non-finite `amount`, a negative rate, no positive rate, or an unknown `on_unknown`) with the same message as `run`. Unlike the pre-flight caps above, enforcement is a **run-time** gate: cost accrues from the resource ledger as rules complete, and once accrued cost reaches `amount` — or accrual is unknown under the default `on_unknown = "refuse"` — the scheduler dispatches no new ready rules. In-flight rules settle honestly: they run to completion and are not killed or rolled back. When nothing remains in flight and rules are still pending, the run aborts with the structured status `cost_budget_exceeded` (checkpoint saved, message naming the method, the accrued amount or "unknown", the cap, and any unknown residual, non-zero exit); a latched stop outranks the DAG deadlock diagnosis, so a capped run whose remaining rules are blocked on a failed upstream is never mis-reported as "Deadlock detected". If the breach lands on the run's last settle (nothing left undispatched), the run ends by its own counts and the summary still carries the `cost_budget` detail — the breach is visible on both the local and the cluster path, and the cluster path never re-labels a later deadline/stall failure as a budget stop. Accrual depends on per-rule CPU-seconds and GB-seconds; a metric no rule reported makes the accrual `null`, never `0`. `on_unknown = "report"` keeps the run going and surfaces the unbounded residual instead: the run summary carries `cost_budget` (`accrued: null`, `unknown_rules`, `on_unknown: "report"`, `pending_ready: []`), the console prints a `Cost budget:` line naming the offending rules, and `report --resource-ledger` shows the same accrual. A currency mismatch is always fail-closed. A workflow with no `max_cost` is unchanged. See [Resource budgets](../how-to/resource-tuning.md#resource-budgets).
 - **Backend preflight:** before any rule executes, every unique environment spec of the pending rules is validated once — a missing backend (`conda`, `mamba`, `pixi`, `docker`, `singularity`, `modules`) or an unresolvable HPC module (named in the failure) aborts the run with one collapsed entry per root cause and "no rules were run" (see [Backend preflight](#backend-preflight-fail-fast-on-a-missing-environment-backend)).
 - **Auto-detected capacity is soft:** Rules whose declared requests exceed the machine's detected threads/memory are not rejected — the declared request is the tool's upper bound (often an upstream HPC label), not a scheduling requirement. The engine warns and clamps the pool reservation, so an over-capacity rule runs alone (serialized) instead of blocking the workflow.
 - **CPU-oversubscription warning:** the engine compares each scheduled parallel wave's worst-case demand (`min(-j, wave width) × heaviest rule threads`, both clamped to the effective pool ceiling) with the detected CPUs and warns at ≥ 80 % — the analogue of the memory clamp warning. The estimate covers only the rules the run will execute (`-t`/`--module` filtering included). A ceiling that leaves headroom silences it; a cap at or above the host still warns. See [CPU Oversubscription Warning](../how-to/resource-tuning.md#cpu-oversubscription-warning).

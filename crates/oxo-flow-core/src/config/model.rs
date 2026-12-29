@@ -1996,7 +1996,7 @@ pub struct ExperimentControlPair {
     pub experiment_type: Option<String>,
 
     /// Arbitrary key-value metadata; each key is available as a wildcard.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub metadata: HashMap<String, String>,
 
     /// Optional gate condition (rule-`when` expression language, evaluated
@@ -2506,7 +2506,7 @@ pub struct SampleGroup {
     /// Sheet files (TSV/CSV) map every column other than `name`/`samples`
     /// into this table, so a `reads_layout` column fans out as `{reads_layout}`
     /// in paths/shell and `wildcard.reads_layout` in `when` (issue #283).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub metadata: HashMap<String, String>,
 }
 
@@ -3055,6 +3055,23 @@ pub struct WorkflowConfig {
     /// of truth for roundtrips.
     #[serde(default, skip_deserializing, skip_serializing)]
     pub config_meta: HashMap<String, ConfigDef>,
+
+    /// Authored `[config]` entries exactly as deserialized, before any
+    /// engine step rewrites them (declarative extraction, include merging,
+    /// `metadata_file` rows, sample/pair list injection, reference-derived
+    /// keys). `format_workflow` emits this snapshot so formatting
+    /// round-trips user-authored input instead of baking derived state into
+    /// the file (issues #1832, #1833). `None` for configs that were not
+    /// parsed from source (e.g. deserialized or built in memory).
+    #[serde(skip)]
+    pub(crate) authored_config: Option<BTreeMap<String, toml::Value>>,
+
+    /// Inline `[metadata]` rows exactly as authored (before `metadata_file`
+    /// rows are merged). `format_workflow` emits this snapshot so rows
+    /// loaded from an external file are never baked into the workflow
+    /// source (issue #1833).
+    #[serde(skip)]
+    pub(crate) authored_metadata: Option<BTreeMap<String, BTreeMap<String, String>>>,
 
     /// Config keys injected by the engine rather than written by the user:
     /// reference keyed-config values (`config.<name>` = output) and

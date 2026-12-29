@@ -1205,7 +1205,16 @@ fn cost_budget_accrues_over_executed_rules() {
     };
     let ledger =
         build_resource_ledger(&checkpoint(), None, None, None).with_cost_budget(Some(&budget));
-    assert_eq!(ledger.budget.as_ref().map(|b| b.amount), Some(100.0));
+    assert_eq!(
+        ledger.budget.as_ref().and_then(|b| b.get("amount")),
+        Some(&serde_json::json!(100.0))
+    );
+    // Issue #1839: the declaration echo resolves the effective policy —
+    // `on_unknown` is always named (`"refuse"` when undeclared).
+    assert_eq!(
+        ledger.budget.as_ref().and_then(|b| b.get("on_unknown")),
+        Some(&serde_json::json!("refuse"))
+    );
     let accrual = ledger.cost_accrual.as_ref().expect("accrual present");
     assert_eq!(accrual.cpu_seconds, 80.0);
     // 0.5 * 80 = 40; GB-seconds = 2.147483648*30 + 0.536870912*10 = 64.42450944

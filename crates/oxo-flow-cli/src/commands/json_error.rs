@@ -91,6 +91,10 @@ fn core_code(core: &oxo_flow_core::error::OxoFlowError) -> Option<&'static str> 
         OxoFlowError::Parse { .. } | OxoFlowError::Toml(_) | OxoFlowError::Config { .. } => {
             Some("PARSE")
         }
+        // Issue #1844: a checkpoint resolution/load failure is `CHECKPOINT`
+        // (the code `status --json` and `wait --json` already report), never
+        // `PARSE` — `PARSE` stays for workflow/config syntax problems.
+        OxoFlowError::Checkpoint { .. } => Some("CHECKPOINT"),
         _ => None,
     }
 }
@@ -137,6 +141,16 @@ mod tests {
         };
         assert_eq!(core_code_for(&config, "ERROR"), "PARSE");
         assert_eq!(code_for(&anyhow::Error::new(config), "ERROR"), "PARSE");
+
+        // Issue #1844: a checkpoint load/resolution failure is CHECKPOINT
+        // (wrapped in context or not), while Config stays PARSE.
+        let checkpoint = OxoFlowError::Checkpoint {
+            message: "failed to read checkpoint from x: No such file".into(),
+            path: Some(PathBuf::from("x")),
+        };
+        assert_eq!(core_code_for(&checkpoint, "ERROR"), "CHECKPOINT");
+        let wrapped = anyhow::Error::new(checkpoint).context("failed to load checkpoint");
+        assert_eq!(code_for(&wrapped, "ERROR"), "CHECKPOINT");
 
         let other = OxoFlowError::CycleDetected {
             details: "a -> b -> a".into(),

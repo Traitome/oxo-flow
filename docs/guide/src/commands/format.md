@@ -79,12 +79,23 @@ version = "0.1.0"
   keys in **sorted** order, so the same file always formats to the same
   bytes — the property `--check` relies on
 - Internal parse state is never emitted: declarative `[config]` entries
-  (`key = { default = …, … }`) roundtrip as themselves, not as a
-  `[config_meta]` section
-- The always-derived fan-out keys `config.paired_pairs_list` /
-  `config.paired_pairs_count` (injected by the parser from `[[pairs]]`)
-  are **not** emitted — they are re-derived at every parse, so
-  keeping them out is what makes `format` converge with `format --check`.
-  User-declared `samples_list` / `pairs_list` entries are preserved verbatim
+  (`key = { default = …, required = true, sensitive = true, … }`) roundtrip
+  as declarations with every field preserved (`default`, `required`, `help`,
+  `sensitive`, `type`, `choices`, `range`, `must_exist`) — never as a
+  `[config_meta]` section. Scalar defaults are normalized to strings, so a
+  formatted file whose source used `default = 4` carries `default = "4"`.
+  `sensitive = true`, `required` and the other validators therefore keep
+  applying after a format roundtrip. Keys the formatter emits as
+  `[config.<key>]` sub-tables are TOML-identical to inline tables and
+  reparse as the same declaration
+- Engine-injected keys are **not** emitted — they are re-derived at every
+  parse, so leaving them out is what makes `format` converge with
+  `format --check`: the fan-out lists `samples_list`, `samples_<group>`,
+  `pairs_list`, `paired_pairs_list`, `paired_pairs_count`, and the
+  reference-derived `config.<name>` values (`[[references]]` outputs and
+  `reference_dir` paths). Rows loaded from `metadata_file` are not
+  emitted either — only inline `[metadata.<id>]` rows are. User-declared
+  values (for example an authored `samples_list = "manual"`) are preserved
+  verbatim
 - Using `--check` is recommended for CI/CD pipelines to enforce style consistency
 - The file is re-serialized from the parsed configuration, so comments are not preserved

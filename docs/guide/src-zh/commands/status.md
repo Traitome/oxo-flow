@@ -278,12 +278,14 @@ Rule timings: (top 3, total 45.2s)
 }
 ```
 
-检查点解析/加载失败时 `code` 为 `CHECKPOINT`；消息携带与供人阅读的 stderr 报告相同的细节（包括将工作流文件当作检查点的错误）。因此使用方可在 `validate`、`lint`、`dry-run` 和 `status` 间解析同一种文档形状。
+检查点解析/加载失败时 `code` 为 `CHECKPOINT`；消息携带与供人阅读的 stderr 报告相同的细节（包括将工作流文件当作检查点的错误）。因此使用方可在 `validate`、`lint`、`dry-run`、`resume` 和 `status` 间解析同一种文档形状；对无法加载的检查点，[`resume --json`](resume.md#json-output) 报告与 `status` 相同的 `CHECKPOINT` 码。
 
 **零字节或仅空白**检查点会以相同 `CHECKPOINT` 信封被拒绝，而不是报告 `Completed: 0` 并退出 0——它不是“完成了零个工作”的运行，而是尚无运行写入状态的文件。措辞与 [`wait`](wait.md) **逐字**共享（同一句子，无命令前缀）：`the checkpoint at '…' is empty — no run has
 written its state there`（`wait` 保持其文档规定的 no-run 退出码 `4`；`status` 退出 `1`）。
 
 读取本身先 stat 且大小受限（`OXO_FLOW_CHECKPOINT_MAX_BYTES`，默认 64 MiB）：路径存在但不是普通文件（FIFO、套接字或设备——打开无写入者的 FIFO 会永久阻塞）时会在打开前拒绝，超过上限的普通文件会在错误中指出其大小和上限——每种都是 `CHECKPOINT` 错误，绝不会挂起或一次读入整个文件。
+
+**clap 级参数错误退出 `2`**，而非 `1`：未知选项、缺少参数值，或约束冲突（例如 `--limit` 不带 `--timing`）会在命令运行前被 clap 拒绝——stderr 给出 clap 诊断，stdout 为空（无 JSON 文档；没有已解析的命令可报告），退出码为 `2`，与 [`run`](run.md#exit-codes) 的约定一致。解析之后的每个检查点级失败（缺失、不可读、格式错误或为空）仍退出 `1`——使用 `--json` 时为上述失败信封。
 
 ---
 

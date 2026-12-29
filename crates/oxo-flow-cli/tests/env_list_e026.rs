@@ -134,6 +134,71 @@ fn multi_backend_without_prefer_fails_closed_in_text_and_json() {
     assert_json_e026(&json, &wf, &["multiple backends", "prefer", "align"]);
 }
 
+/// Issue #1842: the E026 remediation phrase appears exactly once in every
+/// renderer (`env list` human + JSON, `dry-run` gate, `validate --json`).
+#[test]
+fn e026_remediation_phrase_is_rendered_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = write(
+        dir.path(),
+        "ambiguous.oxoflow",
+        &single_rule_workflow(r#"conda = "bioconda::samtools=1.21", docker = "ubuntu:22.04""#),
+    );
+    let remedy = "add `prefer = [\"conda\", \"docker\"]` naming the backends in priority order, or declare a single backend";
+
+    let text = run(&["env", "list", &wf], dir.path(), &[]);
+    let err = stderr(&text);
+    assert_eq!(
+        err.matches(remedy).count(),
+        1,
+        "human env list must render the remediation once: {err}"
+    );
+
+    let json = run(&["env", "list", &wf, "--json"], dir.path(), &[]);
+    let doc: Value = serde_json::from_str(&stdout(&json)).unwrap();
+    let message = doc["errors"][0]["message"].as_str().unwrap_or_default();
+    assert_eq!(
+        message.matches(remedy).count(),
+        1,
+        "JSON env list must render the remediation once: {message}"
+    );
+
+    let dry = run(&["dry-run", &wf], dir.path(), &[]);
+    let err = stderr(&dry);
+    assert_eq!(
+        err.matches(remedy).count(),
+        1,
+        "dry-run E026 gate must render the remediation once: {err}"
+    );
+
+    // `validate` keeps its split shape: message without the suggestion, and
+    // the suggestion once in the `hint` field.
+    let validate = run(&["validate", "--json", &wf], dir.path(), &[]);
+    let v: Value = serde_json::from_str(&stdout(&validate)).unwrap();
+    let e026 = v["errors"]
+        .as_array()
+        .and_then(|errors| errors.iter().find(|e| e["code"] == "E026"))
+        .expect("validate --json reports E026");
+    assert_eq!(
+        e026["message"]
+            .as_str()
+            .unwrap_or_default()
+            .matches(remedy)
+            .count(),
+        0,
+        "validate message must not embed the suggestion: {e026}"
+    );
+    assert_eq!(
+        e026["suggestion"]
+            .as_str()
+            .unwrap_or_default()
+            .matches(remedy)
+            .count(),
+        1,
+        "validate suggestion must carry the suggestion once: {e026}"
+    );
+}
+
 #[test]
 fn invalid_prefer_forms_fail_closed_in_text_and_json() {
     let cases = [

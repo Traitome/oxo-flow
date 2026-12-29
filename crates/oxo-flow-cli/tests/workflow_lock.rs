@@ -246,13 +246,23 @@ shell = "echo main"
     );
 }
 
-// 7. An unparsable workflow is a usage error (exit 4), not drift.
+// 7. An unparsable workflow is a usage error (exit 4), not drift. The message
+// carries the full cause chain, not only the outer "failed to load" context
+// (issue #1836).
 #[test]
 fn lock_check_unparsable_workflow_exits_4() {
     let dir = tempfile::tempdir().unwrap();
     write(dir.path(), "wf.oxoflow", "this is not TOML [");
     let (code, _stdout, stderr) = run_in(dir.path(), &["lock", "--check", "wf.oxoflow"]);
     assert_eq!(code, 4, "usage/parse errors exit 4: {stderr}");
+    assert!(
+        stderr.contains("failed to load"),
+        "the outer context names the load step: {stderr}"
+    );
+    assert!(
+        stderr.contains("parse error") || stderr.contains("TOML"),
+        "the cause chain names the parse failure: {stderr}"
+    );
 }
 
 // 8. `run --locked` with a valid lock executes and records the digest.

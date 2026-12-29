@@ -196,7 +196,8 @@ fn resume_without_json_stdout_empty() {
 }
 
 /// A malformed checkpoint under `--json` fails non-zero and still emits the
-/// shared structured error envelope rather than empty stdout.
+/// shared structured error envelope rather than empty stdout. The code is
+/// `CHECKPOINT` (issue #1844), the same code `status --json` reports.
 #[test]
 fn resume_json_malformed_checkpoint_error_envelope() {
     let dir = tempfile::tempdir().unwrap();
@@ -215,12 +216,69 @@ fn resume_json_malformed_checkpoint_error_envelope() {
         doc["errors"].is_array(),
         "errors envelope missing:\n{stdout}"
     );
-    assert!(
-        doc["errors"][0]["code"].is_string(),
-        "errors[0].code missing:\n{stdout}"
+    assert_eq!(
+        doc["errors"][0]["code"], "CHECKPOINT",
+        "a malformed checkpoint must report CHECKPOINT, not PARSE:\n{stdout}"
     );
     assert!(
         doc["errors"][0]["message"].is_string(),
         "errors[0].message missing:\n{stdout}"
+    );
+}
+
+/// Issue #1844: a missing checkpoint under `resume --json` reports
+/// `CHECKPOINT` — the same `errors[0].code` that `status --json` emits for
+/// the identical path — instead of `PARSE`.
+#[test]
+fn resume_json_missing_checkpoint_reports_checkpoint_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("absent.json");
+    let missing_str = missing.to_str().unwrap();
+
+    let (ok, stdout, _stderr) = run_cli(dir.path(), &["resume", missing_str, "--json"]);
+    assert!(!ok, "a missing checkpoint must exit non-zero");
+    let resume_doc: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("resume stdout is not JSON ({e}):\n{stdout}"));
+    assert_eq!(resume_doc["command"], "resume");
+    assert_eq!(
+        resume_doc["errors"][0]["code"], "CHECKPOINT",
+        "a missing checkpoint must report CHECKPOINT:\n{stdout}"
+    );
+    assert_eq!(
+        resume_doc["checkpoint"], missing_str,
+        "the envelope names the checkpoint path:\n{stdout}"
+    );
+
+    let (ok, status_stdout, _stderr) = run_cli(dir.path(), &["status", missing_str, "--json"]);
+    assert!(!ok, "status --json must also exit non-zero");
+    let status_doc: serde_json::Value = serde_json::from_str(&status_stdout)
+        .unwrap_or_else(|e| panic!("status stdout is not JSON ({e}):\n{status_stdout}"));
+    assert_eq!(
+        resume_doc["errors"][0]["code"], status_doc["errors"][0]["code"],
+        "resume and status must agree on errors[0].code for the same missing checkpoint"
+    );
+}
+
+/// Issue #1844: a workflow file passed where a checkpoint belongs keeps the
+/// `CHECKPOINT` code (and the workflow-file hint), not `PARSE`.
+#[test]
+fn resume_json_workflow_file_as_checkpoint_reports_checkpoint_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = dir.path().join("w.oxoflow");
+    std::fs::write(&wf, TWO_STEP).unwrap();
+
+    let (ok, stdout, _stderr) = run_cli(dir.path(), &["resume", "w.oxoflow", "--json"]);
+    assert!(!ok, "a workflow file is not a checkpoint");
+    let doc: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}):\n{stdout}"));
+    assert_eq!(doc["command"], "resume");
+    assert_eq!(
+        doc["errors"][0]["code"], "CHECKPOINT",
+        "the workflow-file-as-checkpoint mistake must stay CHECKPOINT:\n{stdout}"
+    );
+    let message = doc["errors"][0]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("appears to be a workflow file"),
+        "the message must keep the workflow-file hint:\n{stdout}"
     );
 }

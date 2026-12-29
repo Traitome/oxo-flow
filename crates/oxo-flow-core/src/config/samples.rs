@@ -177,22 +177,7 @@ impl WorkflowConfig {
             toml::Value::String(pair_ids.join(",")),
         );
         // Keep the paired subset (#881) in sync with the surviving pairs.
-        let mut paired_ids: Vec<String> = self
-            .pairs
-            .iter()
-            .filter(|p| p.control.as_deref().is_some_and(|c| !c.is_empty()))
-            .map(|p| p.pair_id.clone())
-            .collect();
-        paired_ids.sort();
-        paired_ids.dedup();
-        self.config.insert(
-            "paired_pairs_list".to_string(),
-            toml::Value::String(paired_ids.join(",")),
-        );
-        self.config.insert(
-            "paired_pairs_count".to_string(),
-            toml::Value::Integer(paired_ids.len() as i64),
-        );
+        self.sync_paired_pairs_config();
         self.config.insert(
             "samples_list".to_string(),
             toml::Value::String(kept.join(",")),
@@ -682,22 +667,7 @@ impl WorkflowConfig {
             toml::Value::String(pair_ids.join(",")),
         );
         // Keep the paired subset (#881) in sync with the surviving pairs.
-        let mut paired_ids: Vec<String> = self
-            .pairs
-            .iter()
-            .filter(|p| p.control.as_deref().is_some_and(|c| !c.is_empty()))
-            .map(|p| p.pair_id.clone())
-            .collect();
-        paired_ids.sort();
-        paired_ids.dedup();
-        self.config.insert(
-            "paired_pairs_list".to_string(),
-            toml::Value::String(paired_ids.join(",")),
-        );
-        self.config.insert(
-            "paired_pairs_count".to_string(),
-            toml::Value::Integer(paired_ids.len() as i64),
-        );
+        self.sync_paired_pairs_config();
 
         Ok(final_samples)
     }

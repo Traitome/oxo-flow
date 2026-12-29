@@ -676,7 +676,11 @@ pub async fn validate_command(
 }
 
 pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool) -> Result<()> {
-    print_banner();
+    // `--json` owns stderr too (issue #1834): no banner, no AI narrative,
+    // no human diagnostics — only the JSON document on stdout.
+    if !json {
+        print_banner();
+    }
 
     // AI: auto-detect from workflow [ai] or explicit --ai flag. Suppressed
     // under --json (#539): same contract as validate.
@@ -705,6 +709,7 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
                         "rule": serde_json::Value::Null,
                         "suggestion": serde_json::Value::Null,
                     }],
+                    "metadata": [],
                     "error_count": 1,
                     "warning_count": 0,
                     "info_count": 0,
@@ -728,6 +733,11 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
         }
     };
 
+    // Metadata contract (issue #1368, #1834): lint evaluates it exactly like
+    // validate — the findings live in the dedicated `metadata` array/block
+    // and count into the error/warning totals (so `Summary`, `passed`, exit
+    // status and `--strict` stay truthful).
+    let metadata_report = config.metadata_contract_report();
     let validation = oxo_flow_core::format::validate_format(&config);
     let lint_diags = oxo_flow_core::format::lint_format(&config, workflow.parent());
 
@@ -771,19 +781,18 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
         .chain(schema_diags.iter())
         .chain(secret_diags.iter())
     {
+        match d.severity {
+            oxo_flow_core::format::Severity::Error => error_count += 1,
+            oxo_flow_core::format::Severity::Warning => warning_count += 1,
+            oxo_flow_core::format::Severity::Info => info_count += 1,
+        }
+        if json {
+            continue;
+        }
         let prefix = match d.severity {
-            oxo_flow_core::format::Severity::Error => {
-                error_count += 1;
-                "error".red().bold().to_string()
-            }
-            oxo_flow_core::format::Severity::Warning => {
-                warning_count += 1;
-                "warning".yellow().bold().to_string()
-            }
-            oxo_flow_core::format::Severity::Info => {
-                info_count += 1;
-                "info".blue().to_string()
-            }
+            oxo_flow_core::format::Severity::Error => "error".red().bold().to_string(),
+            oxo_flow_core::format::Severity::Warning => "warning".yellow().bold().to_string(),
+            oxo_flow_core::format::Severity::Info => "info".blue().to_string(),
         };
         eprint!("  {} [{}]: {}", prefix, d.code, d.message);
         if let Some(ref rule) = d.rule {
@@ -800,16 +809,10 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
             eprintln!("    coercion: {}", coercion);
         }
     }
+    error_count += metadata_report.error_count;
+    warning_count += metadata_report.warning_count;
 
-    eprintln!(
-        "\n{} {}, {}, {}",
-        "Summary:".bold(),
-        plural(error_count, "error", "errors"),
-        plural(warning_count, "warning", "warnings"),
-        plural(info_count, "info", "info")
-    );
-
-    // JSON output mode
+    // JSON output mode: only the document is written (issue #1834).
     if json {
         let diagnostics: Vec<serde_json::Value> = validation
             .diagnostics
@@ -825,6 +828,7 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
             "workflow": workflow.display().to_string(),
             "strict": strict,
             "diagnostics": diagnostics,
+            "metadata": metadata_findings_json(&metadata_report.findings),
             "error_count": error_count,
             "warning_count": warning_count,
             "info_count": info_count,
@@ -842,6 +846,17 @@ pub async fn lint_command(workflow: PathBuf, strict: bool, json: bool, ai: bool)
         }
         return Ok(());
     }
+
+    // Human mode: metadata findings print one line each, like validate.
+    print_metadata_findings(&metadata_report.findings);
+
+    eprintln!(
+        "\n{} {}, {}, {}",
+        "Summary:".bold(),
+        plural(error_count, "error", "errors"),
+        plural(warning_count, "warning", "warnings"),
+        plural(info_count, "info", "info")
+    );
 
     if error_count > 0 || (strict && warning_count > 0) {
         anyhow::bail!(
@@ -1069,12 +1084,11 @@ pub fn touch_command(
     // Config overrides first: rules may branch on {config.*} before the
     // engine ever expands wildcards (issue #432). Parsing/validation reuses
     // the exact `run`/`dry-run` machinery so `touch` and `run` agree on
-    // what an override means.
-    let declared_config_keys: std::collections::HashSet<String> =
-        config.config_meta.keys().cloned().collect();
-    let cli_arg_values = super::run::parse_cli_overrides(cli_args, &declared_config_keys, "touch")?;
-    super::run::apply_cli_overrides(&mut config, &cli_arg_values)?;
-    super::run::warn_unknown_override_keys(&cli_arg_values, &declared_config_keys, &workflow);
+    // what an override means — `config.config` holds both plain values
+    // (`key = "v"`) and declarative entries (`key = { default = ... }`), so
+    // the space form `--KEY VALUE` works for every declared key exactly as
+    // it does under `run` (issue #1845).
+    super::run::apply_cli_override_phase(&mut config, &workflow, cli_args, "touch")?;
 
     config.apply_defaults();
     // Expand wildcards so output patterns are concrete paths
@@ -2159,7 +2173,8 @@ shell = "touch {output[0]}"
     #[test]
     fn test_touch_unknown_flag_is_command_aware() {
         // A run-only flag must be rejected with a touch-aware message
-        // (issue #430 contract shared via parse_cli_overrides).
+        // (issue #430 contract shared via parse_cli_overrides; issue #1845
+        // classifies it against touch's own flag set first).
         let fragment = r#"
 [workflow]
 name = "touch-flag"
@@ -2175,14 +2190,18 @@ shell = "touch a.txt"
 
         let assert = Command::cargo_bin("oxo-flow")
             .unwrap()
-            .args(["touch", file.path().to_str().unwrap(), "--force"])
+            .args(["touch", file.path().to_str().unwrap(), "--provenance"])
             .assert()
             .failure();
 
         let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
         assert!(
-            stderr.contains("touch"),
-            "flag error must name the touch command, got: {stderr}"
+            stderr.contains("is a run flag and is not supported by touch"),
+            "a run-only flag must name the touch command, got: {stderr}"
+        );
+        assert!(
+            stderr.contains("oxo-flow touch <workflow.oxoflow> --rule <RULES>"),
+            "the ordering example must use a touch flag, got: {stderr}"
         );
     }
 }

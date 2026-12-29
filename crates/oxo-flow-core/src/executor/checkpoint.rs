@@ -2458,8 +2458,9 @@ impl CheckpointState {
     /// Deserialize a checkpoint state from a JSON string.
     #[must_use = "deserialization returns a Result that must be used"]
     pub fn from_json(json: &str) -> Result<Self> {
-        serde_json::from_str(json).map_err(|e| OxoFlowError::Config {
+        serde_json::from_str(json).map_err(|e| OxoFlowError::Checkpoint {
             message: format!("failed to deserialize checkpoint: {e}"),
+            path: None,
         })
     }
 
@@ -2599,10 +2600,13 @@ impl CheckpointState {
 
     /// Load checkpoint state from a file.
     ///
-    /// A stat-first gate (issue #1520 OPT-05) runs before any read:
+    /// A stat-first gate (issue #1520 OPT-05) runs before any read. Every
+    /// failure is a typed [`OxoFlowError::Checkpoint`] (issue #1844) so a
+    /// consumer can tell a checkpoint problem from a workflow config/parse
+    /// error:
     ///
     /// - A path that does not exist keeps the historical contract — the read
-    ///   fails and the error is mapped to [`OxoFlowError::Config`].
+    ///   fails.
     /// - A path that exists but is **not a regular file** (FIFO, socket,
     ///   device, directory) is rejected with a typed error *without opening
     ///   it*: `File::open` on a writer-less FIFO blocks forever, which is the
@@ -2675,12 +2679,13 @@ impl CheckpointState {
                     path = %path.display(),
                     "refusing to read a symlinked checkpoint path (the web server reads a tenant-writable workdir)"
                 );
-                return Err(OxoFlowError::Config {
+                return Err(OxoFlowError::Checkpoint {
                     message: format!(
                         "checkpoint path {} is a symlink; refusing to read it through the \
                          link (tenant-writable workdir)",
                         path.display()
                     ),
+                    path: Some(path.to_path_buf()),
                 });
             }
             Ok(meta) if !meta.is_file() => {
@@ -2688,12 +2693,13 @@ impl CheckpointState {
                     path = %path.display(),
                     "refusing to read a non-regular checkpoint path (FIFO/socket/device can block forever)"
                 );
-                return Err(OxoFlowError::Config {
+                return Err(OxoFlowError::Checkpoint {
                     message: format!(
                         "checkpoint path {} is not a regular file; refusing to read \
                          (FIFO/socket/device can block forever)",
                         path.display()
                     ),
+                    path: Some(path.to_path_buf()),
                 });
             }
             Ok(meta) => {
@@ -2705,21 +2711,23 @@ impl CheckpointState {
                         cap_bytes = max_bytes,
                         "refusing to read an oversized checkpoint file"
                     );
-                    return Err(OxoFlowError::Config {
+                    return Err(OxoFlowError::Checkpoint {
                         message: format!(
                             "checkpoint file {} is {size} bytes, which exceeds the {max_bytes}-byte \
                              read cap; raise or clear {CHECKPOINT_MAX_BYTES_ENV} to allow larger \
                              checkpoints",
                             path.display()
                         ),
+                        path: Some(path.to_path_buf()),
                     });
                 }
             }
         }
         let json = match policy {
             CheckpointReadPolicy::FollowSymlinks => {
-                std::fs::read_to_string(path).map_err(|e| OxoFlowError::Config {
+                std::fs::read_to_string(path).map_err(|e| OxoFlowError::Checkpoint {
                     message: format!("failed to read checkpoint from {}: {e}", path.display()),
+                    path: Some(path.to_path_buf()),
                 })?
             }
             CheckpointReadPolicy::RefuseSymlinks => {
@@ -2728,20 +2736,24 @@ impl CheckpointState {
                 crate::result::open_read_nofollow(path)
                     .and_then(|mut file| file.read_to_string(&mut text))
                     .map(|_| text)
-                    .map_err(|e| OxoFlowError::Config {
+                    .map_err(|e| OxoFlowError::Checkpoint {
                         message: format!("failed to read checkpoint from {}: {e}", path.display()),
+                        path: Some(path.to_path_buf()),
                     })?
             }
         };
         if json.trim().is_empty() {
             return Ok(Self::default());
         }
-        Self::from_json(&json).map_err(|e| OxoFlowError::Config {
+        // The same `serde_json` decode as `from_json`, with the path named
+        // in the message and the typed error (issue #1844) so a consumer
+        // can tell a checkpoint failure from a workflow parse error.
+        serde_json::from_str(&json).map_err(|e| OxoFlowError::Checkpoint {
             message: format!(
-                "failed to deserialize checkpoint from {}: {}",
-                path.display(),
-                e
+                "failed to deserialize checkpoint from {}: {e}",
+                path.display()
             ),
+            path: Some(path.to_path_buf()),
         })
     }
 
@@ -5835,8 +5847,8 @@ mod tests {
     #[test]
     fn load_from_file_preserves_missing_and_valid_contracts() {
         // issue #1520 OPT-05: the gate must not change the historical contract.
-        // A missing path still fails the read (Config error); a valid regular
-        // file still loads.
+        // A missing path still fails the read (a Checkpoint error, #1844); a
+        // valid regular file still loads.
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("absent.json");
         assert!(
@@ -5850,6 +5862,75 @@ mod tests {
         ck.save_to_file(&path).unwrap();
         let loaded = CheckpointState::load_from_file(&path).unwrap();
         assert!(loaded.completed_rules.contains("rule_x"));
+    }
+
+    /// Issue #1844: every checkpoint load failure is the typed
+    /// [`OxoFlowError::Checkpoint`] variant (never `Config`), so a CLI
+    /// `--json` consumer can tell a checkpoint problem from a workflow
+    /// parse/config error (`CHECKPOINT` vs `PARSE`).
+    #[test]
+    fn load_failures_are_the_typed_checkpoint_error() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let missing = dir.path().join("absent.json");
+        let err =
+            CheckpointState::load_from_file(&missing).expect_err("a missing checkpoint must error");
+        assert!(
+            matches!(err, OxoFlowError::Checkpoint { path: Some(ref p), .. } if p == &missing),
+            "missing checkpoint must be Checkpoint{{path: Some(_)}}: {err:?}"
+        );
+
+        let malformed = dir.path().join("malformed.json");
+        write_file(dir.path(), "malformed.json", "{ this is not valid json");
+        let err = CheckpointState::load_from_file(&malformed)
+            .expect_err("a malformed checkpoint must error");
+        assert!(
+            matches!(err, OxoFlowError::Checkpoint { path: Some(ref p), ref message } if p == &malformed && message.contains("failed to deserialize checkpoint from")),
+            "malformed checkpoint must be Checkpoint{{path: Some(_)}}: {err:?}"
+        );
+
+        let from_json =
+            CheckpointState::from_json("{ not json").expect_err("from_json on bad JSON must error");
+        assert!(
+            matches!(from_json, OxoFlowError::Checkpoint { path: None, .. }),
+            "from_json failure must be Checkpoint{{path: None}}: {from_json:?}"
+        );
+
+        let oversized = dir.path().join("oversized.json");
+        write_file(dir.path(), "oversized.json", "0123456789");
+        let err = CheckpointState::load_from_file_with_cap(&oversized, 4)
+            .expect_err("oversized checkpoint must error");
+        assert!(
+            matches!(err, OxoFlowError::Checkpoint { .. }),
+            "oversized checkpoint must be Checkpoint: {err:?}"
+        );
+
+        #[cfg(unix)]
+        {
+            let fifo = dir.path().join("fifo.json");
+            let status = std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .expect("mkfifo must exist on unix");
+            assert!(status.success(), "mkfifo failed");
+            let err = CheckpointState::load_from_file(&fifo)
+                .expect_err("a FIFO must be rejected, not opened");
+            assert!(
+                matches!(err, OxoFlowError::Checkpoint { .. }),
+                "FIFO checkpoint must be Checkpoint: {err:?}"
+            );
+
+            let target = dir.path().join("target.json");
+            CheckpointState::new().save_to_file(&target).unwrap();
+            let link = dir.path().join("link.json");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let err = CheckpointState::load_from_file_nofollow(&link)
+                .expect_err("a symlinked checkpoint must be refused");
+            assert!(
+                matches!(err, OxoFlowError::Checkpoint { .. }),
+                "symlink refusal must be Checkpoint: {err:?}"
+            );
+        }
     }
 
     /// Any leftover `*.tmp` sibling (staged names are unique per call now,

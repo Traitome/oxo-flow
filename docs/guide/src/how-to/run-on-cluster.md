@@ -1170,7 +1170,10 @@ failed/blocked summary and counter line with the records settled before the
 halt, and emits those counts in `--json`. A run whose last submitted
 jobs breach the cap with nothing left to submit keeps its own
 `completed`/`failed` verdict and carries the `cost_budget` detail in the
-`--json` summary (see
+`--json` summary, and a run that completes under `on_unknown = "report"`
+with an unknown accrual carries the same `cost_budget` detail
+(`accrued: null`, `pending_ready: []`) plus a `Cost budget:` console line
+naming the offending rules (see
 [Resource Budgets](../how-to/resource-tuning.md#cost-budgets-max_cost)
 and [`report` → Cost accrual](../commands/report.md#cost-accrual)). The
 `max_threads`/`max_memory`/`max_jobs` caps keep their separate pre-submit

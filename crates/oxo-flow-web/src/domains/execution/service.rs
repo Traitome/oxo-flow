@@ -283,9 +283,18 @@ pub fn metadata_findings_detail(findings: &[oxo_flow_core::config::MetadataFindi
 /// `rules`, and leaving the directives in would re-resolve — and
 /// re-fetch — them on every reload. Engine-internal state is
 /// `#[serde(skip)]` on [`WorkflowConfig`], so the output re-parses cleanly.
+///
+/// The engine-computed `config.paired_pairs_list` / `config.paired_pairs_count`
+/// keys (#881) are removed from the serialized `[config]`: declaring them in
+/// `[config]` is rejected at load (issue #1838), and the reload re-derives
+/// both from the serialized `[[pairs]]` (`sync_paired_pairs_config`). The
+/// `[config]` table itself is dropped when no other key remains.
 pub fn resolved_snapshot_toml(wf: &WorkflowConfig) -> Result<String, String> {
     let mut effective = wf.clone();
     effective.includes.clear();
+    for (key, _) in oxo_flow_core::config::ENGINE_PAIRED_CONFIG_KEYS {
+        effective.config.remove(key);
+    }
     toml::to_string(&effective).map_err(|e| format!("serialize resolved workflow: {e}"))
 }
 
@@ -1611,5 +1620,72 @@ mod run_list_item_tests {
             ..open
         };
         assert_eq!(run_row_to_list_item(&skewed)["duration_secs"], 0);
+    }
+
+    /// Issue #1838 regression: `resolved_snapshot_toml` must omit the two
+    /// engine-computed paired-pair keys (a user `[config]` declaration is
+    /// rejected at load) so the snapshot reparses cleanly, while every
+    /// other `[config]` entry — including the `[config]` table itself when
+    /// nothing else remains — is preserved.
+    #[test]
+    fn resolved_snapshot_omits_engine_paired_keys_only() {
+        let toml = r#"
+[workflow]
+name = "pairs"
+version = "1.0.0"
+
+[config]
+data = "raw"
+
+[[pairs]]
+pair_id = "P1"
+experiment = "T1"
+control = "N1"
+
+[[rules]]
+name = "step1"
+output = ["a.txt"]
+shell = "echo {config.data} {config.paired_pairs_list} {config.paired_pairs_count}"
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pairs.oxoflow");
+        std::fs::write(&path, toml).unwrap();
+        let wf = WorkflowConfig::from_file(&path).unwrap();
+        assert!(wf.config.contains_key("paired_pairs_list"));
+        let snapshot = resolved_snapshot_toml(&wf).expect("snapshot serializes");
+        let doc: toml::Value = toml::from_str(&snapshot).expect("snapshot is TOML");
+        let cfg = doc
+            .get("config")
+            .and_then(toml::Value::as_table)
+            .expect("[config] survives for the user key");
+        assert!(!cfg.contains_key("paired_pairs_list"), "{snapshot}");
+        assert!(!cfg.contains_key("paired_pairs_count"), "{snapshot}");
+        assert_eq!(
+            cfg.get("data").and_then(toml::Value::as_str),
+            Some("raw"),
+            "user config keys survive: {snapshot}"
+        );
+        let reparsed = WorkflowConfig::parse(&snapshot).expect("snapshot reparses");
+        assert_eq!(
+            reparsed.config.get("data").and_then(toml::Value::as_str),
+            Some("raw")
+        );
+        assert_eq!(reparsed.pairs.len(), 1, "pairs are persisted: {snapshot}");
+
+        // Without a user-declared key, the remaining [config] table holds
+        // only the other engine-injected lists and never the paired keys.
+        let minimal = toml.replace("[config]\ndata = \"raw\"\n\n", "");
+        let path2 = dir.path().join("minimal.oxoflow");
+        std::fs::write(&path2, minimal).unwrap();
+        let wf2 = WorkflowConfig::from_file(&path2).unwrap();
+        let snapshot2 = resolved_snapshot_toml(&wf2).expect("snapshot serializes");
+        let doc2: toml::Value = toml::from_str(&snapshot2).expect("snapshot is TOML");
+        let cfg2 = doc2
+            .get("config")
+            .and_then(toml::Value::as_table)
+            .expect("[config] survives for the injected sample lists");
+        assert!(!cfg2.contains_key("paired_pairs_list"), "{snapshot2}");
+        assert!(!cfg2.contains_key("paired_pairs_count"), "{snapshot2}");
+        WorkflowConfig::parse(&snapshot2).expect("snapshot reparses");
     }
 }

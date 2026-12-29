@@ -526,11 +526,13 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
         .resource_budget
         .as_ref()
         .and_then(|b| b.max_cost.clone());
-    // The most recent latched stop (review F3): the gate recomputes the
-    // accrual every round from the checkpoint, so when the run ends with
-    // every rule terminal and this holds, the run completed (or failed by
-    // its own counts) WHILE over the declared cap — `handle_run_completion`
-    // attaches the detail so a terminal breach is never silent.
+    // The most recent terminal cost outcome (review F3, issue #1837): the
+    // gate recomputes the accrual every round from the checkpoint, so when
+    // the run ends with every rule terminal and this holds, the run either
+    // completed (or failed by its own counts) WHILE over the declared cap, or
+    // ran to completion under `on_unknown = "report"` with an unknown accrual
+    // — `handle_run_completion` attaches the detail (and tells the two apart
+    // by `must_stop()`) so neither outcome is silent.
     let mut cost_breach: Option<oxo_flow_core::cost_budget::CostAccrual> = None;
 
     // OPT-03 stage 2 (issue #1520): terminal records persist through the
@@ -754,8 +756,12 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 // must-stop — a retry replaced a failed rule's recorded
                 // metrics, or an unknown metric resolved — must clear an
                 // earlier round's marker, or a run that completed under cap
-                // would report a stale breach (review finding 1).
-                cost_breach = None;
+                // would report a stale breach (review finding 1). The one
+                // non-stop outcome that is kept is the `on_unknown = "report"`
+                // unknown residual (issue #1837): the run continues, and
+                // `handle_run_completion` surfaces it in the summary and
+                // console instead of leaving it to the ledger alone.
+                cost_breach = accrual.reports_unknown_residual().then(|| accrual.clone());
             }
         }
 

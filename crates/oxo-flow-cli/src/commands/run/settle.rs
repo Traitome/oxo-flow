@@ -67,6 +67,21 @@ pub(crate) fn cost_budget_abort_message(
     message
 }
 
+/// The human residual message for an `on_unknown = "report"` unknown accrual
+/// (issue #1837): the run was allowed to continue, so this is a report, not an
+/// abort. Shared by the local completion path and the cluster path so both
+/// surfaces say the same thing.
+pub(crate) fn cost_residual_message(accrual: &oxo_flow_core::cost_budget::CostAccrual) -> String {
+    format!(
+        "unknown accrual under on_unknown = \"report\": accrued unknown (null) for rule(s) {} \
+         against the cap of {} {} — the run continued to completion; the unbounded residual is \
+         reported in the `cost_budget` field of the --json summary.",
+        accrual.unknown_rules.join(", "),
+        accrual.limit,
+        accrual.currency
+    )
+}
+
 /// Settle a finished scheduler loop: release the signal receiver, read the
 /// terminal counters, take the checkpoint/failure locks, and hand everything
 /// to `completion::handle_run_completion` for the final report.

@@ -1,10 +1,11 @@
 //! CLI override parsing/validation: --arg KEY=VALUE handling, key canonicalization, unknown-key warnings, run-flag registries, retired-key diagnostics (#948 P2-5).
 
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
-/// Long-form names of `oxo-flow run` flags (plus clap's global --help/
-/// --version), derived from the `Run` subcommand definition itself so the
-/// list cannot drift from main.rs — the hand-maintained copy had already
+/// Long-form names of `oxo-flow run` flags (plus clap's global flags and
+/// implicit --help), derived from the `Run` subcommand definition itself so
+/// the list cannot drift from main.rs — the hand-maintained copy had already
 /// missed `--allow-protected-drift` (#935).
 ///
 /// clap's trailing `config_overrides` positional (`allow_hyphen_values`)
@@ -13,17 +14,13 @@ use super::*;
 /// in the override list (issue #71). Matching them here turns a confusing
 /// "invalid config flag" error — or a silently wrong override — into
 /// actionable guidance.
-pub(crate) fn run_long_flags() -> &'static std::collections::BTreeSet<String> {
-    static FLAGS: std::sync::OnceLock<std::collections::BTreeSet<String>> =
-        std::sync::OnceLock::new();
-    FLAGS.get_or_init(|| run_subcommand_flags().0)
+pub(crate) fn run_long_flags() -> &'static BTreeSet<String> {
+    &run_command_flags().all_longs
 }
 
 /// Short-form run flag names (same contract as [`run_long_flags`]).
-pub(crate) fn run_short_flags() -> &'static std::collections::BTreeSet<String> {
-    static FLAGS: std::sync::OnceLock<std::collections::BTreeSet<String>> =
-        std::sync::OnceLock::new();
-    FLAGS.get_or_init(|| run_subcommand_flags().1)
+pub(crate) fn run_short_flags() -> &'static BTreeSet<String> {
+    &run_command_flags().all_shorts
 }
 
 /// Stack ceiling for the clap introspection passes below.
@@ -55,60 +52,243 @@ fn with_built_cli<T: Send + 'static>(
         .expect("CLI introspection thread does not panic")
 }
 
-/// One clap introspection pass backing both flag sets. `build()` first so
-/// clap's implicit `--help`/`--version` flags are part of the result.
-fn run_subcommand_flags() -> (
-    std::collections::BTreeSet<String>,
-    std::collections::BTreeSet<String>,
-) {
-    with_built_cli(|cmd| {
-        let run = cmd
-            .find_subcommand("run")
-            .expect("the Cli enum must keep a `run` subcommand");
-        let mut longs: std::collections::BTreeSet<String> = run
-            .get_arguments()
-            .filter_map(|arg| arg.get_long())
-            .map(String::from)
-            .collect();
-        // clap adds --version/-V only to the top-level command; subcommands
-        // inherit it at parse time, so keep both classifiable here.
-        longs.insert("version".to_string());
-        let mut shorts = run
-            .get_arguments()
-            .filter_map(|arg| arg.get_short())
-            .map(String::from)
-            .collect::<std::collections::BTreeSet<String>>();
-        shorts.insert("V".to_string());
-        (longs, shorts)
+/// Flag names clap accepts for one subcommand, split into the command's own
+/// flags and the global flags inherited from the root command (issue #1845:
+/// a misplaced flag is diagnosed against the flag set of the command that was
+/// actually invoked, not against `run`'s).
+#[derive(Debug, Default)]
+struct CommandFlags {
+    /// Options defined by the subcommand itself (clap's implicit `--help`
+    /// included).
+    own_longs: BTreeSet<String>,
+    own_shorts: BTreeSet<String>,
+    /// Global options propagated from the root command (`--verbose`/`-v`,
+    /// `--quiet`, `--no-color`, `--json`).
+    global_longs: BTreeSet<String>,
+    global_shorts: BTreeSet<String>,
+    /// Own ∪ global — the set [`run_long_flags`] classifies as run flags.
+    all_longs: BTreeSet<String>,
+    all_shorts: BTreeSet<String>,
+    /// Example usage per accepted spelling (`"--workdir"` → `"--workdir
+    /// <WORKDIR>"`, `"-d"` → `"-d <WORKDIR>"`), used in misplaced-flag
+    /// guidance.
+    usage: BTreeMap<String, String>,
+    /// Usage spelling of the command's first own long flag (definition
+    /// order), used as the ordering example when a *different* command's flag
+    /// was swallowed.
+    first_own_usage: Option<String>,
+}
+
+impl CommandFlags {
+    /// Read one built subcommand's options. Subcommands do NOT accept
+    /// `--version`/`-V` (clap adds those to the root command only; `oxo-flow
+    /// run --version` is rejected by clap), so they are deliberately absent.
+    fn from_clap(sub: &clap::Command) -> Self {
+        let mut flags = Self::default();
+        for arg in sub.get_arguments() {
+            if arg.get_long().is_none() && arg.get_short().is_none() {
+                continue; // positional
+            }
+            let is_global = arg.is_global_set();
+            for name in arg.get_long_and_visible_aliases().unwrap_or_default() {
+                let spelling = format!("--{name}");
+                let usage = flag_usage(&spelling, arg);
+                if is_global {
+                    flags.global_longs.insert(name.to_string());
+                } else {
+                    flags.own_longs.insert(name.to_string());
+                    if flags.first_own_usage.is_none() && name != "help" {
+                        flags.first_own_usage = Some(usage.clone());
+                    }
+                }
+                flags.all_longs.insert(name.to_string());
+                flags.usage.insert(spelling, usage);
+            }
+            for name in arg.get_short_and_visible_aliases().unwrap_or_default() {
+                let spelling = format!("-{name}");
+                let usage = flag_usage(&spelling, arg);
+                let name = name.to_string();
+                if is_global {
+                    flags.global_shorts.insert(name.clone());
+                } else {
+                    flags.own_shorts.insert(name.clone());
+                }
+                flags.all_shorts.insert(name);
+                flags.usage.insert(spelling, usage);
+            }
+        }
+        flags
+    }
+
+    /// Example-usage spelling of a swallowed flag (`--workdir` →
+    /// `--workdir <WORKDIR>`), or the flag itself when it has no entry.
+    fn example_usage(&self, flag: &str) -> String {
+        self.usage
+            .get(flag)
+            .cloned()
+            .unwrap_or_else(|| flag.to_string())
+    }
+}
+
+/// Example-usage rendering of one flag: `--workdir <WORKDIR>` when the flag
+/// takes a value, just the spelling for a boolean.
+fn flag_usage(spelling: &str, arg: &clap::Arg) -> String {
+    if !arg.get_action().takes_values() {
+        return spelling.to_string();
+    }
+    let value_name = arg
+        .get_value_names()
+        .and_then(|names| names.first())
+        .map(|name| name.to_string())
+        .unwrap_or_else(|| "VALUE".to_string());
+    format!("{spelling} <{value_name}>")
+}
+
+/// Every top-level subcommand's flag sets, from one clap introspection pass
+/// (see [`with_built_cli`]).
+fn all_subcommand_flags() -> &'static BTreeMap<String, CommandFlags> {
+    static FLAGS: std::sync::OnceLock<BTreeMap<String, CommandFlags>> = std::sync::OnceLock::new();
+    FLAGS.get_or_init(|| {
+        with_built_cli(|cmd| {
+            cmd.get_subcommands()
+                .map(|sub| (sub.get_name().to_string(), CommandFlags::from_clap(sub)))
+                .collect()
+        })
     })
 }
 
-/// Run flags that `dry-run` also accepts as real command flags — derived
+/// Flag sets for one top-level subcommand, or `None` when no subcommand has
+/// that name (the caller then classifies against `run` alone).
+fn command_flags(command: &str) -> Option<&'static CommandFlags> {
+    all_subcommand_flags().get(command)
+}
+
+fn run_command_flags() -> &'static CommandFlags {
+    command_flags("run").expect("the Cli enum must keep a `run` subcommand")
+}
+
+/// Run long flags that `dry-run` also accepts as real command flags — derived
 /// by intersecting the two clap subcommand definitions so the set cannot
 /// drift from main.rs (the hand-maintained copy had already fallen behind:
 /// it claimed `--profile`/`--samples` were run-only while dry-run accepts
 /// both). When the swallowed-flag parser runs under `dry-run`, these names
 /// read as a misordered command flag, not "not supported".
-pub(crate) fn dry_run_shared_flags() -> &'static std::collections::BTreeSet<String> {
-    static FLAGS: std::sync::OnceLock<std::collections::BTreeSet<String>> =
-        std::sync::OnceLock::new();
+pub(crate) fn dry_run_shared_flags() -> &'static BTreeSet<String> {
+    static FLAGS: std::sync::OnceLock<BTreeSet<String>> = std::sync::OnceLock::new();
     FLAGS.get_or_init(|| {
-        with_built_cli(|cmd| {
-            let longs_of = |name: &str| -> std::collections::BTreeSet<String> {
-                cmd.find_subcommand(name)
-                    .map(|sub| {
-                        sub.get_arguments()
-                            .filter_map(|arg| arg.get_long())
-                            .map(String::from)
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            };
-            let run = longs_of("run");
-            let dry = longs_of("dry-run");
-            run.intersection(&dry).cloned().collect()
-        })
+        let dry = command_flags("dry-run").expect("the Cli enum must keep a `dry-run` subcommand");
+        run_command_flags()
+            .all_longs
+            .intersection(&dry.all_longs)
+            .cloned()
+            .collect()
     })
+}
+
+/// How a `-`-prefixed token swallowed by the trailing overrides positional
+/// classifies for the invoking command (issue #1845).
+enum SwallowedFlag {
+    /// A flag of the invoking command itself, typed after the overrides.
+    Own,
+    /// A global flag (`--verbose`/`-v`, `--quiet`, `--no-color`, `--json`),
+    /// typed after the overrides.
+    Global,
+    /// A `run` flag the invoking command does not accept at all.
+    RunOnly,
+}
+
+/// Classify `token` when the trailing overrides positional swallowed it:
+/// returns the class and the flag spelling (`--name` / `-c`, the `=value`
+/// suffix dropped). `None` for ordinary overrides and for `-`-tokens no flag
+/// set knows — the `=` form of an undeclared key stays legal.
+fn classify_swallowed_flag(token: &str, command: &str) -> Option<(SwallowedFlag, String)> {
+    let flags = command_flags(command);
+    let (spelling, own, global, run) = if let Some(rest) = token.strip_prefix("--") {
+        let name = rest.split('=').next().unwrap_or(rest);
+        (
+            format!("--{name}"),
+            flags.is_some_and(|f| f.own_longs.contains(name)),
+            flags.is_some_and(|f| f.global_longs.contains(name)),
+            run_long_flags().contains(name),
+        )
+    } else {
+        let rest = token.strip_prefix('-').filter(|r| !r.starts_with('-'))?;
+        let name = rest.split('=').next().unwrap_or(rest);
+        (
+            format!("-{name}"),
+            flags.is_some_and(|f| f.own_shorts.contains(name)),
+            flags.is_some_and(|f| f.global_shorts.contains(name)),
+            run_short_flags().contains(name),
+        )
+    };
+    if own {
+        Some((SwallowedFlag::Own, spelling))
+    } else if global {
+        Some((SwallowedFlag::Global, spelling))
+    } else if run {
+        Some((SwallowedFlag::RunOnly, spelling))
+    } else {
+        None
+    }
+}
+
+/// Guidance for a command flag swallowed by the trailing overrides positional
+/// (issues #71, #430, #1845). `run` and `dry-run`'s shared flags keep their
+/// documented wording byte-for-byte (run.md, dry-run.md); every other command
+/// names itself and its own flags.
+fn swallowed_flag_hint(flag: &str, class: SwallowedFlag, command: &str) -> String {
+    // `run` keeps the original issue #71 guidance (docs/guide/src/commands/run.md).
+    if command == "run" {
+        return format!(
+            "'{flag}' is a command flag, not a config override.\n  \
+             Command flags must come before KEY=VALUE overrides, e.g.:\n  \
+             oxo-flow run <workflow.oxoflow> --json min_quality=30\n  \
+             For a config key that itself starts with dashes, use --arg KEY=VALUE\n  \
+             (also placed before positional overrides)."
+        );
+    }
+    // Issue #441: dry-run accepts run's shared flags (and the globals) for
+    // real — a swallowed one is a misordered command flag, not an unsupported
+    // one (docs/guide/src/commands/dry-run.md).
+    let shared_dry_run_flag =
+        command == "dry-run" && dry_run_shared_flags().contains(flag.trim_start_matches('-'));
+    if shared_dry_run_flag {
+        return format!(
+            "'{flag}' is a command flag, not a config override.\n  \
+             Command flags must come before KEY=VALUE overrides, e.g.:\n  \
+             oxo-flow {command} <workflow.oxoflow> --cache-dir .env-cache min_quality=30"
+        );
+    }
+    let flags = command_flags(command).unwrap_or_else(run_command_flags);
+    // The example spells the swallowed flag the way the user typed it, with
+    // its value placeholder (`--workdir <WORKDIR>`); for a run-only flag
+    // swallowed under another command it shows that command's own first flag
+    // so the example is runnable as written.
+    let example = match class {
+        SwallowedFlag::Own | SwallowedFlag::Global => flags.example_usage(flag).to_string(),
+        SwallowedFlag::RunOnly => flags
+            .first_own_usage
+            .clone()
+            .unwrap_or_else(|| "min_quality=30".to_string()),
+    };
+    match class {
+        SwallowedFlag::Own => format!(
+            "'{flag}' is a {command} flag, not a config override.\n  \
+             Command flags must come before KEY=VALUE overrides, e.g.:\n  \
+             oxo-flow {command} <workflow.oxoflow> {example} min_quality=30"
+        ),
+        SwallowedFlag::Global => format!(
+            "'{flag}' is a global flag, not a config override.\n  \
+             Command flags must come before KEY=VALUE overrides, e.g.:\n  \
+             oxo-flow {command} <workflow.oxoflow> {example} min_quality=30"
+        ),
+        SwallowedFlag::RunOnly => format!(
+            "'{flag}' is a run flag and is not supported by {command}.\n  \
+             Run flags only work on `oxo-flow run`; {command} accepts its own \
+             flags before KEY=VALUE overrides, e.g.:\n  \
+             oxo-flow {command} <workflow.oxoflow> {example} min_quality=30"
+        ),
+    }
 }
 
 /// Flags removed from `run`, mapped to their replacement.
@@ -167,10 +347,12 @@ pub(crate) fn failure_exit_code(failure_reason: &str) -> i32 {
 /// `KEY=VALUE` keeps its issue #62 injection semantics, and an unknown
 /// `--` token is rejected (issue #71).
 ///
-/// `command` names the invoking subcommand ("run", "dry-run", …) so a
-/// swallowed run flag under a command that does not support it says so
-/// (issue #430): under `dry-run`, `-j` reads "not supported by dry-run",
-/// not the run-ordering hint.
+/// `command` names the invoking subcommand ("run", "dry-run", "touch", …) so
+/// a swallowed flag is diagnosed against the flag set of the command that
+/// was actually invoked (issue #1845): a flag of `touch` itself placed after
+/// its overrides reads "must come before KEY=VALUE overrides", a global flag
+/// says it is global, and only a true run-only flag reads "not supported by
+/// {command}" (issue #430).
 pub(crate) fn parse_cli_overrides(
     cli_args: Vec<String>,
     declared_config_keys: &std::collections::HashSet<String>,
@@ -180,64 +362,12 @@ pub(crate) fn parse_cli_overrides(
         std::collections::HashMap::new();
     let mut cli_args_iter = cli_args.into_iter().peekable();
     while let Some(arg_str) = cli_args_iter.next() {
-        // issue #71: run flags swallowed by the trailing overrides positional
-        // get a targeted error instead of a confusing parse failure.
-        let swallowed_flag = arg_str
-            .strip_prefix("--")
-            .map(|flag| flag.split('=').next().unwrap_or(flag))
-            .filter(|name| run_long_flags().contains(*name))
-            .map(|name| format!("--{name}"))
-            .or_else(|| {
-                arg_str
-                    .strip_prefix('-')
-                    .filter(|rest| !rest.starts_with('-'))
-                    .map(|flag| flag.split('=').next().unwrap_or(flag))
-                    .filter(|name| run_short_flags().contains(*name))
-                    .map(|name| format!("-{name}"))
-            });
-        if let Some(flag) = swallowed_flag {
-            // issue #430: dry-run (and every other command sharing this
-            // parser) accepts only a subset of run's flags — a token like
-            // `-j` under `dry-run` is not a misordered flag but one the
-            // command does not support at all, so the message is
-            // command-aware.
-            let flag_name = flag.trim_start_matches('-');
-            let is_run_flag = run_long_flags().contains(flag_name)
-                || (flag_name.len() == 2 && run_short_flags().contains(&flag_name[1..]));
-            let hint = if command == "run" {
-                format!(
-                    "'{flag}' is a command flag, not a config override.\n  \
-                     Command flags must come before KEY=VALUE overrides, e.g.:\n  \
-                     oxo-flow run <workflow.oxoflow> --json min_quality=30\n  \
-                     For a config key that itself starts with dashes, use --arg KEY=VALUE\n  \
-                     (also placed before positional overrides)."
-                )
-            } else if is_run_flag {
-                // Issue #441: dry-run shares some run flags for real
-                // (`--cache-dir`) — for those, a swallowed token is a
-                // misordered command flag, not an unsupported one.
-                let shared = command == "dry-run" && dry_run_shared_flags().contains(flag_name);
-                if shared {
-                    format!(
-                        "'{flag}' is a command flag, not a config override.\n  \
-                         Command flags must come before KEY=VALUE overrides, e.g.:\n  \
-                         oxo-flow {command} <workflow.oxoflow> --cache-dir .env-cache min_quality=30"
-                    )
-                } else {
-                    format!(
-                        "'{flag}' is a run flag and is not supported by {command}.\n  \
-                         Run flags only work on `oxo-flow run`; {command} accepts its own \
-                         flags before KEY=VALUE overrides, e.g.:\n  \
-                         oxo-flow {command} <workflow.oxoflow> --target my_rule min_quality=30"
-                    )
-                }
-            } else {
-                format!(
-                    "'{flag}' is not supported by {command} and is not a config override.\n  \
-                     Config overrides take KEY=VALUE, e.g.:\n  \
-                     oxo-flow {command} <workflow.oxoflow> min_quality=30"
-                )
-            };
+        // issue #71: command flags swallowed by the trailing overrides
+        // positional get a targeted error instead of a confusing parse
+        // failure; issue #1845: classified against the invoking command's own
+        // and global flag sets.
+        if let Some((class, flag)) = classify_swallowed_flag(&arg_str, command) {
+            let hint = swallowed_flag_hint(&flag, class, command);
             anyhow::bail!("{hint}");
         }
         let (mut k, v) = if let Some(eq) = arg_str.find('=') {
@@ -377,10 +507,16 @@ fn warn_retired_cache_aging_key(config: &WorkflowConfig) {
 ///
 /// Undeclared override keys are a documented escape hatch (issue #62), so
 /// this warns rather than fails — but a TYPO (`samplename` for
-/// `sample_name`) used to pass in total silence and exit 0 having changed
-/// nothing (audit finding). A key counts as used when `[config]` declares it
-/// or the workflow references `{config.KEY}` anywhere; the closest declared
-/// key is named when it is within a two-edit typo.
+/// `sample_name`) used to pass in total silence and exit 0 (audit finding).
+/// A key counts as used when `[config]` declares it or the workflow
+/// references `{config.KEY}` anywhere; the closest declared key is named
+/// when it is within a two-edit typo.
+///
+/// The warning must not claim the override "changes nothing": the value is
+/// inserted into the effective config, so it IS recorded in the checkpoint
+/// `config_snapshot` and in a lockfile's config snapshot (and participates
+/// in drift / `--locked` verification), even though no rule references it
+/// (issue #1835).
 pub(crate) fn warn_unknown_override_keys(
     overrides: &HashMap<String, String>,
     declared: &HashSet<String>,
@@ -405,7 +541,9 @@ pub(crate) fn warn_unknown_override_keys(
             .unwrap_or_default();
         eprintln!(
             "{} override '{key}' is not a declared [config] key and the workflow never \
-             references {{config.{key}}}{hint} It changes nothing.",
+             references {{config.{key}}}{hint} No rule expands it, but the value is still \
+             recorded in the run's config snapshot (and any lockfile), so changing or \
+             dropping it later shows as config drift.",
             "Warning:".bold().yellow(),
         );
     }
@@ -502,20 +640,255 @@ mod tests {
         // so the swallowed-flag guidance rejected it as an unknown
         // argument. Derivation closes that sync point permanently.
         let flags = run_long_flags();
-        for name in [
-            "jobs",
-            "arg",
-            "samples",
-            "allow-protected-drift",
-            "help",
-            "version",
-        ] {
+        for name in ["jobs", "arg", "samples", "allow-protected-drift", "help"] {
             assert!(flags.contains(name), "run flags must contain --{name}");
         }
         let shorts = run_short_flags();
-        for name in ["j", "k", "d", "t", "r", "h", "V"] {
+        for name in ["j", "k", "d", "t", "r", "h"] {
             assert!(shorts.contains(name), "run shorts must contain -{name}");
         }
+        // clap adds --version/-V to the root command only: `oxo-flow run
+        // --version` is rejected by clap ("unexpected argument"), so
+        // `version`/`V` are NOT run flags (issue #1845).
+        assert!(!flags.contains("version"));
+        assert!(!shorts.contains("V"));
+    }
+
+    #[test]
+    fn subcommand_flag_sets_split_own_from_global() {
+        // Issue #1845: the swallowed-flag diagnostics read each subcommand's
+        // own flags and the global flags separately, straight from the clap
+        // tree.
+        let touch = command_flags("touch").expect("touch subcommand");
+        for name in ["workdir", "rule", "arg", "help"] {
+            assert!(touch.own_longs.contains(name), "touch owns --{name}");
+            assert!(!touch.global_longs.contains(name));
+        }
+        assert!(touch.own_shorts.contains("d") && touch.own_shorts.contains("r"));
+        for name in ["quiet", "verbose", "no-color", "json"] {
+            assert!(touch.global_longs.contains(name), "global --{name}");
+            assert!(!touch.own_longs.contains(name));
+        }
+        assert!(touch.global_shorts.contains("v"));
+        assert_eq!(
+            command_flags("touch").unwrap().first_own_usage.as_deref(),
+            Some("--rule <RULES>")
+        );
+
+        let dry = command_flags("dry-run").expect("dry-run subcommand");
+        for name in ["ai", "resolve-placement", "cache-dir", "target"] {
+            assert!(dry.own_longs.contains(name), "dry-run owns --{name}");
+        }
+        assert!(dry.own_longs.contains("help"));
+        // run-only flags are not dry-run's own.
+        assert!(!dry.own_longs.contains("provenance"));
+        assert!(!dry.own_longs.contains("jobs"));
+    }
+
+    #[test]
+    fn touch_own_flag_after_overrides_is_a_touch_flags_error() {
+        // Issue #1845: `--workdir` is touch's own flag, not a run flag.
+        let err = parse_cli_overrides(
+            vec![
+                "plain=x".to_string(),
+                "--workdir".to_string(),
+                "/tmp".to_string(),
+            ],
+            &declared(&["plain"]),
+            "touch",
+        )
+        .unwrap_err();
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("'--workdir' is a touch flag, not a config override"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("must come before KEY=VALUE overrides"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("oxo-flow touch <workflow.oxoflow> --workdir <WORKDIR> min_quality=30"),
+            "the example must spell a real touch flag: {msg}"
+        );
+        assert!(!msg.contains("run flag"), "{msg}");
+    }
+
+    #[test]
+    fn touch_own_short_and_arg_flags_after_overrides_are_touch_flags() {
+        let err = parse_cli_overrides(
+            vec!["plain=x".to_string(), "-r".to_string(), "step".to_string()],
+            &declared(&["plain"]),
+            "touch",
+        )
+        .unwrap_err();
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("'-r' is a touch flag, not a config override"),
+            "{msg}"
+        );
+        assert!(msg.contains("-r <RULES>"), "{msg}");
+
+        let err = parse_cli_overrides(
+            vec![
+                "plain=x".to_string(),
+                "--arg".to_string(),
+                "plain=y".to_string(),
+            ],
+            &declared(&["plain"]),
+            "touch",
+        )
+        .unwrap_err();
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("'--arg' is a touch flag, not a config override"),
+            "{msg}"
+        );
+        assert!(msg.contains("--arg <KEY=VALUE>"), "{msg}");
+    }
+
+    #[test]
+    fn touch_global_flag_after_overrides_says_global() {
+        let err = parse_cli_overrides(
+            vec!["plain=x".to_string(), "--quiet".to_string()],
+            &declared(&["plain"]),
+            "touch",
+        )
+        .unwrap_err();
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("'--quiet' is a global flag, not a config override"),
+            "{msg}"
+        );
+        assert!(!msg.contains("run flag"), "{msg}");
+        let err = parse_cli_overrides(
+            vec!["plain=x".to_string(), "--json".to_string()],
+            &declared(&["plain"]),
+            "touch",
+        )
+        .unwrap_err();
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("'--json' is a global flag, not a config override"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn touch_run_only_flag_names_run_as_owner_with_a_runnable_example() {
+        // Only a genuinely run-only flag gets the "run flag" message, and the
+        // example uses a touch flag (`--target` does not exist on touch).
+        for flag in ["--provenance", "-j"] {
+            let err = parse_cli_overrides(
+                vec!["plain=x".to_string(), flag.to_string()],
+                &declared(&["plain"]),
+                "touch",
+            )
+            .unwrap_err();
+            let msg = format!("{err}");
+            assert!(
+                msg.contains(&format!(
+                    "'{flag}' is a run flag and is not supported by touch"
+                )),
+                "{msg}"
+            );
+            assert!(
+                msg.contains("oxo-flow touch <workflow.oxoflow> --rule <RULES>"),
+                "{msg}"
+            );
+            assert!(!msg.contains("--target"), "touch has no --target: {msg}");
+        }
+    }
+
+    #[test]
+    fn dry_run_own_flag_after_overrides_is_a_dry_run_flag() {
+        // `--ai` and `--resolve-placement` exist only on dry-run — not run
+        // flags, and not "unknown arguments" either.
+        for flag in ["--ai", "--resolve-placement"] {
+            let err = parse_cli_overrides(
+                vec!["plain=x".to_string(), flag.to_string()],
+                &declared(&["plain"]),
+                "dry-run",
+            )
+            .unwrap_err();
+            let msg = format!("{err}");
+            assert!(
+                msg.contains(&format!(
+                    "'{flag}' is a dry-run flag, not a config override"
+                )),
+                "{msg}"
+            );
+            assert!(
+                msg.contains("must come before KEY=VALUE overrides"),
+                "{msg}"
+            );
+            assert!(
+                msg.contains(&format!(
+                    "oxo-flow dry-run <workflow.oxoflow> {flag} min_quality=30"
+                )),
+                "{msg}"
+            );
+        }
+        let err = parse_cli_overrides(
+            vec!["plain=x".to_string(), "-t".to_string(), "step".to_string()],
+            &declared(&["plain"]),
+            "dry-run",
+        )
+        .unwrap_err();
+        let msg = format!("{err}");
+        assert!(
+            msg.contains("'-t' is a dry-run flag, not a config override"),
+            "{msg}"
+        );
+        assert!(msg.contains("-t <TARGET>"), "{msg}");
+    }
+
+    #[test]
+    fn run_flag_error_wording_is_unchanged_for_run_and_shared_dry_run_flags() {
+        // `run` keeps the documented issue #71 wording verbatim (run.md);
+        // dry-run's shared flags keep the #441 wording.
+        let err = parse_cli_overrides(
+            vec!["threads=8".to_string(), "--json".to_string()],
+            &declared(&["threads"]),
+            "run",
+        )
+        .unwrap_err();
+        let msg = format!("{err}");
+        assert_eq!(
+            msg,
+            "'--json' is a command flag, not a config override.\n  \
+             Command flags must come before KEY=VALUE overrides, e.g.:\n  \
+             oxo-flow run <workflow.oxoflow> --json min_quality=30\n  \
+             For a config key that itself starts with dashes, use --arg KEY=VALUE\n  \
+             (also placed before positional overrides)."
+        );
+        let err = parse_cli_overrides(
+            vec!["threads=8".to_string(), "--cache-dir=x".to_string()],
+            &declared(&["threads"]),
+            "dry-run",
+        )
+        .unwrap_err();
+        assert_eq!(
+            format!("{err}"),
+            "'--cache-dir' is a command flag, not a config override.\n  \
+             Command flags must come before KEY=VALUE overrides, e.g.:\n  \
+             oxo-flow dry-run <workflow.oxoflow> --cache-dir .env-cache min_quality=30"
+        );
+    }
+
+    #[test]
+    fn version_token_after_overrides_is_an_unknown_argument_not_a_command_flag() {
+        // Subcommands do not accept --version (clap adds it to the root
+        // command only), so it is not listed as a command flag (issue #1845).
+        let err = parse_cli_overrides(
+            vec!["threads=8".to_string(), "--version".to_string()],
+            &declared(&["threads"]),
+            "run",
+        )
+        .unwrap_err();
+        let msg = format!("{err}");
+        assert!(msg.contains("unknown argument '--version'"), "{msg}");
+        assert!(!msg.contains("command flag"), "{msg}");
     }
 
     #[test]

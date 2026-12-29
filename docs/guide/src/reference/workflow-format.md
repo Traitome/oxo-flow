@@ -397,7 +397,11 @@ Several keys are **engine-injected**:
   non-empty control string: TSV/CSV `pairs_file` rows keep blank control
   cells as empty strings. Both keys always exist (empty list / `0` when no
   pair has a control) and follow the same `--samples`-filter rewriting and
-  invalidation-diff exemption as `pairs_list`.
+  invalidation-diff exemption as `pairs_list`. They are computed by the
+  engine from `[[pairs]]` — declaring `paired_pairs_list` or
+  `paired_pairs_count` in `[config]` (plain or declarative) is rejected at
+  load with a config error, unlike `samples_list` / `pairs_list` which are
+  union-merged with a user declaration.
 - `config.samples_<group>` (one per `[[sample_groups]]` entry).
 - `config.<reference name>` (each `[[references]]` entry's `output`) and,
   with `reference_dir`, the ten derived paths (`reference_fasta`,
@@ -1616,8 +1620,11 @@ offending rule names are listed. A budgeted run then either refuses
 (`on_unknown = "refuse"`, the fail-closed default) or keeps running and
 reports the unbounded residual (`on_unknown = "report"`). Under `"report"`
 the cap does **not** bind while the accrual is unknown — the run continues to
-dispatch, and the unknown residual is surfaced only in the ledger and the run
-summary, so it is never silently ignored but is also not enforced. A currency
+dispatch, and at completion the unknown residual is surfaced in the run
+summary (`--json` `cost_budget` with `accrued: null`, `unknown_rules`,
+`on_unknown: "report"`, and `pending_ready: []`), a `Cost budget:` console
+line naming the offending rules, and the ledger's `cost_accrual` — so it is
+never silently ignored but is also not enforced. A currency
 mismatch between the budget and a rule's own reported cost is **always**
 fail-closed.
 
@@ -1641,6 +1648,10 @@ disk-pressure guard withholds new work:
   summary carries the `cost_budget` detail (final accrual against the cap)
   and the console says so loudly — a terminal breach is never invisible,
   locally or on the cluster path.
+- A run that completed under `on_unknown = "report"` with an unknown accrual
+  carries the same `cost_budget` detail with `accrued: null` and
+  `pending_ready: []` and prints a `Cost budget:` line naming the offending
+  rules; its status and exit code stay governed by the run's own counts.
 - A workflow with no `max_cost` behaves byte-identically to before.
 - The cluster path (`run --profile`) enforces the same accrual and stops new
   submissions at the cap. Its cost stop is identified by the driver's own
@@ -3443,9 +3454,11 @@ built-in data findings that do not need a declared column — duplicate ids
 **warnings**, never errors, so a pre-existing table cannot start failing.
 Declaring `[workflow.metadata_schema]` (even an empty table) opts into
 strict validation: every non-coverage finding becomes an error, `validate`
-fails, and `run` refuses to start. `validate --json` and `dry-run --json`
-expose every finding in a stable `metadata` array, and the canonical digest
-of the contract plus rows is recorded in the run checkpoint's provenance.
+fails, and `run` refuses to start. `validate --json`, `lint --json` and
+`dry-run --json` expose every finding in a stable `metadata` array (an
+error finding also fails `lint`, exit 1, counted in `error_count`/`passed`),
+and the canonical digest of the contract plus rows is recorded in the run
+checkpoint's provenance.
 
 ```toml
 [workflow]

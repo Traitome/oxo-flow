@@ -156,8 +156,10 @@ pub(crate) struct RunJsonSummary {
     workflow: PathBuf,
     repair: Option<RunRepairSummary>,
     /// Enforced cost-budget detail (issue #1400), present only when the cost
-    /// gate fired. Left unset on every other run so those `--json` documents
-    /// stay byte-identical to a run without `[resource_budget] max_cost`.
+    /// gate fired or when the run completed under `on_unknown = "report"`
+    /// with an unknown accrual (issue #1837). Left unset on every other run
+    /// so those `--json` documents stay byte-identical to a run without
+    /// `[resource_budget] max_cost`.
     cost_budget: Option<serde_json::Value>,
     /// Expansion warnings (issue #1625: plan-time and runtime
     /// `output_pattern` W047) — emitted as the additive `plan_warnings` key
@@ -201,9 +203,11 @@ impl RunJsonSummary {
         self.repair = Some(repair);
     }
 
-    /// Attach the enforced cost-budget detail (issue #1400). Emitted as the
-    /// `cost_budget` key only when set, so a run without `[resource_budget]`
-    /// `max_cost` produces byte-identical JSON to a pre-#1400 build.
+    /// Attach the enforced cost-budget detail (issue #1400), or the
+    /// `on_unknown = "report"` unknown-accrual residual (issue #1837).
+    /// Emitted as the `cost_budget` key only when set, so a run without
+    /// `[resource_budget]` `max_cost` produces byte-identical JSON to a
+    /// pre-#1400 build.
     pub(crate) fn set_cost_budget(&mut self, detail: serde_json::Value) {
         self.cost_budget = Some(detail);
     }

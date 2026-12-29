@@ -7002,6 +7002,235 @@ fn filter_samples_syncs_injected_paired_pairs_list() {
 }
 
 #[test]
+fn sync_paired_pairs_config_rederives_omitted_keys_after_parse() {
+    // The web resolved-workflow snapshot omits the two engine-computed
+    // paired keys (a `[config]` declaration is rejected, #1838); the string
+    // `parse` path never derives them, so the reload calls
+    // `sync_paired_pairs_config` to restore exactly what `from_file`
+    // injected — including the empty/0 tumor-only shape and the sorted
+    // order.
+    let dir = tempfile::tempdir().unwrap();
+    let wf_path = dir.path().join("paired.oxoflow");
+    std::fs::write(
+        &wf_path,
+        r#"
+        [workflow]
+        name = "paired"
+
+        [[pairs]]
+        pair_id = "P3"
+        experiment = "T3"
+        control = "N3"
+
+        [[pairs]]
+        pair_id = "P2"
+        experiment = "T2"
+
+        [[pairs]]
+        pair_id = "P1"
+        experiment = "T1"
+        control = "N1"
+
+        [[rules]]
+        name = "gated"
+        when = "config.paired_pairs_count != 0"
+        shell = "echo {config.paired_pairs_list}"
+        "#,
+    )
+    .unwrap();
+    let loaded = WorkflowConfig::from_file(&wf_path).unwrap();
+    assert_eq!(
+        loaded
+            .config
+            .get("paired_pairs_list")
+            .and_then(toml::Value::as_str),
+        Some("P1,P3"),
+        "precondition: from_file injects the sorted paired subset"
+    );
+    let mut snapshot_toml = loaded.clone();
+    snapshot_toml.includes.clear();
+    for (key, _) in ENGINE_PAIRED_CONFIG_KEYS {
+        snapshot_toml.config.remove(key);
+    }
+    let snapshot = toml::to_string(&snapshot_toml).expect("snapshot serializes");
+    let doc: toml::Value = toml::from_str(&snapshot).expect("snapshot is TOML");
+    let cfg = doc.get("config").and_then(toml::Value::as_table);
+    assert!(
+        cfg.is_none_or(
+            |t| !t.contains_key("paired_pairs_list") && !t.contains_key("paired_pairs_count")
+        ),
+        "snapshot [config] must omit the engine-computed paired keys:\n{snapshot}"
+    );
+
+    // Raw `parse` accepts the snapshot but carries no derived paired keys.
+    let bare = WorkflowConfig::parse(&snapshot).expect("snapshot reparses");
+    assert!(
+        !bare.config.contains_key("paired_pairs_list")
+            && !bare.config.contains_key("paired_pairs_count"),
+        "parse must not inject derived keys"
+    );
+    assert!(
+        crate::executor::process::condition_statically_disabled(
+            "config.paired_pairs_count != 0",
+            &bare.config,
+            None
+        ),
+        "without the derived count a `!= 0` gate must not be judged false"
+    );
+
+    // The reload helper restores the keys from the serialized [[pairs]].
+    let mut reloaded = bare;
+    reloaded.sync_paired_pairs_config();
+    assert_eq!(
+        reloaded
+            .config
+            .get("paired_pairs_list")
+            .and_then(toml::Value::as_str),
+        Some("P1,P3")
+    );
+    assert_eq!(
+        reloaded
+            .config
+            .get("paired_pairs_count")
+            .and_then(toml::Value::as_integer),
+        Some(2)
+    );
+    assert!(
+        !crate::executor::process::condition_statically_disabled(
+            "config.paired_pairs_count != 0",
+            &reloaded.config,
+            None
+        ),
+        "the restored count keeps the gate live"
+    );
+
+    // Tumor-only cohort: both keys exist as "" / 0 after the re-sync.
+    let mut tumor_only = reloaded;
+    tumor_only
+        .pairs
+        .retain(|p| p.control.as_deref().is_none_or(str::is_empty));
+    tumor_only.sync_paired_pairs_config();
+    assert_eq!(
+        tumor_only
+            .config
+            .get("paired_pairs_list")
+            .and_then(toml::Value::as_str),
+        Some("")
+    );
+    assert_eq!(
+        tumor_only
+            .config
+            .get("paired_pairs_count")
+            .and_then(toml::Value::as_integer),
+        Some(0)
+    );
+    assert!(
+        crate::executor::process::condition_statically_disabled(
+            "config.paired_pairs_count != 0",
+            &tumor_only.config,
+            None
+        ),
+        "a 0 count gates the paired-only rule off"
+    );
+}
+
+#[test]
+fn sync_paired_pairs_config_overwrites_stale_values() {
+    // The helper is authoritative: a stale value left in `config` (for
+    // example a leftover from an older snapshot) is overwritten, never
+    // union-merged into the computed list.
+    let toml = r#"
+        [workflow]
+        name = "overwrite"
+
+        [[pairs]]
+        pair_id = "P1"
+        experiment = "T1"
+        control = "N1"
+
+        [[rules]]
+        name = "step1"
+        shell = "echo hi"
+        "#;
+    let mut config = WorkflowConfig::parse(toml).expect("parse");
+    config.config.insert(
+        "paired_pairs_list".to_string(),
+        toml::Value::String("STALE".into()),
+    );
+    config
+        .config
+        .insert("paired_pairs_count".to_string(), toml::Value::Integer(99));
+    config.sync_paired_pairs_config();
+    assert_eq!(
+        config
+            .config
+            .get("paired_pairs_list")
+            .and_then(toml::Value::as_str),
+        Some("P1")
+    );
+    assert_eq!(
+        config
+            .config
+            .get("paired_pairs_count")
+            .and_then(toml::Value::as_integer),
+        Some(1)
+    );
+}
+
+#[test]
+fn override_sample_groups_syncs_injected_paired_pairs_list() {
+    // The override path drops pairs whose sides are not selected; the
+    // paired subset must follow via the shared `sync_paired_pairs_config`
+    // helper rather than keep a stale list.
+    let dir = tempfile::tempdir().unwrap();
+    let workflow_path = dir.path().join("pairs.oxoflow");
+    std::fs::write(
+        &workflow_path,
+        r#"
+        [workflow]
+        name = "pairs"
+
+        [[pairs]]
+        pair_id = "P1"
+        experiment = "T1"
+        control = "N1"
+
+        [[pairs]]
+        pair_id = "P2"
+        experiment = "T2"
+        control = "N2"
+
+        [[rules]]
+        name = "step1"
+        shell = "echo hi"
+        "#,
+    )
+    .unwrap();
+    let mut config = WorkflowConfig::from_file(&workflow_path).unwrap();
+    config
+        .override_sample_groups(vec![SampleGroup {
+            name: "cohort".to_string(),
+            samples: vec!["T1".to_string(), "N1".to_string()],
+            metadata: HashMap::new(),
+        }])
+        .unwrap();
+    assert_eq!(
+        config
+            .config
+            .get("paired_pairs_list")
+            .and_then(toml::Value::as_str),
+        Some("P1")
+    );
+    assert_eq!(
+        config
+            .config
+            .get("paired_pairs_count")
+            .and_then(toml::Value::as_integer),
+        Some(1)
+    );
+}
+
+#[test]
 fn merge_profile_tolerates_quoted_threads_in_defaults() {
     // Profiles historically tolerated quoted numerics in [defaults]
     // (`threads = "16"`): coercion keeps that tolerance, while a
@@ -13877,4 +14106,70 @@ fn merge_profile_validates_cluster_directives_issue_1794() {
     assert!(config.merge_profile(&good).is_ok());
     let cluster = config.cluster.as_ref().expect("cluster merged");
     assert_eq!(cluster.partition.as_deref(), Some("compute"));
+}
+
+#[test]
+fn user_declared_paired_pairs_keys_are_rejected() {
+    // Issue #1838: paired_pairs_list / paired_pairs_count are computed by
+    // the engine from [[pairs]]; a user declaration must fail closed instead
+    // of being silently rewritten and hidden as an engine-injected key.
+    for (key, value) in [
+        ("paired_pairs_list", "\"MINE\""),
+        ("paired_pairs_count", "7"),
+        ("paired_pairs_list", "{ default = \"MINE\" }"),
+        ("paired_pairs_count", "{ default = 7 }"),
+    ] {
+        let toml = format!(
+            r#"
+            [workflow]
+            name = "declared-paired"
+            version = "1.0.0"
+
+            [config]
+            {key} = {value}
+
+            [[rules]]
+            name = "step1"
+            shell = "echo {{config.samples_list}}"
+            "#
+        );
+        let err = WorkflowConfig::parse(&toml)
+            .expect_err("user-declared paired key must be rejected")
+            .to_string();
+        assert!(err.contains(key), "error names '{key}': {err}");
+        assert!(err.contains("[[pairs]]"), "error names [[pairs]]: {err}");
+        assert!(err.contains("remove the declaration"), "{err}");
+    }
+}
+
+#[test]
+fn user_declared_paired_pairs_keys_rejected_from_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf_path = dir.path().join("paired.oxoflow");
+    std::fs::write(
+        &wf_path,
+        r#"
+        [workflow]
+        name = "declared-paired"
+        version = "1.0.0"
+
+        [config]
+        paired_pairs_count = 7
+
+        [[pairs]]
+        pair_id = "P1"
+        experiment = "T1"
+        control = "N1"
+
+        [[rules]]
+        name = "step1"
+        shell = "echo hi"
+        "#,
+    )
+    .unwrap();
+    let err = WorkflowConfig::from_file(&wf_path)
+        .expect_err("from_file must reject a declared paired_pairs_count")
+        .to_string();
+    assert!(err.contains("paired_pairs_count"), "{err}");
+    assert!(err.contains("[[pairs]]"), "{err}");
 }

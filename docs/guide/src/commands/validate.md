@@ -459,5 +459,4 @@ file, not the eventual host workflow.
   definition files [D002](../reference/glossary.md#diagnostic-codes) and PATH binaries [D003](../reference/glossary.md#diagnostic-codes)) or `oxo-flow env check`
   for environment validation
 - Run `validate` before `run` to catch errors early without consuming compute resources
-- [`lint`](lint.md) is a strict superset: it runs all `validate` checks plus
-  style linting and secret scanning
+- [`lint`](lint.md) shares `validate`'s format/DAG checks and metadata contract, but is not a strict superset

@@ -22,7 +22,7 @@ oxo-flow touch [OPTIONS] <WORKFLOW> [OVERRIDES]...
 | 参数 | 说明 |
 |---|---|
 | `<WORKFLOW>` | `.oxoflow` 工作流文件的路径 |
-| `[OVERRIDES]...` | 以尾随位置参数形式直接覆盖配置：任意键都支持 `KEY=VALUE` 和 `--KEY=VALUE`；裸空格形式 `--KEY VALUE` 仅对使用声明式内联表语法（`key = { default = … }`）声明的键有效。对于普通的 `key = "value"` 键，它会被当作未知参数拒绝，因为 touch 的覆盖校验只能看到声明式键，空格形式的普通键覆盖无法与拼写错误的选项区分。当输出或通配符展开依赖 `{config.*}` 时，需要此参数。命令选项必须放在覆盖参数之前。 |
+| `[OVERRIDES]...` | 以尾随位置参数形式直接覆盖配置——与 `run` 接受的形式相同：任意键都支持 `KEY=VALUE` 和 `--KEY=VALUE`；空格形式 `--KEY VALUE` 对 `[config]` 中存在的任意键都有效（包括普通的 `key = "value"` 条目）——不在 `[config]` 中的键会作为未知参数被拒绝。当输出或通配符展开依赖 `{config.*}` 时，需要此参数。命令选项必须放在覆盖参数**之前**：放在覆盖参数之后的 `touch` 选项（如 `--workdir`）或全局选项会报告为错位的选项并给出 `touch` 示例，而仅属于 `run` 的选项会报告 "not supported by touch"。 |
 
 ---
 
@@ -32,7 +32,7 @@ oxo-flow touch [OPTIONS] <WORKFLOW> [OVERRIDES]...
 |---|---|---|
 | `--rule` | `-r` | 要触碰其输出的指定规则 |
 | `--workdir <DIR>` | `-d` | 输出所在的工作目录（默认：工作流文件所在目录） |
-| `--arg <KEY=VALUE>` | | 配置覆盖（`KEY=VALUE` 或 `--KEY VALUE`）；touch 会依据覆盖后的值校验输出路径，与 `[OVERRIDES]...` 位置参数使用相同机制 |
+| `--arg <KEY=VALUE>` | | 配置覆盖（`KEY=VALUE` 或 `--KEY=VALUE`，每次 `--arg` 只接受一个 token；空格分隔的 `--KEY VALUE` 形式是位置参数 `[OVERRIDES]...` 的语法）；可重复，若同一个键同时以位置参数设置，`--arg` 优先。touch 会依据覆盖后的值校验输出路径，与 `[OVERRIDES]...` 位置参数使用相同机制 |
 | `--verbose` | `-v` | 启用调试级日志（全局） |
 | `--quiet` | — | 抑制信息性输出：不显示版本横幅；逐文件的 `✓` 确认、`Done:` 汇总、错误和警告不受影响（已验证：touch 在 `--quiet` 下仍会打印这些内容）（全局） |
 | `--no-color` | — | 禁用彩色输出，同时遵循 `NO_COLOR` 环境变量（全局） |

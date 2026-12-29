@@ -133,6 +133,71 @@ fn diff_json_differing_pair_reports_categories_and_exits_one() {
     assert_eq!(parsed["difference_count"], listed);
 }
 
+/// Issue #1843: `diff --json` never leaves stdout empty on load/parse
+/// failures — it emits the shared error envelope (`command`, `errors`)
+/// with context fields, and still exits non-zero.
+#[test]
+fn diff_json_missing_workflow_emits_not_found_envelope() {
+    let dir =
+        std::env::temp_dir().join(format!("oxoflow_diff_json_missing_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = dir.join("nosuch.oxoflow");
+    let (_, pb) = write_pair(&dir, WF_A, WF_A);
+
+    let out = oxo()
+        .args(["diff", "--json"])
+        .arg(&missing)
+        .arg(&pb)
+        .output()
+        .expect("diff runs");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(!out.status.success(), "missing file exits non-zero");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("stdout must be one JSON document ({e}): {stdout}"));
+    assert_eq!(parsed["command"], "diff");
+    let errors = parsed["errors"]
+        .as_array()
+        .expect("failure envelope carries `errors`");
+    assert_eq!(errors.len(), 1, "{parsed}");
+    assert_eq!(errors[0]["code"], "NOT_FOUND", "{parsed}");
+    assert!(
+        errors[0]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("not found")),
+        "message must keep the cause chain: {parsed}"
+    );
+    assert_eq!(parsed["workflow_a"], missing.display().to_string());
+    assert_eq!(parsed["workflow_b"], pb.display().to_string());
+}
+
+#[test]
+fn diff_json_parse_error_emits_parse_envelope() {
+    let dir = std::env::temp_dir().join(format!("oxoflow_diff_json_parse_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (_, pb) = write_pair(&dir, WF_A, WF_A);
+    let bad = dir.join("bad.oxoflow");
+    std::fs::write(&bad, "[workflow\nname = \"broken\"\n").unwrap();
+
+    let out = oxo()
+        .args(["diff", "--json"])
+        .arg(&bad)
+        .arg(&pb)
+        .output()
+        .expect("diff runs");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(!out.status.success(), "parse failure exits non-zero");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let parsed: serde_json::Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|e| panic!("stdout must be one JSON document ({e}): {stdout}"));
+    assert_eq!(parsed["command"], "diff");
+    assert_eq!(parsed["errors"][0]["code"], "PARSE", "{parsed}");
+    assert_eq!(parsed["workflow_a"], bad.display().to_string());
+    assert_eq!(parsed["workflow_b"], pb.display().to_string());
+}
+
 #[test]
 fn diff_without_json_keeps_human_output() {
     // Guard: the non-JSON path stays human (a colored report, exit 1).

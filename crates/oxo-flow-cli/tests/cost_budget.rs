@@ -10,7 +10,8 @@
 //!    `on_unknown = "refuse"` (the default) the run stops with `accrued: null`
 //!    and the offending rule named.
 //! 3. `on_unknown = "report"` keeps running on the same unknown input: the run
-//!    completes and carries no `cost_budget` key (the gate never fired).
+//!    completes (the gate never stops dispatch) and carries the unbounded
+//!    residual in its `cost_budget` summary + console line (issue #1837).
 //! 4. A budget-free workflow is byte-compatible: its `run --json` carries no
 //!    `cost_budget` key.
 //! 5. `report --resource-ledger` attaches `budget` + `cost_accrual` from the
@@ -183,7 +184,9 @@ fn unknown_accounting_refuses_when_default() {
     );
 }
 
-// 3. `on_unknown = "report"` keeps running; no gate fired.
+// 3. `on_unknown = "report"` keeps running (the gate never stops dispatch),
+// and the unbounded residual is surfaced in the run summary and console
+// (issue #1837) — not in the ledger alone.
 #[test]
 fn unknown_accounting_reports_when_policy_report() {
     let dir = tempfile::tempdir().unwrap();
@@ -192,12 +195,78 @@ fn unknown_accounting_reports_when_policy_report() {
     assert_eq!(code, 0, "report lets the run complete: {stderr}");
     let doc = parse_json(&stdout);
     assert_eq!(doc["status"], "completed", "{doc}");
+    let cb = doc
+        .get("cost_budget")
+        .and_then(Value::as_object)
+        .unwrap_or_else(|| panic!("the report-policy residual must ride the run summary: {doc}"));
     assert!(
-        doc.get("cost_budget").is_none(),
-        "the gate never fired, so no cost_budget key: {doc}"
+        cb["accrued"].is_null(),
+        "the residual is an explicit unknown, never a number: {doc}"
+    );
+    assert_eq!(cb["on_unknown"], "report", "{doc}");
+    assert_eq!(cb["limit"], serde_json::json!(1.0), "{doc}");
+    assert_eq!(cb["currency"], "USD", "{doc}");
+    assert_eq!(
+        cb["unknown_rules"],
+        serde_json::json!(["a", "b"]),
+        "every executed rule missing the configured-rate metric is named: {doc}"
+    );
+    assert_eq!(
+        cb["pending_ready"],
+        serde_json::json!([]),
+        "nothing was withheld or stranded — the run completed: {doc}"
+    );
+    assert!(
+        cb["gb_cost"].is_null() && cb["cpu_cost"].is_null(),
+        "no contribution is derived from a partial sum: {doc}"
+    );
+    // The human summary/console carries the same residual.
+    assert!(
+        stderr.contains("Cost budget:") && stderr.contains("on_unknown = \"report\""),
+        "the console must surface the residual: {stderr}"
+    );
+    assert!(
+        stderr.contains("a, b"),
+        "the console must name the offending rules: {stderr}"
     );
     assert!(dir.path().join("a.txt").exists());
     assert!(dir.path().join("b.txt").exists());
+}
+
+// 3b. Issue #1837: a known accrual under the cap keeps the pre-existing
+// behavior — `on_unknown = "report"` with every metric reported attaches no
+// `cost_budget` key and prints no cost-budget console line.
+#[test]
+fn known_accrual_under_cap_carries_no_cost_budget_key() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "wf.oxoflow",
+        r#"
+[workflow]
+name = "cost-budget-known"
+version = "1.0"
+
+[resource_budget]
+max_cost = { amount = 1000000.0, currency = "USD", gb_second_rate = 0.00001, on_unknown = "report" }
+
+[[rules]]
+name = "a"
+shell = "sleep 1; echo a > a.txt"
+"#,
+    );
+    let (code, stdout, stderr) = run_in(dir.path(), &["run", "wf.oxoflow", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let doc = parse_json(&stdout);
+    assert_eq!(doc["status"], "completed", "{doc}");
+    assert!(
+        doc.get("cost_budget").is_none(),
+        "a known accrual under a report-policy cap must not gain a cost_budget key: {doc}"
+    );
+    assert!(
+        !stderr.contains("Cost budget:"),
+        "no residual console line when the accrual is known: {stderr}"
+    );
 }
 
 // 4. Budget-free workflow is unchanged.
@@ -253,6 +322,27 @@ shell = "sleep 1; echo a > a.txt"
     assert_eq!(ledger["budget"]["currency"], "USD");
     assert_eq!(ledger["cost_accrual"]["limit"], serde_json::json!(1.0));
     assert_eq!(ledger["cost_accrual"]["on_unknown"], "refuse");
+    // Issue #1839: the ledger `budget` echoes the EFFECTIVE policy — the
+    // resolved default when the workflow did not declare `on_unknown` — and
+    // omits an undeclared rate, matching the plan-time budget object.
+    assert_eq!(ledger["budget"]["amount"], serde_json::json!(1.0));
+    assert_eq!(
+        ledger["budget"]["cpu_second_rate"],
+        serde_json::json!(0.001)
+    );
+    assert!(
+        ledger["budget"].get("gb_second_rate").is_none(),
+        "an undeclared rate is not echoed: {ledger}"
+    );
+    assert_eq!(
+        ledger["budget"]["on_unknown"], "refuse",
+        "the default policy is resolved, not omitted: {ledger}"
+    );
+    assert_eq!(
+        ledger["cost_accrual"]["currency_mismatch"],
+        serde_json::json!([]),
+        "the mismatch list is always present: {ledger}"
+    );
 
     // Legacy checkpoint: strip the maps #1371 added. The ledger must still
     // render (unknown metrics, never a crash).
@@ -276,6 +366,62 @@ shell = "sleep 1; echo a > a.txt"
     assert!(
         ledger.get("cost_accrual").is_some(),
         "budget still attaches on a legacy checkpoint: {ledger}"
+    );
+}
+
+// 5b. Issue #1839: the ledger `budget` carries the resolved `on_unknown`
+// (explicit `"report"` echoed) and agrees with the plan-time `budget` object
+// on every declaration field.
+#[test]
+fn report_ledger_budget_matches_plan_time_declaration() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "wf.oxoflow",
+        r#"
+[workflow]
+name = "ledger-plan-parity"
+version = "1.0"
+
+[resource_budget]
+max_cost = { amount = 2.5, currency = "USD", cpu_second_rate = 0.001, gb_second_rate = 0.00002, on_unknown = "report" }
+
+[[rules]]
+name = "a"
+shell = "echo a > a.txt"
+"#,
+    );
+    let (code, _stdout, stderr) = run_in(dir.path(), &["run", "wf.oxoflow", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+
+    let (code, stdout, stderr) = run_in(
+        dir.path(),
+        &["report", "--resource-ledger", "-f", "json", "wf.oxoflow"],
+    );
+    assert_eq!(code, 0, "{stderr}");
+    let ledger = parse_json(&stdout);
+
+    let (code, stdout, stderr) = run_in(dir.path(), &["dry-run", "wf.oxoflow", "--json"]);
+    assert_eq!(code, 0, "{stderr}");
+    let plan = parse_json(&stdout);
+
+    for key in [
+        "amount",
+        "currency",
+        "cpu_second_rate",
+        "gb_second_rate",
+        "on_unknown",
+    ] {
+        assert_eq!(
+            ledger["budget"][key], plan["budget"][key],
+            "ledger and plan-time budget must agree on `{key}`: ledger={ledger} plan={plan}"
+        );
+    }
+    assert_eq!(ledger["budget"]["on_unknown"], "report");
+    assert_eq!(ledger["cost_accrual"]["on_unknown"], "report");
+    assert_eq!(
+        ledger["cost_accrual"]["currency_mismatch"],
+        serde_json::json!([])
     );
 }
 
@@ -555,17 +701,65 @@ fn malformed_budget_is_rejected_by_validate_and_lock() {
             "validate error must carry the budget message ({needle}): {doc}"
         );
 
-        // `lock` fails non-zero (its load error carries the parse context,
-        // like a zero `max_threads`) and writes no lock file.
+        // `lock` fails with the documented usage code (4) and prints the
+        // full cause chain — the same budget diagnostic `run`/`validate`
+        // print — instead of only the outer "failed to load" context, and
+        // writes no lock file (issue #1836).
         let (code, _stdout, stderr) = run_in(dir.path(), &["lock", "wf.oxoflow"]);
-        assert_ne!(code, 0, "lock must reject: {budget_line}: {stderr}");
+        assert_eq!(code, 4, "lock must reject: {budget_line}: {stderr}");
         assert!(
-            stderr.contains("failed to parse"),
+            stderr.contains("failed to load"),
             "lock reports the workflow load failure: {stderr}"
+        );
+        assert!(
+            stderr.contains(needle),
+            "lock stderr must carry the budget diagnostic ({needle}): {stderr}"
+        );
+        let (code, stdout, _stderr) = run_in(dir.path(), &["lock", "--json", "wf.oxoflow"]);
+        assert_eq!(code, 4, "lock --json uses the same usage exit code");
+        let doc = parse_json(&stdout);
+        assert_eq!(doc["ok"], serde_json::json!(false), "{doc}");
+        assert!(
+            doc["error"]
+                .as_str()
+                .is_some_and(|error| error.contains(needle)),
+            "lock --json error must carry the budget diagnostic ({needle}): {doc}"
         );
         assert!(
             !dir.path().join("oxo-flow.lock").exists(),
             "a malformed budget must not be pinned into a lock file"
         );
     }
+}
+
+// 13. Issue #1836: a missing workflow is a load/not-found error, not
+// "failed to parse", and the JSON error field carries the full cause chain.
+#[test]
+fn lock_reports_missing_workflow_as_load_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, _stdout, stderr) = run_in(dir.path(), &["lock", "nosuch.oxoflow"]);
+    assert_eq!(code, 4, "{stderr}");
+    assert!(
+        stderr.contains("failed to load"),
+        "missing workflow is a load failure: {stderr}"
+    );
+    assert!(
+        stderr.contains("workflow file not found") && stderr.contains("nosuch.oxoflow"),
+        "the cause chain names the missing file: {stderr}"
+    );
+    assert!(
+        !stderr.contains("failed to parse"),
+        "a missing file must not be reported as a parse failure: {stderr}"
+    );
+
+    let (code, stdout, _stderr) = run_in(dir.path(), &["lock", "--json", "nosuch.oxoflow"]);
+    assert_eq!(code, 4);
+    let doc = parse_json(&stdout);
+    assert_eq!(doc["ok"], serde_json::json!(false), "{doc}");
+    assert!(
+        doc["error"]
+            .as_str()
+            .is_some_and(|error| error.contains("not found")),
+        "the JSON error field carries the cause: {doc}"
+    );
 }

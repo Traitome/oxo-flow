@@ -96,11 +96,18 @@ impl ResourceLedger {
             String::new(),
             String::new(),
             String::new(),
-            opt_f64(self.budget.as_ref().map(|b| b.amount)),
+            opt_f64(
+                self.budget
+                    .as_ref()
+                    .and_then(|b| b.get("amount"))
+                    .and_then(serde_json::Value::as_f64),
+            ),
             self.budget
                 .as_ref()
-                .map(|b| b.currency.clone())
-                .unwrap_or_default(),
+                .and_then(|b| b.get("currency"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             self.cost_accrual
                 .as_ref()
                 .and_then(|a| a.accrued)
