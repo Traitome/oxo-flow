@@ -207,9 +207,9 @@ pub(crate) struct CompletionContext<'a> {
     /// `cost_budget` detail makes the cap breach impossible to miss.
     ///
     /// Issue #1837: also carries the `on_unknown = "report"` unknown-accrual
-    /// residual (see [`CostAccrual::reports_unknown_residual`]) — same
+    /// residual (see [`oxo_flow_core::cost_budget::CostAccrual::reports_unknown_residual`]) — same
     /// attachment, different (non-breach) console wording, selected by
-    /// [`CostAccrual::must_stop`].
+    /// [`oxo_flow_core::cost_budget::CostAccrual::must_stop`].
     pub cost_breach: Option<oxo_flow_core::cost_budget::CostAccrual>,
     pub json_summary: &'a mut RunJsonSummary,
 }
