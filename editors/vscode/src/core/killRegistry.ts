@@ -44,13 +44,20 @@ export class KillRegistry {
   }
 
   /**
+   * Whether `token` is still the live generation for `key` — true until a
+   * newer `begin` supersedes it or `cancel`/`dispose` removes it.
+   */
+  isCurrent(key: string, token: number): boolean {
+    return this.current.get(key)?.token === token;
+  }
+
+  /**
    * Release the handles of a completed generation without killing them (the
    * children already exited). A stale token is ignored — a newer generation
    * owns the slot.
    */
   finish(key: string, token: number): void {
-    const entry = this.current.get(key);
-    if (entry?.token === token) this.current.delete(key);
+    if (this.isCurrent(key, token)) this.current.delete(key);
   }
 
   /** Kill every handle of every generation (dispose). */
