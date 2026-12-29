@@ -1018,10 +1018,19 @@ pub fn preview_run_plan_with(
         });
     }
     if options.content_cutoff {
+        // `own_cause`: rules whose re-execution is forced for a reason of
+        // their own — changed definition/config, interrupted (and its
+        // completed downstream), or strict output verification failure (and
+        // its completed downstream). `run` excludes the same sets from its
+        // cutoff gate, so these must never be announced as cut-off candidates.
         let own_cause: HashSet<&String> = config_report
             .directly_affected
             .iter()
             .chain(&config_report.sample_selection_exempt)
+            .chain(interrupted_invalidated.iter())
+            .chain(interrupted_seeds.iter())
+            .chain(strict_invalidated.iter())
+            .chain(strict_seeds.iter())
             .collect();
         annotate_possible_cutoffs(&mut plan, ck, config, dag, &own_cause);
     }

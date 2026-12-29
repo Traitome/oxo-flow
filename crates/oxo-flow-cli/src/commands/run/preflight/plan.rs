@@ -86,8 +86,20 @@ pub(crate) async fn prepare_plan_inputs(
     })
 }
 
+/// What [`replay_and_verify_completions`] leaves for the scheduler and the
+/// early-cutoff gate.
+pub(crate) struct ReplayCompletionOutcome {
+    /// Tombstone-aware skip set the scheduler consumes.
+    pub tombstone_keep: HashSet<String>,
+    /// Rules forced to re-execute by strict output verification (the failed
+    /// rules and their completed downstream). The early-cutoff gate must
+    /// never skip them again.
+    pub strict_invalidated: HashSet<String>,
+}
+
 /// Apply the replay gates and the post-replay invalidation analyses to the
-/// plan, returning the tombstone-aware skip set the scheduler consumes.
+/// plan, returning the tombstone-aware skip set the scheduler consumes and
+/// the strict-verification invalidation closure.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn replay_and_verify_completions(
     config: &mut WorkflowConfig,
@@ -104,7 +116,7 @@ pub(crate) async fn replay_and_verify_completions(
     verify_outputs: bool,
     trust_mtime: bool,
     force_rules: &mut HashSet<String>,
-) -> Result<HashSet<String>> {
+) -> Result<ReplayCompletionOutcome> {
     // Tombstone-aware skip (temporary rules): a tombstoned rule whose
     // outputs are deleted stays SKIPPED while no dependent needs them; when
     // a dependent will run, the cascade-up below removes it from completed
@@ -201,6 +213,7 @@ pub(crate) async fn replay_and_verify_completions(
     // cascade-up below, so a rule that will run because of this invalidation
     // is visible to cascade-up and its deleted-by-design upstream producers
     // regenerate instead of being pre-skipped (review HIGH-2).
+    let mut strict_invalidated: HashSet<String> = HashSet::new();
     if verify_outputs && !trust_mtime && !rerun {
         let failed = manifest_failure_seeds(
             checkpoint,
@@ -227,6 +240,7 @@ pub(crate) async fn replay_and_verify_completions(
                 closure
             };
             force_rules.extend(closure.iter().cloned());
+            strict_invalidated = closure.iter().cloned().collect();
             diagnostic_narrate(
                 format_args!(
                     "  {} strict output verification invalidated {} (including completed downstream): {} — they will re-execute",
@@ -281,7 +295,10 @@ pub(crate) async fn replay_and_verify_completions(
         }
     }
 
-    Ok(tombstone_keep)
+    Ok(ReplayCompletionOutcome {
+        tombstone_keep,
+        strict_invalidated,
+    })
 }
 
 /// One completed rule queued for strict output verification: its expanded
