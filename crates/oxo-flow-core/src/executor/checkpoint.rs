@@ -5867,8 +5867,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
 
         let missing = dir.path().join("absent.json");
-        let err = CheckpointState::load_from_file(&missing)
-            .expect_err("a missing checkpoint must error");
+        let err =
+            CheckpointState::load_from_file(&missing).expect_err("a missing checkpoint must error");
         assert!(
             matches!(err, OxoFlowError::Checkpoint { path: Some(ref p), .. } if p == &missing),
             "missing checkpoint must be Checkpoint{{path: Some(_)}}: {err:?}"
@@ -5883,8 +5883,8 @@ mod tests {
             "malformed checkpoint must be Checkpoint{{path: Some(_)}}: {err:?}"
         );
 
-        let from_json = CheckpointState::from_json("{ not json")
-            .expect_err("from_json on bad JSON must error");
+        let from_json =
+            CheckpointState::from_json("{ not json").expect_err("from_json on bad JSON must error");
         assert!(
             matches!(from_json, OxoFlowError::Checkpoint { path: None, .. }),
             "from_json failure must be Checkpoint{{path: None}}: {from_json:?}"

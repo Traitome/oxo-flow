@@ -915,7 +915,10 @@ poll_interval = "200ms"
         .get("cost_budget")
         .and_then(|v| v.as_object())
         .unwrap_or_else(|| panic!("the residual must ride the cluster summary: {doc}"));
-    assert!(cb["accrued"].is_null(), "unknown is an explicit null: {doc}");
+    assert!(
+        cb["accrued"].is_null(),
+        "unknown is an explicit null: {doc}"
+    );
     assert_eq!(cb["on_unknown"], "report", "{doc}");
     assert_eq!(cb["limit"], serde_json::json!(1.0), "{doc}");
     assert_eq!(cb["currency"], "USD", "{doc}");

@@ -2390,7 +2390,10 @@ fn cli_report_resource_ledger_conflict_is_a_usage_error_exit_1() {
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("--resource-ledger"), "{stderr}");
-    assert!(stderr.contains("--plan"), "the error names the conflict: {stderr}");
+    assert!(
+        stderr.contains("--plan"),
+        "the error names the conflict: {stderr}"
+    );
     assert!(
         out.stdout.is_empty(),
         "a rejected invocation must emit no ledger: {}",

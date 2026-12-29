@@ -198,9 +198,7 @@ fn unknown_accounting_reports_when_policy_report() {
     let cb = doc
         .get("cost_budget")
         .and_then(Value::as_object)
-        .unwrap_or_else(|| {
-            panic!("the report-policy residual must ride the run summary: {doc}")
-        });
+        .unwrap_or_else(|| panic!("the report-policy residual must ride the run summary: {doc}"));
     assert!(
         cb["accrued"].is_null(),
         "the residual is an explicit unknown, never a number: {doc}"
@@ -328,7 +326,10 @@ shell = "sleep 1; echo a > a.txt"
     // resolved default when the workflow did not declare `on_unknown` — and
     // omits an undeclared rate, matching the plan-time budget object.
     assert_eq!(ledger["budget"]["amount"], serde_json::json!(1.0));
-    assert_eq!(ledger["budget"]["cpu_second_rate"], serde_json::json!(0.001));
+    assert_eq!(
+        ledger["budget"]["cpu_second_rate"],
+        serde_json::json!(0.001)
+    );
     assert!(
         ledger["budget"].get("gb_second_rate").is_none(),
         "an undeclared rate is not echoed: {ledger}"

@@ -761,9 +761,7 @@ pub(crate) async fn run_scheduler_loop(ctx: SchedulerLoopContext<'_>) -> anyhow:
                 // unknown residual (issue #1837): the run continues, and
                 // `handle_run_completion` surfaces it in the summary and
                 // console instead of leaving it to the ledger alone.
-                cost_breach = accrual
-                    .reports_unknown_residual()
-                    .then(|| accrual.clone());
+                cost_breach = accrual.reports_unknown_residual().then(|| accrual.clone());
             }
         }
 

@@ -71,9 +71,7 @@ pub(crate) fn cost_budget_abort_message(
 /// (issue #1837): the run was allowed to continue, so this is a report, not an
 /// abort. Shared by the local completion path and the cluster path so both
 /// surfaces say the same thing.
-pub(crate) fn cost_residual_message(
-    accrual: &oxo_flow_core::cost_budget::CostAccrual,
-) -> String {
+pub(crate) fn cost_residual_message(accrual: &oxo_flow_core::cost_budget::CostAccrual) -> String {
     format!(
         "unknown accrual under on_unknown = \"report\": accrued unknown (null) for rule(s) {} \
          against the cap of {} {} — the run continued to completion; the unbounded residual is \
