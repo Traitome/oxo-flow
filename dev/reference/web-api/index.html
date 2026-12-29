@@ -8317,7 +8317,11 @@ budgets, and re-executes the same plan the CLI executed. The host TOML stays in
 (<code>[env_groups]</code>, <code>[defaults] environment</code>, inline <code>environment</code>) stay
 unexpanded and config values — including <code>[config]</code> entries declared
 <code>sensitive = true</code> — are never baked into persisted artifacts; the spawned CLI
-resolves them against the same config.</p>
+resolves them against the same config. The snapshot also omits the
+engine-computed <code>config.paired_pairs_list</code> and <code>config.paired_pairs_count</code>
+keys — declaring them in <code>[config]</code> is rejected at load (see
+<a href="../workflow-format/#config-configuration-variables"><code>[config]</code></a>) — and reload
+re-derives both from the serialized <code>[[pairs]]</code>.</p>
 <p>Run creation pays the dedicated #213 spawn budget: <code>OXO_FLOW_RUNS_RATE_LIMIT</code>
 run-creation attempts per minute <strong>per acting identity</strong> (default 5; <code>0</code>
 disables the limiter). The budget is keyed by the authenticated <code>users.id</code>

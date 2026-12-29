@@ -5913,7 +5913,9 @@ and still exits 1:</p>
 <p><code>code</code> is <code>CHECKPOINT</code> for checkpoint resolution/load failures; the message
 carries the same detail the human stderr report shows (including the
 workflow-file-as-checkpoint mistake). Consumers can therefore parse one
-document shape across <code>validate</code>, <code>lint</code>, <code>dry-run</code>, and <code>status</code>.</p>
+document shape across <code>validate</code>, <code>lint</code>, <code>dry-run</code>, <code>resume</code>, and <code>status</code>;
+<a href="../resume/#json-output"><code>resume --json</code></a> reports the same <code>CHECKPOINT</code> code
+as <code>status</code> for a checkpoint that cannot be loaded.</p>
 <p>A <strong>zero-byte or whitespace-only</strong> checkpoint is refused with the same
 <code>CHECKPOINT</code> envelope instead of reporting <code>Completed: 0</code> and exiting 0 — it
 is not a run that completed nothing, it is a file no run has written yet.
@@ -5926,6 +5928,14 @@ not a regular file (a FIFO, socket, or device — opening a writer-less FIFO
 would block forever) is refused without being opened, and a regular file over
 the cap is rejected with its size and the cap named — each as a <code>CHECKPOINT</code>
 error, never a hang or a whole-file slurp.</p>
+<p><strong>Clap-level argument errors exit <code>2</code></strong>, not <code>1</code>: an unknown option, a
+missing argument value, or a constraint violation such as <code>--limit</code> without
+<code>--timing</code> is rejected by clap before the command runs — stderr carries
+clap's diagnostic, stdout is empty (no JSON document; there is no parsed
+command to report), and the exit code is <code>2</code>, the same convention as
+<a href="../run/#exit-codes"><code>run</code></a>. Every checkpoint-level failure after parsing
+(missing, unreadable, malformed, or empty) stays exit <code>1</code> — with <code>--json</code>,
+the failure envelope above.</p>
 <hr />
 <h2 id="checkpoint-file-format">Checkpoint File Format<a class="headerlink" href="#checkpoint-file-format" title="Permanent link">#</a></h2>
 <p>The checkpoint file is JSON with the following structure:</p>

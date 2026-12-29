@@ -5471,7 +5471,7 @@
 <td><code>--json</code></td>
 <td>—</td>
 <td>—</td>
-<td>Output machine-readable JSON to stdout</td>
+<td>Output machine-readable JSON to stdout; under <code>--json</code> nothing human is written to stderr (same convention as <code>validate --json</code>)</td>
 </tr>
 </tbody>
 </table>
@@ -5508,7 +5508,25 @@ when lint fails. Under <code>--json</code> the same failure arrives as one
 <code>diagnostics</code> entry with <code>severity: "error"</code> and <code>code</code> = <code>PARSE</code> for a
 syntax/deserialization error or <code>NOT_FOUND</code> when the workflow file does not
 exist (the same codes <code>validate --json</code> and <code>dry-run --json</code> report).</p>
-<p><code>lint</code> includes every <code>validate</code> error, including
+<p>Under <code>--json</code> the command writes only the JSON document to stdout and
+nothing human to stderr — no banner, no diagnostic blocks, no <code>Summary:</code>
+line, no AI narrative (the same <code>--json</code> convention as <code>validate --json</code>;
+the only stderr output is the tracing layer and the final <code>Error:</code> line on
+a failing exit). The document carries <code>command</code>, <code>workflow</code>, <code>strict</code>,
+<code>diagnostics</code> (each with <code>severity</code>, <code>code</code>, <code>message</code>, <code>rule</code>,
+<code>suggestion</code>, and <code>coercion_rule</code> when present), <code>metadata</code> (the
+metadata-contract findings, see below), <code>error_count</code>, <code>warning_count</code>,
+<code>info_count</code>, and <code>passed</code> (<code>error_count == 0 &amp;&amp; (!strict || warning_count == 0)</code>). A parse failure carries <code>"metadata": []</code> so the key is present on
+every document.</p>
+<p><code>lint</code> evaluates the <a href="../validate/#metadata-contract-findings-meta-">metadata contract</a>
+(<code>META-001</code>–<code>META-012</code>) exactly like <code>validate</code>: the findings live in the
+dedicated <code>metadata</code> array of <code>--json</code> output (never duplicated in
+<code>diagnostics</code>), error findings count into <code>error_count</code> and fail the
+command with exit 1, warnings count into <code>warning_count</code> (and <code>--strict</code>),
+and the human output prints one line per finding before the <code>Summary:</code>
+line.</p>
+<p><code>lint</code> runs the same format/DAG validation pass as <code>validate</code>, so it
+includes every format-level <code>validate</code> error, including
 <a href="../../reference/glossary/#diagnostic-codes">E024</a> for an engine-reserved
 placeholder that can never be substituted where it appears (<code>{log}</code>/
 <code>{log[0]}</code> without <code>log =</code>, <code>{log[N]}</code> with N &gt; 0, <code>{memory}</code> without
@@ -5763,9 +5781,20 @@ directory stays silent, and <code>lint --json</code> carries the warning in its
 <hr />
 <h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
 <ul>
-<li><code>lint</code> is a strict superset of <a href="../validate/"><code>validate</code></a>: it runs every
-  validate check (parsing, DAG, input existence) plus style linting and
-  secret scanning — running <code>validate</code> separately after <code>lint</code> adds nothing</li>
+<li><code>lint</code> evaluates the <a href="../validate/#metadata-contract-findings-meta-">metadata contract</a>
+  (<code>META-001</code>–<code>META-012</code>) exactly like <code>validate</code>: error findings fail
+  <code>lint</code> (exit 1, counted in <code>error_count</code> and <code>passed</code>), warnings count
+  into <code>warning_count</code> (and <code>--strict</code>), and the findings appear in the
+  <code>metadata</code> array of <code>lint --json</code> (one line per finding in human output)</li>
+<li><code>lint</code> shares <code>validate</code>'s format/DAG checks (parsing, E-codes, E024,
+  W020 input existence, W042) plus best-practice linting and secret
+  scanning, but it is not a full superset: it does not duplicate
+  <code>validate</code>'s host-dependent runnability gates — the static
+  environment-spec preflight (E019), missing script files (E025; <code>lint</code>
+  reports warning W045), operator-preference E026, static GPU-selection
+  E002, and the <code>SCI-AGG-RACE</code> / data-inspecting advisories. Run
+  <a href="../validate/"><code>validate</code></a> (or <code>dry-run</code>) alongside <code>lint</code> — it remains
+  the runnability gate</li>
 <li>Linting checks for common mistakes, missing metadata, and potential performance issues</li>
 <li>Rules are checked for valid input/output patterns and environment declarations</li>
 <li>Input existence (W020) and other relative-path checks resolve against the

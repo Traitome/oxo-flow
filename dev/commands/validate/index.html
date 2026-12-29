@@ -6026,8 +6026,7 @@ file, not the eventual host workflow.</p>
   definition files <a href="../../reference/glossary/#diagnostic-codes">D002</a> and PATH binaries <a href="../../reference/glossary/#diagnostic-codes">D003</a>) or <code>oxo-flow env check</code>
   for environment validation</li>
 <li>Run <code>validate</code> before <code>run</code> to catch errors early without consuming compute resources</li>
-<li><a href="../lint/"><code>lint</code></a> is a strict superset: it runs all <code>validate</code> checks plus
-  style linting and secret scanning</li>
+<li><a href="../lint/"><code>lint</code></a> shares <code>validate</code>'s format/DAG checks and metadata contract, but is not a strict superset</li>
 </ul>
 
 

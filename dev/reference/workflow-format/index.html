@@ -8963,7 +8963,11 @@ lists in the shell.</p>
   non-empty control string: TSV/CSV <code>pairs_file</code> rows keep blank control
   cells as empty strings. Both keys always exist (empty list / <code>0</code> when no
   pair has a control) and follow the same <code>--samples</code>-filter rewriting and
-  invalidation-diff exemption as <code>pairs_list</code>.</li>
+  invalidation-diff exemption as <code>pairs_list</code>. They are computed by the
+  engine from <code>[[pairs]]</code> — declaring <code>paired_pairs_list</code> or
+  <code>paired_pairs_count</code> in <code>[config]</code> (plain or declarative) is rejected at
+  load with a config error, unlike <code>samples_list</code> / <code>pairs_list</code> which are
+  union-merged with a user declaration.</li>
 <li><code>config.samples_&lt;group&gt;</code> (one per <code>[[sample_groups]]</code> entry).</li>
 <li><code>config.&lt;reference name&gt;</code> (each <code>[[references]]</code> entry's <code>output</code>) and,
   with <code>reference_dir</code>, the ten derived paths (<code>reference_fasta</code>,
@@ -10646,8 +10650,11 @@ offending rule names are listed. A budgeted run then either refuses
 (<code>on_unknown = "refuse"</code>, the fail-closed default) or keeps running and
 reports the unbounded residual (<code>on_unknown = "report"</code>). Under <code>"report"</code>
 the cap does <strong>not</strong> bind while the accrual is unknown — the run continues to
-dispatch, and the unknown residual is surfaced only in the ledger and the run
-summary, so it is never silently ignored but is also not enforced. A currency
+dispatch, and at completion the unknown residual is surfaced in the run
+summary (<code>--json</code> <code>cost_budget</code> with <code>accrued: null</code>, <code>unknown_rules</code>,
+<code>on_unknown: "report"</code>, and <code>pending_ready: []</code>), a <code>Cost budget:</code> console
+line naming the offending rules, and the ledger's <code>cost_accrual</code> — so it is
+never silently ignored but is also not enforced. A currency
 mismatch between the budget and a rule's own reported cost is <strong>always</strong>
 fail-closed.</p>
 <p>Enforcement happens at the scheduler dispatch gate — the same place the
@@ -10670,6 +10677,10 @@ disk-pressure guard withholds new work:</p>
   summary carries the <code>cost_budget</code> detail (final accrual against the cap)
   and the console says so loudly — a terminal breach is never invisible,
   locally or on the cluster path.</li>
+<li>A run that completed under <code>on_unknown = "report"</code> with an unknown accrual
+  carries the same <code>cost_budget</code> detail with <code>accrued: null</code> and
+  <code>pending_ready: []</code> and prints a <code>Cost budget:</code> line naming the offending
+  rules; its status and exit code stay governed by the run's own counts.</li>
 <li>A workflow with no <code>max_cost</code> behaves byte-identically to before.</li>
 <li>The cluster path (<code>run --profile</code>) enforces the same accrual and stops new
   submissions at the cap. Its cost stop is identified by the driver's own
@@ -12728,9 +12739,11 @@ built-in data findings that do not need a declared column — duplicate ids
 <strong>warnings</strong>, never errors, so a pre-existing table cannot start failing.
 Declaring <code>[workflow.metadata_schema]</code> (even an empty table) opts into
 strict validation: every non-coverage finding becomes an error, <code>validate</code>
-fails, and <code>run</code> refuses to start. <code>validate --json</code> and <code>dry-run --json</code>
-expose every finding in a stable <code>metadata</code> array, and the canonical digest
-of the contract plus rows is recorded in the run checkpoint's provenance.</p>
+fails, and <code>run</code> refuses to start. <code>validate --json</code>, <code>lint --json</code> and
+<code>dry-run --json</code> expose every finding in a stable <code>metadata</code> array (an
+error finding also fails <code>lint</code>, exit 1, counted in <code>error_count</code>/<code>passed</code>),
+and the canonical digest of the contract plus rows is recorded in the run
+checkpoint's provenance.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-91-1"><a id="__codelineno-91-1" name="__codelineno-91-1" href="#__codelineno-91-1"></a><span class="k">[workflow]</span>
 </span><span id="__span-91-2"><a id="__codelineno-91-2" name="__codelineno-91-2" href="#__codelineno-91-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"cohort"</span>
 </span><span id="__span-91-3"><a id="__codelineno-91-3" name="__codelineno-91-3" href="#__codelineno-91-3"></a><span class="n">metadata_file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"metadata/samples.tsv"</span>

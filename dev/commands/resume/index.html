@@ -5892,7 +5892,10 @@ new, and a fail-closed reconciliation exits non-zero. A
 malformed checkpoint or a missing workflow still fails with a non-zero exit
 and, under <code>--json</code>, the shared structured error envelope
 (<code>{"command":"resume","errors":[{"code":...,"message":...}]}</code>) instead of
-empty stdout.</p>
+empty stdout. Checkpoint resolution/load failures (missing, unreadable,
+malformed, or a workflow file passed where a checkpoint belongs) report
+<code>code: "CHECKPOINT"</code> — identical to <a href="../status/#-json-error-contract"><code>status --json</code></a>
+for the same path — while workflow TOML/config parse errors remain <code>PARSE</code>.</p>
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># Resume from the default checkpoint</span>
 </span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>oxo-flow<span class="w"> </span>resume<span class="w"> </span>.oxo-flow/checkpoint.json

@@ -6121,8 +6121,11 @@ executed rule did not report, <code>accrued</code> is <code>null</code> (never <
 offending rule names are listed. A budgeted run then either refuses
 (<code>on_unknown = "refuse"</code>, the fail-closed default) or keeps running and
 reports the unbounded residual (<code>"report"</code>). Under <code>"report"</code> the cap does
-<strong>not</strong> bind while accrual is unknown — dispatch continues, and the unknown
-residual is surfaced in the ledger and run summary rather than enforced. A
+<strong>not</strong> bind while accrual is unknown — dispatch continues, and at
+completion the unknown residual is surfaced in the run summary (<code>--json</code>
+<code>cost_budget</code> with <code>accrued: null</code>, <code>unknown_rules</code>, <code>on_unknown: "report"</code>,
+<code>pending_ready: []</code>), a <code>Cost budget:</code> console line naming the offending
+rules, and the ledger rather than enforced. A
 currency mismatch between the budget and a rule's own reported cost is
 <strong>always</strong> fail-closed.</p>
 <ul>

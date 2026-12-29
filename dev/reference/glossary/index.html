@@ -7432,12 +7432,12 @@ below list every code the engine currently emits.</p>
 </tbody>
 </table>
 <h3 id="metadata-contract-findings-meta-">Metadata contract findings (<code>META-*</code>)<a class="headerlink" href="#metadata-contract-findings-meta-" title="Permanent link">#</a></h3>
-<p>Emitted by <code>validate</code> and <code>dry-run</code> (and enforced by <code>run</code>) when a workflow
+<p>Emitted by <code>validate</code>, <code>lint</code> and <code>dry-run</code> (and enforced by <code>run</code>) when a workflow
 has a per-sample metadata table or declares a
 <code>[workflow.metadata_schema]</code> contract. They are stable,
 row-level, sorted by <code>(code, row, column, id)</code>, and exposed in the
-<code>metadata</code> array of the <code>--json</code> documents. Errors fail validation; warnings
-do not. <code>META-001</code>–<code>META-008</code> and <code>META-012</code> are errors only when the
+<code>metadata</code> array of the <code>--json</code> documents. Errors fail validation (and
+<code>lint</code>, exit 1, counted in <code>error_count</code>/<code>passed</code>); warnings do not. <code>META-001</code>–<code>META-008</code> and <code>META-012</code> are errors only when the
 workflow declares <code>[workflow.metadata_schema]</code> — without it the table stays
 free-form and they are warnings (the schema-dependent <code>META-001</code>,
 <code>META-002</code>, <code>META-004</code>–<code>META-007</code>, and <code>META-012</code> cannot fire at all

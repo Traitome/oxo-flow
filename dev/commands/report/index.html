@@ -6152,7 +6152,7 @@ auto-discovered — see <a href="#workflow-discovery">Workflow discovery</a>.</p
 <td><code>--run</code></td>
 <td>—</td>
 <td>—</td>
-<td><code>DIR</code> — workdir of a previous run: the workflow and checkpoint are auto-discovered there. Conflicts with an explicit <code>WORKFLOW</code></td>
+<td><code>DIR</code> — workdir of a previous run: the workflow and checkpoint are auto-discovered there. Conflicts with an explicit <code>WORKFLOW</code> (a usage error, exit <code>1</code>)</td>
 </tr>
 <tr>
 <td><code>--failed</code></td>
@@ -6267,7 +6267,7 @@ auto-discovered — see <a href="#workflow-discovery">Workflow discovery</a>.</p
 </tr>
 <tr>
 <td><code>1</code></td>
-<td>Rendering/usage error (e.g. unsupported format, multiple <code>[report].format</code> entries under <code>--strict</code>, <code>--diff</code> without both checkpoints, <code>--acct</code> with <code>--resource-ledger -f csv</code>)</td>
+<td>Rendering/usage error (e.g. unsupported format, multiple <code>[report].format</code> entries under <code>--strict</code>, <code>--diff</code> without both checkpoints, <code>--acct</code> with <code>--resource-ledger -f csv</code>, <code>--resource-ledger</code> combined with a report-only flag, <code>--run</code> combined with an explicit <code>WORKFLOW</code>)</td>
 </tr>
 <tr>
 <td><code>2</code></td>
@@ -6275,6 +6275,12 @@ auto-discovered — see <a href="#workflow-discovery">Workflow discovery</a>.</p
 </tr>
 </tbody>
 </table>
+<p>Argument conflicts are ordinary usage errors (exit <code>1</code>), so every way of
+misusing the command shares one code and exit <code>2</code> stays reserved for "data
+source unavailable". The single exception is a clap-level parse error — an
+unknown option, a missing argument value, or a malformed value — which
+exits <code>2</code> with clap's stderr diagnostics and no report, exactly as
+documented for <a href="../run/#json-output"><code>run</code></a> and <a href="../status/#-json-error-contract"><code>status</code></a>.</p>
 <p>The general <code>run</code>/<code>dry-run</code> exit-code contract (0 success, 1 failure) is
 documented in <a href="../run/#exit-codes"><code>run</code></a>.</p>
 <hr />
@@ -6689,7 +6695,9 @@ too (unlike a rendered report, it is never auto-written under
 <code>.oxo-flow/reports/</code>). <code>--resource-ledger</code> conflicts with the report-only
 flags (<code>--ai</code>, <code>--plan</code>, <code>--failed</code>, <code>--r-data</code>, <code>--diff</code>,
 <code>--versions-yml</code>, <code>--list-sections</code>, <code>--list-templates</code>,
-<code>--init-template</code>). <code>--acct</code> reconciliation is available only with
+<code>--init-template</code>): combining it with any of them is a usage error (exit
+<code>1</code>) that names the conflicting flag(s) and emits no ledger. <code>--acct</code>
+reconciliation is available only with
 <code>-f json</code>: CSV has no representation for scheduler totals, reconciliation,
 or conflicts, so combining the two is a usage error (exit <code>1</code>) raised
 before the export is read — never a clean table that silently dropped the
@@ -6731,39 +6739,41 @@ the run directory no longer contains one.</p>
 </span><span id="__span-20-27"><a id="__codelineno-20-27" name="__codelineno-20-27" href="#__codelineno-20-27"></a><span class="w">    </span><span class="nt">"amount"</span><span class="p">:</span><span class="w"> </span><span class="mf">10.0</span><span class="p">,</span>
 </span><span id="__span-20-28"><a id="__codelineno-20-28" name="__codelineno-20-28" href="#__codelineno-20-28"></a><span class="w">    </span><span class="nt">"currency"</span><span class="p">:</span><span class="w"> </span><span class="s2">"USD"</span><span class="p">,</span>
 </span><span id="__span-20-29"><a id="__codelineno-20-29" name="__codelineno-20-29" href="#__codelineno-20-29"></a><span class="w">    </span><span class="nt">"cpu_second_rate"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.0001</span><span class="p">,</span>
-</span><span id="__span-20-30"><a id="__codelineno-20-30" name="__codelineno-20-30" href="#__codelineno-20-30"></a><span class="w">    </span><span class="nt">"gb_second_rate"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.00002</span>
-</span><span id="__span-20-31"><a id="__codelineno-20-31" name="__codelineno-20-31" href="#__codelineno-20-31"></a><span class="w">  </span><span class="p">},</span>
-</span><span id="__span-20-32"><a id="__codelineno-20-32" name="__codelineno-20-32" href="#__codelineno-20-32"></a><span class="w">  </span><span class="nt">"cost_accrual"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-20-33"><a id="__codelineno-20-33" name="__codelineno-20-33" href="#__codelineno-20-33"></a><span class="w">    </span><span class="nt">"currency"</span><span class="p">:</span><span class="w"> </span><span class="s2">"USD"</span><span class="p">,</span>
-</span><span id="__span-20-34"><a id="__codelineno-20-34" name="__codelineno-20-34" href="#__codelineno-20-34"></a><span class="w">    </span><span class="nt">"limit"</span><span class="p">:</span><span class="w"> </span><span class="mf">10.0</span><span class="p">,</span>
-</span><span id="__span-20-35"><a id="__codelineno-20-35" name="__codelineno-20-35" href="#__codelineno-20-35"></a><span class="w">    </span><span class="nt">"cpu_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">5700.0</span><span class="p">,</span>
-</span><span id="__span-20-36"><a id="__codelineno-20-36" name="__codelineno-20-36" href="#__codelineno-20-36"></a><span class="w">    </span><span class="nt">"gb_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">772.8</span><span class="p">,</span>
-</span><span id="__span-20-37"><a id="__codelineno-20-37" name="__codelineno-20-37" href="#__codelineno-20-37"></a><span class="w">    </span><span class="nt">"cpu_cost"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.57</span><span class="p">,</span>
-</span><span id="__span-20-38"><a id="__codelineno-20-38" name="__codelineno-20-38" href="#__codelineno-20-38"></a><span class="w">    </span><span class="nt">"gb_cost"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.015456</span><span class="p">,</span>
-</span><span id="__span-20-39"><a id="__codelineno-20-39" name="__codelineno-20-39" href="#__codelineno-20-39"></a><span class="w">    </span><span class="nt">"accrued"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.585456</span><span class="p">,</span>
-</span><span id="__span-20-40"><a id="__codelineno-20-40" name="__codelineno-20-40" href="#__codelineno-20-40"></a><span class="w">    </span><span class="nt">"unknown_rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
-</span><span id="__span-20-41"><a id="__codelineno-20-41" name="__codelineno-20-41" href="#__codelineno-20-41"></a><span class="w">    </span><span class="nt">"method"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cpu_second_rate * cpu_seconds + gb_second_rate * (max_rss_bytes/1e9 * wall_time_secs)"</span><span class="p">,</span>
-</span><span id="__span-20-42"><a id="__codelineno-20-42" name="__codelineno-20-42" href="#__codelineno-20-42"></a><span class="w">    </span><span class="nt">"on_unknown"</span><span class="p">:</span><span class="w"> </span><span class="s2">"refuse"</span>
-</span><span id="__span-20-43"><a id="__codelineno-20-43" name="__codelineno-20-43" href="#__codelineno-20-43"></a><span class="w">  </span><span class="p">},</span>
-</span><span id="__span-20-44"><a id="__codelineno-20-44" name="__codelineno-20-44" href="#__codelineno-20-44"></a><span class="w">  </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-20-45"><a id="__codelineno-20-45" name="__codelineno-20-45" href="#__codelineno-20-45"></a><span class="w">    </span><span class="p">{</span>
-</span><span id="__span-20-46"><a id="__codelineno-20-46" name="__codelineno-20-46" href="#__codelineno-20-46"></a><span class="w">      </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"align"</span><span class="p">,</span>
-</span><span id="__span-20-47"><a id="__codelineno-20-47" name="__codelineno-20-47" href="#__codelineno-20-47"></a><span class="w">      </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"completed"</span><span class="p">,</span>
-</span><span id="__span-20-48"><a id="__codelineno-20-48" name="__codelineno-20-48" href="#__codelineno-20-48"></a><span class="w">      </span><span class="nt">"wall_time_secs"</span><span class="p">:</span><span class="w"> </span><span class="mf">720.5</span><span class="p">,</span>
-</span><span id="__span-20-49"><a id="__codelineno-20-49" name="__codelineno-20-49" href="#__codelineno-20-49"></a><span class="w">      </span><span class="nt">"cpu_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">5700.0</span><span class="p">,</span>
-</span><span id="__span-20-50"><a id="__codelineno-20-50" name="__codelineno-20-50" href="#__codelineno-20-50"></a><span class="w">      </span><span class="nt">"max_rss_bytes"</span><span class="p">:</span><span class="w"> </span><span class="mi">1073741824</span><span class="p">,</span>
-</span><span id="__span-20-51"><a id="__codelineno-20-51" name="__codelineno-20-51" href="#__codelineno-20-51"></a><span class="w">      </span><span class="nt">"io_read_bytes"</span><span class="p">:</span><span class="w"> </span><span class="mi">4000000000</span><span class="p">,</span>
-</span><span id="__span-20-52"><a id="__codelineno-20-52" name="__codelineno-20-52" href="#__codelineno-20-52"></a><span class="w">      </span><span class="nt">"scheduler_wait_secs"</span><span class="p">:</span><span class="w"> </span><span class="mi">15</span><span class="p">,</span>
-</span><span id="__span-20-53"><a id="__codelineno-20-53" name="__codelineno-20-53" href="#__codelineno-20-53"></a><span class="w">      </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
-</span><span id="__span-20-54"><a id="__codelineno-20-54" name="__codelineno-20-54" href="#__codelineno-20-54"></a><span class="w">      </span><span class="nt">"cores"</span><span class="p">:</span><span class="w"> </span><span class="mi">8</span><span class="p">,</span>
-</span><span id="__span-20-55"><a id="__codelineno-20-55" name="__codelineno-20-55" href="#__codelineno-20-55"></a><span class="w">      </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-20-56"><a id="__codelineno-20-56" name="__codelineno-20-56" href="#__codelineno-20-56"></a><span class="w">        </span><span class="nt">"backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"slurm"</span><span class="p">,</span>
-</span><span id="__span-20-57"><a id="__codelineno-20-57" name="__codelineno-20-57" href="#__codelineno-20-57"></a><span class="w">        </span><span class="nt">"tool"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sacct"</span><span class="p">,</span>
-</span><span id="__span-20-58"><a id="__codelineno-20-58" name="__codelineno-20-58" href="#__codelineno-20-58"></a><span class="w">        </span><span class="nt">"raw_fields"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"MaxRSS"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1G"</span><span class="p">,</span><span class="w"> </span><span class="nt">"TotalCPU"</span><span class="p">:</span><span class="w"> </span><span class="s2">"01:35:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"NNodes"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1"</span><span class="p">}</span>
-</span><span id="__span-20-59"><a id="__codelineno-20-59" name="__codelineno-20-59" href="#__codelineno-20-59"></a><span class="w">      </span><span class="p">}</span>
-</span><span id="__span-20-60"><a id="__codelineno-20-60" name="__codelineno-20-60" href="#__codelineno-20-60"></a><span class="w">    </span><span class="p">}</span>
-</span><span id="__span-20-61"><a id="__codelineno-20-61" name="__codelineno-20-61" href="#__codelineno-20-61"></a><span class="w">  </span><span class="p">]</span>
-</span><span id="__span-20-62"><a id="__codelineno-20-62" name="__codelineno-20-62" href="#__codelineno-20-62"></a><span class="p">}</span>
+</span><span id="__span-20-30"><a id="__codelineno-20-30" name="__codelineno-20-30" href="#__codelineno-20-30"></a><span class="w">    </span><span class="nt">"gb_second_rate"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.00002</span><span class="p">,</span>
+</span><span id="__span-20-31"><a id="__codelineno-20-31" name="__codelineno-20-31" href="#__codelineno-20-31"></a><span class="w">    </span><span class="nt">"on_unknown"</span><span class="p">:</span><span class="w"> </span><span class="s2">"refuse"</span>
+</span><span id="__span-20-32"><a id="__codelineno-20-32" name="__codelineno-20-32" href="#__codelineno-20-32"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-20-33"><a id="__codelineno-20-33" name="__codelineno-20-33" href="#__codelineno-20-33"></a><span class="w">  </span><span class="nt">"cost_accrual"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-20-34"><a id="__codelineno-20-34" name="__codelineno-20-34" href="#__codelineno-20-34"></a><span class="w">    </span><span class="nt">"currency"</span><span class="p">:</span><span class="w"> </span><span class="s2">"USD"</span><span class="p">,</span>
+</span><span id="__span-20-35"><a id="__codelineno-20-35" name="__codelineno-20-35" href="#__codelineno-20-35"></a><span class="w">    </span><span class="nt">"limit"</span><span class="p">:</span><span class="w"> </span><span class="mf">10.0</span><span class="p">,</span>
+</span><span id="__span-20-36"><a id="__codelineno-20-36" name="__codelineno-20-36" href="#__codelineno-20-36"></a><span class="w">    </span><span class="nt">"cpu_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">5700.0</span><span class="p">,</span>
+</span><span id="__span-20-37"><a id="__codelineno-20-37" name="__codelineno-20-37" href="#__codelineno-20-37"></a><span class="w">    </span><span class="nt">"gb_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">772.8</span><span class="p">,</span>
+</span><span id="__span-20-38"><a id="__codelineno-20-38" name="__codelineno-20-38" href="#__codelineno-20-38"></a><span class="w">    </span><span class="nt">"cpu_cost"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.57</span><span class="p">,</span>
+</span><span id="__span-20-39"><a id="__codelineno-20-39" name="__codelineno-20-39" href="#__codelineno-20-39"></a><span class="w">    </span><span class="nt">"gb_cost"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.015456</span><span class="p">,</span>
+</span><span id="__span-20-40"><a id="__codelineno-20-40" name="__codelineno-20-40" href="#__codelineno-20-40"></a><span class="w">    </span><span class="nt">"accrued"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.585456</span><span class="p">,</span>
+</span><span id="__span-20-41"><a id="__codelineno-20-41" name="__codelineno-20-41" href="#__codelineno-20-41"></a><span class="w">    </span><span class="nt">"unknown_rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+</span><span id="__span-20-42"><a id="__codelineno-20-42" name="__codelineno-20-42" href="#__codelineno-20-42"></a><span class="w">    </span><span class="nt">"currency_mismatch"</span><span class="p">:</span><span class="w"> </span><span class="p">[],</span>
+</span><span id="__span-20-43"><a id="__codelineno-20-43" name="__codelineno-20-43" href="#__codelineno-20-43"></a><span class="w">    </span><span class="nt">"method"</span><span class="p">:</span><span class="w"> </span><span class="s2">"cpu_second_rate * cpu_seconds + gb_second_rate * (max_rss_bytes/1e9 * wall_time_secs)"</span><span class="p">,</span>
+</span><span id="__span-20-44"><a id="__codelineno-20-44" name="__codelineno-20-44" href="#__codelineno-20-44"></a><span class="w">    </span><span class="nt">"on_unknown"</span><span class="p">:</span><span class="w"> </span><span class="s2">"refuse"</span>
+</span><span id="__span-20-45"><a id="__codelineno-20-45" name="__codelineno-20-45" href="#__codelineno-20-45"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-20-46"><a id="__codelineno-20-46" name="__codelineno-20-46" href="#__codelineno-20-46"></a><span class="w">  </span><span class="nt">"rules"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-20-47"><a id="__codelineno-20-47" name="__codelineno-20-47" href="#__codelineno-20-47"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-20-48"><a id="__codelineno-20-48" name="__codelineno-20-48" href="#__codelineno-20-48"></a><span class="w">      </span><span class="nt">"rule"</span><span class="p">:</span><span class="w"> </span><span class="s2">"align"</span><span class="p">,</span>
+</span><span id="__span-20-49"><a id="__codelineno-20-49" name="__codelineno-20-49" href="#__codelineno-20-49"></a><span class="w">      </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"completed"</span><span class="p">,</span>
+</span><span id="__span-20-50"><a id="__codelineno-20-50" name="__codelineno-20-50" href="#__codelineno-20-50"></a><span class="w">      </span><span class="nt">"wall_time_secs"</span><span class="p">:</span><span class="w"> </span><span class="mf">720.5</span><span class="p">,</span>
+</span><span id="__span-20-51"><a id="__codelineno-20-51" name="__codelineno-20-51" href="#__codelineno-20-51"></a><span class="w">      </span><span class="nt">"cpu_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">5700.0</span><span class="p">,</span>
+</span><span id="__span-20-52"><a id="__codelineno-20-52" name="__codelineno-20-52" href="#__codelineno-20-52"></a><span class="w">      </span><span class="nt">"max_rss_bytes"</span><span class="p">:</span><span class="w"> </span><span class="mi">1073741824</span><span class="p">,</span>
+</span><span id="__span-20-53"><a id="__codelineno-20-53" name="__codelineno-20-53" href="#__codelineno-20-53"></a><span class="w">      </span><span class="nt">"io_read_bytes"</span><span class="p">:</span><span class="w"> </span><span class="mi">4000000000</span><span class="p">,</span>
+</span><span id="__span-20-54"><a id="__codelineno-20-54" name="__codelineno-20-54" href="#__codelineno-20-54"></a><span class="w">      </span><span class="nt">"scheduler_wait_secs"</span><span class="p">:</span><span class="w"> </span><span class="mi">15</span><span class="p">,</span>
+</span><span id="__span-20-55"><a id="__codelineno-20-55" name="__codelineno-20-55" href="#__codelineno-20-55"></a><span class="w">      </span><span class="nt">"nodes"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+</span><span id="__span-20-56"><a id="__codelineno-20-56" name="__codelineno-20-56" href="#__codelineno-20-56"></a><span class="w">      </span><span class="nt">"cores"</span><span class="p">:</span><span class="w"> </span><span class="mi">8</span><span class="p">,</span>
+</span><span id="__span-20-57"><a id="__codelineno-20-57" name="__codelineno-20-57" href="#__codelineno-20-57"></a><span class="w">      </span><span class="nt">"source"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-20-58"><a id="__codelineno-20-58" name="__codelineno-20-58" href="#__codelineno-20-58"></a><span class="w">        </span><span class="nt">"backend"</span><span class="p">:</span><span class="w"> </span><span class="s2">"slurm"</span><span class="p">,</span>
+</span><span id="__span-20-59"><a id="__codelineno-20-59" name="__codelineno-20-59" href="#__codelineno-20-59"></a><span class="w">        </span><span class="nt">"tool"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sacct"</span><span class="p">,</span>
+</span><span id="__span-20-60"><a id="__codelineno-20-60" name="__codelineno-20-60" href="#__codelineno-20-60"></a><span class="w">        </span><span class="nt">"raw_fields"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"MaxRSS"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1G"</span><span class="p">,</span><span class="w"> </span><span class="nt">"TotalCPU"</span><span class="p">:</span><span class="w"> </span><span class="s2">"01:35:00"</span><span class="p">,</span><span class="w"> </span><span class="nt">"NNodes"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1"</span><span class="p">}</span>
+</span><span id="__span-20-61"><a id="__codelineno-20-61" name="__codelineno-20-61" href="#__codelineno-20-61"></a><span class="w">      </span><span class="p">}</span>
+</span><span id="__span-20-62"><a id="__codelineno-20-62" name="__codelineno-20-62" href="#__codelineno-20-62"></a><span class="w">    </span><span class="p">}</span>
+</span><span id="__span-20-63"><a id="__codelineno-20-63" name="__codelineno-20-63" href="#__codelineno-20-63"></a><span class="w">  </span><span class="p">]</span>
+</span><span id="__span-20-64"><a id="__codelineno-20-64" name="__codelineno-20-64" href="#__codelineno-20-64"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>Unknown fields are omitted from JSON (<code>run.conflicts</code> is omitted when
 empty; <code>run.scheduler_totals</code>, <code>run.scheduler_source</code>, and
@@ -6858,13 +6868,22 @@ operator's declared rates and adds two objects to the JSON document (and a
 column group to the CSV — see <a href="#csv-format">CSV format</a>):</p>
 <ul>
 <li><code>budget</code> echoes the declaration: <code>amount</code>, <code>currency</code>,
-  <code>cpu_second_rate</code> and/or <code>gb_second_rate</code>, and <code>on_unknown</code>.</li>
+  <code>cpu_second_rate</code> and/or <code>gb_second_rate</code> (only the rates that were
+  declared), and <code>on_unknown</code> — the <strong>effective</strong> policy, with the default
+  <code>"refuse"</code> resolved when the workflow did not set one, so the ledger and
+  the plan-time <code>budget</code> object (<code>dry-run</code>/<code>validate</code>) report the same
+  declaration.</li>
 <li><code>cost_accrual</code> is the derived result: <code>currency</code>, <code>limit</code> (the <code>amount</code>),
   the summed <code>cpu_seconds</code> and <code>gb_seconds</code>, the per-rate contributions
-  <code>cpu_cost</code>/<code>gb_cost</code>, the total <code>accrued</code>, <code>method</code> (a stable string
-  naming the rates used), <code>on_unknown</code>, and <code>unknown_rules</code> — the names of
+  <code>cpu_cost</code>/<code>gb_cost</code>, the total <code>accrued</code>, <code>unknown_rules</code> — the names of
   executed rules whose metric a configured rate depends on but which did not
-  report it.</li>
+  report it — <code>currency_mismatch</code> — executed rules whose own reported
+  <code>cost.currency</code> differs from the budget currency (always fail-closed,
+  never a converted figure) — <code>method</code> (a stable string naming the rates
+  used), and <code>on_unknown</code>. <code>cpu_seconds</code> stays <code>0.0</code> when no
+  <code>cpu_second_rate</code> is configured and <code>gb_seconds</code> stays <code>0.0</code> when no
+  <code>gb_second_rate</code> is configured: the metric only feeds a configured rate,
+  so a <code>0.0</code> there means "not priced", never a measured zero.</li>
 </ul>
 <p>The accrual formula is exactly:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>accrued = cpu_second_rate * sum(rule.cpu_seconds)

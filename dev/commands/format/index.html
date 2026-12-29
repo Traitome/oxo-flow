@@ -5525,13 +5525,24 @@
   keys in <strong>sorted</strong> order, so the same file always formats to the same
   bytes — the property <code>--check</code> relies on</li>
 <li>Internal parse state is never emitted: declarative <code>[config]</code> entries
-  (<code>key = { default = …, … }</code>) roundtrip as themselves, not as a
-  <code>[config_meta]</code> section</li>
-<li>The always-derived fan-out keys <code>config.paired_pairs_list</code> /
-  <code>config.paired_pairs_count</code> (injected by the parser from <code>[[pairs]]</code>)
-  are <strong>not</strong> emitted — they are re-derived at every parse, so
-  keeping them out is what makes <code>format</code> converge with <code>format --check</code>.
-  User-declared <code>samples_list</code> / <code>pairs_list</code> entries are preserved verbatim</li>
+  (<code>key = { default = …, required = true, sensitive = true, … }</code>) roundtrip
+  as declarations with every field preserved (<code>default</code>, <code>required</code>, <code>help</code>,
+  <code>sensitive</code>, <code>type</code>, <code>choices</code>, <code>range</code>, <code>must_exist</code>) — never as a
+  <code>[config_meta]</code> section. Scalar defaults are normalized to strings, so a
+  formatted file whose source used <code>default = 4</code> carries <code>default = "4"</code>.
+  <code>sensitive = true</code>, <code>required</code> and the other validators therefore keep
+  applying after a format roundtrip. Keys the formatter emits as
+  <code>[config.&lt;key&gt;]</code> sub-tables are TOML-identical to inline tables and
+  reparse as the same declaration</li>
+<li>Engine-injected keys are <strong>not</strong> emitted — they are re-derived at every
+  parse, so leaving them out is what makes <code>format</code> converge with
+  <code>format --check</code>: the fan-out lists <code>samples_list</code>, <code>samples_&lt;group&gt;</code>,
+  <code>pairs_list</code>, <code>paired_pairs_list</code>, <code>paired_pairs_count</code>, and the
+  reference-derived <code>config.&lt;name&gt;</code> values (<code>[[references]]</code> outputs and
+  <code>reference_dir</code> paths). Rows loaded from <code>metadata_file</code> are not
+  emitted either — only inline <code>[metadata.&lt;id&gt;]</code> rows are. User-declared
+  values (for example an authored <code>samples_list = "manual"</code>) are preserved
+  verbatim</li>
 <li>Using <code>--check</code> is recommended for CI/CD pipelines to enforce style consistency</li>
 <li>The file is re-serialized from the parsed configuration, so comments are not preserved</li>
 </ul>

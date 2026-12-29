@@ -5447,7 +5447,7 @@
 </tr>
 <tr>
 <td><code>[OVERRIDES]...</code></td>
-<td>Direct config overrides as trailing positionals — the forms <code>KEY=VALUE</code> and <code>--KEY=VALUE</code> work for any key; the bare space form <code>--KEY VALUE</code> is accepted only for keys declared with the declarative inline-table syntax (<code>key = { default = … }</code>) and is rejected as an unknown argument for plain <code>key = "value"</code> keys (touch's override gate sees only the declarative keys, so a space-form plain-key override is indistinguishable from a mistyped option). Needed when outputs or wildcard expansion branch on <code>{config.*}</code>. Command flags must come <strong>before</strong> the overrides.</td>
+<td>Direct config overrides as trailing positionals — the same forms <code>run</code> accepts: <code>KEY=VALUE</code> and <code>--KEY=VALUE</code> work for any key; the space form <code>--KEY VALUE</code> also works for any key present in <code>[config]</code> (plain <code>key = "value"</code> entries included) — a key absent from <code>[config]</code> is rejected as an unknown argument. Needed when outputs or wildcard expansion branch on <code>{config.*}</code>. Command flags must come <strong>before</strong> the overrides: a <code>touch</code> flag (e.g. <code>--workdir</code>) or a global flag placed after them is reported as a misordered flag with a <code>touch</code> example, and a run-only flag reads "not supported by touch".</td>
 </tr>
 </tbody>
 </table>
@@ -5475,7 +5475,7 @@
 <tr>
 <td><code>--arg &lt;KEY=VALUE&gt;</code></td>
 <td></td>
-<td>Config override (<code>KEY=VALUE</code> or <code>--KEY VALUE</code>); touch validates output paths against the overridden values — the same machinery as the <code>[OVERRIDES]...</code> positionals</td>
+<td>Config override (<code>KEY=VALUE</code> or <code>--KEY=VALUE</code>, one token per <code>--arg</code>; the space-separated <code>--KEY VALUE</code> form is the positional <code>[OVERRIDES]...</code> syntax); repeatable, and if the same key is also set positionally, <code>--arg</code> wins. Touch validates output paths against the overridden values — the same machinery as the <code>[OVERRIDES]...</code> positionals</td>
 </tr>
 <tr>
 <td><code>--verbose</code></td>

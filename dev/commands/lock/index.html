@@ -5514,6 +5514,11 @@ error), so a typo cannot overwrite the workflow with lock JSON.</p>
 </table>
 <p>Workflow-discovery failures and explicit bad paths behave identically
 (<code>4</code>), in both modes.</p>
+<p>A load failure prints the full error cause chain — the same diagnostic
+<code>run</code> and <code>validate</code> print, e.g.
+<code>cannot load workflow bad.oxoflow: failed to load bad.oxoflow: config error: [resource_budget] max_cost amount = 0 must be a finite value greater than 0</code>
+— in both the human message and the <code>--json</code> <code>error</code> field; a missing file
+reports <code>workflow file not found</code> rather than a parse failure.</p>
 <h2 id="what-the-lock-pins">What the lock pins<a class="headerlink" href="#what-the-lock-pins" title="Permanent link">#</a></h2>
 <p>The document is canonical, key-sorted JSON with the format tag
 <code>oxo-flow.lock/v1</code>:</p>
