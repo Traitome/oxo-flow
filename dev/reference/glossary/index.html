@@ -7427,7 +7427,7 @@ below list every code the engine currently emits.</p>
 </tr>
 <tr>
 <td><code>E018</code></td>
-<td>A <code>when</code> condition uses an unrecognized bare identifier (e.g. <code>params_mode == 1</code>) — the evaluator fails closed on it (since issue #1717 the condition evaluates false and the rule does not run, instead of treating the atom as true). Reference config keys as <code>config.key</code> (or the braced <code>{config.key}</code> / <code>{wildcard.key}</code> form as a comparison operand on either side, inside <code>len(...)</code>, or as a whole truthiness term — accepted since issue #1717), or use a quoted literal, a <code>{...}</code> placeholder, or a built-in function</td>
+<td>A <code>when</code> condition uses an unrecognized bare identifier (e.g. <code>params_mode == 1</code>) — the evaluator fails closed on it (since issue #1717 the condition evaluates false and the rule does not run, instead of treating the atom as true). Reference config keys as <code>config.key</code> (or the braced <code>{config.key}</code> / <code>{wildcard.key}</code> form as a comparison operand on either side, inside <code>len(...)</code>, or as a whole truthiness term — accepted since issue #1717), or use a quoted literal, a <code>{...}</code> placeholder, or a built-in function. <code>run</code>/<code>dry-run</code> fail at plan time under the "workflow has invalid when conditions" header</td>
 </tr>
 <tr>
 <td><code>E019</code></td>
@@ -7641,11 +7641,11 @@ for the field semantics.</p>
 </tr>
 <tr>
 <td><code>W029</code></td>
-<td><code>len(config.x)</code> compared against a non-numeric value</td>
+<td><code>len(config.x)</code> compared against a non-numeric value (lint-only: the comparison evaluates false and the rule is pruned — it does not abort the run)</td>
 </tr>
 <tr>
 <td><code>W030</code></td>
-<td>Malformed <code>regex_extract</code> in a <code>when</code> condition</td>
+<td>Malformed <code>regex_extract</code> in a <code>when</code> condition — <code>run</code>/<code>dry-run</code> fail at plan time under the "workflow has invalid when conditions" header</td>
 </tr>
 <tr>
 <td><code>W031</code></td>

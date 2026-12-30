@@ -8245,7 +8245,11 @@ applied, so a key supplied through <code>config_overrides</code> (or declared in
 admitted — parity with the spawned CLI, which would otherwise refuse the run
 after the web had already persisted it. Like every other admission gate it
 fails closed: no ghost <code>queued</code> row and no orphan <code>runs/&lt;uuid&gt;/</code> directory
-(see the fail-closed note below).</p>
+(see the fail-closed note below). The same gate rejects invalid <code>when</code>
+conditions (E018 bare identifier, W030 malformed <code>regex_extract(...)</code>) with
+the <code>workflow has invalid when conditions — fix before running …</code> header;
+a non-numeric <code>len(config.&lt;key&gt;)</code> comparison (W029) is lint-only and never
+blocks admission.</p>
 <p>The same admission pass applies the CLI's plan-time <strong>E024</strong> gate: an engine-reserved placeholder the rule cannot bind on its surface
 is rejected with
 <code>400 {"code":"RUN_ERROR","message":"workflow references engine-reserved placeholders with no binding …"}</code>

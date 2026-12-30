@@ -5805,6 +5805,13 @@ for an empty array</strong> (the value exists) — use <code>len(...) &gt; 0</co
 must gate the rule. Quoted string literals count their characters; unquoted
 path-like terms are not implicit file reads (use <code>file_size</code>, <code>wc_lines</code>, or
 <code>reads_count</code> for file data).</p>
+<p>The comparison threshold can be a number (whole or decimal, bare or quoted),
+a numeric <code>config.&lt;key&gt;</code> value, or a per-instance <code>wildcard.&lt;key&gt;</code> /
+<code>{meta.&lt;column&gt;}</code> value. A non-numeric threshold (for example <code>'few'</code>) fails
+closed and is flagged by <code>lint</code> as W029; it does not abort the run — the rule
+is simply skipped like any other false <code>when</code>. The same threshold forms apply
+to <code>regex_extract(...)</code>, <code>reads_count(...)</code>, <code>wc_lines(...)</code>, and
+<code>file_size(...)</code>.</p>
 <h3 id="logical-operators">Logical operators<a class="headerlink" href="#logical-operators" title="Permanent link">#</a></h3>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"config.run_qc &amp;&amp; config.min_coverage &gt;= 20"</span>
 </span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'config.mode == "WGS" || config.mode == "WES"'</span>

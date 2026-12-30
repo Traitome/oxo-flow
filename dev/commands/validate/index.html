@@ -5894,7 +5894,11 @@ the execution-time placeholder gate.</p>
 contract is documented on <a href="../run/#exit-codes"><code>run</code></a>). <code>validate</code> scopes
 itself to <code>W024</code>, <code>W034</code>, <code>SCI-AGG-RACE</code> (runnability), and the
 data-inspecting advisories <code>SCI-REF-NAMING</code> / <code>SCI-BAM-M5</code> /
-<code>SCI-COUNTS-INT</code> / <code>SCI-DB-LOAD</code> (local evidence; see below). The full
+<code>SCI-COUNTS-INT</code> / <code>SCI-DB-LOAD</code> (local evidence; see below). Errors —
+including <a href="../../reference/glossary/#diagnostic-codes">E005</a> undefined config
+variables and <a href="../../reference/glossary/#diagnostic-codes">E018</a> bare <code>when</code>
+identifiers — are always reported; <code>W030</code> (malformed <code>regex_extract</code>) is a
+<code>lint</code> warning that also fails <code>run</code>/<code>dry-run</code> at plan time. The full
 best-practice sweep remains <a href="../lint/"><code>lint</code></a>'s job, and the <code>warnings</code> array
 carries only runnability warnings and the non-blocking data advisories. At
 run time the corresponding

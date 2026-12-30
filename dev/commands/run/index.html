@@ -7409,6 +7409,10 @@ execution-time rendered-command scan above. An undefined key has no value
 to warn about, so the run aborts before the DAG is built. <code>validate</code> and
 <code>lint</code> surface the same problem as the static <a href="../../reference/glossary/#diagnostic-codes">E005</a> diagnostic, so the
 documented validate → dry-run → run path catches it first.</p>
+<p>The same plan-time gate also rejects invalid <code>when</code> conditions — an
+unrecognized bare identifier (E018) or a malformed <code>regex_extract(...)</code> call
+(W030) — under the header <code>workflow has invalid when conditions — fix before running: …</code>, while a non-numeric <code>len(config.&lt;key&gt;)</code> comparison (W029) is
+lint-only: the gate evaluates false and the rule is skipped normally.</p>
 <h3 id="unbound-reserved-placeholders-fail-at-plan-time">Unbound reserved placeholders fail at plan time<a class="headerlink" href="#unbound-reserved-placeholders-fail-at-plan-time" title="Permanent link">#</a></h3>
 <p><code>run</code> and <code>dry-run</code> also reject, <strong>before the DAG is built</strong>, a rule that
 references an engine-reserved placeholder it declares nothing for:
