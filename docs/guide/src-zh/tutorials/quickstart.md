@@ -76,6 +76,8 @@ shell = "tr '[:lower:]' '[:upper:]' < data/greeting.txt > results/uppercase.txt"
 
 由于 `transform` 的输入与 `create_data` 的输出匹配，oxo-flow 自动推断该依赖。
 
+这份手写版本遵循教学顺序（`[workflow]` 在首位）。`oxo-flow format` 输出的是规范形式——各节按字母顺序排序（`[[rules]]` 位于 `[workflow]` 之前）且注释被丢弃——因此在你格式化一次之前，`oxo-flow format --check` 会报告该文件需要格式化（见 [`format`](../commands/format.md#check-formatting-in-ci)）。
+
 !!! tip "输出目录自动创建"
     oxo-flow 会在运行规则前为每个声明的 `output` 创建父目录——shell 命令中无需 `mkdir -p`。如果 `data/` 和 `results/` 目录缺失，引擎会自动创建它们。
 

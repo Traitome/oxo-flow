@@ -91,7 +91,7 @@ oxo-flow run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 
 stderr 上的人类进度和结果输出**不**被抑制——此 flag 追加汇总，不切换到仅机器模式。
 
-`resources` 列出每个有基准的规则（`rule`、`status`、`wall_time_secs`、`peak_rss_mb`、`cpu_seconds`、`retries`）——与报告 Benchmarks 表相同；中止路径和集群运行中为空（集群使用报告基于 sacct 的 Resource Accounting 部分）。
+`resources` 列出每个有基准的规则（`rule`、`status`、`wall_time_secs`、`recorded_as`、`peak_rss_mb`、`cpu_seconds`、`retries`）——与报告 Benchmarks 表相同；中止路径和集群运行中为空（集群使用报告基于 sacct 的 Resource Accounting 部分）。`peak_rss_mb` 和 `cpu_seconds` 可为空：`null` 表示该规则未报告或未采样到该指标——未知绝非零，因此 `null` 不是 `0`（本地常见情况是 200 ms 采样器从未观测到的极短规则）。`recorded_as` 对实测执行为 `null`，对规则未在本次调用中运行的合成完成则为 `"outputs up-to-date"`（其 `wall_time_secs` 是 `0.0` 占位值，两个采样指标均为 `null`）。这与资源账本采用的同一条“未知绝非零”规则一致——见 [`report` → 未知绝非零](report.md#unknown-is-never-zero) 和 [`report` → 资源账本](report.md#resource-ledger-resource-ledger)。
 
 已验证修复循环应用 AI 修复并运行验证重跑时（见 [AI 错误恢复](#ai-error-recovery-ai-recover)），文档还携带 `repair` 对象（`applied`、`session_id`、`rerun_attempted`、`rerun_succeeded`）。已验证修复（`rerun_succeeded: true`）状态为正常 `"completed"`——重跑以零失败完成工作流——计数描述最终状态（failed `0`、blocked `0`）；`repair` 用于区分已验证修复运行与干净通过。
 

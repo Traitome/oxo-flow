@@ -49,7 +49,7 @@ oxo-flow batch [OPTIONS] <TEMPLATE> [ITEMS...]
 | `{}` / `{item}` | `s1.bam` | 当前项 |
 | `{nr}` | 1, 2, 3... | 从 1 开始的索引 |
 | `{basename}` | `s1.bam` | 文件名（不含路径） |
-| `{dir}` | `data/` | 目录 |
+| `{dir}` | `data` | 父目录（无尾随斜杠；裸文件名时为 `.`） |
 | `{stem}` | `s1` | 不含扩展名的文件名 |
 | `{ext}` | `bam` | 扩展名 |
 
@@ -165,6 +165,7 @@ oxo-flow batch -n --json-output "samtools flagstat {item}" *.bam > preview.json
 - 输入文件格式：每行一项，忽略空行和 `#` 注释
 - 未提供项且 stdin 有数据时，从管道读取
 - `{}` 是 `{item}` 的 rush 兼容简写
+- `{dir}` 是项按书写形式的父目录，不带尾随斜杠：`data/s1.bam` → `data`，`./data/s1.bam` → `./data`，`sub/a.txt` → `sub`，裸文件名（`s1.bam`）→ `.`
 - 环境规格格式：`conda: env.yaml`、`mamba: env.yaml`、`docker: image:tag` 或 `singularity: image.sif`（裸 `-e <name>` 按名称选择 conda 环境）
 - 在试运行中，人类可读的预览输出到 stderr；使用
   `--json-output`/`--json` 时，相同预览会以 JSON 形式输出到 stdout

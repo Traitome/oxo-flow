@@ -144,3 +144,4 @@ shell = "echo \"$GREETING\" > {output[0]}"
 - 如果工作流文件已存在，除非指定 `--force`，否则 oxo-flow 拒绝运行——重新初始化绝不会静默破坏手动编辑。使用 `--force`（或全新目录）时，会重新生成脚手架；其他所有起始文件（`envs/example.yaml`、`scripts/example.sh`、`data/input.txt`、`.gitignore`）仅在不存在时写入，因此现有文件始终会保留
 - `--agent` 遵循相同规则：三个智能体文档仅在不存在时写入，因此重新初始化绝不会覆盖项目所有者的 `AGENTS.md` 编辑（可使用 `oxo-flow agent-docs --force` 显式刷新）
 - 生成的 `.gitignore` 包含常见生物信息学文件类型和 oxo-flow 内部目录
+- 脚手架是带注释的教学文件，有意不采用规范的 `format` 形式：`[workflow]` 在首位，注释说明模板变量和可选的第二条规则，因此 `oxo-flow format --check` 会按生成状态报告它需要格式化。就地格式化会丢弃这些注释并排序各节；当你把工作流作为自己的项目采纳时，先格式化一次，再强制 `--check`（见 [`format`](format.md#check-formatting-in-ci)）

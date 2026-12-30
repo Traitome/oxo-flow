@@ -44,7 +44,7 @@ oxo-flow batch [OPTIONS] <TEMPLATE> [ITEMS...]
 | `{}` / `{item}` | `s1.bam` | Current item |
 | `{nr}` | 1, 2, 3... | 1-based index |
 | `{basename}` | `s1.bam` | Filename (no path) |
-| `{dir}` | `data/` | Directory |
+| `{dir}` | `data` | Parent directory (no trailing slash; `.` for a bare filename) |
 | `{stem}` | `s1` | Filename without extension |
 | `{ext}` | `bam` | Extension |
 
@@ -163,6 +163,7 @@ The `results` entries share the executed-mode shape — `exit_code` and
 - Input file format: one item per line, blank lines and `#` comments ignored
 - When no items provided and stdin has data, reads from pipe
 - `{}` is rush-compatible shorthand for `{item}`
+- `{dir}` is the item's parent directory as written, with no trailing slash: `data/s1.bam` → `data`, `./data/s1.bam` → `./data`, `sub/a.txt` → `sub`, and a bare filename (`s1.bam`) → `.`
 - Environment spec format: `conda: env.yaml`, `mamba: env.yaml`, `docker: image:tag`, or `singularity: image.sif` (a bare `-e <name>` selects a conda environment by name)
 - In dry-run, the human-readable preview goes to stderr; with
   `--json-output`/`--json` the same preview is emitted as JSON on stdout

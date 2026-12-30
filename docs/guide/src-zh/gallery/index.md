@@ -64,6 +64,7 @@ oxo-flow lint examples/gallery/07_wgs_germline.oxoflow
 
 - **输入数据和环境。** 示例中的 `/data/references/...` 和 `raw/` 等路径是占位符；请替换为你自己的数据。`validate` 会对缺失输入发出警告，但仍以 0 退出；`dry-run` 会渲染计划，但在准备好真实数据前拒绝缺失的必需源输入（非零退出，不提供建议运行命令）—— 输入缺失的可选规则被归类为跳过，而不是缺失。`examples/envs/*.yaml` 环境规范随 [`examples/envs/`](https://github.com/Traitome/oxo-flow/tree/main/examples/envs) 提供。
 - **阅读 `validate` 输出。** 关键在于 `✓` 那一行 —— `validate` 以 0 退出，工作流结构正确。在准备好数据前，关于缺失 `raw/` 文件或输出目录的警告属于预期行为。
+- **画廊文件是带注释的教学示例。** 每个 `examples/gallery/*.oxoflow` 文件都将 `[workflow]` 放在首位并带有解释性注释，因此有意不处于规范的 `oxo-flow format` 形式：`oxo-flow format --check` 会按发布状态报告它需要格式化，就地运行 `format` 会丢弃注释。使用 `oxo-flow format <file> -o canonical.oxoflow` 可在不触碰示例的情况下生成规范副本（见 [`format`](../commands/format.md#check-formatting-in-ci)）。
 
 ## 技能进阶 {#skill-progression}
 

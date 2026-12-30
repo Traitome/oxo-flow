@@ -212,6 +212,25 @@ The binary is at `target/release/oxo-flow`. Copy it to a directory on your `$PAT
 cp target/release/oxo-flow ~/.local/bin/
 ```
 
+!!! note "Source checkouts need a frontend build for the Web UI"
+    `cargo build` does not build the Web UI (SPA). A source checkout commits
+    only `crates/oxo-flow-web/static/index.html` and its SVG icons; the
+    JS/CSS bundles under `static/assets/` are gitignored build output. Before
+    `oxo-flow serve` from a source checkout, build the frontend (requires
+    Node.js and npm):
+
+    ```bash
+    make frontend-build   # runs: cd frontend && npm install && npm run build
+    # or:
+    cd frontend && npm install && npm run build
+    ```
+
+    Without this step, `oxo-flow serve` reports the missing assets with a
+    warning and serves the actionable `SPA not built` page instead of a blank
+    screen; the CLI itself is unaffected. See
+    [`serve` → Output](../commands/serve.md#output) for the asset resolution
+    chain and restart behavior.
+
 ### Development build
 
 For faster compile times during development (without optimizations):

@@ -191,6 +191,17 @@ cargo build --release --workspace
 cp target/release/oxo-flow ~/.local/bin/
 ```
 
+!!! note "源码检出需要先构建前端才能使用 Web UI"
+    `cargo build` 不会构建 Web UI（SPA）。源码检出只提交了 `crates/oxo-flow-web/static/index.html` 及其 SVG 图标；`static/assets/` 下的 JS/CSS 包是被 gitignore 的构建产物。在源码检出中运行 `oxo-flow serve` 之前，请先构建前端（需要 Node.js 和 npm）：
+
+    ```bash
+    make frontend-build   # runs: cd frontend && npm install && npm run build
+    # or:
+    cd frontend && npm install && npm run build
+    ```
+
+    跳过此步骤时，`oxo-flow serve` 会给出缺失资源警告并提供可操作的 `SPA not built` 页面，而不是空白页；CLI 本身不受影响。资源解析链和重启行为见 [`serve` → 输出](../commands/serve.md#output)。
+
 ### 开发构建 {#development-build}
 
 开发期间为加快编译（不进行优化）：

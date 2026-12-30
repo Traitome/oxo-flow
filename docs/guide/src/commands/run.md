@@ -166,10 +166,19 @@ Human progress and result output on stderr is **not** suppressed — this flag
 appends the summary, it does not switch the run to machine-only mode.
 
 `resources` lists every benchmarked rule (`rule`, `status`,
-`wall_time_secs`, `peak_rss_mb`, `cpu_seconds`, `retries`) — the same data
-as the report's Benchmarks table; it is empty on aborted paths and on
-cluster runs (use the report's sacct-based Resource Accounting section
-there).
+`wall_time_secs`, `recorded_as`, `peak_rss_mb`, `cpu_seconds`, `retries`) —
+the same data as the report's Benchmarks table; it is empty on aborted paths
+and on cluster runs (use the report's sacct-based Resource Accounting section
+there). `peak_rss_mb` and `cpu_seconds` are nullable: `null` means the metric
+was not reported or sampled for that rule — unknown is never zero, so a
+`null` is not `0` (a very short local rule the 200 ms sampler never observed
+is the common local case). `recorded_as` is `null` for a measured execution
+and `"outputs up-to-date"` for a synthetic completion whose rule did not run
+in this invocation (its `wall_time_secs` is a `0.0` placeholder and both
+sampled metrics are `null`). This is the same unknown-is-never-zero rule the
+resource ledger applies — see
+[`report` → Unknown is never zero](report.md#unknown-is-never-zero) and
+[`report` → Resource ledger](report.md#resource-ledger-resource-ledger).
 
 When the verified-repair loop applied an AI fix and ran its verification
 rerun (see [AI error recovery](#ai-error-recovery-ai-recover)), the document
