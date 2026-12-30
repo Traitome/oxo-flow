@@ -6626,29 +6626,42 @@ pub fn evaluate_condition_with_wildcards_and_base_dir_deferring(
     evaluate_condition_inner(condition.trim(), &mut eval, false).into_bool()
 }
 
-/// Whether `condition` contains any runtime file atom (`file_exists`,
-/// `reads_count`, `wc_lines`, `file_size`, `regex_extract`). Callers use
-/// this to avoid expanding concrete pending outputs when no W047 warning
-/// can possibly be produced (issue #1625 review performance).
-pub(crate) fn condition_has_runtime_file_atom(condition: &str) -> bool {
-    const RUNTIME_FNS: [&str; 5] = [
-        "file_exists(",
-        "reads_count(",
-        "wc_lines(",
-        "file_size(",
-        "regex_extract(",
-    ];
-    RUNTIME_FNS.iter().any(|name| condition.contains(name))
+/// The runtime READERS of the `when` language: functions that read a number
+/// out of a file. The one definition of these names (issue #1882); the atom
+/// detectors, the operand swap, the E018 vocabulary and the web admission
+/// check all derive from it.
+const RUNTIME_READER_FNS: [&str; 5] = [
+    "reads_count",
+    "wc_lines",
+    "file_size",
+    "regex_extract",
+    "json_value",
+];
+
+/// Whether `name` is a function of the `when` language.
+pub(crate) fn is_condition_function(name: &str) -> bool {
+    matches!(name, "len" | "file_exists") || RUNTIME_READER_FNS.contains(&name)
 }
 
-/// Whether `condition` contains a runtime READER (`reads_count`,
-/// `wc_lines`, `file_size`, `regex_extract`) — the only atoms affected by
+/// Whether `condition` contains any runtime file atom: `file_exists` or a
+/// runtime reader. Callers use this to avoid expanding concrete pending
+/// outputs when no W047 warning can possibly be produced (issue #1625 review
+/// performance), and the web admission check to see whether an expansion
+/// would read the disk.
+#[must_use]
+pub fn condition_has_runtime_file_atom(condition: &str) -> bool {
+    condition.contains("file_exists(") || condition_has_runtime_reader_atom(condition)
+}
+
+/// Whether `condition` contains a runtime READER — the only atoms affected by
 /// pending outputs. `file_exists` is a decided plan-time atom and needs no
 /// pending-output lookup.
 pub(crate) fn condition_has_runtime_reader_atom(condition: &str) -> bool {
-    const RUNTIME_READERS: [&str; 4] =
-        ["reads_count(", "wc_lines(", "file_size(", "regex_extract("];
-    RUNTIME_READERS.iter().any(|name| condition.contains(name))
+    RUNTIME_READER_FNS.iter().any(|name| {
+        condition
+            .match_indices(name)
+            .any(|(at, _)| condition[at + name.len()..].starts_with('('))
+    })
 }
 
 /// Test-only tri-state probe (issue #1717): returns `"yes"`, `"no"`, or
@@ -7015,6 +7028,44 @@ impl<'a> ConditionEval<'a> {
         });
     }
 
+    /// Resolve the path argument of a runtime reader. A path that cannot be
+    /// read yet is recorded for W047 and returned as its deferred verdict.
+    fn resolve_reader_path(
+        &mut self,
+        raw_path: &str,
+        negated: bool,
+    ) -> std::result::Result<PathBuf, ConditionVerdict> {
+        resolve_runtime_path(
+            raw_path,
+            self.wildcard_values,
+            self.workdir,
+            self.pending_outputs,
+            self.plan_time,
+        )
+        .map_err(|deferral| {
+            if self.defer_missing_file_exists && (deferral.stale || !negated) {
+                if deferral.pending {
+                    self.record_deferred_pending_path(&deferral.path);
+                } else {
+                    self.record_deferred_path(&deferral.path);
+                }
+            }
+            deferral.verdict
+        })
+    }
+
+    /// Verdict of a malformed reader call. It defers at plan time (regardless
+    /// of a supplied workdir, issue #1669 third review) so the instance
+    /// survives to the fail-fast W030/W048 diagnostic instead of being
+    /// silently pruned by expansion, and fails closed at execution time.
+    fn malformed_call_verdict(&self) -> ConditionVerdict {
+        if self.plan_time || self.workdir.is_none() {
+            ConditionVerdict::Deferred
+        } else {
+            ConditionVerdict::No
+        }
+    }
+
     fn record_deferred(&mut self, entry: DeferredRuntimePath) {
         if let Some(existing) = self
             .deferred_paths
@@ -7140,27 +7191,17 @@ fn contains_placeholder_brace(text: &str) -> bool {
     text.contains('{') || text.contains('}')
 }
 
-/// Recognized function-atom heads that may appear on either side of a
-/// comparison (`2 == len({config.a})` swaps into `len({config.a}) == 2`).
-const CONDITION_FUNCTION_HEADS: [&str; 6] = [
-    "len(",
-    "file_exists(",
-    "regex_extract(",
-    "reads_count(",
-    "wc_lines(",
-    "file_size(",
-];
-
 /// Comparison operators recognized by the `when` evaluator, the per-instance
 /// bakers, and the lint scanners. Longest-first so `>=` and `<=` are never
 /// read as `>` / `<`; every matcher shares this one list so the evaluator,
 /// the bakers, and the lints cannot drift apart.
 pub(crate) const WHEN_COMPARISON_OPS: [&str; 6] = [">=", "<=", "==", "!=", ">", "<"];
 
+/// Whether `text` starts with a function atom, which may appear on either side
+/// of a comparison (`2 == len({config.a})` swaps into `len({config.a}) == 2`).
 fn starts_with_condition_function(text: &str) -> bool {
-    CONDITION_FUNCTION_HEADS
-        .iter()
-        .any(|head| text.starts_with(head))
+    text.split_once('(')
+        .is_some_and(|(name, _)| is_condition_function(name))
 }
 
 /// Mirror a comparison operator for an operand swap (`a > b` ⇔ `b < a`).
@@ -7589,43 +7630,17 @@ fn evaluate_condition_inner(
             }
             _ => None,
         };
-        // Malformed calls defer at plan time (regardless of a supplied
-        // workdir, issue #1669 third review) so the instance survives to
-        // the fail-fast W030/validation diagnostic instead of being
-        // silently pruned by expansion, and fail closed at execution time.
-        let malformed_verdict = || {
-            if eval.plan_time || eval.workdir.is_none() {
-                ConditionVerdict::Deferred
-            } else {
-                ConditionVerdict::No
-            }
-        };
         let Some((raw_path, pattern, group)) = parsed else {
-            return malformed_verdict();
+            return eval.malformed_call_verdict();
         };
         // Compile FIRST — a malformed pattern fails before any file I/O.
         let re = match regex::Regex::new(&format!("(?m){pattern}")) {
             Ok(re) => re,
-            Err(_) => return malformed_verdict(),
+            Err(_) => return eval.malformed_call_verdict(),
         };
-        let candidate = match resolve_runtime_path(
-            raw_path,
-            eval.wildcard_values,
-            eval.workdir,
-            eval.pending_outputs,
-            eval.plan_time,
-        ) {
+        let candidate = match eval.resolve_reader_path(raw_path, negated) {
             Ok(candidate) => candidate,
-            Err(deferral) => {
-                if eval.defer_missing_file_exists && (deferral.stale || !negated) {
-                    if deferral.pending {
-                        eval.record_deferred_pending_path(&deferral.path);
-                    } else {
-                        eval.record_deferred_path(&deferral.path);
-                    }
-                }
-                return deferral.verdict;
-            }
+            Err(verdict) => return verdict,
         };
         let n = read_text_report(&candidate).and_then(|content| {
             let caps = re.captures(&content)?;
@@ -7633,13 +7648,36 @@ fn evaluate_condition_inner(
         });
         return compare_runtime_number(n, after, eval);
     }
+    // One number of a JSON report (issue #1882): `json_value(path, field)`.
+    // Unlike the first match of a regular expression, a field names one place
+    // in the document, whatever the order of its keys.
+    if let Some(rest) = s.strip_prefix("json_value(")
+        && let Some(close) = find_matching_paren(rest)
+    {
+        let after = rest[close + 1..].trim();
+        let args = split_top_level_commas(&rest[..close]);
+        let [raw_path, field] = args.as_slice() else {
+            return eval.malformed_call_verdict();
+        };
+        let field = strip_matching_quotes(field.trim());
+        if json_field_error(field).is_some() {
+            return eval.malformed_call_verdict();
+        }
+        let raw_path = strip_matching_quotes(raw_path.trim());
+        let candidate = match eval.resolve_reader_path(raw_path, negated) {
+            Ok(candidate) => candidate,
+            Err(verdict) => return verdict,
+        };
+        let n = read_text_report(&candidate).and_then(|text| json_number(&text, field));
+        return compare_runtime_number(n, after, eval);
+    }
     // Runtime file-reading functions (issue #282): `reads_count(path)`,
     // `wc_lines(path)`, `file_size(path)` — a small pure-read stdlib so
     // `when` can gate on runtime-produced values, e.g.
     // `reads_count('{sample}/trimmed/{sample}.fq.gz') > config.min_reads`.
-    // Only these three names are recognized by THIS loop (`regex_extract`
-    // above has its own multi-arg parser), only `when` strings reach this
-    // evaluator, and each function just opens a file and counts — no shell,
+    // Only these three names are recognized by THIS loop (`regex_extract` and
+    // `json_value` above have their own multi-arg parsers), only `when`
+    // strings reach this evaluator, and each function just opens a file and counts — no shell,
     // no arbitrary code. `{wildcard}` tokens in the path expand against the
     // caller's wildcard context (unbound tokens cannot exist on disk and
     // fall into the missing-file semantics below). Relative paths resolve
@@ -7667,24 +7705,9 @@ fn evaluate_condition_inner(
         let arg = rest[1..1 + close].trim();
         let after = rest[close + 2..].trim();
         let raw_path = arg.trim_matches('"').trim_matches('\'');
-        let candidate = match resolve_runtime_path(
-            raw_path,
-            eval.wildcard_values,
-            eval.workdir,
-            eval.pending_outputs,
-            eval.plan_time,
-        ) {
+        let candidate = match eval.resolve_reader_path(raw_path, negated) {
             Ok(candidate) => candidate,
-            Err(deferral) => {
-                if eval.defer_missing_file_exists && (deferral.stale || !negated) {
-                    if deferral.pending {
-                        eval.record_deferred_pending_path(&deferral.path);
-                    } else {
-                        eval.record_deferred_path(&deferral.path);
-                    }
-                }
-                return deferral.verdict;
-            }
+            Err(verdict) => return verdict,
         };
         let n = match name {
             "file_size" => std::fs::metadata(&candidate).ok().map(|md| md.len() as i64),
@@ -8103,7 +8126,47 @@ fn resolve_runtime_path(
     Ok(candidate)
 }
 
-/// Read a text report for `regex_extract` (issue #312): transparent `.gz`
+/// What is wrong with the field argument of `json_value`, if anything. A field
+/// is a JSON Pointer (RFC 6901) without its leading slash.
+pub(crate) fn json_field_error(field: &str) -> Option<&'static str> {
+    if field.is_empty() {
+        return Some("the field is empty");
+    }
+    if field.starts_with('/') {
+        return Some("the field starts with '/' (write 'a/b', not '/a/b')");
+    }
+    let bad_escape = field
+        .split('~')
+        .skip(1)
+        .any(|rest| !rest.starts_with(['0', '1']));
+    bad_escape.then_some("'~' in the field is not followed by 0 or 1 ('~0' is '~', '~1' is '/')")
+}
+
+/// The number at `field` of a JSON document, or `None` for broken JSON, a
+/// missing field, or a value that is no number. A text is read as
+/// `regex_extract` reads its capture.
+///
+/// An integer outside `i64` has no exact value here. The parser hands one
+/// beyond `u64` over as `f64`, where `1e20` looks the same as its digits
+/// written out, so every number of that size counts as unreadable.
+fn json_number(text: &str, field: &str) -> Option<RuntimeNumber> {
+    const I64_LIMIT: f64 = 9_223_372_036_854_775_808.0; // 2^63
+    let document: serde_json::Value = serde_json::from_str(text).ok()?;
+    match document.pointer(&format!("/{field}"))? {
+        serde_json::Value::Number(number) => match number.as_i64() {
+            Some(integer) => Some(RuntimeNumber::Integer(integer)),
+            None => number
+                .as_f64()
+                .filter(|decimal| decimal.abs() < I64_LIMIT)
+                .and_then(RuntimeNumber::finite),
+        },
+        serde_json::Value::String(text) => RuntimeNumber::parse(text),
+        _ => None,
+    }
+}
+
+/// Read a text report for `regex_extract` (issue #312) and
+/// `json_value` (issue #1882): transparent `.gz`
 /// decompression like the counting fns, bounded at 16 MiB (reports are
 /// small; the cap keeps every phase's read cheap and predictable).
 fn read_text_report(path: &Path) -> Option<String> {

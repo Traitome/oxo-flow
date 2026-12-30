@@ -180,6 +180,68 @@ fn w030_flags_malformed_regex_extract_calls() {
 }
 
 #[test]
+fn w048_flags_malformed_json_value_calls() {
+    // Issue #1882: a malformed call is a silent always-false gate.
+    let base = r#"
+        [workflow]
+        name = "test"
+
+        [config]
+        min_reads = 5
+
+        [[rules]]
+        name = "r"
+        output = ["out.txt"]
+        when = "{when}"
+        shell = "echo hi"
+    "#;
+    for (when, reason) in [
+        ("json_value('f.json', 'auc') > config.min_reads", None),
+        ("json_value('f.json', 'a~1b/0/m~0n') > 0", None),
+        ("json_value('f.json') > 0", Some("1 arguments (expected 2)")),
+        (
+            "json_value('f.json', 'a', 1) > 0",
+            Some("3 arguments (expected 2)"),
+        ),
+        ("json_value('f.json', '') > 0", Some("the field is empty")),
+        (
+            "json_value('f.json', '/auc') > 0",
+            Some("the field starts with '/'"),
+        ),
+        (
+            "json_value('f.json', 'a~b') > 0",
+            Some("not followed by 0 or 1"),
+        ),
+        (
+            "json_value('f.json', 'auc') > 0 && json_value('f.json', 'n~') > 0",
+            Some("not followed by 0 or 1"),
+        ),
+        // A call inside a quoted argument is data.
+        (
+            "regex_extract('f.txt', 'json_value\\\\(x\\\\) (\\\\d+)', 1) > 0",
+            None,
+        ),
+    ] {
+        let config = WorkflowConfig::parse(&base.replace("{when}", when)).unwrap();
+        let result = validate_format(&config);
+        let found: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.starts_with('W') && d.message.contains("malformed"))
+            .collect();
+        match reason {
+            None => assert!(found.is_empty(), "{when}: {found:?}"),
+            Some(reason) => {
+                assert_eq!(found.len(), 1, "{when}: {found:?}");
+                assert_eq!(found[0].code, "W048", "{when}");
+                assert!(found[0].message.contains(reason), "{when}: {found:?}");
+            }
+        }
+        assert!(result.errors().is_empty(), "{when}: {:?}", result.errors());
+    }
+}
+
+#[test]
 fn validate_rejects_injection_in_docker_spec() {
     let toml = r#"
         [workflow]
@@ -8573,6 +8635,11 @@ fn plan_gate_header_names_the_problem_class() {
         plan_gate_error_message(&workflow("regex_extract('f', '(', 1) > 0")).expect("W030 gate");
     assert!(gate.starts_with(INVALID_WHEN_GATE_HEADER), "{gate}");
     assert!(gate.contains("malformed regex_extract call"), "{gate}");
+
+    // W048: malformed json_value call → invalid-when header.
+    let gate = plan_gate_error_message(&workflow("json_value('f', '/n') > 0")).expect("W048 gate");
+    assert!(gate.starts_with(INVALID_WHEN_GATE_HEADER), "{gate}");
+    assert!(gate.contains("malformed json_value call"), "{gate}");
 
     // E005: undefined config reference → undefined-config header (unchanged).
     let gate = plan_gate_error_message(&workflow("config.missing > 0")).expect("E005 gate");

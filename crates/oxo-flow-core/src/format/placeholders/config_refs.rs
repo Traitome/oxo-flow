@@ -3,64 +3,114 @@ use crate::format::{Diagnostic, Severity};
 use crate::rule::Rule;
 use std::sync::LazyLock;
 
-/// W030: `regex_extract(path, pattern, group?)` call-shape checks for
-/// `when` strings (issue #312) — wrong arity, non-numeric group, or an
-/// uncompilable pattern is a silent always-false gate at execution time,
-/// so the authoring error must be loud at validate/lint time.
-fn lint_regex_extract_calls(when: &str, rule: &Rule, diagnostics: &mut Vec<Diagnostic>) {
+/// The argument lists of every call of `function` in a `when` string, outside
+/// quoted text. The scanners are quote-aware, so quotes, commas and parens
+/// inside an argument do not split it.
+fn when_call_args<'a>(when: &'a str, function: &str) -> Vec<Vec<&'a str>> {
     let bytes = when.as_bytes();
-    let needle = b"regex_extract(";
+    let needle = format!("{function}(");
     let mut quotes = crate::executor::process::QuoteState::default();
+    let mut calls = Vec::new();
     let mut i = 0usize;
     while i + needle.len() <= bytes.len() {
         quotes.advance(bytes, i);
-        if !quotes.in_quote() && &bytes[i..i + needle.len()] == needle {
+        if !quotes.in_quote() && bytes[i..].starts_with(needle.as_bytes()) {
             // The call spans multiple quoted arguments — parse the parens
-            // and args from the FULL string (the scanners are quote-aware).
-            // `find_matching_paren` scans text AFTER the opening paren.
-            let open = i + needle.len() - 1;
-            let Some(close) = crate::executor::process::find_matching_paren(&when[open + 1..])
-            else {
-                i += needle.len();
+            // and args from the FULL string. `find_matching_paren` scans
+            // text AFTER the opening paren.
+            let args = i + needle.len();
+            let Some(close) = crate::executor::process::find_matching_paren(&when[args..]) else {
+                i = args;
                 continue;
             };
-            let parts =
-                crate::executor::process::split_top_level_commas(&when[open + 1..open + 1 + close]);
-            let mut reason: Option<String> = None;
-            if parts.len() != 2 && parts.len() != 3 {
-                reason = Some(format!("{} arguments (expected 2 or 3)", parts.len()));
-            }
-            if reason.is_none() && parts.len() == 3 {
-                let group = crate::executor::process::strip_matching_quotes(parts[2].trim()).trim();
-                if group.parse::<usize>().is_err() {
-                    reason = Some(format!("group '{}' is not a number", parts[2].trim()));
-                }
-            }
-            if reason.is_none() && parts.len() >= 2 {
-                let pattern = crate::executor::process::strip_matching_quotes(parts[1].trim());
-                if regex::Regex::new(&format!("(?m){pattern}")).is_err() {
-                    reason = Some("pattern does not compile".to_string());
-                }
-            }
-            if let Some(reason) = reason {
-                diagnostics.push(Diagnostic {
-                    severity: Severity::Warning,
-                    message: format!(
-                        "when condition has a malformed regex_extract call: {reason} — the gate silently evaluates false at execution time"
-                    ),
-                    rule: Some(rule.name.clone()),
-                    code: "W030".to_string(),
-                    suggestion: Some(
-                        "use regex_extract('path', 'pattern', group?) with a numeric group \
-                         (default 0 = whole match)"
-                            .to_string(),
-                    ),
-                    coercion_rule: None,
-                });
-            }
-            i = open + 1 + close + 1;
+            calls.push(crate::executor::process::split_top_level_commas(
+                &when[args..args + close],
+            ));
+            i = args + close + 1;
         } else {
             i += 1;
+        }
+    }
+    calls
+}
+
+/// Warning for a malformed call of a runtime reader: a silent always-false
+/// gate at execution time, so the authoring error must be loud at
+/// validate/lint time.
+fn malformed_call_diagnostic(
+    code: &str,
+    function: &str,
+    reason: &str,
+    suggestion: &str,
+    rule: &Rule,
+) -> Diagnostic {
+    Diagnostic {
+        severity: Severity::Warning,
+        message: format!(
+            "when condition has a malformed {function} call: {reason} — the gate silently evaluates false at execution time"
+        ),
+        rule: Some(rule.name.clone()),
+        code: code.to_string(),
+        suggestion: Some(suggestion.to_string()),
+        coercion_rule: None,
+    }
+}
+
+/// W030: `regex_extract(path, pattern, group?)` call-shape checks for
+/// `when` strings (issue #312) — wrong arity, non-numeric group, or an
+/// uncompilable pattern.
+fn lint_regex_extract_calls(when: &str, rule: &Rule, diagnostics: &mut Vec<Diagnostic>) {
+    for parts in when_call_args(when, "regex_extract") {
+        let mut reason: Option<String> = None;
+        if parts.len() != 2 && parts.len() != 3 {
+            reason = Some(format!("{} arguments (expected 2 or 3)", parts.len()));
+        }
+        if reason.is_none() && parts.len() == 3 {
+            let group = crate::executor::process::strip_matching_quotes(parts[2].trim()).trim();
+            if group.parse::<usize>().is_err() {
+                reason = Some(format!("group '{}' is not a number", parts[2].trim()));
+            }
+        }
+        if reason.is_none() && parts.len() >= 2 {
+            let pattern = crate::executor::process::strip_matching_quotes(parts[1].trim());
+            if regex::Regex::new(&format!("(?m){pattern}")).is_err() {
+                reason = Some("pattern does not compile".to_string());
+            }
+        }
+        if let Some(reason) = reason {
+            diagnostics.push(malformed_call_diagnostic(
+                "W030",
+                "regex_extract",
+                &reason,
+                "use regex_extract('path', 'pattern', group?) with a numeric group \
+                 (default 0 = whole match)",
+                rule,
+            ));
+        }
+    }
+}
+
+/// W048: `json_value(path, field)` call-shape checks for `when` strings
+/// (issue #1882) — wrong arity, or a field that is no JSON Pointer without its
+/// leading slash.
+fn lint_json_value_calls(when: &str, rule: &Rule, diagnostics: &mut Vec<Diagnostic>) {
+    for parts in when_call_args(when, "json_value") {
+        let reason = match parts.as_slice() {
+            [_, field] => crate::executor::process::json_field_error(
+                crate::executor::process::strip_matching_quotes(field.trim()),
+            )
+            .map(str::to_string),
+            _ => Some(format!("{} arguments (expected 2)", parts.len())),
+        };
+        if let Some(reason) = reason {
+            diagnostics.push(malformed_call_diagnostic(
+                "W048",
+                "json_value",
+                &reason,
+                "use json_value('path', 'field') with a slash between the levels, \
+                 such as 'summary/after_filtering/total_reads'",
+                rule,
+            ));
         }
     }
 }
@@ -177,14 +227,6 @@ fn comparison_remainder(rest: &str) -> &str {
 /// wildcard comparison), and an unrecognized atom must be loud at
 /// validate/lint time rather than silently disabling a rule at run time.
 fn lint_when_bare_identifiers(when: &str, rule: &Rule, diagnostics: &mut Vec<Diagnostic>) {
-    const KNOWN_FNS: [&str; 6] = [
-        "len",
-        "file_exists",
-        "regex_extract",
-        "reads_count",
-        "wc_lines",
-        "file_size",
-    ];
     for span in crate::executor::process::unquoted_spans(when) {
         let chars: Vec<char> = span.chars().collect();
         let mut i = 0usize;
@@ -232,7 +274,7 @@ fn lint_when_bare_identifiers(when: &str, rule: &Rule, diagnostics: &mut Vec<Dia
                     }
                     // Known function heads are vocabulary; an unknown
                     // `name(` is exactly as fail-open as a bare atom.
-                    if next == '(' && KNOWN_FNS.contains(&ident.as_str()) {
+                    if next == '(' && crate::executor::process::is_condition_function(&ident) {
                         continue;
                     }
                     if ident == "true" || ident == "false" {
@@ -349,6 +391,8 @@ pub fn undefined_config_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagno
         // silent always-false gate at execution time — authoring errors
         // must be loud at validate/lint time.
         lint_regex_extract_calls(when, rule, &mut diagnostics);
+        // W048 (issue #1882): the same for `json_value(...)`.
+        lint_json_value_calls(when, rule, &mut diagnostics);
         // E018 (issue #791): an unrecognized bare identifier has no value,
         // and since issue #1717 the evaluator fails closed on it — the
         // condition is false and the rule never runs.
@@ -429,7 +473,7 @@ pub const INVALID_WHEN_GATE_HEADER: &str =
 /// execution time. W029 stays lint-only: the evaluator decides the
 /// comparison false and prunes the rule normally, and `validate`/`lint`
 /// explain why.
-const PLAN_GATE_CODES: [&str; 3] = ["E005", "E018", "W030"];
+const PLAN_GATE_CODES: [&str; 4] = ["E005", "E018", "W030", "W048"];
 
 /// Plan-time gate message for a whole workflow, or `None` when clean.
 ///

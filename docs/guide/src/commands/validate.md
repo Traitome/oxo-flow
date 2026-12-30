@@ -315,8 +315,8 @@ data-inspecting advisories `SCI-REF-NAMING` / `SCI-BAM-M5` /
 `SCI-COUNTS-INT` / `SCI-DB-LOAD` (local evidence; see below). Errors —
 including [E005](../reference/glossary.md#diagnostic-codes) undefined config
 variables and [E018](../reference/glossary.md#diagnostic-codes) bare `when`
-identifiers — are always reported; `W030` (malformed `regex_extract`) is a
-`lint` warning that also fails `run`/`dry-run` at plan time. The full
+identifiers — are always reported; `W030` (malformed `regex_extract`) and
+`W048` (malformed `json_value`) are `lint` warnings that also fail `run`/`dry-run` at plan time. The full
 best-practice sweep remains [`lint`](lint.md)'s job, and the `warnings` array
 carries only runnability warnings and the non-blocking data advisories. At
 run time the corresponding

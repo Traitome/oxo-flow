@@ -58,7 +58,7 @@ paths pass through unchanged.
 ### Data-dependent gates (runtime functions)
 
 `when` can also inspect files produced earlier in the same run — the gate
-becomes data-dependent. Six read-only functions are
+becomes data-dependent. Seven read-only functions are
 available in `when` strings:
 
 | Function | Reads | Returns |
@@ -68,6 +68,7 @@ available in `when` strings:
 | `wc_lines(path)` | any text file (plain or `.gz`) | line count of the decompressed content |
 | `file_size(path)` | any file | size in bytes |
 | `regex_extract(path, pattern, group?)` | any text file | number parsed from the first regex match, an integer or a decimal such as `92.7` (group defaults to 0 = whole match; the captured text must be a number) |
+| `json_value(path, field)` | a JSON file (plain or `.gz`) | the number at `field`, with a slash between the levels: `auc`, `summary/after_filtering/total_reads`, `samples/0/depth` ([details](../reference/workflow-format.md#data-dependent-when-gates)) |
 | `file_exists(path)` | — | truth probe — `true` only when the path exists (don't write `== 1`) |
 
 ```toml
@@ -179,8 +180,8 @@ Notes:
 **Runtime file probes and runtime readers in per-instance conditions (`W047`).** A per-instance
 condition that mixes a `wildcard.<key>` (or `{meta.<column>}`) predicate with
 a runtime file atom such as `file_exists('results/reference/.long_contig.flag')`
-or a runtime reader (`wc_lines`, `reads_count`, `file_size`, `regex_extract`)
-is still decided at DAG build time for pair/group/`[[values]]` fan-out (the
+or a runtime reader (`wc_lines`, `reads_count`, `file_size`, `regex_extract`,
+`json_value`) is still decided at DAG build time for pair/group/`[[values]]` fan-out (the
 `wildcard.`/`{meta.}` rule). On a
 fresh workdir the flag a producer rule writes during the run does not exist
 yet, so the plan-time verdict is false and that instance never enters the
@@ -282,8 +283,8 @@ a numeric `config.<key>` value, or a per-instance `wildcard.<key>` /
 `{meta.<column>}` value. A non-numeric threshold (for example `'few'`) fails
 closed and is flagged by `lint` as W029; it does not abort the run — the rule
 is simply skipped like any other false `when`. The same threshold forms apply
-to `regex_extract(...)`, `reads_count(...)`, `wc_lines(...)`, and
-`file_size(...)`.
+to `regex_extract(...)`, `json_value(...)`, `reads_count(...)`,
+`wc_lines(...)`, and `file_size(...)`.
 
 ### Logical operators
 

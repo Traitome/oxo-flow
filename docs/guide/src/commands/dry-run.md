@@ -425,7 +425,7 @@ here and in local `run`), so the rule is reported as
 `skip / when condition false` (`skip-when-condition`) and the plan stays
 runnable even when an optional upstream skipped or an intermediate was blocked.
 A runtime-reader condition that defers at plan time (`reads_count`/`wc_lines`/
-`file_size`/`regex_extract` over missing or pending files) is not decided
+`file_size`/`regex_extract`/`json_value` over missing or pending files) is not decided
 false and remains subject to blocked classification; `run --profile` prunes
 plan-time gated-off rules from submission rather than counting them skipped.
 
@@ -929,7 +929,7 @@ Pre-plan failures include the shared plan-time gates, so dry-run and
 `run` refuse the same workflows with the same words: an undefined
 `{config.<key>}` ([E005](../reference/glossary.md#diagnostic-codes), never softened), an
 invalid `when` condition (E018 bare identifier, W030 malformed
-`regex_extract(...)`; header `workflow has invalid when conditions — fix
+`regex_extract(...)`, W048 malformed `json_value(...)`; header `workflow has invalid when conditions — fix
 before running: …`), and an engine-reserved placeholder the rule declares
 nothing for — `{log}`/`{log[0]}` without `log =`,
 `{memory}` without memory, `{chunks}` outside a transform combine shell,
