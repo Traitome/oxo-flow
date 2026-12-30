@@ -91,6 +91,8 @@ conda install -c bioconda oxo-flow-cli
 
 `mamba install -c bioconda oxo-flow-cli` 的作用完全相同。
 
+> **Anaconda 服务条款提示**——较新的 Anaconda `conda` 版本（26.1+）要求先接受其默认通道的服务条款，`conda env create` 才会运行，即使环境 YAML 只列出 conda-forge。如果首次 `oxo-flow run` 失败并报 `CondaToSNonInteractiveError`，请接受一次 ToS（或安装 Miniforge3）——参见 [Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error)。
+
 > **版本提示**——在新发布版本刚发布、机器人更新配方尚未落地期间，
 > bioconda 配方可能有所滞后。请用 `conda search -c bioconda
 > oxo-flow-cli` 查看当前提供的版本；如果它落后于你需要的发布说明，

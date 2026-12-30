@@ -195,6 +195,50 @@ fixes one root cause per entry.
 3. Check for network connectivity (package downloads)
 4. Try creating the environment manually: `conda env create -f envs/tool.yaml`
 
+### Conda environment creation fails with Anaconda Terms of Service (ToS) error
+
+**Symptom**: the first `run` that creates a YAML-backed conda environment
+fails during setup with conda's Terms of Service refusal (the same block
+appears twice in the setup output):
+
+```
+CondaToSNonInteractiveError: Terms of Service have not been accepted for the following channels. Please accept or remove them before proceeding:
+    - https://repo.anaconda.com/pkgs/main
+    - https://repo.anaconda.com/pkgs/r
+
+To accept these channels' Terms of Service, run the following commands:
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+```
+
+oxo-flow adds a `Hint:` line to the error with the same two commands and the
+alternative below. Note that `oxo-flow env check` reports the rule as ready
+before this: the check is static, and environment creation — including ToS
+acceptance, solver resolution, and downloads — is verified only at run time.
+
+**Cause**: recent Anaconda `conda` releases (26.1+ tested) refuse to use
+their default channels (`https://repo.anaconda.com/pkgs/main` and
+`https://repo.anaconda.com/pkgs/r`) until you accept their Terms of Service.
+`conda env create -f <yaml>` always consults those defaults and has no
+`--override-channels` option, so it hits the gate even when the YAML lists
+only `conda-forge` (or `nodefaults`, or `CONDARC`/`CONDA_CHANNELS` pin
+`conda-forge`). oxo-flow's inline package form (`conda = "bioconda::fastp=1.3.6"`)
+passes `--override-channels` and is not affected.
+
+**Solution** (either one):
+
+1. Accept the Terms of Service once on this machine, then re-run:
+
+    ```bash
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+    ```
+
+2. Install [Miniforge3](https://github.com/conda-forge/miniforge#miniforge3),
+   whose conda uses `conda-forge` by default and does not require Anaconda's
+   ToS, and make sure its `conda`/`mamba` is first on `PATH`. This is also
+   the recommended setup in the [first-workflow tutorial](../tutorials/first-workflow.md#prerequisites).
+
 ### Docker image not found
 
 **Symptom**: `environment error (docker): ...`

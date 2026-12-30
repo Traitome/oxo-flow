@@ -253,6 +253,79 @@ fn env_check_json_load_failures_use_the_shared_failure_envelope() {
     assert_eq!(doc["errors"][0]["code"], "ERROR", "{doc}");
 }
 
+/// Issue #1890: `env check` is a static check — its output must say so, on
+/// both the text and `--json` paths, so a green verdict is never read as
+/// "environment creation already verified" (Anaconda ToS, solver, and
+/// network failures only surface on the first `run`). The verdict semantics
+/// (`all_ok`, exit code) are unchanged.
+#[test]
+fn env_check_output_states_static_check_and_run_time_verification() {
+    let dir = tempfile::tempdir().unwrap();
+    let wf = write_workflow(dir.path(), "wf.oxoflow", WORKFLOW);
+
+    // Text path: note on stderr, stdout stays empty.
+    let (code, stdout, stderr) = run(&["env", "check", &wf], dir.path());
+    assert_eq!(code, 0);
+    assert!(stdout.is_empty(), "no JSON on the non-json path: {stdout}");
+    assert!(
+        stderr.contains("static check") && stderr.contains("verified only at run time"),
+        "text output must state the static-check scope: {stderr}"
+    );
+    assert!(
+        stderr.contains("Terms of Service"),
+        "the note must name the ToS class of failures that surface at run time: {stderr}"
+    );
+    assert!(
+        stderr.contains("step_a") && stderr.contains("step_b"),
+        "per-rule verdict rows are unchanged: {stderr}"
+    );
+
+    // JSON path: the same note is carried in-band and does not affect the
+    // verdict.
+    let (code, stdout, _stderr) = run(&["env", "check", &wf, "--json"], dir.path());
+    assert_eq!(code, 0);
+    let doc = parse_json(&stdout);
+    assert_eq!(doc["all_ok"], Value::Bool(true));
+    let note = doc["note"].as_str().expect("`note` is present");
+    assert!(
+        note.contains("static check") && note.contains("verified only at run time"),
+        "JSON note must state the static-check scope: {note}"
+    );
+    assert_eq!(
+        doc["rules"].as_array().map(Vec::len),
+        Some(2),
+        "rules array unchanged: {doc}"
+    );
+
+    // Availability-only mode (no workflow) carries the note too.
+    let (code, stdout, stderr) = run(&["env", "check"], dir.path());
+    assert_eq!(code, 0);
+    assert!(stdout.is_empty());
+    assert!(
+        stderr.contains("static check") && stderr.contains("verified only at run time"),
+        "availability text must state the static-check scope: {stderr}"
+    );
+    let (code, stdout, _stderr) = run(&["env", "check", "--json"], dir.path());
+    assert_eq!(code, 0);
+    let doc = parse_json(&stdout);
+    assert_eq!(doc["all_ok"], Value::Bool(true));
+    assert!(
+        doc["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("static check")),
+        "availability JSON must carry the note: {doc}"
+    );
+
+    // A failing static check keeps exit 1 / all_ok false and still carries
+    // the note (the note is informative, not a verdict).
+    let bad = write_workflow(dir.path(), "bad.oxoflow", BAD_WORKFLOW);
+    let (code, stdout, stderr) = run(&["env", "check", &bad], dir.path());
+    assert_eq!(code, 1);
+    assert!(stdout.is_empty());
+    assert!(stderr.contains("✗ bad"), "{stderr}");
+    assert!(stderr.contains("static check"), "{stderr}");
+}
+
 #[test]
 fn env_gc_still_rejects_json() {
     // `env gc` has no document; the --json gate must keep rejecting it so the

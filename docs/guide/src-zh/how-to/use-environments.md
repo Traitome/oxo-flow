@@ -254,7 +254,7 @@ oxo-flow env list
 oxo-flow env check pipeline.oxoflow
 ```
 
-`env check` 还通过主机模块系统解析声明的 HPC 模块名称，因此目标主机缺失模块会在运行前报告，而不是在第一条规则 shell 内才发现。
+`env check` 还通过主机模块系统解析声明的 HPC 模块名称，因此目标主机缺失模块会在运行前报告，而不是在第一条规则 shell 内才发现。它是静态检查：环境创建（求解器解析、下载以及 Anaconda 服务条款接受）只在运行期由首次 `run` 验证。
 
 ---
 
@@ -263,6 +263,7 @@ oxo-flow env check pipeline.oxoflow
 | 问题 | 解决方案 |
 |---|---|
 | `conda: command not found` | 安装 Miniconda/Miniforge，确保 `conda` 在 `$PATH` 中 |
+| 首次运行时 `CondaToSNonInteractiveError` / `Terms of Service have not been accepted` | 使用两条 `conda tos accept` 命令接受 Anaconda 服务条款（见[故障排除](troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error)），或安装 Miniforge3（默认使用 conda-forge，无 ToS 门禁） |
 | Docker 权限被拒绝 | 将用户加入 `docker` 组，或使用 Singularity |
 | Singularity 拉取失败 | 检查网络和 `OXO_REGISTRY_MIRRORS`；通过 `[cluster.singularity_sifs]` 或 `cluster submit --singularity-sif` 预置 SIF/映射 URI，或使用 `singularity pull` 预拉取 |
 | venv 中 pip 安装失败 | 确保系统提供 `python3` 和 `pip` |

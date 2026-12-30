@@ -90,6 +90,8 @@ let resolver = EnvironmentResolver::with_cache_dir(Path::new(".oxo-flow/cache"))
 | Modules | 无（不安装；环境报告就绪前通过主机模块系统解析/验证声明模块；执行时加载） |
 | System | 无（命令直接在当前 shell 运行） |
 
+内联 conda 包列表（`conda = "bioconda::fastp=1.3.6"`，`mamba` 同理）使用 `conda create -n <env> -y -c conda-forge --override-channels <packages>` 创建，并回退为同一命令的 `install` 形式：`--override-channels` 使 `-c conda-forge` 成为唯一被查询的通道，因此只含 conda-forge 的内联规范绝不会访问 Anaconda 默认通道。YAML 路径无法传递该标志（`conda env create` 没有 `--override-channels` 选项）且总是查询默认通道，因此较新的 Anaconda conda（26.1+）在接受服务条款前可能以 `CondaToSNonInteractiveError` 拒绝执行——参见 [Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error)。
+
 ### 安装使用运营者环境（已接受风险） {#setup-runs-with-the-operators-environment-accepted-risk}
 
 上述安装命令及其拆除、重试、验证形式，在 `oxo-flow` 进程的**完整环境**下运行。这与规则执行刻意不同：规则 shell、`pre_exec` 钩子及规则/工作流钩子在清空环境加固定白名单下运行，因此自身进程环境读不到环境秘密。环境安装保留代理、镜像和证书配置（`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`PIP_INDEX_URL`、`PIP_TRUSTED_HOST`、`SSL_CERT_FILE`、`CONDA_*`、企业镜像），conda、pip、pixi 安装需要它们。
@@ -119,6 +121,8 @@ oxo-flow run pipeline.oxoflow --skip-env-setup
 - **激活**：`conda run --no-capture-output -n <env_name> bash -c 'export PATH="$CONDA_PREFIX/bin:$PATH"; <command>'`——`--no-capture-output`（conda ≥ 4.13）保持 stdout/stderr 实时，`PATH` 前缀使规则优先看到环境工具。
 - **缓存**：环境创建一次，共享同一 YAML 的规则复用。
 - **空依赖集**：文件型 YAML 的 `dependencies:` 为空（或缺失）在验证时拒绝——`env check` 和运行后端预检在任何 solve 前指出文件。否则 `conda env create` 完整 solve 后退出 0，却留下无 `bin/` 的 prefix，验证失败看似创建中断。至少添加一个包或移除环境声明。Mamba 格式和检查相同。
+
+内联包列表（`conda = "bioconda::fastp=1.3.6"`）跳过 YAML 路径，使用 `conda create -n <env> -y -c conda-forge --override-channels <packages>`，因此绝不访问 Anaconda 默认通道（issue #1890）；YAML 路径总是会访问，其服务条款拒绝会被 `env_setup_hint` 归类为可操作的提示。
 
 ### Mamba {#mamba}
 
@@ -279,7 +283,7 @@ oxo-flow env list
 oxo-flow env check pipeline.oxoflow
 ```
 
-`env check` 对每规则环境调用解析器 `validate_spec`（相对文件规格 `conda`/`mamba`/`pixi`/`venv_requirements` 先相对工作流目录解析），验证**当前系统后端可用性**（如 conda/pixi/docker/singularity 二进制存在且可运行；pixi 规格须指向 `pixi.toml` manifest）。不重新检查规格文件或镜像引用语法——`validate` 和 `lint` 覆盖声明级检查。
+`env check` 对每规则环境调用解析器 `validate_spec`（相对文件规格 `conda`/`mamba`/`pixi`/`venv_requirements` 先相对工作流目录解析），验证**当前系统后端可用性**（如 conda/pixi/docker/singularity 二进制存在且可运行；pixi 规格须指向 `pixi.toml` manifest）。不重新检查规格文件或镜像引用语法——`validate` 和 `lint` 覆盖声明级检查。`env check` 是**静态检查**：不会创建、求解或安装环境；环境创建（求解器解析、包下载以及 Anaconda 服务条款接受）只在运行期由首次 `run` 验证，文本输出和 `--json` 文档都会携带说明这一点的 `note`。
 
 `oxo-flow env list pipeline.oxoflow` 应用共享 E026 配置门禁（多后端歧义、无效 `prefer`、modules 冲突、规则和 `[[references]]` 环境的操作员偏好排除），对不可运行规格 fail-closed，而非报告选中后端。
 

@@ -123,6 +123,15 @@ envelope under `--json`.
 
 Check that all environments declared in a workflow file are valid and their backends are available. Each rule's environment is resolved with the same precedence the run uses (`env_group` → rule `environment` → `[defaults] environment`) and selected using the same `prefer` / operator preference rules as `run`, so a rule that inherits the defaults is validated against the backend that will actually execute.
 
+It is a **static check**: it verifies backend availability and that declared
+file-backed specs exist, but it does not create, solve, or install
+environments. Environment creation — solver resolution, package downloads,
+and Anaconda Terms of Service acceptance — is verified only at run time, by
+the first `run`; a green `env check` therefore does not guarantee that
+creation will succeed (see [Conda environment creation fails with Anaconda
+Terms of Service (ToS) error](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error)).
+Both the text output and the JSON document carry a `note` saying so.
+
 For the `modules` backend the check is host-aware and runs under the same rule
 shell environment policy as execution (`env_clear` + `PATH`/`HOME`/`LANG`/
 `LC_*`, `OXO_FLOW_ENV_PASSTHROUGH`, and the rule's declared `envvars`). Every
@@ -171,6 +180,7 @@ oxo-flow env check [WORKFLOW] [--json]
   ✓ align (conda)
   ✓ call_variants (docker)
   ✓ annotate (singularity)
+Note: env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.
 ```
 
 Without a workflow, each available backend also names the binary that a run
@@ -183,12 +193,16 @@ Environment backend availability:
   ✓ mamba (resolved: micromamba)
   ✓ conda
   ✗ docker (not found)
+Note: env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.
 ```
 
 **`--json` output**: with `--json`, `env check` emits one
 document with a per-rule verdict (`rules[].ok`, and `rules[].error` when a
 rule fails) plus a top-level `all_ok` summary. The exit code is preserved: a
-failing check still exits `1`, so `all_ok` and the process status agree. A
+failing check still exits `1`, so `all_ok` and the process status agree. The
+document also carries an informational `note` stating that the check is
+static and environment creation is verified only at run time; it never
+affects `all_ok` or the exit code. A
 workflow that cannot be loaded — a missing file (`NOT_FOUND`), a TOML syntax
 error (`PARSE`), or an invalid operator preference list (`ERROR`) — emits the
 shared failure envelope (`errors[]`) under `--json` exactly like `env list`,
@@ -207,6 +221,7 @@ oxo-flow env check pipeline.oxoflow --json
   "command": "env check",
   "workflow": "pipeline.oxoflow",
   "all_ok": false,
+  "note": "env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.",
   "backends": [],
   "rules": [
     { "name": "align", "backend": "conda", "ok": true },
@@ -232,6 +247,7 @@ its `ok`/`all_ok`/exit-code verdict matches the text path:
   "command": "env check",
   "workflow": "pipeline.oxoflow",
   "all_ok": false,
+  "note": "env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.",
   "backends": [],
   "rules": [
     {
@@ -398,6 +414,10 @@ oxo-flow env gc --dry-run
   conda's `EnvironmentFileNotFound` mid-run. The check does not verify that named
   conda environments or Docker images are already present — it confirms that
   the required *type* of environment manager is installed.
+- `env check` is a static check: it never creates, solves, or installs an
+  environment. Environment creation — solver resolution, package downloads,
+  and Anaconda Terms of Service acceptance — is verified only at run time, by
+  the first `run`; the text output and the `--json` `note` field both say so.
 - Run `env check` before submitting to a cluster to catch environment issues early
 - [`oxo-flow test --deep`](test.md#deep-checks-deep) additionally reports
   warning [D002](../reference/glossary.md#diagnostic-codes) for every
