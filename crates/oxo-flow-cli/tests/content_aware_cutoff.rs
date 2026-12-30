@@ -458,3 +458,82 @@ fn dry_run_says_what_may_be_skipped_and_promises_nothing() {
     let off = project.cli(&args, &[]);
     assert!(!off.stderr.contains("may be skipped"), "{}", off.stderr);
 }
+
+#[test]
+fn strict_output_verification_is_not_weakened_by_the_cutoff() {
+    let project = Project::completed(ENGINE, &two_rules());
+    project.write("mid.txt", "corrupt\n");
+    let strict = project.run(&["--verify-outputs"]);
+    strict.assert_ran(&["down", "up"]);
+    assert!(
+        strict
+            .stderr
+            .contains("strict output verification invalidated"),
+        "{}",
+        strict.stderr
+    );
+}
+
+#[test]
+fn dry_run_does_not_announce_a_cutoff_for_strict_verification_failures() {
+    // The producer's recorded output manifest is missing, so strict
+    // verification fails it and invalidates `down` as completed downstream
+    // even though `down`'s inputs still look unchanged on disk. `run
+    // --verify-outputs` re-executes that downstream, so dry-run must not say
+    // it may be skipped.
+    let project = Project::completed(ENGINE, &two_rules());
+    project.edit_checkpoint(|ck| {
+        ck["output_manifests"].as_object_mut().unwrap().remove("up");
+    });
+    let json = project.cli(&["dry-run", "w.oxoflow", "--verify-outputs", "--json"], &[]);
+    assert!(json.ok, "{}", json.stderr);
+    assert!(
+        !json.stdout.contains("may_skip_if_unchanged"),
+        "{}",
+        json.stdout
+    );
+    let verbose = project.cli(&["dry-run", "w.oxoflow", "--verify-outputs"], &[]);
+    assert!(verbose.ok, "{}", verbose.stderr);
+    assert!(
+        !verbose.stderr.contains("may be skipped if the output"),
+        "{}",
+        verbose.stderr
+    );
+}
+
+#[test]
+fn an_interrupted_rule_reexecutes_with_its_completed_downstream() {
+    // run.md: an interrupted rule and its completed downstream closure are
+    // invalidated and forced to re-execute. The cutoff must not turn the
+    // downstream back into a skip when the interrupted rule happens to write
+    // the same bytes again.
+    let project = Project::completed(ENGINE, &two_rules());
+    project.edit_checkpoint(|ck| {
+        ck["running"] = serde_json::json!(["up"]);
+    });
+    project.write("runs.log", "");
+    let second = project.run(&[]);
+    second.assert_ran(&["down", "up"]);
+}
+
+#[test]
+fn dry_run_does_not_announce_a_cutoff_for_an_interrupted_downstream() {
+    let project = Project::completed(ENGINE, &two_rules());
+    project.edit_checkpoint(|ck| {
+        ck["running"] = serde_json::json!(["up"]);
+    });
+    let json = project.cli(&["dry-run", "w.oxoflow", "--json"], &[]);
+    assert!(json.ok, "{}", json.stderr);
+    assert!(
+        !json.stdout.contains("may_skip_if_unchanged"),
+        "{}",
+        json.stdout
+    );
+    let verbose = project.cli(&["dry-run", "w.oxoflow"], &[]);
+    assert!(verbose.ok, "{}", verbose.stderr);
+    assert!(
+        !verbose.stderr.contains("may be skipped if the output"),
+        "{}",
+        verbose.stderr
+    );
+}

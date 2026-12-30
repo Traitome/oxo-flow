@@ -134,7 +134,7 @@ pub fn clean_command(
 
     // Handle orphan cleanup mode
     if orphans {
-        let chunks_dir = workdir.join(".oxo-flow/chunks");
+        let chunks_dir = workdir.join(oxo_flow_core::executor::checkpoint::ENGINE_CHUNKS_PREFIX);
 
         if !chunks_dir.exists() {
             eprintln!("{} No orphan chunks directory found", "Clean:".bold());

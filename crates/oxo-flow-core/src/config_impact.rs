@@ -506,6 +506,22 @@ struct RuleFingerprintBundle {
     fields: BTreeMap<String, String>,
 }
 
+/// Where a rule's relative script path anchors: the workflow directory, except
+/// a `scratch = true` rule, whose relative scripts anchor to the run workdir
+/// (issue #1486 review). Shared by config-change detection and the early
+/// cutoff's [`current_rule_fingerprint`] so both hash the same script bytes.
+fn rule_script_base<'a>(
+    rule: &Rule,
+    base_dir: Option<&'a Path>,
+    workdir: Option<&'a Path>,
+) -> Option<&'a Path> {
+    if rule.scratch {
+        workdir.or(base_dir)
+    } else {
+        base_dir
+    }
+}
+
 /// Compute the whole fingerprint, the input-excluded fingerprint, and the
 /// sparse per-field digests from one collection pass over the rule, sharing
 /// the caller's file-tag cache (issue #1872: the detection loop used to walk
@@ -935,14 +951,14 @@ pub fn current_rule_fingerprint(
     current: &HashMap<String, toml::Value>,
     operator_prefer: Option<&[String]>,
 ) -> String {
-    let script_base = if rule.scratch { workdir } else { base_dir };
+    let script_base = rule_script_base(rule, Some(base_dir), Some(workdir));
     let fingerprint = rule_fingerprint_impl(
         rule,
         interpreter_map,
         shell_prelude,
         Some(base_dir),
         Some(&config_placeholder_map(current)),
-        Some(script_base),
+        script_base,
         &mut FingerprintTagCache::new(),
         true,
         true,
@@ -1479,11 +1495,7 @@ pub fn detect_config_changes_with_replay_and_prefer(
         // Script paths follow the executor: the workflow directory, except a
         // `scratch = true` rule, whose relative scripts anchor to the run
         // workdir (issue #1486 review). `workdir` is the replay/run workdir.
-        let script_base = if rule.scratch {
-            workdir.or(base_dir)
-        } else {
-            base_dir
-        };
+        let script_base = rule_script_base(rule, base_dir, workdir);
         let bundle = rule_fingerprint_bundle_with_cache(
             rule,
             interpreter_map,
@@ -5018,5 +5030,162 @@ mod rule_change_detail_tests {
         );
         let persisted = serde_json::to_string(&checkpoint).unwrap();
         assert!(!persisted.contains("tok-cccccccccccc"));
+    }
+}
+
+#[cfg(test)]
+mod current_rule_fingerprint_tests {
+    use super::*;
+
+    /// The early cutoff (`current_rule_fingerprint`) must compute exactly the
+    /// fingerprint config-change detection stores for each rule — same
+    /// script anchoring (`scratch` → workdir), same config expansion, same
+    /// operator preference. This pins the two call chains together.
+    #[test]
+    fn current_rule_fingerprint_matches_the_stored_fingerprint() {
+        let dir = tempfile::tempdir().unwrap();
+        let workflow_dir = dir.path().join("wf");
+        let workdir = dir.path().join("run");
+        std::fs::create_dir_all(workflow_dir.join("scripts")).unwrap();
+        std::fs::create_dir_all(workdir.join("scripts")).unwrap();
+        std::fs::write(workflow_dir.join("scripts/gen.py"), "print('wf')\n").unwrap();
+        std::fs::write(workdir.join("scripts/gen.py"), "print('run')\n").unwrap();
+        let workflow_path = workflow_dir.join("w.oxoflow");
+        std::fs::write(
+            &workflow_path,
+            r#"
+[workflow]
+name = "fingerprint-parity"
+
+[config]
+tool = "wf/scripts/gen.py"
+image = "docker://img-a:1"
+
+[[rules]]
+name = "plain"
+input = ["raw.txt"]
+output = ["a.txt"]
+shell = "echo {config.tool} > a.txt"
+
+[[rules]]
+name = "routed"
+output = ["b.txt"]
+script = "{config.tool} --out b.txt"
+
+[[rules]]
+name = "scratchy"
+output = ["c.txt"]
+scratch = true
+script = "scripts/gen.py"
+
+[[rules]]
+name = "envd"
+output = ["d.txt"]
+shell = "echo d > d.txt"
+environment = { singularity = "docker://img-a:1" }
+
+[[rules]]
+name = "pref"
+output = ["e.txt"]
+shell = "echo e > e.txt"
+environment = { conda = "envs/one.yml", docker = "img:1", prefer = ["conda", "docker"] }
+"#,
+        )
+        .unwrap();
+        // The preference file must exist for the env fingerprint to hash it.
+        std::fs::create_dir_all(workflow_dir.join("envs")).unwrap();
+        std::fs::write(workflow_dir.join("envs/one.yml"), "name: one\n").unwrap();
+
+        let mut config = crate::config::WorkflowConfig::from_file(&workflow_path).unwrap();
+        config.expand_wildcards().unwrap();
+        let dag = WorkflowDag::from_rules(&config.rules).unwrap();
+        let mut checkpoint = CheckpointState::new();
+        // The operator preference resolves this rule to docker instead of
+        // its authored conda-first pick.
+        let prefer = vec!["docker".to_string()];
+        detect_config_changes_with_replay_and_prefer(
+            &mut checkpoint,
+            &config.rules,
+            &dag,
+            &config.config,
+            &HashSet::new(),
+            &config.workflow.interpreter_map,
+            config.defaults.shell_prelude.as_deref(),
+            Some(&workflow_dir),
+            Some(&workdir),
+            Some(&config),
+            Some(&prefer),
+        );
+        for rule in &config.rules {
+            let stored = checkpoint
+                .rule_fingerprints
+                .get(&rule.name)
+                .unwrap_or_else(|| panic!("no stored fingerprint for {}", rule.name));
+            let current = current_rule_fingerprint(
+                rule,
+                &config.workflow.interpreter_map,
+                config.defaults.shell_prelude.as_deref(),
+                &workflow_dir,
+                &workdir,
+                &config.config,
+                Some(&prefer),
+            );
+            assert_eq!(&current, stored, "rule {}", rule.name);
+        }
+        // Without an operator preference the two sides must still agree, and
+        // the preference must actually move the environment rule.
+        let mut no_prefer = CheckpointState::new();
+        detect_config_changes_with_replay_and_prefer(
+            &mut no_prefer,
+            &config.rules,
+            &dag,
+            &config.config,
+            &HashSet::new(),
+            &config.workflow.interpreter_map,
+            config.defaults.shell_prelude.as_deref(),
+            Some(&workflow_dir),
+            Some(&workdir),
+            Some(&config),
+            None,
+        );
+        for rule in &config.rules {
+            let current = current_rule_fingerprint(
+                rule,
+                &config.workflow.interpreter_map,
+                config.defaults.shell_prelude.as_deref(),
+                &workflow_dir,
+                &workdir,
+                &config.config,
+                None,
+            );
+            assert_eq!(
+                Some(&current),
+                no_prefer.rule_fingerprints.get(&rule.name),
+                "rule {}",
+                rule.name
+            );
+        }
+        assert_ne!(
+            checkpoint.rule_fingerprints.get("pref"),
+            no_prefer.rule_fingerprints.get("pref"),
+            "the operator preference must change the multi-backend rule's fingerprint"
+        );
+        // scratch scripts anchor to the run workdir, not the workflow dir.
+        std::fs::write(workflow_dir.join("scripts/gen.py"), "print('wf2')\n").unwrap();
+        let scratchy = config.get_rule("scratchy").unwrap();
+        let after = current_rule_fingerprint(
+            scratchy,
+            &config.workflow.interpreter_map,
+            config.defaults.shell_prelude.as_deref(),
+            &workflow_dir,
+            &workdir,
+            &config.config,
+            None,
+        );
+        assert_eq!(
+            checkpoint.rule_fingerprints.get("scratchy"),
+            Some(&after),
+            "a scratch script anchors to the run workdir, not the workflow dir"
+        );
     }
 }

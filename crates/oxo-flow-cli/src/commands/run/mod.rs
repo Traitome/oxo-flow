@@ -529,10 +529,14 @@ async fn run_command_inner(
     .await;
     // Issue #1630: interrupted rules and their completed downstream closure
     // bypass the executor freshness gate even when their outputs exist.
-    force_rules.extend(interrupted_invalidated);
+    force_rules.extend(interrupted_invalidated.iter().cloned());
     if let Some(gate) = cutoff.as_mut() {
         gate.exclude(&directly_affected);
         gate.exclude(&from_closure);
+        // Interrupted rules and their completed downstream are forced to
+        // re-execute (run.md); the cutoff must not skip them when the
+        // interrupted rule happens to write the same bytes again.
+        gate.exclude(&interrupted_invalidated);
     }
 
     let PlanInputs {
@@ -554,7 +558,7 @@ async fn run_command_inner(
     )
     .await?;
 
-    let tombstone_keep = replay_and_verify_completions(
+    let replay_outcome = replay_and_verify_completions(
         &mut config,
         &mut dag,
         &mut order,
@@ -571,6 +575,13 @@ async fn run_command_inner(
         &mut force_rules,
     )
     .await?;
+    let tombstone_keep = replay_outcome.tombstone_keep;
+    // Strict output verification forced the failed rules and their completed
+    // downstream to re-execute (run.md): a cutoff must never turn that
+    // re-execution back into a skip.
+    if let Some(gate) = cutoff.as_mut() {
+        gate.exclude(&replay_outcome.strict_invalidated);
+    }
 
     // Re-entry replay (and output_pattern consumer instantiation) can
     // re-expand the config and rebuild the per-instance `when` warnings

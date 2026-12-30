@@ -24,6 +24,12 @@ pub const PRESERVED_ATTEMPT_REASON: &str =
 /// `"adopted from <backend> job <id>"` alongside its measured wall time.
 pub const OUTPUTS_UP_TO_DATE_MARKER: &str = "outputs up-to-date";
 
+/// Workdir-relative directory holding the engine-managed chunk intermediates
+/// of transform rules (see `Rule::cleanup_chunks`). Input tracking skips
+/// patterns under it, and the producers (`config::expand`) and orphan cleanup
+/// (`commands::clean`) write to it, so the prefix is defined once.
+pub const ENGINE_CHUNKS_PREFIX: &str = ".oxo-flow/chunks";
+
 /// `checkpoint.json` → `checkpoint.json.<seq>.<pid>.tmp`: a sibling staged
 /// name no other concurrent save can collide with. Delegates to the shared
 /// staged-write discipline ([`crate::atomic_file::staged_tmp_path`]) so the
@@ -3270,6 +3276,101 @@ pub fn snapshot_protected_tree(tree: &Path, workdir: &Path) -> Result<Option<Inp
     Ok(Some(entries.into_values().collect()))
 }
 
+/// How one declared input pattern takes part in input tracking: the single
+/// classification shared by [`snapshot_input_manifest`],
+/// [`all_declared_inputs_tracked`], and [`rendered_input_patterns`], so the
+/// walks that snapshot, vouch for, and resolve inputs cannot drift on which
+/// patterns the engine leaves out.
+enum DeclaredInputClass {
+    /// Config-optional input resolved to the empty string (e.g.
+    /// `input = ["{config.annotation_gtf}"]` with an empty default for the
+    /// download branch). `workdir.join("")` is the workdir root — walking it
+    /// would record the ENTIRE workdir (logs, .git, other rules' outputs) as
+    /// the rule's input manifest, making every volatile file change
+    /// spuriously invalidate the rule and its whole downstream DAG. The
+    /// empty pattern contributes nothing and is not a missing file.
+    Empty,
+    /// Still carries an engine wildcard (`{sample}`, `{threads}`, …) —
+    /// expanded per instance before checkpointing, not resolvable here.
+    UnresolvedWildcard,
+    /// Engine-managed ephemeral chunk intermediate (see `cleanup_chunks`).
+    EngineChunks,
+    /// Matches an `ancient` declaration: exempt from invalidation (issue #469).
+    Ancient,
+    /// Remote object resolved through a storage backend, not the workdir.
+    Remote(String),
+    /// Locally resolvable pattern, config-expanded.
+    Local(String),
+}
+
+fn classify_declared_input(
+    rule: &Rule,
+    pattern: &str,
+    wildcard_values: &HashMap<String, String>,
+) -> DeclaredInputClass {
+    let expanded = expand_config_in_path(pattern, wildcard_values);
+    if expanded.is_empty() {
+        return DeclaredInputClass::Empty;
+    }
+    if expanded.contains('{') {
+        return DeclaredInputClass::UnresolvedWildcard;
+    }
+    if expanded.starts_with(ENGINE_CHUNKS_PREFIX) {
+        return DeclaredInputClass::EngineChunks;
+    }
+    if input_is_ancient(rule, &expanded, wildcard_values) {
+        return DeclaredInputClass::Ancient;
+    }
+    if crate::storage::StoragePath::parse(&expanded).is_remote() {
+        return DeclaredInputClass::Remote(expanded);
+    }
+    DeclaredInputClass::Local(expanded)
+}
+
+/// Record a remote input's manifest entry (issue #78 P2): (scheme, key, size,
+/// etag) so the same `manifests_match` path serves local and cloud inputs.
+/// An unavailable object is warned and left out, like a skipped entry.
+fn record_remote_input(
+    entries: &mut std::collections::BTreeMap<String, InputManifestEntry>,
+    resolver: &crate::storage::StorageResolver,
+    expanded: &str,
+) {
+    let storage_path = crate::storage::StoragePath::parse(expanded);
+    match resolve_remote_stat(resolver, &storage_path) {
+        Ok(Some(stat)) => {
+            entries.insert(
+                expanded.to_string(),
+                InputManifestEntry {
+                    path: expanded.to_string(),
+                    size: stat.size,
+                    mtime_nanos: 0,
+                    hash: None,
+                    remote: Some(RemoteManifestEntry {
+                        scheme: match storage_path.scheme {
+                            crate::storage::StorageScheme::S3 => "s3",
+                            crate::storage::StorageScheme::Gcs => "gs",
+                            crate::storage::StorageScheme::Azure => "az",
+                            crate::storage::StorageScheme::Local => "local",
+                        }
+                        .to_string(),
+                        key: expanded.to_string(),
+                        size: stat.size,
+                        etag: stat.etag,
+                    }),
+                    is_symlink: false,
+                    link_target: None,
+                },
+            );
+        }
+        Ok(None) => {
+            tracing::warn!(input = %expanded, "remote input does not exist at snapshot time; entry skipped");
+        }
+        Err(e) => {
+            tracing::warn!(input = %expanded, error = %e, "remote input metadata unavailable; entry skipped");
+        }
+    }
+}
+
 /// Snapshot the file set a rule's inputs resolve to (issue #72), hashing
 /// each small input's content — or reusing the run's memoized hash when
 /// `memo` carries the file's exact stat identity (issue #1520 OPT-04).
@@ -3303,70 +3404,19 @@ pub fn snapshot_input_manifest(
         std::collections::BTreeMap::new();
     let mut saw_resolvable = false;
     for pattern in rule.input.to_vec() {
-        let expanded = expand_config_in_path(&pattern, wildcard_values);
-        if expanded.is_empty() {
-            // Config-optional input resolved to the empty string (e.g.
-            // `input = ["{config.annotation_gtf}"]` with an empty default
-            // for the download branch). `workdir.join("")` is the workdir
-            // root — walking it would record the ENTIRE workdir (logs,
-            // .git, other rules' outputs) as the rule's input manifest,
-            // making every volatile file change spuriously invalidate the
-            // rule and its whole downstream DAG. The empty pattern
-            // contributes nothing to snapshot; skip it (live: rnaseq-sd
-            // get_annotation/get_genome cascaded 121 rules into a ~96-min
-            // star_index rebuild).
-            continue;
-        }
-        if expanded.contains('{') || input_is_ancient(rule, &expanded, wildcard_values) {
-            // Engine wildcard ({sample}, {threads}, …) — expanded per
-            // instance before checkpointing, not resolvable here.
-            continue;
-        }
-        if expanded.starts_with(".oxo-flow/chunks") {
-            // Engine-managed ephemeral intermediates — see cleanup_chunks.
-            continue;
-        }
-        saw_resolvable = true;
-
-        // Remote objects (issue #78 P2): record (scheme, key, size, etag)
-        // so the same manifests_match path serves local and cloud inputs.
-        let storage_path = crate::storage::StoragePath::parse(&expanded);
-        if storage_path.is_remote() {
-            match resolve_remote_stat(resolver, &storage_path) {
-                Ok(Some(stat)) => {
-                    entries.insert(
-                        expanded.clone(),
-                        InputManifestEntry {
-                            path: expanded.clone(),
-                            size: stat.size,
-                            mtime_nanos: 0,
-                            hash: None,
-                            remote: Some(RemoteManifestEntry {
-                                scheme: match storage_path.scheme {
-                                    crate::storage::StorageScheme::S3 => "s3",
-                                    crate::storage::StorageScheme::Gcs => "gs",
-                                    crate::storage::StorageScheme::Azure => "az",
-                                    crate::storage::StorageScheme::Local => "local",
-                                }
-                                .to_string(),
-                                key: expanded.clone(),
-                                size: stat.size,
-                                etag: stat.etag,
-                            }),
-                            is_symlink: false,
-                            link_target: None,
-                        },
-                    );
-                }
-                Ok(None) => {
-                    tracing::warn!(input = %expanded, "remote input does not exist at snapshot time; entry skipped");
-                }
-                Err(e) => {
-                    tracing::warn!(input = %expanded, error = %e, "remote input metadata unavailable; entry skipped");
-                }
+        let expanded = match classify_declared_input(rule, &pattern, wildcard_values) {
+            DeclaredInputClass::Empty
+            | DeclaredInputClass::UnresolvedWildcard
+            | DeclaredInputClass::EngineChunks
+            | DeclaredInputClass::Ancient => continue,
+            DeclaredInputClass::Remote(expanded) => {
+                saw_resolvable = true;
+                record_remote_input(&mut entries, resolver, &expanded);
+                continue;
             }
-            continue;
-        }
+            DeclaredInputClass::Local(expanded) => expanded,
+        };
+        saw_resolvable = true;
         if let Err(e) = collect_pattern_entries(
             &expanded,
             dir_filter.as_deref(),
@@ -3429,15 +3479,16 @@ pub fn all_declared_inputs_tracked(
     wildcard_values: &HashMap<String, String>,
 ) -> bool {
     rule.input.to_vec().iter().all(|pattern| {
-        let expanded = expand_config_in_path(pattern, wildcard_values);
-        if expanded.is_empty() {
-            return true;
+        match classify_declared_input(rule, pattern, wildcard_values) {
+            DeclaredInputClass::Empty => true,
+            DeclaredInputClass::Local(expanded) => {
+                is_glob_pattern(&expanded) || workdir.join(&expanded).exists()
+            }
+            DeclaredInputClass::UnresolvedWildcard
+            | DeclaredInputClass::EngineChunks
+            | DeclaredInputClass::Ancient
+            | DeclaredInputClass::Remote(_) => false,
         }
-        !expanded.contains('{')
-            && !expanded.starts_with(".oxo-flow/chunks")
-            && !input_is_ancient(rule, &expanded, wildcard_values)
-            && !crate::storage::StoragePath::parse(&expanded).is_remote()
-            && (is_glob_pattern(&expanded) || workdir.join(&expanded).exists())
     })
 }
 
@@ -3531,25 +3582,18 @@ pub fn rendered_input_patterns(
     }
     let mut rendered = Vec::new();
     for pattern in rule.input.to_vec() {
-        let expanded = expand_config_in_path(&pattern, wildcard_values);
-        if expanded.is_empty() || expanded.contains('{') || expanded.starts_with(".oxo-flow/chunks")
-        {
-            // Same skip rules as snapshot_input_manifest — an empty
-            // config-optional input is not a missing file.
+        // Same classification as snapshot_input_manifest — an empty
+        // config-optional input is not a missing file; remote objects
+        // resolve via HEAD requests and are never reported as locally
+        // missing (a workdir.join("s3://…") stat always fails and would
+        // poison the tombstone explanation with a phantom); and `ancient`
+        // inputs are exempt from invalidation entirely (issue #469; audit
+        // #649).
+        let DeclaredInputClass::Local(expanded) =
+            classify_declared_input(rule, &pattern, wildcard_values)
+        else {
             continue;
-        }
-        // Mirror snapshot_input_manifest's remaining two skips (audit
-        // #649): remote objects resolve via HEAD requests and are never
-        // reported as locally missing (a workdir.join("s3://…") stat
-        // always fails and would poison the tombstone explanation with a
-        // phantom), and `ancient` inputs are exempt from invalidation
-        // entirely (issue #469).
-        if input_is_ancient(rule, &expanded, wildcard_values) {
-            continue;
-        }
-        if crate::storage::StoragePath::parse(&expanded).is_remote() {
-            continue;
-        }
+        };
         // Same skip as the snapshot walk (issue #757): a baked literal
         // absent by design is tolerated, not reported missing.
         if rule.expand_inputs_baked.contains(&expanded) {
@@ -4979,6 +5023,123 @@ mod tests {
         assert!(!tracked(&["a.txt", "{sample}.txt"], &[]));
         assert!(!tracked(&["a.txt", "s3://bucket/key"], &[]));
         assert!(!tracked(&["a.txt", ".oxo-flow/chunks/1"], &[]));
+    }
+
+    /// The three input walks (snapshot, all-tracked, rendered) classify every
+    /// declared pattern through `classify_declared_input`; this pins the
+    /// parity `all_declared_inputs_tracked` and the cutoff's all-inputs-hashed
+    /// proof rely on.
+    #[test]
+    fn input_walks_agree_on_which_declared_patterns_are_tracked() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "b").unwrap();
+        std::fs::create_dir_all(dir.path().join(ENGINE_CHUNKS_PREFIX)).unwrap();
+        std::fs::write(dir.path().join(ENGINE_CHUNKS_PREFIX).join("x.out"), "c").unwrap();
+
+        let make = |inputs: &[&str], ancient: &[&str], baked: &[&str]| Rule {
+            name: "r".to_string(),
+            input: inputs
+                .iter()
+                .map(|input| (*input).to_string())
+                .collect::<Vec<_>>()
+                .into(),
+            ancient: ancient.iter().map(|input| (*input).to_string()).collect(),
+            expand_inputs_baked: baked.iter().map(|input| (*input).to_string()).collect(),
+            ..Default::default()
+        };
+        let chunk_pattern = format!("{ENGINE_CHUNKS_PREFIX}/x.out");
+        let values = HashMap::new();
+        let resolver = crate::storage::StorageResolver::with_local();
+        let cases: Vec<(Rule, Vec<&str>, bool, bool)> = vec![
+            // (rule, expected rendered patterns, all inputs tracked,
+            //  snapshot resolves without error)
+            (
+                make(&["a.txt", "b.txt"], &[], &[]),
+                vec!["a.txt", "b.txt"],
+                true,
+                true,
+            ),
+            (
+                make(&["a.txt", "", "*.txt"], &[], &[]),
+                vec!["a.txt", "*.txt"],
+                true,
+                true,
+            ),
+            (make(&["a.txt"], &["a.txt"], &[]), vec![], false, true),
+            (
+                make(&["a.txt", &chunk_pattern], &[], &[]),
+                vec!["a.txt"],
+                false,
+                true,
+            ),
+            (
+                make(&["a.txt", "{sample}.txt"], &[], &[]),
+                vec!["a.txt"],
+                false,
+                true,
+            ),
+            (
+                make(&["a.txt", "absent.txt"], &[], &[]),
+                vec!["a.txt", "absent.txt"],
+                false,
+                false,
+            ),
+            (
+                make(&["a.txt", "s3://bucket/key"], &[], &[]),
+                vec!["a.txt"],
+                false,
+                true,
+            ),
+            (
+                make(&["a.txt", "absent.txt"], &[], &["absent.txt"]),
+                vec!["a.txt"],
+                false,
+                true,
+            ),
+        ];
+        for (rule, expected_rendered, expected_tracked, snapshot_ok) in cases {
+            let rendered = rendered_input_patterns(&rule, &values);
+            assert_eq!(rendered, expected_rendered, "rule: {rule:?}");
+            assert_eq!(
+                all_declared_inputs_tracked(&rule, dir.path(), &values),
+                expected_tracked,
+                "rule: {rule:?}"
+            );
+            let snapshot = snapshot_input_manifest(&rule, dir.path(), &values, &resolver, None);
+            assert_eq!(snapshot.is_ok(), snapshot_ok, "rule: {rule:?}");
+            let snapshotted: Vec<String> = snapshot
+                .ok()
+                .flatten()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|entry| entry.path)
+                .collect();
+            // A snapshot that resolves covers every rendered pattern that is
+            // not tolerated absent by design (globs by their matches); one
+            // that fails is the absent non-optional input the rendered walk
+            // names, and no snapshot entry ever comes from a skipped class.
+            for entry in &snapshotted {
+                assert!(
+                    !entry.starts_with(ENGINE_CHUNKS_PREFIX) && !entry.contains('{'),
+                    "rule: {rule:?}, entry: {entry}"
+                );
+            }
+            if snapshot_ok {
+                for pattern in &rendered {
+                    if *pattern == "absent.txt" {
+                        continue;
+                    }
+                    let covered = if is_glob_pattern(pattern) {
+                        let glob = glob::Pattern::new(pattern).unwrap();
+                        snapshotted.iter().any(|entry| glob.matches(entry))
+                    } else {
+                        snapshotted.contains(pattern)
+                    };
+                    assert!(covered, "rule: {rule:?}, pattern: {pattern}");
+                }
+            }
+        }
     }
     use crate::rule::FilePatterns;
     use crate::storage::{RemoteStat, StorageBackend, StoragePath, StorageResolver, StorageScheme};

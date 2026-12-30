@@ -91,6 +91,12 @@ DAG 节点顺序：每个节点出现在依赖它的节点之前。决定执行�
 
 ---
 
+### 内容感知截断 {#content-aware-cutoff}
+
+本地 `run` 的可选策略（`[engine] content_aware_cutoff = true`，默认 `false`）：上游重新运行但写出逐字节相同的输出时，下游规则作为最新跳过。该跳过复用现有的“已是最新”跳过原因（`outputs up-to-date`；控制台行为 `inputs unchanged, outputs up-to-date`），并像其他“已是最新”跳过一样记录：不运行钩子，保留先前的基准数据，被跳过的规则对其下游视为未变化。仅当得到证明时才适用：规则仅因上游重新运行才要运行、每个输入和输出都有仍然匹配的记录内容哈希、规则指纹未变，且跳过并非由规则自身的定义、配置、`when` 结果、`--from-rule`、中断或 `--verify-outputs` 失败所强制。`--rerun` 绕过截断，提交到集群的运行（`run --profile`）忽略该键。参见[内容感知截断](./dag-engine.md#content-aware-cutoff)。
+
+---
+
 ### 孤立完成记录 {#orphaned-completion}
 
 检查点仍记录为完成、但当前计划不再包含的规则实例，因为产生它的样本文件已从工作流 [`sample_pattern`](workflow-format.md) 发现域消失。检查点持久化发现域（`sample_pattern_domains`，按声明模式取并集，因此记录跨重跑保留）；`run`、`dry-run`、`status` 与当前磁盘扫描比较，并在附加 `orphaned_completions` JSON 键逐项报告（`rule`、`sample`、`pattern`、`outputs`）。报告绝不删除——陈旧输出仍在磁盘。恢复样本文件清除报告；内容变化时现有输入清单失效会重跑规则。见[孤立完成记录](../commands/status.md#orphaned-completions)。

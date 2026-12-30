@@ -96,6 +96,24 @@ needs the outputs again.
 
 ---
 
+### Content-aware cutoff
+
+An opt-in local-`run` policy (`[engine] content_aware_cutoff = true`, default
+`false`) that skips a downstream rule as up to date when its upstream re-ran
+but wrote byte-identical outputs. The skip reuses the existing up-to-date skip
+reason (`outputs up-to-date`; the console line reads `inputs unchanged,
+outputs up-to-date`) and is recorded like any other up-to-date skip: no hooks
+run, the earlier benchmark is kept, and the skipped rule counts as unchanged
+for its own dependents. It applies only when proven: the rule would run solely
+because an upstream re-ran, every input and output has a recorded content hash
+that still matches, the rule fingerprint is unchanged, and the skip is not
+forced by the rule's own definition, config, `when` result, `--from-rule`,
+an interruption, or an `--verify-outputs` failure. `--rerun` bypasses the
+cutoff and cluster-submitted runs (`run --profile`) ignore the key. See
+[Content-aware cutoff](./dag-engine.md#content-aware-cutoff).
+
+---
+
 ### Orphaned completion
 
 A rule instance the checkpoint still records as completed, but which the

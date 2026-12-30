@@ -329,6 +329,7 @@ content_aware_cutoff = true
 
 - 超过 64 MiB 哈希上限的输入、超过 `OXO_FLOW_MANIFEST_HASH_MAX_BYTES` 的输出、远程对象、`ancient()` 输入，以及清单出现之前记录的完成；
 - 运行开始时尚未完成的规则，例如中止运行之后；
+- 上次执行被中断的规则，以及随之被迫重执行的已完成下游；`--verify-outputs` 失败时同样如此，其已完成下游也不例外；
 - 没有输入或输出的规则，以及上游规则重新运行但不为其提供任何输入的规则（仅 `depends_on`）；
 - `temporary` 规则、`checkpoint = true` 规则、`output_pattern` 生产者及由其文件创建的规则、清理分块的使用方，以及插入引擎填充的样本或配对列表的规则。
 

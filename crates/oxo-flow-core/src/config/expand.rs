@@ -2290,7 +2290,10 @@ impl WorkflowConfig {
                 for value in &split_values {
                     // Determine chunk output path
                     let chunk_output = if rule.output.is_empty() {
-                        format!(".oxo-flow/chunks/{split_var}/{value}.out")
+                        format!(
+                            "{}/{split_var}/{value}.out",
+                            crate::executor::checkpoint::ENGINE_CHUNKS_PREFIX
+                        )
                     } else if rule
                         .output
                         .get_index(0)
@@ -2311,7 +2314,10 @@ impl WorkflowConfig {
                         // just "gz") so tools can infer the format from the name.
                         let file_part = base.rsplit('/').next().unwrap_or(base);
                         let ext = file_part.split_once('.').map(|(_, e)| e).unwrap_or("out");
-                        format!(".oxo-flow/chunks/{split_var}/{value}.{ext}")
+                        format!(
+                            "{}/{split_var}/{value}.{ext}",
+                            crate::executor::checkpoint::ENGINE_CHUNKS_PREFIX
+                        )
                     };
 
                     all_chunk_outputs.push(chunk_output.clone());
