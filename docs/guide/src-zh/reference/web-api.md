@@ -1167,7 +1167,7 @@ POST /api/auth/oauth/authorize   # Begin the OAuth flow → provider authorize U
 POST /api/auth/oauth/callback    # Provider callback → session token
 ```
 
-重定向 URI 优先使用设置后的 `OXO_FLOW_OAUTH_REDIRECT_URI`，否则固定回退为 `http://localhost:3000/api/auth/oauth/callback`（见 `AGENTS.md` 环境变量表）。两个端点使用相同优先级解析它——显式请求值、环境变量、回退值——回调可将其回显为 `redirect_uri`；回调呈现的值必须与签发 state 时使用的值相等。
+重定向 URI 优先使用设置后的 `OXO_FLOW_OAUTH_REDIRECT_URI`；否则默认值由服务器实际绑定的端口推导——`http://localhost:{bound_port}/api/auth/oauth/callback`（`oxo-flow serve` 默认 8080，`oxo-flow-web` 默认 3000），仅在尚未绑定端口时回退到 3000 常量 `http://localhost:3000/api/auth/oauth/callback`（见 `AGENTS.md` 环境变量表）。两个端点使用相同优先级解析它——显式请求值、环境变量、绑定端口默认值——回调可将其回显为 `redirect_uri`；回调呈现的值必须与签发 state 时使用的值相等。
 
 ### State 绑定与一次性使用 {#state-binding-and-single-use}
 
@@ -1196,7 +1196,7 @@ state 还绑定到发起流程的浏览器，从而封堵登录 CSRF 变体：�
 重定向目标的 **origin** 必须出现在服务端允许列表中，该列表来自服务器已信任的 origin 配置——没有单独的 OAuth 重定向设置：
 
 - `OXO_FLOW_ALLOWED_ORIGINS`（逗号分隔），或未设置时的内置 localhost origin——与 CORS 层使用同一列表；
-- 服务器配置的 `OXO_FLOW_OAUTH_REDIRECT_URI`（或已记录的 fallback）的 origin，每个可用部署都需要它；
+- 服务器配置的 `OXO_FLOW_OAUTH_REDIRECT_URI` 的 origin，或未设置时绑定端口默认回退值的 origin，每个可用部署都需要它；
 - 设置 `OXO_FLOW_PUBLIC_URL` 时其声明的 origin（反向代理部署）。
 
 路径不受约束——提供商注册的回调 URI 固定路径，而阻止精心构造的授权请求把授权码发送到另一主机的是 origin。列表外目标在授权时返回 `400 {code:"OAUTH_REDIRECT_NOT_ALLOWED"}`，若签发与回调之间配置变化，回调时再次拒绝（纵深防御）。

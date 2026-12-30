@@ -180,36 +180,61 @@ pub fn login_response_for(username: String, role: String) -> LoginResponse {
 // OAuth2 service functions
 // ---------------------------------------------------------------------------
 
-/// Fixed redirect-URI fallback documented for the OAuth flow.
+/// Fallback redirect URI used when no port has been bound yet (unit tests
+/// and library callers that resolve the URI before the listener exists).
+/// Once the server binds its listener, the default follows the actual bound
+/// port instead — `oxo-flow serve` defaults to 8080 while `oxo-flow-web`
+/// defaults to 3000 (issue #1893).
 pub const DEFAULT_OAUTH_REDIRECT_URI: &str = "http://localhost:3000/api/auth/oauth/callback";
 
+/// Default OAuth callback URI for the server's bound port: the documented
+/// `http://localhost:{port}/api/auth/oauth/callback` (issue #1893), or
+/// [`DEFAULT_OAUTH_REDIRECT_URI`] when no port is bound yet.
+#[must_use]
+pub fn default_oauth_redirect_uri(bound_port: Option<u16>) -> String {
+    match bound_port {
+        Some(port) => format!("http://localhost:{port}/api/auth/oauth/callback"),
+        None => DEFAULT_OAUTH_REDIRECT_URI.to_string(),
+    }
+}
+
 /// Resolve the redirect URI used by BOTH OAuth steps: an explicit request
-/// value wins, then `OXO_FLOW_OAUTH_REDIRECT_URI`, then the documented
-/// fallback.
+/// value wins, then `OXO_FLOW_OAUTH_REDIRECT_URI`, then the bound-port
+/// default ([`default_oauth_redirect_uri`]).
 ///
 /// The authorize URL and the token exchange MUST carry the same redirect
 /// URI — providers reject the code with `redirect_uri` mismatch otherwise.
 /// The authorize handler previously defaulted to the fixed fallback while
 /// the callback read the env var, so a deployment configured through
 /// `OXO_FLOW_OAUTH_REDIRECT_URI` produced an authorize link that could
-/// never exchange its code.
+/// never exchange its code. The default used to hardcode port 3000 even
+/// when the server bound another port (`oxo-flow serve` defaults to 8080),
+/// so a stock `oxo-flow serve` advertised an unreachable callback origin
+/// (issue #1893).
 #[must_use]
 pub fn oauth_redirect_uri(explicit: Option<&str>) -> String {
     resolve_oauth_redirect_uri(
         explicit,
         std::env::var("OXO_FLOW_OAUTH_REDIRECT_URI").ok().as_deref(),
+        crate::server::bound_port(),
     )
 }
 
 /// Pure core of [`oauth_redirect_uri`]: blank values (including an empty
 /// advertised env var) count as unset, exactly like an omitted parameter.
-fn resolve_oauth_redirect_uri(explicit: Option<&str>, env_value: Option<&str>) -> String {
+/// `bound_port` is the port the server actually bound, or `None` before
+/// binding (falls back to [`DEFAULT_OAUTH_REDIRECT_URI`]).
+fn resolve_oauth_redirect_uri(
+    explicit: Option<&str>,
+    env_value: Option<&str>,
+    bound_port: Option<u16>,
+) -> String {
     explicit
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .or_else(|| env_value.map(str::trim).filter(|value| !value.is_empty()))
         .map(str::to_string)
-        .unwrap_or_else(|| DEFAULT_OAUTH_REDIRECT_URI.to_string())
+        .unwrap_or_else(|| default_oauth_redirect_uri(bound_port))
 }
 
 /// Build an OAuthConfig from environment variables.
@@ -407,7 +432,7 @@ fn split_host_port(authority: &str) -> Option<(&str, Option<&str>)> {
 ///   localhost origins when it is unset — the very list the CORS layer uses
 ///   ([`crate::server::configured_origins`]).
 /// - the origin of the server-configured `OXO_FLOW_OAUTH_REDIRECT_URI` (or
-///   the documented fallback), which a working deployment always needs.
+///   the bound-port default fallback), which a working deployment always needs.
 /// - the origin declared by `OXO_FLOW_PUBLIC_URL` (reverse-proxy
 ///   deployments).
 #[must_use]
@@ -912,35 +937,56 @@ mod tests {
     #[test]
     fn oauth_redirect_uri_precedence_and_blank_handling() {
         // Both OAuth steps must resolve the SAME URI: request value, then
-        // OXO_FLOW_OAUTH_REDIRECT_URI, then the documented fallback.
+        // OXO_FLOW_OAUTH_REDIRECT_URI, then the bound-port default.
         assert_eq!(
             resolve_oauth_redirect_uri(
                 Some("https://flows.example.com/cb"),
-                Some("https://env.example.com/cb")
+                Some("https://env.example.com/cb"),
+                Some(8080)
             ),
             "https://flows.example.com/cb"
         );
         assert_eq!(
-            resolve_oauth_redirect_uri(None, Some("https://env.example.com/cb")),
+            resolve_oauth_redirect_uri(None, Some("https://env.example.com/cb"), Some(8080)),
             "https://env.example.com/cb"
         );
         // Blank values count as unset (an empty env var must not produce an
         // authorize URL with `redirect_uri=`).
         assert_eq!(
-            resolve_oauth_redirect_uri(Some("  "), Some("https://env.example.com/cb")),
+            resolve_oauth_redirect_uri(Some("  "), Some("https://env.example.com/cb"), Some(8080)),
             "https://env.example.com/cb"
         );
         assert_eq!(
-            resolve_oauth_redirect_uri(None, Some("")),
+            resolve_oauth_redirect_uri(None, Some(""), Some(8080)),
+            "http://localhost:8080/api/auth/oauth/callback"
+        );
+        assert_eq!(
+            resolve_oauth_redirect_uri(None, None, Some(8080)),
+            "http://localhost:8080/api/auth/oauth/callback"
+        );
+        // Unbound (no port yet) keeps the documented 3000 fallback.
+        assert_eq!(
+            resolve_oauth_redirect_uri(None, Some(""), None),
             DEFAULT_OAUTH_REDIRECT_URI
         );
         assert_eq!(
-            resolve_oauth_redirect_uri(None, None),
+            resolve_oauth_redirect_uri(None, None, None),
             DEFAULT_OAUTH_REDIRECT_URI
         );
+        // The default helper follows whatever port actually bound — the
+        // `oxo-flow serve` default is 8080, the standalone binary's is 3000.
+        assert_eq!(
+            default_oauth_redirect_uri(Some(8080)),
+            "http://localhost:8080/api/auth/oauth/callback"
+        );
+        assert_eq!(
+            default_oauth_redirect_uri(Some(3000)),
+            DEFAULT_OAUTH_REDIRECT_URI
+        );
+        assert_eq!(default_oauth_redirect_uri(None), DEFAULT_OAUTH_REDIRECT_URI);
         // Surrounding whitespace is trimmed from the winner.
         assert_eq!(
-            resolve_oauth_redirect_uri(None, Some("  https://env.example.com/cb  ")),
+            resolve_oauth_redirect_uri(None, Some("  https://env.example.com/cb  "), Some(8080)),
             "https://env.example.com/cb"
         );
     }

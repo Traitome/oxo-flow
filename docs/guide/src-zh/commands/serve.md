@@ -86,7 +86,7 @@ Serve: Starting oxo-flow web server in personal mode on 127.0.0.1:8080
 !!! note "源码检出需要先构建前端"
     发布二进制和桌面包附带已构建 SPA。**源码检出**不包含：`static/assets/` 由前端构建生成。运行 `serve` 前请执行 `make frontend-build`（或 `cd frontend && npm run build`），否则服务器会报告 `SPA not built`，而不是显示空白页。
 
-    服务器验证 `index.html` 中每个 `assets/…` 引用（不只检查目录存在——旧构建遗留的陈旧 `assets/` 也算缺失），并回退到可操作页面，同时警告指出第一个缺失文件。缺失资源响应带有 `Cache-Control: no-store`，因此构建后新浏览器无需硬刷新。两个注意点：索引（回退或真实）每进程只读取一次，因此启动后发生的前端构建需要服务器**重启**才能生效；已按旧 `immutable` 头缓存旧构建 404 的浏览器仍需一次硬刷新——`no-store` 只防止*新的*缓存污染。
+    服务器验证 `index.html` 中每个 `assets/…` 引用（不只检查目录存在——旧构建遗留的陈旧 `assets/` 也算缺失），并回退到可操作页面，同时警告指出第一个缺失文件。前端目录按以下顺序解析：`--frontend-dir`（独立 `oxo-flow-web`）、`OXO_FLOW_FRONTEND_DIR`、`FRONTEND_DIR`、可执行文件相对路径的 `static/` 候选，最后是编译期 `static/`；同一条链同时服务索引与 `/assets`，每个回退或缺失资源分支都会记录警告，指出解析路径与补救方式。缺失资源响应带有 `Cache-Control: no-store`，因此构建后新浏览器无需硬刷新。两个注意点：索引（回退或真实）每进程只读取一次，因此启动后发生的前端构建需要服务器**重启**才能生效；已按旧 `immutable` 头缓存旧构建 404 的浏览器仍需一次硬刷新——`no-store` 只防止*新的*缓存污染。
 
 ---
 
