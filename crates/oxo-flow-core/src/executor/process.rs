@@ -4625,27 +4625,22 @@ fn build_execution_command_inner(
     let script_cmd = rule
         .script
         .as_ref()
-        .map(|script_path| -> Result<String> {
-            let expanded_script =
-                render_shell_command_inner(script_path, rule, wildcard_values, input_root, limits);
-            build_script_execution(
-                &expanded_script,
+        .map(|script_path| {
+            render_script_command_inner(
+                script_path,
+                rule,
+                wildcard_values,
+                input_root,
                 script_root,
-                rule.interpreter.as_deref(),
                 interpreter_map,
+                limits,
             )
         })
         .transpose()?;
 
-    if shell_cmd.is_none() && script_cmd.is_none() {
+    let Some(mut base_cmd) = combine_shell_and_script(shell_cmd.as_deref(), script_cmd.as_deref())
+    else {
         return Ok(None);
-    }
-
-    let mut base_cmd = match (&shell_cmd, &script_cmd) {
-        (Some(shell), Some(script)) => format!("{}\n{}", shell, script),
-        (Some(shell), None) => shell.clone(),
-        (None, Some(script)) => script.clone(),
-        (None, None) => unreachable!(),
     };
 
     // Auto-create output directories to eliminate mkdir -p boilerplate in shells
@@ -6125,6 +6120,98 @@ pub fn render_shell_command(
     limits: crate::scheduler::ResourceLimits,
 ) -> String {
     render_shell_command_inner(cmd, rule, wildcard_values, None, limits)
+}
+
+/// Render a rule's expanded preview command for `debug` and `dry-run`
+/// (issue #1891) from the SAME inputs the executor uses and through the same
+/// sub-functions (interpreter detection/override/map, script-path anchoring),
+/// never a second hand-written copy. Returns `None` only when the rule
+/// declares neither `shell` nor `script`.
+///
+/// The preview has no run workdir, so this passes `input_root = None` and
+/// `script_root = None`: placeholders render workdir-relative exactly like
+/// [`render_shell_command`], and a relative script path stays as authored
+/// (no invented absolute path). Runtime-only wrappers (auto `mkdir -p`,
+/// `envvars`, shell prelude, `pre_exec`, sensitive routing) are deliberately
+/// absent, matching the shell preview contract; callers mask sensitive values
+/// for human output.
+pub fn render_rule_preview_command(
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+    interpreter_map: &HashMap<String, String>,
+    limits: crate::scheduler::ResourceLimits,
+) -> Result<Option<String>> {
+    let shell_cmd = rule
+        .shell
+        .as_ref()
+        .map(|cmd| render_shell_command_inner(cmd, rule, wildcard_values, None, limits));
+    let script_cmd = render_script_command(rule, wildcard_values, interpreter_map, limits)?;
+    Ok(combine_shell_and_script(
+        shell_cmd.as_deref(),
+        script_cmd.as_deref(),
+    ))
+}
+
+/// Preview rendering for a rule's `script =` declaration alone (issue #1891):
+/// the same expanded, interpreter-resolved command the executor builds, with
+/// workdir-relative paths and no runtime-only wrappers. `None` when the rule
+/// has no `script`.
+pub fn render_script_command(
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+    interpreter_map: &HashMap<String, String>,
+    limits: crate::scheduler::ResourceLimits,
+) -> Result<Option<String>> {
+    rule.script
+        .as_ref()
+        .map(|script_path| {
+            render_script_command_inner(
+                script_path,
+                rule,
+                wildcard_values,
+                None,
+                None,
+                interpreter_map,
+                limits,
+            )
+        })
+        .transpose()
+}
+
+/// The shell and script bodies in execution order: shell first, then script
+/// on the next line (the order the executor runs them), or whichever is
+/// declared; `None` when neither is.
+fn combine_shell_and_script(shell: Option<&str>, script: Option<&str>) -> Option<String> {
+    match (shell, script) {
+        (Some(shell), Some(script)) => Some(format!("{shell}\n{script}")),
+        (Some(shell), None) => Some(shell.to_string()),
+        (None, Some(script)) => Some(script.to_string()),
+        (None, None) => None,
+    }
+}
+
+/// Render one `script =` declaration through the shared pipeline: placeholder
+/// expansion, then interpreter/override/map resolution and optional
+/// script-path anchoring. Shared by the executor's command builder and the
+/// preview helper so the two can never drift (issue #1891).
+#[allow(clippy::too_many_arguments)]
+fn render_script_command_inner(
+    script_path: &str,
+    rule: &Rule,
+    wildcard_values: &HashMap<String, String>,
+    input_root: InputRoot<'_>,
+    script_root: Option<&Path>,
+    interpreter_map: &HashMap<String, String>,
+    limits: crate::scheduler::ResourceLimits,
+) -> Result<String> {
+    let expanded_script =
+        render_shell_command_inner(script_path, rule, wildcard_values, input_root, limits);
+    build_script_execution(
+        &expanded_script,
+        script_root,
+        rule.interpreter.as_deref(),
+        interpreter_map,
+    )
 }
 
 /// Scratch-mode rendering: `{input}` and `{log}` render as absolute paths
@@ -11096,6 +11183,126 @@ mod tests {
         assert!(
             rendered.contains("python scripts/gen.py data/S1.txt") && !rendered.contains("/wf/"),
             "shell commands must stay workdir-relative: {rendered}"
+        );
+    }
+
+    #[test]
+    fn preview_command_shares_script_rendering_without_a_workdir() {
+        // Issue #1891: the preview helper must equal the executor's script
+        // pipeline minus runtime wrappers, with workdir-relative paths
+        // (never an invented absolute path) and interpreter override/map
+        // applied exactly as at run time.
+        let limits = crate::scheduler::ResourceLimits {
+            threads: 4,
+            memory_mb: 8192,
+        };
+        let mut values = HashMap::new();
+        values.insert("sample".to_string(), "S1".to_string());
+        values.insert("min_q".to_string(), "20".to_string());
+        let script_rule = Rule {
+            name: "count".to_string(),
+            input: vec!["raw/{sample}.fastq".to_string()].into(),
+            output: vec!["counts/{sample}.count.txt".to_string()].into(),
+            script: Some(
+                "scripts/count.sh {input[0]} --min-quality {min_q} -o {output[0]}".to_string(),
+            ),
+            ..Default::default()
+        };
+        let preview = render_rule_preview_command(&script_rule, &values, &HashMap::new(), limits)
+            .unwrap_or_else(|e| panic!("preview renders: {e}"))
+            .expect("script rule renders a preview command");
+        assert_eq!(
+            preview,
+            "bash scripts/count.sh raw/S1.fastq --min-quality 20 -o counts/S1.count.txt"
+        );
+        // The executor's un-anchored builder differs only in runtime
+        // wrappers (the auto `mkdir -p`), proving the body is identical.
+        let runtime = build_execution_command(&script_rule, &values, &HashMap::new(), limits)
+            .unwrap_or_else(|e| panic!("runtime renders: {e}"))
+            .expect("script rule renders");
+        assert_eq!(runtime, format!("mkdir -p 'counts'\n{preview}"));
+
+        // Explicit interpreter override and [workflow.interpreter_map] both
+        // flow through the same resolver as the executor.
+        let mut override_rule = script_rule.clone();
+        override_rule.interpreter = Some("python3.11".to_string());
+        override_rule.script = Some("scripts/gen.py {output[0]}".to_string());
+        assert_eq!(
+            render_script_command(&override_rule, &values, &HashMap::new(), limits)
+                .unwrap_or_else(|e| panic!("override renders: {e}"))
+                .as_deref(),
+            Some("python3.11 scripts/gen.py counts/S1.count.txt")
+        );
+        let mut map = HashMap::new();
+        map.insert(".sh".to_string(), "sh".to_string());
+        assert_eq!(
+            render_script_command(&script_rule, &values, &map, limits)
+                .unwrap_or_else(|e| panic!("map renders: {e}"))
+                .as_deref(),
+            Some("sh scripts/count.sh raw/S1.fastq --min-quality 20 -o counts/S1.count.txt")
+        );
+        // An interpreter-led declaration keeps its prefix and args.
+        let led = Rule {
+            name: "led".to_string(),
+            script: Some("python scripts/gen.py --x {output[0]}".to_string()),
+            output: vec!["out.txt".to_string()].into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            render_script_command(&led, &HashMap::new(), &HashMap::new(), limits)
+                .unwrap_or_else(|e| panic!("led renders: {e}"))
+                .as_deref(),
+            Some("python scripts/gen.py --x out.txt")
+        );
+        // A rejected explicit interpreter stays a hard error in preview too.
+        let mut rejected = Rule {
+            name: "bad".to_string(),
+            script: Some("scripts/gen.py".to_string()),
+            interpreter: Some("/tmp/evil/python".to_string()),
+            ..Default::default()
+        };
+        assert!(
+            render_rule_preview_command(&rejected, &HashMap::new(), &HashMap::new(), limits)
+                .is_err(),
+            "unsafe override must be rejected"
+        );
+        // A rule with no shell or script renders nothing.
+        rejected.script = None;
+        rejected.interpreter = None;
+        assert_eq!(
+            render_script_command(&rejected, &HashMap::new(), &HashMap::new(), limits)
+                .unwrap_or_else(|e| panic!("no-script rule: {e}")),
+            None
+        );
+        // Shell-only preview matches render_shell_command byte for byte.
+        let shell_rule = Rule {
+            name: "shell".to_string(),
+            shell: Some("echo {sample} > {output[0]}".to_string()),
+            output: vec!["out.txt".to_string()].into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            render_rule_preview_command(&shell_rule, &values, &HashMap::new(), limits)
+                .unwrap_or_else(|e| panic!("shell renders: {e}"))
+                .as_deref(),
+            Some(
+                render_shell_command("echo {sample} > {output[0]}", &shell_rule, &values, limits)
+                    .as_str()
+            )
+        );
+        // Both declared: shell first, script on the next line (execution order).
+        let both = Rule {
+            name: "both".to_string(),
+            shell: Some("echo hi > out.txt".to_string()),
+            script: Some("scripts/append.sh out.txt".to_string()),
+            output: vec!["out.txt".to_string()].into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            render_rule_preview_command(&both, &HashMap::new(), &HashMap::new(), limits)
+                .unwrap_or_else(|e| panic!("both renders: {e}"))
+                .as_deref(),
+            Some("echo hi > out.txt\nbash scripts/append.sh out.txt")
         );
     }
 

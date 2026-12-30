@@ -1,5 +1,5 @@
-//! `debug` command execution: expands rule shell commands and explains them,
-//! optionally with AI analysis.
+//! `debug` command execution: expands rule shell and script commands and
+//! explains them, optionally with AI analysis.
 
 use super::*;
 use crate::commands::print_banner;
@@ -26,6 +26,7 @@ pub async fn debug_command(workflow: PathBuf, rule_name: Option<String>, ai: boo
     // like it does in `run` (issue #1472).
     let wildcard_values = config_placeholder_values(&config.config);
     let sensitive_values = sensitive_values_of(&config);
+    let interpreter_map = config.workflow.interpreter_map.clone();
 
     // AI: auto-detect from workflow [ai] or explicit --ai flag
     if let Some(provider) = crate::commands::ai_template::try_resolve_ai(Some(&workflow), ai) {
@@ -33,28 +34,29 @@ pub async fn debug_command(workflow: PathBuf, rule_name: Option<String>, ai: boo
             .rules
             .iter()
             .map(|r| {
-                let shell_cmd = r.shell.as_deref().unwrap_or("(no shell command)");
                 let rule_scope = rule_placeholder_values(&config, &r.name, &wildcard_values);
-                let shell = oxo_flow_core::executor::process::render_shell_command(
-                    shell_cmd,
+                let command = preview_command_or_error(
                     r,
                     &rule_scope,
+                    &interpreter_map,
+                    &sensitive_values,
                     oxo_flow_core::scheduler::detect_system_limits(),
-                );
+                )
+                .unwrap_or_else(|| "(no shell or script command)".to_string());
                 format!(
                     "## {}\nthreads={}, memory={}, env={:?}\n```bash\n{}\n```",
                     r.name,
                     r.resources.threads,
                     r.resources.memory.as_deref().unwrap_or("1G"),
                     r.environment,
-                    shell
+                    command
                 )
             })
             .collect();
         let joined = expanded.join("\n\n");
 
         let system = r#"## Role
-You are a bioinformatics pipeline debugger. Explain each expanded shell command in plain language,
+You are a bioinformatics pipeline debugger. Explain each expanded shell or script command in plain language,
 flagging potential issues: parameter misuse, resource mismatch, missing required flags, or
 logical errors. Output format per rule:
 
@@ -236,6 +238,39 @@ logical errors. Output format per rule:
             eprintln!("  {} {}", "Shell (expanded):".dimmed(), masked);
         }
 
+        if rule.script.is_some() {
+            // Same shared renderer the executor uses (issue #1891), so the
+            // preview shows the interpreter override/map and expansion the
+            // run would apply.
+            match oxo_flow_core::executor::process::render_script_command(
+                rule,
+                &rule_scope,
+                &interpreter_map,
+                oxo_flow_core::scheduler::detect_system_limits(),
+            ) {
+                Ok(Some(expanded)) => {
+                    let masked = oxo_flow_core::executor::process::mask_sensitive(
+                        &expanded,
+                        &sensitive_values,
+                    );
+                    eprintln!("  {} {}", "Script (expanded):".dimmed(), masked);
+                }
+                Ok(None) => {}
+                Err(error) => eprintln!(
+                    "  {} {}",
+                    "Script (expanded):".dimmed(),
+                    format!(
+                        "(could not render: {})",
+                        oxo_flow_core::executor::process::mask_sensitive(
+                            &error.to_string(),
+                            &sensitive_values
+                        )
+                    )
+                    .red()
+                ),
+            }
+        }
+
         if let Ok(deps) = dag.dependencies(&rule.name)
             && !deps.is_empty()
         {
@@ -249,4 +284,29 @@ logical errors. Output format per rule:
     }
 
     Ok(())
+}
+
+/// The preview command for the `--ai` rule transcript: the shared expanded
+/// shell/script command, masked. A render error is shown inline rather than
+/// dropping the rule from the prompt.
+fn preview_command_or_error(
+    rule: &oxo_flow_core::rule::Rule,
+    rule_scope: &HashMap<String, String>,
+    interpreter_map: &HashMap<String, String>,
+    sensitive_values: &[String],
+    limits: oxo_flow_core::scheduler::ResourceLimits,
+) -> Option<String> {
+    match oxo_flow_core::executor::process::render_rule_preview_command(
+        rule,
+        rule_scope,
+        interpreter_map,
+        limits,
+    ) {
+        Ok(command) => command
+            .map(|text| oxo_flow_core::executor::process::mask_sensitive(&text, sensitive_values)),
+        Err(error) => Some(format!(
+            "(could not render command: {})",
+            oxo_flow_core::executor::process::mask_sensitive(&error.to_string(), sensitive_values)
+        )),
+    }
 }

@@ -1,6 +1,6 @@
 # `oxo-flow dry-run`
 
-Simulate execution without running any commands. Shows the execution plan, rule order, and expanded shell commands — and, when a checkpoint exists, predicts the **actual incremental plan**: which rules would re-run, which cascade downstream, and which stay protected.
+Simulate execution without running any commands. Shows the execution plan, rule order, and expanded shell or script commands — and, when a checkpoint exists, predicts the **actual incremental plan**: which rules would re-run, which cascade downstream, and which stay protected.
 
 ---
 
@@ -579,7 +579,10 @@ Per-rule status markers:
 With `[engine] content_aware_cutoff = true`, a rule that would run only because
 of an upstream rule carries an extra line, `may be skipped if the output of X
 stays the same`. It is still counted under `would run`: whether the output
-stays the same is known only after X has run. With `--json` the same rules
+stays the same is known only after X has run. The annotation follows the
+runtime cutoff's data-flow rule: every executed upstream output must feed one
+of the downstream rule's inputs, so a rule linked to an upstream only through
+`depends_on` is never annotated. With `--json` the same rules
 carry `may_skip_if_unchanged`, the list of those upstream rules. See
 [Content-aware cutoff](../reference/dag-engine.md#content-aware-cutoff).
 
@@ -842,7 +845,14 @@ the engine will touch — `{config.x}` values **and** the instance's own
 fan-out bindings (`[[sample_groups]]`/`[[pairs]]` metadata columns,
 `[[values]]`, scatter) resolved, the same scope the executor spawns the
 rule with and therefore the same expansion the human listing shows.
-`command` is the shell rendered from that same per-instance scope.
+`command` is the shell or script command rendered from that same per-instance
+scope: for a `script =` rule it is the expanded, interpreter-resolved script
+command (interpreter override and `[workflow.interpreter_map]` applied, the
+same command the executor builds), a rule declaring both shows the shell
+command followed by the script command, and `command` is `null` only when the
+rule declares neither `shell` nor `script`. Workdir-relative paths stay as
+authored (the preview has no run workdir; at run time the executor anchors a
+relative script path to the workdir).
 `missing_inputs` is the flattened, deduplicated
 list behind the `input ✗` lines and `Sample readiness:` section — the same
 field and semantics `validate --json` reports when both judge the same
@@ -1052,7 +1062,9 @@ or removed.
 - The preview mirrors `run`'s incremental semantics; it is orthogonal to
   `run --rerun` (which forces execution) and `run`'s config-change
   invalidation — see [Run](run.md) for those
-- Shell commands are shown in full — they may span multiple lines
+- Shell and script commands are shown in full — they may span multiple lines;
+  a `script =` rule's command shows placeholders expanded and the interpreter
+  resolved, with workdir-relative paths as authored
 - The environment type (conda, docker, etc.) is shown for each rule
 - Thread and resource settings are displayed per rule
 - Use dry-run to verify your workflow before committing compute resources
