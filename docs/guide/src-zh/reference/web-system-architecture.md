@@ -97,7 +97,7 @@ Web crate 遵循**领域驱动模块化单体**模式。每个领域包含：
 
 - **压缩**——tower-http `CompressionLayer`（brotli + gzip）。默认谓词跳过 `text/event-stream`，因此 SSE 端点（`/api/events`、`/api/ai/translate/stream`）不压缩流式传输。
 - **追踪**——`TraceLayer` 为每请求发出 INFO `http.request` span 和完成日志（状态、延迟）；`/api/health` 使用 DEBUG，因为仪表板每 30 秒轮询（`Layout.tsx` 中 `STATUS_POLL_MS`）。
-- **CORS → 限流 → 安全头 → 许可证头**——限流器位于 `Extension` 层内，以便看到共享限流状态。
+- **CORS → 限流 → 安全头 → 许可证头**——限流器位于 `Extension` 层内，以便看到共享限流状态。它先按请求路径门控：仅 `/api` 路径计数（`base_path` 挂载下为剥离前缀后的路径），因此 SPA 外壳、`/assets/...` 与静态文件完全绕过它，绝不消耗预算（issue #1887）。
 
 静态服务与缓存：
 
@@ -112,7 +112,7 @@ Web crate 遵循**领域驱动模块化单体**模式。每个领域包含：
 
 限流与 SSE：
 
-- 限流器为滑动窗口（默认 100 请求/60 秒），按客户端 IP 计数：默认使用传输层对端地址（可伪造的 `X-Forwarded-For`/`X-Real-IP` 头被忽略，除非 `OXO_FLOW_TRUSTED_PROXY` 标明部署在受控反向代理后，此时尊重转发头）。超限请求得到 `429`、标准结构化错误体（`{"code":"RATE_LIMITED", ...}`）和 `Retry-After` 头；时间戳全部过期的键机会性清除（每 1024 次检查，无后台任务）。
+- 限流器为滑动窗口（默认 100 请求/60 秒，可用 `OXO_FLOW_RATE_LIMIT_MAX` 和 `OXO_FLOW_RATE_LIMIT_WINDOW_SECS` 覆盖，后者上限 86400；无效值或零值警告并回退默认值），按客户端 IP 计数：默认使用传输层对端地址（可伪造的 `X-Forwarded-For`/`X-Real-IP` 头被忽略，除非 `OXO_FLOW_TRUSTED_PROXY` 标明部署在受控反向代理后，此时尊重转发头）。它仅作用于 `/api` 路径（包括未知 `/api/...` 路径返回的 JSON 404）：SPA 外壳 `/`、`/assets/...`、`/favicon.svg`、其他 SVG、SPA 深链以及其他非 API 路由（例如 `/ga4gh/wes/v1/...`）绝不计入，也绝不会收到 429。超限请求得到 `429`、标准结构化错误体（`{"code":"RATE_LIMITED", ...}`）和 `Retry-After` 头；时间戳全部过期的键机会性清除（每 1024 次检查，无后台任务）。
 - `/api/events` 仅依赖 axum 15 秒 `KeepAlive` 注释 ping。订阅者落后于 100 槽广播缓冲区时，服务器发出合成 `{"type":"lagged","time":"…","data":{"missed":N}}` 事件，使客户端可重新获取，而非静默错过运行状态转换。
 
 分享 URL 的实际行为：
@@ -323,7 +323,7 @@ SPA 已发布界面由 `frontend/e2e/` 中 Playwright 规格针对真实 Web 服
 | `OAUTH_INVALID_STATE` | 400 | OAuth CSRF state 缺失、未知、格式错误、重放或超过 10 分钟 TTL |
 | `OAUTH_STATE_MISMATCH` | 400 | OAuth CSRF state 为不同提供商、redirect URI 或浏览器签发（绑定 cookie 缺失/不匹配）。浏览器绑定不匹配不会披露具体失败的组件；提供商/重定向不匹配按设计注明期望值 |
 | `OAUTH_REDIRECT_NOT_ALLOWED` | 400 | OAuth 重定向目标源不在服务器允许列表 |
-| `RATE_LIMITED` | 429 | 超过请求速率 |
+| `RATE_LIMITED` | 429 | 超过 API 请求速率（带 `Retry-After`） |
 | `AUDIT_WRITE_FAILED` | 500 | 安全相关操作的**必需**审计行无法持久化；请求失败关闭。审计行在变更前写入（handler 前持久 `pending` 意图，之后收尾），使崩溃不会留下已提交变更却无审计行 |
 | `DB_ERROR` | 500 | 存储操作失败（查询/插入/更新/删除）；通用消息绝不回显驱动错误 |
 | `DB_ERROR` | 503 | 未初始化存储后端（`"Database not available"`）；运行端点在路由器门禁返回 `RUNS_REQUIRE_STORAGE_BACKEND` |

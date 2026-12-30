@@ -856,9 +856,13 @@ fn build_router_with_limiter(
         router = router.layer(axum::middleware::from_fn(require_auth));
     }
 
-    // Rate limiter: 100 requests per 60 seconds per client IP (login brute-force protection).
+    // Per-IP API rate limiter (issue #1887): only `/api` paths are counted —
+    // the middleware itself gates on the path — with the budget read from
+    // `OXO_FLOW_RATE_LIMIT_MAX` / `OXO_FLOW_RATE_LIMIT_WINDOW_SECS`
+    // (default 100 requests / 60 seconds per client IP; invalid or zero
+    // values warn and fall back to the defaults).
     let rate_limiter = std::sync::Arc::new(crate::rate_limit::RateLimiter::new(
-        crate::rate_limit::RateLimiterConfig::default(),
+        crate::rate_limit::RateLimiterConfig::from_env(),
     ));
 
     // Build CORS layer: restrictive by default, configurable via

@@ -17,6 +17,20 @@ use std::time::{Duration, Instant};
 
 use crate::domains::workflow::handlers::ApiError;
 
+/// Default per-IP request budget for the API rate limiter.
+pub const DEFAULT_RATE_LIMIT_MAX: u64 = 100;
+/// Default sliding-window length, in seconds, for the API rate limiter.
+pub const DEFAULT_RATE_LIMIT_WINDOW_SECS: u64 = 60;
+/// Upper bound on `OXO_FLOW_RATE_LIMIT_WINDOW_SECS` (one day): longer windows
+/// add no brute-force protection, keep every rejected client's timestamps in
+/// memory for longer, and are rejected with a warning like any other
+/// out-of-range value (the `OXO_FLOW_SESSION_TTL_HOURS` convention).
+pub const MAX_RATE_LIMIT_WINDOW_SECS: u64 = 86_400;
+/// Environment variable overriding [`DEFAULT_RATE_LIMIT_MAX`].
+pub const RATE_LIMIT_MAX_ENV: &str = "OXO_FLOW_RATE_LIMIT_MAX";
+/// Environment variable overriding [`DEFAULT_RATE_LIMIT_WINDOW_SECS`].
+pub const RATE_LIMIT_WINDOW_ENV: &str = "OXO_FLOW_RATE_LIMIT_WINDOW_SECS";
+
 /// Configuration for the in-memory rate limiter.
 #[derive(Debug, Clone)]
 pub struct RateLimiterConfig {
@@ -29,10 +43,99 @@ pub struct RateLimiterConfig {
 impl Default for RateLimiterConfig {
     fn default() -> Self {
         Self {
-            max_requests: 100,
-            window: Duration::from_secs(60),
+            max_requests: DEFAULT_RATE_LIMIT_MAX,
+            window: Duration::from_secs(DEFAULT_RATE_LIMIT_WINDOW_SECS),
         }
     }
+}
+
+impl RateLimiterConfig {
+    /// Read the configuration from `OXO_FLOW_RATE_LIMIT_MAX` and
+    /// `OXO_FLOW_RATE_LIMIT_WINDOW_SECS`.
+    ///
+    /// An unset variable silently keeps its default; an unparseable, zero,
+    /// or out-of-range value logs a warning and falls back to the default —
+    /// a typo can never disable the limiter or produce an empty window.
+    pub fn from_env() -> Self {
+        Self {
+            max_requests: parse_rate_limit_max(std::env::var(RATE_LIMIT_MAX_ENV).ok().as_deref()),
+            window: Duration::from_secs(parse_rate_limit_window_secs(
+                std::env::var(RATE_LIMIT_WINDOW_ENV).ok().as_deref(),
+            )),
+        }
+    }
+}
+
+/// Parse a trimmed decimal `u64` from an optional env value, warning and
+/// falling back when the value is present but unusable. `constraint` names
+/// the accepted range in the warning. Pure so unit tests can cover the matrix
+/// without process-global env mutation (the crate denies `unsafe`).
+fn parse_rate_limit_u64(
+    env_name: &str,
+    raw: Option<&str>,
+    default: u64,
+    in_range: impl Fn(u64) -> bool,
+    constraint: &str,
+) -> u64 {
+    let Some(raw) = raw else {
+        return default;
+    };
+    match raw.trim().parse::<u64>() {
+        Ok(value) if in_range(value) => value,
+        Ok(_) => {
+            tracing::warn!(
+                "{env_name} out of range ({constraint}) — falling back to the default {default}"
+            );
+            default
+        }
+        Err(_) => {
+            tracing::warn!(
+                "{env_name} is not a number ('{raw}') — falling back to the default {default}"
+            );
+            default
+        }
+    }
+}
+
+/// Parse `OXO_FLOW_RATE_LIMIT_MAX`: any positive integer; unset keeps the
+/// default silently, `0`/negative/unparseable warns and falls back.
+pub(crate) fn parse_rate_limit_max(raw: Option<&str>) -> u64 {
+    parse_rate_limit_u64(
+        RATE_LIMIT_MAX_ENV,
+        raw,
+        DEFAULT_RATE_LIMIT_MAX,
+        |v| v >= 1,
+        "must be at least 1",
+    )
+}
+
+/// Parse `OXO_FLOW_RATE_LIMIT_WINDOW_SECS`: whole seconds in
+/// `1..=MAX_RATE_LIMIT_WINDOW_SECS`; invalid or out-of-range values warn and
+/// fall back to the default.
+pub(crate) fn parse_rate_limit_window_secs(raw: Option<&str>) -> u64 {
+    parse_rate_limit_u64(
+        RATE_LIMIT_WINDOW_ENV,
+        raw,
+        DEFAULT_RATE_LIMIT_WINDOW_SECS,
+        |v| (1..=MAX_RATE_LIMIT_WINDOW_SECS).contains(&v),
+        "must be 1..=86400",
+    )
+}
+
+/// Whether `path` is governed by the per-IP API rate limiter (issue #1887).
+///
+/// Only the `/api` route prefix is throttled: the SPA shell (`/`), hashed
+/// assets (`/assets/...`), static files (`/favicon.svg`, icons, logos) and
+/// every other non-API route (including the GA4GH WES surface) are never
+/// counted and never get a `429` JSON body. Matching is on the whole first
+/// path segment, so `/apifoo` is not `/api`.
+///
+/// The middleware receives the prefix-stripped path under a `base_path`
+/// mount: `Router::nest` wraps every nested route in `StripPrefix` OUTSIDE
+/// the router's own layers, so `<base>/api/...` arrives here as `/api/...`
+/// and `<base>/` as `/`.
+pub(crate) fn is_rate_limited_path(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
 }
 
 /// Simple in-memory rate limiter that tracks request timestamps per key (IP).
@@ -67,7 +170,12 @@ impl RateLimiter {
     /// entry expires when the limit is exceeded.
     pub fn check_rate_limit(&self, key: &str) -> Result<(), u64> {
         let now = Instant::now();
-        let window_start = now - self.config.window;
+        // `Instant - Duration` panics once the window reaches past the
+        // process's monotonic clock origin (a `Duration::MAX` window from a
+        // caller, or any long window right after boot). An unrepresentable
+        // window start means no timestamp can have expired yet.
+        let window_start = now.checked_sub(self.config.window);
+        let in_window = |t: &Instant| window_start.is_none_or(|start| *t > start);
 
         // Opportunistic eviction: drop keys with no timestamps left in the
         // window. Bounded by the check counter, not a background task, so
@@ -75,13 +183,13 @@ impl RateLimiter {
         if self.checks_since_purge.fetch_add(1, Ordering::Relaxed) >= PURGE_EVERY_CHECKS {
             self.checks_since_purge.store(0, Ordering::Relaxed);
             self.entries
-                .retain(|_, timestamps| timestamps.last().is_some_and(|t| *t > window_start));
+                .retain(|_, timestamps| timestamps.last().is_some_and(in_window));
         }
 
         let mut timestamps = self.entries.entry(key.to_owned()).or_default();
 
         // Evict timestamps outside the sliding window.
-        timestamps.retain(|t| *t > window_start);
+        timestamps.retain(in_window);
 
         if timestamps.len() as u64 >= self.config.max_requests {
             let retry_after = timestamps
@@ -91,7 +199,7 @@ impl RateLimiter {
                         .window
                         .saturating_sub(now.duration_since(*t))
                         .as_secs()
-                        + 1
+                        .saturating_add(1)
                 })
                 .unwrap_or(1);
             return Err(retry_after);
@@ -166,7 +274,12 @@ fn client_key(request: &Request, trusted_proxy: bool) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-/// Axum middleware that enforces per-IP rate limiting.
+/// Axum middleware that enforces per-IP rate limiting on the API surface.
+///
+/// Only paths accepted by `is_rate_limited_path` (`/api`, `/api/...`)
+/// are counted and may receive `429`; every other route — the SPA shell,
+/// `/assets/...`, static files, deep links — passes straight through and
+/// never spends the budget (issue #1887).
 ///
 /// The client key is the transport peer address unless
 /// `OXO_FLOW_TRUSTED_PROXY` marks the deployment as sitting behind a reverse
@@ -174,6 +287,13 @@ fn client_key(request: &Request, trusted_proxy: bool) -> String {
 /// [`RateLimiter`] instance must be available via request extensions.
 pub async fn rate_limit_middleware(request: Request<axum::body::Body>, next: Next) -> Response {
     use axum::Json;
+
+    // Scope gate first: non-API routes are invisible to the limiter — not
+    // counted, not answered with the 429 JSON body, and independent of the
+    // limiter extension / kill switch below (issue #1887).
+    if !is_rate_limited_path(request.uri().path()) {
+        return next.run(request).await;
+    }
 
     // A missing limiter is a wiring bug (layer order), not a license to skip
     // rate limiting silently — fail loud and closed (issue #79 P1-04).
@@ -201,15 +321,15 @@ pub async fn rate_limit_middleware(request: Request<axum::body::Body>, next: Nex
             .into_response();
     };
 
-    let key = client_key(&request, trusted_proxy_enabled());
-
     // Explicit test/dev escape hatch (Playwright webServer sets it): the
-    // browser e2e suite legitimately exceeds the 100 req/min budget from
+    // browser e2e suite legitimately exceeds the per-IP budget from
     // localhost and was otherwise throttled into 52/63 failures. NOT for
     // production — brute-force protection is the point of this limiter.
-    if std::env::var("OXO_FLOW_DISABLE_RATE_LIMIT").as_deref() == Ok("1") {
+    if rate_limit_disabled() {
         return next.run(request).await;
     }
+
+    let key = client_key(&request, trusted_proxy_enabled());
 
     if let Err(retry_after) = limiter.check_rate_limit(&key) {
         let body = ApiError {
@@ -298,6 +418,98 @@ mod tests {
         assert!(limiter.check_rate_limit("k").is_ok());
         let retry_after = limiter.check_rate_limit("k").unwrap_err();
         assert!(retry_after >= 1);
+    }
+
+    /// Issue #1887: a window that reaches past the monotonic clock origin
+    /// (e.g. `Duration::MAX`) must throttle, not panic inside
+    /// `Instant - Duration`.
+    #[test]
+    fn huge_window_does_not_panic() {
+        for window in [Duration::MAX, Duration::from_secs(u64::MAX)] {
+            let limiter = RateLimiter::new(RateLimiterConfig {
+                max_requests: 2,
+                window,
+            });
+            assert!(limiter.check_rate_limit("k").is_ok());
+            assert!(limiter.check_rate_limit("k").is_ok());
+            let retry_after = limiter.check_rate_limit("k").unwrap_err();
+            assert!(retry_after >= 1);
+        }
+    }
+
+    /// Issue #1887: only the `/api` route prefix is governed by the per-IP
+    /// limiter. The SPA shell, hashed assets, static files, deep links, and
+    /// `/api`-lookalike segments are never counted.
+    #[test]
+    fn only_api_paths_are_rate_limited() {
+        for path in [
+            "/api",
+            "/api/",
+            "/api/health",
+            "/api/runs/abc123",
+            "/api/does-not-exist",
+        ] {
+            assert!(is_rate_limited_path(path), "{path} must be limited");
+        }
+        for path in [
+            "/",
+            "/assets/app.js",
+            "/favicon.svg",
+            "/icons.svg",
+            "/logo.svg",
+            "/logo-light.svg",
+            "/runs/abc123",
+            "/apifoo",
+            "/api-ish",
+            "/ga4gh/wes/v1/service-info",
+            "",
+        ] {
+            assert!(
+                !is_rate_limited_path(path),
+                "{path} must stay outside the API limiter"
+            );
+        }
+    }
+
+    #[test]
+    fn rate_limit_max_env_parsing() {
+        // Unset keeps the default silently.
+        assert_eq!(parse_rate_limit_max(None), DEFAULT_RATE_LIMIT_MAX);
+        // Valid values, including surrounding whitespace.
+        assert_eq!(parse_rate_limit_max(Some("1")), 1);
+        assert_eq!(parse_rate_limit_max(Some("250")), 250);
+        assert_eq!(parse_rate_limit_max(Some(" 42 ")), 42);
+        assert_eq!(parse_rate_limit_max(Some(&u64::MAX.to_string())), u64::MAX);
+        // Zero, negative, empty, and non-numeric values fall back.
+        for raw in ["0", "-5", "", "   ", "abc", "1.5", "1e3", "10x"] {
+            assert_eq!(
+                parse_rate_limit_max(Some(raw)),
+                DEFAULT_RATE_LIMIT_MAX,
+                "{raw:?} must fall back to the default"
+            );
+        }
+    }
+
+    #[test]
+    fn rate_limit_window_env_parsing() {
+        assert_eq!(
+            parse_rate_limit_window_secs(None),
+            DEFAULT_RATE_LIMIT_WINDOW_SECS
+        );
+        assert_eq!(parse_rate_limit_window_secs(Some("1")), 1);
+        assert_eq!(parse_rate_limit_window_secs(Some(" 30 ")), 30);
+        assert_eq!(
+            parse_rate_limit_window_secs(Some("86400")),
+            MAX_RATE_LIMIT_WINDOW_SECS
+        );
+        // Zero, negative, empty, non-numeric, and above the 1-day cap fall back.
+        for raw in ["0", "-1", "", "abc", "1.0", "86401", &u64::MAX.to_string()] {
+            assert_eq!(
+                parse_rate_limit_window_secs(Some(raw)),
+                DEFAULT_RATE_LIMIT_WINDOW_SECS,
+                "{raw:?} must fall back to the default"
+            );
+        }
     }
 }
 
