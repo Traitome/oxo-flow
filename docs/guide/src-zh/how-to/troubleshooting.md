@@ -175,6 +175,36 @@ valid and that you provided a shallow enough sampling depth.
 3. 检查网络连接（包下载）
 4. 尝试手动创建环境：`conda env create -f envs/tool.yaml`
 
+### Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误 {#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error}
+
+**症状**：首次创建基于 YAML 的 conda 环境的 `run` 在设置阶段失败，conda 拒绝执行并给出服务条款错误（设置输出中同一段内容会出现两次）：
+
+```
+CondaToSNonInteractiveError: Terms of Service have not been accepted for the following channels. Please accept or remove them before proceeding:
+    - https://repo.anaconda.com/pkgs/main
+    - https://repo.anaconda.com/pkgs/r
+
+To accept these channels' Terms of Service, run the following commands:
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+```
+
+oxo-flow 会在错误中追加一行 `Hint:`，给出相同的两条命令和下面的替代方案。请注意，`oxo-flow env check` 在此前会把该规则报告为就绪：该检查是静态的，环境创建——包括 ToS 接受、求解器解析和下载——只在运行期验证。
+
+**原因**：较新的 Anaconda `conda` 版本（已测试 26.1+）在你接受其服务条款之前，拒绝使用默认通道（`https://repo.anaconda.com/pkgs/main` 和 `https://repo.anaconda.com/pkgs/r`）。`conda env create -f <yaml>` 总是会查询这些默认通道，且没有 `--override-channels` 选项，因此即使 YAML 只列出 `conda-forge`（或 `nodefaults`，或 `CONDARC`/`CONDA_CHANNELS` 固定到 `conda-forge`），也会触发该门禁。oxo-flow 的内联包形式（`conda = "bioconda::fastp=1.3.6"`）会传递 `--override-channels`，不受影响。
+
+**解决方案**（任选其一）：
+
+1. 在这台机器上接受一次服务条款，然后重新运行：
+
+    ```bash
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+    ```
+
+2. 安装 [Miniforge3](https://github.com/conda-forge/miniforge#miniforge3)，
+   它的 conda 默认使用 `conda-forge`，无需接受 Anaconda 的 ToS；并确保其 `conda`/`mamba` 位于 `PATH` 最前。这也是[第一个工作流教程](../tutorials/first-workflow.md#prerequisites)推荐的环境管理方案。
+
 ### 找不到 Docker 镜像 {#docker-image-not-found}
 
 **症状**：`environment error (docker): ...`

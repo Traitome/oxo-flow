@@ -61,15 +61,30 @@ impl EnvListJson {
 /// global backend availability) plus `all_ok`. `all_ok` is false exactly when
 /// the non-JSON path would `exit(1)`, so a consumer can read the verdict from
 /// the document as well as the exit code.
+///
+/// `note` (issue #1890) states the scope of the verdict in-band: `env check`
+/// is a static check, and environment creation (solver resolution, downloads,
+/// Anaconda Terms of Service acceptance) is verified only at run time, by the
+/// first `run`. It is informational and never changes `all_ok` or the exit
+/// code.
 #[derive(Serialize)]
 struct EnvCheckJson {
     command: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     workflow: Option<String>,
     all_ok: bool,
+    note: &'static str,
     backends: Vec<EnvBackendJson>,
     rules: Vec<EnvRuleJson>,
 }
+
+/// Scope statement printed by `env check` on both the text and `--json`
+/// paths (issue #1890): the check is static, so a green verdict does not
+/// prove that an environment can be created (network, solver, and Anaconda
+/// Terms of Service failures surface on the first `run`).
+const ENV_CHECK_STATIC_NOTE: &str = "env check is a static check — it verifies backend availability \
+     and declared spec files, not environment creation; creation (solver resolution, downloads, and \
+     Anaconda Terms of Service acceptance) is verified only at run time, by the first run.";
 
 impl EnvCheckJson {
     fn emit(&self) {
@@ -348,10 +363,13 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                             command: "env check",
                             workflow: Some(wf_path.display().to_string()),
                             all_ok,
+                            note: ENV_CHECK_STATIC_NOTE,
                             backends: Vec::new(),
                             rules: rows,
                         };
                         doc.emit();
+                    } else {
+                        eprintln!("{} {}", "Note:".yellow(), ENV_CHECK_STATIC_NOTE);
                     }
 
                     if !all_ok {
@@ -378,6 +396,7 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                             // informational, not a pass/fail gate — the text
                             // path exits 0 here even when a backend is missing.
                             all_ok: true,
+                            note: ENV_CHECK_STATIC_NOTE,
                             backends,
                             rules: Vec::new(),
                         };
@@ -412,6 +431,7 @@ pub async fn env_command(action: EnvAction, json: bool) -> Result<()> {
                             eprintln!("  {} {} (not found)", "✗".red(), backend);
                         }
                     }
+                    eprintln!("{} {}", "Note:".yellow(), ENV_CHECK_STATIC_NOTE);
                 }
             }
         }

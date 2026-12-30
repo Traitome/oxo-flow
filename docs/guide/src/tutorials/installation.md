@@ -91,6 +91,13 @@ conda install -c bioconda oxo-flow-cli
 
 `mamba install -c bioconda oxo-flow-cli` works the same way.
 
+> **Anaconda Terms of Service** — recent Anaconda `conda` releases (26.1+)
+> require accepting the Terms of Service for their default channels before
+> `conda env create` will run, even for a conda-forge-only environment YAML.
+> If your first `oxo-flow run` fails with `CondaToSNonInteractiveError`, accept
+> the ToS once (or install Miniforge3) — see [Conda environment creation fails
+> with Anaconda Terms of Service (ToS) error](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error).
+
 > **Version caveat** — the bioconda recipe can lag a freshly cut release
 > while the bot recipe update lands. Check `conda search -c bioconda
 > oxo-flow-cli` for the currently delivered version; if it is behind the

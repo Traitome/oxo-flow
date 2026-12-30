@@ -1036,12 +1036,18 @@ impl LocalExecutor {
         let stderr_lower = stderr.to_lowercase();
         match kind {
             "mamba" => {
-                // Order matters. Link-stage failures (post-link/pre-link
-                // scripts) are checked first because conda prints them with a
+                // Order matters. The Anaconda Terms-of-Service refusal is a
+                // distinct failure (issue #1890) and wins over every other
+                // class: its stderr can sit beside solver/link noise, and a
+                // "dependency solver conflict" or post-link hint would
+                // misdirect the user. Link-stage failures (post-link/pre-link
+                // scripts) come next because conda prints them with a
                 // ClobberError "path collision" wall whose pip paths contain
                 // the substring "solver" (resolver.pyc), which used to trigger
                 // a misleading dependency-conflict hint.
-                if let Some(h) = Self::conda_link_stage_hint(&stderr_lower) {
+                if let Some(h) = Self::conda_tos_hint(&stderr_lower) {
+                    Some(h)
+                } else if let Some(h) = Self::conda_link_stage_hint(&stderr_lower) {
                     Some(h)
                 } else if stderr_lower.contains("command not found") {
                     Some("mamba / micromamba is not installed or not in PATH. Install Mambaforge: https://github.com/conda-forge/miniforge".into())
@@ -1061,7 +1067,9 @@ impl LocalExecutor {
                 }
             }
             "conda" => {
-                if let Some(h) = Self::conda_link_stage_hint(&stderr_lower) {
+                if let Some(h) = Self::conda_tos_hint(&stderr_lower) {
+                    Some(h)
+                } else if let Some(h) = Self::conda_link_stage_hint(&stderr_lower) {
                     Some(h)
                 } else if stderr_lower.contains("command not found") {
                     Some("conda is not installed or not in PATH. Install Miniconda: https://docs.conda.io/en/latest/miniconda.html".into())
@@ -1150,6 +1158,41 @@ impl LocalExecutor {
                 }
             }
             _ => None,
+        }
+    }
+
+    /// Detect the Anaconda Terms-of-Service refusal (issue #1890). Recent
+    /// Anaconda conda (26.1+) raises `CondaToSNonInteractiveError` and prints
+    /// "Terms of Service have not been accepted for the following channels"
+    /// for the default `repo.anaconda.com` channels (`pkgs/main`, `pkgs/r`).
+    /// `conda env create -f YAML` always consults the defaults and has no
+    /// `--override-channels` option, so a YAML-backed rule hits this on a
+    /// fresh machine even when the YAML lists only conda-forge. Inline specs
+    /// already pass `--override-channels` and never reach the gate.
+    ///
+    /// Checked before the link-stage and solver heuristics so solver/link
+    /// noise in the same stderr can never displace the actionable fix.
+    fn conda_tos_hint(stderr_lower: &str) -> Option<String> {
+        if stderr_lower.contains("condatosnoninteractiveerror")
+            || stderr_lower.contains("terms of service have not been accepted")
+            || stderr_lower.contains("conda tos")
+        {
+            Some(
+                "conda refused to create the environment because the Anaconda Terms of Service \
+                 have not been accepted for its default channels (https://repo.anaconda.com/pkgs/main \
+                 and https://repo.anaconda.com/pkgs/r). Recent Anaconda conda requires ToS \
+                 acceptance before it will use those channels, and `conda env create -f <yaml>` \
+                 always consults them (it has no --override-channels option), even when the YAML \
+                 lists only conda-forge. Accept the ToS once on this machine: \
+                 `conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main` \
+                 and `conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r`, \
+                 then re-run. Alternatively install Miniforge3 \
+                 (https://github.com/conda-forge/miniforge#miniforge3), whose conda uses conda-forge \
+                 by default and does not require Anaconda's ToS."
+                    .into(),
+            )
+        } else {
+            None
         }
     }
 
@@ -11590,6 +11633,126 @@ Error:   × failed to fetch python-3.12.16-hDEADBEEF_0_cpython.conda
             assert!(
                 hint.contains("not installed"),
                 "missing binary must keep the install hint for {stderr:?}: {hint}"
+            );
+        }
+    }
+
+    /// Issue #1890: a fresh Anaconda conda (26.1+) refuses to create an
+    /// environment until the default channels' Terms of Service are
+    /// accepted. The hint must show both accept commands and the
+    /// Miniforge3/conda-forge alternative, and explain why it happened.
+    #[test]
+    fn hint_conda_tos_failure_yields_accept_commands_hint() {
+        // Real captured stderr (conda 26.1.1, isolated HOME, 2026-12-30) from
+        // `conda env create -n qc-5562b777 -f 'envs/qc.yaml'` with a
+        // conda-forge-only YAML; conda prints the block twice.
+        let stderr = r#"CondaToSNonInteractiveError: Terms of Service have not been accepted for the following channels. Please accept or remove them before proceeding:
+    - https://repo.anaconda.com/pkgs/main
+    - https://repo.anaconda.com/pkgs/r
+
+To accept these channels' Terms of Service, run the following commands:
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+
+For information on safely removing channels from your conda configuration,
+please see the official documentation:
+
+    https://www.anaconda.com/docs/tools/working-with-conda/channels
+"#;
+        for kind in ["mamba", "conda"] {
+            let hint = LocalExecutor::env_setup_hint(kind, stderr)
+                .unwrap_or_else(|| panic!("{kind}: ToS stderr must yield a hint"));
+            assert!(
+                hint.contains(
+                    "conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main"
+                ),
+                "{kind}: missing pkgs/main accept command: {hint}"
+            );
+            assert!(
+                hint.contains(
+                    "conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r"
+                ),
+                "{kind}: missing pkgs/r accept command: {hint}"
+            );
+            assert!(
+                hint.contains("Miniforge3") && hint.contains("conda-forge"),
+                "{kind}: missing Miniforge/conda-forge alternative: {hint}"
+            );
+            assert!(
+                hint.contains("Terms of Service") && hint.contains("conda env create -f"),
+                "{kind}: missing explanation of why it happened: {hint}"
+            );
+            assert!(
+                !hint.contains("dependency solver conflict")
+                    && !hint.contains("post-link/pre-link script failed"),
+                "{kind}: ToS hint must not leak solver/link-stage noise: {hint}"
+            );
+        }
+    }
+
+    /// The ToS class must win over link-stage/solver noise in the same
+    /// stderr — a solver-style hint would misdirect the user to relax pins
+    /// when the real fix is accepting the ToS (or using Miniforge3).
+    #[test]
+    fn hint_conda_tos_beats_solver_and_link_stage_noise() {
+        let noisy = "CondaToSNonInteractiveError: Terms of Service have not been accepted for the \
+                     following channels.\n\
+                     LibMambaUnsatisfiableError: Encountered problems while solving:\n\
+                     Could not solve for environment specs\n\
+                     ClobberError: path collision for 'lib/python3.14/site-packages/pip/_internal/resolver.cpython-314.pyc'\n\
+                     conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main\n";
+        for kind in ["mamba", "conda"] {
+            let hint = LocalExecutor::env_setup_hint(kind, noisy).unwrap();
+            assert!(
+                hint.contains("conda tos accept"),
+                "{kind}: ToS must win: {hint}"
+            );
+            assert!(
+                !hint.contains("dependency solver conflict"),
+                "{kind}: solver hint must not displace ToS: {hint}"
+            );
+            assert!(
+                !hint.contains("post-link/pre-link script failed"),
+                "{kind}: link-stage hint must not displace ToS: {hint}"
+            );
+        }
+    }
+
+    /// Each ToS signal matches on its own: the exception name, the sentence,
+    /// and a bare `conda tos` mention.
+    #[test]
+    fn hint_conda_tos_matches_each_signal() {
+        for stderr in [
+            "CondaToSNonInteractiveError: something went wrong\n",
+            "Terms of Service have not been accepted for the following channels\n",
+            "Run `conda tos accept` first\n",
+        ] {
+            for kind in ["mamba", "conda"] {
+                let hint = LocalExecutor::env_setup_hint(kind, stderr)
+                    .unwrap_or_else(|| panic!("{kind}: {stderr:?} must yield the ToS hint"));
+                assert!(
+                    hint.contains(
+                        "conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main"
+                    ),
+                    "{kind}: {hint}"
+                );
+            }
+        }
+    }
+
+    /// A YAML `env create` failure that does not mention ToS keeps its
+    /// existing classification (the new arm must not swallow solver
+    /// failures).
+    #[test]
+    fn hint_yaml_solver_failure_without_tos_stays_solver_hint() {
+        let stderr = "CondaValueError: Malformed version string 'x': invalid character(s)\n\
+                      PackagesNotFoundError: The following packages are not available from current channels:\n\
+                      - foo\n";
+        for kind in ["mamba", "conda"] {
+            let hint = LocalExecutor::env_setup_hint(kind, stderr).unwrap();
+            assert!(
+                hint.contains("dependency solver conflict"),
+                "{kind}: non-ToS failure must keep the solver hint: {hint}"
             );
         }
     }

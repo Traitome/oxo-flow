@@ -85,6 +85,18 @@ Before executing a rule with an environment specification:
 | Modules | None (no setup — declared modules are resolved/verified through the host module system before the environment is reported ready; modules are loaded at execution time) |
 | System | None (no setup needed — commands run directly in the current shell) |
 
+Inline conda package lists (`conda = "bioconda::fastp=1.3.6"`, and the same
+for `mamba`) are created with `conda create -n <env> -y -c conda-forge
+--override-channels <packages>`, falling back to the same command with
+`install` instead of `create`: `--override-channels` makes `-c conda-forge`
+the only channel consulted, so a conda-forge-only inline spec never touches
+the Anaconda default channels. The YAML path cannot pass that flag (`conda
+env create` has no `--override-channels` option) and always consults the
+defaults, so recent Anaconda conda (26.1+) can refuse it with
+`CondaToSNonInteractiveError` until the Terms of Service are accepted — see
+[Conda environment creation fails with Anaconda Terms of Service (ToS)
+error](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error).
+
 ### Setup runs with the operator's environment (accepted risk)
 
 The setup commands above — and their teardown, retry, and verification
@@ -139,6 +151,12 @@ or rename it, build the suffixed env, or drop `--skip-env-setup`.
 - **Activation**: Runs `conda run --no-capture-output -n <env_name> bash -c 'export PATH="$CONDA_PREFIX/bin:$PATH"; <command>'` — `--no-capture-output` (conda ≥ 4.13) keeps stdout/stderr live, and the `PATH` prefix makes the rule see the env's own tools first
 - **Caching**: Environments are created once and reused across rules that share the same YAML file
 - **Empty dependency sets**: a file-backed YAML whose `dependencies:` list is empty (or absent) is rejected at validation — `env check` and the run's backend preflight name the offending file before any solve starts. `conda env create` otherwise exits 0 after a full solve and leaves a prefix with no `bin/`, which then fails verification and reads like an interrupted creation. Add at least one package or remove the environment declaration. Mamba specs use the same format and the same check
+
+Inline package lists (`conda = "bioconda::fastp=1.3.6"`) skip the YAML path
+and use `conda create -n <env> -y -c conda-forge --override-channels
+<packages>`, so they never consult the Anaconda default channels (issue
+#1890); the YAML path always does, and its Terms of Service refusal is
+classified into an actionable hint by `env_setup_hint`.
 
 ### Mamba
 
@@ -437,7 +455,11 @@ which verifies **backend availability on the current system**
 (e.g. the conda/pixi/docker/singularity binary exists and is runnable;
 a pixi spec must point at a `pixi.toml` manifest). It does not
 re-check spec files or image reference syntax — `validate` and `lint` cover
-declaration-level checks.
+declaration-level checks. `env check` is a **static check**: it does not
+create, solve, or install environments; environment creation (solver
+resolution, package downloads, and Anaconda Terms of Service acceptance) is
+verified only at run time, by the first `run`, and both the text output and
+the `--json` document carry a `note` saying so.
 
 `oxo-flow env list pipeline.oxoflow` applies the shared E026 configuration
 gate (multi-backend ambiguity, invalid `prefer`, modules conflicts, and

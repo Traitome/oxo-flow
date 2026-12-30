@@ -595,6 +595,15 @@ fn conda_family_target(kind: &str, spec: &str, prefix: Option<&str>) -> Result<S
 /// allowlist-validated by `inline_conda_packages`, so interpolation is
 /// argv-safe.
 ///
+/// The inline create/install forms also pass `--override-channels` (issue
+/// #1890): with it `-c conda-forge` is the ONLY channel consulted, so a
+/// conda-forge-only inline spec never touches the Anaconda default channels
+/// (`repo.anaconda.com` `pkgs/main`/`pkgs/r`) whose Terms of Service recent
+/// conda (26.1+) enforces with `CondaToSNonInteractiveError`. The YAML path
+/// stays `env create -f`: conda's `env create` has no `--override-channels`
+/// option and always consults the defaults (the ToS failure there is
+/// classified into an actionable hint by `env_setup_hint`).
+///
 /// No `--prune` (issue #429): update --prune re-resolves every dependency and
 /// deletes packages the new spec no longer pins — live evidence: it removed
 /// `lib/R/bin/exec/R` from pre-built bioconda R 4.4 envs (deseq2,
@@ -609,7 +618,7 @@ fn conda_family_setup(
     if let Some(packages) = crate::rule::EnvironmentSpec::inline_conda_packages(spec) {
         let joined = packages.join(" ");
         return Ok(format!(
-            "{binary} create {target} -y -c conda-forge {joined} || {binary} install {target} -y -c conda-forge {joined}"
+            "{binary} create {target} -y -c conda-forge --override-channels {joined} || {binary} install {target} -y -c conda-forge --override-channels {joined}"
         ));
     }
     let quoted_spec = escape_for_sh_single_quote(spec);
@@ -4772,6 +4781,48 @@ mod tests {
         assert!(!cmd.contains("--prune"));
     }
 
+    /// Issue #1890: inline package specs must pin the channel set with
+    /// `--override-channels`, so a conda-forge-only inline spec never
+    /// consults the Anaconda default channels (whose ToS gate recent conda
+    /// enforces with `CondaToSNonInteractiveError`). The YAML path cannot
+    /// take the flag (`conda env create` lacks it) and stays unchanged.
+    #[test]
+    fn conda_inline_package_setup_overrides_channels() {
+        let backend = CondaBackend;
+        let cmd = backend.setup_command("bioconda::fastp=0.23.4").unwrap();
+        assert_eq!(
+            cmd,
+            "conda create -n fastp-3e75c5d2 -y -c conda-forge --override-channels bioconda::fastp=0.23.4 \
+             || conda install -n fastp-3e75c5d2 -y -c conda-forge --override-channels bioconda::fastp=0.23.4",
+            "both inline legs must override channels: {cmd}"
+        );
+        assert_eq!(
+            cmd.matches("--override-channels").count(),
+            2,
+            "create and install fallbacks both carry the flag: {cmd}"
+        );
+        // Prefix arm renders `-p` but carries the same flag on both legs.
+        let prefixed = backend
+            .setup_command_with_opts("bioconda::fastp=0.23.4", Some(".oxo-conda"))
+            .unwrap();
+        assert_eq!(
+            prefixed,
+            "conda create -p '.oxo-conda' -y -c conda-forge --override-channels bioconda::fastp=0.23.4 \
+             || conda install -p '.oxo-conda' -y -c conda-forge --override-channels bioconda::fastp=0.23.4",
+            "prefix inline form must override channels too: {prefixed}"
+        );
+        // The YAML path is untouched: `conda env create` has no such option.
+        let yaml = backend.setup_command("envs/qc.yaml").unwrap();
+        assert!(
+            !yaml.contains("--override-channels"),
+            "YAML path must not pass an option conda env create lacks: {yaml}"
+        );
+        assert_eq!(
+            yaml,
+            "conda env create -n qc -f 'envs/qc.yaml' || conda env update -n qc -f 'envs/qc.yaml'"
+        );
+    }
+
     #[test]
     fn conda_teardown_command() {
         let backend = CondaBackend;
@@ -6721,12 +6772,34 @@ printf 'sif-bytes' > "$3""#,
             !cmd.contains(" -f "),
             "an inline package list is not a YAML path: {cmd}"
         );
+        // Issue #1890: both inline legs override channels, so the
+        // conda-forge-only spec never consults the Anaconda defaults (and
+        // mamba/micromamba accept the flag on create and install).
+        assert_eq!(
+            cmd.matches("--override-channels").count(),
+            2,
+            "mamba create and install fallbacks both override channels: {cmd}"
+        );
+        assert!(
+            cmd.starts_with(
+                "mamba create -n fastp-3e75c5d2 -y -c conda-forge --override-channels "
+            ),
+            "mamba create leg must carry --override-channels: {cmd}"
+        );
         // Same rationale for the prefix arm.
         let prefixed = backend
             .setup_command_with_opts("bioconda::fastp=0.23.4", Some(".oxo-conda"))
             .unwrap();
         assert!(prefixed.contains("-p '.oxo-conda'"), "{prefixed}");
         assert!(!prefixed.contains(" -f "), "{prefixed}");
+        assert_eq!(
+            prefixed.matches("--override-channels").count(),
+            2,
+            "{prefixed}"
+        );
+        // YAML path unchanged for the mamba binary too.
+        let yaml = backend.setup_command("envs/qc.yaml").unwrap();
+        assert!(!yaml.contains("--override-channels"), "{yaml}");
     }
 
     /// Regression: the mamba builders interpolated `spec`/`prefix` raw while

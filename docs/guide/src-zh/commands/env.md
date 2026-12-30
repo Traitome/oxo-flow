@@ -116,6 +116,8 @@ environment_prefer`，问题 #1605）下的静态选择。`env check` 还会探�
 
 检查工作流文件中声明的所有环境是否有效，以及其后端是否可用。每条规则的环境按运行使用的相同优先级解析（`env_group` → 规则 `environment` → `[defaults] environment`），并使用与 `run` 相同的 `prefer` / 操作员偏好规则进行选择。因此，继承默认值的规则会针对实际执行的后端进行验证。
 
+它是**静态检查**：验证后端可用性以及声明的文件型规范是否存在，但不会创建、求解或安装环境。环境创建——求解器解析、包下载以及 Anaconda 服务条款接受——只在运行期由首次 `run` 验证；因此 `env check` 通过并不保证创建能成功（参见 [Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error)）。文本输出和 JSON 文档都会携带说明这一点的 `note`。
+
 对于 `modules` 后端，检查是主机感知的，并在与执行相同的规则
 shell 环境策略下运行（`env_clear` + `PATH`/`HOME`/`LANG`/
 `LC_*`、`OXO_FLOW_ENV_PASSTHROUGH`，以及规则声明的 `envvars`）。每个
@@ -155,6 +157,7 @@ oxo-flow env check [WORKFLOW] [--json]
   ✓ align (conda)
   ✓ call_variants (docker)
   ✓ annotate (singularity)
+Note: env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.
 ```
 
 没有工作流时，每个可用后端还会指明运行将解析到的二进制文件。引擎优先选择 `mamba` → `micromamba` → `conda`；因此在安装了多个 conda 系列环境的机器上，实际调用的是解析出的二进制文件：
@@ -164,10 +167,11 @@ Environment backend availability:
   ✓ mamba (resolved: micromamba)
   ✓ conda
   ✗ docker (not found)
+Note: env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.
 ```
 
 **`--json` 输出**：使用 `--json` 时，`env check` 会输出一份
-文档，其中包含每条规则的判定（`rules[].ok`，以及规则失败时的 `rules[].error`）和顶层的 `all_ok` 摘要。退出码会保留：失败的检查仍以 `1` 退出，因此 `all_ok` 与进程状态一致。无法加载工作流时（文件缺失 → `NOT_FOUND`、TOML 语法错误 → `PARSE`、无效的操作员偏好列表 → `ERROR`），`env check --json` 与 `env list` 一样输出包含 `errors[]` 的共享失败信封，而不是伪造判定文档。静态 E026 问题（多后端未声明 `prefer`、`prefer` 无效、`modules` 与其他后端混用、操作员偏好排除全部声明后端）仍按上述方式作为逐规则检查结果报告：相应规则 `ok` 为 `false`、`all_ok` 为 `false`、退出码 `1`。
+文档，其中包含每条规则的判定（`rules[].ok`，以及规则失败时的 `rules[].error`）和顶层的 `all_ok` 摘要。退出码会保留：失败的检查仍以 `1` 退出，因此 `all_ok` 与进程状态一致。文档还会携带一条信息性 `note`，说明该检查是静态的、环境创建只在运行期验证；它绝不影响 `all_ok` 或退出码。无法加载工作流时（文件缺失 → `NOT_FOUND`、TOML 语法错误 → `PARSE`、无效的操作员偏好列表 → `ERROR`），`env check --json` 与 `env list` 一样输出包含 `errors[]` 的共享失败信封，而不是伪造判定文档。静态 E026 问题（多后端未声明 `prefer`、`prefer` 无效、`modules` 与其他后端混用、操作员偏好排除全部声明后端）仍按上述方式作为逐规则检查结果报告：相应规则 `ok` 为 `false`、`all_ok` 为 `false`、退出码 `1`。
 
 ```bash
 oxo-flow env check pipeline.oxoflow --json
@@ -178,6 +182,7 @@ oxo-flow env check pipeline.oxoflow --json
   "command": "env check",
   "workflow": "pipeline.oxoflow",
   "all_ok": false,
+  "note": "env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.",
   "backends": [],
   "rules": [
     { "name": "align", "backend": "conda", "ok": true },
@@ -203,6 +208,7 @@ oxo-flow env check pipeline.oxoflow --json
   "command": "env check",
   "workflow": "pipeline.oxoflow",
   "all_ok": false,
+  "note": "env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.",
   "backends": [],
   "rules": [
     {
@@ -332,6 +338,7 @@ oxo-flow env gc --dry-run
 - 如果任何环境验证失败，`env check` 会以代码 `1` 退出
 - `env list <workflow>` 在环境规范为 E026 无效时以代码 `1` 退出（包括运维人员偏好排除项和 `[[references]]` 环境），并且不会为它们打印任何选定的后端；`--json` 会使用 `code: "E026"` 报告共享失败信封
 - 该检查会验证后端可用性，**并且**验证所声明的文件型环境规范存在：`conda`/`mamba` YAML 文件和 `pixi` 清单会在其解析后的路径上执行 stat 检查（相对规范会相对于工作流文件所在目录解析）。静态规范文件检查仅适用于实际参与选择的候选——在 `prefer`/运维人员偏好下第一个主机可用的候选，或在没有可用候选时的每个合格候选（issue #1649）——因此未使用的回退项缺少规范不会使 `env check` 失败，而所选候选缺少规范或规范无效则会失败关闭。只有真正的**文件型本地**规范才会相对于该目录解析；内联 conda 包列表、裸环境名称（例如 `base`）以及远程 `conda` 定义（`https://…/environment.yaml`，由 conda 自行获取）会原样传给后端，不需要本地文件。未限定通道的内联包列表（`python=3.11 numpy`，不含 `channel::package` 标记）同样会被 `env check` 接受，但它不是后端用于创建环境的 `inline_conda_packages` 形式——它会被当作环境名称并在执行时失败，因此请为包限定通道（例如 `conda-forge::numpy`）以使用内联创建路径。缺少本地规范会使 `env check` 失败并给出解析后的路径，而不是在运行中途稍后以 conda 的 `EnvironmentFileNotFound` 形式暴露。该检查不会验证具名 conda 环境或 Docker 镜像是否已存在——它确认所需*类型*的环境管理器已安装。
+- `env check` 是静态检查：绝不创建、求解或安装环境。环境创建——求解器解析、包下载以及 Anaconda 服务条款接受——只在运行期由首次 `run` 验证；文本输出和 `--json` 的 `note` 字段都会说明这一点。
 - 在提交到集群之前运行 `env check`，以便尽早发现环境问题
 - [`oxo-flow test --deep`](test.md#deep-checks-deep) 还会为每个环境定义候选报告警告 [D002](../reference/glossary.md#diagnostic-codes)，包括 venv 目录和 `venv_requirements` 文件（它们在运行时缺失是警告而非失败——设置步骤会跳过 `pip install`）
 - 只有 **pixi** 和 **venv** 环境参与共享存储——这是设计使然，而非遗漏。基于名称的 Conda/mamba 环境已经位于共享中央前缀中（引擎的存储无法进一步去重它们），conda 前缀环境不可重定位（绝对路径已固化到环境中，因此移动会破坏激活），Docker 和 Singularity 会将镜像拉取到各自的注册表，而 HPC 模块由集群提供。有关存储维护，请参见 [`env gc`](#env-gc)

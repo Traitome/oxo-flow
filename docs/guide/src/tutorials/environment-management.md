@@ -245,9 +245,14 @@ https://github.com/Traitome/oxo-flow
   ✓ align (docker)
   ✓ call_variants (conda)
   ✓ plot_results (venv)
+Note: env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.
 ```
 
-Like `env list`, all output goes to stderr.
+Like `env list`, all output goes to stderr. The check is static: it reports
+readiness, not that environment creation will succeed — solver, network, and
+Anaconda Terms of Service failures surface on the first `run` (see [Conda
+environment creation fails with Anaconda Terms of Service (ToS)
+error](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error)).
 
 ---
 

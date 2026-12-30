@@ -61,6 +61,14 @@ dependencies:
   - python=3.12
 ```
 
+The environment is created on the first `run` with `conda env create -f`,
+which always consults the Anaconda default channels. Recent Anaconda conda
+releases (26.1+) refuse that until their Terms of Service are accepted, even
+when the YAML lists only `conda-forge`; `oxo-flow` adds a `Hint:` with the
+accept commands to that failure. Accept the ToS once or use
+Miniforge3 — see [Conda environment creation fails with Anaconda Terms
+of Service (ToS) error](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error).
+
 ### 3. The scripts
 
 `scripts/count_reads.py`:

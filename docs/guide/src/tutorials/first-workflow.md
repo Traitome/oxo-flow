@@ -53,10 +53,20 @@ dependencies:
     it resolves each rule's backend on this host and prints one line per rule,
     for example `  ✓ fastqc_raw (conda)`. It exits `1` when a backend is
     unavailable (for example `✗ fastqc_raw — environment error (conda): conda is
-    not installed or not in PATH`), and it reports readiness only — the
-    environment is created by `run`, not by `env check` or `validate`. See
-    [Environment System](../reference/environment-system.md#validation) for the
-    exact setup and resolution rules.
+    not installed or not in PATH`), and it reports readiness only — it is a
+    static check, so environment creation (solver resolution, downloads, and
+    Anaconda Terms of Service acceptance) is verified only at run time, by the
+    first `run`; not by `env check` or `validate`.
+
+    A YAML environment is created with `conda env create -f`, which consults
+    the Anaconda default channels; recent Anaconda conda releases (26.1+)
+    refuse that until their Terms of Service are accepted, so the first run
+    can fail with `CondaToSNonInteractiveError` even when the YAML lists only
+    `conda-forge`. Accept the ToS once or use Miniforge3 (recommended
+    above) — see [Conda environment creation fails with Anaconda Terms of
+    Service (ToS) error](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error).
+    See [Environment System](../reference/environment-system.md#validation)
+    for the exact setup and resolution rules.
 
 ---
 

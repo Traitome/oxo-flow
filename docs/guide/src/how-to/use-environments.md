@@ -328,7 +328,9 @@ oxo-flow env check pipeline.oxoflow
 
 `env check` also resolves declared HPC module names through the host module
 system, so a missing module on the target host is reported before a run rather
-than inside the first rule shell.
+than inside the first rule shell. It is a static check: environment creation
+(solver resolution, downloads, and Anaconda Terms of Service acceptance) is
+verified only at run time, by the first `run`.
 
 ---
 
@@ -337,6 +339,7 @@ than inside the first rule shell.
 | Problem | Solution |
 |---|---|
 | `conda: command not found` | Install Miniconda/Miniforge and ensure `conda` is on your `$PATH` |
+| `CondaToSNonInteractiveError` / `Terms of Service have not been accepted` on the first run | Accept the Anaconda Terms of Service with the two `conda tos accept` commands (see [troubleshooting](troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error)), or install Miniforge3 (conda-forge by default, no ToS gate) |
 | Docker permission denied | Add your user to the `docker` group or use Singularity |
 | Singularity pull fails | Check network access and `OXO_REGISTRY_MIRRORS`; pre-stage SIFs / map URIs with `[cluster.singularity_sifs]` or `cluster submit --singularity-sif`, or pre-pull images with `singularity pull` |
 | Pip install fails in venv | Ensure `python3` and `pip` are available on the system |

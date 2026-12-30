@@ -66,6 +66,8 @@ dependencies:
   - python=3.12
 ```
 
+环境在首次 `run` 时通过 `conda env create -f` 创建，该命令总是会查询 Anaconda 默认通道。较新的 Anaconda conda 版本（26.1+）在你接受其服务条款之前会拒绝执行，即使 YAML 只列出 `conda-forge`；`oxo-flow` 会为此类失败追加包含接受命令的 `Hint:` 提示。请接受一次 ToS 或使用 Miniforge3——参见 [Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error)。
+
 ### 3. 脚本 {#3-the-scripts}
 
 `scripts/count_reads.py`：

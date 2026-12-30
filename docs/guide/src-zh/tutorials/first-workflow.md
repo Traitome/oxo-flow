@@ -46,7 +46,9 @@ dependencies:
 !!! note "引擎会在首次运行时创建 conda 环境"
     你不需要自己创建环境。在规则运行之前，oxo-flow 会用 `conda env create -n <env> -f <yaml>` 搭建其声明的环境（如果环境已存在，则回退为 `conda env update -n <env> -f <yaml>`）。对于基于文件的规范，环境名是 `<name>-<hash8>`——YAML 中的 `name:` 字段（这里是 `qc`，缺失时回退为文件名主干）加上规范 SHA-256 的 8 个十六进制字符，因此 `envs/qc.yaml` 解析为名为 `qc-<hash8>` 的环境，两种不同的规范绝不会共享同一个环境。
 
-    运行前可用 `oxo-flow env check qc-pipeline.oxoflow` 检查就绪情况：它会在此主机上解析每条规则的后端，并为每条规则打印一行，例如 `  ✓ fastqc_raw (conda)`。当某个后端不可用时它退出 `1`（例如 `✗ fastqc_raw — environment error (conda): conda is not installed or not in PATH`），并且它只报告就绪情况——环境由 `run` 创建，而不是由 `env check` 或 `validate` 创建。确切的搭建与解析规则见[环境系统](../reference/environment-system.md#validation)。
+    运行前可用 `oxo-flow env check qc-pipeline.oxoflow` 检查就绪情况：它会在此主机上解析每条规则的后端，并为每条规则打印一行，例如 `  ✓ fastqc_raw (conda)`。当某个后端不可用时它退出 `1`（例如 `✗ fastqc_raw — environment error (conda): conda is not installed or not in PATH`），并且它只报告就绪情况——它是静态检查，因此环境创建（求解器解析、下载以及 Anaconda 服务条款接受）只在运行期由首次 `run` 验证，而不是由 `env check` 或 `validate` 验证。
+
+    YAML 环境通过 `conda env create -f` 创建，该命令会查询 Anaconda 默认通道；较新的 Anaconda conda 版本（26.1+）在你接受其服务条款之前会拒绝执行，因此即使 YAML 只列出 `conda-forge`，首次运行也可能报 `CondaToSNonInteractiveError`。请接受一次 ToS 或使用 Miniforge3（上文推荐）——参见 [Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误](../how-to/troubleshooting.md#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error)。确切的搭建与解析规则见[环境系统](../reference/environment-system.md#validation)。
 
 ---
 

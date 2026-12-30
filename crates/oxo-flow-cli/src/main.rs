@@ -1299,7 +1299,8 @@ pub enum EnvAction {
         #[arg(long, help = "Emit a machine-readable JSON document instead of text")]
         json: bool,
     },
-    /// Check whether a workflow's environments are ready to use.
+    /// Check whether a workflow's environments are ready to use (static check;
+    /// environment creation is verified only at run time).
     Check {
         #[arg(value_name = "WORKFLOW", help = "Path to the .oxoflow workflow file")]
         workflow: Option<PathBuf>,
