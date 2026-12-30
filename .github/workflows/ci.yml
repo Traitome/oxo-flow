@@ -931,13 +931,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Both targets run on macos-latest (Apple Silicon).
-          # Rust cross-compiles to x86_64-apple-darwin natively on arm64
-          # without emulation — the macOS SDK ships both slices.
+          # Pin explicit runner images (issue #1904): macos-latest now maps
+          # to the macOS 26 arm64 image, whose pool has been capacity-
+          # constrained since Nov 2026 (jobs queue ~15 min, then cancel with
+          # 'not acquired by Runner of type hosted'). The arm64 target stays
+          # on the macOS 15 arm64 image (normal availability); the x86_64
+          # target builds natively on the macOS 26 Intel image, off the arm64
+          # pool entirely. The macOS SDK ships both slices, so the matching
+          # slice needs no emulation.
           - target: x86_64-apple-darwin
-            runner: macos-latest
+            runner: macos-26-intel
           - target: aarch64-apple-darwin
-            runner: macos-latest
+            runner: macos-15
     steps:
       - uses: actions/checkout@v7
         with:
