@@ -130,11 +130,11 @@ Knowledge freshness (example output from the 2026-12-16 knowledge refresh):
 
 | 变量 | 默认值 | 何时调整 |
 |---|---|---|
-| `OXO_FLOW_AI_MAX_TOKENS` | `16384`（Claude）/ 未设置（OpenAI 兼容接口） | 针对思考型后端校准（例如 Anthropic 兼容端点后的 DeepSeek 或 GLM）：推理块会占用此上限，旧的 4096 默认值会在产出任何 TOML 前耗尽。非思考模型保留 ≥3 倍余量（实测每次生成输出 1.9k–4.4k token）。较旧的第一方 `claude-3-*` 模型在服务端将 `max_tokens` 限制为 4096–8192——在真实 api.anthropic.com 上以它们为目标时调低此值。对于 OpenAI 兼容请求，只有显式设置此变量时才发送 `max_tokens` 字段（未设置即采用端点默认值） |
+| `OXO_FLOW_AI_MAX_TOKENS` | `16384`（Claude）/ 未设置（OpenAI 兼容接口） | 针对思考型后端校准（例如 Anthropic 兼容端点后的 DeepSeek 或 GLM）：推理块会占用此上限，旧的 4096 默认值会在产出任何 TOML 前耗尽。非思考模型保留 ≥3 倍余量（实测每次生成输出 1.9k–4.4k token）。较旧的第一方 `claude-3-*` 模型在服务端将 `max_tokens` 限制为 4096–8192——在真实 api.anthropic.com 上以它们为目标时调低此值。对于 OpenAI 兼容请求，只有显式设置此变量时才发送 `max_tokens` 字段（未设置即采用端点默认值）；`openai-responses` 后端遵循相同的仅显式契约，使用字段名 `max_output_tokens` |
 | `OXO_FLOW_AI_CONTEXT_TOKENS` | 未设置 | 为代理较小的模型声明完整上下文窗口（例如 `131072`）：输出预算会被限制，使估算输入加输出适配窗口（1.5 倍安全系数、4096 token 余量，最低 1024）。Claude 始终适用；OpenAI 兼容请求仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时适用；未设置则禁用限制 |
 | `OXO_FLOW_AI_TIMEOUT_SECS` | `300` | 在一次运维观察中，非思考生成耗时 12–20 秒，而单个思考轮次超过两分钟（某 Anthropic 兼容端点后的 GLM 单轮耗时 145 秒，会被旧的 120 秒默认值中途终止）。这是用于支撑默认值的单次提供方/主机观察，**并非基准测试**——较慢端点应调高此值，并同时调整 `OXO_FLOW_AI_MAX_TOKENS` |
 
-Anthropic Messages 后端始终发送预算；OpenAI 兼容请求仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时发送（并按 `OXO_FLOW_AI_CONTEXT_TOKENS` 限制）。Ollama 使用模型自身的输出预算，忽略这两个参数。
+Anthropic Messages 后端始终发送预算；OpenAI 兼容请求仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时发送（并按 `OXO_FLOW_AI_CONTEXT_TOKENS` 限制），`openai-responses` 后端按相同规则发送 `max_output_tokens`。Ollama 使用模型自身的输出预算，忽略这两个参数。
 
 这些校准的质量证据（生成统一前后的门禁评分基准）位于仓库的 `eval/frontier/`。共享架构——CLI、翻译和聊天界面仅在提供方解析、工具策略和呈现方式上不同——见 [架构 → AI 子系统](https://oxo-flow-docs.invalid/latest/reference/architecture/#ai-subsystem)。
 

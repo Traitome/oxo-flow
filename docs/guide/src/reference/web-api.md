@@ -1972,7 +1972,10 @@ provider failures are sanitized the same way on the JSON route
 The translate endpoints are the only web AI surface with a cross-provider
 fallback chain (chat resolves the acting user's provider once). By default
 (`auto`) the chain is: the acting user's provider → the configured runtime
-provider → env-discovered Claude/OpenAI/Ollama. Every successful response
+provider → env-discovered Claude/OpenAI/Ollama (the env-discovered OpenAI
+candidate is skipped when the runtime is itself an OpenAI-family provider —
+`openai` or `openai-responses` — because both share `OPENAI_API_KEY`).
+Every successful response
 (JSON body, and the SSE `done` payload) carries additive attribution
 fields next to the existing payload:
 
@@ -2084,7 +2087,11 @@ a row with an unknown provider name, resolves to the Noop/disabled provider
 instead of borrowing the shared runtime, so chat and the single-provider
 actions answer `503 AI_NOT_CONFIGURED` and translate refuses shared
 fallback candidates for that caller. A `disabled` row still falls back to
-the shared runtime. `GET /api/ai/config/user` derives `api_key_set` and
+the shared runtime. The accepted provider names are `claude`, `openai`
+(Chat Completions), `openai-responses` (Responses API), `deepseek`, `ollama`,
+and `disabled`; `openai-responses` requires `OPENAI_API_KEY` like `openai`
+and is explicit-only — auto-detection never selects it from `OPENAI_API_KEY`.
+`GET /api/ai/config/user` derives `api_key_set` and
 `is_configured` from the decrypted non-blank credential (keyless `ollama`
 is configured without a key; `disabled` and an unusable key are not), and
 its no-row case mirrors the shared runtime with `api_key_set` false. Its
@@ -2121,7 +2128,8 @@ read from its own source — `tiers.user_*` from the caller's DB row,
 `tiers.server_*` from the shared `user_id IS NULL` DB row (never from the
 active runtime, which may be carrying an env or per-user override), and
 `tiers.env_*` from the same provider-specific environment resolution the
-runtime uses (`OPENAI_MODEL`, `ANTHROPIC_MODEL`, `OLLAMA_MODEL`,
+runtime uses (`OPENAI_MODEL` — shared by `openai` and `openai-responses`,
+`ANTHROPIC_MODEL`, `OLLAMA_MODEL`,
 `OXO_FLOW_AI_MODEL`, the matching base-URL
 variables, and `OXO_FLOW_AI_PROVIDER`; credential auto-detection fills in
 the provider name when no explicit selection is set). The env tier reports

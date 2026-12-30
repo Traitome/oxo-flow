@@ -314,7 +314,7 @@ test('zh locale localizes the provider option labels while keeping their values'
   const provider = page.locator('#settings-ai-provider');
   await expect(provider).toHaveValue('disabled');
   expect(await provider.locator('option').evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value)))
-    .toEqual(['openai', 'deepseek', 'claude', 'ollama', 'disabled']);
+    .toEqual(['openai', 'openai-responses', 'deepseek', 'claude', 'ollama', 'disabled']);
   await expect(provider.locator('option:checked')).toHaveText('已禁用');
   await expect(page.locator('#settings-ai-provider').locator('option[value="ollama"]')).toHaveText('Ollama（本地）');
   await expect(page.getByRole('button', { name: '保存', exact: true })).toBeVisible();

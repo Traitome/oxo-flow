@@ -187,7 +187,7 @@ Learn oxo-flow incrementally with curated, validated example workflows — from 
 
 ## Capabilities
 
-- 🤖 **AI Companion & Scientist Team** — Grounded on deterministic engine APIs: engine-validated pipeline generation and refinement, 31 domain diagnostic patterns, experimental repair proposals, and an opt-in Scientist Team multi-agent review profile. Powered by Claude, OpenAI, DeepSeek, or local Ollama.
+- 🤖 **AI Companion & Scientist Team** — Grounded on deterministic engine APIs: engine-validated pipeline generation and refinement, 31 domain diagnostic patterns, experimental repair proposals, and an opt-in Scientist Team multi-agent review profile. Powered by Claude, OpenAI (Chat Completions or the Responses API), DeepSeek, or local Ollama.
 - 🔀 **DAG-first engine** — Full static planning before compute: automatic dependency resolution, topological ordering, cycle detection, and target-driven (`-t`) minimal rule scheduling.
 - 🛡️ **Physical resource & disk guards** — Multi-stage runtime disk-pressure guard (`min_free_disk` / `reclaim_free_disk` with cascade tombstone reclamation), global scratch directory isolation (`tmp_dir` / `OXO_FLOW_TMPDIR`), concurrency-aware CPU/memory scheduling, and declared GPU/disk requirements validated and translated for cluster backends.
 - 📦 **8 environment backends** — six isolated backends (conda, mamba, pixi, docker, singularity, venv), HPC module loading, and host `system` execution — with per-rule selection, explicit `prefer` priority/fallback (`E026` validation, operator override via `OXO_FLOW_ENV_PREFER` / `[cluster] environment_prefer`), and an opt-in content-addressable store (`OXO_FLOW_ENV_STORE`) reclaimed explicitly via `oxo-flow env gc`.
@@ -449,7 +449,7 @@ oxo-flow/
 | `format.rs` | core | Workflow formatting and linting |
 | `diagnostics.rs` | core | 31 failure-pattern diagnostics over stderr signatures and exit codes |
 | `plugin.rs` | core | Plugin manifests with keyed-integrity checks (tamper detection, not an adversarial signature); a plugin runtime is future work — the workflow-level `[plugins]` section is parsed but inert |
-| `ai_provider.rs` | web | Multi-provider AI abstraction (Claude, OpenAI, DeepSeek, Ollama) |
+| `ai_provider.rs` | web | Multi-provider AI abstraction (Claude, OpenAI Chat Completions, OpenAI Responses, DeepSeek, Ollama) |
 | `domains/ai/` | web | AI translation, chat SSE streaming, agent orchestration |
 | `domains/execution/` | web | Run lifecycle, diagnostics, pause/resume, retry |
 | `domains/workflow/` | web | Pipeline CRUD, validation, DAG building, templating |

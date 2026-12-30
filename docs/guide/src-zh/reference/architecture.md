@@ -47,7 +47,7 @@ flowchart LR
         env["Environment engines<br/>conda · mamba · pixi<br/>docker · singularity<br/>venv · modules · system"]
         hpc["HPC schedulers<br/>SLURM · PBS · SGE · LSF<br/>k8s · AWS Batch · GCP Batch · Tencent Batch"]
         obj["Object storage<br/>S3 · GCS · Azure (opt-in)"]
-        llm["LLM providers<br/>DeepSeek · Claude<br/>OpenAI-compatible · Ollama"]
+        llm["LLM providers<br/>DeepSeek · Claude<br/>OpenAI Chat · OpenAI Responses · Ollama"]
         git["Git remotes<br/>workflow repositories"]
     end
 
@@ -462,6 +462,7 @@ flowchart TB
         deepseek["DeepSeek"]
         claude["Claude"]
         oai["OpenAI-compatible<br/>(Groq · Azure · …)"]
+        oairesp["OpenAI Responses<br/>(/responses)"]
         ollama["Ollama (local)"]
         noop["Noop / scripted<br/>(deterministic replay)"]
     end
@@ -523,14 +524,14 @@ flowchart TB
 
 | 关注点 | CLI | Web translate | Web chat |
 |---|---|---|---|
-| 提供方解析 | env / `ai_config.json` | 每用户 → 服务端 → env，带 Claude/OpenAI/Ollama 回退链（`OXO_FLOW_AI_FALLBACK=disabled` 限制为首个可用提供方；响应携带提供方/模型/回退归属） | 每用户 → 服务端 → env |
+| 提供方解析 | env / `ai_config.json` | 每用户 → 服务端 → env，带 Claude/OpenAI/Ollama 回退链（`OXO_FLOW_AI_FALLBACK=disabled` 限制为首个可用提供方；响应携带提供方/模型/回退归属；OpenAI 家族运行时——`openai` 或 `openai-responses`——跳过环境 OpenAI 候选） | 每用户 → 服务端 → env |
 | 工具 | 完整注册表 + MCP；非只读需交互批准 | 仅只读知识注册表 | 知识注册表 + 运行诊断工具 |
 | 验证器 | 核心 `WorkflowConfig` 解析 | 工作流服务 `validate_pipeline` | 同 translate |
 | 纠正预算 | `--ai-max-retries`（默认 10） | 10 轮 | 10 轮 |
 | 会话目的地 | `~/.oxo-flow/ai_sessions/` 归档 | 共享编排器归档失败会话；每次运行 token 用量进入操作日志 | 聊天消息进 DB；token 用量进入操作日志 |
 | 失败行为 | 降级：带警告交付转录中的 TOML——提取只接受围栏段（最新优先）或可解析为 TOML 且通过结构下限的原始前缀；可解析但不完整的围栏片段为尽力回退 | 无可用提供方时 `AI_NOT_CONFIGURED`；提供方失败时模板关键词回退 | 无可用提供方时 `AI_NOT_CONFIGURED`；通过 SSE 降级交付 |
 
-对思考型后端（输出推理块计入输出预算的模型），两个提供方级上限很重要：`OXO_FLOW_AI_MAX_TOKENS`（Claude 后端默认 16384——旧 4096 会在任何 TOML 前被推理块耗尽；16384 为思考留足空间并容纳草稿；OpenAI 兼容请求仅在显式设置变量时发送该字段，未配置部署保持端点默认值）和 `OXO_FLOW_AI_TIMEOUT_SECS`（默认 300——一次运营观察记录非思考生成耗时 12–20 秒，但单轮思考超过两分钟；某 Anthropic 兼容端点后的 GLM 单轮耗时 145 秒，被旧 120 秒默认值中途杀死。这是用于证明默认值的单提供方/单主机观察，不是基准测试）。第三个开关面向代理较小模型的第三方 Anthropic 兼容代理：`OXO_FLOW_AI_CONTEXT_TOKENS` 声明端点完整上下文窗口（如对溢出返回 HTTP 400 的 GLM/DeepSeek 中继为 131072），后端随后钳制每请求 `max_tokens`——估算输入大小（UTF-16 加权字符数/4，乘 1.5 安全系数，加 4096 token 余量）在发送配置输出预算前从窗口扣除，下限为 1024，使无望超大的请求仍到达服务端，其 400 驱动转录压缩重试。Claude 始终启用钳制；OpenAI 兼容请求仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时应用。上下文未设置时按配置发送预算（真实 Anthropic 模型在服务端确定窗口）。
+对思考型后端（输出推理块计入输出预算的模型），两个提供方级上限很重要：`OXO_FLOW_AI_MAX_TOKENS`（Claude 后端默认 16384——旧 4096 会在任何 TOML 前被推理块耗尽；16384 为思考留足空间并容纳草稿；OpenAI 兼容请求仅在显式设置变量时发送该字段，未配置部署保持端点默认值；`openai-responses` 后端遵循相同的仅显式契约，使用 Responses API 的 `max_output_tokens`）和 `OXO_FLOW_AI_TIMEOUT_SECS`（默认 300——一次运营观察记录非思考生成耗时 12–20 秒，但单轮思考超过两分钟；某 Anthropic 兼容端点后的 GLM 单轮耗时 145 秒，被旧 120 秒默认值中途杀死。这是用于证明默认值的单提供方/单主机观察，不是基准测试）。第三个开关面向代理较小模型的第三方 Anthropic 兼容代理：`OXO_FLOW_AI_CONTEXT_TOKENS` 声明端点完整上下文窗口（如对溢出返回 HTTP 400 的 GLM/DeepSeek 中继为 131072），后端随后钳制每请求 `max_tokens`——估算输入大小（UTF-16 加权字符数/4，乘 1.5 安全系数，加 4096 token 余量）在发送配置输出预算前从窗口扣除，下限为 1024，使无望超大的请求仍到达服务端，其 400 驱动转录压缩重试。Claude 始终启用钳制；OpenAI 兼容请求（含 `openai-responses`）仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时应用。上下文未设置时按配置发送预算（真实 Anthropic 模型在服务端确定窗口）。
 
 编排器之下，提供方后端会重试瞬态传输失败（连接中断或重置、非 2xx 错误体截断）以及网关中断特征——空响应体的瞬态 HTTP 状态（408、502、503、504、522、524）——以短退避重试两次后再报错。2xx 响应体读取或解码失败绝不重试：提供方可能已生成并计费，因此立即作为已计费 `InvalidResponse` 呈现（对 Web 回退支出守卫为终止）。可解析错误体绝不重放（503 `model_not_found` JSON 是提供方决策，不是抖动），超时也不重试，因为重试必然再次超时，上述开关才是补救；`OXO_FLOW_AI_TIMEOUT_SECS` 下 2xx 响应体超时保持 `Timeout` 分类（504 `AI_TIMEOUT`）。所有尝试均因网关特征失败时，错误指明状态并提示端点/模型开关（`ANTHROPIC_BASE_URL` / `OXO_FLOW_AI_API_URL`、`ANTHROPIC_MODEL` / `OXO_FLOW_AI_PROVIDER`）。提供方错误确实中止生成时，编排器将转录和已记录 token 支出归档到保存会话，而非丢弃——失败前轮次是真实付费工作，CLI 降级交付路径会从该转录读取已生成 TOML。这些校准与统一本身的质量/成本证据位于 `eval/frontier/`（门禁评分基准：确定性 `validate`/`dry-run`/`lint` 判决，无 LLM 裁判）。
 

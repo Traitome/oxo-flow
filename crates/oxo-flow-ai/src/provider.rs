@@ -24,6 +24,11 @@ pub enum ProviderKind {
     DeepSeek,
     Claude,
     OpenAi,
+    /// OpenAI Responses API (`POST /v1/responses`) — a distinct wire
+    /// protocol from the Chat Completions API the `OpenAi` kind speaks
+    /// (issue #1888).
+    #[serde(rename = "openai-responses")]
+    OpenAiResponses,
     Ollama,
 }
 
@@ -34,6 +39,7 @@ impl ProviderKind {
         match self {
             Self::Claude => "claude",
             Self::OpenAi => "openai",
+            Self::OpenAiResponses => "openai-responses",
             Self::DeepSeek => "deepseek",
             Self::Ollama => "ollama",
         }
@@ -46,10 +52,16 @@ impl ProviderKind {
     pub fn credential_env_hint(self) -> &'static str {
         match self {
             Self::Claude => "ANTHROPIC_AUTH_TOKEN",
-            Self::OpenAi => "OPENAI_API_KEY",
+            Self::OpenAi | Self::OpenAiResponses => "OPENAI_API_KEY",
             Self::DeepSeek => "DEEPSEEK_API_KEY",
             Self::Ollama => "OLLAMA_HOST",
         }
+    }
+}
+
+impl std::fmt::Display for ProviderKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -59,11 +71,13 @@ impl std::str::FromStr for ProviderKind {
         match s.to_lowercase().as_str() {
             "claude" => Ok(Self::Claude),
             "openai" | "open-ai" => Ok(Self::OpenAi),
+            "openai-responses" => Ok(Self::OpenAiResponses),
             "deepseek" => Ok(Self::DeepSeek),
             "ollama" => Ok(Self::Ollama),
             _ => Err(AiError::Config {
                 message: format!(
-                    "Unknown AI provider '{s}'. Use 'claude', 'openai', 'deepseek', or 'ollama'"
+                    "Unknown AI provider '{s}'. Use 'claude', 'openai', 'openai-responses', \
+                     'deepseek', or 'ollama'"
                 ),
             }),
         }
@@ -76,6 +90,8 @@ const CLAUDE_DEFAULT_MODEL: &str = "claude-sonnet-4-20250514";
 const CLAUDE_API_URL: &str = "https://api.anthropic.com/v1/messages";
 const OPENAI_DEFAULT_MODEL: &str = "gpt-4o";
 const OPENAI_API_URL: &str = "https://api.openai.com/v1/chat/completions";
+/// OpenAI Responses API endpoint (default model: [`OPENAI_DEFAULT_MODEL`]).
+const OPENAI_RESPONSES_API_URL: &str = "https://api.openai.com/v1/responses";
 const DEEPSEEK_DEFAULT_MODEL: &str = "deepseek-v4-pro";
 const DEEPSEEK_API_URL: &str = "https://api.deepseek.com/v1/chat/completions";
 const OLLAMA_DEFAULT_MODEL: &str = "llama3";
@@ -458,6 +474,47 @@ fn json_post<'a>(
     })
 }
 
+/// Send a JSON POST through the OpenAI-family transport and return the
+/// decoded success body: `Authorization: Bearer`, the shared replay-capable
+/// [`json_post`] + [`send_with_retry`] backoff loop, and non-success
+/// classification (status + `Retry-After` + masked gateway error text) into
+/// [`AiError`]. Shared by the Chat Completions (`openai`/`deepseek`) and
+/// Responses (`openai-responses`) backends so retry, timeout, and error
+/// sanitization cannot drift between them (issue #1888).
+async fn post_openai_json(
+    client: &reqwest::Client,
+    api_url: &str,
+    api_key: &str,
+    body: &serde_json::Value,
+    label: &str,
+) -> Result<serde_json::Value, AiError> {
+    let request = json_post(
+        client,
+        api_url,
+        &[("Authorization", format!("Bearer {api_key}"))],
+        body,
+        label,
+    )?;
+    let (status, headers, json) =
+        send_with_retry(request, label, Some(api_key), TRANSPORT_BACKOFFS, |resp| {
+            resp.json::<serde_json::Value>()
+        })
+        .await?;
+
+    if !status.is_success() {
+        let err_msg = gateway_error_message(&json);
+        return Err(classify_http_error_with_retry_after(
+            label,
+            status.as_u16(),
+            &err_msg,
+            Some(api_key),
+            retry_after_header(&headers),
+        ));
+    }
+
+    Ok(json)
+}
+
 // ── AiProvider enum ────────────────────────────────────────────────────────
 
 /// A configured AI provider instance. Dispatch via the convenience methods
@@ -466,6 +523,9 @@ fn json_post<'a>(
 pub enum AiProvider {
     Claude(ClaudeBackend),
     OpenAi(OpenAiBackend),
+    /// OpenAI Responses API (`POST /v1/responses`) — a distinct protocol
+    /// from Chat Completions, not a relabeled [`OpenAiBackend`] (issue #1888).
+    OpenAiResponses(OpenAiResponsesBackend),
     DeepSeek(OpenAiBackend), // Reuses OpenAI-compatible backend
     Ollama(OllamaBackend),
     /// Offline replay provider for tests and evaluation (issue #73).
@@ -478,6 +538,7 @@ impl AiProvider {
         match self {
             Self::Claude(p) => Some(p.api_url.clone()),
             Self::OpenAi(p) | Self::DeepSeek(p) => Some(p.api_url.clone()),
+            Self::OpenAiResponses(p) => Some(p.api_url.clone()),
             Self::Ollama(p) => Some(p.api_url.clone()),
             Self::Scripted(_) | Self::Noop => None,
         }
@@ -487,6 +548,7 @@ impl AiProvider {
         match self {
             Self::Claude(p) => Some(p.model.clone()),
             Self::OpenAi(p) | Self::DeepSeek(p) => Some(p.model.clone()),
+            Self::OpenAiResponses(p) => Some(p.model.clone()),
             Self::Ollama(p) => Some(p.model.clone()),
             Self::Scripted(p) => Some(p.model_name()),
             Self::Noop => None,
@@ -497,6 +559,7 @@ impl AiProvider {
         match self {
             Self::Claude(_) => "claude",
             Self::OpenAi(_) => "openai",
+            Self::OpenAiResponses(_) => "openai-responses",
             Self::DeepSeek(_) => "deepseek",
             Self::Ollama(_) => "ollama",
             Self::Scripted(_) => "scripted",
@@ -528,6 +591,11 @@ impl AiProvider {
             | (Self::DeepSeek(a), Self::OpenAi(b)) => {
                 a.model == b.model && a.api_url == b.api_url && a.api_key == b.api_key
             }
+            // Responses is a distinct protocol: never dedup it against a
+            // Chat Completions backend even when URL/model/key coincide.
+            (Self::OpenAiResponses(a), Self::OpenAiResponses(b)) => {
+                a.model == b.model && a.api_url == b.api_url && a.api_key == b.api_key
+            }
             (Self::Ollama(a), Self::Ollama(b)) => a.model == b.model && a.api_url == b.api_url,
             // Scripted backends are per-test instances — never dedup them.
             _ => false,
@@ -540,6 +608,7 @@ impl AiProvider {
         match self {
             Self::Claude(p) => Self::Claude(p.with_temperature(temperature)),
             Self::OpenAi(p) => Self::OpenAi(p.with_temperature(temperature)),
+            Self::OpenAiResponses(p) => Self::OpenAiResponses(p.with_temperature(temperature)),
             Self::DeepSeek(p) => Self::DeepSeek(p.with_temperature(temperature)),
             Self::Ollama(p) => Self::Ollama(p.with_temperature(temperature)),
             other => other,
@@ -588,6 +657,17 @@ impl AiProvider {
                     .with_temperature(temperature),
                 )
             }
+            Self::OpenAiResponses(p) => {
+                let temperature = p.temperature;
+                Self::OpenAiResponses(
+                    OpenAiResponsesBackend::new(
+                        api_key.unwrap_or(p.api_key),
+                        model.or(Some(p.model)),
+                        api_url.or(Some(p.api_url)),
+                    )?
+                    .with_temperature(temperature),
+                )
+            }
             Self::DeepSeek(p) => {
                 let temperature = p.temperature;
                 Self::DeepSeek(
@@ -619,6 +699,7 @@ impl AiProvider {
         match self {
             Self::Claude(p) => p.temperature,
             Self::OpenAi(p) => p.temperature,
+            Self::OpenAiResponses(p) => p.temperature,
             Self::DeepSeek(p) => p.temperature,
             Self::Ollama(p) => p.temperature,
             _ => None,
@@ -645,6 +726,7 @@ impl AiProvider {
         match self {
             Self::Claude(p) => p.chat_with_tools(messages, tools).await,
             Self::OpenAi(p) | Self::DeepSeek(p) => p.chat_with_tools(messages, tools).await,
+            Self::OpenAiResponses(p) => p.chat_with_tools(messages, tools).await,
             Self::Ollama(p) => p.chat_with_tools(messages, tools).await,
             Self::Scripted(p) => p.chat_with_tools(messages, tools).await,
             Self::Noop => Err(AiError::NotConfigured),
@@ -1568,14 +1650,16 @@ impl OpenAiBackend {
         api_url: Option<String>,
         label: &str,
     ) -> Result<Self, AiError> {
+        let api_url = crate::endpoint::normalize_openai_url(
+            &api_url.unwrap_or_else(|| OPENAI_API_URL.to_string()),
+        )
+        .map_err(|message| AiError::Config { message })?;
         Ok(Self {
             client: provider_http_client()?,
             api_key,
             label: label.to_string(),
             model: model.unwrap_or_else(|| OPENAI_DEFAULT_MODEL.to_string()),
-            api_url: crate::endpoint::normalize_openai_url(
-                &api_url.unwrap_or_else(|| OPENAI_API_URL.to_string()),
-            ),
+            api_url,
             temperature: None,
         })
     }
@@ -1683,35 +1767,14 @@ impl OpenAiBackend {
         tools: &[ToolDef],
     ) -> Result<AiResponse, AiError> {
         let body = self.build_body(messages, tools);
-
-        let request = json_post(
+        let json = post_openai_json(
             &self.client,
             &self.api_url,
-            &[("Authorization", format!("Bearer {}", self.api_key))],
+            &self.api_key,
             &body,
             &self.label,
-        )?;
-        let (status, headers, json) = send_with_retry(
-            request,
-            &self.label,
-            Some(&self.api_key),
-            TRANSPORT_BACKOFFS,
-            |resp| resp.json::<serde_json::Value>(),
         )
         .await?;
-        let retry_after = retry_after_header(&headers);
-
-        if !status.is_success() {
-            let err_msg = gateway_error_message(&json);
-            return Err(classify_http_error_with_retry_after(
-                &self.label,
-                status.as_u16(),
-                &err_msg,
-                Some(&self.api_key),
-                retry_after,
-            ));
-        }
-
         parse_openai_response(&json, &self.label)
     }
 }
@@ -1807,6 +1870,332 @@ fn parse_tool_calls_strict(arr: &[serde_json::Value]) -> Result<Vec<ToolCall>, A
             })
         })
         .collect()
+}
+
+// ── OpenAI Responses backend (POST /v1/responses, issue #1888) ─────────────
+
+/// OpenAI Responses API backend (`POST <base>/responses`).
+///
+/// A distinct wire protocol from the Chat Completions backend
+/// ([`OpenAiBackend`]): the request sends `instructions` + an `input` item
+/// array with flat `tools`, and the response carries `output` items rather
+/// than `choices`. Transport (HTTP client, `Authorization: Bearer`, retry and
+/// backoff, `Retry-After`, error classification and key masking) is the
+/// shared `post_openai_json` path; token clamping shares `clamp_max_tokens` /
+/// `estimate_request_tokens` with the chat backend.
+#[derive(Clone)]
+pub struct OpenAiResponsesBackend {
+    pub client: reqwest::Client,
+    pub api_key: String,
+    pub model: String,
+    pub api_url: String,
+    /// Sampling temperature sent as the request's `temperature` field;
+    /// `None` omits the field and lets the endpoint apply its default.
+    pub temperature: Option<f64>,
+}
+
+/// Provider label carried in error messages and usage attribution.
+const OPENAI_RESPONSES_LABEL: &str = "openai-responses";
+
+impl OpenAiResponsesBackend {
+    pub fn new(
+        api_key: String,
+        model: Option<String>,
+        api_url: Option<String>,
+    ) -> Result<Self, AiError> {
+        let api_url = crate::endpoint::normalize_openai_responses_url(
+            &api_url.unwrap_or_else(|| OPENAI_RESPONSES_API_URL.to_string()),
+        )
+        .map_err(|message| AiError::Config { message })?;
+        Ok(Self {
+            client: provider_http_client()?,
+            api_key,
+            model: model.unwrap_or_else(|| OPENAI_DEFAULT_MODEL.to_string()),
+            api_url,
+            temperature: None,
+        })
+    }
+
+    /// Set the sampling temperature for every request from this backend.
+    /// Non-finite and out-of-range values are ignored (the backend keeps no
+    /// temperature) so a hand-built value cannot reach the wire as `null`
+    /// or an invalid number.
+    pub fn with_temperature(mut self, temperature: Option<f64>) -> Self {
+        self.temperature = temperature.filter(|value| is_valid_temperature(*value));
+        self
+    }
+
+    /// Build the request body shared by `chat()` and `chat_with_tools()`.
+    ///
+    /// `max_output_tokens` is sent only when `OXO_FLOW_AI_MAX_TOKENS` is
+    /// explicitly set — the same contract as the chat-completions backend:
+    /// endpoints apply their own default when the field is absent.
+    fn build_body(&self, messages: &[Message], tools: &[ToolDef]) -> serde_json::Value {
+        self.build_body_with_budget(
+            messages,
+            tools,
+            explicit_max_tokens_from_env(),
+            context_tokens_from_env(),
+        )
+    }
+
+    /// Testable core of [`OpenAiResponsesBackend::build_body`] against an
+    /// explicit output budget and context window (`None` = omit the field /
+    /// no clamping), so the wire contract is provable without process env.
+    fn build_body_with_budget(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDef],
+        max_output_tokens: Option<u32>,
+        context_limit: Option<u32>,
+    ) -> serde_json::Value {
+        let (instructions, input) = responses_input_items(messages);
+        let mut body = serde_json::json!({
+            "model": self.model,
+            "input": input,
+        });
+
+        if let Some(instructions) = instructions {
+            body["instructions"] = serde_json::Value::String(instructions);
+        }
+
+        if let Some(temperature) = self.temperature {
+            body["temperature"] = serde_json::json!(temperature);
+        }
+
+        if !tools.is_empty() {
+            let flat_tools: Vec<serde_json::Value> =
+                tools.iter().map(responses_tool_def_json).collect();
+            body["tools"] = serde_json::json!(flat_tools);
+            body["tool_choice"] = serde_json::json!("auto");
+        }
+
+        // LAST so the estimate covers every field actually sent; the field
+        // name is the Responses API's `max_output_tokens` (never the chat
+        // backend's `max_tokens`).
+        if let Some(configured) = max_output_tokens {
+            body["max_output_tokens"] = serde_json::json!(clamp_max_tokens(
+                configured,
+                estimate_request_tokens(&body),
+                context_limit,
+            ));
+        }
+
+        body
+    }
+
+    async fn chat_with_tools(
+        &self,
+        messages: &[Message],
+        tools: &[ToolDef],
+    ) -> Result<AiResponse, AiError> {
+        let body = self.build_body(messages, tools);
+        let json = post_openai_json(
+            &self.client,
+            &self.api_url,
+            &self.api_key,
+            &body,
+            OPENAI_RESPONSES_LABEL,
+        )
+        .await?;
+        parse_openai_responses_response(&json, OPENAI_RESPONSES_LABEL)
+    }
+}
+
+/// Map the shared transcript onto the Responses API's `(instructions, input)`
+/// pair: system messages collapse into the top-level `instructions` string
+/// (the Responses API's dedicated slot; omitted when there are none), user
+/// and assistant prose become `{role, content}` items, prior assistant tool
+/// calls become `function_call` items (`call_id`, `name`, `arguments`), and
+/// tool results become `function_call_output` items (`call_id`, `output`).
+/// Chat-only fields (`reasoning_content`, `tool_call_id`, `name`, nested
+/// `function` tool wrappers) are never emitted.
+fn responses_input_items(messages: &[Message]) -> (Option<String>, Vec<serde_json::Value>) {
+    let instructions: Vec<&str> = messages
+        .iter()
+        .filter(|m| m.role == MessageRole::System)
+        .map(|m| m.content.as_str())
+        .filter(|content| !content.is_empty())
+        .collect();
+    let instructions = (!instructions.is_empty()).then(|| instructions.join("\n\n"));
+
+    let mut input: Vec<serde_json::Value> = Vec::new();
+    for m in messages {
+        match m.role {
+            MessageRole::System => {}
+            MessageRole::User => input.push(serde_json::json!({
+                "role": "user",
+                "content": m.content,
+            })),
+            MessageRole::Assistant => {
+                let tool_calls = m.tool_calls.as_deref().unwrap_or(&[]);
+                if tool_calls.is_empty() {
+                    input.push(serde_json::json!({
+                        "role": "assistant",
+                        "content": m.content,
+                    }));
+                    continue;
+                }
+                // Prose beside a tool-call turn is kept as an assistant
+                // message (an empty one is omitted: the turn is represented
+                // by its function_call items).
+                if !m.content.is_empty() {
+                    input.push(serde_json::json!({
+                        "role": "assistant",
+                        "content": m.content,
+                    }));
+                }
+                for tc in tool_calls {
+                    input.push(serde_json::json!({
+                        "type": "function_call",
+                        "call_id": tc.id,
+                        "name": tc.name,
+                        "arguments": tc.arguments,
+                    }));
+                }
+            }
+            MessageRole::Tool => input.push(serde_json::json!({
+                "type": "function_call_output",
+                "call_id": m.tool_call_id.as_deref().unwrap_or_default(),
+                "output": m.content,
+            })),
+        }
+    }
+
+    (instructions, input)
+}
+
+/// One Responses API tool definition: flat (`type`, `name`, `description`,
+/// `parameters`) — NOT the chat-completions nested `function` wrapper.
+fn responses_tool_def_json(t: &ToolDef) -> serde_json::Value {
+    serde_json::json!({
+        "type": "function",
+        "name": t.name,
+        "description": t.description,
+        "parameters": t.parameters,
+    })
+}
+
+/// Adapt a Responses `function_call` output item to the chat-completions
+/// tool-call JSON shape so [`parse_tool_calls_strict`] enforces the same
+/// contract: missing name/`call_id` is a `ToolError`, missing arguments is
+/// an empty string, malformed arguments pass through raw.
+fn responses_function_call_as_chat(item: &serde_json::Value) -> serde_json::Value {
+    let mut function = serde_json::Map::new();
+    if let Some(name) = item.get("name") {
+        function.insert("name".into(), name.clone());
+    }
+    if let Some(arguments) = item.get("arguments") {
+        function.insert("arguments".into(), arguments.clone());
+    }
+    let mut adapted = serde_json::Map::new();
+    if let Some(call_id) = item.get("call_id") {
+        adapted.insert("id".into(), call_id.clone());
+    }
+    adapted.insert("function".into(), serde_json::Value::Object(function));
+    serde_json::Value::Object(adapted)
+}
+
+/// Responses-API cache accounting: `input_tokens_details.cached_tokens`
+/// (nullable on gateways that do not report cache traffic), falling back to
+/// the chat-completions fields [`cache_read_tokens_from_usage`] reads.
+fn responses_cache_read_tokens(usage: &serde_json::Value) -> Option<u64> {
+    usage["input_tokens_details"]["cached_tokens"]
+        .as_u64()
+        .or_else(|| cache_read_tokens_from_usage(usage))
+}
+
+/// Parse an OpenAI Responses API body into the shared [`AiResponse`].
+///
+/// Text is the concatenation of every `output_text` content part across the
+/// `output[]` `message` items; tool calls come from `function_call` items
+/// (`call_id` → tool-call id, `name`, `arguments`). A response with no
+/// `output` array, or an empty one, is a provider error rather than a silent
+/// empty reply. `status: "incomplete"` with reason `max_output_tokens` maps
+/// to finish reason `length` so the orchestrator's truncation guard fires.
+fn parse_openai_responses_response(
+    json: &serde_json::Value,
+    label: &str,
+) -> Result<AiResponse, AiError> {
+    let output = json["output"].as_array().ok_or_else(|| AiError::Provider {
+        provider: label.into(),
+        message: "response has no 'output' array".into(),
+    })?;
+    if output.is_empty() {
+        return Err(AiError::Provider {
+            provider: label.into(),
+            message: "response 'output' array is empty".into(),
+        });
+    }
+
+    let mut content = String::new();
+    let mut has_text = false;
+    let mut raw_tool_calls: Vec<serde_json::Value> = Vec::new();
+    for item in output {
+        match item["type"].as_str() {
+            Some("message") => match &item["content"] {
+                serde_json::Value::String(text) => {
+                    content.push_str(text);
+                    has_text = true;
+                }
+                value => {
+                    for part in value.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+                        if part["type"].as_str() == Some("output_text")
+                            && let Some(text) = part["text"].as_str()
+                        {
+                            content.push_str(text);
+                            has_text = true;
+                        }
+                    }
+                }
+            },
+            Some("function_call") => {
+                raw_tool_calls.push(responses_function_call_as_chat(item));
+            }
+            _ => {}
+        }
+    }
+
+    let tool_calls = if raw_tool_calls.is_empty() {
+        None
+    } else {
+        Some(parse_tool_calls_strict(&raw_tool_calls)?)
+    };
+
+    let usage_json = &json["usage"];
+    let usage = Usage {
+        prompt_tokens: usage_json["input_tokens"]
+            .as_u64()
+            .or_else(|| usage_json["prompt_tokens"].as_u64())
+            .unwrap_or(0),
+        completion_tokens: usage_json["output_tokens"]
+            .as_u64()
+            .or_else(|| usage_json["completion_tokens"].as_u64())
+            .unwrap_or(0),
+        cache_read_tokens: responses_cache_read_tokens(usage_json).unwrap_or(0),
+        ..Usage::default()
+    };
+
+    let finish_reason = if json["status"].as_str() == Some("incomplete") {
+        // The truncation signature the orchestrator's #543 guard keys on:
+        // the output-token ceiling cut the reply short.
+        match json["incomplete_details"]["reason"].as_str() {
+            Some("max_output_tokens") | None => "length",
+            Some(other) => other,
+        }
+    } else if tool_calls.is_some() {
+        "tool_calls"
+    } else {
+        "stop"
+    };
+
+    Ok(AiResponse {
+        content: has_text.then_some(content),
+        reasoning_content: None,
+        tool_calls,
+        usage,
+        finish_reason: finish_reason.to_string(),
+    })
 }
 
 // ── Ollama backend ─────────────────────────────────────────────────────────
@@ -2085,9 +2474,10 @@ fn degraded_reason_in(selected: Option<ProviderKind>, provider_env: &str) -> AiD
         return AiDegradedReason {
             code: AI_DEGRADED_DISABLED_BY_ENV,
             message: "AI is switched off by OXO_FLOW_AI_PROVIDER=disabled".to_string(),
-            suggestion: "Unset OXO_FLOW_AI_PROVIDER (or set it to claude, openai, deepseek, or \
-                         ollama) to re-enable AI"
-                .to_string(),
+            suggestion:
+                "Unset OXO_FLOW_AI_PROVIDER (or set it to claude, openai, openai-responses, \
+                         deepseek, or ollama) to re-enable AI"
+                    .to_string(),
         };
     }
     if let Some(kind) = selected {
@@ -2112,7 +2502,7 @@ fn degraded_reason_in(selected: Option<ProviderKind>, provider_env: &str) -> AiD
             code: AI_DEGRADED_PROVIDER_INVALID,
             message: format!(
                 "OXO_FLOW_AI_PROVIDER='{provider_env}' is not a known provider \
-                 (expected claude, openai, deepseek, or ollama)"
+                 (expected claude, openai, openai-responses, deepseek, or ollama)"
             ),
             suggestion: "Fix or unset OXO_FLOW_AI_PROVIDER, or run 'oxo-flow ai setup'".to_string(),
         };
@@ -2215,6 +2605,22 @@ fn create_provider_in(
                 api_key, model_name, api_url,
             )?))
         }
+        ProviderKind::OpenAiResponses => {
+            // Same credential/endpoint/model env names as `openai`
+            // (OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_MODEL): one OpenAI
+            // account, two wire protocols (issue #1888).
+            let Some(api_key) = env_credential(kind, api_key, env) else {
+                tracing::info!(
+                    "openai-responses provider selected but no API key found (set OPENAI_API_KEY) — treated as unconfigured"
+                );
+                return Ok(AiProvider::Noop);
+            };
+            let api_url = url.or_else(|| usable_value(&env.openai_base_url));
+            let model_name = mdl.or_else(|| usable_value(&env.openai_model));
+            Ok(AiProvider::OpenAiResponses(OpenAiResponsesBackend::new(
+                api_key, model_name, api_url,
+            )?))
+        }
         ProviderKind::DeepSeek => {
             // Specific before generic — see the claude arm above (#645).
             let Some(api_key) = env_credential(kind, api_key, env) else {
@@ -2302,7 +2708,7 @@ fn env_credential(
             .or_else(|| usable_key(&env.anthropic_api_key))
             .or_else(|| usable_key(&env.claude_api_key))
             .or_else(|| usable_key(&env.oxo_flow_api_key)),
-        ProviderKind::OpenAi => {
+        ProviderKind::OpenAi | ProviderKind::OpenAiResponses => {
             usable_key(&env.openai_api_key).or_else(|| usable_key(&env.oxo_flow_api_key))
         }
         ProviderKind::DeepSeek => {
@@ -2500,7 +2906,7 @@ fn warn_if_provider_env_invalid(provider_env: &str) {
     let provider_env = provider_env.trim();
     if provider_env_is_invalid(provider_env) {
         tracing::warn!(
-            "OXO_FLOW_AI_PROVIDER='{}' is not a known provider (expected claude, openai, deepseek, or ollama) — ignoring it",
+            "OXO_FLOW_AI_PROVIDER='{}' is not a known provider (expected claude, openai, openai-responses, deepseek, or ollama) — ignoring it",
             provider_env
         );
     }
@@ -2571,7 +2977,7 @@ fn resolve_provider_with_temperature(
     // and parseable names never reach this point (early-returned above).
     if provider_env_is_invalid(provider_env) {
         tracing::warn!(
-            "OXO_FLOW_AI_PROVIDER='{}' is not a known provider (expected claude, openai, deepseek, or ollama) — ignoring it and falling back to detection/config",
+            "OXO_FLOW_AI_PROVIDER='{}' is not a known provider (expected claude, openai, openai-responses, deepseek, or ollama) — ignoring it and falling back to detection/config",
             provider_env
         );
     }
@@ -2670,6 +3076,14 @@ fn detect_provider_from_env(env: &EnvSnapshot) -> Result<Option<AiProvider>, AiE
             provider.name(),
             provider.api_url().unwrap_or_default()
         ),
+        // Explicit-only: OPENAI_API_KEY auto-detects the Chat Completions
+        // protocol (the historical default); the Responses API is selected
+        // by naming `openai-responses` explicitly.
+        ProviderKind::OpenAiResponses => tracing::info!(
+            "AI provider auto-detected from OPENAI_API_KEY: {} (endpoint: {})",
+            provider.name(),
+            provider.api_url().unwrap_or_default()
+        ),
         ProviderKind::DeepSeek => tracing::info!(
             "AI provider auto-detected from DEEPSEEK_API_KEY: {}",
             provider.name()
@@ -2730,13 +3144,13 @@ fn env_provider_tier_from(env: &EnvSnapshot) -> Option<EnvProviderTier> {
         .or_else(|| detect_env_provider_kind(env))?;
     let model = usable_value(&env.oxo_flow_model).or_else(|| match kind {
         ProviderKind::Claude => usable_value(&env.anthropic_model),
-        ProviderKind::OpenAi => usable_value(&env.openai_model),
+        ProviderKind::OpenAi | ProviderKind::OpenAiResponses => usable_value(&env.openai_model),
         ProviderKind::DeepSeek => None,
         ProviderKind::Ollama => usable_value(&env.ollama_model),
     });
     let api_url = usable_value(&env.oxo_flow_api_url).or_else(|| match kind {
         ProviderKind::Claude => usable_value(&env.anthropic_base_url),
-        ProviderKind::OpenAi => usable_value(&env.openai_base_url),
+        ProviderKind::OpenAi | ProviderKind::OpenAiResponses => usable_value(&env.openai_base_url),
         ProviderKind::DeepSeek => usable_value(&env.deepseek_base_url),
         ProviderKind::Ollama => usable_value(&env.ollama_host),
     });
@@ -4022,6 +4436,120 @@ mod tests {
         (port, handle)
     }
 
+    /// Knock-off OpenAI Responses API success body carrying a single text
+    /// message with the given `output_text` content.
+    fn responses_text_body(text: &str) -> String {
+        serde_json::json!({
+            "id": "resp_test",
+            "object": "response",
+            "status": "completed",
+            "output": [{
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": text, "annotations": []}]
+            }],
+            "usage": {
+                "input_tokens": 12,
+                "output_tokens": 7,
+                "input_tokens_details": {"cached_tokens": 4},
+                "output_tokens_details": {"reasoning_tokens": 0}
+            }
+        })
+        .to_string()
+    }
+
+    /// One captured HTTP exchange: request head + body and the response the
+    /// mock wrote back. Used by the Responses API mock tests, which inspect
+    /// both the request line (path) and the JSON payload.
+    #[derive(Clone, Debug)]
+    struct CapturedExchange {
+        request_head: String,
+        body: String,
+    }
+
+    impl CapturedExchange {
+        fn request_path(&self) -> &str {
+            self.request_head
+                .lines()
+                .next()
+                .and_then(|line| line.split_whitespace().nth(1))
+                .unwrap_or("")
+        }
+    }
+
+    /// Serve `count` requests, capturing every request head+body and replying
+    /// with the matching canned HTTP response (status line + headers + body
+    /// already formatted). Unlike `spawn_sequence_server` this reads the FULL
+    /// request body before replying, so the caller can assert on the JSON
+    /// sent on the wire. Each request is answered sequentially (one at a
+    /// time), matching the synchronous two-turn flows under test.
+    fn spawn_capturing_server(
+        responses: Vec<String>,
+    ) -> (u16, std::thread::JoinHandle<Vec<CapturedExchange>>) {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let mut captured = Vec::new();
+            for response in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return captured;
+                };
+                let mut received = Vec::new();
+                let mut chunk = [0u8; 1024];
+                loop {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => received.extend_from_slice(&chunk[..read]),
+                    }
+                    let Some(head_end) = received.windows(4).position(|w| w == b"\r\n\r\n") else {
+                        continue;
+                    };
+                    let head = String::from_utf8_lossy(&received[..head_end]).into_owned();
+                    let content_length = head
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap_or(0);
+                    let body_start = head_end + 4;
+                    while received.len() < body_start + content_length {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(read) => received.extend_from_slice(&chunk[..read]),
+                        }
+                    }
+                    let body = String::from_utf8_lossy(&received[body_start..]).into_owned();
+                    captured.push(CapturedExchange {
+                        request_head: head,
+                        body,
+                    });
+                    let _ = stream.write_all(response.as_bytes());
+                    break;
+                }
+            }
+            captured
+        });
+        (port, handle)
+    }
+
+    /// Format a minimal HTTP/1.1 JSON response for [`spawn_capturing_server`].
+    fn http_json_response(status: u16, reason: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status} {reason}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// Format a 200 JSON response carrying `body`.
+    fn http_ok(body: &str) -> String {
+        http_json_response(200, "OK", body)
+    }
+
     #[tokio::test]
     async fn garbled_success_body_is_sent_once_and_marked_billed() {
         // Issue #1607: a 200 whose body fails to decode may belong to a
@@ -4598,6 +5126,14 @@ mod tests {
             ProviderKind::OpenAi
         );
         assert_eq!(
+            "openai-responses".parse::<ProviderKind>().unwrap(),
+            ProviderKind::OpenAiResponses
+        );
+        // Canonical-only: no other spelling aliases the Responses provider
+        // (only `open-ai` exists, for the chat-completions `openai` kind).
+        assert!("openai-responses-api".parse::<ProviderKind>().is_err());
+        assert!("responses".parse::<ProviderKind>().is_err());
+        assert_eq!(
             "deepseek".parse::<ProviderKind>().unwrap(),
             ProviderKind::DeepSeek
         );
@@ -4605,12 +5141,35 @@ mod tests {
             "ollama".parse::<ProviderKind>().unwrap(),
             ProviderKind::Ollama
         );
+        // The wire/serde spelling is the canonical string, not a Rust-style
+        // variant name.
+        assert_eq!(
+            serde_json::to_string(&ProviderKind::OpenAiResponses).unwrap(),
+            "\"openai-responses\""
+        );
+        assert_eq!(
+            serde_json::from_str::<ProviderKind>("\"openai-responses\"").unwrap(),
+            ProviderKind::OpenAiResponses
+        );
+        assert_eq!(ProviderKind::OpenAiResponses.as_str(), "openai-responses");
+        assert_eq!(
+            format!("{}", ProviderKind::OpenAiResponses),
+            "openai-responses"
+        );
+        assert_eq!(
+            ProviderKind::OpenAiResponses.credential_env_hint(),
+            "OPENAI_API_KEY"
+        );
         // F6: the error type is AiError::Config (thiserror), not anyhow —
         // callers type-match instead of string-matching a DoubleError.
         match "invalid".parse::<ProviderKind>() {
             Err(AiError::Config { message }) => {
                 assert!(message.contains("invalid"), "{message}");
                 assert!(message.contains("Use 'claude'"), "{message}");
+                assert!(
+                    message.contains("openai-responses"),
+                    "accepted names must list the Responses provider: {message}"
+                );
             }
             other => panic!("expected AiError::Config, got {other:?}"),
         }
@@ -4625,6 +5184,14 @@ mod tests {
         assert_eq!(
             "CLAUDE".parse::<ProviderKind>().unwrap(),
             ProviderKind::Claude
+        );
+        assert_eq!(
+            "OpenAI-Responses".parse::<ProviderKind>().unwrap(),
+            ProviderKind::OpenAiResponses
+        );
+        assert_eq!(
+            "OPENAI-RESPONSES".parse::<ProviderKind>().unwrap(),
+            ProviderKind::OpenAiResponses
         );
     }
 
@@ -4942,6 +5509,272 @@ mod tests {
         ));
     }
 
+    // ── OpenAI Responses factory / resolution wiring (issue #1888) ────────
+
+    #[test]
+    fn openai_responses_provider_requires_a_key_and_degrades_to_noop() {
+        // Explicitly naming the provider with no credential is an unfinished
+        // setup: Noop, never a guaranteed-401 backend.
+        assert!(matches!(
+            resolve_ok("openai-responses", None, &EnvSnapshot::default()),
+            AiProvider::Noop
+        ));
+        // The generic OXO_FLOW_AI_API_KEY credential tier applies too.
+        let env = EnvSnapshot {
+            oxo_flow_api_key: Some("sk-generic".into()),
+            ..EnvSnapshot::default()
+        };
+        let provider = resolve_ok("openai-responses", None, &env);
+        assert_eq!(provider.name(), "openai-responses");
+        match provider {
+            AiProvider::OpenAiResponses(p) => assert_eq!(p.api_key, "sk-generic"),
+            other => panic!("expected openai-responses, got {}", other.name()),
+        }
+    }
+
+    #[test]
+    fn openai_responses_provider_reads_the_openai_env_family() {
+        // One OpenAI account, two protocols: OPENAI_API_KEY /
+        // OPENAI_BASE_URL / OPENAI_MODEL feed the Responses backend exactly
+        // as they feed the Chat Completions backend.
+        let env = EnvSnapshot {
+            openai_api_key: Some("sk-openai".into()),
+            openai_base_url: Some("https://gw.example/v1".into()),
+            openai_model: Some("qwen3.8-flash-next".into()),
+            ..EnvSnapshot::default()
+        };
+        let provider = resolve_ok("openai-responses", None, &env);
+        assert_eq!(provider.name(), "openai-responses");
+        assert_eq!(provider.model().as_deref(), Some("qwen3.8-flash-next"));
+        assert_eq!(
+            provider.api_url().as_deref(),
+            Some("https://gw.example/v1/responses"),
+            "a /v1 base gains /responses for the Responses protocol"
+        );
+
+        // A complete /responses endpoint is kept verbatim.
+        let env = EnvSnapshot {
+            openai_api_key: Some("sk-openai".into()),
+            openai_base_url: Some("https://api.openai.com/v1/responses".into()),
+            ..EnvSnapshot::default()
+        };
+        let provider = resolve_ok("openai-responses", None, &env);
+        assert_eq!(
+            provider.api_url().as_deref(),
+            Some("https://api.openai.com/v1/responses")
+        );
+
+        // Generic overrides outrank the provider-specific variables.
+        let env = EnvSnapshot {
+            openai_api_key: Some("sk-openai".into()),
+            openai_base_url: Some("https://provider.example/v1".into()),
+            openai_model: Some("provider-model".into()),
+            oxo_flow_api_url: Some("https://generic.example/v1".into()),
+            oxo_flow_model: Some("generic-model".into()),
+            ..EnvSnapshot::default()
+        };
+        let provider = resolve_ok("openai-responses", None, &env);
+        assert_eq!(provider.model().as_deref(), Some("generic-model"));
+        assert_eq!(
+            provider.api_url().as_deref(),
+            Some("https://generic.example/v1/responses")
+        );
+    }
+
+    #[test]
+    fn openai_responses_is_explicit_only_in_env_detection() {
+        // OPENAI_API_KEY alone keeps auto-detecting the Chat Completions
+        // protocol (historical default). Responses requires naming it.
+        let env = EnvSnapshot {
+            openai_api_key: Some("sk-openai".into()),
+            ..EnvSnapshot::default()
+        };
+        assert_eq!(resolve_ok("", None, &env).name(), "openai");
+        assert_eq!(
+            detect_env_provider_kind(&env),
+            Some(ProviderKind::OpenAi),
+            "detection order must not change"
+        );
+        // Through the explicit env var name it resolves to the new backend.
+        let env = EnvSnapshot {
+            oxo_flow_provider: Some("openai-responses".into()),
+            openai_api_key: Some("sk-openai".into()),
+            ..EnvSnapshot::default()
+        };
+        assert_eq!(
+            resolve_ok("openai-responses", None, &env).name(),
+            "openai-responses"
+        );
+        let tier = env_provider_tier_from(&env).expect("explicit env tier");
+        assert_eq!(tier.provider, "openai-responses");
+    }
+
+    #[test]
+    fn env_provider_tier_reports_openai_responses_variables() {
+        let env = EnvSnapshot {
+            oxo_flow_provider: Some("openai-responses".into()),
+            openai_model: Some("qwen3.8-flash-next".into()),
+            openai_base_url: Some("https://gw.example/v1".into()),
+            ..EnvSnapshot::default()
+        };
+        let tier = env_provider_tier_from(&env).expect("env tier");
+        assert_eq!(tier.provider, "openai-responses");
+        assert_eq!(tier.model.as_deref(), Some("qwen3.8-flash-next"));
+        assert_eq!(tier.api_url.as_deref(), Some("https://gw.example/v1"));
+    }
+
+    #[test]
+    fn openai_responses_saved_tier_uses_its_own_credential_and_temperature() {
+        // The saved tier carries the provider name, key, URL and model; the
+        // Responses backend gets them and the saved temperature reaches its
+        // build_body.
+        let saved = (
+            "openai-responses",
+            "sk-saved",
+            "https://saved.example/v1",
+            "resp-model",
+        );
+        let provider =
+            resolve_provider_with_temperature("", Some(saved), Some(0.4), &EnvSnapshot::default())
+                .unwrap();
+        assert_eq!(provider.name(), "openai-responses");
+        assert_eq!(provider.model().as_deref(), Some("resp-model"));
+        assert_eq!(
+            provider.api_url().as_deref(),
+            Some("https://saved.example/v1/responses")
+        );
+        match &provider {
+            AiProvider::OpenAiResponses(backend) => {
+                assert_eq!(backend.temperature, Some(0.4));
+                assert_eq!(
+                    backend.build_body(&[Message::user("hi")], &[])["temperature"],
+                    0.4
+                );
+            }
+            other => panic!("expected openai-responses, got {}", other.name()),
+        }
+    }
+
+    #[test]
+    fn openai_responses_and_openai_are_never_the_same_configuration() {
+        // Same key/URL/model must not dedup a Responses backend against a
+        // Chat Completions backend: they are different protocols (a fallback
+        // chain must be free to try both).
+        let responses = create_provider(
+            ProviderKind::OpenAiResponses,
+            Some("sk-test".into()),
+            Some("https://gw.example/v1".into()),
+            Some("m".into()),
+        )
+        .expect("build responses provider");
+        let chat = create_provider(
+            ProviderKind::OpenAi,
+            Some("sk-test".into()),
+            Some("https://gw.example/v1".into()),
+            Some("m".into()),
+        )
+        .expect("build chat provider");
+        assert!(!responses.same_configuration(&chat));
+        assert!(!chat.same_configuration(&responses));
+
+        let responses_same = create_provider(
+            ProviderKind::OpenAiResponses,
+            Some("sk-test".into()),
+            Some("https://gw.example/v1".into()),
+            Some("m".into()),
+        )
+        .expect("build second responses provider");
+        assert!(responses.same_configuration(&responses_same));
+
+        let responses_other_key = create_provider(
+            ProviderKind::OpenAiResponses,
+            Some("sk-other".into()),
+            Some("https://gw.example/v1".into()),
+            Some("m".into()),
+        )
+        .expect("build responses provider with other key");
+        assert!(!responses.same_configuration(&responses_other_key));
+    }
+
+    #[test]
+    fn openai_responses_with_config_overrides_preserves_protocol_and_temperature() {
+        let provider = create_provider(
+            ProviderKind::OpenAiResponses,
+            Some("sk-env".into()),
+            Some("https://env.example/v1".into()),
+            Some("env-model".into()),
+        )
+        .expect("build responses provider")
+        .with_temperature(Some(0.2));
+        let overridden = provider
+            .with_config_overrides(
+                Some("sk-override".into()),
+                Some("https://override.example/v1".into()),
+                Some("override-model".into()),
+            )
+            .expect("apply overrides");
+        match overridden {
+            AiProvider::OpenAiResponses(backend) => {
+                assert_eq!(backend.api_key, "sk-override");
+                assert_eq!(backend.api_url, "https://override.example/v1/responses");
+                assert_eq!(backend.model, "override-model");
+                assert_eq!(backend.temperature, Some(0.2));
+            }
+            other => panic!("expected openai-responses, got {}", other.name()),
+        }
+        // Blank overrides are treated as absent ("empty means unset").
+        let provider = create_provider(
+            ProviderKind::OpenAiResponses,
+            Some("sk-env".into()),
+            Some("https://env.example/v1".into()),
+            Some("env-model".into()),
+        )
+        .expect("build responses provider");
+        let kept = provider
+            .with_config_overrides(Some("  ".into()), Some(" ".into()), Some("".into()))
+            .expect("blank overrides are unset");
+        match kept {
+            AiProvider::OpenAiResponses(backend) => {
+                assert_eq!(backend.api_key, "sk-env");
+                assert_eq!(backend.api_url, "https://env.example/v1/responses");
+                assert_eq!(backend.model, "env-model");
+            }
+            other => panic!("expected openai-responses, got {}", other.name()),
+        }
+    }
+
+    #[test]
+    fn openai_responses_chain_config_wires_the_provider() {
+        let config = chain_config(ProviderKind::OpenAiResponses, "resp-model");
+        let env = EnvSnapshot {
+            openai_api_key: Some("sk-test-key".into()),
+            ..EnvSnapshot::default()
+        };
+        let provider = config_chain_provider(&config, None, &env);
+        assert_eq!(provider.name(), "openai-responses");
+        assert_eq!(provider.model().as_deref(), Some("resp-model"));
+        assert_eq!(
+            provider.api_url().as_deref(),
+            Some("https://api.openai.com/v1/responses")
+        );
+    }
+
+    #[test]
+    fn degraded_reason_names_openai_responses_and_its_credential() {
+        let reason = degraded_reason_in(Some(ProviderKind::OpenAiResponses), "");
+        assert_eq!(reason.code, AI_DEGRADED_CREDENTIAL_MISSING);
+        assert!(
+            reason.message.contains("'openai-responses'"),
+            "{}",
+            reason.message
+        );
+        assert!(
+            reason.suggestion.contains("OPENAI_API_KEY"),
+            "{}",
+            reason.suggestion
+        );
+    }
+
     #[test]
     fn env_provider_tier_requires_an_environment_signal() {
         assert_eq!(
@@ -5229,6 +6062,733 @@ mod tests {
                     .expect("build openai test backend");
             assert_eq!(backend.api_url, *expected, "input {input}");
         }
+    }
+
+    // ── OpenAI Responses backend construction & wire body (issue #1888) ──
+
+    #[test]
+    fn openai_responses_url_normalization_matrix() {
+        let cases: &[(&str, &str)] = &[
+            // Complete endpoint passes through.
+            (
+                "https://api.openai.com/v1/responses",
+                "https://api.openai.com/v1/responses",
+            ),
+            (
+                "https://api.openai.com/v1/responses/",
+                "https://api.openai.com/v1/responses/",
+            ),
+            // A `/v1` base gains only `/responses`.
+            ("http://127.0.0.1:9/v1", "http://127.0.0.1:9/v1/responses"),
+            (
+                "https://gateway.example.com/v1/",
+                "https://gateway.example.com/v1/responses",
+            ),
+            (
+                "https://gw.example/openai/v1",
+                "https://gw.example/openai/v1/responses",
+            ),
+            // A bare host gains the full `/v1/responses` path.
+            (
+                "https://gateway.example.com",
+                "https://gateway.example.com/v1/responses",
+            ),
+            // Hostnames that look like routes are authority text only.
+            (
+                "http://responses-gateway.local:8000",
+                "http://responses-gateway.local:8000/v1/responses",
+            ),
+            (
+                "https://api.responses.example",
+                "https://api.responses.example/v1/responses",
+            ),
+            // Non-v1 versioned bases gain only `/responses`.
+            (
+                "https://gw.example/v1beta",
+                "https://gw.example/v1beta/responses",
+            ),
+            (
+                "https://open.bigmodel.cn/api/paas/v4",
+                "https://open.bigmodel.cn/api/paas/v4/responses",
+            ),
+            // Query string preserved after the appended suffix.
+            ("http://h/v1?x=1", "http://h/v1/responses?x=1"),
+            ("http://h/v1/responses?x=1", "http://h/v1/responses?x=1"),
+        ];
+        for (input, expected) in cases {
+            let backend = OpenAiResponsesBackend::new(
+                "sk-test".to_string(),
+                None,
+                Some((*input).to_string()),
+            )
+            .expect("build openai-responses test backend");
+            assert_eq!(backend.api_url, *expected, "input {input}");
+        }
+    }
+
+    #[test]
+    fn openai_responses_default_url_and_model_are_the_responses_defaults() {
+        let backend = OpenAiResponsesBackend::new("sk-test".to_string(), None, None)
+            .expect("build default openai-responses backend");
+        assert_eq!(backend.api_url, "https://api.openai.com/v1/responses");
+        assert_eq!(backend.model, OPENAI_DEFAULT_MODEL);
+    }
+
+    #[test]
+    fn openai_chat_backend_rejects_a_responses_url() {
+        // The chat provider must never silently turn `/v1/responses` into
+        // `/v1/responses/chat/completions` (issue #1888). The configuration
+        // error names the offending URL and the provider that speaks it.
+        let err = OpenAiBackend::new(
+            "sk-test".to_string(),
+            None,
+            Some("https://api.openai.com/v1/responses".to_string()),
+        )
+        .err()
+        .expect("a /responses URL must fail openai configuration");
+        match err {
+            AiError::Config { message } => {
+                assert!(
+                    message.contains("https://api.openai.com/v1/responses"),
+                    "{message}"
+                );
+                assert!(message.contains("openai-responses"), "{message}");
+                assert!(
+                    !message.contains("/responses/chat/completions"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected AiError::Config, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn openai_responses_backend_rejects_a_chat_completions_url() {
+        let err = OpenAiResponsesBackend::new(
+            "sk-test".to_string(),
+            None,
+            Some("https://api.openai.com/v1/chat/completions".to_string()),
+        )
+        .err()
+        .expect("a /chat/completions URL must fail openai-responses configuration");
+        match err {
+            AiError::Config { message } => {
+                assert!(message.contains("chat/completions"), "{message}");
+                assert!(message.contains("openai"), "{message}");
+            }
+            other => panic!("expected AiError::Config, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn openai_responses_body_maps_messages_into_instructions_and_input_items() {
+        let backend = OpenAiResponsesBackend::new(
+            "sk-test".to_string(),
+            Some("qwen3.8-flash-next".to_string()),
+            Some("http://localhost:1234/v1".to_string()),
+        )
+        .expect("build openai-responses test backend")
+        .with_temperature(Some(0.3));
+        let messages = vec![
+            Message::system("You are a pipeline generator."),
+            Message::user("make a pipeline"),
+            Message::assistant("sure"),
+        ];
+        let body = backend.build_body_with_budget(&messages, &[], None, None);
+
+        assert_eq!(body["model"], "qwen3.8-flash-next");
+        assert_eq!(body["instructions"], "You are a pipeline generator.");
+        assert_eq!(body["temperature"], 0.3);
+        let input = body["input"].as_array().expect("input must be an array");
+        assert_eq!(
+            input.len(),
+            2,
+            "system message is not an input item: {input:#?}"
+        );
+        assert_eq!(
+            input[0],
+            serde_json::json!({"role": "user", "content": "make a pipeline"})
+        );
+        assert_eq!(
+            input[1],
+            serde_json::json!({"role": "assistant", "content": "sure"})
+        );
+
+        // Chat-only wire fields must never appear on a Responses request.
+        assert!(body.get("messages").is_none(), "{body}");
+        assert!(body.get("max_tokens").is_none(), "{body}");
+        assert!(
+            body.get("tools").is_none(),
+            "no tools → no tools field: {body}"
+        );
+        assert!(body.get("tool_choice").is_none(), "{body}");
+        assert!(
+            body.get("max_output_tokens").is_none(),
+            "unset budget omits the field: {body}"
+        );
+    }
+
+    #[test]
+    fn openai_responses_body_joins_multiple_system_messages_and_omits_none() {
+        let backend = OpenAiResponsesBackend::new("sk-test".to_string(), None, None)
+            .expect("build openai-responses test backend");
+
+        let body = backend.build_body_with_budget(
+            &[
+                Message::system("first"),
+                Message::system("second"),
+                Message::user("hi"),
+            ],
+            &[],
+            None,
+            None,
+        );
+        assert_eq!(body["instructions"], "first\n\nsecond");
+
+        let body = backend.build_body_with_budget(&[Message::user("hi")], &[], None, None);
+        assert!(
+            body.get("instructions").is_none(),
+            "no system message → omit instructions: {body}"
+        );
+        assert_eq!(
+            body["input"],
+            serde_json::json!([{"role": "user", "content": "hi"}])
+        );
+    }
+
+    #[test]
+    fn openai_responses_body_maps_tool_history_into_flat_items() {
+        // Two-turn transcript: the assistant's prior tool call becomes a
+        // `function_call` item (call_id/name/arguments) and the tool result a
+        // `function_call_output` item (call_id/output), plus the flat tool
+        // definition and tool_choice: "auto". The chat-only nested `function`
+        // wrapper, `tool_call_id`, `tool_calls` and `reasoning_content` must
+        // not appear.
+        let backend = OpenAiResponsesBackend::new(
+            "sk-test".to_string(),
+            Some("qwen3.8-flash-next".to_string()),
+            Some("http://localhost:1234/v1".to_string()),
+        )
+        .expect("build openai-responses test backend");
+        let tools = vec![ToolDef {
+            name: "lookup_tool".to_string(),
+            description: "look up pipeline tools".to_string(),
+            parameters: serde_json::json!({"type": "object", "properties": {"query": {"type": "string"}}}),
+        }];
+        let messages = vec![
+            Message::system("sys"),
+            Message::user("find fastqc"),
+            Message::assistant_with_tools_reasoning_content(
+                "Looking it up.",
+                vec![ToolCall {
+                    id: "call_1".into(),
+                    name: "lookup_tool".into(),
+                    arguments: r#"{"query":"fastqc"}"#.into(),
+                }],
+                "hidden reasoning",
+            ),
+            Message::tool("call_1", "lookup_tool", "found 8"),
+        ];
+        let body = backend.build_body_with_budget(&messages, &tools, None, None);
+
+        let input = body["input"].as_array().expect("input array");
+        assert_eq!(
+            input.len(),
+            4,
+            "user + assistant prose + function_call + function_call_output: {input:#?}"
+        );
+        assert_eq!(
+            input[0],
+            serde_json::json!({"role": "user", "content": "find fastqc"})
+        );
+        assert_eq!(
+            input[1],
+            serde_json::json!({"role": "assistant", "content": "Looking it up."})
+        );
+        assert_eq!(
+            input[2],
+            serde_json::json!({
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "lookup_tool",
+                "arguments": r#"{"query":"fastqc"}"#,
+            })
+        );
+        assert_eq!(
+            input[3],
+            serde_json::json!({
+                "type": "function_call_output",
+                "call_id": "call_1",
+                "output": "found 8",
+            })
+        );
+
+        let sent_tools = body["tools"].as_array().expect("tools array");
+        assert_eq!(
+            sent_tools,
+            &vec![serde_json::json!({
+                "type": "function",
+                "name": "lookup_tool",
+                "description": "look up pipeline tools",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+            })],
+            "tools must be the flat Responses shape, not the chat nested wrapper"
+        );
+        assert_eq!(body["tool_choice"], "auto");
+
+        // No chat-only fields leak through.
+        let serialized = body.to_string();
+        for forbidden in [
+            "\"messages\"",
+            "reasoning_content",
+            "tool_call_id",
+            "\"tool_calls\"",
+            "\"function\":{",
+        ] {
+            assert!(
+                !serialized.contains(forbidden),
+                "chat-only field {forbidden} leaked into the Responses body: {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn openai_responses_body_omits_empty_assistant_prose_beside_tool_calls() {
+        // assistant_with_tools stores content "" — the turn is represented
+        // by its function_call items alone (no empty assistant message).
+        let backend = OpenAiResponsesBackend::new("sk-test".to_string(), None, None)
+            .expect("build openai-responses test backend");
+        let messages = vec![
+            Message::user("go"),
+            Message::assistant_with_tools(vec![ToolCall {
+                id: "call_1".into(),
+                name: "lookup_tool".into(),
+                arguments: "{}".into(),
+            }]),
+            Message::tool("call_1", "lookup_tool", "ok"),
+        ];
+        let body = backend.build_body_with_budget(&messages, &[], None, None);
+        let input = body["input"].as_array().unwrap();
+        assert_eq!(input.len(), 3, "{input:#?}");
+        assert_eq!(input[1]["type"], "function_call");
+        assert_eq!(input[2]["type"], "function_call_output");
+    }
+
+    #[test]
+    fn openai_responses_body_sends_and_clamps_max_output_tokens() {
+        let backend = OpenAiResponsesBackend::new(
+            "sk-test".to_string(),
+            Some("qwen3.8-flash-next".to_string()),
+            Some("http://localhost:1234/v1".to_string()),
+        )
+        .expect("build openai-responses test backend");
+        let messages = vec![Message::user("generate a pipeline")];
+
+        // Explicit budget reaches the wire under the Responses field name.
+        let body = backend.build_body_with_budget(&messages, &[], Some(32_000), None);
+        assert_eq!(body["max_output_tokens"].as_u64(), Some(32_000));
+        assert!(body.get("max_tokens").is_none(), "{body}");
+
+        // The same shared clamp shrinks an oversized budget under a declared
+        // context window (identical contract to the chat backend).
+        let filler = "x".repeat(400_000);
+        let body = backend.build_body_with_budget(
+            &[Message::user(&filler)],
+            &[],
+            Some(32_000),
+            Some(131_072),
+        );
+        let budget = body["max_output_tokens"].as_u64().expect("clamped budget");
+        assert!(budget < 32_000, "expected clamped budget, got {budget}");
+        assert!(budget >= 1024, "budget must stay well-formed, got {budget}");
+    }
+
+    #[test]
+    fn openai_responses_temperature_is_omitted_when_unset_or_invalid() {
+        let backend = OpenAiResponsesBackend::new("sk-test".to_string(), None, None)
+            .expect("build openai-responses test backend");
+        let messages = vec![Message::user("hi")];
+        assert!(
+            backend
+                .build_body(&messages, &[])
+                .get("temperature")
+                .is_none()
+        );
+
+        let backend = backend.with_temperature(Some(0.0));
+        let body = backend.build_body(&messages, &[]);
+        assert_eq!(body["temperature"], 0.0, "0.0 is a meaningful temperature");
+
+        // Out-of-range / non-finite values are ignored (no null on the wire).
+        let backend = backend.with_temperature(Some(5.5));
+        assert!(
+            backend
+                .build_body(&messages, &[])
+                .get("temperature")
+                .is_none()
+        );
+        let backend = backend.with_temperature(Some(f64::NAN));
+        assert!(
+            backend
+                .build_body(&messages, &[])
+                .get("temperature")
+                .is_none()
+        );
+    }
+
+    // ── OpenAI Responses mock-server end-to-end (issue #1888) ─────────────
+
+    #[tokio::test]
+    async fn openai_responses_chat_sends_responses_request_and_parses_text() {
+        let (port, server) = spawn_capturing_server(vec![http_ok(&responses_text_body("OK"))]);
+        let provider = AiProvider::OpenAiResponses(
+            OpenAiResponsesBackend::new(
+                "sk-test-key".to_string(),
+                Some("qwen3.8-flash-next".to_string()),
+                Some(format!("http://127.0.0.1:{port}/v1")),
+            )
+            .expect("build mock openai-responses backend"),
+        );
+        let answer = provider
+            .chat("You are helpful.", "Reply with exactly: OK")
+            .await
+            .expect("mock provider must answer");
+        assert_eq!(answer, "OK");
+
+        let captured = server.join().expect("capture server thread");
+        assert_eq!(captured.len(), 1);
+        let exchange = &captured[0];
+        assert_eq!(
+            exchange.request_path(),
+            "/v1/responses",
+            "the /v1 base must gain /responses"
+        );
+        let request: serde_json::Value =
+            serde_json::from_str(&exchange.body).expect("request body is JSON");
+        assert_eq!(request["model"], "qwen3.8-flash-next");
+        assert_eq!(request["instructions"], "You are helpful.");
+        assert_eq!(
+            request["input"],
+            serde_json::json!([{"role": "user", "content": "Reply with exactly: OK"}])
+        );
+        assert!(request.get("messages").is_none(), "{request}");
+        // The bearer credential is sent in the Authorization header, not the body.
+        assert!(
+            exchange
+                .request_head
+                .to_lowercase()
+                .contains("authorization: bearer sk-test-key"),
+            "Authorization header missing: {}",
+            exchange.request_head
+        );
+        assert!(
+            !exchange.body.contains("sk-test-key"),
+            "the API key must never be in the request body"
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_responses_chat_with_tools_returns_function_call_items() {
+        let response_body = serde_json::json!({
+            "status": "completed",
+            "output": [{
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "lookup_tool",
+                "arguments": "{\"tool\": \"STAR\"}"
+            }],
+            "usage": {"input_tokens": 50, "output_tokens": 20, "input_tokens_details": {"cached_tokens": 5}}
+        })
+        .to_string();
+        let (port, server) = spawn_capturing_server(vec![http_ok(&response_body)]);
+        let backend = OpenAiResponsesBackend::new(
+            "sk-test-key".to_string(),
+            Some("qwen3.8-flash-next".to_string()),
+            Some(format!("http://127.0.0.1:{port}/v1/responses")),
+        )
+        .expect("build mock openai-responses backend");
+        let tools = vec![ToolDef {
+            name: "lookup_tool".to_string(),
+            description: "look up a tool".to_string(),
+            parameters: serde_json::json!({"type": "object"}),
+        }];
+        let messages = vec![Message::system("sys"), Message::user("find fastqc")];
+        let response = backend
+            .chat_with_tools(&messages, &tools)
+            .await
+            .expect("mock provider must answer");
+        assert!(response.content.is_none());
+        assert_eq!(response.finish_reason, "tool_calls");
+        assert_eq!(response.usage.prompt_tokens, 50);
+        assert_eq!(response.usage.completion_tokens, 20);
+        assert_eq!(response.usage.cache_read_tokens, 5);
+        let calls = response.tool_calls.expect("tool calls");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "call_1");
+        assert_eq!(calls[0].name, "lookup_tool");
+        assert_eq!(calls[0].arguments, r#"{"tool": "STAR"}"#);
+
+        let captured = server.join().expect("capture server thread");
+        assert_eq!(
+            captured[0].request_path(),
+            "/v1/responses",
+            "complete /responses URL kept"
+        );
+        let request: serde_json::Value = serde_json::from_str(&captured[0].body).unwrap();
+        assert_eq!(request["tools"][0]["type"], "function");
+        assert_eq!(request["tools"][0]["name"], "lookup_tool");
+        assert!(request["tools"][0].get("function").is_none(), "{request}");
+        assert_eq!(request["tool_choice"], "auto");
+        assert!(request.get("messages").is_none(), "{request}");
+    }
+
+    #[tokio::test]
+    async fn openai_responses_two_turn_tool_round_trip_preserves_call_id() {
+        // Turn 1: the model asks for a tool call. Turn 2: the transcript
+        // (assistant tool call + tool result) is replayed and the second
+        // request must carry the matching function_call and
+        // function_call_output items with the same call_id the model chose.
+        let tool_reply = serde_json::json!({
+            "status": "completed",
+            "output": [{
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_42",
+                "name": "lookup_tool",
+                "arguments": "{\"query\":\"fastqc\"}"
+            }],
+            "usage": {"input_tokens": 10, "output_tokens": 5}
+        })
+        .to_string();
+        let final_reply = responses_text_body("Done: fastqc v0.12.");
+        let (port, server) =
+            spawn_capturing_server(vec![http_ok(&tool_reply), http_ok(&final_reply)]);
+        let backend = AiProvider::OpenAiResponses(
+            OpenAiResponsesBackend::new(
+                "sk-test-key".to_string(),
+                Some("qwen3.8-flash-next".to_string()),
+                Some(format!("http://127.0.0.1:{port}/v1")),
+            )
+            .expect("build mock openai-responses backend"),
+        );
+        let tools = vec![ToolDef {
+            name: "lookup_tool".to_string(),
+            description: "look up a tool".to_string(),
+            parameters: serde_json::json!({"type": "object"}),
+        }];
+
+        let mut messages = vec![Message::system("sys"), Message::user("which fastqc?")];
+        let first = backend
+            .chat_with_tools(&messages, &tools)
+            .await
+            .expect("first turn");
+        let call = first.tool_calls.expect("first turn asks for a tool")[0].clone();
+        assert_eq!(call.id, "call_42");
+
+        messages.push(Message::assistant_with_tools(vec![call.clone()]));
+        messages.push(Message::tool(&call.id, &call.name, "fastqc 0.12.1"));
+        let second = backend
+            .chat_with_tools(&messages, &tools)
+            .await
+            .expect("second turn");
+        assert_eq!(second.content.as_deref(), Some("Done: fastqc v0.12."));
+
+        let captured = server.join().expect("capture server thread");
+        assert_eq!(captured.len(), 2);
+        let second_request: serde_json::Value = serde_json::from_str(&captured[1].body).unwrap();
+        let input = second_request["input"].as_array().expect("input array");
+        let function_call = input
+            .iter()
+            .find(|item| item["type"] == "function_call")
+            .expect("second request must carry the prior function_call item");
+        assert_eq!(function_call["call_id"], "call_42");
+        assert_eq!(function_call["name"], "lookup_tool");
+        assert_eq!(function_call["arguments"], r#"{"query":"fastqc"}"#);
+        let function_output = input
+            .iter()
+            .find(|item| item["type"] == "function_call_output")
+            .expect("second request must carry the function_call_output item");
+        assert_eq!(function_output["call_id"], "call_42");
+        assert_eq!(function_output["output"], "fastqc 0.12.1");
+        // The chat-only tool-result fields must not appear.
+        let serialized = captured[1].body.to_string();
+        assert!(!serialized.contains("tool_call_id"), "{serialized}");
+        assert!(!serialized.contains("tool_calls"), "{serialized}");
+    }
+
+    #[tokio::test]
+    async fn openai_responses_incomplete_reply_surfaces_length_finish_reason() {
+        let truncated = serde_json::json!({
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [{
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "partial"}]
+            }],
+            "usage": {"input_tokens": 3, "output_tokens": 2}
+        })
+        .to_string();
+        let (port, server) = spawn_capturing_server(vec![http_ok(&truncated)]);
+        let backend = OpenAiResponsesBackend::new(
+            "sk-test-key".to_string(),
+            Some("qwen3.8-flash-next".to_string()),
+            Some(format!("http://127.0.0.1:{port}/v1")),
+        )
+        .expect("build mock openai-responses backend");
+        let response = backend
+            .chat_with_tools(&[Message::user("hi")], &[])
+            .await
+            .expect("incomplete reply still parses");
+        assert_eq!(response.finish_reason, "length");
+        assert_eq!(response.content.as_deref(), Some("partial"));
+        let _ = server.join();
+    }
+
+    #[tokio::test]
+    async fn openai_responses_empty_or_malformed_output_surfaces_provider_error() {
+        // A 200 with an empty output array or a non-JSON body is a clear
+        // provider/invalid-response error, never a silent empty success.
+        let (port, server) = spawn_capturing_server(vec![
+            http_ok(r#"{"status":"completed","output":[]}"#),
+            http_ok("not-json"),
+        ]);
+        let backend = OpenAiResponsesBackend::new(
+            "sk-test-key".to_string(),
+            Some("m".to_string()),
+            Some(format!("http://127.0.0.1:{port}/v1")),
+        )
+        .expect("build mock openai-responses backend");
+
+        let err = backend
+            .chat_with_tools(&[Message::user("hi")], &[])
+            .await
+            .expect_err("empty output must fail");
+        match err {
+            AiError::Provider { provider, message } => {
+                assert_eq!(provider, "openai-responses");
+                assert!(message.contains("output"), "{message}");
+            }
+            other => panic!("expected AiError::Provider, got {other:?}"),
+        }
+
+        let err = backend
+            .chat_with_tools(&[Message::user("hi")], &[])
+            .await
+            .expect_err("non-JSON body must fail");
+        assert!(
+            matches!(err, AiError::InvalidResponse { .. }),
+            "expected InvalidResponse, got {err:?}"
+        );
+        let _ = server.join();
+    }
+
+    #[tokio::test]
+    async fn openai_responses_http_errors_are_classified_with_retry_after_and_masking() {
+        // 429 with Retry-After → RateLimited (retry_after carried);
+        // 401 echoing the key → Auth with the key masked; the OpenAI-family
+        // body shape (`error.message`) is extracted.
+        let key = "sk-secret-responses-key";
+        let unauthorized = serde_json::json!({
+            "error": {"message": format!("Incorrect API key provided: {key}")}
+        })
+        .to_string();
+        let rate_limited = r#"{"error":{"message":"too many requests"}}"#.to_string();
+        let (port, server) = spawn_capturing_server(vec![
+            http_json_response(401, "Unauthorized", &unauthorized),
+            format!(
+                "HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\nretry-after: 17\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{rate_limited}",
+                rate_limited.len()
+            ),
+        ]);
+        let backend = OpenAiResponsesBackend::new(
+            key.to_string(),
+            Some("m".to_string()),
+            Some(format!("http://127.0.0.1:{port}/v1")),
+        )
+        .expect("build mock openai-responses backend");
+
+        let err = backend
+            .chat_with_tools(&[Message::user("hi")], &[])
+            .await
+            .expect_err("401 must fail");
+        let rendered = err.to_string();
+        assert!(
+            !rendered.contains(key),
+            "the key must be masked: {rendered}"
+        );
+        assert!(
+            rendered.contains("sk-***"),
+            "masked placeholder missing: {rendered}"
+        );
+        match err {
+            AiError::Auth { provider, .. } => assert_eq!(provider, "openai-responses"),
+            other => panic!("expected AiError::Auth, got {other:?}"),
+        }
+
+        let err = backend
+            .chat_with_tools(&[Message::user("hi")], &[])
+            .await
+            .expect_err("429 must fail");
+        match err {
+            AiError::RateLimited {
+                provider,
+                retry_after,
+            } => {
+                assert_eq!(provider, "openai-responses");
+                assert_eq!(retry_after, Some(17));
+            }
+            other => panic!("expected AiError::RateLimited, got {other:?}"),
+        }
+        let captured = server.join().expect("capture server thread");
+        assert_eq!(captured.len(), 2, "401/429 must not be replayed");
+    }
+
+    #[tokio::test]
+    async fn openai_responses_context_overflow_400_is_classified() {
+        let body = r#"{"error":{"message":"This model's maximum context length is 8192 tokens"}}"#;
+        let (port, server) =
+            spawn_capturing_server(vec![http_json_response(400, "Bad Request", body)]);
+        let backend = OpenAiResponsesBackend::new(
+            "sk-test-key".to_string(),
+            Some("m".to_string()),
+            Some(format!("http://127.0.0.1:{port}/v1")),
+        )
+        .expect("build mock openai-responses backend");
+        let err = backend
+            .chat_with_tools(&[Message::user("hi")], &[])
+            .await
+            .expect_err("400 must fail");
+        match err {
+            AiError::ContextOverflow { provider, .. } => {
+                assert_eq!(provider, "openai-responses");
+            }
+            other => panic!("expected ContextOverflow, got {other:?}"),
+        }
+        let _ = server.join();
+    }
+
+    #[test]
+    fn openai_responses_nonexistent_host_is_never_silently_rewritten() {
+        // Pure construction never dials; confirm the config rejects are
+        // returned before any HTTP client is built (no network involved).
+        let err = OpenAiBackend::new(
+            "sk-test".to_string(),
+            None,
+            Some("http://127.0.0.1:9/v1/responses".to_string()),
+        )
+        .err()
+        .expect("chat backend rejects /responses");
+        assert!(err.to_string().contains("openai-responses"));
+        let err = OpenAiResponsesBackend::new(
+            "sk-test".to_string(),
+            None,
+            Some("http://127.0.0.1:9/v1/chat/completions".to_string()),
+        )
+        .err()
+        .expect("responses backend rejects /chat/completions");
+        assert!(err.to_string().contains("/chat/completions"));
     }
 
     #[test]
@@ -6092,6 +7652,252 @@ mod tests {
         assert_eq!(response.usage.prompt_tokens, 100);
         assert_eq!(response.usage.cache_read_tokens, 40);
         assert_eq!(response.usage.cache_creation_tokens, 0);
+    }
+
+    // ── OpenAI Responses API parsing (issue #1888) ────────────────────────
+
+    #[test]
+    fn parse_responses_text_concatenates_output_text_parts() {
+        // Text lives in `output[]` `message` items' `output_text` content
+        // parts; every part of every message item is concatenated (the
+        // Responses API can split one reply across parts).
+        let json = serde_json::json!({
+            "id": "resp_1",
+            "object": "response",
+            "status": "completed",
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [
+                        {"type": "output_text", "text": "Hello", "annotations": []},
+                        {"type": "output_text", "text": ", world!", "annotations": []}
+                    ]
+                },
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": " Done.", "annotations": []}]
+                }
+            ],
+            "usage": {
+                "input_tokens": 12,
+                "output_tokens": 7,
+                "input_tokens_details": {"cached_tokens": 4}
+            }
+        });
+        let response = parse_openai_responses_response(&json, "openai-responses").unwrap();
+        assert_eq!(response.content.as_deref(), Some("Hello, world! Done."));
+        assert!(response.tool_calls.is_none());
+        assert_eq!(response.finish_reason, "stop");
+        assert_eq!(response.usage.prompt_tokens, 12);
+        assert_eq!(response.usage.completion_tokens, 7);
+        assert_eq!(response.usage.cache_read_tokens, 4);
+        assert_eq!(response.usage.cache_creation_tokens, 0);
+    }
+
+    #[test]
+    fn parse_responses_tool_calls_use_call_id_as_the_tool_call_id() {
+        let json = serde_json::json!({
+            "status": "completed",
+            "output": [{
+                "type": "function_call",
+                "id": "fc_1",
+                "call_id": "call_1",
+                "name": "lookup_tool",
+                "arguments": "{\"tool\": \"STAR\"}"
+            }],
+            "usage": {"input_tokens": 50, "output_tokens": 20}
+        });
+        let response = parse_openai_responses_response(&json, "openai-responses").unwrap();
+        assert!(response.content.is_none());
+        assert_eq!(response.finish_reason, "tool_calls");
+        let calls = response.tool_calls.expect("function_call item must parse");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].id, "call_1");
+        assert_eq!(calls[0].name, "lookup_tool");
+        assert_eq!(calls[0].arguments, r#"{"tool": "STAR"}"#);
+    }
+
+    #[test]
+    fn parse_responses_keeps_prose_and_tool_calls_together() {
+        let json = serde_json::json!({
+            "status": "completed",
+            "output": [
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "Checking the registry."}]
+                },
+                {
+                    "type": "function_call",
+                    "call_id": "call_9",
+                    "name": "lookup_tool",
+                    "arguments": "{}"
+                }
+            ]
+        });
+        let response = parse_openai_responses_response(&json, "openai-responses").unwrap();
+        assert_eq!(response.content.as_deref(), Some("Checking the registry."));
+        let calls = response.tool_calls.expect("tool call present");
+        assert_eq!(calls[0].id, "call_9");
+        assert_eq!(response.finish_reason, "tool_calls");
+    }
+
+    #[test]
+    fn parse_responses_keeps_malformed_arguments_raw_and_missing_as_empty() {
+        // Same contract as the chat parser (parse_tool_calls_strict):
+        // malformed arguments pass through raw (the orchestrator gate
+        // rejects them), a missing `arguments` field is "" never "{}".
+        let json = serde_json::json!({
+            "status": "completed",
+            "output": [
+                {"type": "function_call", "call_id": "c1", "name": "lookup_tool", "arguments": "{\"tool\": \"STA"},
+                {"type": "function_call", "call_id": "c2", "name": "lookup_skill"}
+            ]
+        });
+        let response = parse_openai_responses_response(&json, "openai-responses").unwrap();
+        let calls = response.tool_calls.unwrap();
+        assert_eq!(calls[0].arguments, "{\"tool\": \"STA");
+        assert_ne!(calls[0].arguments, "{}");
+        assert_eq!(calls[1].arguments, "");
+        assert_ne!(calls[1].arguments, "{}");
+    }
+
+    #[test]
+    fn parse_responses_errors_on_structurally_broken_tool_call() {
+        // A function_call item without a call_id cannot be represented —
+        // surface AiError::ToolError like the chat parser rather than a
+        // silently dropped tool call.
+        for item in [
+            serde_json::json!({"type": "function_call", "name": "lookup_tool", "arguments": "{}"}),
+            serde_json::json!({"type": "function_call", "call_id": "call_1", "arguments": "{}"}),
+        ] {
+            let json = serde_json::json!({"status": "completed", "output": [item]});
+            let err = parse_openai_responses_response(&json, "openai-responses").unwrap_err();
+            assert!(
+                matches!(err, AiError::ToolError { .. }),
+                "expected ToolError, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_responses_incomplete_maps_to_length() {
+        // status: "incomplete" with reason max_output_tokens is the truncation
+        // signature the orchestrator's length guard keys on.
+        let json = serde_json::json!({
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "output": [{
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "partial"}]
+            }]
+        });
+        let response = parse_openai_responses_response(&json, "openai-responses").unwrap();
+        assert_eq!(response.finish_reason, "length");
+        assert_eq!(response.content.as_deref(), Some("partial"));
+
+        // An incomplete status without details also maps to length; an
+        // unrelated incomplete reason is preserved verbatim.
+        let json = serde_json::json!({
+            "status": "incomplete",
+            "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "x"}]}]
+        });
+        assert_eq!(
+            parse_openai_responses_response(&json, "openai-responses")
+                .unwrap()
+                .finish_reason,
+            "length"
+        );
+        let json = serde_json::json!({
+            "status": "incomplete",
+            "incomplete_details": {"reason": "content_filter"},
+            "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "x"}]}]
+        });
+        assert_eq!(
+            parse_openai_responses_response(&json, "openai-responses")
+                .unwrap()
+                .finish_reason,
+            "content_filter"
+        );
+    }
+
+    #[test]
+    fn parse_responses_missing_or_empty_output_is_a_provider_error() {
+        for json in [
+            serde_json::json!({"status": "completed"}),
+            serde_json::json!({"status": "completed", "output": []}),
+            serde_json::json!({"status": "completed", "output": "not-an-array"}),
+        ] {
+            let err = parse_openai_responses_response(&json, "openai-responses").unwrap_err();
+            match err {
+                AiError::Provider { provider, message } => {
+                    assert_eq!(provider, "openai-responses");
+                    assert!(message.contains("output"), "unexpected message: {message}");
+                }
+                other => panic!("expected AiError::Provider, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn parse_responses_usage_handles_null_details_and_missing_usage() {
+        // The school proxy returns `input_tokens_details: null` on some
+        // models; cached tokens fall back to the chat-completions cache
+        // fields, and an absent usage object yields zero rather than a panic.
+        let json = serde_json::json!({
+            "status": "completed",
+            "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}],
+            "usage": {
+                "input_tokens": 30,
+                "output_tokens": 9,
+                "input_tokens_details": null,
+                "prompt_tokens_details": {"cached_tokens": 11}
+            }
+        });
+        let response = parse_openai_responses_response(&json, "openai-responses").unwrap();
+        assert_eq!(response.usage.prompt_tokens, 30);
+        assert_eq!(response.usage.completion_tokens, 9);
+        assert_eq!(response.usage.cache_read_tokens, 11);
+
+        let json = serde_json::json!({
+            "status": "completed",
+            "output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}]
+        });
+        let response = parse_openai_responses_response(&json, "openai-responses").unwrap();
+        assert_eq!(response.usage.prompt_tokens, 0);
+        assert_eq!(response.usage.completion_tokens, 0);
+        assert_eq!(response.usage.cache_read_tokens, 0);
+    }
+
+    #[test]
+    fn parse_responses_ignores_reasoning_and_unknown_output_items() {
+        // Reasoning output items (type "reasoning") are not text and must not
+        // leak into `content`; only `output_text` parts do.
+        let json = serde_json::json!({
+            "status": "completed",
+            "output": [
+                {"type": "reasoning", "id": "rs_1", "summary": []},
+                {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "answer"}]}
+            ]
+        });
+        let response = parse_openai_responses_response(&json, "openai-responses").unwrap();
+        assert_eq!(response.content.as_deref(), Some("answer"));
+        assert!(response.reasoning_content.is_none());
+        assert_eq!(response.finish_reason, "stop");
+    }
+
+    #[test]
+    fn parse_responses_message_content_as_plain_string_is_text() {
+        // Some gateways collapse `content` to a bare string.
+        let json = serde_json::json!({
+            "status": "completed",
+            "output": [{"type": "message", "role": "assistant", "content": "plain reply"}]
+        });
+        let response = parse_openai_responses_response(&json, "openai-responses").unwrap();
+        assert_eq!(response.content.as_deref(), Some("plain reply"));
     }
 
     #[test]

@@ -203,7 +203,11 @@ fn provider_candidates_for(
     {
         push_unique(&mut candidates, claude);
     }
-    if config.provider != "openai"
+    // OpenAI-family protocols share one credential (OPENAI_API_KEY): a
+    // runtime configured for either protocol must not append an
+    // env-discovered candidate that speaks the other protocol to the same
+    // endpoint/key (issue #1888).
+    if !is_openai_family_provider(&config.provider)
         && let Ok(openai) = AiProviderRegistry::create_openai_from_env()
     {
         push_unique(&mut candidates, openai);
@@ -229,6 +233,14 @@ fn provider_candidates_for(
 /// a phantom localhost candidate.
 fn ollama_host_opt_in(value: Option<&str>) -> bool {
     oxo_flow_ai::provider::env_value_is_set(value)
+}
+
+/// Whether `provider` names either OpenAI-family protocol (`openai` =
+/// Chat Completions, `openai-responses` = Responses API). Both read the
+/// same `OPENAI_API_KEY` / `OPENAI_BASE_URL` variables, so env discovery
+/// must not append the other protocol as a fallback candidate.
+fn is_openai_family_provider(provider: &str) -> bool {
+    provider.eq_ignore_ascii_case("openai") || provider.eq_ignore_ascii_case("openai-responses")
 }
 
 /// Whether a translate request could possibly run: the acting user's
@@ -1030,6 +1042,22 @@ mod tests {
         assert!(!ollama_host_opt_in(Some("")));
         assert!(!ollama_host_opt_in(Some(" \t ")));
         assert!(ollama_host_opt_in(Some("http://localhost:11434")));
+    }
+
+    #[test]
+    fn openai_family_check_covers_both_wire_protocols() {
+        // The env-discovered Chat Completions candidate is suppressed for
+        // both OpenAI-family providers so a Responses runtime never falls
+        // back to a Chat Completions request on the same key/endpoint.
+        assert!(is_openai_family_provider("openai"));
+        assert!(is_openai_family_provider("OpenAI"));
+        assert!(is_openai_family_provider("openai-responses"));
+        assert!(is_openai_family_provider("OpenAI-Responses"));
+        assert!(!is_openai_family_provider("claude"));
+        assert!(!is_openai_family_provider("deepseek"));
+        assert!(!is_openai_family_provider("ollama"));
+        assert!(!is_openai_family_provider("disabled"));
+        assert!(!is_openai_family_provider(""));
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
     [阅读英文原文](https://oxo-flow-docs.invalid/latest/reference/ai-cli/)
 
-oxo-flow 可使用 AI（DeepSeek、Claude、OpenAI 或 Ollama）帮助创建、验证和修复生信工作流。AI 是**可选的**——除非显式启用，否则不运行 AI 代码。
+oxo-flow 可使用 AI（DeepSeek、Claude、OpenAI Chat Completions、OpenAI Responses 或 Ollama）帮助创建、验证和修复生信工作流。AI 是**可选的**——除非显式启用，否则不运行 AI 代码。
 
 > **设计原则**：增加一行配置，AI 在所有适用命令上自动激活。
 
@@ -15,7 +15,9 @@ oxo-flow 可使用 AI（DeepSeek、Claude、OpenAI 或 Ollama）帮助创建、�
 
 ### 1. 配置 AI 提供方 {#1-configure-your-ai-provider}
 
-oxo-flow 支持任何提供 OpenAI 兼容或 Anthropic 兼容 API 的 AI 提供方。通过环境变量设置提供方和 API 密钥：
+oxo-flow 支持任何提供 OpenAI 兼容或 Anthropic 兼容 API 的 AI 提供方。
+线格式协议取决于提供方类型：**Chat Completions**（`openai`，也用于 DeepSeek、Groq、Azure、Together）POST 到 `/chat/completions`；**Responses API**（`openai-responses`）POST 到 `/responses`；**Claude Messages**（`claude`）即 Anthropic Messages API，包括 Anthropic 兼容的第三方端点。
+通过环境变量设置提供方和 API 密钥：
 
 ```bash
 # DeepSeek (OpenAI-compatible)
@@ -28,6 +30,10 @@ export ANTHROPIC_AUTH_TOKEN="sk-ant-<YOUR-KEY>"
 
 # OpenAI
 export OXO_FLOW_AI_PROVIDER=openai
+export OPENAI_API_KEY="sk-<YOUR-KEY>"
+
+# OpenAI Responses API (POST /responses)
+export OXO_FLOW_AI_PROVIDER=openai-responses
 export OPENAI_API_KEY="sk-<YOUR-KEY>"
 
 # Any OpenAI-compatible service (Groq, Together, Azure, Fireworks, etc.)
@@ -51,6 +57,8 @@ export OXO_FLOW_AI_MODEL="llama3"
 # (openai-compatible), oxo-flow auto-detects the provider — no extra
 # variables needed. See "Environment Variables" below for the exact rules.
 ```
+
+`openai` 与 `openai-responses` 是共享 `OPENAI_*` 环境变量家族（`OPENAI_API_KEY`、`OPENAI_BASE_URL`、`OPENAI_MODEL`）的两种不同提供方类型，但线格式协议不同：`openai` 是 Chat Completions，`openai-responses` 是 Responses API。端点规范化绝不会把一种协议改写为另一种——`openai` 拒绝以 `/responses` 结尾的 URL 并给出指向 `openai-responses` 的错误，`openai-responses` 拒绝以 `/chat/completions` 结尾的 URL——且 `openai-responses` 仅显式选择（绝不自动检测）。
 
 首次使用后配置持久化到 `~/.oxo-flow/ai_config.json`（设置 `OXO_FLOW_AI_CONFIG` 时使用其指定文件）。
 
@@ -251,6 +259,29 @@ oxo-flow ai explain workflow.oxoflow --json       # machine-readable output
 - **测试离线重放**：scripted 提供方通过真实代码路径重放序列化 completion（工具调用、错误、延迟），CI 无需 API 密钥覆盖多轮工具调用和错误恢复。
 - **Ollama 工具调用被解析而非丢弃**：后端呈现模型 `tool_calls`（按位置合成 id，接受对象或字符串参数），将 `prompt_eval_count`/`eval_count` 映射为 token 用量，并以原生请求形状回显助手工具调用和 `tool` 角色结果。支持仍因模型/守护进程版本而异，因此 Ollama 配非空工具注册表的编排运行会记录一次性警告。
 
+### OpenAI Responses API 提供方（`openai-responses`） {#openai-responses-api-provider-openai-responses}
+
+`openai-responses` 提供方在与其他后端相同的 `AiProvider` 接口后实现 OpenAI Responses 线格式协议
+（`POST <base>/responses`），因此 `ai`、`ai test`、`ai setup`、`template --ai` 以及 Web
+AI 界面都接受它：
+
+- **请求映射**：`model`；系统消息成为顶层 `instructions` 字段；用户/助手轮次成为 `input`
+  项（字符串、每个先前助手工具调用对应一个 `function_call` 项、每个工具结果对应一个
+  `function_call_output` 项）；工具定义是扁平的 `{type: "function", name, description, parameters}`
+  对象，存在工具时带 `tool_choice: "auto"`；`max_output_tokens` 遵循与聊天后端相同的
+  仅显式 `OXO_FLOW_AI_MAX_TOKENS` / 上下文钳制契约；设置后发送 `temperature`。绝不发送
+  仅聊天字段（`messages`、`tool_call_id`、嵌套 `function` 包装）。
+- **响应解析**：文本是 `output[]` 中 `message` 项里每个 `output_text` 内容片段的拼接；
+  `function_call` 输出项成为工具调用（`call_id` 是工具调用 id，参数经
+  `parse_tool_calls_strict` 传递）；`input_tokens`/`output_tokens` 映射为
+  `prompt_tokens`/`completion_tokens`，`input_tokens_details.cached_tokens` 映射为
+  `cache_read_tokens`；`status: "incomplete"` 且原因为 `max_output_tokens` 时映射为完成原因
+  `length`，使编排器的截断守卫触发；缺失或空的 `output` 数组是明确的提供方错误。
+- **传输**：与 Chat Completions 后端相同的 HTTP 客户端、`Authorization: Bearer` 头、
+  重试/退避、超时、`Retry-After` 和脱敏错误分类。端点规范化保留 `/responses` URL，
+  对带版本段的基础地址追加 `/responses`（`.../v1` → `.../v1/responses`），对裸主机追加
+  `/v1/responses`。
+
 ### Web translate 提供方回退 {#web-translate-provider-fallback}
 
 `POST /api/ai/translate` 是唯一具有跨提供方回退链的界面（CLI 和 Web chat 只解析一个提供方）。默认 `auto` 依次尝试：操作用户提供方、配置的运行时提供方、环境发现的 Claude/OpenAI/Ollama——同一凭据耗尽时仍能翻译意图的链。响应可归属：顶层 `provider`、`model`、`fallback_used` 和 `attempts[]`（`{provider, model, success, reason}`）说明具体哪个后端生成流水线及此前失败原因（缓存命中返回原归属）。每次回退记录含 from/to 提供方、模型和先前失败的警告。链耗尽时结构化 `400 AI_TRANSLATE_ERROR` 指明最后提供方/模型和编排原因（如 `Agent exceeded max rounds (10)`）。提供方超时的 `504 AI_TIMEOUT` `detail` 指明最后尝试提供方；整条路由预算到期返回通用 504 detail（最后尝试尚未可知时丢弃链 future）。
@@ -351,13 +382,13 @@ or run 'oxo-flow ai setup' to save one
 
 | 变量 | 说明 | 默认 |
 |---|---|---|
-| `OXO_FLOW_AI_PROVIDER` | 提供方：`deepseek`、`claude`、`openai`、`ollama` 或 `disabled`。显式 `disabled` 被固定：优先于保存配置；Web 服务端拒绝仅运行时 AI 配置端点（`409 AI_DISABLED_BY_ENV`），保存持久设置但不应用（`applied_to_runtime: false`），连通测试返回 `disabled` 且不拨号 | 未设置：从凭据自动检测；均无法解析时才 `disabled` |
+| `OXO_FLOW_AI_PROVIDER` | 提供方：`deepseek`、`claude`、`openai`、`openai-responses`、`ollama` 或 `disabled`。`openai` 使用 Chat Completions（`/chat/completions`）；`openai-responses` 使用 OpenAI Responses API（`/responses`）且仅显式选择——绝不自动检测。显式 `disabled` 被固定：优先于保存配置；Web 服务端拒绝仅运行时 AI 配置端点（`409 AI_DISABLED_BY_ENV`），保存持久设置但不应用（`applied_to_runtime: false`），连通测试返回 `disabled` 且不拨号 | 未设置：从凭据自动检测；均无法解析时才 `disabled` |
 | `OXO_FLOW_AI_API_KEY` | 通用 API 密钥（所有提供方回退） | — |
 | `OXO_FLOW_AI_API_URL` | 自定义 API 端点 URL。空值或纯空白视为未设置，采用提供方默认值（issue #1700） | （提供方默认） |
 | `OXO_FLOW_AI_MODEL` | 模型名称覆盖。空值或纯空白视为未设置，采用提供方默认值（issue #1700） | （提供方默认） |
 | `OXO_FLOW_AI_CONFIG` | 显式 AI 配置文件路径，读写均使用。设置即权威：跳过旧版 `~/.config/oxo-flow/ai_config.json` 迁移回退，重定向进程不会读写 `$HOME` 文件。空值忽略；相对路径锚定进程 cwd，保存时创建父目录。源自 Web 的重配置只持久化采样 `temperature` 字段，绝不写入或清空 `provider`/`api_url`/`model`/`api_key`（issue #1785）。测试和 CI 的隔离开关（某 Web 集成测试曾覆盖运营者真实配置） | `$HOME/.oxo-flow/ai_config.json` |
 | `OXO_FLOW_AI_SESSION_DIR` | AI 会话归档目录（CLI AI 命令及 Web chat/translate 代理循环）。空 = 未设置。测试和 CI 指向 scratch 目录，避免归档落入运营者真实归档 | 存在项目本地 `.oxo-flow` 时为 `<cwd>/.oxo-flow/ai_sessions`，否则 `$HOME/.oxo-flow/ai_sessions` |
-| `OXO_FLOW_AI_MAX_TOKENS` | 输出 token 上限。Anthropic Messages 后端始终发送；为推理块计入 `max_tokens` 的思考型后端校准（如 Anthropic 兼容端点后的 DeepSeek/GLM）——旧 4096 默认在产生文字前截断。OpenAI 兼容请求仅在显式设置时以 `max_tokens` 发送（未设置则省略，用端点默认；无效值警告一次并继续省略）。字段刻意用 `max_tokens`——所有测试网关接受的形状；要求 `max_completion_tokens` 的端点（部分 OpenAI 推理模型）不自动映射，那里应保持未设置。Ollama 忽略 | `16384`（Claude）/ 未设置（OpenAI 兼容） |
+| `OXO_FLOW_AI_MAX_TOKENS` | 输出 token 上限。Anthropic Messages 后端始终发送；为推理块计入 `max_tokens` 的思考型后端校准（如 Anthropic 兼容端点后的 DeepSeek/GLM）——旧 4096 默认在产生文字前截断。OpenAI 兼容请求仅在显式设置时以 `max_tokens` 发送（未设置则省略，用端点默认；无效值警告一次并继续省略）。字段刻意用 `max_tokens`——所有测试网关接受的形状；要求 `max_completion_tokens` 的端点（部分 OpenAI 推理模型）不自动映射，那里应保持未设置。`openai-responses` 后端遵循相同的仅显式契约，使用 Responses API 自己的字段名 `max_output_tokens`。Ollama 忽略 | `16384`（Claude）/ 未设置（OpenAI 兼容，含 `openai-responses`） |
 | `OXO_FLOW_AI_CONTEXT_TOKENS` | 为代理较小模型的第三方代理声明上下文窗口（如 `131072`）。共享估算/钳制在发送输出预算前从窗口扣除估算输入（1.5× 安全系数 + 4096 token 余量，下限 1024）。Claude 后端始终应用；OpenAI 兼容仅在显式设置 `OXO_FLOW_AI_MAX_TOKENS` 时应用。未设置 = 不钳制（真实 Anthropic 模型在服务端确定窗口）。Ollama 忽略 | 未设置 |
 | `OXO_FLOW_AI_FALLBACK` | Web `POST /api/ai/translate` 提供方回退策略：`auto` 保留链（操作用户 → 配置运行时 → 环境发现 Claude/OpenAI/Ollama）并每次回退警告；`disabled` 限制为首个可用提供方（操作用户的，否则运行时），提供方固定不能花其他凭据。无法识别的值警告并保持 `auto`。不影响 CLI 或 Web chat | `auto` |
 | `OXO_FLOW_AI_TIMEOUT_SECS` | AI 提供方调用单次请求超时。一次运营观察中某 Anthropic 兼容端点后的 GLM 思考轮耗时 145 秒，被旧 120 秒默认中途杀死——这是证明默认值的单提供方/单主机观察，**不是基准**。慢端点应同时提高它与 `OXO_FLOW_AI_MAX_TOKENS`。也限制非流式 Web AI JSON 路由（`/api/chat/send/json`、`/api/ai/translate`、`/api/ai/explain`、`/api/ai/interpret`、`/api/ai/optimize`）总预算，到期返回 `504 AI_TIMEOUT`——路由预算比提供方超时低 1 秒，超时类提供方错误映射同一 504 | `300` |
@@ -368,15 +399,15 @@ or run 'oxo-flow ai setup' to save one
 | `CLAUDE_API_KEY` | `ANTHROPIC_AUTH_TOKEN` 别名 | — |
 | `ANTHROPIC_MODEL` | Claude 模型覆盖 | `claude-sonnet-4-20250514` |
 | `ANTHROPIC_BASE_URL` | 自定义 Anthropic 端点 | `https://api.anthropic.com/v1/messages` |
-| `OPENAI_API_KEY` | OpenAI 兼容 API 密钥 | — |
-| `OPENAI_MODEL` | OpenAI 模型覆盖 | `gpt-4o` |
-| `OPENAI_BASE_URL` | 自定义 OpenAI 兼容端点 | `https://api.openai.com/v1/chat/completions` |
+| `OPENAI_API_KEY` | OpenAI API 密钥（`openai` 与 `openai-responses` 共享） | — |
+| `OPENAI_MODEL` | OpenAI 模型覆盖（`openai` 与 `openai-responses` 共享） | `gpt-4o` |
+| `OPENAI_BASE_URL` | 自定义 OpenAI 家族端点：所选协议的基础或完整端点——Chat Completions（`openai`）追加 `/chat/completions`，Responses API（`openai-responses`）追加 `/responses` | `https://api.openai.com/v1/chat/completions`（`openai`）/ `https://api.openai.com/v1/responses`（`openai-responses`） |
 | `OLLAMA_HOST` | Ollama 服务端地址（显式 opt-in——无需密钥）；规范化仅检查 URL 路径，包含 `chat` 或 `v1` 的主机名不会被误判为路由 | —（未设置 = 不检测；裸主机规范化为 `<host>/api/chat`） |
 | `OLLAMA_MODEL` | Ollama 模型覆盖 | `llama3` |
 
-端点规范化仅检查 URL 路径（绝不检查主机名），并将查询字符串或片段保留在追加后缀之后：Claude 追加 `/v1/messages`；OpenAI/DeepSeek 在带版本段的路径后追加 `/chat/completions`（否则追加 `/v1/chat/completions`）；Ollama 追加 `/api/chat`。
+端点规范化仅检查 URL 路径（绝不检查主机名），并将查询字符串或片段保留在追加后缀之后：Claude 追加 `/v1/messages`；OpenAI/DeepSeek 在带版本段的路径后追加 `/chat/completions`（否则追加 `/v1/chat/completions`）；`openai-responses` 保留以 `/responses` 结尾的路径，对带版本的路径追加 `/responses`（否则追加 `/v1/responses`）；Ollama 追加 `/api/chat`。两种 OpenAI 协议绝不互相改写：`openai` 拒绝以 `/responses` 结尾的 URL，给出指明 `openai-responses` 的配置错误；`openai-responses` 拒绝以 `/chat/completions` 结尾的 URL，给出指明 `openai` 的错误。
 
-**零配置自动检测**：`OXO_FLOW_AI_PROVIDER` 未设置（或为空）且无保存配置时，严格按以下顺序查找标准凭据——`ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY` / `CLAUDE_API_KEY` → claude，`OPENAI_API_KEY` → openai，`DEEPSEEK_API_KEY` → deepseek，`OLLAMA_HOST` → ollama。仅导出 `ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_BASE_URL` + `ANTHROPIC_MODEL` 的网关无需任何 oxo-flow 专属配置。显式 `OXO_FLOW_AI_PROVIDER`（含 `disabled`）始终优先；保存的 Settings 配置优先于自动检测；设置提供方但无任何凭据时解析为 disabled，而非发起注定失败请求；纯空白凭据视为缺失。
+**零配置自动检测**：`OXO_FLOW_AI_PROVIDER` 未设置（或为空）且无保存配置时，严格按以下顺序查找标准凭据——`ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY` / `CLAUDE_API_KEY` → claude，`OPENAI_API_KEY` → openai，`DEEPSEEK_API_KEY` → deepseek，`OLLAMA_HOST` → ollama。仅 `OPENAI_API_KEY` 始终选择 Chat Completions 协议；Responses API 绝不自动检测——需显式选择 `openai-responses`（`OXO_FLOW_AI_PROVIDER`、保存配置、平台配置或 Settings）。仅导出 `ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_BASE_URL` + `ANTHROPIC_MODEL` 的网关无需任何 oxo-flow 专属配置。显式 `OXO_FLOW_AI_PROVIDER`（含 `disabled`）始终优先；保存的 Settings 配置优先于自动检测；设置提供方但无任何凭据时解析为 disabled，而非发起注定失败请求；纯空白凭据视为缺失。
 
 ---
 
@@ -444,7 +475,7 @@ token 效率：内嵌数据**绝不整体加入 LLM 上下文**。只注入按�
 
 - **`scripted` 测试后端不能安装到生产。** 构造函数仅在测试构建（`cfg(test)`）或 `test-scripted` Cargo feature（仅 dev-dependencies）下存在，真实服务端绝不能运行 stub 提供方——浏览器测试中的 `Rate limited by scripted` 归档来自单测写入真实归档，该路径现已关闭。
 
-`prompt_tokens` 是**完整提示词账单**：支持缓存的 Anthropic 兼容端点包括 `cache_read_tokens`（来自提供方提示缓存）和 `cache_creation_tokens`（写入缓存）；DeepSeek 原生和 OpenAI 兼容端点以各自形状（分别为 `prompt_cache_hit_tokens` 和 `prompt_tokens_details.cached_tokens`）报告相同拆分，折叠进 `cache_read_tokens`——DeepSeek 无缓存写计数，因此 `cache_creation_tokens` 保持 0）。跨提供方 token 总量可比较，同时保留缓存拆分用于成本估算——缓存读取账单低于输入费率，缓存写入高于输入费率。缓存记账引入前写入的会话只有两个基础计数，仍可不变加载。
+`prompt_tokens` 是**完整提示词账单**：支持缓存的 Anthropic 兼容端点包括 `cache_read_tokens`（来自提供方提示缓存）和 `cache_creation_tokens`（写入缓存）；DeepSeek 原生和 OpenAI 兼容端点以各自形状（分别为 `prompt_cache_hit_tokens` 和 `prompt_tokens_details.cached_tokens`）报告相同拆分，折叠进 `cache_read_tokens`——DeepSeek 无缓存写计数，因此 `cache_creation_tokens` 保持 0）。Responses API 在 `input_tokens_details.cached_tokens` 下报告相同的 OpenAI 缓存计数，其 `input_tokens`/`output_tokens` 映射为 `prompt_tokens`/`completion_tokens`。跨提供方 token 总量可比较，同时保留缓存拆分用于成本估算——缓存读取账单低于输入费率，缓存写入高于输入费率。缓存记账引入前写入的会话只有两个基础计数，仍可不变加载。
 
 ---
 
@@ -454,6 +485,7 @@ token 效率：内嵌数据**绝不整体加入 LLM 上下文**。只注入按�
 |---|---|---|---|---|
 | DeepSeek | DeepSeek v4-pro、DeepSeek v4-flash | 输入约 $0.14–$0.28，输出约 $0.55–$1.10 | 高 | API 密钥（`DEEPSEEK_API_KEY`） |
 | OpenAI 兼容 | Groq LLaMA、Together、Azure | 不定 | 高 | API 密钥 |
+| OpenAI Responses | GPT-4o 及其他支持 Responses 的 `/responses` 模型 | 不定 | 高 | API 密钥（`OPENAI_API_KEY`；显式 `openai-responses`） |
 | Anthropic 兼容 | Claude Sonnet 4 | 不定（输入 $3–$15） | 最佳 | API 密钥 |
 | 本地 | Ollama（llama3、mistral 等） | 免费 | 中等 | 本地安装 |
 
@@ -619,6 +651,7 @@ echo $OXO_FLOW_AI_PROVIDER     # Should not be empty or "disabled"
 export OXO_FLOW_AI_PROVIDER=<provider>
 # then the matching credential:
 #   deepseek → DEEPSEEK_API_KEY, openai → OPENAI_API_KEY,
+#   openai-responses → OPENAI_API_KEY,
 #   claude → ANTHROPIC_AUTH_TOKEN, ollama → OLLAMA_HOST (no key)
 ```
 

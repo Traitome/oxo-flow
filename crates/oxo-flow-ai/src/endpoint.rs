@@ -1,12 +1,12 @@
 //! Provider endpoint URL normalization (issue #1747).
 //!
-//! The Claude, OpenAI-compatible, and Ollama backends each complete a
-//! user-supplied base URL to their chat route. Deciding whether a URL
-//! already carries the route must inspect only its PATH: matching raw
-//! substrings over the whole string let the scheme/authority satisfy the
-//! check (`http://chat.local:11434` contains `/chat` in `//chat.local`,
-//! `http://v1-gateway.local` contains `/v1`, …) and rewrote correct
-//! endpoints to wrong ones.
+//! The Claude, OpenAI-compatible (Chat Completions and Responses), and
+//! Ollama backends each complete a user-supplied base URL to their route.
+//! Deciding whether a URL already carries the route must inspect only its
+//! PATH: matching raw substrings over the whole string let the
+//! scheme/authority satisfy the check (`http://chat.local:11434` contains
+//! `/chat` in `//chat.local`, `http://api.responses.example` contains
+//! `/responses`, …) and rewrote correct endpoints to wrong ones.
 //!
 //! Every helper here splits the URL into `(authority prefix, path,
 //! query/fragment tail)` and rebuilds it with the tail preserved verbatim
@@ -64,19 +64,34 @@ fn is_versioned_segment(segment: &str) -> bool {
     matches!(chars.next(), Some('v')) && chars.next().is_some_and(|c| c.is_ascii_digit())
 }
 
-/// An OpenAI-compatible endpoint: keep URLs whose path already ends with
-/// `/chat/completions`; a path carrying an exact `v1` segment gains
-/// `/chat/completions`; a path carrying another versioned segment (`v4`,
-/// `v1beta`, …) gains `/chat/completions` with the versioned-root
-/// warning; everything else gains the full `/v1/chat/completions` route.
-pub(crate) fn normalize_openai_url(url: &str) -> String {
+/// An OpenAI-compatible Chat Completions endpoint: keep URLs whose path
+/// already ends with `/chat/completions`; a path carrying an exact `v1`
+/// segment gains `/chat/completions`; a path carrying another versioned
+/// segment (`v4`, `v1beta`, …) gains `/chat/completions` with the
+/// versioned-root warning; everything else gains the full
+/// `/v1/chat/completions` route.
+///
+/// A URL whose path already ends with `/responses` is REJECTED instead of
+/// being rewritten into `/v1/responses/chat/completions` (issue #1888): the
+/// Responses API is a different wire protocol served by the
+/// `openai-responses` provider, and silently appending a chat route produced
+/// a guaranteed 404 against `/v1/responses`.
+pub(crate) fn normalize_openai_url(url: &str) -> Result<String, String> {
     let (_, path, _) = split_url(url);
     let path = path.trim_end_matches('/');
+    if path.ends_with("/responses") {
+        return Err(format!(
+            "OpenAI-compatible API URL '{url}' ends with '/responses', which is the OpenAI \
+             Responses API, not Chat Completions. Set OXO_FLOW_AI_PROVIDER=openai-responses \
+             (provider 'openai-responses' in Settings / config) to use the Responses API, \
+             or point the 'openai' provider at a '/v1' base or a '/chat/completions' endpoint"
+        ));
+    }
     if path.ends_with("/chat/completions") {
-        return url.to_string();
+        return Ok(url.to_string());
     }
     if path_segments(path).any(|segment| segment == "v1") {
-        return append_path_suffix(url, "/chat/completions");
+        return Ok(append_path_suffix(url, "/chat/completions"));
     }
     if path_segments(path).any(is_versioned_segment) {
         // A versioned base that is not /v1 (GLM's /api/paas/v4, /v3, …)
@@ -91,9 +106,50 @@ pub(crate) fn normalize_openai_url(url: &str) -> String {
             url,
             final_url
         );
-        return final_url;
+        return Ok(final_url);
     }
-    append_path_suffix(url, "/v1/chat/completions")
+    Ok(append_path_suffix(url, "/v1/chat/completions"))
+}
+
+/// An OpenAI Responses API endpoint (issue #1888): keep URLs whose path
+/// already ends with `/responses`; a path carrying an exact `v1` segment
+/// gains `/responses`; a path carrying another versioned segment (`v4`,
+/// `v1beta`, …) gains `/responses` with the versioned-root warning;
+/// everything else (bare host or a non-versioned subpath) gains the full
+/// `/v1/responses` route.
+///
+/// A URL whose path already ends with `/chat/completions` is REJECTED with
+/// an actionable error instead of being rewritten into
+/// `/chat/completions/responses`: that endpoint speaks the Chat Completions
+/// protocol, which is the `openai` provider's job.
+pub(crate) fn normalize_openai_responses_url(url: &str) -> Result<String, String> {
+    let (_, path, _) = split_url(url);
+    let path = path.trim_end_matches('/');
+    if path.ends_with("/chat/completions") {
+        return Err(format!(
+            "OpenAI Responses API URL '{url}' ends with '/chat/completions', which is the \
+             OpenAI Chat Completions API, not the Responses API. Use the 'openai' provider \
+             for Chat Completions, or point 'openai-responses' at a '/v1' base or a \
+             '/responses' endpoint"
+        ));
+    }
+    if path.ends_with("/responses") {
+        return Ok(url.to_string());
+    }
+    if path_segments(path).any(|segment| segment == "v1") {
+        return Ok(append_path_suffix(url, "/responses"));
+    }
+    if path_segments(path).any(is_versioned_segment) {
+        let final_url = append_path_suffix(url, "/responses");
+        tracing::warn!(
+            "OpenAI Responses API URL '{}' looks versioned but not /v1 — \
+             using '{}' as-is",
+            url,
+            final_url
+        );
+        return Ok(final_url);
+    }
+    Ok(append_path_suffix(url, "/v1/responses"))
 }
 
 /// An Ollama endpoint: keep URLs whose path carries a `chat` segment
@@ -160,5 +216,192 @@ mod tests {
         let (prefix, path, _) = split_url("http://v1-gateway.local:8000");
         assert_eq!(prefix, "http://v1-gateway.local:8000");
         assert_eq!(path, "");
+    }
+
+    #[test]
+    fn openai_chat_normalizer_appends_the_chat_route() {
+        let cases: &[(&str, &str)] = &[
+            (
+                "https://api.openai.com/v1",
+                "https://api.openai.com/v1/chat/completions",
+            ),
+            (
+                "https://api.openai.com/v1/",
+                "https://api.openai.com/v1/chat/completions",
+            ),
+            (
+                "https://api.openai.com",
+                "https://api.openai.com/v1/chat/completions",
+            ),
+            (
+                "https://gw.example/v1beta",
+                "https://gw.example/v1beta/chat/completions",
+            ),
+            (
+                "https://gw.example/openai/v1",
+                "https://gw.example/openai/v1/chat/completions",
+            ),
+            (
+                "https://api.openai.com/v1/chat/completions",
+                "https://api.openai.com/v1/chat/completions",
+            ),
+            ("http://h/v1?x=1", "http://h/v1/chat/completions?x=1"),
+            // Issue #1747 regression: the hostname is authority text, not a
+            // route, so a "responses"-looking host never triggers rejection.
+            (
+                "http://api.responses.example",
+                "http://api.responses.example/v1/chat/completions",
+            ),
+            (
+                "http://v1-gateway.local:8000",
+                "http://v1-gateway.local:8000/v1/chat/completions",
+            ),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                normalize_openai_url(input).as_deref(),
+                Ok(*expected),
+                "input {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn openai_chat_normalizer_rejects_a_responses_endpoint() {
+        for input in [
+            "https://api.openai.com/v1/responses",
+            "https://api.openai.com/v1/responses/",
+            "https://gateway.example/openai/v1/responses?x=1",
+        ] {
+            let err = normalize_openai_url(input).expect_err("a /responses URL must be rejected");
+            assert!(err.contains(input), "error names the offending URL: {err}");
+            assert!(
+                err.contains("openai-responses"),
+                "error names the provider: {err}"
+            );
+            assert!(
+                !err.contains("/responses/chat/completions"),
+                "error must not suggest the old rewritten path: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn openai_responses_normalizer_appends_or_keeps_the_responses_route() {
+        let cases: &[(&str, &str)] = &[
+            // Complete endpoint passes through (trailing slash included).
+            (
+                "https://api.openai.com/v1/responses",
+                "https://api.openai.com/v1/responses",
+            ),
+            (
+                "https://api.openai.com/v1/responses/",
+                "https://api.openai.com/v1/responses/",
+            ),
+            // A `/v1` base gains only `/responses`.
+            ("http://127.0.0.1:9/v1", "http://127.0.0.1:9/v1/responses"),
+            ("https://gw.example/v1/", "https://gw.example/v1/responses"),
+            (
+                "https://gw.example/openai/v1",
+                "https://gw.example/openai/v1/responses",
+            ),
+            // A bare host or a non-versioned subpath gains `/v1/responses`.
+            (
+                "https://api.openai.com",
+                "https://api.openai.com/v1/responses",
+            ),
+            (
+                "http://responses-gateway.local:8000",
+                "http://responses-gateway.local:8000/v1/responses",
+            ),
+            (
+                "https://gw.example/gateway",
+                "https://gw.example/gateway/v1/responses",
+            ),
+            // Non-v1 versioned bases gain only `/responses`.
+            (
+                "https://gw.example/v1beta",
+                "https://gw.example/v1beta/responses",
+            ),
+            (
+                "https://open.bigmodel.cn/api/paas/v4",
+                "https://open.bigmodel.cn/api/paas/v4/responses",
+            ),
+            // Query strings survive verbatim after the appended suffix.
+            ("http://h/v1?x=1", "http://h/v1/responses?x=1"),
+            ("http://h/v1/responses?x=1", "http://h/v1/responses?x=1"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                normalize_openai_responses_url(input).as_deref(),
+                Ok(*expected),
+                "input {input}"
+            );
+        }
+    }
+
+    #[test]
+    fn openai_responses_normalizer_rejects_a_chat_completions_endpoint() {
+        for input in [
+            "https://api.openai.com/v1/chat/completions",
+            "https://api.openai.com/v1/chat/completions/",
+            "http://h/v1/chat/completions?x=1",
+        ] {
+            let err = normalize_openai_responses_url(input)
+                .expect_err("a /chat/completions URL must be rejected");
+            assert!(err.contains(input), "error names the offending URL: {err}");
+            assert!(err.contains("openai"), "error names the provider: {err}");
+            assert!(
+                err.contains("'/chat/completions'"),
+                "error names the conflicting route: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn existing_chat_matrix_is_byte_identical_for_non_responses_inputs() {
+        // The Responses support must not change any pre-existing chat URL.
+        let cases: &[(&str, &str)] = &[
+            (
+                "https://api.openai.com/v1/chat/completions",
+                "https://api.openai.com/v1/chat/completions",
+            ),
+            (
+                "http://127.0.0.1:9/v1",
+                "http://127.0.0.1:9/v1/chat/completions",
+            ),
+            (
+                "https://gateway.example.com",
+                "https://gateway.example.com/v1/chat/completions",
+            ),
+            (
+                "http://v1-gateway.local:8000",
+                "http://v1-gateway.local:8000/v1/chat/completions",
+            ),
+            (
+                "https://api.chat.example.cn",
+                "https://api.chat.example.cn/v1/chat/completions",
+            ),
+            (
+                "https://gw.example/v1beta",
+                "https://gw.example/v1beta/chat/completions",
+            ),
+            (
+                "https://open.bigmodel.cn/api/paas/v4",
+                "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            ),
+            (
+                "https://gw.example/chatbot",
+                "https://gw.example/chatbot/v1/chat/completions",
+            ),
+            ("http://h/v1?x=1", "http://h/v1/chat/completions?x=1"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                normalize_openai_url(input).as_deref(),
+                Ok(*expected),
+                "input {input}"
+            );
+        }
     }
 }

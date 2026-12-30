@@ -31,7 +31,9 @@ Process (one harness across all generation surfaces):
      (Bioconda lookup, bioSkills, pipeline graph), and the provider
      fallback chain (the caller's own provider → configured provider →
      env-discovered Claude → OpenAI → Ollama; `OXO_FLOW_AI_FALLBACK=disabled`
-     limits it to the first usable provider)
+     limits it to the first usable provider). A runtime configured for
+     `openai-responses` does not add an env-discovered Chat Completions
+     candidate (both OpenAI-family protocols share `OPENAI_API_KEY`)
   2. Requests fail fast with a structured `AI_NOT_CONFIGURED` error when
      no provider is usable
   3. Template names enter the prompt as hints; keyword matching also
@@ -118,6 +120,14 @@ caller's own provider → configured provider → env-discovered Claude →
 env-discovered OpenAI → Ollama (only when OLLAMA_HOST is set)
 ```
 
+The OpenAI-family protocols are separate provider kinds: `openai` speaks
+Chat Completions, `openai-responses` speaks the Responses API (`/responses`),
+and `claude` speaks the Anthropic Messages API (including
+Anthropic-compatible endpoints). The env-discovered OpenAI candidate is only
+appended when the configured runtime is not already an OpenAI-family
+provider — both read the same `OPENAI_API_KEY` / `OPENAI_BASE_URL` variables,
+so the same credential never gets retried against the other protocol.
+
 **Fallback chain**: there is no shipped default provider. With no explicit
 configuration, the provider resolves through environment credentials →
 config file → auto-detect, and `disabled` is the outcome when nothing
@@ -167,7 +177,7 @@ the deterministic core API implements after human confirmation.
 
 ```bash
 # Set AI provider
-export OXO_FLOW_AI_PROVIDER=claude    # claude | openai | deepseek | ollama
+export OXO_FLOW_AI_PROVIDER=claude    # claude | openai | openai-responses | deepseek | ollama
 export OXO_FLOW_AI_API_KEY=sk-<YOUR-KEY>
 
 # Or via API

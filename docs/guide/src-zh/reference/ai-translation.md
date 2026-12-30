@@ -32,7 +32,9 @@ Process (one harness across all generation surfaces):
      (Bioconda lookup, bioSkills, pipeline graph), and the provider
      fallback chain (the caller's own provider → configured provider →
      env-discovered Claude → OpenAI → Ollama; `OXO_FLOW_AI_FALLBACK=disabled`
-     limits it to the first usable provider)
+     limits it to the first usable provider). A runtime configured for
+     `openai-responses` does not add an env-discovered Chat Completions
+     candidate (both OpenAI-family protocols share `OPENAI_API_KEY`)
   2. Requests fail fast with a structured `AI_NOT_CONFIGURED` error when
      no provider is usable
   3. Template names enter the prompt as hints; keyword matching also
@@ -101,6 +103,8 @@ caller's own provider → configured provider → env-discovered Claude →
 env-discovered OpenAI → Ollama (only when OLLAMA_HOST is set)
 ```
 
+OpenAI 家族协议是相互独立的提供方类型：`openai` 使用 Chat Completions，`openai-responses` 使用 Responses API（`/responses`），`claude` 使用 Anthropic Messages API（包括 Anthropic 兼容端点）。仅当配置的运行时尚不是 OpenAI 家族提供方时才追加环境发现的 OpenAI 候选——两者读取相同的 `OPENAI_API_KEY` / `OPENAI_BASE_URL` 变量，因此同一凭据绝不会被重试到另一种协议。
+
 **回退链**：没有随附默认提供商。未显式配置时，提供商按环境凭据 → 配置文件 → 自动检测解析，无法解析时为 `disabled`。候选只有实际可用时才进入链——调用方提供商可用时入选，运行时提供商已配置时入选，Claude/OpenAI 仅当可从环境发现时入选，Ollama 仅在操作者通过 `OLLAMA_HOST` 选择启用时入选（它是唯一无需凭据的后端，若无条件纳入会把“未配置”变成注定失败的 localhost 连接尝试）。候选链为空时，请求以结构化 `AI_NOT_CONFIGURED` 错误快速失败。无可用密钥的非禁用逐用户行会把链压缩为空（不添加共享层级候选），因此该调用方返回 `AI_NOT_CONFIGURED`，而不是借用共享服务器密钥。所有候选均失败时，请求返回建议最匹配模板名的错误——没有 AI 就不会产出流水线。
 
 **请求去重**：相同意图 + 相同数据特征 → 缓存结果，避免冗余 API 调用。缓存键是结构化的 `(user_id, intent, data_summary)` 元组（绝不是分隔符拼接字符串，字段内容无法伪造其他元组的键，缺失摘要也与字面值不同），且 AI 配置变更时会清空缓存：共享/运行时变更（设置保存、DB 恢复、平台配置层）清空全部条目，用户自己的配置变更清空该用户的条目（issue #1783），因此配置变更后绝不会继续提供变更前生成的流水线。
@@ -126,7 +130,7 @@ AI 服务为**零写入、零执行**。它只能提出变更建议，由确定�
 
 ```bash
 # Set AI provider
-export OXO_FLOW_AI_PROVIDER=claude    # claude | openai | deepseek | ollama
+export OXO_FLOW_AI_PROVIDER=claude    # claude | openai | openai-responses | deepseek | ollama
 export OXO_FLOW_AI_API_KEY=sk-<YOUR-KEY>
 
 # Or via API
