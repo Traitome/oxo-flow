@@ -5918,7 +5918,7 @@
 <ul>
 <li><strong>压缩</strong>——tower-http <code>CompressionLayer</code>（brotli + gzip）。默认谓词跳过 <code>text/event-stream</code>，因此 SSE 端点（<code>/api/events</code>、<code>/api/ai/translate/stream</code>）不压缩流式传输。</li>
 <li><strong>追踪</strong>——<code>TraceLayer</code> 为每请求发出 INFO <code>http.request</code> span 和完成日志（状态、延迟）；<code>/api/health</code> 使用 DEBUG，因为仪表板每 30 秒轮询（<code>Layout.tsx</code> 中 <code>STATUS_POLL_MS</code>）。</li>
-<li><strong>CORS → 限流 → 安全头 → 许可证头</strong>——限流器位于 <code>Extension</code> 层内，以便看到共享限流状态。</li>
+<li><strong>CORS → 限流 → 安全头 → 许可证头</strong>——限流器位于 <code>Extension</code> 层内，以便看到共享限流状态。它先按请求路径门控：仅 <code>/api</code> 路径计数（<code>base_path</code> 挂载下为剥离前缀后的路径），因此 SPA 外壳、<code>/assets/...</code> 与静态文件完全绕过它，绝不消耗预算（issue #1887）。</li>
 </ul>
 <p>静态服务与缓存：</p>
 <ul>
@@ -5933,7 +5933,7 @@
 </ul>
 <p>限流与 SSE：</p>
 <ul>
-<li>限流器为滑动窗口（默认 100 请求/60 秒），按客户端 IP 计数：默认使用传输层对端地址（可伪造的 <code>X-Forwarded-For</code>/<code>X-Real-IP</code> 头被忽略，除非 <code>OXO_FLOW_TRUSTED_PROXY</code> 标明部署在受控反向代理后，此时尊重转发头）。超限请求得到 <code>429</code>、标准结构化错误体（<code>{"code":"RATE_LIMITED", ...}</code>）和 <code>Retry-After</code> 头；时间戳全部过期的键机会性清除（每 1024 次检查，无后台任务）。</li>
+<li>限流器为滑动窗口（默认 100 请求/60 秒，可用 <code>OXO_FLOW_RATE_LIMIT_MAX</code> 和 <code>OXO_FLOW_RATE_LIMIT_WINDOW_SECS</code> 覆盖，后者上限 86400；无效值或零值警告并回退默认值），按客户端 IP 计数：默认使用传输层对端地址（可伪造的 <code>X-Forwarded-For</code>/<code>X-Real-IP</code> 头被忽略，除非 <code>OXO_FLOW_TRUSTED_PROXY</code> 标明部署在受控反向代理后，此时尊重转发头）。它仅作用于 <code>/api</code> 路径（包括未知 <code>/api/...</code> 路径返回的 JSON 404）：SPA 外壳 <code>/</code>、<code>/assets/...</code>、<code>/favicon.svg</code>、其他 SVG、SPA 深链以及其他非 API 路由（例如 <code>/ga4gh/wes/v1/...</code>）绝不计入，也绝不会收到 429。超限请求得到 <code>429</code>、标准结构化错误体（<code>{"code":"RATE_LIMITED", ...}</code>）和 <code>Retry-After</code> 头；时间戳全部过期的键机会性清除（每 1024 次检查，无后台任务）。</li>
 <li><code>/api/events</code> 仅依赖 axum 15 秒 <code>KeepAlive</code> 注释 ping。订阅者落后于 100 槽广播缓冲区时，服务器发出合成 <code>{"type":"lagged","time":"…","data":{"missed":N}}</code> 事件，使客户端可重新获取，而非静默错过运行状态转换。</li>
 </ul>
 <p>分享 URL 的实际行为：</p>
@@ -6266,7 +6266,7 @@
 <tr>
 <td><code>RATE_LIMITED</code></td>
 <td>429</td>
-<td>超过请求速率</td>
+<td>超过 API 请求速率（带 <code>Retry-After</code>）</td>
 </tr>
 <tr>
 <td><code>AUDIT_WRITE_FAILED</code></td>

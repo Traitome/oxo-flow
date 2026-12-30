@@ -5488,7 +5488,19 @@
 <td><code>OXO_FLOW_DISABLE_RATE_LIMIT</code></td>
 <td>否</td>
 <td>未设置</td>
-<td><code>"1"</code> 禁用所有限流器——登录/API 限流器和专用运行创建限流器（#213）：两条路径均“关闭即彻底关闭”（仅测试）</td>
+<td><code>"1"</code> 禁用所有限流器——按 IP 的 API 中间件、登录暴力破解防护和专用运行创建限流器（#213）：每条路径均“关闭即彻底关闭”（仅测试）</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RATE_LIMIT_MAX</code></td>
+<td>否</td>
+<td><code>100</code></td>
+<td>API 限流器的每 IP 请求额度（仅 <code>/api</code> 路径；SPA 外壳、<code>/assets/...</code>、静态文件及其他非 API 路由绝不计入——issue #1887），按窗口计。至少为 <code>1</code>；无法解析或零值警告并回退默认值</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RATE_LIMIT_WINDOW_SECS</code></td>
+<td>否</td>
+<td><code>60</code></td>
+<td>API 限流器的滑动窗口秒数。最小 <code>1</code>，上限 <code>86400</code>（一天）；无法解析、零值或越界值警告并回退默认值</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_OAUTH_REDIRECT_URI</code></td>
