@@ -9,8 +9,9 @@
 //!
 //! This test is the gate: every `assets/…` filename named by index.html must
 //! exist next to it. It reads the compile-time directory
-//! (`CARGO_MANIFEST_DIR/static`) — the same source checkout `frontend_dir()`
-//! falls back to — so it fails at build/test time instead of in a browser.
+//! (`CARGO_MANIFEST_DIR/static`) — the same source checkout
+//! `resolve_frontend_dir()` falls back to — so it fails at build/test time
+//! instead of in a browser.
 //!
 //! When `static/assets/` is absent entirely the checkout simply has no
 //! frontend build (the assets are gitignored and CI's `test` job does not run
