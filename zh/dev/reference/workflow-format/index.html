@@ -12523,6 +12523,7 @@
 </span><span id="__span-121-10"><a id="__codelineno-121-10" name="__codelineno-121-10" href="#__codelineno-121-10"></a><span class="c1"># tier2_shared_scratch = "/lustre/scratch"  # optional: shared cluster FS scratch tier</span>
 </span><span id="__span-121-11"><a id="__codelineno-121-11" name="__codelineno-121-11" href="#__codelineno-121-11"></a><span class="c1"># dispatch_order = "sample"   # optional: per-sample ready-rule tie-break; default "rule"</span>
 </span><span id="__span-121-12"><a id="__codelineno-121-12" name="__codelineno-121-12" href="#__codelineno-121-12"></a><span class="c1"># locked = true               # optional: verify oxo-flow.lock before every run (see commands/lock)</span>
+</span><span id="__span-121-13"><a id="__codelineno-121-13" name="__codelineno-121-13" href="#__codelineno-121-13"></a><span class="c1"># content_aware_cutoff = true # optional: skip downstream rules whose inputs came out unchanged (see reference/dag-engine)</span>
 </span></code></pre></div>
 <table>
 <thead>
@@ -12605,6 +12606,12 @@
 <td>Boolean</td>
 <td><code>false</code></td>
 <td>工作流锁强制执行。<code>true</code> 使此工作流的<strong>每次</strong>运行在任何规则执行前验证 <code>oxo-flow.lock</code>，并在锁缺失、过期或格式错误时失败关闭（<code>LOCK-001</code>–<code>LOCK-008</code>）。这是持久形式；<code>run --locked</code> 是显式的逐调用形式，且优先。未设置/<code>false</code> 时不读取锁，行为不变。强制执行读取工作流旁的 <code>oxo-flow.lock</code>，因此执行暂存副本的 web/排队/远程集群运行必须将锁一并暂存（web：以 <code>oxo-flow.lock</code> 为键的 <code>include_files</code> 条目），否则以 <code>LOCK-001</code> 失败关闭。参见 <a href="../../commands/lock/">lock</a></td>
+</tr>
+<tr>
+<td><code>content_aware_cutoff</code></td>
+<td>Boolean</td>
+<td><code>false</code></td>
+<td>本地 <code>run</code> 的内容感知提前截断。上游规则重新运行并写出逐字节相同的输出时，仅因该上游才要运行的下游规则会作为最新跳过（<code>inputs unchanged, outputs up-to-date</code>），而非重新执行——但仅当每个输入和输出都有仍然匹配的记录内容哈希、规则指纹未变，且跳过并非由规则自身的定义、配置、<code>when</code> 结果或 <code>--from-rule</code> 引起。<code>--rerun</code> 绕过截断；被中断以及被 <code>--verify-outputs</code> 失效的规则（及其已完成下游）总是重新执行；提交到集群的运行（<code>run --profile</code>）忽略该键。<code>dry-run</code> 只标注可能的截断（<code>may be skipped if the output of X stays the same</code>；JSON <code>may_skip_if_unchanged</code>）。参见<a href="../dag-engine/#content-aware-cutoff">内容感知截断</a></td>
 </tr>
 </tbody>
 </table>

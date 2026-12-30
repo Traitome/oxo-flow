@@ -4767,6 +4767,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#content-aware-cutoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        内容感知截断
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#orphaned-completion" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6038,6 +6049,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#content-aware-cutoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        内容感知截断
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#orphaned-completion" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6840,6 +6862,9 @@
 <hr />
 <h3 id="tombstone">墓碑<a class="headerlink" href="#tombstone" title="Permanent link">#</a></h3>
 <p><code>temporary = true</code> 规则成功运行后输出被删除的检查点记录（依赖完成后，配置 <code>[engine]</code> 磁盘阈值时仅在空闲空间低于 <code>reclaim_free_disk</code> 时）。后续运行跳过，除非依赖再次需要输出。</p>
+<hr />
+<h3 id="content-aware-cutoff">内容感知截断<a class="headerlink" href="#content-aware-cutoff" title="Permanent link">#</a></h3>
+<p>本地 <code>run</code> 的可选策略（<code>[engine] content_aware_cutoff = true</code>，默认 <code>false</code>）：上游重新运行但写出逐字节相同的输出时，下游规则作为最新跳过。该跳过复用现有的“已是最新”跳过原因（<code>outputs up-to-date</code>；控制台行为 <code>inputs unchanged, outputs up-to-date</code>），并像其他“已是最新”跳过一样记录：不运行钩子，保留先前的基准数据，被跳过的规则对其下游视为未变化。仅当得到证明时才适用：规则仅因上游重新运行才要运行、每个输入和输出都有仍然匹配的记录内容哈希、规则指纹未变，且跳过并非由规则自身的定义、配置、<code>when</code> 结果、<code>--from-rule</code>、中断或 <code>--verify-outputs</code> 失败所强制。<code>--rerun</code> 绕过截断，提交到集群的运行（<code>run --profile</code>）忽略该键。参见<a href="../dag-engine/#content-aware-cutoff">内容感知截断</a>。</p>
 <hr />
 <h3 id="orphaned-completion">孤立完成记录<a class="headerlink" href="#orphaned-completion" title="Permanent link">#</a></h3>
 <p>检查点仍记录为完成、但当前计划不再包含的规则实例，因为产生它的样本文件已从工作流 <a href="../workflow-format/"><code>sample_pattern</code></a> 发现域消失。检查点持久化发现域（<code>sample_pattern_domains</code>，按声明模式取并集，因此记录跨重跑保留）；<code>run</code>、<code>dry-run</code>、<code>status</code> 与当前磁盘扫描比较，并在附加 <code>orphaned_completions</code> JSON 键逐项报告（<code>rule</code>、<code>sample</code>、<code>pattern</code>、<code>outputs</code>）。报告绝不删除——陈旧输出仍在磁盘。恢复样本文件清除报告；内容变化时现有输入清单失效会重跑规则。见<a href="../../commands/status/#orphaned-completions">孤立完成记录</a>。</p>
