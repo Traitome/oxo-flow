@@ -943,6 +943,10 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 
 超上限输出同大小损坏只有提高上限后才能检测。清单是复用/验证记录，不是可复现保证：它证明磁盘文件与引擎记录一致，不证明计算科学正确。它也独立于 `provenance verify`/`attest`（后者审计 `--provenance` 的 `checksums`）——清单存在目的是门禁复用。
 
+### 内容感知截断（`[engine] content_aware_cutoff`） {#content-aware-cutoff-engine-content_aware_cutoff}
+
+设置 `[engine] content_aware_cutoff = true`（默认 `false`，仅本地 `run`）后，仅因上游规则重新运行才要运行的下游规则，在引擎能证明没有任何变化时作为最新跳过（`inputs unchanged, outputs up-to-date`）：每个输入和输出都有仍然匹配的记录内容哈希，输入文件集未变，且规则指纹未变。钩子不运行，已记录的基准保留，且该跳过与其他“已是最新”跳过一样记录（因此资源台账绝不将其计为已执行）。无法证明的一律照常运行——超过哈希上限的输入或输出、无哈希或旧版清单、被中断或被 `--verify-outputs` 失效的规则及其已完成下游、因自身定义、配置、`when` 结果或 `--from-rule` 而必须运行的规则，以及 `temporary`/`checkpoint`/`output_pattern`/分块规则。`--rerun` 绕过截断，提交到集群的运行（`run --profile`）忽略该键。`dry-run` 只标注可能的跳过（`may be skipped if the output of X stays the same`；JSON `may_skip_if_unchanged`）。参见[内容感知截断](../reference/dag-engine.md#content-aware-cutoff)。
+
 ### 临时规则（`temporary = true`） {#temporary-rules-temporary-true}
 
 流水线中间文件通常是运行中最大文件（逐样本 BAM、未排序比对），在所有下游消费后常无用。标记 `temporary = true` 的规则在**完全成功**运行后——所有依赖完成后——删除输出，并在检查点记录**墓碑**：

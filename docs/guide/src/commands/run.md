@@ -2227,6 +2227,10 @@ engine recorded, not that the computation was scientifically correct. It is
 also separate from `provenance verify`/`attest`, which audit the
 `--provenance` `checksums` map — the manifest exists to gate reuse.
 
+### Content-aware cutoff (`[engine] content_aware_cutoff`) {#content-aware-cutoff}
+
+With `[engine] content_aware_cutoff = true` (default `false`, local `run` only), a downstream rule that would run only because an upstream rule ran again is skipped as up to date (`inputs unchanged, outputs up-to-date`) when the engine can prove nothing changed: every input and output has a recorded content hash that still matches, the input file set is unchanged, and the rule's fingerprint is unchanged. Hooks do not run, the recorded benchmark is kept, and the skip is recorded like any other up-to-date skip (so the resource ledger never counts it as executed). Anything unproven runs as usual — inputs or outputs above the hash limits, unhashed or legacy manifests, interrupted or `--verify-outputs`-invalidated rules and their completed downstream, rules whose own definition, config, `when` result or `--from-rule` forces them, and `temporary`/`checkpoint`/`output_pattern`/chunk rules. `--rerun` bypasses the cutoff, and cluster-submitted runs (`run --profile`) ignore the key. `dry-run` only annotates possible skips (`may be skipped if the output of X stays the same`; JSON `may_skip_if_unchanged`). See [Content-aware cutoff](../reference/dag-engine.md#content-aware-cutoff).
+
 ### Temporary rules (`temporary = true`)
 
 Pipeline intermediates are usually the largest files in a run (per-sample
