@@ -1351,3 +1351,119 @@ shell = "echo ok > {{output[0]}}"
     );
     assert!(stderr.contains("'missing'"), "{stderr}");
 }
+
+/// Issue #1882: `json_value` reads a report that an earlier rule of the same
+/// run writes. `dry-run` keeps the gated rule, `run` decides it per sample, and
+/// a changed threshold decides it again.
+#[test]
+fn json_value_gates_on_a_report_of_the_same_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |min_reads: u32| {
+        fs::write(
+            dir.path().join("wf.oxoflow"),
+            format!(
+                r#"[workflow]
+name = "json-gate"
+version = "1.0.0"
+
+[config]
+min_reads = {min_reads}
+
+[[sample_groups]]
+name = "grp"
+samples = ["low", "high"]
+
+[[rules]]
+name = "trim"
+input = ["raw/{{sample}}.json"]
+output = ["qc/{{sample}}.json"]
+shell = "cp {{input[0]}} {{output[0]}}"
+
+[[rules]]
+name = "call"
+input = ["qc/{{sample}}.json"]
+output = ["out/{{sample}}.txt"]
+when = "json_value('qc/{{sample}}.json', 'after/reads') > config.min_reads"
+shell = "cp {{input[0]}} {{output[0]}}"
+"#
+            ),
+        )
+        .unwrap();
+    };
+    fs::create_dir(dir.path().join("raw")).unwrap();
+    for (sample, reads) in [("low", 70), ("high", 90)] {
+        fs::write(
+            dir.path().join(format!("raw/{sample}.json")),
+            format!(r#"{{"before": {{"reads": 100}}, "after": {{"reads": {reads}}}}}"#),
+        )
+        .unwrap();
+    }
+    write(80);
+    let (_, plan) = run_json(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let calls = |plan: &serde_json::Value| {
+        plan_names(plan)
+            .iter()
+            .filter(|name| name.starts_with("call"))
+            .count()
+    };
+    assert_eq!(calls(&plan), 2, "{plan}");
+
+    let (out, doc) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    assert!(out.status.success(), "{doc}");
+    assert!(dir.path().join("out/high.txt").exists());
+    assert!(
+        !dir.path().join("out/low.txt").exists(),
+        "70 reads are too few: {doc}"
+    );
+
+    write(60);
+    let (out, doc) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    assert!(out.status.success(), "{doc}");
+    assert!(
+        dir.path().join("out/low.txt").exists(),
+        "a lower threshold opens the gate: {doc}"
+    );
+}
+
+/// Issue #1882: a malformed `json_value` in a wildcard-scoped `when` fails
+/// fast, like a malformed `regex_extract`, instead of dropping the instance.
+#[test]
+fn malformed_json_value_in_wildcard_when_fails_fast() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "malformed-json"
+version = "1.0.0"
+
+[[sample_groups]]
+name = "grp"
+samples = ["S1"]
+[sample_groups.metadata]
+input_type = "bam"
+
+[[rules]]
+name = "chk"
+input = []
+output = ["out/{sample}.txt"]
+when = "wildcard.input_type == 'bam' && json_value('f.json', '/n') > 0"
+shell = "echo ok > {output[0]}"
+"#,
+    )
+    .unwrap();
+    for command in ["dry-run", "run"] {
+        let out = oxo_flow_cmd()
+            .args([command, "--json", "wf.oxoflow"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{command}: {stderr}");
+        assert!(
+            stderr.contains("workflow has invalid when conditions — fix before running")
+                && stderr.contains("malformed json_value call"),
+            "{command}: {stderr}"
+        );
+    }
+    assert!(!dir.path().join("out/S1.txt").exists());
+}

@@ -1356,7 +1356,7 @@ impl WorkflowConfig {
     /// scatter instances are evaluated against their own binding just like
     /// the executor's runtime gate. `file_exists(...)` resolves against the
     /// workflow root (issue #241). Runtime-reader paths (`reads_count` /
-    /// `wc_lines` / `file_size` / `regex_extract`) require a run workdir to
+    /// `wc_lines` / `file_size` / `regex_extract` / `json_value`) require a run workdir to
     /// resolve relative paths; without one they defer (matching
     /// [`Self::when_condition_false_with_workdir`] with `None`) instead of
     /// reading the process cwd. Rules with no `when` are never gated.

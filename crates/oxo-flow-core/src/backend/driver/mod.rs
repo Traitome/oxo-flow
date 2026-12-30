@@ -219,7 +219,7 @@ pub enum WhenGateDecision {
 /// shape.
 ///
 /// Async because the evaluation reads files for runtime functions
-/// (`reads_count` / `wc_lines` / `file_size` / `regex_extract`) and the
+/// (`reads_count` / `wc_lines` / `file_size` / `regex_extract` / `json_value`) and the
 /// caller may move that I/O onto the blocking pool.
 pub type WhenGateHook<'a> = Box<
     dyn FnMut(

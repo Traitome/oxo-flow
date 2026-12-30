@@ -462,17 +462,7 @@ fn has_fanout_construct(wf: &oxo_flow_core::config::WorkflowConfig) -> bool {
 /// instead. `file_exists` inside a `when` without a fan-out domain is
 /// covered too: it is the same probe the static gate would make.
 fn expansion_reads_disk(wf: &oxo_flow_core::config::WorkflowConfig) -> bool {
-    // Mirrors `oxo_flow_core::executor::process::condition_has_runtime_file_atom`
-    // (pub(crate) in core; the five atom spellings are the condition language's
-    // whole file-atom surface).
-    const RUNTIME_FILE_ATOMS: [&str; 5] = [
-        "file_exists(",
-        "reads_count(",
-        "wc_lines(",
-        "file_size(",
-        "regex_extract(",
-    ];
-    let when_reads_files = |when: &str| RUNTIME_FILE_ATOMS.iter().any(|atom| when.contains(atom));
+    let when_reads_files = oxo_flow_core::executor::process::condition_has_runtime_file_atom;
     wf.rules.iter().any(|rule| {
         !rule.input_groups.is_empty()
             || rule
@@ -2493,7 +2483,7 @@ pub async fn create_run(
 
         // Plan-time gate parity with the CLI (issues #1289, #1463 F1):
         // undefined `{config.*}` references (E005) and invalid `when`
-        // conditions (E018/W030) fail admission with the same message the
+        // conditions (E018/W030/W048) fail admission with the same message the
         // CLI prints, header included.
         if let Some(gate) = oxo_flow_core::format::plan_gate_error_message(&effective_config) {
             return Err(err(StatusCode::BAD_REQUEST, "RUN_ERROR", gate));

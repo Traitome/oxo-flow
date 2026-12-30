@@ -39,7 +39,7 @@ pub(crate) fn build_dag_and_targets(
     module: &[String],
 ) -> Result<(WorkflowDag, Vec<String>)> {
     // Plan-time gate: undefined `{config.*}` references (E005), invalid
-    // `when` conditions (E018/W030) fail here before anything runs; the
+    // `when` conditions (E018/W030/W048) fail here before anything runs; the
     // header names the class of problem found. Shared with web admission.
     if let Some(gate) = oxo_flow_core::format::plan_gate_error_message(config) {
         anyhow::bail!("{gate}");

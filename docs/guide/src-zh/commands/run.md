@@ -589,7 +589,7 @@ Error: workflow references undefined config variables — fix before running:
 
 此计划期门禁**不受** `[engine] strict_placeholders` 或 `OXO_FLOW_STRICT_PLACEHOLDERS=0` 控制——这些开关只软化上述执行时渲染命令扫描。未定义键无值可警告，因此运行在 DAG 构建前中止。`validate` 和 `lint` 以静态 [E005](../reference/glossary.md#diagnostic-codes) 呈现相同问题，因此文档化的 validate → dry-run → run 路径会先捕获。
 
-同一计划期门禁还会拒绝无效的 `when` 条件——未识别的裸标识符（E018）或格式错误的 `regex_extract(...)` 调用（W030）——标题为 `workflow has invalid when conditions — fix before running: …`；而非数值的 `len(config.<key>)` 比较（W029）仅限 lint：门控求值为 false，规则正常跳过。
+同一计划期门禁还会拒绝无效的 `when` 条件——未识别的裸标识符（E018）或格式错误的 `regex_extract(...)`（W030）或 `json_value(...)`（W048）调用——标题为 `workflow has invalid when conditions — fix before running: …`；而非数值的 `len(config.<key>)` 比较（W029）仅限 lint：门控求值为 false，规则正常跳过。
 
 ### 未绑定保留占位符在计划期失败 {#unbound-reserved-placeholders-fail-at-plan-time}
 
@@ -853,7 +853,7 @@ Config change:
   …
 ```
 
-`when` 门禁在执行时关闭，规则报告在 **Skipped (when condition false)** 下并带 `⊘`（配置变更复用视图中为 `⊝`）——门禁关闭规则是跳过而非失败（检查点侧显示及带陈旧 `failed_rules` 旧检查点见 [status](status.md#when-gated-off-rules)）。在本地执行器中，对于计划期判定为 false 的条件，`when` 门禁主导阻塞依赖分类：位于被跳过的可选生产者或失败上游下游的 `when`-false 规则按其自身条件跳过，绝不计入 `failed` 或 `blocked`，与 `dry-run` 的 `skip-when-condition` 判定一致。在计划期延迟的运行时读取器条件（对缺失或 pending 文件调用 `reads_count`/`wc_lines`/`file_size`/`regex_extract`）不会判定为 false，不能绕过阻塞分类。在 `run --profile` 上，计划期门禁关闭的规则会从提交中剪除（从集群结果计数中省略而非计为跳过），且阻塞传播先于派发时运行时 `when` 门禁运行，因此失败上游下游的运行时 false 规则可能被记录为阻塞。
+`when` 门禁在执行时关闭，规则报告在 **Skipped (when condition false)** 下并带 `⊘`（配置变更复用视图中为 `⊝`）——门禁关闭规则是跳过而非失败（检查点侧显示及带陈旧 `failed_rules` 旧检查点见 [status](status.md#when-gated-off-rules)）。在本地执行器中，对于计划期判定为 false 的条件，`when` 门禁主导阻塞依赖分类：位于被跳过的可选生产者或失败上游下游的 `when`-false 规则按其自身条件跳过，绝不计入 `failed` 或 `blocked`，与 `dry-run` 的 `skip-when-condition` 判定一致。在计划期延迟的运行时读取器条件（对缺失或 pending 文件调用 `reads_count`/`wc_lines`/`file_size`/`regex_extract`/`json_value`）不会判定为 false，不能绕过阻塞分类。在 `run --profile` 上，计划期门禁关闭的规则会从提交中剪除（从集群结果计数中省略而非计为跳过），且阻塞传播先于派发时运行时 `when` 门禁运行，因此失败上游下游的运行时 false 规则可能被记录为阻塞。
 
 变换拆分集（`transform.split.values_from`）变化通过烘焙输入列表检测，因此拆分值变化时分块规则正确重新组合。
 

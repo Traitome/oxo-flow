@@ -1356,7 +1356,7 @@ pub fn detect_config_changes(
 ///
 /// `workdir` is the run's working directory: runtime file functions in
 /// `when` strings (`reads_count` / `wc_lines` / `file_size` /
-/// `regex_extract`) resolve their relative paths against it, so a
+/// `regex_extract`, `json_value`) resolve their relative paths against it, so a
 /// *threshold* change (e.g.
 /// `config.min_reads`) re-evaluates each instance's gate on the files the
 /// previous run produced and flips/keeps the verdict like any other gate —

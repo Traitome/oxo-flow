@@ -59,7 +59,7 @@ when = 'file_exists("panel_of_controls.vcf.gz")'
 
 ### 数据依赖门禁（运行时函数） {#data-dependent-gates-runtime-functions}
 
-`when` 还可以检查同一次运行中先前生成的文件 —— 门禁因此变为数据依赖。`when` 字符串可使用六个只读函数：
+`when` 还可以检查同一次运行中先前生成的文件 —— 门禁因此变为数据依赖。`when` 字符串可使用七个只读函数：
 
 | 函数 | 读取 | 返回 |
 |---|---|---|
@@ -68,6 +68,7 @@ when = 'file_exists("panel_of_controls.vcf.gz")'
 | `wc_lines(path)` | 任意文本文件（纯文本或 `.gz`） | 解压后内容的行数 |
 | `file_size(path)` | 任意文件 | 字节大小 |
 | `regex_extract(path, pattern, group?)` | 任意文本文件 | 从首个正则匹配解析出的数字，可为整数或小数（如 `92.7`）（group 默认 0 = 整个匹配；捕获文本必须是数字） |
+| `json_value(path, field)` | JSON 文件（纯文本或 `.gz`） | `field` 处的数字，各层级以斜杠分隔：`auc`、`summary/after_filtering/total_reads`、`samples/0/depth`（[详情](../reference/workflow-format.md#data-dependent-when-gates)） |
 | `file_exists(path)` | — | 真值探测 —— 仅路径存在时为 `true`（不要写 `== 1`） |
 
 ```toml
@@ -113,7 +114,7 @@ when = "wildcard.chr == 'chr1'"     # scatter variable (scatter.variable = "chr"
 - `{config.<key>}` 与 `{wildcard.<key>}` 可作为 `when` 操作数（求值器会将它们规范化为裸的 `config.<key>` / `wildcard.<key>` 形式）。在 `input_groups` 规则中，`when` 里的裸 `{sample}` 风格实例占位符会在求值前按实例固化为带引号字面量（真值位置为 `true`/`false`）；在配对/组/`[[values]]` 扇出中请使用 `wildcard.<key>` 或 `{wildcard.<key>}`。
 - 未绑定通配符比较求值为 false；`oxo-flow lint` 将 `when` 中引用任何配对/组、`[[values]]` 或 scatter 变量都无法绑定的键标记为 **W027**。
 
-**逐实例条件中的运行时文件探测与读取器（`W047`）。** 将 `wildcard.<key>`（或 `{meta.<column>}`）谓词与 `file_exists('results/reference/.long_contig.flag')` 等运行时文件原子或运行时读取器（`wc_lines`、`reads_count`、`file_size`、`regex_extract`）混合的逐实例条件在配对/组/`[[values]]` 扇出时仍在 DAG 构建时决定（遵循 `wildcard.`/`{meta.}` 规则）。在新工作目录上，生产者规则在运行期间写入的标志尚不存在，因此计划时判定为 false，该实例绝不进入计划。后续生产者无法重新接纳被丢弃的实例 —— 互补的 `!file_exists(...)` 可能先被计划，然后在标志存在时于运行时跳过，导致没有输出。因此 `dry-run` 和 `run` 会发出 **W047**，指明规则、引用的 `wildcard.<key>` / `{meta.<column>}` 上下文和值（结构化记录中的 `wildcard_context` / `meta_context`）、原始条件、展开后的具体缺失路径，以及任何生产者规则；`--json` 的 `plan_warnings` 中出现相同结构化警告。变通方案：计划前确保正向缺失路径存在（例如 `touch results/reference/.long_contig.flag`），安排输入使其在构建计划时存在，或将运行时文件项替换为计划阶段谓词（`config.*`、`wildcard.*`、`{meta.*}`）。非匹配通配符或配置标志的普通计划阶段裁剪保持静默 —— 只有无法确定的运行时文件原子实际导致丢弃时，W047 才会触发。规则自身的 `scatter.variable` 在该过滤之后绑定，因此 scatter 实例改为在计划时和执行时求值：不匹配的实例跳过而非被丢弃，缺失的运行时文件在计划时延迟。
+**逐实例条件中的运行时文件探测与读取器（`W047`）。** 将 `wildcard.<key>`（或 `{meta.<column>}`）谓词与 `file_exists('results/reference/.long_contig.flag')` 等运行时文件原子或运行时读取器（`wc_lines`、`reads_count`、`file_size`、`regex_extract`、`json_value`）混合的逐实例条件在配对/组/`[[values]]` 扇出时仍在 DAG 构建时决定（遵循 `wildcard.`/`{meta.}` 规则）。在新工作目录上，生产者规则在运行期间写入的标志尚不存在，因此计划时判定为 false，该实例绝不进入计划。后续生产者无法重新接纳被丢弃的实例 —— 互补的 `!file_exists(...)` 可能先被计划，然后在标志存在时于运行时跳过，导致没有输出。因此 `dry-run` 和 `run` 会发出 **W047**，指明规则、引用的 `wildcard.<key>` / `{meta.<column>}` 上下文和值（结构化记录中的 `wildcard_context` / `meta_context`）、原始条件、展开后的具体缺失路径，以及任何生产者规则；`--json` 的 `plan_warnings` 中出现相同结构化警告。变通方案：计划前确保正向缺失路径存在（例如 `touch results/reference/.long_contig.flag`），安排输入使其在构建计划时存在，或将运行时文件项替换为计划阶段谓词（`config.*`、`wildcard.*`、`{meta.*}`）。非匹配通配符或配置标志的普通计划阶段裁剪保持静默 —— 只有无法确定的运行时文件原子实际导致丢弃时，W047 才会触发。规则自身的 `scatter.variable` 在该过滤之后绑定，因此 scatter 实例改为在计划时和执行时求值：不匹配的实例跳过而非被丢弃，缺失的运行时文件在计划时延迟。
 
 极性和归属决定补救方式：只为正向极性、非待生成目标的缺失路径提供预创建建议。`!file_exists(...)` 下的缺失目标已因不存在而满足，绝不报告或建议预创建（预创建会关闭门禁）；同时依赖 `!file_exists('a.flag')` 和 `file_exists('b.flag')` 的丢弃只指明 `b.flag`。运行时读取器路径在通配符展开后记录（`counts/S1.txt`，绝不是 `counts/{sample}.txt`）。待生成输出和 `produced_by` 匹配在域值（样本组、配对、`[[values]]`、scatter）上展开的**具体实例化**输出路径，绝非原始模板：单样本 `S1` 的生产者声明 `out/{sample}.txt`，生成 `out/S1.txt`，因此陈旧或缺失的 `out/summary.txt` 属于普通路径（非待生成），不归因于该生产者。陈旧的待生成输出（磁盘存在且是本次运行的具体输出）即使在 `!(wc_lines('counts.txt') > 100)` 这类否定运行时读取器下也会报告；待生成输出路径使用非预创建措辞（`pending output path(s) not yet regenerated`，说明生产者会在运行期间重新生成），而缺失的否定 `file_exists` 或缺失的非待生成读取器路径不报告。运行中实例化的运行时 `output_pattern` 使用方使用相同警告，但措辞针对运行时（`during runtime output_pattern instantiation`），即使警告在计划后记录，`run --json` 也会携带。
 
@@ -150,7 +151,7 @@ when = "len('a.txt') > 1"            # quoted literal: 5 characters
 
 `len()` 统计数组条目、字符串字符或表键。缺失配置键长度为 0，因此 `len(config.x) == 0` 同时覆盖空列表和未定义键。注意，裸 `config.gene_sets` 即使空数组也为**true**（值存在）—— 需要以空值控制规则时使用 `len(...) > 0`。带引号字符串字面量统计字符；未加引号的类路径项不会隐式读取文件（文件数据使用 `file_size`、`wc_lines` 或 `reads_count`）。
 
-比较阈值可以是数字（整数或小数，裸写或带引号）、数值型 `config.<key>` 值，或逐实例 `wildcard.<key>` / `{meta.<column>}` 值。非数值阈值（例如 `'few'`）失败关闭，并被 `lint` 标记为 W029；它不会中止运行——规则只是像任何其他为假的 `when` 一样被跳过。相同的阈值形式适用于 `regex_extract(...)`、`reads_count(...)`、`wc_lines(...)` 和 `file_size(...)`。
+比较阈值可以是数字（整数或小数，裸写或带引号）、数值型 `config.<key>` 值，或逐实例 `wildcard.<key>` / `{meta.<column>}` 值。非数值阈值（例如 `'few'`）失败关闭，并被 `lint` 标记为 W029；它不会中止运行——规则只是像任何其他为假的 `when` 一样被跳过。相同的阈值形式适用于 `regex_extract(...)`、`json_value(...)`、`reads_count(...)`、`wc_lines(...)` 和 `file_size(...)`。
 
 ### 逻辑运算符 {#logical-operators}
 

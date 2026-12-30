@@ -1196,8 +1196,8 @@ to warn about, so the run aborts before the DAG is built. `validate` and
 documented validate → dry-run → run path catches it first.
 
 The same plan-time gate also rejects invalid `when` conditions — an
-unrecognized bare identifier (E018) or a malformed `regex_extract(...)` call
-(W030) — under the header `workflow has invalid when conditions — fix before
+unrecognized bare identifier (E018) or a malformed `regex_extract(...)`
+(W030) or `json_value(...)` (W048) call — under the header `workflow has invalid when conditions — fix before
 running: …`, while a non-numeric `len(config.<key>)` comparison (W029) is
 lint-only: the gate evaluates false and the rule is skipped normally.
 
@@ -1941,7 +1941,7 @@ blocked-dependency classification for plan-time-decided false conditions: a
 upstream skips by its own condition and is never counted in `failed` or
 `blocked`, matching the `dry-run` `skip-when-condition` verdict. Runtime-reader
 conditions that defer at plan time (`reads_count`/`wc_lines`/`file_size`/
-`regex_extract` over missing or pending files) are not decided false and
+`regex_extract`/`json_value` over missing or pending files) are not decided false and
 cannot bypass blocked classification. On `run --profile`, plan-time
 gated-off rules are pruned from submission (omitted from cluster result counts
 rather than skipped), and blocked propagation runs before the dispatch-time
