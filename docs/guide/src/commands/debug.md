@@ -1,8 +1,8 @@
 # `oxo-flow debug`
 
-Debug a workflow by showing each rule with its fully resolved shell command,
-outputs, and dependencies. Useful for verifying that template variables are
-substituted correctly.
+Debug a workflow by showing each rule with its fully resolved shell or script
+command, outputs, and dependencies. Useful for verifying that template
+variables are substituted correctly.
 
 ---
 
@@ -62,6 +62,9 @@ For each rule, the debug command shows:
 - **Rule name** and description (when the rule declares one)
 - **Outputs** (with wildcard patterns expanded)
 - **Shell (expanded)** — the fully resolved shell command
+- **Script (expanded)** — the fully resolved script command for rules declared
+  with `script =` (interpreter override and `[workflow.interpreter_map]`
+  applied, exactly as the executor builds it)
 - **Dependencies** — other rules that must run first
 
 ```
@@ -85,6 +88,9 @@ only on an interactive terminal and is suppressed by `--quiet`.
 - The debug command does not execute any shell commands
 - Template variables like `{input}`, `{output}`, and `{threads}` are
   substituted in the expanded view
+- Rules that declare both `shell` and `script` show both lines, shell first;
+  the expanded script command keeps the workdir-relative path as authored
+  (the executor anchors it to the run workdir at execution time)
 - Wildcard rules are expanded per sample before display: rule names get a
   `_<group>_<sample>` suffix (or `_<pair_id>` for pair/scatter rules; e.g.
   `bwa_mem2_align_cohort_NA12878`) and wildcard

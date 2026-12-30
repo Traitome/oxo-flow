@@ -159,14 +159,11 @@ impl CutoffGate {
             match settled.get(&dependency)? {
                 UpstreamOutcome::Executed => {
                     upstream_ran_again = true;
-                    let scope = rule_placeholder_values(config, &dependency, wildcard_values);
-                    let outputs = config.get_rule(&dependency)?.output.to_vec();
-                    executed_outputs.push(
-                        outputs
-                            .iter()
-                            .map(|output| expand_config_in_path(output, &scope))
-                            .collect(),
-                    );
+                    executed_outputs.push(expanded_dependency_outputs(
+                        config,
+                        &dependency,
+                        wildcard_values,
+                    )?);
                 }
                 UpstreamOutcome::Unchanged => {
                     upstream_ran_again |= self.invalidated.contains(&dependency);
@@ -210,12 +207,8 @@ impl CutoffGate {
         };
         // An upstream rule that ran again without feeding any input (a pure
         // ordering dependency) may have changed state the engine cannot see.
-        let every_upstream_is_an_input = candidate
-            .executed_outputs
-            .iter()
-            .all(|outputs| feeds_an_input(outputs, current, workdir));
         if !inputs_identical
-            || !every_upstream_is_an_input
+            || !every_upstream_is_an_input(&candidate.executed_outputs, current, workdir)
             || !all_declared_inputs_tracked(rule, workdir, wildcard_values)
             || rule
                 .output
@@ -293,6 +286,38 @@ pub(crate) fn cut_off_record(
         cpu_seconds: None,
         caption,
     }
+}
+
+/// The expanded outputs of `dependency`, in the scope its instances run
+/// under. Shared by the run's cutoff gate and the dry-run preview so both
+/// reconstruct the same candidate outputs.
+pub(crate) fn expanded_dependency_outputs(
+    config: &WorkflowConfig,
+    dependency: &str,
+    wildcard_values: &HashMap<String, String>,
+) -> Option<Vec<String>> {
+    let scope = rule_placeholder_values(config, dependency, wildcard_values);
+    let outputs = config.get_rule(dependency)?.output.to_vec();
+    Some(
+        outputs
+            .iter()
+            .map(|output| expand_config_in_path(output, &scope))
+            .collect(),
+    )
+}
+
+/// Whether every upstream rule that ran again feeds at least one of the
+/// consumer's resolved inputs. An upstream that ran without feeding any input
+/// (a pure ordering dependency) may have changed state the engine cannot see,
+/// so no cutoff is allowed. Shared by runtime and preview.
+pub(crate) fn every_upstream_is_an_input(
+    executed_outputs: &[Vec<String>],
+    inputs: &InputManifest,
+    workdir: &Path,
+) -> bool {
+    executed_outputs
+        .iter()
+        .all(|outputs| feeds_an_input(outputs, inputs, workdir))
 }
 
 /// Whether any of an upstream rule's outputs (or a file below an output

@@ -25,6 +25,14 @@ output = ["final.txt"]
 shell = "echo down >> runs.log && cat mid.txt > final.txt"
 "#;
 
+const CONSUMER: &str = r#"
+[[rules]]
+name = "consumer"
+input = ["mid.txt"]
+output = ["cons.txt"]
+shell = "echo consumer >> runs.log && cat mid.txt > cons.txt"
+"#;
+
 struct Project {
     dir: tempfile::TempDir,
 }
@@ -514,6 +522,86 @@ fn an_interrupted_rule_reexecutes_with_its_completed_downstream() {
     project.write("runs.log", "");
     let second = project.run(&[]);
     second.assert_ran(&["down", "up"]);
+}
+
+#[test]
+fn dry_run_does_not_announce_a_cutoff_for_a_depends_on_only_downstream() {
+    // Issue #1892: `down` is linked to `up` only through `depends_on` — it
+    // consumes `own.txt`, not `mid.txt`. The runtime cutoff never cuts it
+    // off (an ordering-only upstream may have changed state the engine
+    // cannot see), so dry-run must not announce one either, while
+    // `consumer` (which reads `mid.txt`) is still announced.
+    let down = DOWN.replace(
+        r#"input = ["mid.txt"]"#,
+        "input = [\"own.txt\"]\ndepends_on = [\"up\"]",
+    );
+    let project = Project {
+        dir: tempfile::tempdir().unwrap(),
+    };
+    project.write("raw.txt", "first\nold tail\n");
+    project.write("own.txt", "a\n");
+    project.workflow(ENGINE, &format!("{UP}{down}{CONSUMER}"));
+    project.run(&[]).assert_ran(&["consumer", "down", "up"]);
+    project.change_raw_tail();
+    project.run(&[]).assert_ran(&["down", "up"]);
+
+    // Another upstream-only change so the preview sees the same cascade.
+    project.write("raw.txt", "first\nthird tail\n");
+    let args = ["dry-run", "w.oxoflow"];
+    let preview = project.cli(&args, &[]);
+    assert!(preview.ok, "{}", preview.stderr);
+    let rule_block = |name: &str| -> String {
+        let lines: Vec<&str> = preview.stderr.lines().collect();
+        let start = lines
+            .iter()
+            .position(|line| line.contains(&format!(". {name} ")))
+            .unwrap_or_else(|| panic!("rule {name} missing from dry-run:\n{}", preview.stderr));
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| {
+                line.trim_start()
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_digit())
+                    && line.contains(". ")
+            })
+            .map_or(lines.len(), |offset| start + 1 + offset);
+        lines[start..end].join("\n")
+    };
+    let note = "may be skipped if the output of up stays the same";
+    assert!(
+        !rule_block("down").contains(note),
+        "a depends_on-only downstream must not be announced as cut off:\n{}",
+        preview.stderr
+    );
+    assert!(
+        rule_block("consumer").contains(note),
+        "the consuming downstream must still be announced:\n{}",
+        preview.stderr
+    );
+
+    let json = project.cli(&["dry-run", "w.oxoflow", "--json"], &[]);
+    assert!(json.ok, "{}", json.stderr);
+    let document: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    let plan = document["plan"].as_array().expect("plan array");
+    let annotated = |name: &str| {
+        plan.iter()
+            .find(|entry| entry["name"] == name)
+            .and_then(|entry| entry.get("may_skip_if_unchanged"))
+            .cloned()
+    };
+    assert_eq!(
+        annotated("down"),
+        None,
+        "down consumes own.txt, not mid.txt: {}",
+        json.stdout
+    );
+    assert_eq!(
+        annotated("consumer"),
+        Some(serde_json::json!(["up"])),
+        "{}",
+        json.stdout
+    );
 }
 
 #[test]

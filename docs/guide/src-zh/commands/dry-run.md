@@ -1,6 +1,6 @@
 # `oxo-flow dry-run` {#oxo-flow-dry-run}
 
-模拟执行而不运行任何命令。它展示执行计划、规则顺序和展开后的 shell 命令；存在检查点时，还预测**实际增量计划**：哪些规则会重跑、哪些会级联下游、哪些保持受保护。
+模拟执行而不运行任何命令。它展示执行计划、规则顺序和展开后的 shell 或 script 命令；存在检查点时，还预测**实际增量计划**：哪些规则会重跑、哪些会级联下游、哪些保持受保护。
 
 ---
 
@@ -224,7 +224,7 @@ Checkpoint: ./.oxo-flow/checkpoint.json (modified 2026-08-10 14:32)
 | `[run: interrupted mid-run — outputs may be partial]` | 上次执行中途死亡；输出不可信，重新运行 |
 | `[run: strict output verification failed: …]` | `--verify-outputs` 发现已完成规则的记录输出清单缺失/变化/无哈希——它及其已完成下游重跑 |
 
-设置 `[engine] content_aware_cutoff = true` 后，仅因上游规则才会运行的规则会多出一行 `may be skipped if the output of X stays the same`。它仍计入 `would run`：输出是否不变，只有在 X 运行之后才知道。使用 `--json` 时，这些规则带有 `may_skip_if_unchanged`，即相应上游规则的列表。参见[内容感知截断](../reference/dag-engine.md#content-aware-cutoff)。
+设置 `[engine] content_aware_cutoff = true` 后，仅因上游规则才会运行的规则会多出一行 `may be skipped if the output of X stays the same`。它仍计入 `would run`：输出是否不变，只有在 X 运行之后才知道。该标注遵循运行时截断的数据流规则：上游执行的每个输出都必须馈入下游规则的一个输入，因此仅通过 `depends_on` 关联上游的规则绝不会被标注。使用 `--json` 时，这些规则带有 `may_skip_if_unchanged`，即相应上游规则的列表。参见[内容感知截断](../reference/dag-engine.md#content-aware-cutoff)。
 
 标题（`Plan: would run: N | skip: M | completed: K`）回答运行前最重要的问题：**接下来会发生什么**——多少规则执行、多少跳过、检查点保留多少已完成工作。DAG 总规则数显示为 `DAG size`，不放在标题数字位置——标题回答“接下来发生什么”；如果只显示裸规则总数，在多数规则已是最新时可能被误读为“全部重跑”。汇总行还回答保留了多少先前工作（`protected`）：执行集外规则保持不变。级联行展示影响链——一个样本的数据变化会传到队列级规则，这正是只看 DAG 无法看到的部分。
 
@@ -323,7 +323,7 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 "optional_skipped": [{"rule": "optional_qc", "missing": ["inputs/extra.txt"]}]
 ```
 
-`status` ∈ `run | skip | rerun` 与 stderr 方括号前缀匹配；`reason` 携带状态文本。输入缺失的可选规则使用 `skip`，原因为 `optional inputs missing`（机器标签 `skip-optional-inputs`）；被跳过可选链阻塞的非可选规则使用 `skip`，原因为 `blocked by skipped optional upstream '<root>'`（机器标签 `skip-blocked-optional-dependency`）；严格验证失败使用 `run`，原因为 `strict output verification failed: …`（机器标签 `run-output-verification-failed`）。`environment` 指明解析器在本主机为规则有效环境选择的后端——遵循作者 `prefer` 顺序、操作者偏好（`OXO_FLOW_ENV_PREFER` > `[cluster] environment_prefer`）和主机能力（issue #1605）——绝不采用旧式首个声明字段。规范允许多个候选时，计划条目（及对应 `rules` 数组条目）还携带 `environment_candidates`，给出完整优先顺序；人类列表渲染为 `env=<selected> (candidates: …)`。预览主机上无可用候选时，条目还携带 `"environment_unavailable": true`（人类行显示 `unavailable on this host`）——预览仍可渲染供离线检查，而 `run` 是失败关闭门禁。操作者偏好排除所有声明后端时，在任何列表前计划门禁即失败（E026）。因规则定义变化而失效的规则（状态 `run-config-changed`，原因 `config changed`）还携带 `detail`——与人类 `changed:` 行相同的字段变化文本（`"shell"`、`"params, shell"`、`"environment: images/a.sif → images/b.sif"`；issue #1719）。该字段为增量字段，仅当检查点记录了逐字段指纹且变化可归因时出现；较旧检查点保持裸状态。否则 `--json` 不改变人类 stderr 输出。`inputs`/`outputs` 保留声明的原始模式；`inputs_expanded`/`outputs_expanded` 是引擎将触碰的精确逐实例路径——已解析 `{config.x}` 值**和**实例自身扇出绑定（`[[sample_groups]]`/`[[pairs]]` 元数据列、`[[values]]`、scatter），与执行器启动规则使用同一作用域，因此也与人类列表展示的展开相同。`command` 是从同一逐实例作用域渲染的 shell。`missing_inputs` 是 `input ✗` 行和 `Sample readiness:` 部分背后的扁平去重列表——与 `validate --json` 在相同有效配置和工作目录下的字段及语义相同，因此 CI 门禁无需解析人类文本即可看到静态不可生产输入。可选规则的缺失输入单独归入 `optional_skipped`（相同有效配置/工作目录下形状和内容与 `validate --json` 相同；作为更早计划规则声明输出且该规则将运行或保留输出的输入视为可满足，不列出，issue #1667），绝不出现在 `missing_inputs`；`runnable` 和 `blocked` 镜像[可运行性与拒绝一致性](#runnability-and-refusal-parity)所述门禁。上游规则生产的目录输入，只要该目录下任一上游声明输出满足即可（与 DAG 所用目录匹配相同；除非上游也声明该共享路径，否则排除使用方自身回写输出），因此新工作目录上它们不出现在 `missing_inputs`。
+`status` ∈ `run | skip | rerun` 与 stderr 方括号前缀匹配；`reason` 携带状态文本。输入缺失的可选规则使用 `skip`，原因为 `optional inputs missing`（机器标签 `skip-optional-inputs`）；被跳过可选链阻塞的非可选规则使用 `skip`，原因为 `blocked by skipped optional upstream '<root>'`（机器标签 `skip-blocked-optional-dependency`）；严格验证失败使用 `run`，原因为 `strict output verification failed: …`（机器标签 `run-output-verification-failed`）。`environment` 指明解析器在本主机为规则有效环境选择的后端——遵循作者 `prefer` 顺序、操作者偏好（`OXO_FLOW_ENV_PREFER` > `[cluster] environment_prefer`）和主机能力（issue #1605）——绝不采用旧式首个声明字段。规范允许多个候选时，计划条目（及对应 `rules` 数组条目）还携带 `environment_candidates`，给出完整优先顺序；人类列表渲染为 `env=<selected> (candidates: …)`。预览主机上无可用候选时，条目还携带 `"environment_unavailable": true`（人类行显示 `unavailable on this host`）——预览仍可渲染供离线检查，而 `run` 是失败关闭门禁。操作者偏好排除所有声明后端时，在任何列表前计划门禁即失败（E026）。因规则定义变化而失效的规则（状态 `run-config-changed`，原因 `config changed`）还携带 `detail`——与人类 `changed:` 行相同的字段变化文本（`"shell"`、`"params, shell"`、`"environment: images/a.sif → images/b.sif"`；issue #1719）。该字段为增量字段，仅当检查点记录了逐字段指纹且变化可归因时出现；较旧检查点保持裸状态。否则 `--json` 不改变人类 stderr 输出。`inputs`/`outputs` 保留声明的原始模式；`inputs_expanded`/`outputs_expanded` 是引擎将触碰的精确逐实例路径——已解析 `{config.x}` 值**和**实例自身扇出绑定（`[[sample_groups]]`/`[[pairs]]` 元数据列、`[[values]]`、scatter），与执行器启动规则使用同一作用域，因此也与人类列表展示的展开相同。`command` 是从同一逐实例作用域渲染的 shell 或 script 命令：对 `script =` 规则，它是展开并按解释器解析后的 script 命令（已应用解释器覆盖与 `[workflow.interpreter_map]`，与执行器构建的命令相同）；同时声明两者的规则会先显示 shell 命令再显示 script 命令；仅当规则既未声明 `shell` 也未声明 `script` 时，`command` 才为 `null`。工作目录相对路径保持作者所写形式（预览没有运行工作目录；运行时执行器将相对 script 路径锚定到工作目录）。`missing_inputs` 是 `input ✗` 行和 `Sample readiness:` 部分背后的扁平去重列表——与 `validate --json` 在相同有效配置和工作目录下的字段及语义相同，因此 CI 门禁无需解析人类文本即可看到静态不可生产输入。可选规则的缺失输入单独归入 `optional_skipped`（相同有效配置/工作目录下形状和内容与 `validate --json` 相同；作为更早计划规则声明输出且该规则将运行或保留输出的输入视为可满足，不列出，issue #1667），绝不出现在 `missing_inputs`；`runnable` 和 `blocked` 镜像[可运行性与拒绝一致性](#runnability-and-refusal-parity)所述门禁。上游规则生产的目录输入，只要该目录下任一上游声明输出满足即可（与 DAG 所用目录匹配相同；除非上游也声明该共享路径，否则排除使用方自身回写输出），因此新工作目录上它们不出现在 `missing_inputs`。
 
 ### `--json` 错误契约 {#-json-error-contract}
 
@@ -427,7 +427,7 @@ To execute:  oxo-flow run 02_file_pipeline.oxoflow -j 1
 - 不执行 shell 命令——dry-run 为只读
 - 检查点也**只读**加载——dry-run 绝不保存、不建立基线、不使磁盘内容失效
 - 预览镜像 `run` 增量语义；独立于 `run --rerun`（强制执行）和 `run` 配置变更失效——见 [Run](run.md)
-- 完整显示 shell 命令——可能跨多行
+- 完整显示 shell 和 script 命令——可能跨多行；`script =` 规则的命令显示占位符展开、解释器解析后的结果，工作目录相对路径保持作者所写形式
 - 每条规则显示环境类型（conda、docker 等）
 - 逐规则显示线程和资源设置
 - 在投入计算资源前用 dry-run 验证工作流

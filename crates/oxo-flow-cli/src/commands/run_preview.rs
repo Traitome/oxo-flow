@@ -496,6 +496,85 @@ pub struct PreviewOptions<'a> {
     pub content_cutoff: bool,
 }
 
+/// How the preview expects a rule to settle for the early cutoff, using the
+/// runtime's `UpstreamOutcome` vocabulary: a will-run rule executes, a plain
+/// checkpoint or freshness skip leaves it unchanged, and every other skip
+/// (condition-false, optional, blocked) leaves it unsettled — which rules a
+/// cutoff out at runtime too.
+fn preview_upstream_outcome(entry: &PreviewRule) -> Option<crate::commands::run::UpstreamOutcome> {
+    use crate::commands::run::UpstreamOutcome;
+    if !entry.status.is_skip() {
+        Some(UpstreamOutcome::Executed)
+    } else if matches!(entry.status, RuleStatus::Skipped | RuleStatus::SkippedFresh) {
+        Some(UpstreamOutcome::Unchanged)
+    } else {
+        None
+    }
+}
+
+/// The executing upstream rules that would allow a cutoff of `entry`, or
+/// `None` when none is possible. Mirrors
+/// [`crate::commands::run::CutoffGate::candidate`]'s gates and
+/// [`crate::commands::run::CutoffGate::is_proven_unchanged`]'s data-flow rule:
+/// every direct dependency must settle (executed or unchanged), every
+/// executing upstream's expanded outputs must feed one of this rule's
+/// resolved inputs ([`crate::commands::run::every_upstream_is_an_input`]), and
+/// all declared inputs must be tracked. A `depends_on`-only upstream may have
+/// changed state the engine cannot see, so it never earns an annotation.
+fn cutoff_upstreams_for_rule(
+    entry: &PreviewRule,
+    outcomes: &HashMap<String, Option<crate::commands::run::UpstreamOutcome>>,
+    ck: &CheckpointState,
+    config: &WorkflowConfig,
+    dag: &WorkflowDag,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
+) -> Option<Vec<String>> {
+    use crate::commands::run::{UpstreamOutcome, expanded_dependency_outputs};
+    let rule = config.get_rule(&entry.name)?;
+    if !crate::commands::run::has_cutoff_evidence(ck, rule) {
+        return None;
+    }
+    let mut executed_outputs: Vec<Vec<String>> = Vec::new();
+    let mut executing_upstreams: Vec<String> = Vec::new();
+    for dependency in dag.dependencies(&entry.name).ok()? {
+        match outcomes.get(&dependency).copied().flatten()? {
+            UpstreamOutcome::Executed => {
+                executed_outputs.push(expanded_dependency_outputs(
+                    config,
+                    &dependency,
+                    wildcard_values,
+                )?);
+                executing_upstreams.push(dependency);
+            }
+            UpstreamOutcome::Unchanged => {}
+        }
+    }
+    if executing_upstreams.is_empty() {
+        return None;
+    }
+    // The same input snapshot the run takes before executing a rule; no
+    // snapshot or no tracked inputs proves nothing, so say nothing.
+    let current = oxo_flow_core::executor::checkpoint::snapshot_input_manifest(
+        rule,
+        workdir,
+        wildcard_values,
+        &storage_resolver(),
+        None,
+    )
+    .ok()??;
+    if !oxo_flow_core::executor::checkpoint::all_declared_inputs_tracked(
+        rule,
+        workdir,
+        wildcard_values,
+    ) || !crate::commands::run::every_upstream_is_an_input(&executed_outputs, &current, workdir)
+    {
+        return None;
+    }
+    executing_upstreams.sort();
+    Some(executing_upstreams)
+}
+
 /// Fill [`PreviewRule::cutoff_upstreams`]: rules that would run only because
 /// an upstream rule runs, and whose checkpoint evidence would allow a cutoff.
 /// Whether the upstream output stays the same is unknown until it has run.
@@ -504,12 +583,13 @@ fn annotate_possible_cutoffs(
     ck: &CheckpointState,
     config: &WorkflowConfig,
     dag: &WorkflowDag,
+    workdir: &Path,
+    wildcard_values: &HashMap<String, String>,
     own_cause: &HashSet<&String>,
 ) {
-    let will_run: HashSet<String> = plan
+    let outcomes: HashMap<String, _> = plan
         .iter()
-        .filter(|entry| !entry.status.is_skip())
-        .map(|entry| entry.name.clone())
+        .map(|entry| (entry.name.clone(), preview_upstream_outcome(entry)))
         .collect();
     let untracked = crate::commands::run::rules_with_untracked_config(config);
     for entry in plan.iter_mut() {
@@ -518,21 +598,14 @@ fn annotate_possible_cutoffs(
             RuleStatus::Cascaded { .. } | RuleStatus::ConfigInvalidated
         ) && !own_cause.contains(&entry.name)
             && !untracked.contains(&entry.name);
-        if !downstream_only
-            || !config
-                .get_rule(&entry.name)
-                .is_some_and(|rule| crate::commands::run::has_cutoff_evidence(ck, rule))
-        {
+        if !downstream_only {
             continue;
         }
-        let mut upstreams: Vec<String> = dag
-            .dependencies(&entry.name)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|dependency| will_run.contains(dependency))
-            .collect();
-        upstreams.sort();
-        entry.cutoff_upstreams = upstreams;
+        if let Some(upstreams) =
+            cutoff_upstreams_for_rule(entry, &outcomes, ck, config, dag, workdir, wildcard_values)
+        {
+            entry.cutoff_upstreams = upstreams;
+        }
     }
 }
 
@@ -1032,7 +1105,15 @@ pub fn preview_run_plan_with(
             .chain(strict_invalidated.iter())
             .chain(strict_seeds.iter())
             .collect();
-        annotate_possible_cutoffs(&mut plan, ck, config, dag, &own_cause);
+        annotate_possible_cutoffs(
+            &mut plan,
+            ck,
+            config,
+            dag,
+            workdir,
+            wildcard_values,
+            &own_cause,
+        );
     }
 
     // 5. Cascade chains for display: from each seed that was previously

@@ -1301,25 +1301,41 @@ async fn dry_run_command_inner(
         } else {
             None
         };
-        if let Some(ref cmd) = rule.shell {
-            let rendered = oxo_flow_core::executor::process::render_shell_command(
-                cmd,
-                rule,
-                &rule_scope,
-                preview_limits,
-            );
-            let expanded =
-                oxo_flow_core::executor::process::mask_sensitive(&rendered, &sensitive_values);
-            if let Some(finding) = &validation_finding {
-                eprintln!(
-                    "     command: {}  {}",
-                    expanded,
-                    format!("(blocked: {} — {})", finding.code, finding.description)
-                        .red()
-                        .bold()
-                );
-            } else {
-                eprintln!("     command: {}", expanded);
+        if rule.shell.is_some() || rule.script.is_some() {
+            // Same shared renderer the executor uses (issue #1891): shell
+            // rules stay byte-identical, script rules show the expanded,
+            // interpreter-resolved command in the same position/style.
+            let preview_command =
+                match oxo_flow_core::executor::process::render_rule_preview_command(
+                    rule,
+                    &rule_scope,
+                    &interpreter_map,
+                    preview_limits,
+                ) {
+                    Ok(Some(command)) => Some(command),
+                    Ok(None) => None,
+                    Err(error) => Some(format!(
+                        "(could not render: {})",
+                        oxo_flow_core::executor::process::mask_sensitive(
+                            &error.to_string(),
+                            &sensitive_values
+                        )
+                    )),
+                };
+            if let Some(rendered) = preview_command {
+                let expanded =
+                    oxo_flow_core::executor::process::mask_sensitive(&rendered, &sensitive_values);
+                if let Some(finding) = &validation_finding {
+                    eprintln!(
+                        "     command: {}  {}",
+                        expanded,
+                        format!("(blocked: {} — {})", finding.code, finding.description)
+                            .red()
+                            .bold()
+                    );
+                } else {
+                    eprintln!("     command: {}", expanded);
+                }
             }
         }
         if let Some(finding) = validation_finding {
@@ -1817,14 +1833,25 @@ async fn dry_run_command_inner(
                 // the structured mirror never prints a residual token the
                 // executor would substitute.
                 let rule_scope = rule_placeholder_values(&config, name, &wildcard_values);
-                let expanded_shell = rule.shell.as_ref().map(|cmd| {
-                    oxo_flow_core::executor::process::render_shell_command(
-                        cmd,
+                // Shared with the human listing and the executor (issue
+                // #1891): shell/script (or both, shell first), `null` only
+                // when the rule declares neither.
+                let expanded_shell =
+                    match oxo_flow_core::executor::process::render_rule_preview_command(
                         rule,
                         &rule_scope,
+                        &interpreter_map,
                         preview_limits,
-                    )
-                });
+                    ) {
+                        Ok(command) => command,
+                        Err(error) => Some(format!(
+                            "(could not render: {})",
+                            oxo_flow_core::executor::process::mask_sensitive(
+                                &error.to_string(),
+                                &sensitive_values
+                            )
+                        )),
+                    };
                 // Declared patterns stay raw in inputs/outputs (the stable
                 // contract); the expanded variants give consumers the exact
                 // per-instance paths the engine will touch — the same
