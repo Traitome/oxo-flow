@@ -9679,12 +9679,16 @@ pollute the audit trail or trip the provider's rate limiter.</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-75-1"><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a>POST /api/auth/oauth/authorize   # Begin the OAuth flow → provider authorize URL
 </span><span id="__span-75-2"><a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a>POST /api/auth/oauth/callback    # Provider callback → session token
 </span></code></pre></div>
-<p>The redirect URI is <code>OXO_FLOW_OAUTH_REDIRECT_URI</code> when set, with a fixed
-fallback of <code>http://localhost:3000/api/auth/oauth/callback</code> (see the
-environment table in <code>AGENTS.md</code>). Both endpoints resolve it with the same
-precedence — an explicit request value, then the environment variable, then
-the fallback — and the callback may echo it as <code>redirect_uri</code>; whichever
-value the callback presents must equal the one the state was issued for.</p>
+<p>The redirect URI is <code>OXO_FLOW_OAUTH_REDIRECT_URI</code> when set; otherwise the
+default derives from the port the server actually bound —
+<code>http://localhost:{bound_port}/api/auth/oauth/callback</code> (<code>oxo-flow serve</code>
+defaults to 8080, <code>oxo-flow-web</code> to 3000), falling back to the 3000 constant
+<code>http://localhost:3000/api/auth/oauth/callback</code> only when no port has been
+bound yet (see the environment table in <code>AGENTS.md</code>). Both endpoints resolve
+it with the same precedence — an explicit request value, then the environment
+variable, then the bound-port default — and the callback may echo it as
+<code>redirect_uri</code>; whichever value the callback presents must equal the one the
+state was issued for.</p>
 <h3 id="state-binding-and-single-use">State binding and single use<a class="headerlink" href="#state-binding-and-single-use" title="Permanent link">#</a></h3>
 <p><code>POST /api/auth/oauth/authorize</code> issues a CSRF <code>state</code> bound server-side to
 <code>(provider, redirect URI, issued-at timestamp)</code>. The callback verifies AND
@@ -9744,8 +9748,9 @@ no separate OAuth-redirect setting:</p>
 <ul>
 <li><code>OXO_FLOW_ALLOWED_ORIGINS</code> (comma-separated), or the built-in localhost
   origins when it is unset — the same list the CORS layer uses;</li>
-<li>the origin of the server-configured <code>OXO_FLOW_OAUTH_REDIRECT_URI</code> (or the
-  documented fallback), which every working deployment needs;</li>
+<li>the origin of the server-configured <code>OXO_FLOW_OAUTH_REDIRECT_URI</code>, or of
+  the bound-port default fallback when it is unset, which every working
+  deployment needs;</li>
 <li>the origin declared by <code>OXO_FLOW_PUBLIC_URL</code>, when set (reverse-proxy
   deployments).</li>
 </ul>

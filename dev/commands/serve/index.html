@@ -5712,9 +5712,14 @@ page.</p>
 <p>The server verifies each <code>assets/…</code> reference in <code>index.html</code> (not just
 the directory's existence — a stale <code>assets/</code> dir from an older build
 also counts as missing) and falls back to the actionable page with a
-warning naming the first missing file. Missing-asset responses are sent
-with <code>Cache-Control: no-store</code>, so a fresh browser needs no hard refresh
-after building. Two caveats: the index (fallback or real) is read once
+warning naming the first missing file. The frontend directory resolves in
+the order <code>--frontend-dir</code> (standalone <code>oxo-flow-web</code>),
+<code>OXO_FLOW_FRONTEND_DIR</code>, <code>FRONTEND_DIR</code>, executable-relative <code>static/</code>
+candidates, then the compile-time <code>static/</code>; the same chain serves both
+the index and <code>/assets</code>, and every fallback or missing-asset branch logs a
+warning naming the resolved path and the remedy. Missing-asset responses
+are sent with <code>Cache-Control: no-store</code>, so a fresh browser needs no hard
+refresh after building. Two caveats: the index (fallback or real) is read once
 per process, so a server <strong>restart</strong> is needed to pick up a frontend
 build that happened after startup; and a browser that already stored a
 404 under the old <code>immutable</code> header from an older build still needs one

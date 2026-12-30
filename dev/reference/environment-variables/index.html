@@ -5429,7 +5429,7 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_FRONTEND_DIR</code></td>
 <td>No</td>
 <td>—</td>
-<td>Path to built frontend dist directory. The web server also honors a bare <code>FRONTEND_DIR</code> as a legacy fallback (checked only when this variable is unset)</td>
+<td>Path to built frontend dist directory. The standalone <code>oxo-flow-web</code> binary also accepts <code>--frontend-dir DIR</code>, which outranks this variable; a bare <code>FRONTEND_DIR</code> is honored as a legacy fallback (checked only when this variable is unset). Resolution order: <code>--frontend-dir</code> &gt; <code>OXO_FLOW_FRONTEND_DIR</code> &gt; <code>FRONTEND_DIR</code> &gt; executable-relative <code>static/</code> candidates &gt; compile-time <code>crates/oxo-flow-web/static</code>; empty values are ignored. The same chain resolves both the SPA index and <code>/assets</code>, and every fallback or missing-asset branch logs a warning naming the resolved path and the <code>cd frontend &amp;&amp; npm run build</code> / <code>make frontend-build</code> remedy</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_LICENSE</code></td>
@@ -5494,8 +5494,8 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <tr>
 <td><code>OXO_FLOW_OAUTH_REDIRECT_URI</code></td>
 <td>No</td>
-<td><code>http://localhost:3000/api/auth/oauth/callback</code></td>
-<td>Redirect URI registered with the OAuth provider (ORCID); set when running behind a proxy or non-default port. Its origin is always on the OAuth redirect allowlist (issue #1141), and the issued <code>state</code> is bound to the exact URI</td>
+<td><code>http://localhost:{bound_port}/api/auth/oauth/callback</code> (follows the bound port: <code>oxo-flow serve</code> 8080, <code>oxo-flow-web</code> 3000; unbound fallback 3000)</td>
+<td>Redirect URI registered with the OAuth provider (ORCID); set when running behind a proxy or non-default port. When unset (and no explicit request value is given), the default derives from the port the server actually bound — <code>http://localhost:8080/api/auth/oauth/callback</code> for a stock <code>oxo-flow serve</code>, <code>http://localhost:3000/api/auth/oauth/callback</code> for <code>oxo-flow-web</code> — and only falls back to 3000 when no port has been bound. Its origin is always on the OAuth redirect allowlist (issue #1141), and the issued <code>state</code> is bound to the exact URI</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_PULL_MAX_BYTES</code></td>
