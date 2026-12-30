@@ -1195,6 +1195,12 @@ to warn about, so the run aborts before the DAG is built. `validate` and
 `lint` surface the same problem as the static [E005](../reference/glossary.md#diagnostic-codes) diagnostic, so the
 documented validate → dry-run → run path catches it first.
 
+The same plan-time gate also rejects invalid `when` conditions — an
+unrecognized bare identifier (E018) or a malformed `regex_extract(...)` call
+(W030) — under the header `workflow has invalid when conditions — fix before
+running: …`, while a non-numeric `len(config.<key>)` comparison (W029) is
+lint-only: the gate evaluates false and the rule is skipped normally.
+
 ### Unbound reserved placeholders fail at plan time
 
 `run` and `dry-run` also reject, **before the DAG is built**, a rule that

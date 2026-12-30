@@ -8371,6 +8371,228 @@ fn w029_flags_braced_len_config_operand() {
     );
 }
 
+/// Parse a one-rule workflow with the given `[config]` body and `when`, and
+/// return `undefined_config_refs` for its rule.
+fn when_diagnostics(config_toml: &str, when: &str) -> Vec<Diagnostic> {
+    let escaped = when.replace('\\', "\\\\").replace('"', "\\\"");
+    let toml = format!(
+        r#"
+        [workflow]
+        name = "test"
+
+        [config]
+        {config_toml}
+
+        [[rules]]
+        name = "r"
+        output = ["out.txt"]
+        shell = "echo hi"
+        when = "{escaped}"
+    "#
+    );
+    let config = WorkflowConfig::parse(&toml)
+        .unwrap_or_else(|e| panic!("workflow for `{when}` must parse: {e}"));
+    undefined_config_refs(&config.rules[0], &config)
+}
+
+/// Issue #1717 follow-up: W029 accepts every threshold shape the evaluator
+/// can resolve numerically, and stays silent on thresholds only known per
+/// instance (`wildcard.*`, `{meta.*}`, `{sample}`) or owned by another
+/// diagnostic (missing config key → E005).
+#[test]
+fn w029_accepts_every_numeric_threshold_shape() {
+    let config = r#"
+        sets = ["a"]
+        flag = true
+        min_int = 1
+        min_float = 0.5
+        min_num_str = "2"
+    "#;
+    for when in [
+        "len(config.sets) > 0",
+        "len(config.sets) > 2.5",
+        "len(config.sets) >= 1.5e-3",
+        "len(config.sets) >= '3'",
+        "len(config.sets) == \"2\"",
+        "len(config.sets) >= config.min_int",
+        "len(config.sets) >= {config.min_int}",
+        "len(config.sets) > config.min_float",
+        "len(config.sets) > config.min_num_str",
+        "len(config.sets) <= wildcard.k",
+        "len(config.sets) <= {wildcard.k}",
+        "len(config.sets) <= {meta.k}",
+        "len(config.sets) <= {sample}",
+        "len({config.sets}) > 1",
+        "len(config.missing) > 0",
+        "config.flag && len(config.sets) > 1",
+        // `len(` text inside a quoted regex_extract pattern is data.
+        "regex_extract(\"f\", \"len(config.sets) > fee\", 1) > 0",
+        // A different identifier ending in `len` is not the builtin.
+        "my_len(config.sets) > 'few'",
+    ] {
+        let diags = when_diagnostics(config, when);
+        assert!(
+            diags.iter().all(|d| d.code != "W029"),
+            "unexpected W029 for `{when}`: {diags:?}"
+        );
+    }
+    // A missing config key is E005's finding; paired with a non-numeric
+    // threshold both the E005 and the W029 fire.
+    let diags = when_diagnostics(config, "len(config.missing) > 'few'");
+    assert!(diags.iter().any(|d| d.code == "E005"), "{diags:?}");
+    assert!(
+        diags
+            .iter()
+            .any(|d| d.code == "W029" && d.message.contains("config.missing")),
+        "{diags:?}"
+    );
+}
+
+/// Issue #1717 follow-up: W029 flags non-numeric thresholds (literals,
+/// config values, booleans) with a suggestion that names the shapes the
+/// evaluator actually accepts, and finds chained / parenthesized gates.
+#[test]
+fn w029_flags_non_numeric_threshold_shapes_with_actionable_suggestion() {
+    let config = r#"
+        sets = ["a"]
+        other = ["b"]
+        flag = true
+        bad_str = "few"
+        bad_bool = true
+    "#;
+    let cases = [
+        ("len(config.sets) > 'few'", "against 'few'"),
+        ("len(config.sets) > \"few\"", "against 'few'"),
+        ("len(config.sets) > two", "against 'two'"),
+        ("len(config.sets) > true", "against 'true'"),
+        (
+            "len(config.sets) > config.bad_str",
+            "against 'config.bad_str'",
+        ),
+        (
+            "len(config.sets) > {config.bad_str}",
+            "against '{config.bad_str}'",
+        ),
+        (
+            "len(config.sets) > config.bad_bool",
+            "against 'config.bad_bool'",
+        ),
+        ("len(config.flag) > 'few'", "against 'few'"),
+        ("config.flag && len(config.sets) > 'few'", "against 'few'"),
+        ("(len(config.sets) > 'few')", "against 'few'"),
+    ];
+    for (when, expected) in cases {
+        let diags = when_diagnostics(config, when);
+        let w029: Vec<&Diagnostic> = diags.iter().filter(|d| d.code == "W029").collect();
+        assert_eq!(w029.len(), 1, "one W029 expected for `{when}`: {diags:?}");
+        assert_eq!(w029[0].severity, Severity::Warning);
+        assert!(
+            w029[0].message.contains("is not numeric") && w029[0].message.contains(expected),
+            "`{when}`: {}",
+            w029[0].message
+        );
+        let suggestion = w029[0].suggestion.as_deref().unwrap_or_default();
+        assert!(
+            suggestion.contains("whole or decimal") && suggestion.contains("<column>"),
+            "suggestion must describe numeric and per-instance thresholds: {suggestion}"
+        );
+        assert!(
+            !suggestion.contains("whole number"),
+            "stale wording: {suggestion}"
+        );
+    }
+
+    // Two non-numeric gates in one condition → one W029 each.
+    let diags = when_diagnostics(
+        config,
+        "len(config.sets) > 'few' && len(config.other) >= 'lots'",
+    );
+    let w029: Vec<&Diagnostic> = diags.iter().filter(|d| d.code == "W029").collect();
+    assert_eq!(w029.len(), 2, "{diags:?}");
+    assert!(
+        w029[0]
+            .message
+            .contains("len(config.sets) comparison against 'few'"),
+        "{}",
+        w029[0].message
+    );
+    assert!(
+        w029[1]
+            .message
+            .contains("len(config.other) comparison against 'lots'"),
+        "{}",
+        w029[1].message
+    );
+}
+
+/// Issue #1717 follow-up: the plan-time gate message names the class of
+/// problem it found — undefined config variables (E005) vs invalid `when`
+/// conditions (E018/W030) — while W029 stays lint-only.
+#[test]
+fn plan_gate_header_names_the_problem_class() {
+    let workflow = |when: &str| -> WorkflowConfig {
+        let escaped = when.replace('\\', "\\\\").replace('"', "\\\"");
+        let toml = format!(
+            r#"
+            [workflow]
+            name = "test"
+
+            [config]
+            sets = ["a"]
+
+            [[rules]]
+            name = "r"
+            output = ["out.txt"]
+            shell = "echo hi"
+            when = "{escaped}"
+        "#
+        );
+        WorkflowConfig::parse(&toml)
+            .unwrap_or_else(|e| panic!("workflow for `{when}` must parse: {e}"))
+    };
+
+    // Clean workflow: no gate.
+    assert!(plan_gate_error_message(&workflow("len(config.sets) > 0")).is_none());
+
+    // W029 is lint-only: the evaluator decides the gate false and prunes the
+    // rule; the plan gate never blocks the run.
+    assert!(plan_gate_error_message(&workflow("len(config.sets) > 'few'")).is_none());
+
+    // E018: unrecognized bare identifier → invalid-when header.
+    let gate = plan_gate_error_message(&workflow("params_mode == 1")).expect("E018 gate");
+    assert!(gate.starts_with(INVALID_WHEN_GATE_HEADER), "{gate}");
+    assert!(!gate.contains(UNDEFINED_CONFIG_GATE_HEADER), "{gate}");
+    assert!(gate.contains("rule 'r': "), "{gate}");
+    assert!(
+        gate.contains("unrecognized bare identifier 'params_mode'"),
+        "{gate}"
+    );
+
+    // W030: malformed regex_extract call → invalid-when header.
+    let gate =
+        plan_gate_error_message(&workflow("regex_extract('f', '(', 1) > 0")).expect("W030 gate");
+    assert!(gate.starts_with(INVALID_WHEN_GATE_HEADER), "{gate}");
+    assert!(gate.contains("malformed regex_extract call"), "{gate}");
+
+    // E005: undefined config reference → undefined-config header (unchanged).
+    let gate = plan_gate_error_message(&workflow("config.missing > 0")).expect("E005 gate");
+    assert!(gate.starts_with(UNDEFINED_CONFIG_GATE_HEADER), "{gate}");
+
+    // Mixed E005 + E018 + W029: undefined-config header, the E005 and E018
+    // findings, never the lint-only W029.
+    let gate =
+        plan_gate_error_message(&workflow("len(config.missing) > 'few' && params_mode == 1"))
+            .expect("mixed gate");
+    assert!(gate.starts_with(UNDEFINED_CONFIG_GATE_HEADER), "{gate}");
+    assert!(gate.contains("missing"), "{gate}");
+    assert!(gate.contains("params_mode"), "{gate}");
+    assert!(
+        !gate.contains("W029") && !gate.contains("is not numeric"),
+        "lint-only W029 must not join the plan gate: {gate}"
+    );
+    assert_eq!(gate.matches("fix before running").count(), 1, "{gate}");
+}
+
 // ---- Issue #1718: E005 for {config.*} in environment specs ---------------
 
 #[test]
@@ -8440,18 +8662,20 @@ fn undefined_config_refs_in_env_specs_are_e005() {
         "defined config key in env_group must not flag: {diags:?}"
     );
 
-    // Whole-workflow findings include the env-level diagnostics and validate
-    // surfaces them as E005 too.
-    let findings = undefined_config_findings(&config);
+    // The whole-workflow plan gate includes the env-level diagnostics under
+    // the undefined-config header and validate surfaces them as E005 too.
+    let gate = plan_gate_error_message(&config).expect("gate must fire");
     assert!(
-        findings
-            .iter()
-            .any(|f| f.contains("nope") && f.contains("tools")),
-        "findings must mention the undefined key and group: {findings:?}"
+        gate.starts_with(UNDEFINED_CONFIG_GATE_HEADER),
+        "E005 findings use the undefined-config header: {gate}"
     );
     assert!(
-        findings.iter().any(|f| f.contains("inline_missing")),
-        "findings must include inline environment refs: {findings:?}"
+        gate.contains("nope") && gate.contains("tools"),
+        "gate must mention the undefined key and group: {gate}"
+    );
+    assert!(
+        gate.contains("inline_missing"),
+        "gate must include inline environment refs: {gate}"
     );
     let validation = validate_format(&config);
     assert!(
@@ -8496,7 +8720,7 @@ fn defined_config_refs_in_env_specs_are_clean() {
     "#;
     let config = WorkflowConfig::parse(toml).unwrap();
     assert!(undefined_config_env_refs(&config).is_empty());
-    assert!(undefined_config_findings(&config).is_empty());
+    assert!(plan_gate_error_message(&config).is_none());
 }
 
 // ---- Wave 10 #1832/#1833: format round-trips authored input ---------------

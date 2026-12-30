@@ -10478,6 +10478,140 @@ fn metadata_file_missing_errors() {
 }
 
 #[test]
+fn bake_meta_when_treats_len_and_comparisons_as_operand_positions() {
+    // Issue #1717 follow-up: `{meta.<col>}` in a `len(...)` operand or a
+    // comparison bakes to a quoted literal so the evaluator compares it —
+    // before, `len({meta.k})` baked to `len(true)`/`len(false)` (always
+    // false) and a baked quoted threshold failed numeric parsing.
+    let mut table = crate::wildcard::MetadataTable::new();
+    table.insert(
+        "S1".to_string(),
+        HashMap::from([
+            ("k".to_string(), "2".to_string()),
+            ("group".to_string(), "SE".to_string()),
+            ("flag".to_string(), "0".to_string()),
+        ]),
+    );
+    let mut combo = HashMap::new();
+    combo.insert("sample".to_string(), "S1".to_string());
+
+    assert_eq!(
+        WorkflowConfig::bake_meta_when("len({meta.k}) == 1", &table, &combo),
+        "len('2') == 1"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_meta_when("len(config.sets) >= {meta.k}", &table, &combo),
+        "len(config.sets) >= '2'"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_meta_when("{meta.k} == len('ab')", &table, &combo),
+        "'2' == len('ab')"
+    );
+    // Truthiness positions stay true/false.
+    assert_eq!(
+        WorkflowConfig::bake_meta_when("{meta.group}", &table, &combo),
+        "true"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_meta_when("{meta.flag}", &table, &combo),
+        "false"
+    );
+    // Missing column closes the gate in both shapes.
+    assert_eq!(
+        WorkflowConfig::bake_meta_when("len({meta.missing}) == 0", &table, &combo),
+        "len('') == 0"
+    );
+    assert_eq!(
+        WorkflowConfig::bake_meta_when("{meta.missing} == 'x'", &table, &combo),
+        "'' == 'x'"
+    );
+    // Text inside quoted literals is data, never a reference.
+    assert_eq!(
+        WorkflowConfig::bake_meta_when("{meta.k} == '{meta.k}'", &table, &combo),
+        "'2' == '{meta.k}'"
+    );
+    // The baked forms evaluate as intended with no wildcard/meta context.
+    let config = HashMap::from([(
+        "sets".to_string(),
+        toml::Value::Array(vec![
+            toml::Value::String("a".to_string()),
+            toml::Value::String("b".to_string()),
+        ]),
+    )]);
+    for (baked, expected) in [
+        ("len('2') == 1", true),
+        ("len(config.sets) >= '2'", true),
+        ("len('') == 0", true),
+    ] {
+        assert_eq!(
+            crate::executor::process::evaluate_condition(baked, &config),
+            expected,
+            "baked form {baked:?} must evaluate {expected}"
+        );
+    }
+}
+
+#[test]
+fn plan_time_when_meta_threshold_filters_len_comparison_instances() {
+    // Issue #1717 follow-up: a per-instance `{meta.k}` threshold baked into
+    // a quoted literal compares numerically against len(config.sets) instead
+    // of failing closed and dropping every instance.
+    let (_dir, workflow_path) = metadata_workflow(
+        "sample\tk\nS1\t1\nS2\t3\n",
+        r#"
+        [config]
+        sets = ["a", "b"]
+
+        [[sample_groups]]
+        name = "grp"
+        samples = ["S1", "S2"]
+        "#,
+        r#"
+        [[rules]]
+        name = "deep"
+        input = ["raw/{sample}.fq"]
+        output = ["deep/{sample}.txt"]
+        shell = "touch {output[0]}"
+        when = "len(config.sets) >= {meta.k}"
+        "#,
+    );
+    let mut config = WorkflowConfig::from_file(&workflow_path).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let names: Vec<_> = config.rules.iter().map(|r| r.name.as_str()).collect();
+    // S1: 2 >= 1 keeps; S2: 2 >= 3 drops.
+    assert_eq!(names, vec!["deep_grp_S1"]);
+}
+
+#[test]
+fn plan_time_when_meta_len_operand_counts_value_characters() {
+    // Issue #1717 follow-up: `len({meta.k})` counts the metadata value's
+    // characters (quoted literal), not the length of `true`/`false`: a
+    // one-character value opens the gate, a two-character value closes it.
+    let (_dir, workflow_path) = metadata_workflow(
+        "sample\tk\nS1\t2\nS2\t33\n",
+        r#"
+        [[sample_groups]]
+        name = "grp"
+        samples = ["S1", "S2"]
+        "#,
+        r#"
+        [[rules]]
+        name = "as"
+        input = ["raw/{sample}.fq"]
+        output = ["as/{sample}.txt"]
+        shell = "touch {output[0]}"
+        when = "len({meta.k}) == 1"
+        "#,
+    );
+    let mut config = WorkflowConfig::from_file(&workflow_path).unwrap();
+    config.apply_defaults();
+    config.expand_wildcards().unwrap();
+    let names: Vec<_> = config.rules.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, vec!["as_grp_S1"]);
+}
+
+#[test]
 fn plan_time_when_meta_only_gate_filters_instances() {
     // A `when` referencing ONLY `{meta.<col>}` must be decided at plan
     // time. The raw token would otherwise hit the evaluator's default-true

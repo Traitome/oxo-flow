@@ -925,10 +925,13 @@ competition, so an actual run may split chunks differently. The flag
 requires a cluster-routed profile with `[cluster.placement]` and never
 submits a job.
 
-Pre-plan failures include the two shared plan-time gates, so dry-run and
+Pre-plan failures include the shared plan-time gates, so dry-run and
 `run` refuse the same workflows with the same words: an undefined
-`{config.<key>}` ([E005](../reference/glossary.md#diagnostic-codes), never softened) and an engine-reserved placeholder
-the rule declares nothing for — `{log}`/`{log[0]}` without `log =`,
+`{config.<key>}` ([E005](../reference/glossary.md#diagnostic-codes), never softened), an
+invalid `when` condition (E018 bare identifier, W030 malformed
+`regex_extract(...)`; header `workflow has invalid when conditions — fix
+before running: …`), and an engine-reserved placeholder the rule declares
+nothing for — `{log}`/`{log[0]}` without `log =`,
 `{memory}` without memory, `{chunks}` outside a transform combine shell,
 `{log[N]}` with N > 0, or a `{values.<name>}` reference no `[[values]]`
 table or fan-out binding of the rule supplies — `envvars` values, string

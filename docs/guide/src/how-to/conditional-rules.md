@@ -277,6 +277,14 @@ must gate the rule. Quoted string literals count their characters; unquoted
 path-like terms are not implicit file reads (use `file_size`, `wc_lines`, or
 `reads_count` for file data).
 
+The comparison threshold can be a number (whole or decimal, bare or quoted),
+a numeric `config.<key>` value, or a per-instance `wildcard.<key>` /
+`{meta.<column>}` value. A non-numeric threshold (for example `'few'`) fails
+closed and is flagged by `lint` as W029; it does not abort the run — the rule
+is simply skipped like any other false `when`. The same threshold forms apply
+to `regex_extract(...)`, `reads_count(...)`, `wc_lines(...)`, and
+`file_size(...)`.
+
 ### Logical operators
 
 ```toml

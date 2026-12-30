@@ -2491,16 +2491,12 @@ pub async fn create_run(
         // n, clamped by `[resource_budget] max_jobs`).
         let demand = quota_demand_for_config(&effective_config, Some(max_jobs));
 
-        let e005 = oxo_flow_core::format::undefined_config_findings(&effective_config);
-        if !e005.is_empty() {
-            return Err(err(
-                StatusCode::BAD_REQUEST,
-                "RUN_ERROR",
-                format!(
-                    "workflow references undefined config variables — fix before running:\n  {}",
-                    e005.join("\n  ")
-                ),
-            ));
+        // Plan-time gate parity with the CLI (issues #1289, #1463 F1):
+        // undefined `{config.*}` references (E005) and invalid `when`
+        // conditions (E018/W030) fail admission with the same message the
+        // CLI prints, header included.
+        if let Some(gate) = oxo_flow_core::format::plan_gate_error_message(&effective_config) {
+            return Err(err(StatusCode::BAD_REQUEST, "RUN_ERROR", gate));
         }
 
         // E024 parity with the CLI plan-time gate (issue #1463 F1): an
