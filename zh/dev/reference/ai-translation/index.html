@@ -5473,16 +5473,18 @@
 </span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>     (Bioconda lookup, bioSkills, pipeline graph), and the provider
 </span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>     fallback chain (the caller's own provider → configured provider →
 </span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>     env-discovered Claude → OpenAI → Ollama; `OXO_FLOW_AI_FALLBACK=disabled`
-</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>     limits it to the first usable provider)
-</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>  2. Requests fail fast with a structured `AI_NOT_CONFIGURED` error when
-</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>     no provider is usable
-</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>  3. Template names enter the prompt as hints; keyword matching also
-</span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>     shapes the structured failure message when AI generation fails
-</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>     ("Try the '{name}' template") — it never produces a pipeline
-</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>  4. Every draft is validated by the engine via the web workflow service;
-</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>     validation errors feed the orchestrator's correction loop (bounded)
-</span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>Output: { pipeline_id, toml_content, explanation, alternatives, confidence,
-</span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>          provider, model, fallback_used, attempts }
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>     limits it to the first usable provider). A runtime configured for
+</span><span id="__span-1-9"><a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>     `openai-responses` does not add an env-discovered Chat Completions
+</span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a>     candidate (both OpenAI-family protocols share `OPENAI_API_KEY`)
+</span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>  2. Requests fail fast with a structured `AI_NOT_CONFIGURED` error when
+</span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>     no provider is usable
+</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a>  3. Template names enter the prompt as hints; keyword matching also
+</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>     shapes the structured failure message when AI generation fails
+</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>     ("Try the '{name}' template") — it never produces a pipeline
+</span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>  4. Every draft is validated by the engine via the web workflow service;
+</span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>     validation errors feed the orchestrator's correction loop (bounded)
+</span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>Output: { pipeline_id, toml_content, explanation, alternatives, confidence,
+</span><span id="__span-1-19"><a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a>          provider, model, fallback_used, attempts }
 </span></code></pre></div>
 <p><strong>草稿 ID 语义</strong>：返回的 <code>pipeline_id</code> 是未保存草稿 ID——
 生成的 TOML 仅存在于服务器内存请求缓存中，绝不持久化到流水线存储。
@@ -5518,6 +5520,7 @@
 <div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>caller's own provider → configured provider → env-discovered Claude →
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>env-discovered OpenAI → Ollama (only when OLLAMA_HOST is set)
 </span></code></pre></div>
+<p>OpenAI 家族协议是相互独立的提供方类型：<code>openai</code> 使用 Chat Completions，<code>openai-responses</code> 使用 Responses API（<code>/responses</code>），<code>claude</code> 使用 Anthropic Messages API（包括 Anthropic 兼容端点）。仅当配置的运行时尚不是 OpenAI 家族提供方时才追加环境发现的 OpenAI 候选——两者读取相同的 <code>OPENAI_API_KEY</code> / <code>OPENAI_BASE_URL</code> 变量，因此同一凭据绝不会被重试到另一种协议。</p>
 <p><strong>回退链</strong>：没有随附默认提供商。未显式配置时，提供商按环境凭据 → 配置文件 → 自动检测解析，无法解析时为 <code>disabled</code>。候选只有实际可用时才进入链——调用方提供商可用时入选，运行时提供商已配置时入选，Claude/OpenAI 仅当可从环境发现时入选，Ollama 仅在操作者通过 <code>OLLAMA_HOST</code> 选择启用时入选（它是唯一无需凭据的后端，若无条件纳入会把“未配置”变成注定失败的 localhost 连接尝试）。候选链为空时，请求以结构化 <code>AI_NOT_CONFIGURED</code> 错误快速失败。无可用密钥的非禁用逐用户行会把链压缩为空（不添加共享层级候选），因此该调用方返回 <code>AI_NOT_CONFIGURED</code>，而不是借用共享服务器密钥。所有候选均失败时，请求返回建议最匹配模板名的错误——没有 AI 就不会产出流水线。</p>
 <p><strong>请求去重</strong>：相同意图 + 相同数据特征 → 缓存结果，避免冗余 API 调用。缓存键是结构化的 <code>(user_id, intent, data_summary)</code> 元组（绝不是分隔符拼接字符串，字段内容无法伪造其他元组的键，缺失摘要也与字面值不同），且 AI 配置变更时会清空缓存：共享/运行时变更（设置保存、DB 恢复、平台配置层）清空全部条目，用户自己的配置变更清空该用户的条目（issue #1783），因此配置变更后绝不会继续提供变更前生成的流水线。</p>
 <h2 id="trust-boundary-hard-constraint">信任边界（硬约束）<a class="headerlink" href="#trust-boundary-hard-constraint" title="Permanent link">#</a></h2>
@@ -5567,7 +5570,7 @@
 <p>AI 服务为<strong>零写入、零执行</strong>。它只能提出变更建议，由确定性核心 API 在人类确认后实现。</p>
 <h2 id="configuration">配置<a class="headerlink" href="#configuration" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Set AI provider</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>claude<span class="w">    </span><span class="c1"># claude | openai | deepseek | ollama</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>claude<span class="w">    </span><span class="c1"># claude | openai | openai-responses | deepseek | ollama</span>
 </span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_API_KEY</span><span class="o">=</span>sk-&lt;YOUR-KEY&gt;
 </span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>
 </span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="c1"># Or via API</span>

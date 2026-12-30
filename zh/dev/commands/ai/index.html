@@ -5696,7 +5696,7 @@
 <tr>
 <td><code>OXO_FLOW_AI_MAX_TOKENS</code></td>
 <td><code>16384</code>（Claude）/ 未设置（OpenAI 兼容接口）</td>
-<td>针对思考型后端校准（例如 Anthropic 兼容端点后的 DeepSeek 或 GLM）：推理块会占用此上限，旧的 4096 默认值会在产出任何 TOML 前耗尽。非思考模型保留 ≥3 倍余量（实测每次生成输出 1.9k–4.4k token）。较旧的第一方 <code>claude-3-*</code> 模型在服务端将 <code>max_tokens</code> 限制为 4096–8192——在真实 api.anthropic.com 上以它们为目标时调低此值。对于 OpenAI 兼容请求，只有显式设置此变量时才发送 <code>max_tokens</code> 字段（未设置即采用端点默认值）</td>
+<td>针对思考型后端校准（例如 Anthropic 兼容端点后的 DeepSeek 或 GLM）：推理块会占用此上限，旧的 4096 默认值会在产出任何 TOML 前耗尽。非思考模型保留 ≥3 倍余量（实测每次生成输出 1.9k–4.4k token）。较旧的第一方 <code>claude-3-*</code> 模型在服务端将 <code>max_tokens</code> 限制为 4096–8192——在真实 api.anthropic.com 上以它们为目标时调低此值。对于 OpenAI 兼容请求，只有显式设置此变量时才发送 <code>max_tokens</code> 字段（未设置即采用端点默认值）；<code>openai-responses</code> 后端遵循相同的仅显式契约，使用字段名 <code>max_output_tokens</code></td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_CONTEXT_TOKENS</code></td>
@@ -5710,7 +5710,7 @@
 </tr>
 </tbody>
 </table>
-<p>Anthropic Messages 后端始终发送预算；OpenAI 兼容请求仅在显式设置 <code>OXO_FLOW_AI_MAX_TOKENS</code> 时发送（并按 <code>OXO_FLOW_AI_CONTEXT_TOKENS</code> 限制）。Ollama 使用模型自身的输出预算，忽略这两个参数。</p>
+<p>Anthropic Messages 后端始终发送预算；OpenAI 兼容请求仅在显式设置 <code>OXO_FLOW_AI_MAX_TOKENS</code> 时发送（并按 <code>OXO_FLOW_AI_CONTEXT_TOKENS</code> 限制），<code>openai-responses</code> 后端按相同规则发送 <code>max_output_tokens</code>。Ollama 使用模型自身的输出预算，忽略这两个参数。</p>
 <p>这些校准的质量证据（生成统一前后的门禁评分基准）位于仓库的 <code>eval/frontier/</code>。共享架构——CLI、翻译和聊天界面仅在提供方解析、工具策略和呈现方式上不同——见 <a href="https://traitome.github.io/oxo-flow/dev/reference/architecture/#ai-subsystem">架构 → AI 子系统</a>。</p>
 <div class="admonition info">
 <p class="admonition-title">中文翻译说明</p>

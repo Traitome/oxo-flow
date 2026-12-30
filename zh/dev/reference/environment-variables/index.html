@@ -5296,7 +5296,7 @@
 <td><code>OXO_FLOW_AI_PROVIDER</code></td>
 <td>否</td>
 <td>自动检测</td>
-<td><code>"claude"</code>、<code>"openai"</code>、<code>"deepseek"</code>、<code>"ollama"</code> 或 <code>"disabled"</code>。未设置 = 从标准提供商凭据自动检测（<code>ANTHROPIC_AUTH_TOKEN</code>、<code>OPENAI_API_KEY</code>、<code>DEEPSEEK_API_KEY</code>、<code>OLLAMA_HOST</code>……）；只有无法解析时才为 <code>disabled</code>，显式 <code>disabled</code> 始终优先——在配置文件、平台配置和 DB 层加载后固定，因此它们无法复活已禁用的注册表。此状态下 <code>GET /api/health</code> 报告 <code>components.ai_provider.status = "disabled"</code>，仅运行时的 <code>POST /api/ai/config</code> 返回 <code>409 AI_DISABLED_BY_ENV</code>，持久化的 <code>PUT /api/ai/config/server</code> 和 <code>/api/ai/config/user</code> 端点仍保存其数据库行（200、<code>applied_to_runtime: false</code>，绝不重配置已固定的运行时；需要密钥的提供商若无可用存储/请求密钥则返回 <code>400 AI_KEY_REQUIRED</code>），<code>POST /api/ai/test</code> 返回 <code>success: false</code> / <code>provider: "disabled"</code>，不发起网络调用</td>
+<td><code>"claude"</code>、<code>"openai"</code>、<code>"openai-responses"</code>、<code>"deepseek"</code>、<code>"ollama"</code> 或 <code>"disabled"</code>。<code>openai</code> 是 Chat Completions（<code>/chat/completions</code>），<code>openai-responses</code> 是 OpenAI Responses API（<code>/responses</code>）；两者是共享 <code>OPENAI_*</code> 环境变量家族的不同类型，绝不自动互相改写。未设置 = 从标准提供商凭据自动检测（<code>ANTHROPIC_AUTH_TOKEN</code>、<code>OPENAI_API_KEY</code>、<code>DEEPSEEK_API_KEY</code>、<code>OLLAMA_HOST</code>……）；<code>openai-responses</code> 仅显式选择，绝不自动检测；只有无法解析时才为 <code>disabled</code>，显式 <code>disabled</code> 始终优先——在配置文件、平台配置和 DB 层加载后固定，因此它们无法复活已禁用的注册表。此状态下 <code>GET /api/health</code> 报告 <code>components.ai_provider.status = "disabled"</code>，仅运行时的 <code>POST /api/ai/config</code> 返回 <code>409 AI_DISABLED_BY_ENV</code>，持久化的 <code>PUT /api/ai/config/server</code> 和 <code>/api/ai/config/user</code> 端点仍保存其数据库行（200、<code>applied_to_runtime: false</code>，绝不重配置已固定的运行时；需要密钥的提供商若无可用存储/请求密钥则返回 <code>400 AI_KEY_REQUIRED</code>），<code>POST /api/ai/test</code> 返回 <code>success: false</code> / <code>provider: "disabled"</code>，不发起网络调用</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_API_KEY</code></td>
@@ -5326,7 +5326,7 @@
 <td><code>OXO_FLOW_AI_MAX_TOKENS</code></td>
 <td>否</td>
 <td><code>16384</code>（Claude）/ 未设置（OpenAI 兼容）</td>
-<td>输出 token 上限。Claude/Anthropic 后端<strong>始终</strong>发送（默认 16384），针对推理块计入 <code>max_tokens</code> 的思考型后端校准。OpenAI 兼容请求仅在显式设置变量时以 <code>max_tokens</code> 发送（未设置 = 省略字段，采用端点默认值）；无效值警告一次并保持省略。字段刻意使用 <code>max_tokens</code>——要求 <code>max_completion_tokens</code> 的端点不会自动映射。Ollama 忽略它</td>
+<td>输出 token 上限。Claude/Anthropic 后端<strong>始终</strong>发送（默认 16384），针对推理块计入 <code>max_tokens</code> 的思考型后端校准。OpenAI 兼容请求仅在显式设置变量时以 <code>max_tokens</code> 发送（未设置 = 省略字段，采用端点默认值）；无效值警告一次并保持省略。字段刻意使用 <code>max_tokens</code>——要求 <code>max_completion_tokens</code> 的端点不会自动映射。<code>openai-responses</code> 后端遵循相同的仅显式契约，使用 Responses 字段名 <code>max_output_tokens</code>。Ollama 忽略它</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_CONTEXT_TOKENS</code></td>
@@ -5386,19 +5386,19 @@
 <td><code>OPENAI_API_KEY</code></td>
 <td>否</td>
 <td>—</td>
-<td>OpenAI 兼容 API 密钥（覆盖 OXO_FLOW_AI_API_KEY）</td>
+<td>OpenAI API 密钥（覆盖 OXO_FLOW_AI_API_KEY）；<code>openai</code>（Chat Completions）与 <code>openai-responses</code>（Responses API）共享</td>
 </tr>
 <tr>
 <td><code>OPENAI_BASE_URL</code></td>
 <td>否</td>
-<td><code>https://api.openai.com/v1/chat/completions</code>（端点；基址 <code>https://api.openai.com/v1</code>）</td>
-<td>OpenAI 兼容 API 端点 URL</td>
+<td><code>https://api.openai.com/v1/chat/completions</code>（<code>openai</code>）/ <code>https://api.openai.com/v1/responses</code>（<code>openai-responses</code>）</td>
+<td>OpenAI 家族端点 URL：对 <code>openai</code>，基础地址追加 <code>/chat/completions</code>（见 <a href="../ai-cli/">AI CLI 参考</a> 中的规范化）；对 <code>openai-responses</code>，基础地址追加 <code>/responses</code> 并拒绝 <code>/chat/completions</code> URL</td>
 </tr>
 <tr>
 <td><code>OPENAI_MODEL</code></td>
 <td>否</td>
 <td><code>gpt-4o</code></td>
-<td>OpenAI 兼容模型名称</td>
+<td>OpenAI 模型名称（<code>openai</code> 与 <code>openai-responses</code> 共享）</td>
 </tr>
 <tr>
 <td><code>DEEPSEEK_API_KEY</code></td>
@@ -5865,8 +5865,15 @@
 </span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nv">OPENAI_MODEL</span><span class="o">=</span>deepseek-chat<span class="w"> </span><span class="se">\</span>
 </span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </span></code></pre></div></p>
+<p><strong>OpenAI Responses API：</strong>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai-responses<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nv">OPENAI_BASE_URL</span><span class="o">=</span>https://api.openai.com/v1<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span>sk-&lt;YOUR-KEY&gt;<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nv">OPENAI_MODEL</span><span class="o">=</span>gpt-4o<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</span></code></pre></div></p>
 <p><strong>Ollama（本地）：</strong>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>ollama<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>ollama<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </span></code></pre></div></p>
 <h2 id="see-also">另请参见<a class="headerlink" href="#see-also" title="Permanent link">#</a></h2>
 <ul>

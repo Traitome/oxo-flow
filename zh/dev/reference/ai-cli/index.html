@@ -4590,6 +4590,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#openai-responses-api-provider-openai-responses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenAI Responses API 提供方（openai-responses）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#web-translate-provider-fallback" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5858,6 +5869,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#openai-responses-api-provider-openai-responses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenAI Responses API 提供方（openai-responses）
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#web-translate-provider-fallback" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6319,14 +6341,16 @@
 <p>本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。</p>
 <p><a href="https://traitome.github.io/oxo-flow/dev/reference/ai-cli/">阅读英文原文</a></p>
 </div>
-<p>oxo-flow 可使用 AI（DeepSeek、Claude、OpenAI 或 Ollama）帮助创建、验证和修复生信工作流。AI 是<strong>可选的</strong>——除非显式启用，否则不运行 AI 代码。</p>
+<p>oxo-flow 可使用 AI（DeepSeek、Claude、OpenAI Chat Completions、OpenAI Responses 或 Ollama）帮助创建、验证和修复生信工作流。AI 是<strong>可选的</strong>——除非显式启用，否则不运行 AI 代码。</p>
 <blockquote>
 <p><strong>设计原则</strong>：增加一行配置，AI 在所有适用命令上自动激活。</p>
 </blockquote>
 <hr />
 <h2 id="quick-start">快速开始<a class="headerlink" href="#quick-start" title="Permanent link">#</a></h2>
 <h3 id="1-configure-your-ai-provider">1. 配置 AI 提供方<a class="headerlink" href="#1-configure-your-ai-provider" title="Permanent link">#</a></h3>
-<p>oxo-flow 支持任何提供 OpenAI 兼容或 Anthropic 兼容 API 的 AI 提供方。通过环境变量设置提供方和 API 密钥：</p>
+<p>oxo-flow 支持任何提供 OpenAI 兼容或 Anthropic 兼容 API 的 AI 提供方。
+线格式协议取决于提供方类型：<strong>Chat Completions</strong>（<code>openai</code>，也用于 DeepSeek、Groq、Azure、Together）POST 到 <code>/chat/completions</code>；<strong>Responses API</strong>（<code>openai-responses</code>）POST 到 <code>/responses</code>；<strong>Claude Messages</strong>（<code>claude</code>）即 Anthropic Messages API，包括 Anthropic 兼容的第三方端点。
+通过环境变量设置提供方和 API 密钥：</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># DeepSeek (OpenAI-compatible)</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>deepseek
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">DEEPSEEK_API_KEY</span><span class="o">=</span><span class="s2">"sk-&lt;YOUR-KEY&gt;"</span>
@@ -6339,27 +6363,32 @@
 </span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai
 </span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span><span class="s2">"sk-&lt;YOUR-KEY&gt;"</span>
 </span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>
-</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="c1"># Any OpenAI-compatible service (Groq, Together, Azure, Fireworks, etc.)</span>
-</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai
-</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_BASE_URL</span><span class="o">=</span><span class="s2">"https://api.groq.com/openai/v1"</span>
-</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span><span class="s2">"gsk_&lt;YOUR-KEY&gt;"</span>
-</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_MODEL</span><span class="o">=</span><span class="s2">"llama-3.1-70b"</span>
-</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>
-</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="c1"># Any Anthropic-compatible service</span>
-</span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>claude
-</span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ANTHROPIC_BASE_URL</span><span class="o">=</span><span class="s2">"https://your-custom-endpoint"</span>
-</span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ANTHROPIC_AUTH_TOKEN</span><span class="o">=</span><span class="s2">"&lt;YOUR-KEY&gt;"</span>
-</span><span id="__span-0-23"><a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>
-</span><span id="__span-0-24"><a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="c1"># Local Ollama (no API key needed)</span>
-</span><span id="__span-0-25"><a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>ollama
-</span><span id="__span-0-26"><a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_API_URL</span><span class="o">=</span><span class="s2">"http://localhost:11434"</span>
-</span><span id="__span-0-27"><a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_MODEL</span><span class="o">=</span><span class="s2">"llama3"</span>
-</span><span id="__span-0-28"><a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>
-</span><span id="__span-0-29"><a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a><span class="c1"># Zero-config: if OXO_FLOW_AI_PROVIDER is unset and you already export</span>
-</span><span id="__span-0-30"><a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a><span class="c1"># ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL (gateway) or OPENAI_API_KEY</span>
-</span><span id="__span-0-31"><a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a><span class="c1"># (openai-compatible), oxo-flow auto-detects the provider — no extra</span>
-</span><span id="__span-0-32"><a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a><span class="c1"># variables needed. See "Environment Variables" below for the exact rules.</span>
+</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="c1"># OpenAI Responses API (POST /responses)</span>
+</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai-responses
+</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span><span class="s2">"sk-&lt;YOUR-KEY&gt;"</span>
+</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>
+</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="c1"># Any OpenAI-compatible service (Groq, Together, Azure, Fireworks, etc.)</span>
+</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai
+</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_BASE_URL</span><span class="o">=</span><span class="s2">"https://api.groq.com/openai/v1"</span>
+</span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span><span class="s2">"gsk_&lt;YOUR-KEY&gt;"</span>
+</span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_MODEL</span><span class="o">=</span><span class="s2">"llama-3.1-70b"</span>
+</span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>
+</span><span id="__span-0-23"><a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a><span class="c1"># Any Anthropic-compatible service</span>
+</span><span id="__span-0-24"><a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>claude
+</span><span id="__span-0-25"><a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ANTHROPIC_BASE_URL</span><span class="o">=</span><span class="s2">"https://your-custom-endpoint"</span>
+</span><span id="__span-0-26"><a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ANTHROPIC_AUTH_TOKEN</span><span class="o">=</span><span class="s2">"&lt;YOUR-KEY&gt;"</span>
+</span><span id="__span-0-27"><a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>
+</span><span id="__span-0-28"><a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a><span class="c1"># Local Ollama (no API key needed)</span>
+</span><span id="__span-0-29"><a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>ollama
+</span><span id="__span-0-30"><a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_API_URL</span><span class="o">=</span><span class="s2">"http://localhost:11434"</span>
+</span><span id="__span-0-31"><a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_MODEL</span><span class="o">=</span><span class="s2">"llama3"</span>
+</span><span id="__span-0-32"><a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a>
+</span><span id="__span-0-33"><a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a><span class="c1"># Zero-config: if OXO_FLOW_AI_PROVIDER is unset and you already export</span>
+</span><span id="__span-0-34"><a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a><span class="c1"># ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL (gateway) or OPENAI_API_KEY</span>
+</span><span id="__span-0-35"><a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a><span class="c1"># (openai-compatible), oxo-flow auto-detects the provider — no extra</span>
+</span><span id="__span-0-36"><a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a><span class="c1"># variables needed. See "Environment Variables" below for the exact rules.</span>
 </span></code></pre></div>
+<p><code>openai</code> 与 <code>openai-responses</code> 是共享 <code>OPENAI_*</code> 环境变量家族（<code>OPENAI_API_KEY</code>、<code>OPENAI_BASE_URL</code>、<code>OPENAI_MODEL</code>）的两种不同提供方类型，但线格式协议不同：<code>openai</code> 是 Chat Completions，<code>openai-responses</code> 是 Responses API。端点规范化绝不会把一种协议改写为另一种——<code>openai</code> 拒绝以 <code>/responses</code> 结尾的 URL 并给出指向 <code>openai-responses</code> 的错误，<code>openai-responses</code> 拒绝以 <code>/chat/completions</code> 结尾的 URL——且 <code>openai-responses</code> 仅显式选择（绝不自动检测）。</p>
 <p>首次使用后配置持久化到 <code>~/.oxo-flow/ai_config.json</code>（设置 <code>OXO_FLOW_AI_CONFIG</code> 时使用其指定文件）。</p>
 <h3 id="2-enable-ai-in-your-workflow">2. 在工作流中启用 AI<a class="headerlink" href="#2-enable-ai-in-your-workflow" title="Permanent link">#</a></h3>
 <p>在 <code>.oxoflow</code> 文件中添加一个段：</p>
@@ -6511,6 +6540,28 @@
 <li><strong>测试离线重放</strong>：scripted 提供方通过真实代码路径重放序列化 completion（工具调用、错误、延迟），CI 无需 API 密钥覆盖多轮工具调用和错误恢复。</li>
 <li><strong>Ollama 工具调用被解析而非丢弃</strong>：后端呈现模型 <code>tool_calls</code>（按位置合成 id，接受对象或字符串参数），将 <code>prompt_eval_count</code>/<code>eval_count</code> 映射为 token 用量，并以原生请求形状回显助手工具调用和 <code>tool</code> 角色结果。支持仍因模型/守护进程版本而异，因此 Ollama 配非空工具注册表的编排运行会记录一次性警告。</li>
 </ul>
+<h3 id="openai-responses-api-provider-openai-responses">OpenAI Responses API 提供方（<code>openai-responses</code>）<a class="headerlink" href="#openai-responses-api-provider-openai-responses" title="Permanent link">#</a></h3>
+<p><code>openai-responses</code> 提供方在与其他后端相同的 <code>AiProvider</code> 接口后实现 OpenAI Responses 线格式协议
+（<code>POST &lt;base&gt;/responses</code>），因此 <code>ai</code>、<code>ai test</code>、<code>ai setup</code>、<code>template --ai</code> 以及 Web
+AI 界面都接受它：</p>
+<ul>
+<li><strong>请求映射</strong>：<code>model</code>；系统消息成为顶层 <code>instructions</code> 字段；用户/助手轮次成为 <code>input</code>
+  项（字符串、每个先前助手工具调用对应一个 <code>function_call</code> 项、每个工具结果对应一个
+  <code>function_call_output</code> 项）；工具定义是扁平的 <code>{type: "function", name, description, parameters}</code>
+  对象，存在工具时带 <code>tool_choice: "auto"</code>；<code>max_output_tokens</code> 遵循与聊天后端相同的
+  仅显式 <code>OXO_FLOW_AI_MAX_TOKENS</code> / 上下文钳制契约；设置后发送 <code>temperature</code>。绝不发送
+  仅聊天字段（<code>messages</code>、<code>tool_call_id</code>、嵌套 <code>function</code> 包装）。</li>
+<li><strong>响应解析</strong>：文本是 <code>output[]</code> 中 <code>message</code> 项里每个 <code>output_text</code> 内容片段的拼接；
+  <code>function_call</code> 输出项成为工具调用（<code>call_id</code> 是工具调用 id，参数经
+  <code>parse_tool_calls_strict</code> 传递）；<code>input_tokens</code>/<code>output_tokens</code> 映射为
+  <code>prompt_tokens</code>/<code>completion_tokens</code>，<code>input_tokens_details.cached_tokens</code> 映射为
+  <code>cache_read_tokens</code>；<code>status: "incomplete"</code> 且原因为 <code>max_output_tokens</code> 时映射为完成原因
+  <code>length</code>，使编排器的截断守卫触发；缺失或空的 <code>output</code> 数组是明确的提供方错误。</li>
+<li><strong>传输</strong>：与 Chat Completions 后端相同的 HTTP 客户端、<code>Authorization: Bearer</code> 头、
+  重试/退避、超时、<code>Retry-After</code> 和脱敏错误分类。端点规范化保留 <code>/responses</code> URL，
+  对带版本段的基础地址追加 <code>/responses</code>（<code>.../v1</code> → <code>.../v1/responses</code>），对裸主机追加
+  <code>/v1/responses</code>。</li>
+</ul>
 <h3 id="web-translate-provider-fallback">Web translate 提供方回退<a class="headerlink" href="#web-translate-provider-fallback" title="Permanent link">#</a></h3>
 <p><code>POST /api/ai/translate</code> 是唯一具有跨提供方回退链的界面（CLI 和 Web chat 只解析一个提供方）。默认 <code>auto</code> 依次尝试：操作用户提供方、配置的运行时提供方、环境发现的 Claude/OpenAI/Ollama——同一凭据耗尽时仍能翻译意图的链。响应可归属：顶层 <code>provider</code>、<code>model</code>、<code>fallback_used</code> 和 <code>attempts[]</code>（<code>{provider, model, success, reason}</code>）说明具体哪个后端生成流水线及此前失败原因（缓存命中返回原归属）。每次回退记录含 from/to 提供方、模型和先前失败的警告。链耗尽时结构化 <code>400 AI_TRANSLATE_ERROR</code> 指明最后提供方/模型和编排原因（如 <code>Agent exceeded max rounds (10)</code>）。提供方超时的 <code>504 AI_TIMEOUT</code> <code>detail</code> 指明最后尝试提供方；整条路由预算到期返回通用 504 detail（最后尝试尚未可知时丢弃链 future）。</p>
 <p><strong>已计费尝试是终止的。</strong> 可能已向提供方计费的失败——轮次耗尽、空或无效响应、工具错误——停止回退链，而非尝试下一候选，避免第二份凭据为一次生成重复付费。只有无 completion 证据的失败（网络、认证、限流、HTTP 5xx、超时）才落到下一提供方。因此 <code>Agent exceeded max rounds</code> 尝试不能由回退挽救：<code>auto</code> 下请求仍以链耗尽的 <code>400</code> 结束，并指明最大轮次原因。</p>
@@ -6616,7 +6667,7 @@
 <tbody>
 <tr>
 <td><code>OXO_FLOW_AI_PROVIDER</code></td>
-<td>提供方：<code>deepseek</code>、<code>claude</code>、<code>openai</code>、<code>ollama</code> 或 <code>disabled</code>。显式 <code>disabled</code> 被固定：优先于保存配置；Web 服务端拒绝仅运行时 AI 配置端点（<code>409 AI_DISABLED_BY_ENV</code>），保存持久设置但不应用（<code>applied_to_runtime: false</code>），连通测试返回 <code>disabled</code> 且不拨号</td>
+<td>提供方：<code>deepseek</code>、<code>claude</code>、<code>openai</code>、<code>openai-responses</code>、<code>ollama</code> 或 <code>disabled</code>。<code>openai</code> 使用 Chat Completions（<code>/chat/completions</code>）；<code>openai-responses</code> 使用 OpenAI Responses API（<code>/responses</code>）且仅显式选择——绝不自动检测。显式 <code>disabled</code> 被固定：优先于保存配置；Web 服务端拒绝仅运行时 AI 配置端点（<code>409 AI_DISABLED_BY_ENV</code>），保存持久设置但不应用（<code>applied_to_runtime: false</code>），连通测试返回 <code>disabled</code> 且不拨号</td>
 <td>未设置：从凭据自动检测；均无法解析时才 <code>disabled</code></td>
 </tr>
 <tr>
@@ -6646,8 +6697,8 @@
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_MAX_TOKENS</code></td>
-<td>输出 token 上限。Anthropic Messages 后端始终发送；为推理块计入 <code>max_tokens</code> 的思考型后端校准（如 Anthropic 兼容端点后的 DeepSeek/GLM）——旧 4096 默认在产生文字前截断。OpenAI 兼容请求仅在显式设置时以 <code>max_tokens</code> 发送（未设置则省略，用端点默认；无效值警告一次并继续省略）。字段刻意用 <code>max_tokens</code>——所有测试网关接受的形状；要求 <code>max_completion_tokens</code> 的端点（部分 OpenAI 推理模型）不自动映射，那里应保持未设置。Ollama 忽略</td>
-<td><code>16384</code>（Claude）/ 未设置（OpenAI 兼容）</td>
+<td>输出 token 上限。Anthropic Messages 后端始终发送；为推理块计入 <code>max_tokens</code> 的思考型后端校准（如 Anthropic 兼容端点后的 DeepSeek/GLM）——旧 4096 默认在产生文字前截断。OpenAI 兼容请求仅在显式设置时以 <code>max_tokens</code> 发送（未设置则省略，用端点默认；无效值警告一次并继续省略）。字段刻意用 <code>max_tokens</code>——所有测试网关接受的形状；要求 <code>max_completion_tokens</code> 的端点（部分 OpenAI 推理模型）不自动映射，那里应保持未设置。<code>openai-responses</code> 后端遵循相同的仅显式契约，使用 Responses API 自己的字段名 <code>max_output_tokens</code>。Ollama 忽略</td>
+<td><code>16384</code>（Claude）/ 未设置（OpenAI 兼容，含 <code>openai-responses</code>）</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_CONTEXT_TOKENS</code></td>
@@ -6701,18 +6752,18 @@
 </tr>
 <tr>
 <td><code>OPENAI_API_KEY</code></td>
-<td>OpenAI 兼容 API 密钥</td>
+<td>OpenAI API 密钥（<code>openai</code> 与 <code>openai-responses</code> 共享）</td>
 <td>—</td>
 </tr>
 <tr>
 <td><code>OPENAI_MODEL</code></td>
-<td>OpenAI 模型覆盖</td>
+<td>OpenAI 模型覆盖（<code>openai</code> 与 <code>openai-responses</code> 共享）</td>
 <td><code>gpt-4o</code></td>
 </tr>
 <tr>
 <td><code>OPENAI_BASE_URL</code></td>
-<td>自定义 OpenAI 兼容端点</td>
-<td><code>https://api.openai.com/v1/chat/completions</code></td>
+<td>自定义 OpenAI 家族端点：所选协议的基础或完整端点——Chat Completions（<code>openai</code>）追加 <code>/chat/completions</code>，Responses API（<code>openai-responses</code>）追加 <code>/responses</code></td>
+<td><code>https://api.openai.com/v1/chat/completions</code>（<code>openai</code>）/ <code>https://api.openai.com/v1/responses</code>（<code>openai-responses</code>）</td>
 </tr>
 <tr>
 <td><code>OLLAMA_HOST</code></td>
@@ -6726,8 +6777,8 @@
 </tr>
 </tbody>
 </table>
-<p>端点规范化仅检查 URL 路径（绝不检查主机名），并将查询字符串或片段保留在追加后缀之后：Claude 追加 <code>/v1/messages</code>；OpenAI/DeepSeek 在带版本段的路径后追加 <code>/chat/completions</code>（否则追加 <code>/v1/chat/completions</code>）；Ollama 追加 <code>/api/chat</code>。</p>
-<p><strong>零配置自动检测</strong>：<code>OXO_FLOW_AI_PROVIDER</code> 未设置（或为空）且无保存配置时，严格按以下顺序查找标准凭据——<code>ANTHROPIC_AUTH_TOKEN</code> / <code>ANTHROPIC_API_KEY</code> / <code>CLAUDE_API_KEY</code> → claude，<code>OPENAI_API_KEY</code> → openai，<code>DEEPSEEK_API_KEY</code> → deepseek，<code>OLLAMA_HOST</code> → ollama。仅导出 <code>ANTHROPIC_AUTH_TOKEN</code> + <code>ANTHROPIC_BASE_URL</code> + <code>ANTHROPIC_MODEL</code> 的网关无需任何 oxo-flow 专属配置。显式 <code>OXO_FLOW_AI_PROVIDER</code>（含 <code>disabled</code>）始终优先；保存的 Settings 配置优先于自动检测；设置提供方但无任何凭据时解析为 disabled，而非发起注定失败请求；纯空白凭据视为缺失。</p>
+<p>端点规范化仅检查 URL 路径（绝不检查主机名），并将查询字符串或片段保留在追加后缀之后：Claude 追加 <code>/v1/messages</code>；OpenAI/DeepSeek 在带版本段的路径后追加 <code>/chat/completions</code>（否则追加 <code>/v1/chat/completions</code>）；<code>openai-responses</code> 保留以 <code>/responses</code> 结尾的路径，对带版本的路径追加 <code>/responses</code>（否则追加 <code>/v1/responses</code>）；Ollama 追加 <code>/api/chat</code>。两种 OpenAI 协议绝不互相改写：<code>openai</code> 拒绝以 <code>/responses</code> 结尾的 URL，给出指明 <code>openai-responses</code> 的配置错误；<code>openai-responses</code> 拒绝以 <code>/chat/completions</code> 结尾的 URL，给出指明 <code>openai</code> 的错误。</p>
+<p><strong>零配置自动检测</strong>：<code>OXO_FLOW_AI_PROVIDER</code> 未设置（或为空）且无保存配置时，严格按以下顺序查找标准凭据——<code>ANTHROPIC_AUTH_TOKEN</code> / <code>ANTHROPIC_API_KEY</code> / <code>CLAUDE_API_KEY</code> → claude，<code>OPENAI_API_KEY</code> → openai，<code>DEEPSEEK_API_KEY</code> → deepseek，<code>OLLAMA_HOST</code> → ollama。仅 <code>OPENAI_API_KEY</code> 始终选择 Chat Completions 协议；Responses API 绝不自动检测——需显式选择 <code>openai-responses</code>（<code>OXO_FLOW_AI_PROVIDER</code>、保存配置、平台配置或 Settings）。仅导出 <code>ANTHROPIC_AUTH_TOKEN</code> + <code>ANTHROPIC_BASE_URL</code> + <code>ANTHROPIC_MODEL</code> 的网关无需任何 oxo-flow 专属配置。显式 <code>OXO_FLOW_AI_PROVIDER</code>（含 <code>disabled</code>）始终优先；保存的 Settings 配置优先于自动检测；设置提供方但无任何凭据时解析为 disabled，而非发起注定失败请求；纯空白凭据视为缺失。</p>
 <hr />
 <h2 id="how-it-works">工作原理<a class="headerlink" href="#how-it-works" title="Permanent link">#</a></h2>
 <p>AI 代理组合多个构建时编译进二进制的内嵌知识源。当前精确记录数由 <code>oxo-flow ai</code> 和 <code>knowledge_meta.json</code> 暴露；不要在论文或发布声明中硬编码目录数量。</p>
@@ -6785,7 +6836,7 @@
 <ul>
 <li><strong><code>scripted</code> 测试后端不能安装到生产。</strong> 构造函数仅在测试构建（<code>cfg(test)</code>）或 <code>test-scripted</code> Cargo feature（仅 dev-dependencies）下存在，真实服务端绝不能运行 stub 提供方——浏览器测试中的 <code>Rate limited by scripted</code> 归档来自单测写入真实归档，该路径现已关闭。</li>
 </ul>
-<p><code>prompt_tokens</code> 是<strong>完整提示词账单</strong>：支持缓存的 Anthropic 兼容端点包括 <code>cache_read_tokens</code>（来自提供方提示缓存）和 <code>cache_creation_tokens</code>（写入缓存）；DeepSeek 原生和 OpenAI 兼容端点以各自形状（分别为 <code>prompt_cache_hit_tokens</code> 和 <code>prompt_tokens_details.cached_tokens</code>）报告相同拆分，折叠进 <code>cache_read_tokens</code>——DeepSeek 无缓存写计数，因此 <code>cache_creation_tokens</code> 保持 0）。跨提供方 token 总量可比较，同时保留缓存拆分用于成本估算——缓存读取账单低于输入费率，缓存写入高于输入费率。缓存记账引入前写入的会话只有两个基础计数，仍可不变加载。</p>
+<p><code>prompt_tokens</code> 是<strong>完整提示词账单</strong>：支持缓存的 Anthropic 兼容端点包括 <code>cache_read_tokens</code>（来自提供方提示缓存）和 <code>cache_creation_tokens</code>（写入缓存）；DeepSeek 原生和 OpenAI 兼容端点以各自形状（分别为 <code>prompt_cache_hit_tokens</code> 和 <code>prompt_tokens_details.cached_tokens</code>）报告相同拆分，折叠进 <code>cache_read_tokens</code>——DeepSeek 无缓存写计数，因此 <code>cache_creation_tokens</code> 保持 0）。Responses API 在 <code>input_tokens_details.cached_tokens</code> 下报告相同的 OpenAI 缓存计数，其 <code>input_tokens</code>/<code>output_tokens</code> 映射为 <code>prompt_tokens</code>/<code>completion_tokens</code>。跨提供方 token 总量可比较，同时保留缓存拆分用于成本估算——缓存读取账单低于输入费率，缓存写入高于输入费率。缓存记账引入前写入的会话只有两个基础计数，仍可不变加载。</p>
 <hr />
 <h2 id="provider-comparison">提供方比较<a class="headerlink" href="#provider-comparison" title="Permanent link">#</a></h2>
 <table>
@@ -6812,6 +6863,13 @@
 <td>不定</td>
 <td>高</td>
 <td>API 密钥</td>
+</tr>
+<tr>
+<td>OpenAI Responses</td>
+<td>GPT-4o 及其他支持 Responses 的 <code>/responses</code> 模型</td>
+<td>不定</td>
+<td>高</td>
+<td>API 密钥（<code>OPENAI_API_KEY</code>；显式 <code>openai-responses</code>）</td>
 </tr>
 <tr>
 <td>Anthropic 兼容</td>
@@ -7061,7 +7119,8 @@
 </span><span id="__span-24-6"><a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>&lt;provider&gt;
 </span><span id="__span-24-7"><a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a><span class="c1"># then the matching credential:</span>
 </span><span id="__span-24-8"><a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a><span class="c1">#   deepseek → DEEPSEEK_API_KEY, openai → OPENAI_API_KEY,</span>
-</span><span id="__span-24-9"><a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="c1">#   claude → ANTHROPIC_AUTH_TOKEN, ollama → OLLAMA_HOST (no key)</span>
+</span><span id="__span-24-9"><a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="c1">#   openai-responses → OPENAI_API_KEY,</span>
+</span><span id="__span-24-10"><a id="__codelineno-24-10" name="__codelineno-24-10" href="#__codelineno-24-10"></a><span class="c1">#   claude → ANTHROPIC_AUTH_TOKEN, ollama → OLLAMA_HOST (no key)</span>
 </span></code></pre></div>
 <h3 id="ai-response-did-not-contain-valid-toml">“AI response did not contain valid TOML”<a class="headerlink" href="#ai-response-did-not-contain-valid-toml" title="Permanent link">#</a></h3>
 <p>AI 返回响应不含有效 <code>.oxoflow</code> TOML。较罕见——用更具体描述重试。</p>
