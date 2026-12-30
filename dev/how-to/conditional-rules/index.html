@@ -5572,7 +5572,7 @@ the same no matter which directory you launch <code>oxo-flow</code> from. Absolu
 paths pass through unchanged.</p>
 <h3 id="data-dependent-gates-runtime-functions">Data-dependent gates (runtime functions)<a class="headerlink" href="#data-dependent-gates-runtime-functions" title="Permanent link">#</a></h3>
 <p><code>when</code> can also inspect files produced earlier in the same run — the gate
-becomes data-dependent. Six read-only functions are
+becomes data-dependent. Seven read-only functions are
 available in <code>when</code> strings:</p>
 <table>
 <thead>
@@ -5607,6 +5607,11 @@ available in <code>when</code> strings:</p>
 <td><code>regex_extract(path, pattern, group?)</code></td>
 <td>any text file</td>
 <td>number parsed from the first regex match, an integer or a decimal such as <code>92.7</code> (group defaults to 0 = whole match; the captured text must be a number)</td>
+</tr>
+<tr>
+<td><code>json_value(path, field)</code></td>
+<td>a JSON file (plain or <code>.gz</code>)</td>
+<td>the number at <code>field</code>, with a slash between the levels: <code>auc</code>, <code>summary/after_filtering/total_reads</code>, <code>samples/0/depth</code> (<a href="../../reference/workflow-format/#data-dependent-when-gates">details</a>)</td>
 </tr>
 <tr>
 <td><code>file_exists(path)</code></td>
@@ -5716,8 +5721,8 @@ own <code>scatter.variable</code> fan-out:</p>
 <p><strong>Runtime file probes and runtime readers in per-instance conditions (<code>W047</code>).</strong> A per-instance
 condition that mixes a <code>wildcard.&lt;key&gt;</code> (or <code>{meta.&lt;column&gt;}</code>) predicate with
 a runtime file atom such as <code>file_exists('results/reference/.long_contig.flag')</code>
-or a runtime reader (<code>wc_lines</code>, <code>reads_count</code>, <code>file_size</code>, <code>regex_extract</code>)
-is still decided at DAG build time for pair/group/<code>[[values]]</code> fan-out (the
+or a runtime reader (<code>wc_lines</code>, <code>reads_count</code>, <code>file_size</code>, <code>regex_extract</code>,
+<code>json_value</code>) is still decided at DAG build time for pair/group/<code>[[values]]</code> fan-out (the
 <code>wildcard.</code>/<code>{meta.}</code> rule). On a
 fresh workdir the flag a producer rule writes during the run does not exist
 yet, so the plan-time verdict is false and that instance never enters the
@@ -5810,8 +5815,8 @@ a numeric <code>config.&lt;key&gt;</code> value, or a per-instance <code>wildcar
 <code>{meta.&lt;column&gt;}</code> value. A non-numeric threshold (for example <code>'few'</code>) fails
 closed and is flagged by <code>lint</code> as W029; it does not abort the run — the rule
 is simply skipped like any other false <code>when</code>. The same threshold forms apply
-to <code>regex_extract(...)</code>, <code>reads_count(...)</code>, <code>wc_lines(...)</code>, and
-<code>file_size(...)</code>.</p>
+to <code>regex_extract(...)</code>, <code>json_value(...)</code>, <code>reads_count(...)</code>,
+<code>wc_lines(...)</code>, and <code>file_size(...)</code>.</p>
 <h3 id="logical-operators">Logical operators<a class="headerlink" href="#logical-operators" title="Permanent link">#</a></h3>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"config.run_qc &amp;&amp; config.min_coverage &gt;= 20"</span>
 </span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">when</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s1">'config.mode == "WGS" || config.mode == "WES"'</span>
