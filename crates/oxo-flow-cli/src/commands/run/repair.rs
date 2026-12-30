@@ -1233,10 +1233,15 @@ mod tests {
         assert!(!admission_repair_enabled(&gate, false, false, false));
         // --no-ai-recover always wins, even with recovery requested.
         assert!(!admission_repair_enabled(&gate, true, true, true));
-        // A non-type bail (E005 undefined config var, unknown module, DAG
+        // A non-type bail (E005/E018/W030 plan gate, unknown module, DAG
         // build) is never routed through repair.
-        let other = "workflow references undefined config variables — fix before running:\n  x";
-        assert!(!admission_repair_enabled(other, true, false, true));
+        let e005 = format!(
+            "{}:\n  x",
+            oxo_flow_core::format::UNDEFINED_CONFIG_GATE_HEADER
+        );
+        assert!(!admission_repair_enabled(&e005, true, false, true));
+        let invalid_when = format!("{}:\n  x", oxo_flow_core::format::INVALID_WHEN_GATE_HEADER);
+        assert!(!admission_repair_enabled(&invalid_when, true, false, true));
     }
 
     /// Falsifiable plan-parity test for the issue #1265 review P2: the rebuilt

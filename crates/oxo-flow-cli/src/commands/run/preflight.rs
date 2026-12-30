@@ -11,7 +11,7 @@ pub(crate) use checkpoint::*;
 pub(crate) use plan::*;
 pub(crate) use setup::*;
 
-use super::findings::{known_modules_hint, undefined_config_findings};
+use super::findings::known_modules_hint;
 use anyhow::{Context, Result};
 use colored::Colorize;
 use oxo_flow_core::config::WorkflowConfig;
@@ -38,12 +38,11 @@ pub(crate) fn build_dag_and_targets(
     target: Vec<String>,
     module: &[String],
 ) -> Result<(WorkflowDag, Vec<String>)> {
-    let e005 = undefined_config_findings(config);
-    if !e005.is_empty() {
-        anyhow::bail!(
-            "workflow references undefined config variables — fix before running:\n  {}",
-            e005.join("\n  ")
-        );
+    // Plan-time gate: undefined `{config.*}` references (E005), invalid
+    // `when` conditions (E018/W030) fail here before anything runs; the
+    // header names the class of problem found. Shared with web admission.
+    if let Some(gate) = oxo_flow_core::format::plan_gate_error_message(config) {
+        anyhow::bail!("{gate}");
     }
 
     // E026 (issue #1605): an environment declaring more than one backend

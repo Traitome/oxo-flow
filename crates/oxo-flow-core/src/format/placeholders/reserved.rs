@@ -472,7 +472,7 @@ fn output_path_reserved_fix(token: &str) -> Option<&'static str> {
 }
 
 /// Render an E024/E005-style diagnostic as `rule '<name>': <message> (<fix>)`.
-fn diagnostic_finding(diagnostic: &Diagnostic) -> String {
+pub(crate) fn diagnostic_finding(diagnostic: &Diagnostic) -> String {
     format!(
         "rule '{}': {} ({})",
         diagnostic.rule.as_deref().unwrap_or("<unknown>"),
@@ -482,7 +482,7 @@ fn diagnostic_finding(diagnostic: &Diagnostic) -> String {
 }
 
 /// Human-readable E024 findings for a whole workflow, shaped like
-/// [`crate::format::undefined_config_findings`] (`rule '<name>': <message> (<fix>)`). Shared
+/// [`crate::format::plan_gate_error_message`] (`rule '<name>': <message> (<fix>)`). Shared
 /// by the CLI `run`/`dry-run` plan-time gate and the web run-admission path
 /// so every surface rejects the same workflow with the same words.
 #[must_use]

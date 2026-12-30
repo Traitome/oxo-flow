@@ -150,7 +150,7 @@ oxo-flow validate pipeline.oxoflow
 
 [W034](../reference/glossary.md#diagnostic-codes) 出于相同可运行性原因呈现：越界 `{input[9]}`/`{output[9]}` 或规则未声明的命名键会渲染为字面花括号文本，并在执行期占位符门禁失败。
 
-警告保持退出码 `0`——仅错误失败（共享 CLI 退出码契约见 [`run`](run.md#exit-codes)）。`validate` 自身范围限于 `W024`、`W034`、`SCI-AGG-RACE`（可运行性），以及数据检查建议 `SCI-REF-NAMING` / `SCI-BAM-M5` / `SCI-COUNTS-INT` / `SCI-DB-LOAD`（本地证据；见下文）。完整最佳实践扫描仍由 [`lint`](lint.md) 负责，`warnings` 数组仅含可运行性警告和非阻断数据建议。运行时相应未绑定占位符 WARN 按（实例、占位符）发出一次：一个实例内多个渲染点（输出模式 + 命令）合并为一行——即问题报告者看到的双重打印——但每个扇出实例仍各记一行，因为消息点名展开实例（`step1_lane_L1`）而非模板规则。
+警告保持退出码 `0`——仅错误失败（共享 CLI 退出码契约见 [`run`](run.md#exit-codes)）。`validate` 自身范围限于 `W024`、`W034`、`SCI-AGG-RACE`（可运行性），以及数据检查建议 `SCI-REF-NAMING` / `SCI-BAM-M5` / `SCI-COUNTS-INT` / `SCI-DB-LOAD`（本地证据；见下文）。错误——包括 [E005](../reference/glossary.md#diagnostic-codes) 未定义配置变量和 [E018](../reference/glossary.md#diagnostic-codes) 裸 `when` 标识符——始终会被报告；`W030`（格式错误的 `regex_extract`）是 `lint` 警告，同时会在计划期使 `run`/`dry-run` 失败。完整最佳实践扫描仍由 [`lint`](lint.md) 负责，`warnings` 数组仅含可运行性警告和非阻断数据建议。运行时相应未绑定占位符 WARN 按（实例、占位符）发出一次：一个实例内多个渲染点（输出模式 + 命令）合并为一行——即问题报告者看到的双重打印——但每个扇出实例仍各记一行，因为消息点名展开实例（`step1_lane_L1`）而非模板规则。
 
 规则未声明任何内容的引擎保留占位符（`{log}`、`{memory}`、`{chunks}`）强于这些警告：即下文说明的 E024 **错误**。
 

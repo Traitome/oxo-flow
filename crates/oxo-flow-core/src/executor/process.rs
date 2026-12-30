@@ -7073,7 +7073,7 @@ impl ConditionVerdict {
 /// fails closed (decided false) on shapes it cannot decide without an
 /// unexpanded placeholder. A malformed/empty namespace token
 /// (`{config.}`, `{config.a b}`) is left untouched.
-fn normalize_braced_namespace_operand(token: &str) -> Option<&str> {
+pub(crate) fn normalize_braced_namespace_operand(token: &str) -> Option<&str> {
     let inner = token.strip_prefix('{')?.strip_suffix('}')?.trim();
     let rest = inner
         .strip_prefix("config.")
@@ -7150,6 +7150,12 @@ const CONDITION_FUNCTION_HEADS: [&str; 6] = [
     "wc_lines(",
     "file_size(",
 ];
+
+/// Comparison operators recognized by the `when` evaluator, the per-instance
+/// bakers, and the lint scanners. Longest-first so `>=` and `<=` are never
+/// read as `>` / `<`; every matcher shares this one list so the evaluator,
+/// the bakers, and the lints cannot drift apart.
+pub(crate) const WHEN_COMPARISON_OPS: [&str; 6] = [">=", "<=", "==", "!=", ">", "<"];
 
 fn starts_with_condition_function(text: &str) -> bool {
     CONDITION_FUNCTION_HEADS
@@ -7524,7 +7530,7 @@ fn evaluate_condition_inner(
         // (`len(config.flag) != 'few'`) decides false for EVERY operator,
         // including `!=` — before, a non-numeric threshold parsed to
         // `i64::MIN` and `!=` evaluated true.
-        return compare_runtime_number(n.map(RuntimeNumber::Integer), after, eval.config_values);
+        return compare_runtime_number(n.map(RuntimeNumber::Integer), after, eval);
     }
     if let Some(inner) = s
         .strip_prefix("file_exists(")
@@ -7625,7 +7631,7 @@ fn evaluate_condition_inner(
             let caps = re.captures(&content)?;
             RuntimeNumber::parse(caps.get(group)?.as_str())
         });
-        return compare_runtime_number(n, after, eval.config_values);
+        return compare_runtime_number(n, after, eval);
     }
     // Runtime file-reading functions (issue #282): `reads_count(path)`,
     // `wc_lines(path)`, `file_size(path)` — a small pure-read stdlib so
@@ -7685,11 +7691,11 @@ fn evaluate_condition_inner(
             "reads_count" => count_fastq_records(&candidate),
             _ => count_text_lines(&candidate),
         };
-        return compare_runtime_number(n.map(RuntimeNumber::Integer), after, eval.config_values);
+        return compare_runtime_number(n.map(RuntimeNumber::Integer), after, eval);
     }
     // Comparison operands are decoded symmetrically (issue #1717) and every
     // undecidable comparison fails closed; see [`evaluate_comparison`].
-    for op in &["==", "!=", ">=", "<=", ">", "<"] {
+    for op in &WHEN_COMPARISON_OPS {
         if let Some(idx) = find_top_level_op(s, op) {
             let lhs_text = s[..idx].trim();
             let rhs_text = s[idx + op.len()..].trim();
@@ -8131,47 +8137,43 @@ fn read_text_report(path: &Path) -> Option<String> {
 }
 
 /// Shared comparison tail of the runtime file-reading atoms (issues #282
-/// and #312): compare a read value against number literals or `config.*`
-/// thresholds, fail-closed on missing/unparseable values.
+/// and #312): compare a read value against a runtime threshold (a number
+/// literal, a quoted number, a `config.*` value, or a per-instance
+/// `wildcard.*` value), fail-closed on missing/unparseable values.
 fn compare_runtime_number(
     n: Option<RuntimeNumber>,
     after: &str,
-    config_values: &HashMap<String, toml::Value>,
+    eval: &ConditionEval<'_>,
 ) -> ConditionVerdict {
-    let Some(n) = n else {
-        // Missing or unreadable at the deciding phase: the producer has
-        // not delivered the file — fail closed.
-        return ConditionVerdict::No;
-    };
     if after.is_empty() {
         // Bare `reads_count('x')` — true when a non-empty value was read
         // (consistent with bare `len(config.x)`).
-        return ConditionVerdict::decided(n.compare(RuntimeNumber::Integer(0)).is_gt());
+        return ConditionVerdict::decided(
+            n.is_some_and(|n| n.compare(RuntimeNumber::Integer(0)).is_gt()),
+        );
     }
-    for op in &["==", "!=", ">=", "<=", ">", "<"] {
-        if let Some(rhs_text) = after.strip_prefix(op) {
-            let rhs_text = rhs_text.trim();
-            // The threshold is a number literal or a `config.*`
-            // reference (`> config.min_reads`, or the braced
-            // `{config.min_reads}` form, issue #1717) — typed config values
-            // are read directly, string values (e.g. merged from wildcard
-            // bindings) parse.
-            let rhs_text = normalize_braced_namespace_operand(rhs_text).unwrap_or(rhs_text);
-            let rhs_num = if let Some(key) = rhs_text.strip_prefix("config.") {
-                config_values
-                    .get(key.trim())
-                    .and_then(RuntimeNumber::from_config)
-            } else {
-                RuntimeNumber::parse(rhs_text)
-            };
-            let Some(rhs_num) = rhs_num else {
-                // Unresolvable threshold (absent config key, non-numeric):
-                // the gate cannot be established — the same absent-key
-                // behavior as `compare_config_value`.
+    let Some((op, rhs_text)) = WHEN_COMPARISON_OPS
+        .iter()
+        .find_map(|op| after.strip_prefix(op).map(|rhs| (*op, rhs)))
+    else {
+        return ConditionVerdict::No;
+    };
+    match resolve_runtime_threshold(rhs_text, eval) {
+        // A deferred threshold cannot be established yet: stays undecided so
+        // scatter expansion re-evaluates with the real binding.
+        ThresholdResolution::Deferred => ConditionVerdict::Deferred,
+        // Unresolvable threshold (absent config key, non-numeric): the gate
+        // cannot be established — the same absent-key behavior as
+        // `compare_config_value`.
+        ThresholdResolution::Unresolvable => ConditionVerdict::No,
+        ThresholdResolution::Value(rhs_num) => {
+            // Missing or unreadable at the deciding phase: the producer has
+            // not delivered the file — fail closed.
+            let Some(n) = n else {
                 return ConditionVerdict::No;
             };
             let order = n.compare(rhs_num);
-            return ConditionVerdict::decided(match *op {
+            ConditionVerdict::decided(match op {
                 "==" => order.is_eq(),
                 "!=" => order.is_ne(),
                 ">=" => order.is_ge(),
@@ -8179,10 +8181,93 @@ fn compare_runtime_number(
                 ">" => order.is_gt(),
                 "<" => order.is_lt(),
                 _ => false,
-            });
+            })
         }
     }
-    ConditionVerdict::No
+}
+
+/// Resolved right-hand threshold of a runtime number comparison.
+enum ThresholdResolution {
+    Value(RuntimeNumber),
+    /// `wildcard.<key>` is the rule's own scatter variable — undecided until
+    /// scatter expansion binds it.
+    Deferred,
+    /// Absent config key or non-numeric text — callers fail closed.
+    Unresolvable,
+}
+
+/// Resolve the right-hand threshold of a runtime number comparison
+/// (`len(...)`, `regex_extract(...)`, `reads_count`/`wc_lines`/`file_size`):
+///
+/// - `config.<key>` / `{config.<key>}` → the typed value through
+///   [`RuntimeNumber::from_config`] (integers/floats direct, numeric
+///   strings parsed);
+/// - `wildcard.<key>` / `{wildcard.<key>}` → the per-instance binding,
+///   parsed; a deferred wildcard stays [`ThresholdResolution::Deferred`];
+/// - a quoted literal (`'2'`, `"2.5"`) → its content parsed, so a
+///   per-instance threshold baked into a quoted string (`{meta.k}` →
+///   `'2'`) compares instead of failing closed;
+/// - anything else → [`RuntimeNumber::parse`].
+fn resolve_runtime_threshold(rhs_text: &str, eval: &ConditionEval<'_>) -> ThresholdResolution {
+    let rhs_text = rhs_text.trim();
+    let rhs_text = normalize_braced_namespace_operand(rhs_text).unwrap_or(rhs_text);
+    let number = if let Some(key) = rhs_text.strip_prefix("config.") {
+        eval.config_values
+            .get(key.trim())
+            .and_then(RuntimeNumber::from_config)
+    } else if let Some(key) = rhs_text.strip_prefix("wildcard.") {
+        let key = key.trim();
+        if eval.wildcard_is_deferred(key) {
+            return ThresholdResolution::Deferred;
+        }
+        eval.wildcard_values
+            .get(key)
+            .and_then(|value| RuntimeNumber::parse(value))
+    } else if let Some(unquoted) = strip_quotes(rhs_text) {
+        RuntimeNumber::parse(&unquoted)
+    } else {
+        RuntimeNumber::parse(rhs_text)
+    };
+    match number {
+        Some(n) => ThresholdResolution::Value(n),
+        None => ThresholdResolution::Unresolvable,
+    }
+}
+
+/// Lint-side shape of a runtime comparison threshold: does it name a number,
+/// definitely not a number, or a value only known per instance / at runtime?
+/// Shares [`resolve_runtime_threshold`] with the evaluator so W029 and the
+/// runtime verdict cannot disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ThresholdShape {
+    Numeric,
+    NonNumeric,
+    /// A `wildcard.*` / placeholder operand, a deferred binding, or a
+    /// `config.*` key the config does not define (E005 owns that error).
+    Dynamic,
+}
+
+pub(crate) fn classify_runtime_threshold(
+    rhs_text: &str,
+    config_values: &HashMap<String, toml::Value>,
+) -> ThresholdShape {
+    let trimmed = rhs_text.trim();
+    let normalized = normalize_braced_namespace_operand(trimmed).unwrap_or(trimmed);
+    if normalized.starts_with("wildcard.") || contains_placeholder_brace(normalized) {
+        return ThresholdShape::Dynamic;
+    }
+    if let Some(key) = normalized.strip_prefix("config.")
+        && !config_values.contains_key(key.trim())
+    {
+        return ThresholdShape::Dynamic;
+    }
+    let wildcard_values: HashMap<String, String> = HashMap::new();
+    let eval = ConditionEval::new(config_values, &wildcard_values, None, None, None, false);
+    match resolve_runtime_threshold(rhs_text, &eval) {
+        ThresholdResolution::Value(_) => ThresholdShape::Numeric,
+        ThresholdResolution::Unresolvable => ThresholdShape::NonNumeric,
+        ThresholdResolution::Deferred => ThresholdShape::Dynamic,
+    }
 }
 
 /// Byte index of the first top-level (paren-depth-zero, outside quoted
@@ -8340,7 +8425,7 @@ fn compare_strings(a: &str, b: &str, op: &str) -> bool {
 
 /// Strip a fully quoted string literal (`'v'` or `"v"`) to its content.
 /// Returns `None` when the input is not an exact quoted literal.
-fn strip_quotes(s: &str) -> Option<String> {
+pub(crate) fn strip_quotes(s: &str) -> Option<String> {
     let first = s.as_bytes().first().copied()?;
     let last = s.as_bytes().last().copied()?;
     match (first, last) {

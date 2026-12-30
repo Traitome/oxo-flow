@@ -169,6 +169,74 @@ fn braced_wildcard_token_span(when: &str, start: usize, end: usize) -> Option<(u
     Some((open.len(), token_end))
 }
 
+/// Rewrite matches of `re` in a `when` expression, quote-aware with the
+/// evaluator's own [`QuoteState`](crate::executor::process::QuoteState)
+/// (including escaped quotes). `rewrite` receives the regex captures and
+/// returns `(token_start, token_end, replacement)` — the span to replace
+/// (which may extend past the match for braced tokens) and its replacement
+/// text — or `None` to leave the match untouched. A match that starts or
+/// ends inside a quoted literal is data, not a reference, and stays
+/// byte-for-byte untouched.
+fn rewrite_when_matches(
+    when: &str,
+    re: &regex::Regex,
+    mut rewrite: impl FnMut(&regex::Captures<'_>) -> Option<(usize, usize, String)>,
+) -> String {
+    let bytes = when.as_bytes();
+    let mut quote = crate::executor::process::QuoteState::default();
+    let mut quote_pos = 0usize;
+    let mut result = String::with_capacity(when.len());
+    let mut cursor = 0usize;
+    for cap in re.captures_iter(when) {
+        let m = cap.get(0).expect("full match");
+        let (start, end) = (m.start(), m.end());
+        for i in quote_pos..start {
+            quote.advance(bytes, i);
+        }
+        let starts_in_quote = quote.in_quote();
+        for i in start..end {
+            quote.advance(bytes, i);
+        }
+        quote_pos = end;
+        if starts_in_quote || quote.in_quote() {
+            continue;
+        }
+        let Some((token_start, token_end, replacement)) = rewrite(&cap) else {
+            continue;
+        };
+        result.push_str(&when[cursor..token_start]);
+        result.push_str(&replacement);
+        cursor = token_end;
+    }
+    result.push_str(&when[cursor..]);
+    result
+}
+
+/// Whether the token at `token_start..token_end` sits in an operand
+/// position of a `when` expression: a comparison operand (`==`, `!=`, `>=`,
+/// `<=`, `>`, `<` on either side) or the argument of `len(...)`. In those
+/// positions a bound value must be rendered as a quoted literal; in any
+/// other position it bakes to the truthiness literal.
+fn when_token_is_operand(when: &str, token_start: usize, token_end: usize) -> bool {
+    let after = when[token_end..].trim_start();
+    let before = when[..token_start].trim_end();
+    let in_len = before.ends_with("len(") && after.starts_with(')');
+    let in_comparison = crate::executor::process::WHEN_COMPARISON_OPS
+        .iter()
+        .any(|op| after.starts_with(op) || before.ends_with(op));
+    in_len || in_comparison
+}
+
+/// Truthiness literal for a bound value in a non-operand position: empty,
+/// `"false"`, and `"0"` are falsy, everything else is truthy.
+fn when_truthiness_literal(value: &str) -> &'static str {
+    if !value.is_empty() && value != "false" && value != "0" {
+        "true"
+    } else {
+        "false"
+    }
+}
+
 impl WorkflowConfig {
     /// Expand rules that contain pair or group wildcards into concrete instances.
     ///
@@ -261,71 +329,24 @@ impl WorkflowConfig {
         when: &str,
         combo: &crate::wildcard::WildcardValues,
     ) -> String {
-        // Longest-first so `>=` wins over `>`, `==`/`!=` are not confused
-        // with `=`/`!` (which are not comparison operators here).
-        const OPS: &[&str] = &[">=", "<=", "==", "!=", ">", "<"];
-
-        let bytes = when.as_bytes();
-        let mut quote = crate::executor::process::QuoteState::default();
-        let mut quote_pos = 0usize;
-        let advance_quote =
-            |quote: &mut crate::executor::process::QuoteState, from: usize, to: usize| {
-                for i in from..to {
-                    quote.advance(bytes, i);
-                }
-            };
-
-        let mut result = String::with_capacity(when.len());
-        let mut cursor = 0usize;
-        for cap in WHEN_WILDCARD_REF_RE.captures_iter(when) {
+        rewrite_when_matches(when, &WHEN_WILDCARD_REF_RE, |cap| {
             let m = cap.get(0).expect("full match");
             let key = cap.get(1).expect("key group").as_str();
-            let (start, end) = (m.start(), m.end());
-
-            advance_quote(&mut quote, quote_pos, start);
-            let starts_in_quote = quote.in_quote();
-            advance_quote(&mut quote, start, end);
-            quote_pos = end;
-            // Inside a quoted literal the text is data, not a reference:
-            // leave it untouched and let the cursor pick it up verbatim.
-            if starts_in_quote || quote.in_quote() {
-                continue;
-            }
-
             // Braced token: `{wildcard.<key>}` with optional whitespace
             // inside the braces; the braces are part of the token span.
-            let braced_span = braced_wildcard_token_span(when, start, end);
-            let (token_start, token_end) = braced_span.unwrap_or((start, end));
-            result.push_str(&when[cursor..token_start]);
-
-            // Non-space context around the token (outside any braces)
-            // decides its position.
-            let after = when[token_end..].trim_start();
-            let before = when[..token_start].trim_end();
-            let in_len = before.ends_with("len(") && after.starts_with(')');
-            let in_comparison = OPS
-                .iter()
-                .any(|op| after.starts_with(op) || before.ends_with(op));
-
-            match combo.get(key) {
-                // Comparison / len operand → quoted literal of the value.
-                Some(value) if in_len || in_comparison => {
-                    result.push_str(&render_quoted_when_literal(value));
-                }
-                // Truthiness position → literal true/false.
-                Some(value) => {
-                    let truthy = !value.is_empty() && value != "false" && value != "0";
-                    result.push_str(if truthy { "true" } else { "false" });
-                }
-                // Unbound: leave the token (braced or bare) for the strict
-                // execution-time evaluator (false — same verdict as
-                // expansion).
-                None => result.push_str(&when[token_start..token_end]),
-            }
-            cursor = token_end;
-        }
-        result.push_str(&when[cursor..]);
-        result
+            let (token_start, token_end) = braced_wildcard_token_span(when, m.start(), m.end())
+                .unwrap_or((m.start(), m.end()));
+            // Unbound keys are left untouched (braced or bare) for the
+            // strict execution-time evaluator (false — the same verdict as
+            // expansion): they were non-decisive for a kept instance.
+            let value = combo.get(key)?;
+            let replacement = if when_token_is_operand(when, token_start, token_end) {
+                render_quoted_when_literal(value)
+            } else {
+                when_truthiness_literal(value).to_string()
+            };
+            Some((token_start, token_end, replacement))
+        })
     }
 
     /// Per-instance `{<name>}` placeholder substitution for `when`
@@ -352,114 +373,52 @@ impl WorkflowConfig {
         when: &str,
         instance_map: &crate::wildcard::WildcardValues,
     ) -> String {
-        const OPS: &[&str] = &[">=", "<=", "==", "!=", ">", "<"];
-
-        let bytes = when.as_bytes();
-        let mut quote = crate::executor::process::QuoteState::default();
-        let mut quote_pos = 0usize;
-        let advance_quote =
-            |quote: &mut crate::executor::process::QuoteState, from: usize, to: usize| {
-                for i in from..to {
-                    quote.advance(bytes, i);
-                }
-            };
-
-        let mut result = String::with_capacity(when.len());
-        let mut cursor = 0usize;
-        for cap in INSTANCE_PLACEHOLDER_RE.captures_iter(when) {
+        rewrite_when_matches(when, &INSTANCE_PLACEHOLDER_RE, |cap| {
             let m = cap.get(0).expect("full match");
             let name = cap.get(1).expect("name group").as_str();
-            let (start, end) = (m.start(), m.end());
-
-            advance_quote(&mut quote, quote_pos, start);
-            let starts_in_quote = quote.in_quote();
-            advance_quote(&mut quote, start, end);
-            quote_pos = end;
-            if starts_in_quote || quote.in_quote() {
-                continue;
-            }
-            let Some(value) = instance_map.get(name) else {
-                continue;
-            };
-            result.push_str(&when[cursor..start]);
-
-            // Non-space context around the token decides its position.
-            let after = when[end..].trim_start();
-            let before = when[..start].trim_end();
-            let in_len = before.ends_with("len(") && after.starts_with(')');
-            let in_comparison = OPS
-                .iter()
-                .any(|op| after.starts_with(op) || before.ends_with(op));
-
-            if in_len || in_comparison {
-                // Comparison / len operand → quoted literal of the value.
-                result.push_str(&render_quoted_when_literal(value));
+            let value = instance_map.get(name)?;
+            let replacement = if when_token_is_operand(when, m.start(), m.end()) {
+                render_quoted_when_literal(value)
             } else {
-                // Truthiness position → literal true/false.
-                let truthy = !value.is_empty() && value != "false" && value != "0";
-                result.push_str(if truthy { "true" } else { "false" });
-            }
-            cursor = end;
-        }
-        result.push_str(&when[cursor..]);
-        result
+                when_truthiness_literal(value).to_string()
+            };
+            Some((m.start(), m.end(), replacement))
+        })
     }
 
     /// Per-instance `{meta.<column>}` substitution for `when` expressions,
     /// mirroring [`Self::bake_wildcard_when`] so the execution-time re-check
     /// re-evaluates the same per-instance verdict:
     ///
-    /// - comparison operand → the metadata value as a quoted literal
-    ///   (`'SE' == 'SE'` — the evaluator's literal comparison requires
-    ///   quotes on both sides),
+    /// - comparison operand or `len(<operand>)` → the metadata value as a
+    ///   quoted literal (`'SE' == 'SE'` — the evaluator's literal comparison
+    ///   requires quotes on both sides, and `len('2')` counts the value's
+    ///   characters instead of the word `true`/`false`),
     /// - bare truthiness position → `true`/`false` for the value,
-    /// - missing row OR column → `''` in a comparison (a closed gate) and
-    ///   `false` in a truthiness position — never a bare token, which the
-    ///   evaluator's default-true fallback would run.
+    /// - missing row OR column → `''` in an operand position (a closed
+    ///   gate) and `false` in a truthiness position — never a bare token,
+    ///   which the evaluator's default-true fallback would run.
+    ///
+    /// Matches inside quoted literals are data and left untouched, using
+    /// the evaluator's own [`QuoteState`](crate::executor::process::QuoteState).
     pub(crate) fn bake_meta_when(
         when: &str,
         table: &crate::wildcard::MetadataTable,
         combo: &crate::wildcard::WildcardValues,
     ) -> String {
-        const OPS: &[&str] = &[">=", "<=", "==", "!=", ">", "<"];
-
         let row = crate::wildcard::metadata_row_for(combo, table);
-        let mut result = String::with_capacity(when.len());
-        let mut cursor = 0usize;
-        for cap in crate::config::META_NS_RE.captures_iter(when) {
+        rewrite_when_matches(when, &crate::config::META_NS_RE, |cap| {
             let m = cap.get(0).expect("full match");
             let column = cap.get(1).expect("column group").as_str();
-            let (start, end) = (m.start(), m.end());
-            result.push_str(&when[cursor..start]);
-
-            // Non-space context around the token decides its position.
-            let after = when[end..]
-                .find(|c: char| !c.is_whitespace())
-                .map(|i| &when[end + i..])
-                .unwrap_or_default();
-            let before = when[..start].trim_end();
-            let in_comparison = OPS
-                .iter()
-                .any(|op| after.starts_with(op) || before.ends_with(op));
-
-            match row.and_then(|r| r.get(column)) {
-                // Comparison operand → quoted literal of the metadata value.
-                Some(value) if in_comparison => {
-                    result.push_str(&render_quoted_when_literal(value));
-                }
-                // Bare truthiness position → literal true/false.
-                Some(value) => {
-                    let truthy = !value.is_empty() && value != "false" && value != "0";
-                    result.push_str(if truthy { "true" } else { "false" });
-                }
-                // Missing row or column: a closed gate, never a bare token.
-                None if in_comparison => result.push_str("''"),
-                None => result.push_str("false"),
-            }
-            cursor = end;
-        }
-        result.push_str(&when[cursor..]);
-        result
+            let in_operand = when_token_is_operand(when, m.start(), m.end());
+            let replacement = match row.and_then(|r| r.get(column)) {
+                Some(value) if in_operand => render_quoted_when_literal(value),
+                Some(value) => when_truthiness_literal(value).to_string(),
+                None if in_operand => "''".to_string(),
+                None => "false".to_string(),
+            };
+            Some((m.start(), m.end(), replacement))
+        })
     }
 
     /// The pairs that survive the pair-level `when` gate (config-only

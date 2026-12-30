@@ -150,6 +150,8 @@ when = "len('a.txt') > 1"            # quoted literal: 5 characters
 
 `len()` 统计数组条目、字符串字符或表键。缺失配置键长度为 0，因此 `len(config.x) == 0` 同时覆盖空列表和未定义键。注意，裸 `config.gene_sets` 即使空数组也为**true**（值存在）—— 需要以空值控制规则时使用 `len(...) > 0`。带引号字符串字面量统计字符；未加引号的类路径项不会隐式读取文件（文件数据使用 `file_size`、`wc_lines` 或 `reads_count`）。
 
+比较阈值可以是数字（整数或小数，裸写或带引号）、数值型 `config.<key>` 值，或逐实例 `wildcard.<key>` / `{meta.<column>}` 值。非数值阈值（例如 `'few'`）失败关闭，并被 `lint` 标记为 W029；它不会中止运行——规则只是像任何其他为假的 `when` 一样被跳过。相同的阈值形式适用于 `regex_extract(...)`、`reads_count(...)`、`wc_lines(...)` 和 `file_size(...)`。
+
 ### 逻辑运算符 {#logical-operators}
 
 ```toml

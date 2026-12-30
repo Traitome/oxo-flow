@@ -589,6 +589,8 @@ Error: workflow references undefined config variables — fix before running:
 
 此计划期门禁**不受** `[engine] strict_placeholders` 或 `OXO_FLOW_STRICT_PLACEHOLDERS=0` 控制——这些开关只软化上述执行时渲染命令扫描。未定义键无值可警告，因此运行在 DAG 构建前中止。`validate` 和 `lint` 以静态 [E005](../reference/glossary.md#diagnostic-codes) 呈现相同问题，因此文档化的 validate → dry-run → run 路径会先捕获。
 
+同一计划期门禁还会拒绝无效的 `when` 条件——未识别的裸标识符（E018）或格式错误的 `regex_extract(...)` 调用（W030）——标题为 `workflow has invalid when conditions — fix before running: …`；而非数值的 `len(config.<key>)` 比较（W029）仅限 lint：门控求值为 false，规则正常跳过。
+
 ### 未绑定保留占位符在计划期失败 {#unbound-reserved-placeholders-fail-at-plan-time}
 
 `run` 和 `dry-run` 还在 **DAG 构建前**拒绝引用未声明任何来源的引擎保留占位符的规则：无 `log =` 的 `{log}`/`{log[0]}`、无内存的 `{memory}`、transform combine shell 外的 `{chunks}`，或无 `[[values]]` 表或规则扇出绑定可提供的 `{values.<name>}`（`envvars` 值、字符串参数值和 `benchmark` 路径绝不接受命名空间展开，因此即使表或绑定提供名称，token 在这些位置仍拒绝）。扫描覆盖执行时门禁实际检查的界面（shell、脚本路径、钩子、`log`/`benchmark`、transform map/combine shell），加 `envvars` 值、引用的字符串参数、经 `{input}`/`{input[i]}`/`{input.<key>}` 插值的输入模式和输出路径——保留 token 永远无法替换的界面。N > 0 的 `{log[N]}` 始终拒绝，因为只渲染 `{log}`/`{log[0]}`。扇出通配符与保留 token 同名（scatter 变量、`[[sample_groups]]` 元数据列、`[[pairs]]` 键、`[[values]]` 表、模式捕获）时在展开中绑定并抑制发现——但仅当规则扇出的**每个**组合都绑定，因此仅部分 `[[sample_groups]]`/`[[pairs]]` 条目声明的元数据列不豁免缺失实例（模型跟随实际物化组合，含逐规则 `when` 过滤）。`validate`/`lint` 以静态 E024 错误报告相同谓词，Web 准入以相同 `400 RUN_ERROR` 拒绝。

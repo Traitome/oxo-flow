@@ -20,11 +20,11 @@ mod validate;
 pub use diff::{WorkflowDiff, diff_workflows};
 pub use lint::lint_format;
 pub use placeholders::{
-    VALUES_NAMESPACE_DIAGNOSTIC_MARKER, VALUES_NAMESPACE_SURFACE_DIAGNOSTIC_MARKER,
-    fix_undefined_config_keys, is_values_namespace_placeholder_diagnostic,
-    is_values_namespace_surface_diagnostic, reserved_placeholder_findings,
-    reserved_placeholder_refs, unconditional_reserved_placeholder_findings,
-    undefined_config_env_refs, undefined_config_findings, undefined_config_refs,
+    INVALID_WHEN_GATE_HEADER, UNDEFINED_CONFIG_GATE_HEADER, VALUES_NAMESPACE_DIAGNOSTIC_MARKER,
+    VALUES_NAMESPACE_SURFACE_DIAGNOSTIC_MARKER, fix_undefined_config_keys,
+    is_values_namespace_placeholder_diagnostic, is_values_namespace_surface_diagnostic,
+    plan_gate_error_message, reserved_placeholder_findings, reserved_placeholder_refs,
+    unconditional_reserved_placeholder_findings, undefined_config_env_refs, undefined_config_refs,
 };
 pub use render::format_workflow;
 pub use schema::{check_format_version, verify_schema};

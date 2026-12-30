@@ -1156,9 +1156,198 @@ shell = "mkdir -p out && echo ok > {output[0]}"
             stderr.contains("pattern does not compile"),
             "{args:?} must identify the uncompilable pattern: {stderr}"
         );
+        assert!(
+            stderr.contains("workflow has invalid when conditions — fix before running"),
+            "{args:?} must use the invalid-when gate header: {stderr}"
+        );
+        assert!(
+            !stderr.contains("undefined config variables"),
+            "{args:?} must not mislabel W030 as an undefined config variable: {stderr}"
+        );
     }
     assert!(
         !dir.path().join("out/S1.txt").exists(),
         "malformed gate must never execute the rule"
     );
+}
+
+/// Issue #1717 follow-up: W029 is a lint-only warning. The evaluator decides
+/// a non-numeric `len(config.x)` comparison false and prunes the rule at
+/// plan time — `dry-run`/`run` succeed (no longer abort under a misleading
+/// "undefined config variables" header), and `lint` explains the fix.
+#[test]
+fn w029_non_numeric_len_comparison_is_lint_only_and_prunes_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("wf.oxoflow"),
+        r#"[workflow]
+name = "w029-lint-only"
+version = "1.0.0"
+
+[config]
+sets = ["a"]
+
+[[rules]]
+name = "never"
+input = []
+output = ["out/never.txt"]
+when = "len(config.sets) > 'few'"
+shell = "mkdir -p out && echo never > {output[0]}"
+
+[[rules]]
+name = "always"
+input = []
+output = ["out/always.txt"]
+shell = "mkdir -p out && echo always > {output[0]}"
+"#,
+    )
+    .unwrap();
+
+    // dry-run succeeds; `never` stays in the plan as a skipped rule (pruned
+    // from execution, not from the report).
+    let (out, doc) = run_json(dir.path(), &["dry-run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "W029 is lint-only; dry-run must not abort: {stderr}"
+    );
+    assert_eq!(plan_names(&doc), vec!["always", "never"], "{doc}");
+    let never = doc["plan"]
+        .as_array()
+        .unwrap_or_else(|| panic!("plan array missing: {doc}"))
+        .iter()
+        .find(|entry| entry["name"] == "never")
+        .unwrap_or_else(|| panic!("`never` missing from plan: {doc}"));
+    assert_eq!(never["status"], "skip", "{doc}");
+    assert!(
+        never["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("when condition false"),
+        "{doc}"
+    );
+    assert_eq!(doc["summary"]["will_skip"], 1, "{doc}");
+    assert_eq!(doc["summary"]["would_execute"], 1, "{doc}");
+
+    // run executes only `always`; `never` is pruned by the false gate.
+    let (out, doc) = run_json(dir.path(), &["run", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "run must succeed: {stderr}");
+    assert_eq!(doc["status"], "completed", "{doc}");
+    assert!(dir.path().join("out/always.txt").exists());
+    assert!(!dir.path().join("out/never.txt").exists());
+
+    // lint reports W029 with the actionable suggestion and no stale
+    // "whole number" hint; a warning alone leaves the exit code 0.
+    let (out, doc) = run_json(dir.path(), &["lint", "--json", "wf.oxoflow"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "lint warnings must not fail: {stderr}"
+    );
+    let w029: Vec<&serde_json::Value> = doc["diagnostics"]
+        .as_array()
+        .unwrap_or_else(|| panic!("diagnostics array missing: {doc}"))
+        .iter()
+        .filter(|d| d["code"] == "W029")
+        .collect();
+    assert_eq!(w029.len(), 1, "{doc}");
+    let message = w029[0]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("len(config.sets) comparison against 'few'"),
+        "{message}"
+    );
+    let suggestion = w029[0]["suggestion"].as_str().unwrap_or_default();
+    assert!(suggestion.contains("whole or decimal"), "{suggestion}");
+    assert!(!suggestion.contains("whole number"), "{suggestion}");
+}
+
+/// Issue #1717 follow-up: E018 (bare identifier) and W030 (malformed
+/// regex_extract) fail `dry-run`/`run` under the invalid-when header — never
+/// the undefined-config-variable header — while E005 keeps its own header.
+#[test]
+fn invalid_when_gate_header_distinguishes_e018_and_w030_from_e005() {
+    let write = |when: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("wf.oxoflow"),
+            format!(
+                r#"[workflow]
+name = "gate"
+version = "1.0.0"
+
+[config]
+sets = ["a"]
+
+[[rules]]
+name = "r"
+input = []
+output = ["out.txt"]
+when = "{when}"
+shell = "echo ok > {{output[0]}}"
+"#
+            ),
+        )
+        .unwrap();
+        dir
+    };
+
+    // E018: bare identifier.
+    let dir = write("params_mode == 1");
+    for args in [
+        &["dry-run", "--json", "wf.oxoflow"][..],
+        &["run", "--json", "wf.oxoflow"][..],
+    ] {
+        let out = oxo_flow_cmd()
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{args:?} must fail: {stderr}");
+        assert!(
+            stderr.contains("workflow has invalid when conditions — fix before running"),
+            "{args:?} must use the invalid-when header: {stderr}"
+        );
+        assert!(
+            !stderr.contains("undefined config variables"),
+            "{args:?} must not mislabel E018: {stderr}"
+        );
+        assert!(
+            stderr.contains("unrecognized bare identifier 'params_mode'"),
+            "{stderr}"
+        );
+    }
+    assert!(!dir.path().join("out.txt").exists());
+
+    // W030: malformed regex_extract call.
+    let dir = write("regex_extract('f.txt', '([', 1) > 0");
+    let out = oxo_flow_cmd()
+        .args(["dry-run", "--json", "wf.oxoflow"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("workflow has invalid when conditions — fix before running"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("malformed regex_extract call"), "{stderr}");
+    assert!(!stderr.contains("undefined config variables"), "{stderr}");
+
+    // E005: undefined config reference keeps the undefined-config header.
+    let dir = write("config.missing > 0");
+    let out = oxo_flow_cmd()
+        .args(["dry-run", "--json", "wf.oxoflow"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("workflow references undefined config variables — fix before running"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("'missing'"), "{stderr}");
 }

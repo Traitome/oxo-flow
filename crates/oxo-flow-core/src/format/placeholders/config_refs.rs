@@ -65,6 +65,107 @@ fn lint_regex_extract_calls(when: &str, rule: &Rule, diagnostics: &mut Vec<Diagn
     }
 }
 
+/// W029 (issue #252): `len(config.<key>)` compared against a non-numeric
+/// threshold is a silent always-false gate — flag it. Shares
+/// [`crate::executor::process::classify_runtime_threshold`] with the
+/// evaluator, so the lint and the runtime verdict cannot disagree: numbers
+/// (whole or decimal, quoted or bare), numeric `config.<key>` values, and
+/// per-instance `wildcard.<key>` / `{meta.<column>}` thresholds are all
+/// accepted.
+fn lint_len_non_numeric_comparisons(
+    when: &str,
+    rule: &Rule,
+    config: &WorkflowConfig,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let bytes = when.as_bytes();
+    let needle = b"len(";
+    let mut quotes = crate::executor::process::QuoteState::default();
+    let mut i = 0usize;
+    while i + needle.len() <= bytes.len() {
+        quotes.advance(bytes, i);
+        // `len(` must start an identifier: `my_len(` is not the builtin.
+        let prev_is_ident = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if !quotes.in_quote() && !prev_is_ident && &bytes[i..i + needle.len()] == needle {
+            let open = i + needle.len() - 1;
+            let Some(close) = crate::executor::process::find_matching_paren(&when[open + 1..])
+            else {
+                i += needle.len();
+                continue;
+            };
+            let end = open + 1 + close + 1;
+            let inner = when[open + 1..open + 1 + close].trim();
+            let inner = crate::executor::process::normalize_braced_namespace_operand(inner)
+                .unwrap_or(inner);
+            if let Some(key) = inner.strip_prefix("config.") {
+                let after = comparison_remainder(&when[end..]).trim_start();
+                if let Some((_, rhs_text)) = crate::executor::process::WHEN_COMPARISON_OPS
+                    .iter()
+                    .find_map(|op| after.strip_prefix(op).map(|rhs| (*op, rhs)))
+                    && crate::executor::process::classify_runtime_threshold(
+                        rhs_text,
+                        &config.config,
+                    ) == crate::executor::process::ThresholdShape::NonNumeric
+                {
+                    let key = key.trim();
+                    let rhs_text = rhs_text.trim();
+                    let displayed = crate::executor::process::strip_quotes(rhs_text)
+                        .map(|unquoted| format!("'{unquoted}'"))
+                        .unwrap_or_else(|| format!("'{rhs_text}'"));
+                    diagnostics.push(Diagnostic {
+                        severity: Severity::Warning,
+                        message: format!(
+                            "len(config.{key}) comparison against {displayed} is not numeric - len() compares element counts and always evaluates false here"
+                        ),
+                        rule: Some(rule.name.clone()),
+                        code: "W029".to_string(),
+                        suggestion: Some(
+                            "compare against a number (whole or decimal), a numeric config.<key>, or a per-instance wildcard.<key> / {meta.<column>} value"
+                                .to_string(),
+                        ),
+                        coercion_rule: None,
+                    });
+                }
+                // Skip the whole call: its arguments are not `len()` atoms.
+                for j in (i + 1)..end {
+                    quotes.advance(bytes, j);
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// The slice of text after a comparison's left-hand atom that belongs to
+/// its right-hand threshold: everything before the first top-level (outside
+/// quotes and parens) `&&`, `||`, or closing `)`. Keeps a chained
+/// `len(config.a) > 'few' && config.flag` from swallowing the conjunction
+/// into the threshold text.
+fn comparison_remainder(rest: &str) -> &str {
+    let bytes = rest.as_bytes();
+    let mut quotes = crate::executor::process::QuoteState::default();
+    let mut depth: i32 = 0;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        quotes.advance(bytes, i);
+        if !quotes.in_quote() {
+            match bytes[i] {
+                b'(' => depth += 1,
+                b')' if depth == 0 => return &rest[..i],
+                b')' => depth -= 1,
+                b'&' | b'|' if depth == 0 && bytes.get(i + 1) == Some(&bytes[i]) => {
+                    return &rest[..i];
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    rest
+}
+
 /// E018 (issue #791): a bare identifier in `when` — anything outside the
 /// condition vocabulary (`config.*`, `wildcard.*`, `{...}` placeholders,
 /// the built-in functions, `true`/`false`) — has no defined value. Since
@@ -252,39 +353,9 @@ pub fn undefined_config_refs(rule: &Rule, config: &WorkflowConfig) -> Vec<Diagno
         // and since issue #1717 the evaluator fails closed on it — the
         // condition is false and the rule never runs.
         lint_when_bare_identifiers(when, rule, &mut diagnostics);
-        // `len(config.<key>)` (issue #252): a length comparison against a
-        // non-numeric literal is a silent always-false — flag it. The braced
-        // operand `len({config.<key>})` (issue #1717) is the same gate.
-        static LEN_REF_RE: LazyLock<regex::Regex> = LazyLock::new(|| {
-            regex::Regex::new(
-                r#"len\(\s*\{?\s*config\.([A-Za-z_][A-Za-z0-9_.\-]*)\s*\}?\s*\)\s*(==|!=|>=|<=|>|<)\s*(?:'([^']*)'|"([^"]*)"|([^&|)]+))"#,
-            )
-            .expect("valid regex")
-        });
-        for cap in LEN_REF_RE.captures_iter(when) {
-            let rhs = cap
-                .get(3)
-                .or_else(|| cap.get(4))
-                .or_else(|| cap.get(5))
-                .map(|m| m.as_str().trim())
-                .unwrap_or("");
-            if !rhs.parse::<f64>().is_ok_and(f64::is_finite) {
-                diagnostics.push(Diagnostic {
-                    severity: Severity::Warning,
-                    message: format!(
-                        "len(config.{}) comparison against '{}' is not numeric - len() compares element counts and always evaluates false here",
-                        &cap[1],
-                        rhs
-                    ),
-                    rule: Some(rule.name.clone()),
-                    code: "W029".to_string(),
-                    suggestion: Some(
-                        "compare against a whole number, e.g. len(config.key) > 0".to_string(),
-                    ),
-                    coercion_rule: None,
-                });
-            }
-        }
+        // W029 (issue #252): `len(config.<key>)` compared against a
+        // non-numeric threshold is a silent always-false — flag it.
+        lint_len_non_numeric_comparisons(when, rule, config, &mut diagnostics);
     }
     diagnostics
 }
@@ -340,38 +411,71 @@ fn config_ref_regex() -> &'static regex::Regex {
     &CONFIG_REF_RE
 }
 
-/// Human-readable E005 findings for a whole workflow: every rule's
-/// [`undefined_config_refs`] rendered as `rule '<name>': <message> (<fix>)`,
-/// plus the workflow-level environment findings from
-/// [`undefined_config_env_refs`] rendered as `environment: <message> (<fix>)`.
+/// Header of the plan-time gate message when at least one finding is an
+/// undefined `{config.*}` reference (E005).
+pub const UNDEFINED_CONFIG_GATE_HEADER: &str =
+    "workflow references undefined config variables — fix before running";
+
+/// Header of the plan-time gate message when every finding is a malformed
+/// `when` condition (E018 unrecognized identifier, W030 malformed
+/// `regex_extract`).
+pub const INVALID_WHEN_GATE_HEADER: &str =
+    "workflow has invalid when conditions — fix before running";
+
+/// Diagnostic codes that fail a `run`/`dry-run` at plan time (and web run
+/// admission) before any rule is planned: an undefined `{config.*}`
+/// reference (E005), an unrecognized bare `when` identifier (E018), and a
+/// malformed `regex_extract(...)` call (W030) are all silent-false traps at
+/// execution time. W029 stays lint-only: the evaluator decides the
+/// comparison false and prunes the rule normally, and `validate`/`lint`
+/// explain why.
+const PLAN_GATE_CODES: [&str; 3] = ["E005", "E018", "W030"];
+
+/// Plan-time gate message for a whole workflow, or `None` when clean.
+///
+/// Collects every rule finding from [`undefined_config_refs`] whose code is
+/// in `PLAN_GATE_CODES` plus the workflow-level environment findings from
+/// [`undefined_config_env_refs`]. Rule findings render as
+/// `rule '<name>': <message> (<fix>)` and environment findings as
+/// `environment: <message> (<fix>)`, under a header naming the class of
+/// problem: [`UNDEFINED_CONFIG_GATE_HEADER`] when any E005 is present,
+/// otherwise [`INVALID_WHEN_GATE_HEADER`].
 ///
 /// Single source of truth shared by the CLI plan-time gate (`run`/`dry-run`)
-/// and the web run-admission path (issue #1289), so an undefined `{config.*}`
-/// reference is reported identically and can never be admitted by one surface
-/// after another has rejected it. Empty result means the workflow is clean.
+/// and the web run-admission path (issue #1289), so every surface rejects
+/// the same workflow with the same words and can never admit by one surface
+/// what another rejected.
 #[must_use]
-pub fn undefined_config_findings(config: &WorkflowConfig) -> Vec<String> {
-    let mut findings: Vec<String> = config
+pub fn plan_gate_error_message(config: &WorkflowConfig) -> Option<String> {
+    let rule_diagnostics: Vec<Diagnostic> = config
         .rules
         .iter()
         .flat_map(|rule| undefined_config_refs(rule, config))
-        .map(|d| {
-            format!(
-                "rule '{}': {} ({})",
-                d.rule.as_deref().unwrap_or("<unknown>"),
-                d.message,
-                d.suggestion.unwrap_or_default()
-            )
-        })
+        .filter(|d| PLAN_GATE_CODES.contains(&d.code.as_str()))
         .collect();
-    findings.extend(undefined_config_env_refs(config).into_iter().map(|d| {
+    let env_diagnostics = undefined_config_env_refs(config);
+    if rule_diagnostics.is_empty() && env_diagnostics.is_empty() {
+        return None;
+    }
+    let has_undefined_config =
+        !env_diagnostics.is_empty() || rule_diagnostics.iter().any(|d| d.code == "E005");
+    let mut findings: Vec<String> = rule_diagnostics
+        .iter()
+        .map(super::reserved::diagnostic_finding)
+        .collect();
+    findings.extend(env_diagnostics.into_iter().map(|d| {
         format!(
             "environment: {} ({})",
             d.message,
             d.suggestion.unwrap_or_default()
         )
     }));
-    findings
+    let header = if has_undefined_config {
+        UNDEFINED_CONFIG_GATE_HEADER
+    } else {
+        INVALID_WHEN_GATE_HEADER
+    };
+    Some(format!("{header}:\n  {}", findings.join("\n  ")))
 }
 
 /// Deterministic repair for the mechanical E005 class: the draft references
