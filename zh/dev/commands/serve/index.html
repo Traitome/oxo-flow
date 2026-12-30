@@ -5697,7 +5697,7 @@
 <div class="admonition note">
 <p class="admonition-title">源码检出需要先构建前端</p>
 <p>发布二进制和桌面包附带已构建 SPA。<strong>源码检出</strong>不包含：<code>static/assets/</code> 由前端构建生成。运行 <code>serve</code> 前请执行 <code>make frontend-build</code>（或 <code>cd frontend &amp;&amp; npm run build</code>），否则服务器会报告 <code>SPA not built</code>，而不是显示空白页。</p>
-<p>服务器验证 <code>index.html</code> 中每个 <code>assets/…</code> 引用（不只检查目录存在——旧构建遗留的陈旧 <code>assets/</code> 也算缺失），并回退到可操作页面，同时警告指出第一个缺失文件。缺失资源响应带有 <code>Cache-Control: no-store</code>，因此构建后新浏览器无需硬刷新。两个注意点：索引（回退或真实）每进程只读取一次，因此启动后发生的前端构建需要服务器<strong>重启</strong>才能生效；已按旧 <code>immutable</code> 头缓存旧构建 404 的浏览器仍需一次硬刷新——<code>no-store</code> 只防止<em>新的</em>缓存污染。</p>
+<p>服务器验证 <code>index.html</code> 中每个 <code>assets/…</code> 引用（不只检查目录存在——旧构建遗留的陈旧 <code>assets/</code> 也算缺失），并回退到可操作页面，同时警告指出第一个缺失文件。前端目录按以下顺序解析：<code>--frontend-dir</code>（独立 <code>oxo-flow-web</code>）、<code>OXO_FLOW_FRONTEND_DIR</code>、<code>FRONTEND_DIR</code>、可执行文件相对路径的 <code>static/</code> 候选，最后是编译期 <code>static/</code>；同一条链同时服务索引与 <code>/assets</code>，每个回退或缺失资源分支都会记录警告，指出解析路径与补救方式。缺失资源响应带有 <code>Cache-Control: no-store</code>，因此构建后新浏览器无需硬刷新。两个注意点：索引（回退或真实）每进程只读取一次，因此启动后发生的前端构建需要服务器<strong>重启</strong>才能生效；已按旧 <code>immutable</code> 头缓存旧构建 404 的浏览器仍需一次硬刷新——<code>no-store</code> 只防止<em>新的</em>缓存污染。</p>
 </div>
 <hr />
 <h2 id="api-endpoints">API 端点<a class="headerlink" href="#api-endpoints" title="Permanent link">#</a></h2>

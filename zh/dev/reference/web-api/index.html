@@ -8369,7 +8369,7 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <div class="language-text highlight"><pre><span></span><code><span id="__span-75-1"><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a>POST /api/auth/oauth/authorize   # Begin the OAuth flow → provider authorize URL
 </span><span id="__span-75-2"><a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a>POST /api/auth/oauth/callback    # Provider callback → session token
 </span></code></pre></div>
-<p>重定向 URI 优先使用设置后的 <code>OXO_FLOW_OAUTH_REDIRECT_URI</code>，否则固定回退为 <code>http://localhost:3000/api/auth/oauth/callback</code>（见 <code>AGENTS.md</code> 环境变量表）。两个端点使用相同优先级解析它——显式请求值、环境变量、回退值——回调可将其回显为 <code>redirect_uri</code>；回调呈现的值必须与签发 state 时使用的值相等。</p>
+<p>重定向 URI 优先使用设置后的 <code>OXO_FLOW_OAUTH_REDIRECT_URI</code>；否则默认值由服务器实际绑定的端口推导——<code>http://localhost:{bound_port}/api/auth/oauth/callback</code>（<code>oxo-flow serve</code> 默认 8080，<code>oxo-flow-web</code> 默认 3000），仅在尚未绑定端口时回退到 3000 常量 <code>http://localhost:3000/api/auth/oauth/callback</code>（见 <code>AGENTS.md</code> 环境变量表）。两个端点使用相同优先级解析它——显式请求值、环境变量、绑定端口默认值——回调可将其回显为 <code>redirect_uri</code>；回调呈现的值必须与签发 state 时使用的值相等。</p>
 <h3 id="state-binding-and-single-use">State 绑定与一次性使用<a class="headerlink" href="#state-binding-and-single-use" title="Permanent link">#</a></h3>
 <p><code>POST /api/auth/oauth/authorize</code> 签发 CSRF <code>state</code>，在服务端绑定到 <code>(provider, redirect URI, issued-at timestamp)</code>。回调在任何令牌交换之前，通过一次原子删除验证<strong>并消费</strong>它：</p>
 <ul>
@@ -8391,7 +8391,7 @@ sample×rule 实例表：检查点已知的每个展开实例（<code>qc_auto-di
 <p>重定向目标的 <strong>origin</strong> 必须出现在服务端允许列表中，该列表来自服务器已信任的 origin 配置——没有单独的 OAuth 重定向设置：</p>
 <ul>
 <li><code>OXO_FLOW_ALLOWED_ORIGINS</code>（逗号分隔），或未设置时的内置 localhost origin——与 CORS 层使用同一列表；</li>
-<li>服务器配置的 <code>OXO_FLOW_OAUTH_REDIRECT_URI</code>（或已记录的 fallback）的 origin，每个可用部署都需要它；</li>
+<li>服务器配置的 <code>OXO_FLOW_OAUTH_REDIRECT_URI</code> 的 origin，或未设置时绑定端口默认回退值的 origin，每个可用部署都需要它；</li>
 <li>设置 <code>OXO_FLOW_PUBLIC_URL</code> 时其声明的 origin（反向代理部署）。</li>
 </ul>
 <p>路径不受约束——提供商注册的回调 URI 固定路径，而阻止精心构造的授权请求把授权码发送到另一主机的是 origin。列表外目标在授权时返回 <code>400 {code:"OAUTH_REDIRECT_NOT_ALLOWED"}</code>，若签发与回调之间配置变化，回调时再次拒绝（纵深防御）。</p>

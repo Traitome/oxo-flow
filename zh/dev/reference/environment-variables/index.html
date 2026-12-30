@@ -5428,7 +5428,7 @@
 <td><code>OXO_FLOW_FRONTEND_DIR</code></td>
 <td>否</td>
 <td>—</td>
-<td>已构建前端 dist 目录路径。Web 服务器也接受裸 <code>FRONTEND_DIR</code> 作为旧版回退（仅在此变量未设置时检查）</td>
+<td>已构建前端 dist 目录路径。独立 <code>oxo-flow-web</code> 二进制还接受 <code>--frontend-dir DIR</code>，其优先级高于此变量；裸 <code>FRONTEND_DIR</code> 作为旧版回退（仅在此变量未设置时检查）。解析顺序：<code>--frontend-dir</code> &gt; <code>OXO_FLOW_FRONTEND_DIR</code> &gt; <code>FRONTEND_DIR</code> &gt; 可执行文件相对路径的 <code>static/</code> 候选 &gt; 编译期 <code>crates/oxo-flow-web/static</code>；空值被忽略。同一条链同时解析 SPA 索引与 <code>/assets</code>，每个回退或缺失资源分支都会记录警告，指出解析路径以及 <code>cd frontend &amp;&amp; npm run build</code> / <code>make frontend-build</code> 补救方式</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_LICENSE</code></td>
@@ -5493,8 +5493,8 @@
 <tr>
 <td><code>OXO_FLOW_OAUTH_REDIRECT_URI</code></td>
 <td>否</td>
-<td><code>http://localhost:3000/api/auth/oauth/callback</code></td>
-<td>向 OAuth 提供商（ORCID）注册的重定向 URI；位于代理后或使用非默认端口时设置。其来源始终在 OAuth 重定向白名单中（issue #1141），签发的 <code>state</code> 绑定到精确 URI</td>
+<td><code>http://localhost:{bound_port}/api/auth/oauth/callback</code>（跟随绑定端口：<code>oxo-flow serve</code> 8080，<code>oxo-flow-web</code> 3000；未绑定回退 3000）</td>
+<td>向 OAuth 提供商（ORCID）注册的重定向 URI；位于代理后或使用非默认端口时设置。未设置（且未给出显式请求值）时，默认值由服务器实际绑定的端口推导——标准 <code>oxo-flow serve</code> 为 <code>http://localhost:8080/api/auth/oauth/callback</code>，<code>oxo-flow-web</code> 为 <code>http://localhost:3000/api/auth/oauth/callback</code>——仅在尚未绑定端口时回退到 3000。其来源始终在 OAuth 重定向白名单中（issue #1141），签发的 <code>state</code> 绑定到精确 URI</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_PULL_MAX_BYTES</code></td>
