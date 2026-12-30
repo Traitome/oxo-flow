@@ -6780,10 +6780,14 @@ printf 'sif-bytes' > "$3""#,
             2,
             "mamba create and install fallbacks both override channels: {cmd}"
         );
+        // `MambaBackend::new()` auto-detects the binary (mamba -> micromamba
+        // -> conda fallback), so assert against the resolved binary instead
+        // of assuming `mamba`: CI runners have conda but no mamba in PATH.
+        let binary = backend.resolved_binary();
         assert!(
-            cmd.starts_with(
-                "mamba create -n fastp-3e75c5d2 -y -c conda-forge --override-channels "
-            ),
+            cmd.starts_with(&format!(
+                "{binary} create -n fastp-3e75c5d2 -y -c conda-forge --override-channels "
+            )),
             "mamba create leg must carry --override-channels: {cmd}"
         );
         // Same rationale for the prefix arm.
