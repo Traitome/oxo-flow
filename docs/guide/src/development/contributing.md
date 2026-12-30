@@ -85,15 +85,22 @@ deliberately not identical: `npmmirror-tripwire`, `truthset-stamp`,
 `provenance-check`, and `reports-regen` run only locally (no workflow invokes
 them), while CI adds feature-combination `cargo check`s, the PostgreSQL storage
 smoke test, and the failed-test single re-run. On pull requests and branch
-pushes, CI path-filters three jobs: `frontend-assets` runs on `frontend/**` or
-`crates/oxo-flow-web/static/**`, `extension` on `editors/vscode/**`,
-`docs/schema/**`, or `scripts/bump-version.sh`, and `eval-tests`/`eval-lint` on
-`eval/**` or `crates/oxo-flow-ai/src/knowledge/**`. Tag pushes and manual
-dispatches bypass the `frontend-assets`/`extension` filters; manual dispatches
-and a failed filter job also run `eval-tests`/`eval-lint`. Invocations also
-differ: `make test` runs `--test-threads=1` where CI uses the default
-parallelism (both prepend `target/debug` to `PATH`), and `frontend-lint` uses
-`npm install` where CI uses `npm ci`.
+pushes, CI path-filters jobs through the `changes` job (its `filters:` block in
+`.github/workflows/ci.yml` is the source of truth): `frontend-assets` and the
+Playwright `frontend` e2e run on `frontend/**` or `crates/oxo-flow-web/**`,
+`extension` on `editors/vscode/**`, `docs/schema/**`, `scripts/bump-version.sh`,
+or the CLI/core crates (`crates/oxo-flow-cli/**`, `crates/oxo-flow-core/**`),
+`desktop` on `crates/oxo-flow-desktop/**`, `crates/oxo-flow-web/**`,
+`scripts/desktop-smoke.sh`, or `Makefile`, `docker-build` on the Dockerfiles,
+`crates/**`, `frontend/**`, `src/**`, `Cargo.toml`, or `Cargo.lock`, the
+`build-linux`/`build-macos` release builds on `crates/**`, `src/**`,
+`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `Cross.toml`, or
+`.cargo/**`, and `eval-tests`/`eval-lint` on `eval/**` or
+`crates/oxo-flow-ai/src/knowledge/**`. Tag pushes, manual dispatches, and a
+failed filter job bypass these filters. Invocations also differ: `make test`
+runs `--test-threads=1` where CI uses the default parallelism (both prepend
+`target/debug` to `PATH`), and `frontend-lint` uses `npm install` where CI
+uses `npm ci`.
 
 ---
 
