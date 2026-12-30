@@ -4159,6 +4159,76 @@ fn second_level_fanout_still_groups_into_one_array() {
     assert_eq!(st.array_sizes, vec![2], "equal dependency SETS group");
 }
 
+/// Run the driver until the mock backend has been polled `min_polls` times,
+/// then cancel it and return the terminal error. The PENDING heartbeat
+/// cadence is a fixed number of poll rounds, not a wall-clock budget, so
+/// driving to a round count keeps the test independent of runner load
+/// (issue #1909).
+fn run_until_polled_then_cancel(
+    backend: &Arc<MockBackend>,
+    mut plan: ScheduledPlan,
+    to_run: HashSet<String>,
+    run_dir: PathBuf,
+    driver: BackendDriver,
+    cancel_tx: tokio::sync::watch::Sender<Option<CancelSignal>>,
+    min_polls: u32,
+) -> OxoFlowError {
+    let state = backend.state();
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(async move {
+            // `d.run` borrows a non-Send watch guard across an await, so it
+            // cannot be `tokio::spawn`ed; drive it and the poll watcher in
+            // one task with `select!`.
+            let mut run = std::pin::pin!(driver.run(
+                &mut plan,
+                &to_run,
+                DriverOptions {
+                    run_dir: &run_dir,
+                    on_checkpoint: None,
+                    merge: None,
+                    output_pattern: None,
+                    sensitive_values: &[],
+                    on_submit: None,
+                    on_settle: None,
+                    cost_gate: None,
+                    when_gate: None,
+                },
+            ));
+            let polled = async {
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+                loop {
+                    let polls = state.lock().unwrap().poll_args.len();
+                    if polls >= min_polls as usize {
+                        break;
+                    }
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "driver polled {polls} times in 30s, wanted {min_polls}"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+            };
+            tokio::select! {
+                result = run.as_mut() => match result {
+                    Ok(_) => panic!("driver finished before the cancel signal was sent"),
+                    Err(e) => panic!("driver failed before the cancel signal was sent: {e}"),
+                },
+                () = polled => {}
+            }
+            cancel_tx
+                .send(Some(CancelSignal {
+                    signal_name: "SIGTERM",
+                    signum: 15,
+                }))
+                .unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(30), run.as_mut())
+                .await
+                .expect("driver must stop after the cancel signal")
+                .unwrap_err()
+        })
+}
+
 #[test]
 fn pending_jobs_report_a_heartbeat() {
     // G4: a job parked in PENDING was completely silent — a full
@@ -4167,38 +4237,36 @@ fn pending_jobs_report_a_heartbeat() {
     let plan = sibling_plan(fx.workdir.path(), 1);
     let to_run: HashSet<String> = plan.order.iter().cloned().collect();
     let backend = Arc::new(MockBackend::new(true, BackendJobStatus::Pending));
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(None::<CancelSignal>);
     let d = BackendDriver::new(
-        backend,
+        backend.clone(),
         DriverConfig {
             max_submitted: 1,
             max_array_size: 1001,
             no_arrays: false,
-            poll_interval: std::time::Duration::from_millis(2),
-            poll_timeout: Some(std::time::Duration::from_millis(200)),
+            poll_interval: std::time::Duration::from_millis(1),
+            // No wall-clock deadline: the heartbeat fires after a fixed
+            // number of poll rounds, which a loaded runner can stretch
+            // past any wall-clock budget (issue #1909).
+            poll_timeout: None,
             unknown_settle_grace: std::time::Duration::from_secs(90),
-            cancel: None,
+            cancel: Some(cancel_rx),
             keep_going: false,
         },
     );
-    let err = tokio::runtime::Runtime::new()
-        .unwrap()
-        .block_on(d.run(
-            &mut plan.clone(),
-            &to_run,
-            DriverOptions {
-                run_dir: fx.run_dir.path(),
-                on_checkpoint: None,
-                merge: None,
-                output_pattern: None,
-                sensitive_values: &[],
-                on_submit: None,
-                on_settle: None,
-                cost_gate: None,
-                when_gate: None,
-            },
-        ))
-        .unwrap_err();
-    assert!(err.to_string().contains("poll timeout"));
+    let err = run_until_polled_then_cancel(
+        &backend,
+        plan.clone(),
+        to_run.clone(),
+        fx.run_dir.path().to_path_buf(),
+        d,
+        cancel_tx,
+        super::PENDING_HEARTBEAT_ROUNDS + 1,
+    );
+    assert!(
+        matches!(err, OxoFlowError::Cancelled { .. }),
+        "expected a cancelled run, got: {err}"
+    );
     let waiting = events(&fx)
         .iter()
         .filter(|e| e["t"] == "WAITING")
@@ -4218,37 +4286,33 @@ fn pending_jobs_report_a_heartbeat() {
     // Running jobs stay silent: a job that is working needs no nudge.
     let running = Arc::new(MockBackend::new(true, BackendJobStatus::Running));
     let fx2 = setup();
+    let (cancel_tx, cancel_rx) = tokio::sync::watch::channel(None::<CancelSignal>);
     let d = BackendDriver::new(
-        running,
+        running.clone(),
         DriverConfig {
             max_submitted: 1,
             max_array_size: 1001,
             no_arrays: false,
-            poll_interval: std::time::Duration::from_millis(2),
-            poll_timeout: Some(std::time::Duration::from_millis(120)),
+            poll_interval: std::time::Duration::from_millis(1),
+            poll_timeout: None,
             unknown_settle_grace: std::time::Duration::from_secs(90),
-            cancel: None,
+            cancel: Some(cancel_rx),
             keep_going: false,
         },
     );
-    tokio::runtime::Runtime::new()
-        .unwrap()
-        .block_on(d.run(
-            &mut plan.clone(),
-            &to_run,
-            DriverOptions {
-                run_dir: fx2.run_dir.path(),
-                on_checkpoint: None,
-                merge: None,
-                output_pattern: None,
-                sensitive_values: &[],
-                on_submit: None,
-                on_settle: None,
-                cost_gate: None,
-                when_gate: None,
-            },
-        ))
-        .unwrap_err();
+    let err = run_until_polled_then_cancel(
+        &running,
+        plan,
+        to_run,
+        fx2.run_dir.path().to_path_buf(),
+        d,
+        cancel_tx,
+        super::PENDING_HEARTBEAT_ROUNDS + 1,
+    );
+    assert!(
+        matches!(err, OxoFlowError::Cancelled { .. }),
+        "expected a cancelled run, got: {err}"
+    );
     assert!(
         !events(&fx2).iter().any(|e| e["t"] == "WAITING"),
         "a RUNNING job must not emit WAITING heartbeats"

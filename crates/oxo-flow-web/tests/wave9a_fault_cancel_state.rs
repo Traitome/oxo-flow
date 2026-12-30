@@ -91,8 +91,12 @@ fn fake_ssh() -> &'static FakeSsh {
 
         let original_path = std::env::var("PATH").unwrap_or_default();
         // The remote flow shells out only to `ssh` and `tar`; the fake
-        // script itself needs `cat`.
-        for tool in ["tar", "cat", "rm"] {
+        // script itself needs `cat`. `sh` must stay resolvable because
+        // this PATH patch is process-global and outlives `fake_ssh()`: the
+        // local-spawn tests in this binary start the wrapper with
+        // `Command::new("sh")` and may run after a remote test has already
+        // patched PATH (issue #1909).
+        for tool in ["tar", "cat", "rm", "sh"] {
             let target = find_in_path(tool, &original_path);
             #[cfg(unix)]
             std::os::unix::fs::symlink(&target, tool_bin.join(tool)).expect("tool symlink");
