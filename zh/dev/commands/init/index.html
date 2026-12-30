@@ -5637,6 +5637,7 @@
 <li>如果工作流文件已存在，除非指定 <code>--force</code>，否则 oxo-flow 拒绝运行——重新初始化绝不会静默破坏手动编辑。使用 <code>--force</code>（或全新目录）时，会重新生成脚手架；其他所有起始文件（<code>envs/example.yaml</code>、<code>scripts/example.sh</code>、<code>data/input.txt</code>、<code>.gitignore</code>）仅在不存在时写入，因此现有文件始终会保留</li>
 <li><code>--agent</code> 遵循相同规则：三个智能体文档仅在不存在时写入，因此重新初始化绝不会覆盖项目所有者的 <code>AGENTS.md</code> 编辑（可使用 <code>oxo-flow agent-docs --force</code> 显式刷新）</li>
 <li>生成的 <code>.gitignore</code> 包含常见生物信息学文件类型和 oxo-flow 内部目录</li>
+<li>脚手架是带注释的教学文件，有意不采用规范的 <code>format</code> 形式：<code>[workflow]</code> 在首位，注释说明模板变量和可选的第二条规则，因此 <code>oxo-flow format --check</code> 会按生成状态报告它需要格式化。就地格式化会丢弃这些注释并排序各节；当你把工作流作为自己的项目采纳时，先格式化一次，再强制 <code>--check</code>（见 <a href="../format/#check-formatting-in-ci"><code>format</code></a>）</li>
 </ul>
 
 

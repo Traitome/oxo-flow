@@ -5402,6 +5402,7 @@
 <ul>
 <li><strong>输入数据和环境。</strong> 示例中的 <code>/data/references/...</code> 和 <code>raw/</code> 等路径是占位符；请替换为你自己的数据。<code>validate</code> 会对缺失输入发出警告，但仍以 0 退出；<code>dry-run</code> 会渲染计划，但在准备好真实数据前拒绝缺失的必需源输入（非零退出，不提供建议运行命令）—— 输入缺失的可选规则被归类为跳过，而不是缺失。<code>examples/envs/*.yaml</code> 环境规范随 <a href="https://github.com/Traitome/oxo-flow/tree/main/examples/envs"><code>examples/envs/</code></a> 提供。</li>
 <li><strong>阅读 <code>validate</code> 输出。</strong> 关键在于 <code>✓</code> 那一行 —— <code>validate</code> 以 0 退出，工作流结构正确。在准备好数据前，关于缺失 <code>raw/</code> 文件或输出目录的警告属于预期行为。</li>
+<li><strong>画廊文件是带注释的教学示例。</strong> 每个 <code>examples/gallery/*.oxoflow</code> 文件都将 <code>[workflow]</code> 放在首位并带有解释性注释，因此有意不处于规范的 <code>oxo-flow format</code> 形式：<code>oxo-flow format --check</code> 会按发布状态报告它需要格式化，就地运行 <code>format</code> 会丢弃注释。使用 <code>oxo-flow format &lt;file&gt; -o canonical.oxoflow</code> 可在不触碰示例的情况下生成规范副本（见 <a href="../commands/format/#check-formatting-in-ci"><code>format</code></a>）。</li>
 </ul>
 <h2 id="skill-progression">技能进阶<a class="headerlink" href="#skill-progression" title="Permanent link">#</a></h2>
 <h3 id="beginner-workflows-0102">初学者（工作流 01–02）<a class="headerlink" href="#beginner-workflows-0102" title="Permanent link">#</a></h3>

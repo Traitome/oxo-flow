@@ -2009,6 +2009,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#docker-image-not-found" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5831,6 +5842,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#docker-image-not-found" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6336,6 +6358,31 @@
 <li>检查网络连接（包下载）</li>
 <li>尝试手动创建环境：<code>conda env create -f envs/tool.yaml</code></li>
 </ol>
+<h3 id="conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error">Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误<a class="headerlink" href="#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error" title="Permanent link">#</a></h3>
+<p><strong>症状</strong>：首次创建基于 YAML 的 conda 环境的 <code>run</code> 在设置阶段失败，conda 拒绝执行并给出服务条款错误（设置输出中同一段内容会出现两次）：</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>CondaToSNonInteractiveError: Terms of Service have not been accepted for the following channels. Please accept or remove them before proceeding:
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    - https://repo.anaconda.com/pkgs/main
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    - https://repo.anaconda.com/pkgs/r
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>To accept these channels' Terms of Service, run the following commands:
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+</span></code></pre></div>
+<p>oxo-flow 会在错误中追加一行 <code>Hint:</code>，给出相同的两条命令和下面的替代方案。请注意，<code>oxo-flow env check</code> 在此前会把该规则报告为就绪：该检查是静态的，环境创建——包括 ToS 接受、求解器解析和下载——只在运行期验证。</p>
+<p><strong>原因</strong>：较新的 Anaconda <code>conda</code> 版本（已测试 26.1+）在你接受其服务条款之前，拒绝使用默认通道（<code>https://repo.anaconda.com/pkgs/main</code> 和 <code>https://repo.anaconda.com/pkgs/r</code>）。<code>conda env create -f &lt;yaml&gt;</code> 总是会查询这些默认通道，且没有 <code>--override-channels</code> 选项，因此即使 YAML 只列出 <code>conda-forge</code>（或 <code>nodefaults</code>，或 <code>CONDARC</code>/<code>CONDA_CHANNELS</code> 固定到 <code>conda-forge</code>），也会触发该门禁。oxo-flow 的内联包形式（<code>conda = "bioconda::fastp=1.3.6"</code>）会传递 <code>--override-channels</code>，不受影响。</p>
+<p><strong>解决方案</strong>（任选其一）：</p>
+<ol>
+<li>
+<p>在这台机器上接受一次服务条款，然后重新运行：</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>conda<span class="w"> </span>tos<span class="w"> </span>accept<span class="w"> </span>--override-channels<span class="w"> </span>--channel<span class="w"> </span>https://repo.anaconda.com/pkgs/main
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>conda<span class="w"> </span>tos<span class="w"> </span>accept<span class="w"> </span>--override-channels<span class="w"> </span>--channel<span class="w"> </span>https://repo.anaconda.com/pkgs/r
+</span></code></pre></div>
+</li>
+<li>
+<p>安装 <a href="https://github.com/conda-forge/miniforge#miniforge3">Miniforge3</a>，
+   它的 conda 默认使用 <code>conda-forge</code>，无需接受 Anaconda 的 ToS；并确保其 <code>conda</code>/<code>mamba</code> 位于 <code>PATH</code> 最前。这也是<a href="../../tutorials/first-workflow/#prerequisites">第一个工作流教程</a>推荐的环境管理方案。</p>
+</li>
+</ol>
 <h3 id="docker-image-not-found">找不到 Docker 镜像<a class="headerlink" href="#docker-image-not-found" title="Permanent link">#</a></h3>
 <p><strong>症状</strong>：<code>environment error (docker): ...</code></p>
 <p><strong>解决方案</strong>：</p>
@@ -6347,8 +6394,8 @@
 <h3 id="hpc-modules-not-available">HPC 模块不可用<a class="headerlink" href="#hpc-modules-not-available" title="Permanent link">#</a></h3>
 <p><strong>症状</strong>：在环境规范中使用 <code>modules</code> 时出现模块加载错误</p>
 <p><strong>解决方案</strong>：确认 HPC 节点上模块系统可用，且指定的模块名称和版本正确：</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>module<span class="w"> </span>avail<span class="w"> </span>gcc
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>module<span class="w"> </span>avail<span class="w"> </span>cuda
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>module<span class="w"> </span>avail<span class="w"> </span>gcc
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>module<span class="w"> </span>avail<span class="w"> </span>cuda
 </span></code></pre></div>
 <h2 id="dag-issues">DAG 问题<a class="headerlink" href="#dag-issues" title="Permanent link">#</a></h2>
 <h3 id="cycle-detected">检测到循环<a class="headerlink" href="#cycle-detected" title="Permanent link">#</a></h3>
@@ -6381,8 +6428,8 @@
 <h3 id="rule-not-found">找不到规则<a class="headerlink" href="#rule-not-found" title="Permanent link">#</a></h3>
 <p><strong>症状</strong>：<code>rule not found: 'algn'</code>，并附可用规则名称列表</p>
 <p><strong>解决方案</strong>：传给 <code>-t</code> 的目标名称或 <code>depends_on</code> 中引用的名称与任何规则都不匹配。oxo-flow 支持<strong>前缀匹配</strong>——尝试更短的前缀：</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Instead of guessing the exact name</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-t<span class="w"> </span>align<span class="w">  </span><span class="c1"># matches "align_reads", "align_bwa", etc.</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># Instead of guessing the exact name</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-t<span class="w"> </span>align<span class="w">  </span><span class="c1"># matches "align_reads", "align_bwa", etc.</span>
 </span></code></pre></div>
 <p>使用 <code>oxo-flow graph workflow.oxoflow</code> 查看所有规则名称。</p>
 <h3 id="rules-not-running-in-parallel">规则未并行运行<a class="headerlink" href="#rules-not-running-in-parallel" title="Permanent link">#</a></h3>
@@ -6400,28 +6447,28 @@
 <h3 id="output-collisions-silent-overwrite">输出冲突（静默覆盖）<a class="headerlink" href="#output-collisions-silent-overwrite" title="Permanent link">#</a></h3>
 <p><strong>症状</strong>：两个规则声明的输出解析为同一文件——例如都写入 <code>variants/sample.vcf</code>（可能通过同一目录上 <code>{smp}</code> 和 <code>{sample}</code> 等不同名称的通配符）。<code>validate</code>、<code>graph</code> 和 <code>run</code> 都会通过——运行报告成功，但<strong>第二个完成的规则覆盖了第一个规则的输出</strong>，下游规则消费了错误的文件。</p>
 <p><strong>检测</strong>：引擎将多生产者输出视为合法（共享暂存目录、多工具汇入），因此不会拒绝运行。<code>oxo-flow lint</code> 会标记每一对冲突：</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="gp">$ </span>oxo-flow<span class="w"> </span>lint<span class="w"> </span>pipeline.oxoflow
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="go">  warning [W033]: output collision: rules 'caller_a' ('variants/{smp}.vcf') and 'caller_b' ('variants/{sample}.vcf') write the same path</span>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="go">    hint: if both rules must stay, gate one with `when` (the intended-writer idiom) or route one to a distinct output directory</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="gp">$ </span>oxo-flow<span class="w"> </span>lint<span class="w"> </span>pipeline.oxoflow
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="go">  warning [W033]: output collision: rules 'caller_a' ('variants/{smp}.vcf') and 'caller_b' ('variants/{sample}.vcf') write the same path</span>
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="go">    hint: if both rules must stay, gate one with `when` (the intended-writer idiom) or route one to a distinct output directory</span>
 </span></code></pre></div>
 <p><strong>解决方案</strong>：为每个规则指定不同的输出目录——或者，当两个规则是绝不能同时运行的备选写入者时（例如 WGS 与 WES 模式），使用互斥的 <code>when</code> 条件进行门控：</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># Before (collision — lint reports W033)</span>
-</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="k">[[rules]]</span>
-</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_a"</span>
-</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/{sample}.vcf"</span><span class="p">]</span>
-</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>
-</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="k">[[rules]]</span>
-</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_b"</span>
-</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ❌ Same path!</span>
-</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a>
-</span><span id="__span-8-10"><a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="c1"># After (fixed — unique directories)</span>
-</span><span id="__span-8-11"><a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="k">[[rules]]</span>
-</span><span id="__span-8-12"><a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_a"</span>
-</span><span id="__span-8-13"><a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/caller_a/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ✅ Unique path</span>
-</span><span id="__span-8-14"><a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a>
-</span><span id="__span-8-15"><a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="k">[[rules]]</span>
-</span><span id="__span-8-16"><a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_b"</span>
-</span><span id="__span-8-17"><a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/caller_b/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ✅ Unique path</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># Before (collision — lint reports W033)</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="k">[[rules]]</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_a"</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/{sample}.vcf"</span><span class="p">]</span>
+</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>
+</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="k">[[rules]]</span>
+</span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_b"</span>
+</span><span id="__span-10-8"><a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ❌ Same path!</span>
+</span><span id="__span-10-9"><a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>
+</span><span id="__span-10-10"><a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="c1"># After (fixed — unique directories)</span>
+</span><span id="__span-10-11"><a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="k">[[rules]]</span>
+</span><span id="__span-10-12"><a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_a"</span>
+</span><span id="__span-10-13"><a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/caller_a/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ✅ Unique path</span>
+</span><span id="__span-10-14"><a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a>
+</span><span id="__span-10-15"><a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a><span class="k">[[rules]]</span>
+</span><span id="__span-10-16"><a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_b"</span>
+</span><span id="__span-10-17"><a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/caller_b/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ✅ Unique path</span>
 </span></code></pre></div>
 <p>绝不能同时运行的备选写入者，在使用互斥 <code>when</code> 条件门控时可以安全共享路径（见条件执行画廊中的
 <code>wgs_coverage</code>/<code>wes_coverage</code> 写法：<a href="../../gallery/conditional-workflow/">条件执行
@@ -6437,23 +6484,23 @@
 <h3 id="resource-budget-exceeded">资源预算超限<a class="headerlink" href="#resource-budget-exceeded" title="Permanent link">#</a></h3>
 <p><strong>症状</strong>：<code>rule 'bwa_align' requires 64 threads but --max-threads caps the run at 32</code></p>
 <p><strong>解决方案</strong>：预检预算检查发现某个规则的需求超过显式限制。可以：</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># Increase the budget</span>
-</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--max-threads<span class="w"> </span><span class="m">64</span>
-</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
-</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="c1"># Or reduce the rule's requirement in the .oxoflow file</span>
-</span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="o">[</span>rules.resources<span class="o">]</span>
-</span><span id="__span-9-6"><a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="nv">threads</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">32</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="c1"># Increase the budget</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--max-threads<span class="w"> </span><span class="m">64</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="c1"># Or reduce the rule's requirement in the .oxoflow file</span>
+</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="o">[</span>rules.resources<span class="o">]</span>
+</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="nv">threads</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">32</span>
 </span></code></pre></div>
 <p>注意：此检查只在 CLI 显式设置 <code>--max-threads</code>/<code>--max-memory</code> 时触发。自动检测的系统资源不会触发预算失败（只会产生警告）。</p>
 <h2 id="checkpoint-and-resume">检查点与恢复<a class="headerlink" href="#checkpoint-and-resume" title="Permanent link">#</a></h2>
 <h3 id="resuming-a-failed-workflow">恢复失败的工作流<a class="headerlink" href="#resuming-a-failed-workflow" title="Permanent link">#</a></h3>
 <p>修复失败原因后，重新运行同一工作流。oxo-flow 会检查检查点并跳过已完成的规则：</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow
 </span></code></pre></div>
 <h3 id="clearing-checkpoint-state">清除检查点状态<a class="headerlink" href="#clearing-checkpoint-state" title="Permanent link">#</a></h3>
 <p>要强制完整重新运行，请删除检查点文件：</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>rm<span class="w"> </span>-rf<span class="w"> </span>.oxo-flow/checkpoint.json
-</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>rm<span class="w"> </span>-rf<span class="w"> </span>.oxo-flow/checkpoint.json
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow
 </span></code></pre></div>
 <h3 id="changed-inputs-rebuild-automatically">输入变化自动重建<a class="headerlink" href="#changed-inputs-rebuild-automatically" title="Permanent link">#</a></h3>
 <p>重新运行不会盲目复用已完成规则：检查点记录每个规则的输入解析到的文件集合（路径 + 大小 + mtime，对于不超过 64 MiB 的文件还记录内容哈希）。当 glob 或目录输入增加或丢失文件，或普通输入文件被编辑时——包括保持 mtime 不变的等大小重写——规则及其下游会重新执行，即使其输出仍然存在，控制台会打印 <code>input changes invalidated N rules</code>。见<a href="../../commands/run/#input-changes-and-manifest-invalidation">输入变化与清单失效</a>。</p>
@@ -6463,7 +6510,7 @@
 <ol>
 <li>
 <p><strong>提高并行度</strong>：使用 <code>-j</code> 同时运行更多任务：
-   <div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow<span class="w"> </span>-j<span class="w"> </span><span class="m">8</span>
+   <div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow<span class="w"> </span>-j<span class="w"> </span><span class="m">8</span>
 </span></code></pre></div></p>
 </li>
 <li>
@@ -6490,8 +6537,8 @@
 </ul>
 <h3 id="reporting-real-world-issues">报告真实世界问题<a class="headerlink" href="#reporting-real-world-issues" title="Permanent link">#</a></h3>
 <p>我们特别重视来自真实部署的反馈。如果您在实际生物信息学工作流中遇到问题（而非测试示例），请在 issue 标题中使用 <code>[Real-World Testing]</code> 前缀：</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>[Real-World Testing] SLURM GPU job scheduling fails on cluster with multiple partitions
-</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>[Real-World Testing] Conda environment detection issue with custom channels
+<div class="language-text highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>[Real-World Testing] SLURM GPU job scheduling fails on cluster with multiple partitions
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>[Real-World Testing] Conda environment detection issue with custom channels
 </span></code></pre></div>
 <p>请提供集群类型、oxo-flow 版本，以及实际发生情况与预期情况的描述。更多关于提供有效反馈的指导，请参阅我们的<a href="../../development/contributing/#we-need-your-real-world-feedback">贡献指南</a>。</p>
 

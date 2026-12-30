@@ -3318,6 +3318,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="选项">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#output-path-and-bundle-extension" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        输出路径与捆绑包扩展名
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5311,6 +5328,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="选项">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#output-path-and-bundle-extension" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        输出路径与捆绑包扩展名
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5545,10 +5579,18 @@
 <tr>
 <td><code>--output</code></td>
 <td><code>-o</code></td>
-<td>下载的捆绑包 / 克隆目录的输出路径（默认：由 URL 推导）</td>
+<td>下载的捆绑包 / 克隆目录的输出路径（默认：由 URL 推导）。见<a href="#output-path-and-bundle-extension">输出路径与捆绑包扩展名</a></td>
 </tr>
 </tbody>
 </table>
+<h3 id="output-path-and-bundle-extension">输出路径与捆绑包扩展名<a class="headerlink" href="#output-path-and-bundle-extension" title="Permanent link">#</a></h3>
+<p>在捆绑包模式下，<code>-o</code> 接受带或不带捆绑包扩展名的路径：</p>
+<ul>
+<li>可识别的捆绑包扩展名（<code>.tar.zst</code>、<code>.tar.gz</code>、<code>.tgz</code>）会按原样保留，且下载的载荷必须与之匹配：gzip 捆绑包保存为 <code>.tar.zst</code>（或 zstd 捆绑包保存为 <code>.tar.gz</code>）会在写入任何文件之前以扩展名不匹配错误失败。</li>
+<li>不带可识别扩展名的路径会追加与下载载荷匹配的扩展名——<code>-o mybundle</code> 对 zstd 捆绑包保存为 <code>mybundle.tar.zst</code>，对 gzip 捆绑包保存为 <code>mybundle.tar.gz</code>——最终路径会显示在 <code>✓ Pulled and verified</code> 行中。</li>
+<li>既不是 zstd 也不是 gzip 的载荷（魔数 <code>28 B5 2F FD</code> / <code>1F 8B</code>）会以指出期望格式的可操作错误失败，且不会留下输出文件。</li>
+</ul>
+<p>省略 <code>-o</code> 时，由 URL 推导的名称同样会追加与下载载荷匹配的扩展名。</p>
 <h2 id="examples">示例<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Pull from a GitHub release (bundle mode)</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:WangLabCSU/oxo-flow-circrna@v0.38.1
@@ -5562,13 +5604,17 @@
 </span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="c1"># Pull to a custom path</span>
 </span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:user/repo@v2<span class="w"> </span>-o<span class="w"> </span>my-pipeline.tar.zst
 </span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>
-</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="c1"># Pull and execute in one step (bundle)</span>
-</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:user/repo@v1<span class="w"> </span>-o<span class="w"> </span>repo-bundle.tar.zst<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>oxo-flow<span class="w"> </span>run<span class="w"> </span>--bundle<span class="w"> </span>repo-bundle.tar.zst<span class="w"> </span>-j<span class="w"> </span><span class="m">16</span><span class="w"> </span>--yes
-</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>
-</span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="c1"># Repository mode — no bundle required: clone + auto-discover the workflow</span>
-</span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:WangLabCSU/oxo-flow-circrna
-</span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="c1"># ✓ Cloned into ./oxo-flow-circrna (workflow: main.oxoflow, 12 rules)</span>
-</span><span id="__span-1-19"><a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a><span class="c1">#   Run with: oxo-flow run ./oxo-flow-circrna/main.oxoflow</span>
+</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="c1"># -o without a bundle extension: the extension is appended from the payload format</span>
+</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:user/repo@v2<span class="w"> </span>-o<span class="w"> </span>my-pipeline
+</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="c1"># ✓ Pulled and verified my-pipeline.tar.zst (501 B)</span>
+</span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>
+</span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="c1"># Pull and execute in one step (bundle)</span>
+</span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:user/repo@v1<span class="w"> </span>-o<span class="w"> </span>repo-bundle.tar.zst<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>oxo-flow<span class="w"> </span>run<span class="w"> </span>--bundle<span class="w"> </span>repo-bundle.tar.zst<span class="w"> </span>-j<span class="w"> </span><span class="m">16</span><span class="w"> </span>--yes
+</span><span id="__span-1-19"><a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a>
+</span><span id="__span-1-20"><a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a><span class="c1"># Repository mode — no bundle required: clone + auto-discover the workflow</span>
+</span><span id="__span-1-21"><a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:WangLabCSU/oxo-flow-circrna
+</span><span id="__span-1-22"><a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a><span class="c1"># ✓ Cloned into ./oxo-flow-circrna (workflow: main.oxoflow, 12 rules)</span>
+</span><span id="__span-1-23"><a id="__codelineno-1-23" name="__codelineno-1-23" href="#__codelineno-1-23"></a><span class="c1">#   Run with: oxo-flow run ./oxo-flow-circrna/main.oxoflow</span>
 </span></code></pre></div>
 <h3 id="publishing-with-format-selection">发布时选择格式<a class="headerlink" href="#publishing-with-format-selection" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Publish with zstd compression (default, smaller files)</span>
@@ -5578,7 +5624,7 @@
 </span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>oxo-flow<span class="w"> </span>publish<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--format<span class="w"> </span>tar.gz
 </span></code></pre></div>
 <h2 id="verification">验证<a class="headerlink" href="#verification" title="Permanent link">#</a></h2>
-<p>每个下载的捆绑包在保存前都会根据其 <code>manifest.json</code> 进行验证。如果任何文件的 SHA-256 校验和与清单不匹配，下载会被拒绝，并显示清晰的错误消息，指出哪个文件失败。</p>
+<p>每个下载的捆绑包在保存前都会根据其 <code>manifest.json</code> 进行验证。如果任何文件的 SHA-256 校验和与清单不匹配，下载会被拒绝，并显示清晰的错误消息，指出哪个文件失败。归档的魔数字节还必须与其文件扩展名一致——矛盾的扩展名会在写入任何文件之前被拒绝（见<a href="#output-path-and-bundle-extension">输出路径与捆绑包扩展名</a>）。</p>
 <p>捆绑包解压使用与 Web 远程结果拉取相同的已验证归档读取器：绝对/<code>..</code> 成员路径以及绝对/<code>..</code> 符号链接或硬链接目标会按名称被拒绝，并附带策略与修复建议，而不含 <code>..</code> 的相对树内符号链接目标会按原样解压。参见<a href="../../how-to/run-on-cluster/#symlink-outputs-policy">符号链接输出策略</a>。</p>
 <h3 id="size-limit">大小限制<a class="headerlink" href="#size-limit" title="Permanent link">#</a></h3>
 <p>捆绑包在验证前会缓冲在内存中，因此每个来源——GitHub 发布、HTTP(S) URL 和本地文件（<code>pull &lt;file&gt;.tar.zst</code>）——的上限为 <code>OXO_FLOW_PULL_MAX_BYTES</code> 字节（默认 1 GiB）。更大的来源会在读取前被拒绝；对于确实更大的捆绑包，请调高该变量：</p>

@@ -6094,7 +6094,7 @@
 </span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1"># Check all environments in a specific workflow</span>
 </span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>oxo-flow<span class="w"> </span>env<span class="w"> </span>check<span class="w"> </span>pipeline.oxoflow
 </span></code></pre></div>
-<p><code>env check</code> 还通过主机模块系统解析声明的 HPC 模块名称，因此目标主机缺失模块会在运行前报告，而不是在第一条规则 shell 内才发现。</p>
+<p><code>env check</code> 还通过主机模块系统解析声明的 HPC 模块名称，因此目标主机缺失模块会在运行前报告，而不是在第一条规则 shell 内才发现。它是静态检查：环境创建（求解器解析、下载以及 Anaconda 服务条款接受）只在运行期由首次 <code>run</code> 验证。</p>
 <hr />
 <h2 id="troubleshooting">故障排除<a class="headerlink" href="#troubleshooting" title="Permanent link">#</a></h2>
 <table>
@@ -6108,6 +6108,10 @@
 <tr>
 <td><code>conda: command not found</code></td>
 <td>安装 Miniconda/Miniforge，确保 <code>conda</code> 在 <code>$PATH</code> 中</td>
+</tr>
+<tr>
+<td>首次运行时 <code>CondaToSNonInteractiveError</code> / <code>Terms of Service have not been accepted</code></td>
+<td>使用两条 <code>conda tos accept</code> 命令接受 Anaconda 服务条款（见<a href="../troubleshooting/#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error">故障排除</a>），或安装 Miniforge3（默认使用 conda-forge，无 ToS 门禁）</td>
 </tr>
 <tr>
 <td>Docker 权限被拒绝</td>

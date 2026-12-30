@@ -5532,6 +5532,7 @@
 <li><strong>transform</strong> —— 将文件转为大写（依赖 <code>create_data</code> 的输出）</li>
 </ol>
 <p>由于 <code>transform</code> 的输入与 <code>create_data</code> 的输出匹配，oxo-flow 自动推断该依赖。</p>
+<p>这份手写版本遵循教学顺序（<code>[workflow]</code> 在首位）。<code>oxo-flow format</code> 输出的是规范形式——各节按字母顺序排序（<code>[[rules]]</code> 位于 <code>[workflow]</code> 之前）且注释被丢弃——因此在你格式化一次之前，<code>oxo-flow format --check</code> 会报告该文件需要格式化（见 <a href="../../commands/format/#check-formatting-in-ci"><code>format</code></a>）。</p>
 <div class="admonition tip">
 <p class="admonition-title">输出目录自动创建</p>
 <p>oxo-flow 会在运行规则前为每个声明的 <code>output</code> 创建父目录——shell 命令中无需 <code>mkdir -p</code>。如果 <code>data/</code> 和 <code>results/</code> 目录缺失，引擎会自动创建它们。</p>

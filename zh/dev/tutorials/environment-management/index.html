@@ -5693,8 +5693,9 @@
 </span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>  ✓ align (docker)
 </span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>  ✓ call_variants (conda)
 </span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>  ✓ plot_results (venv)
+</span><span id="__span-17-6"><a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>Note: env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.
 </span></code></pre></div>
-<p>与 <code>env list</code> 一样，所有输出都进入 stderr。</p>
+<p>与 <code>env list</code> 一样，所有输出都进入 stderr。该检查是静态的：它报告就绪情况，而非环境创建一定成功——求解器、网络以及 Anaconda 服务条款失败会在首次 <code>run</code> 时暴露（参见 <a href="../../how-to/troubleshooting/#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error">Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误</a>）。</p>
 <hr />
 <h2 id="next-steps">下一步<a class="headerlink" href="#next-steps" title="Permanent link">#</a></h2>
 <ul>

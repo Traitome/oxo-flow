@@ -5706,8 +5706,8 @@
 </tr>
 <tr>
 <td><code>{dir}</code></td>
-<td><code>data/</code></td>
-<td>目录</td>
+<td><code>data</code></td>
+<td>父目录（无尾随斜杠；裸文件名时为 <code>.</code>）</td>
 </tr>
 <tr>
 <td><code>{stem}</code></td>
@@ -5797,6 +5797,7 @@
 <li>输入文件格式：每行一项，忽略空行和 <code>#</code> 注释</li>
 <li>未提供项且 stdin 有数据时，从管道读取</li>
 <li><code>{}</code> 是 <code>{item}</code> 的 rush 兼容简写</li>
+<li><code>{dir}</code> 是项按书写形式的父目录，不带尾随斜杠：<code>data/s1.bam</code> → <code>data</code>，<code>./data/s1.bam</code> → <code>./data</code>，<code>sub/a.txt</code> → <code>sub</code>，裸文件名（<code>s1.bam</code>）→ <code>.</code></li>
 <li>环境规格格式：<code>conda: env.yaml</code>、<code>mamba: env.yaml</code>、<code>docker: image:tag</code> 或 <code>singularity: image.sif</code>（裸 <code>-e &lt;name&gt;</code> 按名称选择 conda 环境）</li>
 <li>在试运行中，人类可读的预览输出到 stderr；使用
   <code>--json-output</code>/<code>--json</code> 时，相同预览会以 JSON 形式输出到 stdout</li>

@@ -5431,7 +5431,8 @@
 <p>本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。</p>
 <p><a href="https://traitome.github.io/oxo-flow/dev/commands/format/">阅读英文原文</a></p>
 </div>
-<p>将 <code>.oxoflow</code> 文件重新格式化为规范的 TOML 形式（默认原地修改）。</p>
+<p>将 <code>.oxoflow</code> 文件重新格式化为规范的 TOML 形式（默认原地修改）。
+格式化会重新序列化解析后的配置：各节与映射键按排序顺序输出，注释会被丢弃。</p>
 <hr />
 <h2 id="usage">用法<a class="headerlink" href="#usage" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>oxo-flow format [OPTIONS] &lt;WORKFLOW&gt;
@@ -5474,7 +5475,7 @@
 <td><code>--check</code></td>
 <td>—</td>
 <td>—</td>
-<td>检查文件是否已格式化（若未格式化则以非零状态退出）</td>
+<td>检查文件是否已格式化且不写入（已格式化退出 0，未格式化退出 1）</td>
 </tr>
 <tr>
 <td><code>--verbose</code></td>
@@ -5510,6 +5511,15 @@
 <h3 id="check-formatting-in-ci">在 CI 中检查格式<a class="headerlink" href="#check-formatting-in-ci" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>oxo-flow<span class="w"> </span>format<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--check
 </span></code></pre></div>
+<p><code>--check</code> 在内存中解析并格式化工作流，然后与磁盘文件比较；它不写入任何内容。匹配的文件打印 <code>✓ pipeline.oxoflow is already formatted</code> 并退出 0；不同的文件打印 <code>✗ pipeline.oxoflow needs formatting</code> 并退出 1。比较时忽略文件开头和结尾的空白。</p>
+<p>格式化是基于解析后配置的完整重新序列化，而非仅调整空白：</p>
+<ul>
+<li>顶层各节按<strong>字母顺序</strong>输出——<code>[config]</code> 和 <code>[defaults]</code> 在前，<code>[[rules]]</code> 位于 <code>[workflow]</code> 之前——映射型节（<code>[config]</code>、<code>[metadata]</code>、include <code>params</code>、<code>envvars</code>、<code>[rules.resources]</code>、规则字段等）内的键按字母顺序排序。</li>
+<li>所有注释都会被丢弃：独立注释、表内注释以及值后的行尾注释。引号字符串内的 <code>#</code> 是数据，会被保留。</li>
+<li>内联表可能被重新输出为子表（<code>envvars = { GREETING = "…" }</code> 变为 <code>[rules.envvars]</code>；声明式 <code>[config]</code> 条目变为 <code>[config.some_key]</code> 子表），引号和缩进也会被规范化。往返规则（<code>[config]</code> 声明、引擎注入键）见<a href="#notes">说明</a>。</li>
+</ul>
+<p>随仓库发布的教学文件有意<strong>不是</strong>规范形式：<code>oxo-flow init</code> 脚手架、每个内置 <a href="../template/">oxo-flow template</a> 输出，以及每个 <code>examples/gallery/*.oxoflow</code> 文件都保持 <code>[workflow]</code> 在首位并带有解释性注释，因此 <code>--check</code> 会按发布状态报告它们需要格式化。这是预期行为，不是工作流错误。对其就地运行 <code>format</code> 会移除注释；使用 <code>-o</code> 写出规范副本可保留教学文件不变。</p>
+<p>对项目自己拥有的工作流采用 <code>--check</code>：先运行一次 <code>oxo-flow format pipeline.oxoflow</code>，提交规范结果，再在 CI 中强制 <code>--check</code>。不要把 <code>--check</code> 用于全新的 <code>init</code> 脚手架或模板/画廊文件，除非已先格式化它们。</p>
 <hr />
 <h2 id="output">输出<a class="headerlink" href="#output" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>[[rules]]
@@ -5525,9 +5535,9 @@
 <hr />
 <h2 id="notes">说明<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
 <ul>
-<li>格式化器确保缩进和键顺序一致：映射型
-  节（<code>[config]</code>、<code>[metadata]</code>、include <code>params</code>、……）会以
-  <strong>排序后</strong>的键顺序输出，因此同一文件始终格式化为相同的
+<li>格式化器确保缩进和键顺序一致：顶层各节和映射型
+  节（<code>[config]</code>、<code>[metadata]</code>、include <code>params</code>、……）都会以
+  <strong>排序后</strong>的键顺序输出（<code>[[rules]]</code> 位于 <code>[workflow]</code> 之前），因此同一文件始终格式化为相同的
   字节——这正是 <code>--check</code> 所依赖的性质</li>
 <li>内部解析状态绝不会被输出：声明式 <code>[config]</code> 条目
   （<code>key = { default = …, required = true, sensitive = true, … }</code>）以声明形式往返，
@@ -5545,8 +5555,8 @@
   <code>config.&lt;name&gt;</code>（<code>[[references]]</code> 的 <code>output</code> 与 <code>reference_dir</code> 派生路径）。
   从 <code>metadata_file</code> 加载的行同样不会被输出——仅保留内联的
   <code>[metadata.&lt;id&gt;]</code> 行。用户声明的值（例如手写的 <code>samples_list = "manual"</code>）会逐字保留</li>
-<li>建议在 CI/CD 流水线中使用 <code>--check</code>，以强制保持风格一致</li>
-<li>文件会根据解析后的配置重新序列化，因此注释不会被保留</li>
+<li>建议在 CI/CD 流水线上对<strong>项目自己的规范文件</strong>使用 <code>--check</code>：先格式化一次、提交，然后检查。它不适用于随仓库发布的教学文件（<code>init</code> 脚手架、模板、画廊示例），这些文件按设计无法通过——见<a href="#check-formatting-in-ci">在 CI 中检查格式</a></li>
+<li>文件会根据解析后的配置重新序列化，因此注释不会被保留：独立注释、表内注释和行尾注释都会被丢弃（引号字符串内的 <code>#</code> 是数据）。内联表可能被输出为子表，引号和缩进会被规范化。</li>
 </ul>
 
 

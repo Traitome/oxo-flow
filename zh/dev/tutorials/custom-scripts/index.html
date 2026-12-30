@@ -5545,6 +5545,7 @@
 </span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="nt">dependencies</span><span class="p">:</span>
 </span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.12</span>
 </span></code></pre></div>
+<p>环境在首次 <code>run</code> 时通过 <code>conda env create -f</code> 创建，该命令总是会查询 Anaconda 默认通道。较新的 Anaconda conda 版本（26.1+）在你接受其服务条款之前会拒绝执行，即使 YAML 只列出 <code>conda-forge</code>；<code>oxo-flow</code> 会为此类失败追加包含接受命令的 <code>Hint:</code> 提示。请接受一次 ToS 或使用 Miniforge3——参见 <a href="../../how-to/troubleshooting/#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error">Conda 环境创建失败并报 Anaconda 服务条款（ToS）错误</a>。</p>
 <h3 id="3-the-scripts">3. 脚本<a class="headerlink" href="#3-the-scripts" title="Permanent link">#</a></h3>
 <p><code>scripts/count_reads.py</code>：</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="ch">#!/usr/bin/env python3</span>
