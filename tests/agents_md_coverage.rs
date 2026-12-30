@@ -9,9 +9,10 @@
 //! carried must remain reachable in `AGENTS.md` itself or in the linked
 //! documentation tree (`docs/guide/src/**` plus the root docs).
 //!
-//! `GATES` is the self-sufficiency half: the operational contract an agent
-//! needs locally (the `make ci` gate names) must stay IN AGENTS.md, not just
-//! somewhere in the docs.
+//! The `make ci` gate names are the self-sufficiency half: they are parsed
+//! from the `ci:` target of the `Makefile` (the single source of truth) and
+//! must stay IN AGENTS.md and in both contributing guides, not just somewhere
+//! in the docs.
 //!
 //! When a fact legitimately retires, remove its token from the baseline in
 //! the same change — never delete a token to make a red gate green while the
@@ -217,38 +218,38 @@ const TOKENS: &[&str] = &[
     "WEB-17",
 ];
 
-/// Every `make ci` gate name. These must remain in AGENTS.md itself so a
-/// fresh agent can run and understand the mandatory workflow without opening
-/// another file. Keep this list in lockstep with the `ci:` target in the
-/// Makefile.
-const GATES: &[&str] = &[
-    "fmt",
-    "clippy",
-    "unwrap-tripwire",
-    "build",
-    "test",
-    "schema-drift",
-    "skill-drift",
-    "version-check",
-    "audit",
-    "deny",
-    "aws-legacy-tripwire",
-    "issue-id-tripwire",
-    "npmmirror-tripwire",
-    "truthset-stamp",
-    "claims-check",
-    "docs-diagrams-check",
-    "secrets",
-    "docs",
-    "docs-lint",
-    "frontend-lint",
-    "eval-tests",
-    "eval-lint",
-    "provenance-check",
-    "reports-regen",
-    "bench-docs-check",
-    "extension-test",
-];
+/// Parse the `make ci` gate names from the `ci:` target of the Makefile.
+///
+/// The Makefile is the single source of truth for the gate list; deriving it
+/// here instead of copying it keeps this test in lockstep automatically. A
+/// hand-maintained copy is exactly what drifted (docs-i18n-check was missing
+/// from AGENTS.md and the contributing guides for several releases).
+fn makefile_ci_gates() -> Vec<String> {
+    let makefile = fs::read_to_string(repo_root().join("Makefile")).expect("Makefile is readable");
+    let lines: Vec<&str> = makefile.lines().collect();
+    let start = lines
+        .iter()
+        .position(|line| line.starts_with("ci:"))
+        .expect("Makefile defines a ci: target");
+    let mut recipe = String::new();
+    for line in &lines[start..] {
+        let trimmed = line.trim_end();
+        if let Some(chunk) = trimmed.strip_suffix('\\') {
+            recipe.push_str(chunk);
+            recipe.push(' ');
+        } else {
+            recipe.push_str(trimmed);
+            break;
+        }
+    }
+    let gates: Vec<String> = recipe
+        .trim_start_matches("ci:")
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    assert!(!gates.is_empty(), "Makefile ci: target lists no gates");
+    gates
+}
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -331,15 +332,37 @@ fn every_agents_md_fact_token_is_reachable() {
 #[test]
 fn agents_md_keeps_every_make_ci_gate_name() {
     let agents = fs::read_to_string(repo_root().join("AGENTS.md")).expect("AGENTS.md is readable");
-    let missing: Vec<&str> = GATES
-        .iter()
-        .copied()
-        .filter(|g| !agents.contains(g))
+    let missing: Vec<String> = makefile_ci_gates()
+        .into_iter()
+        .filter(|g| !agents.contains(&format!("`{g}`")))
         .collect();
     assert!(
         missing.is_empty(),
         "AGENTS.md no longer names these make-ci gates: {missing:?}"
     );
+}
+
+#[test]
+fn contributing_guides_name_every_make_ci_gate() {
+    let root = repo_root();
+    let gates = makefile_ci_gates();
+    for rel in [
+        "docs/guide/src/development/contributing.md",
+        "docs/guide/src-zh/development/contributing.md",
+    ] {
+        let text = fs::read_to_string(root.join(rel)).expect("contributing guide is readable");
+        let missing: Vec<&String> = gates
+            .iter()
+            .filter(|g| {
+                let prefix = format!("- [x] `{g}`");
+                !text.lines().any(|line| line.starts_with(&prefix))
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{rel} no longer has a '- [x] `<gate>`' checklist row for these make-ci gates (keep its checklist in lockstep with the Makefile ci: target): {missing:?}"
+        );
+    }
 }
 
 #[test]

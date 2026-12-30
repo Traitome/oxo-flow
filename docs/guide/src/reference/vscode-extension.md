@@ -78,6 +78,11 @@ covers:
 - environment backend keys (`conda`, `docker`, `singularity`, `modules`,
   `conda_prefix`, …) inside `environment = { … }`
 
+The generated data (`editors/vscode/src/generated/oxoflow-completions.json` and
+`editors/vscode/src/generated/graph-formats.ts`) is committed. After changing
+`docs/schema/oxoflow-v1.schema.json`, run `cd editors/vscode && npm run generate`
+(CI checks for drift with `npm run generate:check`).
+
 ## Diagnostics
 
 When the `oxo-flow` CLI is available, the extension runs `validate --json`

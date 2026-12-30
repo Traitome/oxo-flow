@@ -1,1 +1,1 @@
-Please read and strictly follow the instructions in AGENTS.md at the root of the repository.
+Please read and strictly follow the instructions in AGENTS.md at the root of the repository. The collaboration workflow (issue -> branch -> PR -> review, Conventional Commit titles, generated artifacts) is summarized there under "Collaboration Workflow (Agents and Humans)"; the full contributor guide is docs/guide/src/development/contributing.md.

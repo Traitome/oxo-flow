@@ -4,13 +4,20 @@
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.34.x  | Active             |
-| 0.33.x  | Security fixes     |
-| < 0.33  | No longer supported |
+| 0.38.x  | Active             |
+| 0.37.x  | Security fixes     |
+| < 0.37  | No longer supported |
+
+The newest minor release line receives active fixes, the previous minor line
+receives security fixes only, and older lines are unsupported. See
+[GitHub Releases](https://github.com/Traitome/oxo-flow/releases) for the
+current release; update the table above when a new minor line ships.
 
 ## Reporting a Vulnerability
 
-**Do not open a public issue.** Email: **w_shixiang@163.com**
+**Do not open a public issue.** Report privately through GitHub's private
+vulnerability reporting (repository **Security** tab → **Report a
+vulnerability**) or email **w_shixiang@163.com**.
 
 Response within 48 hours. Fixes published within 7 days.
 

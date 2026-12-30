@@ -29,9 +29,23 @@ traces, or log output.
 Paste error output here
 ```
 
+## Diagnostics
+
+If the bug involves workflow validation, linting, or a diagnostic code, paste the
+output of:
+
+```bash
+oxo-flow validate <workflow>
+oxo-flow validate <workflow> --json
+oxo-flow lint <workflow>
+```
+
+or name the diagnostic code (for example `E005`, `W029`, or `META-001`).
+
 ## Environment
 
 - **oxo-flow version**: (output of `oxo-flow --version`)
+- **Install method**: (release binary / `cargo install` / Docker image / built from source)
 - **Operating system**: (e.g., Ubuntu 22.04, macOS 14.2)
 - **Rust version**: (output of `rustc --version`, if building from source)
 - **Container runtime**: (e.g., Docker 24.0.7, Singularity 3.11)

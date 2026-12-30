@@ -245,8 +245,9 @@ oxo-flow 正在积极开发中。当前发行版（`v0.38.1`）包含完整核�
 
 | 如何贡献 | 链接 |
 |---|---|
-| 报告错误 | [错误报告](https://github.com/Traitome/oxo-flow/issues/new) |
-| 请求功能 | [功能请求](https://github.com/Traitome/oxo-flow/issues/new) |
+| 报告错误 | [错误报告](https://github.com/Traitome/oxo-flow/issues/new/choose) |
+| 请求功能 | [功能请求](https://github.com/Traitome/oxo-flow/issues/new/choose) |
+| 分享真实部署反馈 | [Issue 模板](https://github.com/Traitome/oxo-flow/issues/new/choose) |
 | 贡献代码 | [贡献指南](./development/contributing.md) |
 
 > **试用、打破它，并告诉我们发生了什么。** 即使只是简短说明哪些地方有效——或无效——也能帮助所有人改进 oxo-flow。

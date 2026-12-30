@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/Traitome/oxo-flow/security/policy
+    about: Do not open a public issue for security reports — follow SECURITY.md (GitHub private vulnerability reporting or email).
+  - name: Documentation
+    url: https://traitome.github.io/oxo-flow/latest/
+    about: Guides, tutorials, CLI/API reference, and troubleshooting.
+  - name: Ask DeepWiki
+    url: https://deepwiki.com/Traitome/oxo-flow
+    about: Questions about how oxo-flow works — ask the code-aware documentation assistant.
