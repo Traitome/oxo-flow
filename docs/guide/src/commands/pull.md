@@ -49,7 +49,17 @@ Every failure is reported with a pointer to the
 
 | Option | Short | Description |
 |---|---|---|
-| `--output` | `-o` | Output path for the downloaded bundle / clone directory (default: derived from URL) |
+| `--output` | `-o` | Output path for the downloaded bundle / clone directory (default: derived from URL). See [Output path and bundle extension](#output-path-and-bundle-extension) |
+
+### Output path and bundle extension
+
+In bundle mode, `-o` accepts a path with or without a bundle extension:
+
+- A recognized bundle extension (`.tar.zst`, `.tar.gz`, `.tgz`) is honored as given, and the downloaded payload must match it: a gzip bundle saved as `.tar.zst` (or a zstd bundle saved as `.tar.gz`) fails with an extension-mismatch error before any file is written.
+- A path without a recognized extension gets the extension matching the downloaded payload appended — `-o mybundle` is saved as `mybundle.tar.zst` for a zstd bundle or `mybundle.tar.gz` for a gzip bundle — and the final path is reported in the `✓ Pulled and verified` line.
+- A payload that is neither zstd nor gzip (magic `28 B5 2F FD` / `1F 8B`) fails with an actionable error naming the expected formats, and no output file is left behind.
+
+When `-o` is omitted, the name derived from the URL takes the extension matching the downloaded payload in the same way.
 
 ## Examples
 
@@ -65,6 +75,10 @@ oxo-flow pull https://example.com/pipelines/align-bundle.tar.gz
 
 # Pull to a custom path
 oxo-flow pull gh:user/repo@v2 -o my-pipeline.tar.zst
+
+# -o without a bundle extension: the extension is appended from the payload format
+oxo-flow pull gh:user/repo@v2 -o my-pipeline
+# ✓ Pulled and verified my-pipeline.tar.zst (501 B)
 
 # Pull and execute in one step (bundle)
 oxo-flow pull gh:user/repo@v1 -o repo-bundle.tar.zst && oxo-flow run --bundle repo-bundle.tar.zst -j 16 --yes
@@ -89,7 +103,10 @@ oxo-flow publish pipeline.oxoflow --format tar.gz
 
 Every downloaded bundle is verified against its `manifest.json` before being
 saved. If any file's SHA-256 checksum doesn't match the manifest, the download
-is rejected with a clear error message showing which file failed.
+is rejected with a clear error message showing which file failed. The archive's
+magic bytes must also agree with its file extension — a contradicting extension
+is rejected before any file is written (see
+[Output path and bundle extension](#output-path-and-bundle-extension)).
 
 Bundle extraction uses the same validated archive reader as Web remote result
 pulls: absolute/`..` member paths and absolute/`..` symlink or hard-link

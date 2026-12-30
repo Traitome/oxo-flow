@@ -436,42 +436,101 @@ async fn checkout_origin_matches(cache_dir: &Path, repo_url: &str) -> bool {
     }
 }
 
+/// Fail with guidance when an output path points at a directory —
+/// `fs::write` would otherwise surface a raw "Is a directory (os error 21)".
+fn ensure_output_path_not_directory(path: &Path) -> Result<()> {
+    if path.is_dir() {
+        anyhow::bail!(
+            "output path {} is a directory — pass a file path, e.g. -o {}/bundle.tar.zst",
+            path.display(),
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+/// Base name for a bundle whose output path was not given: the URL's last
+/// path segment with any bundle extension stripped and `@` replaced (gh:
+/// tags), falling back to `bundle` when that leaves nothing.
+fn derived_bundle_base_name(original_url: &str) -> String {
+    let name = original_url
+        .rsplit('/')
+        .next()
+        .unwrap_or("bundle")
+        .trim_end_matches(".tar.zst")
+        .trim_end_matches(".tar.gz")
+        .trim_end_matches(".tgz")
+        .replace('@', "-");
+    if name.is_empty() {
+        "bundle".to_string()
+    } else {
+        name
+    }
+}
+
+fn unrecognized_payload_error(original_url: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "cannot determine the bundle format for {original_url}: the downloaded payload \
+         starts with neither zstd magic (28 B5 2F FD) nor gzip magic (1F 8B) — expected an \
+         oxo-flow bundle (.tar.zst or .tar.gz)"
+    )
+}
+
+/// Append `.tar.zst` / `.tar.gz` to a path without re-encoding its bytes
+/// through a lossy string.
+fn with_bundle_extension(path: &Path, format: super::bundle::BundleFormat) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".");
+    name.push(format.extension());
+    PathBuf::from(name)
+}
+
+/// Resolve the output path for a downloaded bundle payload (issue #1896).
+///
+/// * An explicit `-o` with a recognized extension (`.tar.zst`, `.tar.gz`,
+///   `.tgz`) is kept verbatim, and the payload must agree with it — a
+///   contradicting extension fails clearly instead of being silently
+///   decompressed with the wrong codec.
+/// * An explicit `-o` without a recognized bundle extension gets the
+///   extension matching the payload's magic bytes appended.
+/// * With no `-o`, the URL-derived base name gets the same detected
+///   extension.
+///
+/// A payload that is neither zstd nor gzip fails before anything is written.
+fn resolve_bundle_output_path(
+    output: Option<&Path>,
+    original_url: &str,
+    data: &[u8],
+) -> Result<PathBuf> {
+    let detected = super::bundle::BundleFormat::from_magic(data);
+    if let Some(out) = output {
+        if let Some(declared) = super::bundle::BundleFormat::from_path(out) {
+            super::bundle::ensure_payload_matches_path(out, declared, detected)?;
+            return Ok(out.to_path_buf());
+        }
+        let format = detected.ok_or_else(|| unrecognized_payload_error(original_url))?;
+        return Ok(with_bundle_extension(out, format));
+    }
+    let format = detected.ok_or_else(|| unrecognized_payload_error(original_url))?;
+    Ok(with_bundle_extension(
+        Path::new(&derived_bundle_base_name(original_url)),
+        format,
+    ))
+}
+
 /// Download a bundle (http / GitHub release / local file) and verify it.
 async fn pull_bundle(
     source: &PullSource,
     original_url: &str,
     output: Option<PathBuf>,
 ) -> Result<()> {
-    let bundle_path = if let Some(out) = output {
-        out
-    } else {
-        // Derive a safe output name from the URL: the last path segment
-        // with any archive extension stripped, `@` replaced (gh: tags),
-        // then re-suffixed with `.tar.zst`.
-        let mut name = original_url
-            .rsplit('/')
-            .next()
-            .unwrap_or("bundle")
-            .trim_end_matches(".tar.zst")
-            .trim_end_matches(".tar.gz")
-            .replace('@', "-");
-        if name.is_empty() {
-            name = "bundle".to_string();
-        }
-        PathBuf::from(format!("{name}.tar.zst"))
-    };
+    // Fail with guidance before downloading anything if -o points at a
+    // directory.
+    if let Some(out) = &output {
+        ensure_output_path_not_directory(out)?;
+    }
 
     eprintln!("{} Pulling bundle from {}", "→".cyan().bold(), original_url);
-
-    // Fail with guidance before downloading anything if -o points at a
-    // directory — fs::write would surface a raw "Is a directory (os error 21)".
-    if bundle_path.is_dir() {
-        anyhow::bail!(
-            "output path {} is a directory — pass a file path, e.g. -o {}/bundle.tar.zst",
-            bundle_path.display(),
-            bundle_path.display()
-        );
-    }
 
     let data = match source {
         PullSource::BundleGithub { .. } => pull_github_release(original_url).await?,
@@ -479,6 +538,22 @@ async fn pull_bundle(
         PullSource::FileLocal(path) => read_local_bundle_bounded(Path::new(path))?,
         PullSource::RepoGit { .. } => unreachable!("repo mode handled by caller"),
     };
+
+    // Resolve the final name from the payload bytes: a recognized extension
+    // is honored, a missing one is appended, and an unknown/mismatched
+    // payload fails before any file is written (issue #1896).
+    let bundle_path = resolve_bundle_output_path(output.as_deref(), original_url, &data)?;
+    if let Some(out) = &output
+        && super::bundle::BundleFormat::from_path(out).is_none()
+    {
+        eprintln!(
+            "  {} no recognized bundle extension on {} — saving as {}",
+            "→".cyan(),
+            out.display(),
+            bundle_path.display()
+        );
+    }
+    ensure_output_path_not_directory(&bundle_path)?;
 
     std::fs::write(&bundle_path, &data)
         .with_context(|| format!("failed to write bundle: {}", bundle_path.display()))?;
@@ -1159,6 +1234,223 @@ mod tests {
         assert!(
             target.join("keep.txt").exists(),
             "target must not be touched"
+        );
+    }
+
+    // ── Issue #1896: output path extension resolution ──────────────────
+
+    const ZSTD_PAYLOAD: &[u8] = &[0x28, 0xB5, 0x2F, 0xFD, 0x00, 0x00];
+    const GZIP_PAYLOAD: &[u8] = &[0x1F, 0x8B, 0x08, 0x00, 0x00, 0x00];
+
+    #[test]
+    fn pull_output_without_extension_gets_payload_extension() {
+        let url = "https://example.com/demo.tar.zst";
+        assert_eq!(
+            resolve_bundle_output_path(Some(Path::new("mybundle")), url, ZSTD_PAYLOAD)
+                .expect("zstd payload"),
+            PathBuf::from("mybundle.tar.zst")
+        );
+        assert_eq!(
+            resolve_bundle_output_path(Some(Path::new("mybundle")), url, GZIP_PAYLOAD)
+                .expect("gzip payload"),
+            PathBuf::from("mybundle.tar.gz")
+        );
+        // A dotted name that is not a recognized bundle extension is also
+        // suffixed, not overwritten.
+        assert_eq!(
+            resolve_bundle_output_path(Some(Path::new("bundle.v2")), url, ZSTD_PAYLOAD)
+                .expect("zstd payload"),
+            PathBuf::from("bundle.v2.tar.zst")
+        );
+    }
+
+    #[test]
+    fn pull_output_with_recognized_extension_is_kept_verbatim() {
+        for out in [
+            "mybundle.tar.zst",
+            "dir/mybundle.tar.zst",
+            "mybundle.tar.gz",
+            "dir/mybundle.tar.gz",
+            "mybundle.tgz",
+        ] {
+            let payload = if out.ends_with(".tar.zst") {
+                ZSTD_PAYLOAD
+            } else {
+                GZIP_PAYLOAD
+            };
+            assert_eq!(
+                resolve_bundle_output_path(
+                    Some(Path::new(out)),
+                    "https://example.com/demo.tar.zst",
+                    payload
+                )
+                .expect("matching payload"),
+                PathBuf::from(out),
+                "a matching recognized extension must be honored unchanged"
+            );
+        }
+    }
+
+    #[test]
+    fn pull_output_extension_contradicting_payload_fails() {
+        // zstd bytes handed to a .tar.gz (or .tgz) path.
+        for out in ["wrong.tar.gz", "wrong.tgz"] {
+            let err = resolve_bundle_output_path(
+                Some(Path::new(out)),
+                "https://example.com/demo.tar.zst",
+                ZSTD_PAYLOAD,
+            )
+            .expect_err("zstd payload must not pass as gzip")
+            .to_string();
+            assert!(err.contains("extension mismatch"), "{out}: {err}");
+            assert!(err.contains("payload is zstd data"), "{out}: {err}");
+        }
+        // gzip bytes handed to a .tar.zst path.
+        let err = resolve_bundle_output_path(
+            Some(Path::new("wrong.tar.zst")),
+            "https://example.com/demo.tar.gz",
+            GZIP_PAYLOAD,
+        )
+        .expect_err("gzip payload must not pass as zstd")
+        .to_string();
+        assert!(err.contains("extension mismatch"), "{err}");
+        assert!(err.contains("payload is gzip data"), "{err}");
+    }
+
+    #[test]
+    fn pull_unknown_payload_fails_actionably_with_and_without_output() {
+        let bogus = b"this is not a compressed archive";
+        // No -o: URL-derived name cannot get an extension.
+        let err = resolve_bundle_output_path(None, "https://example.com/bad-bundle", bogus)
+            .expect_err("unknown payload must fail")
+            .to_string();
+        assert!(err.contains("cannot determine the bundle format"), "{err}");
+        assert!(err.contains("neither zstd magic"), "{err}");
+        assert!(err.contains(".tar.zst or .tar.gz"), "{err}");
+
+        // -o without extension: also fails; no guessed path is produced.
+        let err = resolve_bundle_output_path(
+            Some(Path::new("mybundle")),
+            "https://example.com/bad-bundle",
+            bogus,
+        )
+        .expect_err("unknown payload must fail")
+        .to_string();
+        assert!(err.contains("cannot determine the bundle format"), "{err}");
+
+        // -o with a recognized extension: mismatch names the corrupt payload.
+        let err = resolve_bundle_output_path(
+            Some(Path::new("bad.tar.zst")),
+            "https://example.com/bad-bundle",
+            bogus,
+        )
+        .expect_err("unknown payload must fail")
+        .to_string();
+        assert!(err.contains("unrecognized bundle payload"), "{err}");
+        assert!(err.contains("neither zstd nor gzip magic"), "{err}");
+    }
+
+    #[test]
+    fn pull_without_output_derives_extension_from_payload() {
+        assert_eq!(
+            resolve_bundle_output_path(None, "https://example.com/demo.tar.zst", ZSTD_PAYLOAD)
+                .expect("zstd payload"),
+            PathBuf::from("demo.tar.zst")
+        );
+        // URL without an extension: the payload format decides.
+        assert_eq!(
+            resolve_bundle_output_path(None, "https://example.com/demo", GZIP_PAYLOAD)
+                .expect("gzip payload"),
+            PathBuf::from("demo.tar.gz")
+        );
+        // gh: release URL: `@` becomes `-` in the derived base name.
+        assert_eq!(
+            resolve_bundle_output_path(None, "gh:owner/repo@v1.0.0", ZSTD_PAYLOAD)
+                .expect("zstd payload"),
+            PathBuf::from("repo-v1.0.0.tar.zst")
+        );
+        // An explicit .tgz source name is stripped and re-suffixed from the
+        // payload format.
+        assert_eq!(
+            resolve_bundle_output_path(None, "https://example.com/demo.tgz", GZIP_PAYLOAD)
+                .expect("gzip payload"),
+            PathBuf::from("demo.tar.gz")
+        );
+    }
+
+    #[tokio::test]
+    async fn pull_bundle_appends_extension_and_writes_the_resolved_path() {
+        let dir = tempfile::tempdir().unwrap();
+        // A real published bundle so the post-write verification succeeds.
+        let wf = dir.path().join("demo.oxoflow");
+        std::fs::write(
+            &wf,
+            "[workflow]\nname = \"demo\"\nversion = \"1.0.0\"\n\n[[rules]]\nname = \"s\"\noutput = [\"out.txt\"]\nshell = \"echo ok > {output[0]}\"\n",
+        )
+        .expect("write workflow");
+        let bundle = dir.path().join("demo-bundle.tar.zst");
+        crate::commands::publish::publish_command(wf, Some(bundle.clone()), false, None, None)
+            .expect("publish fixture bundle");
+        assert!(bundle.exists(), "fixture bundle must exist");
+
+        let out = dir.path().join("mybundle");
+        pull_bundle(
+            &PullSource::FileLocal(bundle.display().to_string()),
+            &format!("file://{}", bundle.display()),
+            Some(out.clone()),
+        )
+        .await
+        .expect("pull without an extension must succeed");
+
+        assert!(dir.path().join("mybundle.tar.zst").is_file());
+        assert!(!out.exists(), "the bare path must not be written");
+    }
+
+    #[tokio::test]
+    async fn pull_bundle_writes_nothing_for_a_contradicting_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let wf = dir.path().join("demo.oxoflow");
+        std::fs::write(
+            &wf,
+            "[workflow]\nname = \"demo\"\nversion = \"1.0.0\"\n\n[[rules]]\nname = \"s\"\noutput = [\"out.txt\"]\nshell = \"echo ok > {output[0]}\"\n",
+        )
+        .expect("write workflow");
+        let bundle = dir.path().join("demo-bundle.tar.zst");
+        crate::commands::publish::publish_command(wf, Some(bundle.clone()), false, None, None)
+            .expect("publish fixture bundle");
+
+        let wrong = dir.path().join("wrong.tar.gz");
+        let err = pull_bundle(
+            &PullSource::FileLocal(bundle.display().to_string()),
+            &format!("file://{}", bundle.display()),
+            Some(wrong.clone()),
+        )
+        .await
+        .expect_err("zstd payload must not be accepted as .tar.gz")
+        .to_string();
+        assert!(err.contains("extension mismatch"), "{err}");
+        assert!(
+            !wrong.exists(),
+            "a rejected extension must not leave a misleading file on disk"
+        );
+
+        // Unknown payload (not an archive at all) leaves nothing either.
+        let junk = dir.path().join("junk.bin");
+        std::fs::write(&junk, b"not a bundle").expect("write junk");
+        let out = dir.path().join("junk-out");
+        let err = pull_bundle(
+            &PullSource::FileLocal(junk.display().to_string()),
+            &format!("file://{}", junk.display()),
+            Some(out.clone()),
+        )
+        .await
+        .expect_err("unknown payload must fail")
+        .to_string();
+        assert!(err.contains("cannot determine the bundle format"), "{err}");
+        assert!(!out.exists(), "no output file for an unknown payload");
+        assert!(
+            !dir.path().join("junk-out.tar.zst").exists(),
+            "no guessed output file either"
         );
     }
 }
