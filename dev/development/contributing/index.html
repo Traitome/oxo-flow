@@ -5859,15 +5859,22 @@ deliberately not identical: <code>npmmirror-tripwire</code>, <code>truthset-stam
 <code>provenance-check</code>, and <code>reports-regen</code> run only locally (no workflow invokes
 them), while CI adds feature-combination <code>cargo check</code>s, the PostgreSQL storage
 smoke test, and the failed-test single re-run. On pull requests and branch
-pushes, CI path-filters three jobs: <code>frontend-assets</code> runs on <code>frontend/**</code> or
-<code>crates/oxo-flow-web/static/**</code>, <code>extension</code> on <code>editors/vscode/**</code>,
-<code>docs/schema/**</code>, or <code>scripts/bump-version.sh</code>, and <code>eval-tests</code>/<code>eval-lint</code> on
-<code>eval/**</code> or <code>crates/oxo-flow-ai/src/knowledge/**</code>. Tag pushes and manual
-dispatches bypass the <code>frontend-assets</code>/<code>extension</code> filters; manual dispatches
-and a failed filter job also run <code>eval-tests</code>/<code>eval-lint</code>. Invocations also
-differ: <code>make test</code> runs <code>--test-threads=1</code> where CI uses the default
-parallelism (both prepend <code>target/debug</code> to <code>PATH</code>), and <code>frontend-lint</code> uses
-<code>npm install</code> where CI uses <code>npm ci</code>.</p>
+pushes, CI path-filters jobs through the <code>changes</code> job (its <code>filters:</code> block in
+<code>.github/workflows/ci.yml</code> is the source of truth): <code>frontend-assets</code> and the
+Playwright <code>frontend</code> e2e run on <code>frontend/**</code> or <code>crates/oxo-flow-web/**</code>,
+<code>extension</code> on <code>editors/vscode/**</code>, <code>docs/schema/**</code>, <code>scripts/bump-version.sh</code>,
+or the CLI/core crates (<code>crates/oxo-flow-cli/**</code>, <code>crates/oxo-flow-core/**</code>),
+<code>desktop</code> on <code>crates/oxo-flow-desktop/**</code>, <code>crates/oxo-flow-web/**</code>,
+<code>scripts/desktop-smoke.sh</code>, or <code>Makefile</code>, <code>docker-build</code> on the Dockerfiles,
+<code>crates/**</code>, <code>frontend/**</code>, <code>src/**</code>, <code>Cargo.toml</code>, or <code>Cargo.lock</code>, the
+<code>build-linux</code>/<code>build-macos</code> release builds on <code>crates/**</code>, <code>src/**</code>,
+<code>Cargo.toml</code>, <code>Cargo.lock</code>, <code>rust-toolchain.toml</code>, <code>Cross.toml</code>, or
+<code>.cargo/**</code>, and <code>eval-tests</code>/<code>eval-lint</code> on <code>eval/**</code> or
+<code>crates/oxo-flow-ai/src/knowledge/**</code>. Tag pushes, manual dispatches, and a
+failed filter job bypass these filters. Invocations also differ: <code>make test</code>
+runs <code>--test-threads=1</code> where CI uses the default parallelism (both prepend
+<code>target/debug</code> to <code>PATH</code>), and <code>frontend-lint</code> uses <code>npm install</code> where CI
+uses <code>npm ci</code>.</p>
 <hr />
 <h2 id="project-structure">Project Structure<a class="headerlink" href="#project-structure" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>oxo-flow/
