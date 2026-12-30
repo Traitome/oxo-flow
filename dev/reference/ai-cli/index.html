@@ -4590,6 +4590,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#openai-responses-api-provider-openai-responses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenAI Responses API provider (openai-responses)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#web-translate-provider-fallback" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5858,6 +5869,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#openai-responses-api-provider-openai-responses" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenAI Responses API provider (openai-responses)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#web-translate-provider-fallback" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6314,7 +6336,7 @@
 
 
 <h1 id="ai-powered-cli">AI-Powered CLI<a class="headerlink" href="#ai-powered-cli" title="Permanent link">#</a></h1>
-<p>oxo-flow can use AI (DeepSeek, Claude, OpenAI, or Ollama) to help you create, validate, and fix bioinformatics workflows. AI is <strong>optional</strong> — no AI code runs unless explicitly enabled.</p>
+<p>oxo-flow can use AI (DeepSeek, Claude, OpenAI Chat Completions, OpenAI Responses, or Ollama) to help you create, validate, and fix bioinformatics workflows. AI is <strong>optional</strong> — no AI code runs unless explicitly enabled.</p>
 <blockquote>
 <p><strong>Design principle</strong>: Add one line of config. AI activates automatically on all suitable commands.</p>
 </blockquote>
@@ -6322,6 +6344,7 @@
 <h2 id="quick-start">Quick Start<a class="headerlink" href="#quick-start" title="Permanent link">#</a></h2>
 <h3 id="1-configure-your-ai-provider">1. Configure Your AI Provider<a class="headerlink" href="#1-configure-your-ai-provider" title="Permanent link">#</a></h3>
 <p>oxo-flow supports any AI provider with an OpenAI-compatible or Anthropic-compatible API.
+The wire protocol follows the provider kind: <strong>Chat Completions</strong> (<code>openai</code>, also DeepSeek, Groq, Azure, Together) posts to <code>/chat/completions</code>; the <strong>Responses API</strong> (<code>openai-responses</code>) posts to <code>/responses</code>; <strong>Claude Messages</strong> (<code>claude</code>) is the Anthropic Messages API, including Anthropic-compatible third-party endpoints.
 Set the provider and your API key via environment variables:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># DeepSeek (OpenAI-compatible)</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>deepseek
@@ -6335,27 +6358,32 @@ Set the provider and your API key via environment variables:</p>
 </span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai
 </span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span><span class="s2">"sk-&lt;YOUR-KEY&gt;"</span>
 </span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>
-</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="c1"># Any OpenAI-compatible service (Groq, Together, Azure, Fireworks, etc.)</span>
-</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai
-</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_BASE_URL</span><span class="o">=</span><span class="s2">"https://api.groq.com/openai/v1"</span>
-</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span><span class="s2">"gsk_&lt;YOUR-KEY&gt;"</span>
-</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_MODEL</span><span class="o">=</span><span class="s2">"llama-3.1-70b"</span>
-</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>
-</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="c1"># Any Anthropic-compatible service</span>
-</span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>claude
-</span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ANTHROPIC_BASE_URL</span><span class="o">=</span><span class="s2">"https://your-custom-endpoint"</span>
-</span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ANTHROPIC_AUTH_TOKEN</span><span class="o">=</span><span class="s2">"&lt;YOUR-KEY&gt;"</span>
-</span><span id="__span-0-23"><a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>
-</span><span id="__span-0-24"><a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="c1"># Local Ollama (no API key needed)</span>
-</span><span id="__span-0-25"><a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>ollama
-</span><span id="__span-0-26"><a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_API_URL</span><span class="o">=</span><span class="s2">"http://localhost:11434"</span>
-</span><span id="__span-0-27"><a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_MODEL</span><span class="o">=</span><span class="s2">"llama3"</span>
-</span><span id="__span-0-28"><a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>
-</span><span id="__span-0-29"><a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a><span class="c1"># Zero-config: if OXO_FLOW_AI_PROVIDER is unset and you already export</span>
-</span><span id="__span-0-30"><a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a><span class="c1"># ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL (gateway) or OPENAI_API_KEY</span>
-</span><span id="__span-0-31"><a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a><span class="c1"># (openai-compatible), oxo-flow auto-detects the provider — no extra</span>
-</span><span id="__span-0-32"><a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a><span class="c1"># variables needed. See "Environment Variables" below for the exact rules.</span>
+</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="c1"># OpenAI Responses API (POST /responses)</span>
+</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai-responses
+</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span><span class="s2">"sk-&lt;YOUR-KEY&gt;"</span>
+</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>
+</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="c1"># Any OpenAI-compatible service (Groq, Together, Azure, Fireworks, etc.)</span>
+</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai
+</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_BASE_URL</span><span class="o">=</span><span class="s2">"https://api.groq.com/openai/v1"</span>
+</span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span><span class="s2">"gsk_&lt;YOUR-KEY&gt;"</span>
+</span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OPENAI_MODEL</span><span class="o">=</span><span class="s2">"llama-3.1-70b"</span>
+</span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>
+</span><span id="__span-0-23"><a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a><span class="c1"># Any Anthropic-compatible service</span>
+</span><span id="__span-0-24"><a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>claude
+</span><span id="__span-0-25"><a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ANTHROPIC_BASE_URL</span><span class="o">=</span><span class="s2">"https://your-custom-endpoint"</span>
+</span><span id="__span-0-26"><a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ANTHROPIC_AUTH_TOKEN</span><span class="o">=</span><span class="s2">"&lt;YOUR-KEY&gt;"</span>
+</span><span id="__span-0-27"><a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>
+</span><span id="__span-0-28"><a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a><span class="c1"># Local Ollama (no API key needed)</span>
+</span><span id="__span-0-29"><a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>ollama
+</span><span id="__span-0-30"><a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_API_URL</span><span class="o">=</span><span class="s2">"http://localhost:11434"</span>
+</span><span id="__span-0-31"><a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_MODEL</span><span class="o">=</span><span class="s2">"llama3"</span>
+</span><span id="__span-0-32"><a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a>
+</span><span id="__span-0-33"><a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a><span class="c1"># Zero-config: if OXO_FLOW_AI_PROVIDER is unset and you already export</span>
+</span><span id="__span-0-34"><a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a><span class="c1"># ANTHROPIC_AUTH_TOKEN + ANTHROPIC_BASE_URL (gateway) or OPENAI_API_KEY</span>
+</span><span id="__span-0-35"><a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a><span class="c1"># (openai-compatible), oxo-flow auto-detects the provider — no extra</span>
+</span><span id="__span-0-36"><a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a><span class="c1"># variables needed. See "Environment Variables" below for the exact rules.</span>
 </span></code></pre></div>
+<p>The <code>openai</code> and <code>openai-responses</code> providers are distinct kinds that share the <code>OPENAI_*</code> environment family (<code>OPENAI_API_KEY</code>, <code>OPENAI_BASE_URL</code>, <code>OPENAI_MODEL</code>) but speak different wire protocols: <code>openai</code> is Chat Completions, <code>openai-responses</code> is the Responses API. Endpoint normalization never rewrites one protocol into the other — <code>openai</code> rejects a URL ending in <code>/responses</code> with an error naming <code>openai-responses</code>, and <code>openai-responses</code> rejects a URL ending in <code>/chat/completions</code> — and <code>openai-responses</code> is explicit-only (never auto-detected).</p>
 <p>Configuration persists to <code>~/.oxo-flow/ai_config.json</code> after first use (or to the file named by <code>OXO_FLOW_AI_CONFIG</code>, when set).</p>
 <h3 id="2-enable-ai-in-your-workflow">2. Enable AI in Your Workflow<a class="headerlink" href="#2-enable-ai-in-your-workflow" title="Permanent link">#</a></h3>
 <p>Add one section to your <code>.oxoflow</code> file:</p>
@@ -6614,6 +6642,36 @@ is fail-closed end to end:</p>
   orchestrator run that pairs Ollama with a non-empty tool registry logs a
   one-time warning.</li>
 </ul>
+<h3 id="openai-responses-api-provider-openai-responses">OpenAI Responses API provider (<code>openai-responses</code>)<a class="headerlink" href="#openai-responses-api-provider-openai-responses" title="Permanent link">#</a></h3>
+<p>The <code>openai-responses</code> provider speaks the OpenAI Responses wire protocol
+(<code>POST &lt;base&gt;/responses</code>) behind the same <code>AiProvider</code> interface as every
+other backend, so <code>ai</code>, <code>ai test</code>, <code>ai setup</code>, <code>template --ai</code>, and the web
+AI surfaces all accept it:</p>
+<ul>
+<li><strong>Request mapping</strong>: <code>model</code>; a system message becomes the top-level
+  <code>instructions</code> field; user/assistant turns become <code>input</code> items (strings,
+  a <code>function_call</code> item for each prior assistant tool call, and a
+  <code>function_call_output</code> item for each tool result); tool definitions are
+  flat <code>{type: "function", name, description, parameters}</code> objects with
+  <code>tool_choice: "auto"</code> when tools are present; <code>max_output_tokens</code> follows
+  the same explicit-only <code>OXO_FLOW_AI_MAX_TOKENS</code> / context-clamp contract
+  as the chat backend; <code>temperature</code> is sent when set. Chat-only fields
+  (<code>messages</code>, <code>tool_call_id</code>, nested <code>function</code> wrappers) are never sent.</li>
+<li><strong>Response parsing</strong>: text is the concatenation of every <code>output_text</code>
+  content part across <code>output[]</code> <code>message</code> items; <code>function_call</code> output
+  items become tool calls (<code>call_id</code> is the tool-call id, arguments pass
+  through <code>parse_tool_calls_strict</code>); <code>input_tokens</code>/<code>output_tokens</code> map to
+  <code>prompt_tokens</code>/<code>completion_tokens</code> and <code>input_tokens_details.cached_tokens</code>
+  to <code>cache_read_tokens</code>; <code>status: "incomplete"</code> with reason
+  <code>max_output_tokens</code> maps to finish reason <code>length</code> so the orchestrator's
+  truncation guard fires; a missing or empty <code>output</code> array is a clear
+  provider error.</li>
+<li><strong>Transport</strong>: the same HTTP client, <code>Authorization: Bearer</code> header,
+  retry/backoff, timeout, <code>Retry-After</code>, and sanitized error classification
+  as the Chat Completions backend. Endpoint normalization keeps a <code>/responses</code>
+  URL, appends <code>/responses</code> to a versioned base (<code>.../v1</code> →
+  <code>.../v1/responses</code>), and appends <code>/v1/responses</code> to a bare host.</li>
+</ul>
 <h3 id="web-translate-provider-fallback">Web translate provider fallback<a class="headerlink" href="#web-translate-provider-fallback" title="Permanent link">#</a></h3>
 <p><code>POST /api/ai/translate</code> is the only surface with a cross-provider fallback
 chain (the CLI and web chat resolve one provider). By default (<code>auto</code>) it
@@ -6832,7 +6890,7 @@ record is in <code>eval/frontier/</code>.</p>
 <tbody>
 <tr>
 <td><code>OXO_FLOW_AI_PROVIDER</code></td>
-<td>Provider: <code>deepseek</code>, <code>claude</code>, <code>openai</code>, <code>ollama</code>, or <code>disabled</code>. An explicit <code>disabled</code> is pinned: it outranks saved config and, in the web server, refuses the runtime-only AI config endpoint (<code>409 AI_DISABLED_BY_ENV</code>), saves persisted settings without applying them (<code>applied_to_runtime: false</code>), and answers the connectivity test with <code>disabled</code> without dialing out</td>
+<td>Provider: <code>deepseek</code>, <code>claude</code>, <code>openai</code>, <code>openai-responses</code>, <code>ollama</code>, or <code>disabled</code>. <code>openai</code> speaks Chat Completions (<code>/chat/completions</code>); <code>openai-responses</code> speaks the OpenAI Responses API (<code>/responses</code>) and is explicit-only — never auto-detected. An explicit <code>disabled</code> is pinned: it outranks saved config and, in the web server, refuses the runtime-only AI config endpoint (<code>409 AI_DISABLED_BY_ENV</code>), saves persisted settings without applying them (<code>applied_to_runtime: false</code>), and answers the connectivity test with <code>disabled</code> without dialing out</td>
 <td>unset: auto-detect from credentials; <code>disabled</code> only when none resolve</td>
 </tr>
 <tr>
@@ -6862,8 +6920,8 @@ record is in <code>eval/frontier/</code>.</p>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_MAX_TOKENS</code></td>
-<td>Output-token ceiling. The Anthropic Messages backend always sends it; calibrated for thinking-style backends whose reasoning blocks count against <code>max_tokens</code> (e.g. DeepSeek or GLM behind an Anthropic-compatible endpoint) — the old 4096 default truncated before any text was produced. OpenAI-compatible requests send it as <code>max_tokens</code> ONLY when this variable is explicitly set (unset = omit the field and use the endpoint's default; invalid values warn once and stay omitted). The field is deliberately <code>max_tokens</code> — the shape every tested gateway accepts; endpoints that demand <code>max_completion_tokens</code> (some OpenAI reasoning models) are not auto-mapped, so leave the knob unset there. Ollama ignores it</td>
-<td><code>16384</code> (Claude) / unset (OpenAI-compatible)</td>
+<td>Output-token ceiling. The Anthropic Messages backend always sends it; calibrated for thinking-style backends whose reasoning blocks count against <code>max_tokens</code> (e.g. DeepSeek or GLM behind an Anthropic-compatible endpoint) — the old 4096 default truncated before any text was produced. OpenAI-compatible requests send it as <code>max_tokens</code> ONLY when this variable is explicitly set (unset = omit the field and use the endpoint's default; invalid values warn once and stay omitted). The field is deliberately <code>max_tokens</code> — the shape every tested gateway accepts; endpoints that demand <code>max_completion_tokens</code> (some OpenAI reasoning models) are not auto-mapped, so leave the knob unset there. The <code>openai-responses</code> backend follows the same explicit-only contract under the Responses API's own field name, <code>max_output_tokens</code>. Ollama ignores it</td>
+<td><code>16384</code> (Claude) / unset (OpenAI-compatible, including <code>openai-responses</code>)</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_CONTEXT_TOKENS</code></td>
@@ -6917,18 +6975,18 @@ record is in <code>eval/frontier/</code>.</p>
 </tr>
 <tr>
 <td><code>OPENAI_API_KEY</code></td>
-<td>OpenAI-compatible API key</td>
+<td>OpenAI API key (shared by <code>openai</code> and <code>openai-responses</code>)</td>
 <td>—</td>
 </tr>
 <tr>
 <td><code>OPENAI_MODEL</code></td>
-<td>OpenAI model override</td>
+<td>OpenAI model override (shared by <code>openai</code> and <code>openai-responses</code>)</td>
 <td><code>gpt-4o</code></td>
 </tr>
 <tr>
 <td><code>OPENAI_BASE_URL</code></td>
-<td>Custom OpenAI-compatible endpoint</td>
-<td><code>https://api.openai.com/v1/chat/completions</code></td>
+<td>Custom OpenAI-family endpoint: a base or complete endpoint for the selected protocol — Chat Completions (<code>openai</code>) appends <code>/chat/completions</code>, the Responses API (<code>openai-responses</code>) appends <code>/responses</code></td>
+<td><code>https://api.openai.com/v1/chat/completions</code> (<code>openai</code>) / <code>https://api.openai.com/v1/responses</code> (<code>openai-responses</code>)</td>
 </tr>
 <tr>
 <td><code>OLLAMA_HOST</code></td>
@@ -6942,8 +7000,8 @@ record is in <code>eval/frontier/</code>.</p>
 </tr>
 </tbody>
 </table>
-<p>Endpoint normalization inspects only the URL path (never the hostname) and keeps any query string or fragment after the appended suffix: Claude appends <code>/v1/messages</code>; OpenAI/DeepSeek append <code>/chat/completions</code> to a path with a version segment (otherwise <code>/v1/chat/completions</code>); Ollama appends <code>/api/chat</code>.</p>
-<p><strong>Zero-config auto-detection</strong>: when <code>OXO_FLOW_AI_PROVIDER</code> is unset (or empty) and no saved config exists, oxo-flow looks for the standard provider credentials in this exact order — <code>ANTHROPIC_AUTH_TOKEN</code> / <code>ANTHROPIC_API_KEY</code> / <code>CLAUDE_API_KEY</code> → claude, <code>OPENAI_API_KEY</code> → openai, <code>DEEPSEEK_API_KEY</code> → deepseek, <code>OLLAMA_HOST</code> → ollama. Gateway setups that only export <code>ANTHROPIC_AUTH_TOKEN</code> + <code>ANTHROPIC_BASE_URL</code> + <code>ANTHROPIC_MODEL</code> therefore work without any oxo-flow-specific configuration. An explicit <code>OXO_FLOW_AI_PROVIDER</code> (including <code>disabled</code>) always wins; a saved Settings config beats auto-detection; setting a provider without any credential resolves to disabled instead of firing doomed requests, and a whitespace-only credential value counts as absent.</p>
+<p>Endpoint normalization inspects only the URL path (never the hostname) and keeps any query string or fragment after the appended suffix: Claude appends <code>/v1/messages</code>; OpenAI/DeepSeek append <code>/chat/completions</code> to a path with a version segment (otherwise <code>/v1/chat/completions</code>); <code>openai-responses</code> keeps a path ending in <code>/responses</code> and appends <code>/responses</code> to a versioned path (otherwise <code>/v1/responses</code>); Ollama appends <code>/api/chat</code>. The two OpenAI protocols never rewrite into each other: <code>openai</code> rejects a URL ending in <code>/responses</code> with a configuration error naming <code>openai-responses</code>, and <code>openai-responses</code> rejects a URL ending in <code>/chat/completions</code> with an error naming <code>openai</code>.</p>
+<p><strong>Zero-config auto-detection</strong>: when <code>OXO_FLOW_AI_PROVIDER</code> is unset (or empty) and no saved config exists, oxo-flow looks for the standard provider credentials in this exact order — <code>ANTHROPIC_AUTH_TOKEN</code> / <code>ANTHROPIC_API_KEY</code> / <code>CLAUDE_API_KEY</code> → claude, <code>OPENAI_API_KEY</code> → openai, <code>DEEPSEEK_API_KEY</code> → deepseek, <code>OLLAMA_HOST</code> → ollama. <code>OPENAI_API_KEY</code> alone always selects the Chat Completions protocol; the Responses API is never auto-detected — select <code>openai-responses</code> explicitly (<code>OXO_FLOW_AI_PROVIDER</code>, saved config, platform config, or Settings). Gateway setups that only export <code>ANTHROPIC_AUTH_TOKEN</code> + <code>ANTHROPIC_BASE_URL</code> + <code>ANTHROPIC_MODEL</code> therefore work without any oxo-flow-specific configuration. An explicit <code>OXO_FLOW_AI_PROVIDER</code> (including <code>disabled</code>) always wins; a saved Settings config beats auto-detection; setting a provider without any credential resolves to disabled instead of firing doomed requests, and a whitespace-only credential value counts as absent.</p>
 <hr />
 <h2 id="how-it-works">How It Works<a class="headerlink" href="#how-it-works" title="Permanent link">#</a></h2>
 <p>The AI agent combines several embedded knowledge sources, all compiled into
@@ -7063,7 +7121,9 @@ DeepSeek-native and OpenAI-compatible endpoints report the same split under
 their own shapes (<code>prompt_cache_hit_tokens</code> and
 <code>prompt_tokens_details.cached_tokens</code> respectively, folded into
 <code>cache_read_tokens</code> — DeepSeek has no cache-write counter, so
-<code>cache_creation_tokens</code> stays 0 there). Token totals stay comparable across
+<code>cache_creation_tokens</code> stays 0 there). The Responses API reports the same
+OpenAI cache counter under <code>input_tokens_details.cached_tokens</code>, and its
+<code>input_tokens</code>/<code>output_tokens</code> map onto <code>prompt_tokens</code>/<code>completion_tokens</code>. Token totals stay comparable across
 providers while the cache split is preserved for cost estimation — cache
 reads bill below the input rate and cache writes above it. Sessions written
 before cache accounting carry only the two base counters and still load
@@ -7094,6 +7154,13 @@ unchanged.</p>
 <td>Varies</td>
 <td>High</td>
 <td>API key</td>
+</tr>
+<tr>
+<td>OpenAI Responses</td>
+<td>GPT-4o and other Responses-capable models behind <code>/responses</code></td>
+<td>Varies</td>
+<td>High</td>
+<td>API key (<code>OPENAI_API_KEY</code>; explicit <code>openai-responses</code>)</td>
 </tr>
 <tr>
 <td>Anthropic-compatible</td>
@@ -7421,7 +7488,8 @@ workflow, merge its PR, and re-dispatch the release.</p>
 </span><span id="__span-24-6"><a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a><span class="nb">export</span><span class="w"> </span><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>&lt;provider&gt;
 </span><span id="__span-24-7"><a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a><span class="c1"># then the matching credential:</span>
 </span><span id="__span-24-8"><a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a><span class="c1">#   deepseek → DEEPSEEK_API_KEY, openai → OPENAI_API_KEY,</span>
-</span><span id="__span-24-9"><a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="c1">#   claude → ANTHROPIC_AUTH_TOKEN, ollama → OLLAMA_HOST (no key)</span>
+</span><span id="__span-24-9"><a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="c1">#   openai-responses → OPENAI_API_KEY,</span>
+</span><span id="__span-24-10"><a id="__codelineno-24-10" name="__codelineno-24-10" href="#__codelineno-24-10"></a><span class="c1">#   claude → ANTHROPIC_AUTH_TOKEN, ollama → OLLAMA_HOST (no key)</span>
 </span></code></pre></div>
 <h3 id="ai-response-did-not-contain-valid-toml">"AI response did not contain valid TOML"<a class="headerlink" href="#ai-response-did-not-contain-valid-toml" title="Permanent link">#</a></h3>
 <p>The AI returned a response without valid <code>.oxoflow</code> TOML content. This is rare — try again with a more specific description.</p>

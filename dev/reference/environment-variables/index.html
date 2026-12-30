@@ -5297,7 +5297,7 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_AI_PROVIDER</code></td>
 <td>No</td>
 <td>auto-detect</td>
-<td><code>"claude"</code>, <code>"openai"</code>, <code>"deepseek"</code>, <code>"ollama"</code>, or <code>"disabled"</code>. Unset = auto-detect from standard provider credentials (<code>ANTHROPIC_AUTH_TOKEN</code>, <code>OPENAI_API_KEY</code>, <code>DEEPSEEK_API_KEY</code>, <code>OLLAMA_HOST</code>, …); <code>disabled</code> is only the outcome when nothing resolves, and an explicit <code>disabled</code> always wins — it is pinned after the config-file, platform-config, and DB tiers load, so none of them can resurrect a disabled registry. In that state <code>GET /api/health</code> reports <code>components.ai_provider.status = "disabled"</code>, the runtime-only <code>POST /api/ai/config</code> answers <code>409 AI_DISABLED_BY_ENV</code>, the persisted <code>PUT /api/ai/config/server</code> and <code>/api/ai/config/user</code> endpoints still save their DB row (200, <code>applied_to_runtime: false</code>, never reconfigure the pinned runtime; a key-requiring provider with no usable stored/request key answers <code>400 AI_KEY_REQUIRED</code>), and <code>POST /api/ai/test</code> answers <code>success: false</code> / <code>provider: "disabled"</code> without dialing out</td>
+<td><code>"claude"</code>, <code>"openai"</code>, <code>"openai-responses"</code>, <code>"deepseek"</code>, <code>"ollama"</code>, or <code>"disabled"</code>. <code>openai</code> is Chat Completions (<code>/chat/completions</code>), <code>openai-responses</code> is the OpenAI Responses API (<code>/responses</code>); the two are distinct kinds that share the <code>OPENAI_*</code> environment family and never auto-rewrite one into the other. Unset = auto-detect from standard provider credentials (<code>ANTHROPIC_AUTH_TOKEN</code>, <code>OPENAI_API_KEY</code>, <code>DEEPSEEK_API_KEY</code>, <code>OLLAMA_HOST</code>, …); <code>openai-responses</code> is explicit-only and never auto-detected; <code>disabled</code> is only the outcome when nothing resolves, and an explicit <code>disabled</code> always wins — it is pinned after the config-file, platform-config, and DB tiers load, so none of them can resurrect a disabled registry. In that state <code>GET /api/health</code> reports <code>components.ai_provider.status = "disabled"</code>, the runtime-only <code>POST /api/ai/config</code> answers <code>409 AI_DISABLED_BY_ENV</code>, the persisted <code>PUT /api/ai/config/server</code> and <code>/api/ai/config/user</code> endpoints still save their DB row (200, <code>applied_to_runtime: false</code>, never reconfigure the pinned runtime; a key-requiring provider with no usable stored/request key answers <code>400 AI_KEY_REQUIRED</code>), and <code>POST /api/ai/test</code> answers <code>success: false</code> / <code>provider: "disabled"</code> without dialing out</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_API_KEY</code></td>
@@ -5327,7 +5327,7 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_AI_MAX_TOKENS</code></td>
 <td>No</td>
 <td><code>16384</code> (Claude) / unset (OpenAI-compatible)</td>
-<td>Output-token ceiling. The Claude/Anthropic backend ALWAYS sends it (default 16384), calibrated for thinking-style backends whose reasoning blocks count against <code>max_tokens</code>. On OpenAI-compatible requests it is sent as <code>max_tokens</code> only when the variable is explicitly set (unset = omit the field and let the endpoint's default apply); invalid values warn once and stay omitted. The field is deliberately <code>max_tokens</code> — endpoints demanding <code>max_completion_tokens</code> are not auto-mapped. Ollama ignores it</td>
+<td>Output-token ceiling. The Claude/Anthropic backend ALWAYS sends it (default 16384), calibrated for thinking-style backends whose reasoning blocks count against <code>max_tokens</code>. On OpenAI-compatible requests it is sent as <code>max_tokens</code> only when the variable is explicitly set (unset = omit the field and let the endpoint's default apply); invalid values warn once and stay omitted. The field is deliberately <code>max_tokens</code> — endpoints demanding <code>max_completion_tokens</code> are not auto-mapped. The <code>openai-responses</code> backend follows the same explicit-only contract under the Responses field name <code>max_output_tokens</code>. Ollama ignores it</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_CONTEXT_TOKENS</code></td>
@@ -5387,19 +5387,19 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OPENAI_API_KEY</code></td>
 <td>No</td>
 <td>—</td>
-<td>OpenAI-compatible API key (overrides OXO_FLOW_AI_API_KEY)</td>
+<td>OpenAI API key (overrides OXO_FLOW_AI_API_KEY); shared by <code>openai</code> (Chat Completions) and <code>openai-responses</code> (Responses API)</td>
 </tr>
 <tr>
 <td><code>OPENAI_BASE_URL</code></td>
 <td>No</td>
-<td><code>https://api.openai.com/v1/chat/completions</code> (endpoint; base <code>https://api.openai.com/v1</code>)</td>
-<td>OpenAI-compatible API endpoint URL</td>
+<td><code>https://api.openai.com/v1/chat/completions</code> (<code>openai</code>) / <code>https://api.openai.com/v1/responses</code> (<code>openai-responses</code>)</td>
+<td>OpenAI-family endpoint URL: for <code>openai</code> a base gains <code>/chat/completions</code> (see normalization in <a href="../ai-cli/">AI CLI reference</a>); for <code>openai-responses</code> a base gains <code>/responses</code> and a <code>/chat/completions</code> URL is rejected</td>
 </tr>
 <tr>
 <td><code>OPENAI_MODEL</code></td>
 <td>No</td>
 <td><code>gpt-4o</code></td>
-<td>OpenAI-compatible model name</td>
+<td>OpenAI model name (shared by <code>openai</code> and <code>openai-responses</code>)</td>
 </tr>
 <tr>
 <td><code>DEEPSEEK_API_KEY</code></td>
@@ -5866,8 +5866,15 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 </span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nv">OPENAI_MODEL</span><span class="o">=</span>deepseek-chat<span class="w"> </span><span class="se">\</span>
 </span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </span></code></pre></div></p>
+<p><strong>OpenAI Responses API:</strong>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>openai-responses<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nv">OPENAI_BASE_URL</span><span class="o">=</span>https://api.openai.com/v1<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nv">OPENAI_API_KEY</span><span class="o">=</span>sk-&lt;YOUR-KEY&gt;<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nv">OPENAI_MODEL</span><span class="o">=</span>gpt-4o<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+</span></code></pre></div></p>
 <p><strong>Ollama (local):</strong>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>ollama<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nv">OXO_FLOW_AI_PROVIDER</span><span class="o">=</span>ollama<span class="w"> </span>docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d
 </span></code></pre></div></p>
 <h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">#</a></h2>
 <ul>

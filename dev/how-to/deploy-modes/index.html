@@ -5964,7 +5964,7 @@ var &gt; config file &gt; built-in default). The file is looked up at
 </span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="n">base_path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/oxoflow"</span><span class="w">   </span><span class="c1"># sub-path mounts behind a reverse proxy</span>
 </span><span id="__span-9-6"><a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
 </span><span id="__span-9-7"><a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="k">[ai]</span>
-</span><span id="__span-9-8"><a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek"</span><span class="w">    </span><span class="c1"># claude | openai | deepseek | ollama | disabled</span>
+</span><span id="__span-9-8"><a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">provider</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek"</span><span class="w">    </span><span class="c1"># claude | openai | openai-responses | deepseek | ollama | disabled</span>
 </span><span id="__span-9-9"><a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a><span class="n">api_url</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://api.deepseek.com"</span>
 </span><span id="__span-9-10"><a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="n">model</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"deepseek-v4-pro"</span>
 </span><span id="__span-9-11"><a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a><span class="n">temperature</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.2</span><span class="w">        </span><span class="c1"># sampling temperature: finite number 0.0-2.0</span>
@@ -5996,6 +5996,10 @@ detection. Auto-detected shell credentials (<code>OPENAI_API_KEY</code>,
 <code>OLLAMA_HOST</code>, …) are not an explicit provider choice, so they do not
 prevent the file's <code>provider</code>, <code>api_url</code>, <code>model</code>, and <code>temperature</code> from
 taking effect; an explicit <code>OXO_FLOW_AI_PROVIDER</code> still outranks the file.
+The <code>provider</code> value selects the wire protocol: <code>openai</code> (Chat Completions),
+<code>openai-responses</code> (Responses API), <code>claude</code> (Anthropic Messages),
+<code>deepseek</code>, <code>ollama</code>, or <code>disabled</code>; the Settings page offers the same
+choices, including <strong>OpenAI Responses API</strong>.
 Without <code>provider</code>, the file's <code>api_url</code>, <code>model</code>, <code>temperature</code>, and
 <code>api_key_env</code> override whichever provider the environment, saved config,
 or auto-detection selected (nothing is built when none is active).

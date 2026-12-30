@@ -9159,7 +9159,10 @@ provider failures are sanitized the same way on the JSON route
 <p>The translate endpoints are the only web AI surface with a cross-provider
 fallback chain (chat resolves the acting user's provider once). By default
 (<code>auto</code>) the chain is: the acting user's provider → the configured runtime
-provider → env-discovered Claude/OpenAI/Ollama. Every successful response
+provider → env-discovered Claude/OpenAI/Ollama (the env-discovered OpenAI
+candidate is skipped when the runtime is itself an OpenAI-family provider —
+<code>openai</code> or <code>openai-responses</code> — because both share <code>OPENAI_API_KEY</code>).
+Every successful response
 (JSON body, and the SSE <code>done</code> payload) carries additive attribution
 fields next to the existing payload:</p>
 <div class="language-json highlight"><pre><span></span><code><span id="__span-71-1"><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a><span class="p">{</span>
@@ -9262,7 +9265,11 @@ a row with an unknown provider name, resolves to the Noop/disabled provider
 instead of borrowing the shared runtime, so chat and the single-provider
 actions answer <code>503 AI_NOT_CONFIGURED</code> and translate refuses shared
 fallback candidates for that caller. A <code>disabled</code> row still falls back to
-the shared runtime. <code>GET /api/ai/config/user</code> derives <code>api_key_set</code> and
+the shared runtime. The accepted provider names are <code>claude</code>, <code>openai</code>
+(Chat Completions), <code>openai-responses</code> (Responses API), <code>deepseek</code>, <code>ollama</code>,
+and <code>disabled</code>; <code>openai-responses</code> requires <code>OPENAI_API_KEY</code> like <code>openai</code>
+and is explicit-only — auto-detection never selects it from <code>OPENAI_API_KEY</code>.
+<code>GET /api/ai/config/user</code> derives <code>api_key_set</code> and
 <code>is_configured</code> from the decrypted non-blank credential (keyless <code>ollama</code>
 is configured without a key; <code>disabled</code> and an unusable key are not), and
 its no-row case mirrors the shared runtime with <code>api_key_set</code> false. Its
@@ -9297,7 +9304,8 @@ read from its own source — <code>tiers.user_*</code> from the caller's DB row,
 <code>tiers.server_*</code> from the shared <code>user_id IS NULL</code> DB row (never from the
 active runtime, which may be carrying an env or per-user override), and
 <code>tiers.env_*</code> from the same provider-specific environment resolution the
-runtime uses (<code>OPENAI_MODEL</code>, <code>ANTHROPIC_MODEL</code>, <code>OLLAMA_MODEL</code>,
+runtime uses (<code>OPENAI_MODEL</code> — shared by <code>openai</code> and <code>openai-responses</code>,
+<code>ANTHROPIC_MODEL</code>, <code>OLLAMA_MODEL</code>,
 <code>OXO_FLOW_AI_MODEL</code>, the matching base-URL
 variables, and <code>OXO_FLOW_AI_PROVIDER</code>; credential auto-detection fills in
 the provider name when no explicit selection is set). The env tier reports

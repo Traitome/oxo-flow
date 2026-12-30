@@ -5954,7 +5954,7 @@ execution substrate.</p>
         env["Environment engines&lt;br/&gt;conda · mamba · pixi&lt;br/&gt;docker · singularity&lt;br/&gt;venv · modules · system"]
         hpc["HPC schedulers&lt;br/&gt;SLURM · PBS · SGE · LSF&lt;br/&gt;k8s · AWS Batch · GCP Batch · Tencent Batch"]
         obj["Object storage&lt;br/&gt;S3 · GCS · Azure (opt-in)"]
-        llm["LLM providers&lt;br/&gt;DeepSeek · Claude&lt;br/&gt;OpenAI-compatible · Ollama"]
+        llm["LLM providers&lt;br/&gt;DeepSeek · Claude&lt;br/&gt;OpenAI Chat · OpenAI Responses · Ollama"]
         git["Git remotes&lt;br/&gt;workflow repositories"]
     end
 
@@ -6562,6 +6562,7 @@ layer engine facts as data.</p>
         deepseek["DeepSeek"]
         claude["Claude"]
         oai["OpenAI-compatible&lt;br/&gt;(Groq · Azure · …)"]
+        oairesp["OpenAI Responses&lt;br/&gt;(/responses)"]
         ollama["Ollama (local)"]
         noop["Noop / scripted&lt;br/&gt;(deterministic replay)"]
     end
@@ -6636,7 +6637,7 @@ taught a schema the engine rejects (Snakemake-style tables → <a href="../gloss
 <tr>
 <td>Provider resolution</td>
 <td>env / <code>ai_config.json</code></td>
-<td>per-user → server → env, with a Claude/OpenAI/Ollama fallback chain (<code>OXO_FLOW_AI_FALLBACK=disabled</code> limits it to the first usable provider; responses carry provider/model/fallback attribution)</td>
+<td>per-user → server → env, with a Claude/OpenAI/Ollama fallback chain (<code>OXO_FLOW_AI_FALLBACK=disabled</code> limits it to the first usable provider; responses carry provider/model/fallback attribution; the env OpenAI candidate is skipped for an OpenAI-family runtime — <code>openai</code> or <code>openai-responses</code>)</td>
 <td>per-user → server → env</td>
 </tr>
 <tr>
@@ -6677,7 +6678,8 @@ that emit reasoning blocks counting against the output budget):
 was consumed by reasoning blocks before any TOML; 16384 clears thinking with
 room for the draft; on OpenAI-compatible requests the field is sent only
 when the variable is explicitly set, so unconfigured deployments keep the
-endpoint's default) and
+endpoint's default; the <code>openai-responses</code> backend follows the same
+explicit-only contract under the Responses API's <code>max_output_tokens</code>) and
 <code>OXO_FLOW_AI_TIMEOUT_SECS</code> (default 300 — one operator observation recorded
 non-thinking generations at 12–20 s but a single thinking round past two
 minutes; a GLM round behind one Anthropic-compatible endpoint took 145 s,
@@ -6692,8 +6694,9 @@ safety factor and 4096-token margin) is subtracted from the window before
 the configured output budget is sent, floored at 1024 so a hopelessly
 oversized request still reaches the server and its 400 drives the
 transcript-compression retry. Clamping is always on for Claude; on
-OpenAI-compatible requests it applies when <code>OXO_FLOW_AI_MAX_TOKENS</code> is
-explicitly set. Unset context, the budget is sent as configured (real
+OpenAI-compatible requests (including <code>openai-responses</code>) it applies when
+<code>OXO_FLOW_AI_MAX_TOKENS</code> is explicitly set. Unset context, the budget is sent
+as configured (real
 Anthropic models size their window server-side). Below the
 orchestrator, the
 provider backends retry transient transport failures (dropped or

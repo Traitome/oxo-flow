@@ -5873,7 +5873,7 @@ in the repository (see also
 <tr>
 <td><code>OXO_FLOW_AI_MAX_TOKENS</code></td>
 <td><code>16384</code> (Claude) / unset (OpenAI-compatible)</td>
-<td>Calibrated for thinking-style backends (e.g. DeepSeek or GLM behind an Anthropic-compatible endpoint): reasoning blocks spend against this ceiling, and the old 4096 default was consumed before any TOML was produced. Non-thinking models keep ≥3× headroom (measured: 1.9k–4.4k output tokens per generation). Older first-party <code>claude-3-*</code> models cap <code>max_tokens</code> at 4096–8192 server-side — lower the knob when targeting them on the real api.anthropic.com. On OpenAI-compatible requests the <code>max_tokens</code> field is sent only when this variable is explicitly set (unset = the endpoint's default)</td>
+<td>Calibrated for thinking-style backends (e.g. DeepSeek or GLM behind an Anthropic-compatible endpoint): reasoning blocks spend against this ceiling, and the old 4096 default was consumed before any TOML was produced. Non-thinking models keep ≥3× headroom (measured: 1.9k–4.4k output tokens per generation). Older first-party <code>claude-3-*</code> models cap <code>max_tokens</code> at 4096–8192 server-side — lower the knob when targeting them on the real api.anthropic.com. On OpenAI-compatible requests the <code>max_tokens</code> field is sent only when this variable is explicitly set (unset = the endpoint's default); the <code>openai-responses</code> backend follows the same explicit-only contract under the field name <code>max_output_tokens</code></td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_AI_CONTEXT_TOKENS</code></td>
@@ -5889,7 +5889,8 @@ in the repository (see also
 </table>
 <p>The Anthropic Messages backend always sends the budget; OpenAI-compatible
 requests send it only when <code>OXO_FLOW_AI_MAX_TOKENS</code> is explicitly set (and
-then clamp it against <code>OXO_FLOW_AI_CONTEXT_TOKENS</code>). Ollama uses the model's
+then clamp it against <code>OXO_FLOW_AI_CONTEXT_TOKENS</code>), and the <code>openai-responses</code>
+backend sends <code>max_output_tokens</code> under the same rule. Ollama uses the model's
 own output budget and ignores both knobs.</p>
 <p>Quality evidence for these calibrations (gate-scored benchmark,
 before/after the generation unification) lives in <code>eval/frontier/</code> in
