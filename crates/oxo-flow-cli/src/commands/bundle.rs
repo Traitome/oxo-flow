@@ -3,11 +3,14 @@
 //! A bundle is a compressed tar archive produced by `oxo-flow publish` containing
 //! a workflow file, environment specs, scripts, and a checksum-verified manifest.
 //!
-//! Supported formats: `.tar.zst` (default), `.tar.gz`.
+//! Supported formats: `.tar.zst` (default), `.tar.gz`. The format is
+//! derived from the path extension and checked against the archive's magic
+//! bytes (zstd `28 B5 2F FD`, gzip `1F 8B`) so a contradicting extension
+//! fails clearly instead of surfacing a confusing decompressor error.
 
 use anyhow::{Context, Result};
 use colored::Colorize;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use crate::commands::compute_sha256;
@@ -24,6 +27,26 @@ impl BundleFormat {
         match self {
             Self::TarZst => "tar.zst",
             Self::TarGz => "tar.gz",
+        }
+    }
+
+    /// Short compression-format name for error messages.
+    fn label(&self) -> &'static str {
+        match self {
+            Self::TarZst => "zstd",
+            Self::TarGz => "gzip",
+        }
+    }
+
+    /// Detect the bundle format from a payload's leading magic bytes:
+    /// zstd frames start with `28 B5 2F FD`, gzip streams with `1F 8B`.
+    pub fn from_magic(data: &[u8]) -> Option<Self> {
+        if data.starts_with(&[0x28, 0xB5, 0x2F, 0xFD]) {
+            Some(Self::TarZst)
+        } else if data.starts_with(&[0x1F, 0x8B]) {
+            Some(Self::TarGz)
+        } else {
+            None
         }
     }
 
@@ -47,9 +70,39 @@ impl BundleFormat {
     }
 }
 
+/// Check that a bundle payload's magic-byte format agrees with the format
+/// declared by the path's extension. `detected` is `None` when the payload
+/// starts with neither zstd nor gzip magic (empty or non-archive data).
+pub fn ensure_payload_matches_path(
+    path: &Path,
+    declared: BundleFormat,
+    detected: Option<BundleFormat>,
+) -> Result<()> {
+    match detected {
+        Some(actual) if actual == declared => Ok(()),
+        Some(actual) => anyhow::bail!(
+            "bundle extension mismatch for {}: the path names a {} archive (.{}), but the \
+             payload is {} data — rename the file to end in .{}",
+            path.display(),
+            declared.label(),
+            declared.extension(),
+            actual.label(),
+            actual.extension(),
+        ),
+        None => anyhow::bail!(
+            "unrecognized bundle payload in {}: the .{} extension expects {} data, but the \
+             file starts with neither zstd nor gzip magic — it is corrupt or not an \
+             oxo-flow bundle",
+            path.display(),
+            declared.extension(),
+            declared.label(),
+        ),
+    }
+}
+
 /// Extract a bundle, verify all file checksums against the manifest,
-/// and return `(workflow_path, extraction_dir)`. Auto-detects format
-/// from file extension.
+/// and return `(workflow_path, extraction_dir)`. Derives the format from the
+/// file extension and requires the payload magic bytes to agree with it.
 pub fn extract_and_verify_bundle(bundle_path: &Path) -> Result<(PathBuf, PathBuf)> {
     let bundle_abs = std::path::absolute(bundle_path)
         .with_context(|| format!("failed to resolve bundle path: {}", bundle_path.display()))?;
@@ -80,8 +133,19 @@ pub fn extract_and_verify_bundle(bundle_path: &Path) -> Result<(PathBuf, PathBuf
             bundle_abs.display()
         )
     })?;
-    let file = std::fs::File::open(&bundle_abs)
+    let mut file = std::fs::File::open(&bundle_abs)
         .with_context(|| format!("failed to open bundle: {}", bundle_abs.display()))?;
+    // Validate the payload magic before handing the stream to a decompressor:
+    // an extension that contradicts the bytes is reported as a mismatch naming
+    // both formats instead of a misleading frame/deflate error (issue #1896).
+    let mut magic = Vec::with_capacity(4);
+    (&file)
+        .take(4)
+        .read_to_end(&mut magic)
+        .with_context(|| format!("failed to read bundle header: {}", bundle_abs.display()))?;
+    ensure_payload_matches_path(&bundle_abs, format, BundleFormat::from_magic(&magic))?;
+    file.seek(SeekFrom::Start(0))
+        .with_context(|| format!("failed to rewind bundle: {}", bundle_abs.display()))?;
     let reader: Box<dyn Read> = match format {
         BundleFormat::TarZst => Box::new(
             zstd::stream::read::Decoder::new(file).context("failed to decompress bundle (zstd)")?,
@@ -250,7 +314,8 @@ pub fn can_prompt_for_confirmation(json: bool, stderr_is_tty: bool, stdin_is_tty
 
 #[cfg(test)]
 mod tests {
-    use super::can_prompt_for_confirmation;
+    use super::{BundleFormat, can_prompt_for_confirmation, ensure_payload_matches_path};
+    use std::path::Path;
 
     #[test]
     fn prompts_only_on_a_fully_interactive_terminal() {
@@ -272,5 +337,64 @@ mod tests {
     #[test]
     fn json_is_never_promptable() {
         assert!(!can_prompt_for_confirmation(true, true, true));
+    }
+
+    #[test]
+    fn magic_bytes_select_the_bundle_format() {
+        // zstd frame magic: 28 B5 2F FD.
+        assert_eq!(
+            BundleFormat::from_magic(&[0x28, 0xB5, 0x2F, 0xFD, 0x00]),
+            Some(BundleFormat::TarZst)
+        );
+        // gzip stream magic: 1F 8B.
+        assert_eq!(
+            BundleFormat::from_magic(&[0x1F, 0x8B, 0x08, 0x00]),
+            Some(BundleFormat::TarGz)
+        );
+        // Anything else (empty, plain text, truncated magic) is unknown.
+        assert_eq!(BundleFormat::from_magic(&[]), None);
+        assert_eq!(BundleFormat::from_magic(b"plain text"), None);
+        assert_eq!(BundleFormat::from_magic(&[0x28, 0xB5]), None);
+        assert_eq!(BundleFormat::from_magic(&[0x1F]), None);
+    }
+
+    #[test]
+    fn payload_matching_its_extension_is_accepted() {
+        ensure_payload_matches_path(
+            Path::new("b.tar.zst"),
+            BundleFormat::TarZst,
+            Some(BundleFormat::TarZst),
+        )
+        .expect("zstd payload in .tar.zst");
+        ensure_payload_matches_path(
+            Path::new("b.tar.gz"),
+            BundleFormat::TarGz,
+            Some(BundleFormat::TarGz),
+        )
+        .expect("gzip payload in .tar.gz");
+    }
+
+    #[test]
+    fn contradicting_extension_names_both_formats() {
+        let err = ensure_payload_matches_path(
+            Path::new("b.tar.gz"),
+            BundleFormat::TarGz,
+            Some(BundleFormat::TarZst),
+        )
+        .expect_err("zstd payload must not pass as .tar.gz")
+        .to_string();
+        assert!(err.contains("extension mismatch"), "{err}");
+        assert!(err.contains("gzip archive (.tar.gz)"), "{err}");
+        assert!(err.contains("payload is zstd data"), "{err}");
+        assert!(err.contains("rename the file to end in .tar.zst"), "{err}");
+    }
+
+    #[test]
+    fn unknown_payload_fails_with_actionable_error() {
+        let err = ensure_payload_matches_path(Path::new("b.tar.zst"), BundleFormat::TarZst, None)
+            .expect_err("plain text must not pass as a bundle")
+            .to_string();
+        assert!(err.contains("unrecognized bundle payload"), "{err}");
+        assert!(err.contains("neither zstd nor gzip magic"), "{err}");
     }
 }

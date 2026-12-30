@@ -7199,6 +7199,221 @@ fn cli_pull_clones_repository_without_bundle() {
     assert!(work.join("pipeline-repo").join("rnaseq.oxoflow").exists());
 }
 
+/// Write a minimal workflow and publish it to `bundle_path` (zstd default, or
+/// gzip when `format` is `Some("tar.gz")`). Returns the bundle path.
+fn publish_pull_fixture(dir: &std::path::Path, name: &str, format: Option<&str>) -> PathBuf {
+    let wf = dir.join(format!("{name}.oxoflow"));
+    fs::write(
+        &wf,
+        "[workflow]\nname = \"pull-fixture\"\nversion = \"1.0.0\"\n\n[[rules]]\nname = \"hello\"\noutput = [\"hello.txt\"]\nshell = \"echo hello > {output[0]}\"\n",
+    )
+    .unwrap();
+    let bundle = match format {
+        Some("tar.gz") => dir.join(format!("{name}-bundle.tar.gz")),
+        _ => dir.join(format!("{name}-bundle.tar.zst")),
+    };
+    let mut args = vec!["publish".to_string(), wf.display().to_string()];
+    if let Some(fmt) = format {
+        args.push("--format".to_string());
+        args.push(fmt.to_string());
+    }
+    args.push("-o".to_string());
+    args.push(bundle.display().to_string());
+    let out = oxo_flow_cmd()
+        .args(&args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "publish fixture failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        bundle.exists(),
+        "fixture bundle missing: {}",
+        bundle.display()
+    );
+    bundle
+}
+
+/// Issue #1896: `pull -o mybundle` (no bundle extension) appends the
+/// extension matching the downloaded payload (zstd → `.tar.zst`, gzip →
+/// `.tar.gz`), verifies, and reports the final path.
+#[test]
+fn cli_pull_output_without_extension_appends_payload_extension() {
+    let dir = tempfile::tempdir().unwrap();
+    let zstd = publish_pull_fixture(dir.path(), "zfixture", None);
+    let gzip = publish_pull_fixture(dir.path(), "gfixture", Some("tar.gz"));
+    let work = dir.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+
+    // zstd payload, bare -o.
+    let out = oxo_flow_cmd()
+        .args([
+            "pull",
+            &format!("file://{}", zstd.display()),
+            "-o",
+            "mybundle",
+        ])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "pull -o without extension failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("mybundle.tar.zst"), "{stderr}");
+    assert!(
+        stderr.contains("Pulled and verified"),
+        "final path must be reported: {stderr}"
+    );
+    assert!(work.join("mybundle.tar.zst").is_file());
+    assert!(!work.join("mybundle").exists());
+
+    // gzip payload, bare -o.
+    let out = oxo_flow_cmd()
+        .args([
+            "pull",
+            &format!("file://{}", gzip.display()),
+            "-o",
+            "gzbundle",
+        ])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "pull -o without extension (gzip) failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("gzbundle.tar.gz"), "{stderr}");
+    assert!(work.join("gzbundle.tar.gz").is_file());
+    assert!(!work.join("gzbundle").exists());
+
+    // The auto-suffixed bundle is usable by `run --bundle`.
+    let run = oxo_flow_cmd()
+        .args([
+            "run",
+            "--bundle",
+            work.join("mybundle.tar.zst").to_str().unwrap(),
+            "--yes",
+            "--workdir",
+            work.to_str().unwrap(),
+            "-j",
+            "1",
+        ])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "run --bundle on the auto-suffixed file failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(work.join("hello.txt").is_file());
+}
+
+/// Issue #1896: a recognized explicit extension is honored unchanged.
+#[test]
+fn cli_pull_recognized_extension_is_honored() {
+    let dir = tempfile::tempdir().unwrap();
+    let zstd = publish_pull_fixture(dir.path(), "honor", None);
+    let work = dir.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+
+    for out_name in ["custom.tar.zst", "nested/dir/custom.tar.zst"] {
+        if let Some(parent) = work.join(out_name).parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        let out = oxo_flow_cmd()
+            .args([
+                "pull",
+                &format!("file://{}", zstd.display()),
+                "-o",
+                out_name,
+            ])
+            .current_dir(&work)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "pull -o {out_name} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(work.join(out_name).is_file(), "{out_name} must be written");
+        assert!(
+            !work.join(format!("{out_name}.tar.zst")).exists(),
+            "an extension must not be appended twice for {out_name}"
+        );
+    }
+}
+
+/// Issue #1896: an explicit extension that contradicts the payload fails
+/// clearly and leaves no misleading file behind.
+#[test]
+fn cli_pull_extension_contradicting_payload_errors_cleanly() {
+    let dir = tempfile::tempdir().unwrap();
+    let zstd = publish_pull_fixture(dir.path(), "contra", None);
+    let work = dir.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+
+    let out = oxo_flow_cmd()
+        .args([
+            "pull",
+            &format!("file://{}", zstd.display()),
+            "-o",
+            "wrong.tar.gz",
+        ])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "mismatched extension must fail");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("extension mismatch"),
+        "error must name the mismatch: {stderr}"
+    );
+    assert!(
+        stderr.contains("zstd") && stderr.contains("gzip"),
+        "error must name both formats: {stderr}"
+    );
+    assert!(
+        !stderr.contains("invalid gzip header"),
+        "must not surface a raw decompressor error: {stderr}"
+    );
+    assert!(
+        !work.join("wrong.tar.gz").exists(),
+        "the rejected output path must not be left on disk"
+    );
+
+    // Unknown payload with a bare -o fails before writing anything.
+    let junk = dir.path().join("junk.bin");
+    fs::write(&junk, b"this is definitely not an oxo-flow bundle").unwrap();
+    let out = oxo_flow_cmd()
+        .args([
+            "pull",
+            &format!("file://{}", junk.display()),
+            "-o",
+            "whatever",
+        ])
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "unknown payload must fail");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("neither zstd magic") || stderr.contains("not a compressed archive"),
+        "error must be actionable: {stderr}"
+    );
+    assert!(!work.join("whatever").exists());
+    assert!(!work.join("whatever.tar.zst").exists());
+    assert!(!work.join("whatever.tar.gz").exists());
+}
+
 /// nextflow-style repository execution: `run file://<repo>` checks the
 /// workflow out into a cache, executes it, and defaults the workdir to the
 /// current directory (outputs/checkpoint land next to the user's data, not

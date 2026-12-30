@@ -820,7 +820,11 @@ pub enum Commands {
             help = "Bundle URL (gh:owner/repo@tag, https://, or file://)"
         )]
         url: String,
-        #[arg(short = 'o', long, help = "Output file path")]
+        #[arg(
+            short = 'o',
+            long,
+            help = "Output file path (a missing .tar.zst/.tar.gz extension is appended from the downloaded payload)"
+        )]
         output: Option<PathBuf>,
     },
     /// Inspect and manage workflow configuration.

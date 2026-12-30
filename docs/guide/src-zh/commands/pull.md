@@ -41,7 +41,17 @@ oxo-flow pull [OPTIONS] <URL>
 
 | 选项 | 短选项 | 描述 |
 |---|---|---|
-| `--output` | `-o` | 下载的捆绑包 / 克隆目录的输出路径（默认：由 URL 推导） |
+| `--output` | `-o` | 下载的捆绑包 / 克隆目录的输出路径（默认：由 URL 推导）。见[输出路径与捆绑包扩展名](#output-path-and-bundle-extension) |
+
+### 输出路径与捆绑包扩展名 {#output-path-and-bundle-extension}
+
+在捆绑包模式下，`-o` 接受带或不带捆绑包扩展名的路径：
+
+- 可识别的捆绑包扩展名（`.tar.zst`、`.tar.gz`、`.tgz`）会按原样保留，且下载的载荷必须与之匹配：gzip 捆绑包保存为 `.tar.zst`（或 zstd 捆绑包保存为 `.tar.gz`）会在写入任何文件之前以扩展名不匹配错误失败。
+- 不带可识别扩展名的路径会追加与下载载荷匹配的扩展名——`-o mybundle` 对 zstd 捆绑包保存为 `mybundle.tar.zst`，对 gzip 捆绑包保存为 `mybundle.tar.gz`——最终路径会显示在 `✓ Pulled and verified` 行中。
+- 既不是 zstd 也不是 gzip 的载荷（魔数 `28 B5 2F FD` / `1F 8B`）会以指出期望格式的可操作错误失败，且不会留下输出文件。
+
+省略 `-o` 时，由 URL 推导的名称同样会追加与下载载荷匹配的扩展名。
 
 ## 示例 {#examples}
 
@@ -57,6 +67,10 @@ oxo-flow pull https://example.com/pipelines/align-bundle.tar.gz
 
 # Pull to a custom path
 oxo-flow pull gh:user/repo@v2 -o my-pipeline.tar.zst
+
+# -o without a bundle extension: the extension is appended from the payload format
+oxo-flow pull gh:user/repo@v2 -o my-pipeline
+# ✓ Pulled and verified my-pipeline.tar.zst (501 B)
 
 # Pull and execute in one step (bundle)
 oxo-flow pull gh:user/repo@v1 -o repo-bundle.tar.zst && oxo-flow run --bundle repo-bundle.tar.zst -j 16 --yes
@@ -79,7 +93,7 @@ oxo-flow publish pipeline.oxoflow --format tar.gz
 
 ## 验证 {#verification}
 
-每个下载的捆绑包在保存前都会根据其 `manifest.json` 进行验证。如果任何文件的 SHA-256 校验和与清单不匹配，下载会被拒绝，并显示清晰的错误消息，指出哪个文件失败。
+每个下载的捆绑包在保存前都会根据其 `manifest.json` 进行验证。如果任何文件的 SHA-256 校验和与清单不匹配，下载会被拒绝，并显示清晰的错误消息，指出哪个文件失败。归档的魔数字节还必须与其文件扩展名一致——矛盾的扩展名会在写入任何文件之前被拒绝（见[输出路径与捆绑包扩展名](#output-path-and-bundle-extension)）。
 
 捆绑包解压使用与 Web 远程结果拉取相同的已验证归档读取器：绝对/`..` 成员路径以及绝对/`..` 符号链接或硬链接目标会按名称被拒绝，并附带策略与修复建议，而不含 `..` 的相对树内符号链接目标会按原样解压。参见[符号链接输出策略](../how-to/run-on-cluster.md#symlink-outputs-policy)。
 
