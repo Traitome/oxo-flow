@@ -31,10 +31,18 @@ extra context they are `null` rather than absent, so clients can parse the
 four-field shape unconditionally (the OpenAPI `ApiError` schema marks both
 nullable).
 
-Rate limiting follows the same contract: over-limit requests get
+Rate limiting follows the same contract: over-limit `/api/...` requests get
 `429 {"code":"RATE_LIMITED", "message":"Rate limit exceeded", "detail":"retry in Ns", ...}`
 with a `Retry-After` header (sliding window, 100 requests / 60 s per
-client IP by default).
+client IP by default; `OXO_FLOW_RATE_LIMIT_MAX` and
+`OXO_FLOW_RATE_LIMIT_WINDOW_SECS` (capped at 86400) override the budget, and
+invalid or zero values warn and fall back to the defaults). The limiter
+covers only `/api` paths, including the JSON 404 for unknown `/api/...`
+paths: the SPA shell (`/`), `/assets/...`, static files (`/favicon.svg` and
+the other SVGs), SPA deep links, and every other non-API route (such as
+`/ga4gh/wes/v1/...`) are never counted and never answered with 429 JSON.
+Under `--base-path` the prefix is stripped before the check, so prefixed
+`/api/...` requests are still limited.
 
 `POST /api/auth/login` adds a dedicated brute-force guard: **10 failed
 attempts per 5 minutes per (account, source IP)** trip a lockout that

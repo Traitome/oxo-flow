@@ -47,7 +47,9 @@
 | `OXO_FLOW_USER_PASSWORD` | Team/HPC | — | 标准用户登录密码 |
 | `OXO_FLOW_VIEWER_PASSWORD` | Team/HPC | — | 只读登录密码 |
 | `OXO_FLOW_DEV_MODE` | 否 | 未设置 | `"1"` 接受任意用户的 `password == username` 登录（仅本地开发）。team/hpc 模式下设置它时服务器拒绝在非回环绑定启动；personal 模式已强制回环（警告并忽略请求的非回环主机），因此开发模式也不会网络暴露启动 |
-| `OXO_FLOW_DISABLE_RATE_LIMIT` | 否 | 未设置 | `"1"` 禁用所有限流器——登录/API 限流器和专用运行创建限流器（#213）：两条路径均“关闭即彻底关闭”（仅测试） |
+| `OXO_FLOW_DISABLE_RATE_LIMIT` | 否 | 未设置 | `"1"` 禁用所有限流器——按 IP 的 API 中间件、登录暴力破解防护和专用运行创建限流器（#213）：每条路径均“关闭即彻底关闭”（仅测试） |
+| `OXO_FLOW_RATE_LIMIT_MAX` | 否 | `100` | API 限流器的每 IP 请求额度（仅 `/api` 路径；SPA 外壳、`/assets/...`、静态文件及其他非 API 路由绝不计入——issue #1887），按窗口计。至少为 `1`；无法解析或零值警告并回退默认值 |
+| `OXO_FLOW_RATE_LIMIT_WINDOW_SECS` | 否 | `60` | API 限流器的滑动窗口秒数。最小 `1`，上限 `86400`（一天）；无法解析、零值或越界值警告并回退默认值 |
 | `OXO_FLOW_OAUTH_REDIRECT_URI` | 否 | `http://localhost:{bound_port}/api/auth/oauth/callback`（跟随绑定端口：`oxo-flow serve` 8080，`oxo-flow-web` 3000；未绑定回退 3000） | 向 OAuth 提供商（ORCID）注册的重定向 URI；位于代理后或使用非默认端口时设置。未设置（且未给出显式请求值）时，默认值由服务器实际绑定的端口推导——标准 `oxo-flow serve` 为 `http://localhost:8080/api/auth/oauth/callback`，`oxo-flow-web` 为 `http://localhost:3000/api/auth/oauth/callback`——仅在尚未绑定端口时回退到 3000。其来源始终在 OAuth 重定向白名单中（issue #1141），签发的 `state` 绑定到精确 URI |
 | `OXO_FLOW_PULL_MAX_BYTES` | 否 | `1073741824`（1 GiB） | `pull`/包下载上限（校验和验证前缓冲）；较大包需调高 |
 | `OXO_FLOW_OUTPUT_TAIL_BYTES` | 否 | `65536`（64 KiB） | 逐规则**完整** stdout/stderr 尾部上限（issue #1520 OPT-02）：每个终态尝试将受限完整尾部**写入一次**到逐运行 sidecar `.oxo-flow/rule-logs/<percent-encoded-instance>.{stdout,stderr}.tail`（暂存写入、无 fsync、尽力而为——写入失败降级为内联摘录，绝不使规则失败），检查点记录引用其精确字节长度；sidecar 字节数上限为 2 × 规则数 × 此上限，并随运行工作目录销毁。检查点内联 `stdout_tail`/`stderr_tail` 是受限**摘录**（`OXO_FLOW_TAIL_EXCERPT_BYTES`）；sidecar 读取缺失/非普通文件/截断/超大均视为未知，绝非空成功。设置值高于 1 MiB 下限时，内存捕获窗口同步扩大。无效/零值警告并回退默认值 |

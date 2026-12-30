@@ -96,7 +96,10 @@ Applied outermost-first in `server.rs::build_router`:
   `Layout.tsx`).
 - **CORS → Rate limit → Security headers → License header** — the rate
   limiter sits inside the `Extension` layer so it can see the shared
-  limiter state.
+  limiter state. It gates on the request path first: only `/api` paths are
+  counted (the prefix-stripped path under a `base_path` mount), so the SPA
+  shell, `/assets/...`, and static files bypass it entirely and never spend
+  the budget (issue #1887).
 
 Static serving and caching:
 
@@ -120,16 +123,21 @@ Async-runtime hygiene:
 
 Rate limiting and SSE:
 
-- The rate limiter is a sliding window (default 100 requests / 60 s) keyed
-  by client IP: the transport peer address by default (spoofable
-  `X-Forwarded-For`/`X-Real-IP` headers are ignored unless
-  `OXO_FLOW_TRUSTED_PROXY` marks the deployment as behind a controlled
-  reverse proxy, in which case the forwarded headers are honoured).
-  Over-limit
-  requests get `429` with the standard structured error body
-  (`{"code":"RATE_LIMITED", ...}`) and a `Retry-After` header; keys whose
-  timestamps have all expired are evicted opportunistically (every 1024
-  checks, no background task).
+- The rate limiter is a sliding window (default 100 requests / 60 s,
+  overridable with `OXO_FLOW_RATE_LIMIT_MAX` and
+  `OXO_FLOW_RATE_LIMIT_WINDOW_SECS`, which is capped at 86400; invalid or
+  zero values warn and fall back to the defaults) keyed by client IP: the
+  transport peer address by default (spoofable `X-Forwarded-For`/`X-Real-IP`
+  headers are ignored unless `OXO_FLOW_TRUSTED_PROXY` marks the deployment
+  as behind a controlled reverse proxy, in which case the forwarded headers
+  are honoured). It applies only to `/api` paths (including the JSON 404
+  for unknown `/api/...` paths): the SPA shell `/`, `/assets/...`,
+  `/favicon.svg`, the other SVGs, SPA deep links, and other non-API routes
+  such as `/ga4gh/wes/v1/...` are never counted and never answered with
+  `429` JSON. Over-limit requests get `429` with the standard structured
+  error body (`{"code":"RATE_LIMITED", ...}`) and a `Retry-After` header; keys
+  whose timestamps have all expired are evicted opportunistically (every
+  1024 checks, no background task).
 - `/api/events` relies solely on axum's 15-second `KeepAlive` comment ping.
   If a subscriber falls behind the 100-slot broadcast buffer, the server
   emits a synthetic `{"type":"lagged","time":"…","data":{"missed":N}}`
@@ -569,7 +577,7 @@ context carries the actionable text (e.g. `429` bodies carry
 | `OAUTH_INVALID_STATE` | 400 | OAuth CSRF state missing, unknown, malformed, replayed, or past its 10-minute TTL |
 | `OAUTH_STATE_MISMATCH` | 400 | OAuth CSRF state was issued for a different provider, redirect URI, or browser (missing/mismatched binding cookie). A browser-binding mismatch does not disclose which component failed; provider/redirect mismatches name the expected value by design |
 | `OAUTH_REDIRECT_NOT_ALLOWED` | 400 | OAuth redirect target origin is not on the server-side allowlist |
-| `RATE_LIMITED` | 429 | Request rate exceeded |
+| `RATE_LIMITED` | 429 | API request rate exceeded (with `Retry-After`) |
 | `AUDIT_WRITE_FAILED` | 500 | A REQUIRED audit row for a security-relevant action could not be persisted; the request fails closed. Audit rows are written ahead of the mutation (a durable `pending` intent before the handler, finalized after) so a crash cannot leave a committed change with no audit row  |
 | `DB_ERROR` | 500 | A storage operation failed (query/insert/update/delete); the generic message never echoes the driver error |
 | `DB_ERROR` | 503 | No storage backend is initialized (`"Database not available"`); run endpoints answer `RUNS_REQUIRE_STORAGE_BACKEND` instead at the router gate |

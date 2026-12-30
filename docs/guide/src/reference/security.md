@@ -213,19 +213,31 @@ Two long-lived accepted risks, re-check after any major GUI-stack upgrade:
 
 ## Layer 4 — Rate Limiting
 
-The web server applies per-IP rate limiting across all API endpoints:
+The web server applies per-IP rate limiting to the API surface only — paths
+under `/api`, including unknown `/api/...` paths, which answer their JSON 404
+from the same budget. The SPA shell (`/`), hashed assets (`/assets/...`),
+static files (`/favicon.svg`, `/icons.svg`, the logos), SPA deep links, and
+every other non-API route (for example `/ga4gh/wes/v1/...`) are never counted
+against the limit and are never answered with a 429. Under `--base-path`
+(for example `/oxoflow`) the mount prefix is stripped before the check, so
+`/oxoflow/api/...` is still limited while `/oxoflow/` and
+`/oxoflow/assets/...` stay exempt.
 
 | Setting | Default |
 |---------|---------|
-| Max requests | 100 per window |
-| Window duration | 60 seconds |
+| Max requests | 100 per window (`OXO_FLOW_RATE_LIMIT_MAX`) |
+| Window duration | 60 seconds (`OXO_FLOW_RATE_LIMIT_WINDOW_SECS`, capped at 86400) |
 | Response | HTTP 429 with structured error body (`code: "RATE_LIMITED"`) and `Retry-After` header |
 
-Rate limiting is active in all deployment modes (personal, team, hpc). Two
-additional behaviors worth knowing: run-submission endpoints have a separate
-limiter whose 429 body uses the code `RUN_RATE_LIMITED`, and
-`OXO_FLOW_DISABLE_RATE_LIMIT=1` disables the middleware entirely (test/dev
-escape hatch, e.g. for Playwright e2e runs — do not use in production).
+Rate limiting is active in all deployment modes (personal, team, hpc).
+Invalid or zero values for either knob log a warning and fall back to the
+defaults. Two additional behaviors worth knowing: run-submission endpoints
+have a separate per-identity limiter whose 429 body uses the code
+`RUN_RATE_LIMITED`, the login brute-force guard is keyed per account and
+source IP, and `OXO_FLOW_DISABLE_RATE_LIMIT=1` disables every limiter — the
+API middleware, the login brute-force guard, and the run-creation limiter
+(test/dev escape hatch, e.g. for Playwright e2e runs — do not use in
+production).
 
 ## Layer 5 — HTTP Security Headers
 

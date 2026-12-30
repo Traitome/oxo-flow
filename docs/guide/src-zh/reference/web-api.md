@@ -34,7 +34,7 @@ oxo-flow 内置 REST API 服务，用于构建、验证、运行和监控生物�
 
 `detail` 和 `suggestion` **始终序列化**；没有额外上下文时为 `null` 而不是省略，客户端因此可以无条件解析四字段结构（OpenAPI 的 `ApiError` schema 将两者标为 nullable）。
 
-限流遵循同一契约：超限请求返回 `429 {"code":"RATE_LIMITED", "message":"Rate limit exceeded", "detail":"retry in Ns", ...}` 并带 `Retry-After` 头（滑动窗口，默认每个客户端 IP 每 60 秒 100 次请求）。
+限流遵循同一契约：超限的 `/api/...` 请求返回 `429 {"code":"RATE_LIMITED", "message":"Rate limit exceeded", "detail":"retry in Ns", ...}` 并带 `Retry-After` 头（滑动窗口，默认每个客户端 IP 每 60 秒 100 次请求；`OXO_FLOW_RATE_LIMIT_MAX` 和 `OXO_FLOW_RATE_LIMIT_WINDOW_SECS`（上限 86400）覆盖该预算，无效值或零值警告并回退默认值）。该限流器仅覆盖 `/api` 路径（包括未知 `/api/...` 路径返回的 JSON 404）：SPA 外壳（`/`）、`/assets/...`、静态文件（`/favicon.svg` 及其他 SVG）、SPA 深链以及所有其他非 API 路由（例如 `/ga4gh/wes/v1/...`）绝不计入，也绝不会收到 429 JSON。配置 `--base-path` 时检查前会剥离前缀，因此带前缀的 `/api/...` 请求仍被限流。
 
 `POST /api/auth/login` 另有专门的暴力破解防护：每个 `(account, source IP)` 在 5 分钟内失败 **10 次**即锁定，在任何凭据检查之前返回同样的结构化 `429 RATE_LIMITED`（倒计时在 `detail` 中；登录处理器的错误元组无法附加 `Retry-After` 头）。按账户键控意味着密码喷洒无法锁定其他账户；成功登录重置计数器；`OXO_FLOW_DISABLE_RATE_LIMIT=1` 禁用所有限流器——API 限流器、登录暴力破解防护和专门的运行创建限流器（仅测试/开发使用）。
 

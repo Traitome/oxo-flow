@@ -119,15 +119,15 @@ CI 通过 `make ci` 针对 `Cargo.lock` 文件运行 `cargo audit`。解释结�
 
 ## 第 4 层——限流 {#layer-4-rate-limiting}
 
-Web 服务器对所有 API 端点实施逐 IP 限流：
+Web 服务器仅对 API 表面实施逐 IP 限流——`/api` 下的路径，包括同样消耗预算并返回 JSON 404 的未知 `/api/...` 路径。SPA 外壳（`/`）、哈希静态资源（`/assets/...`）、静态文件（`/favicon.svg`、`/icons.svg`、徽标）、SPA 深链以及所有其他非 API 路由（例如 `/ga4gh/wes/v1/...`）绝不计入限额，也绝不会收到 429。配置 `--base-path`（例如 `/oxoflow`）时，检查前会剥离挂载前缀，因此 `/oxoflow/api/...` 仍被限流，而 `/oxoflow/` 与 `/oxoflow/assets/...` 不受限制。
 
 | 设置 | 默认值 |
 |---------|---------|
-| 最大请求数 | 每窗口 100 |
-| 窗口时长 | 60 秒 |
+| 最大请求数 | 每窗口 100（`OXO_FLOW_RATE_LIMIT_MAX`） |
+| 窗口时长 | 60 秒（`OXO_FLOW_RATE_LIMIT_WINDOW_SECS`，上限 86400） |
 | 响应 | HTTP 429，结构化错误体（`code: "RATE_LIMITED"`）及 `Retry-After` 头 |
 
-限流在所有部署模式（personal、team、hpc）均启用。另两项行为：运行提交端点有独立限流器，其 429 错误体使用 `RUN_RATE_LIMITED`；`OXO_FLOW_DISABLE_RATE_LIMIT=1` 完全禁用中间件（测试/开发逃生口，如 Playwright e2e——生产勿用）。
+限流在所有部署模式（personal、team、hpc）均启用。这两个开关的无效值或零值会记录警告并回退到默认值。另两项行为：运行提交端点有按身份的独立限流器，其 429 错误体使用 `RUN_RATE_LIMITED`，登录暴力破解防护按账户与来源 IP 键控；`OXO_FLOW_DISABLE_RATE_LIMIT=1` 禁用所有限流器——API 中间件、登录暴力破解防护和运行创建限流器（测试/开发逃生口，如 Playwright e2e——生产勿用）。
 
 ## 第 5 层——HTTP 安全头 {#layer-5-http-security-headers}
 
