@@ -5564,6 +5564,7 @@
 <li><code>env_group</code> 补全当前文件 <code>[env_groups.*]</code> 组</li>
 <li><code>environment = { … }</code> 内环境后端键（<code>conda</code>、<code>docker</code>、<code>singularity</code>、<code>modules</code>、<code>conda_prefix</code>……）</li>
 </ul>
+<p>生成数据（<code>editors/vscode/src/generated/oxoflow-completions.json</code> 与 <code>editors/vscode/src/generated/graph-formats.ts</code>）已提交到仓库。修改 <code>docs/schema/oxoflow-v1.schema.json</code> 后，运行 <code>cd editors/vscode &amp;&amp; npm run generate</code>（CI 通过 <code>npm run generate:check</code> 检查是否漂移）。</p>
 <h2 id="diagnostics">诊断<a class="headerlink" href="#diagnostics" title="Permanent link">#</a></h2>
 <p><code>oxo-flow</code> CLI 可用时，扩展在后台运行 <code>validate --json</code>（及可选 <code>lint --json</code>），并将发现呈现在“问题”面板：</p>
 <ul>

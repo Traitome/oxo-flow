@@ -5062,6 +5062,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#regenerating-generated-artifacts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        重新生成生成产物
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#adding-a-new-cli-subcommand" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5566,6 +5577,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#regenerating-generated-artifacts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        重新生成生成产物
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#adding-a-new-cli-subcommand" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5777,43 +5799,48 @@
 <p>本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。</p>
 <p><a href="https://traitome.github.io/oxo-flow/dev/development/contributing/">阅读英文原文</a></p>
 </div>
-<p>感谢你考虑为 oxo-flow 做贡献！本指南涵盖入门所需的一切。</p>
+<p>感谢你考虑为 oxo-flow 做贡献！本指南涵盖入门所需的一切。一页速览请见根目录的 <a href="https://github.com/Traitome/oxo-flow/blob/main/CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>；本页是详细参考。</p>
 <hr />
 <h2 id="development-setup">开发设置<a class="headerlink" href="#development-setup" title="Permanent link">#</a></h2>
 <h3 id="prerequisites">前置条件<a class="headerlink" href="#prerequisites" title="Permanent link">#</a></h3>
 <ul>
-<li><strong>Rust 1.98+</strong>（edition 2024，<code>rust-version = "1.98.0"</code>）——<a href="https://rustup.rs">rustup.rs</a></li>
+<li><strong>Rust 1.98</strong>（edition 2024，<code>rust-version = "1.98.0"</code>，由 <code>rust-toolchain.toml</code> 固定）——<a href="https://rustup.rs">rustup.rs</a></li>
 <li><strong>Git 2.x+</strong></li>
-<li><strong>MkDocs 1.5+</strong>（可选，用于文档）——<code>pip install mkdocs-material</code></li>
+<li><strong>Node.js + npm</strong>（CI 固定 Node 22；<code>docs-lint</code> 会调用 <code>npx</code>）——<code>frontend-lint</code> 与 <code>extension-test</code> 需要</li>
+<li><strong>Python 3</strong>（CI 使用 3.12）——<code>scripts/translate_docs.py</code>、<code>docs-i18n-check</code> 与 <code>claims-check</code> 仅需标准库</li>
+<li><strong><code>cargo audit</code> 与 <code>cargo deny</code></strong>——<code>cargo install cargo-audit cargo-deny</code></li>
+<li><strong><code>gitleaks</code></strong>——<code>secrets</code> 门禁需要（<a href="https://github.com/gitleaks/gitleaks/releases">releases</a>）</li>
+<li><strong>MkDocs Material 工具链</strong>（可选，用于文档构建）——<code>pip install -r docs/guide/requirements.txt</code> 安装固定版本的 <code>mkdocs-material</code>、<code>mike</code> 和 <code>jieba</code>（中文构建中 <code>hooks/search_guard.py</code> 要求的中文搜索分词器）</li>
 </ul>
 <h3 id="clone-and-build">克隆与构建<a class="headerlink" href="#clone-and-build" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/Traitome/oxo-flow.git
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nb">cd</span><span class="w"> </span>oxo-flow
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>cargo<span class="w"> </span>build<span class="w"> </span>--workspace<span class="w"> </span>--verbose
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>cargo<span class="w"> </span>build<span class="w"> </span>--workspace
 </span></code></pre></div>
 <h3 id="run-tests">运行测试<a class="headerlink" href="#run-tests" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--workspace<span class="w"> </span>--verbose
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>make<span class="w"> </span><span class="nb">test</span>
 </span></code></pre></div>
-<p>聚焦测试套件（测试启动 Web 服务器时需要先执行 <code>cargo build --workspace</code>）：</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--test<span class="w"> </span>web_role_matrix<span class="w">   </span><span class="c1"># deployment + 3-role simulation matrix (auth, RBAC, persistence, base-path)</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--test<span class="w"> </span>web_integration<span class="w">   </span><span class="c1"># web API integration tests</span>
+<p><code>make test</code> 执行 <code>PATH="$(pwd)/target/debug:$PATH" cargo test --workspace -- --test-threads=1</code>。<code>PATH</code> 前缀使每个裸 <code>oxo-flow</code> 查找都解析到最新的 debug 构建，而不是过期的 <code>cargo install</code> 副本；单线程执行使本地运行结果确定（CI 以默认并行度运行同一套件，并对失败测试单独重跑一次——见下文的不稳定测试策略）。手动运行完整套件时请使用同一命令：<code>PATH="$PWD/target/debug:$PATH" cargo test --workspace -- --test-threads=1</code>。</p>
+<p>聚焦测试：</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>-p<span class="w"> </span>oxo-flow-core<span class="w"> </span>&lt;module_or_test_name&gt;<span class="w">              </span><span class="c1"># unit + integration tests in one crate</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--test<span class="w"> </span>web_role_matrix<span class="w">                              </span><span class="c1"># deployment + 3-role simulation matrix (auth, RBAC, persistence, base-path)</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--test<span class="w"> </span>web_integration<span class="w">                              </span><span class="c1"># web API integration tests</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--test<span class="w"> </span>preview_parity<span class="w"> </span>&lt;test_name&gt;<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w">    </span><span class="c1"># one integration test with output shown</span>
 </span></code></pre></div>
+<p>当测试会启动 <code>oxo-flow</code> 或 <code>oxo-flow-web</code> 时，请先构建二进制（<code>cargo build --workspace</code>）；<code>tests/common/mod.rs</code> 会在 <code>target/debug</code> 中测试二进制旁定位它们。</p>
 <h4 id="flaky-test-policy">不稳定测试策略<a class="headerlink" href="#flaky-test-policy" title="Permanent link">#</a></h4>
 <p>CI 将完整套件运行一次；失败时，<strong>仅</strong>将失败测试单独重跑一次——重跑通过则将失败归类为负载时序波动（任务保持绿色并附警告注释），再次失败则为真实回归（任务变红）。重跑次数严格上限为一次：持续破坏绝不会被掩盖。</p>
 <p>编写时间敏感测试时，不要断言只在空闲机器上成立的墙钟余量——在测试本身中给予宽松窗口（例如信号处理使用显式长宽限期），使断言测量的是被测属性，而不是机器负载。CI 负载下首次运行即波动的测试是测试缺陷，而不是引擎缺陷；先修复窗口，再考虑增加重试。</p>
 <h3 id="run-all-ci-checks-locally">本地运行全部 CI 检查<a class="headerlink" href="#run-all-ci-checks-locally" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>make<span class="w"> </span>ci
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1"># Runs: cargo fmt --check, cargo clippy --workspace --all-targets -D warnings,</span>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1">#       unwrap-tripwire (`-D clippy::unwrap_used` over production `--lib --bins`),</span>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1">#       cargo build, cargo test, schema-drift, skill-drift, version-check,</span>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="c1">#       cargo audit, cargo-deny, aws-legacy-tripwire (fails if the legacy AWS</span>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="c1">#       TLS stack re-enters the s3-storage graph), issue-id-tripwire (fails if</span>
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="c1">#       internal issue IDs leak into user-facing pages), npmmirror-tripwire,</span>
-</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="c1">#       truthset-stamp, secrets scan, docs build, docs-lint,</span>
-</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="c1">#       frontend-lint (eslint + `tsc -b` SPA typecheck),</span>
-</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="c1">#       eval-tests, eval-lint, provenance-check, reports-regen, claims-check,</span>
-</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="c1">#       docs-diagrams-check, bench-docs-check, extension-test</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1"># Runs 27 gates, in Makefile order:</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1">#   fmt, clippy, unwrap-tripwire, build, test, schema-drift, skill-drift,</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1">#   version-check, audit, deny, aws-legacy-tripwire, issue-id-tripwire,</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="c1">#   npmmirror-tripwire, truthset-stamp, claims-check, docs-diagrams-check,</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="c1">#   secrets, docs, docs-lint, docs-i18n-check, frontend-lint, eval-tests,</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="c1">#   eval-lint, provenance-check, reports-regen, bench-docs-check, extension-test</span>
 </span></code></pre></div>
+<p><code>Makefile</code> 中的 <code>ci:</code> 目标是该列表的唯一事实来源；<code>tests/agents_md_coverage.rs</code> 会解析它，并在 <code>AGENTS.md</code> 或任一贡献指南遗漏门禁或其清单行时失败。<code>make ci</code> 与 CI 有意并不完全相同：<code>npmmirror-tripwire</code>、<code>truthset-stamp</code>、<code>provenance-check</code> 和 <code>reports-regen</code> 仅在本地运行（没有工作流调用它们），而 CI 额外运行特性组合 <code>cargo check</code>、PostgreSQL 存储冒烟测试以及失败测试单次重跑。在 pull request 与分支 push 上，CI 按路径过滤三个任务：<code>frontend-assets</code> 在 <code>frontend/**</code> 或 <code>crates/oxo-flow-web/static/**</code> 变化时运行，<code>extension</code> 在 <code>editors/vscode/**</code>、<code>docs/schema/**</code> 或 <code>scripts/bump-version.sh</code> 变化时运行，<code>eval-tests</code>/<code>eval-lint</code> 在 <code>eval/**</code> 或 <code>crates/oxo-flow-ai/src/knowledge/**</code> 变化时运行。tag push 与手动触发绕过 <code>frontend-assets</code>/<code>extension</code> 过滤；手动触发或过滤任务失败时还会运行 <code>eval-tests</code>/<code>eval-lint</code>。调用方式也不同：<code>make test</code> 运行 <code>--test-threads=1</code>，CI 使用默认并行度（两者都会将 <code>target/debug</code> 前置到 <code>PATH</code>），<code>frontend-lint</code> 用 <code>npm install</code> 而 CI 用 <code>npm ci</code>。</p>
 <hr />
 <h2 id="project-structure">项目结构<a class="headerlink" href="#project-structure" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>oxo-flow/
@@ -5824,9 +5851,10 @@
 </span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>│   ├── oxo-flow-web/    # Web REST API (axum-based)
 </span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>│   └── oxo-flow-desktop/# Desktop shell (outside the cargo workspace; see licensing)
 </span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>├── frontend/            # Web UI (embedded SPA)
-</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>├── examples/            # Example workflows (.oxoflow files)
-</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>├── tests/               # Integration tests
-</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>└── docs/                # Documentation (MkDocs)
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>├── editors/vscode/      # First-party VS Code extension
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>├── examples/            # Example workflows (.oxoflow files)
+</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>├── tests/               # Integration tests
+</span><span id="__span-4-12"><a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>└── docs/                # Documentation (MkDocs; English `src/`, Chinese `src-zh/`, `i18n/`)
 </span></code></pre></div>
 <hr />
 <h2 id="code-style">代码风格<a class="headerlink" href="#code-style" title="Permanent link">#</a></h2>
@@ -5871,68 +5899,137 @@
 <hr />
 <h2 id="making-changes">进行修改<a class="headerlink" href="#making-changes" title="Permanent link">#</a></h2>
 <h3 id="1-create-a-branch">1. 创建分支<a class="headerlink" href="#1-create-a-branch" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>git<span class="w"> </span>checkout<span class="w"> </span>-b<span class="w"> </span>feat/my-feature
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>git<span class="w"> </span>checkout<span class="w"> </span>-b<span class="w"> </span>feat/short-slug-2026-12-30
 </span></code></pre></div>
+<p>使用 <code>&lt;type&gt;/&lt;short-slug&gt;[-YYYY-MM-DD]</code>（日期后缀可选），例如 <code>fix/wildcard-nested-2026-12-30</code>。切勿直接提交到 <code>main</code>；修改通过 pull request 合入。需要并行检出时可使用 <code>git worktree add</code>。</p>
 <h3 id="2-make-your-changes">2. 修改代码<a class="headerlink" href="#2-make-your-changes" title="Permanent link">#</a></h3>
 <ul>
 <li>保持修改聚焦——每个 PR 一个功能或修复</li>
 <li>为新功能添加测试</li>
-<li>行为变化时更新文档</li>
+<li>行为变化时更新文档（包括中文孪生页 + <code>docs/guide/i18n/state.json</code>）</li>
+<li>重新生成修改所影响的任何生成产物（见<a href="#regenerating-generated-artifacts">重新生成生成产物</a>）</li>
 </ul>
 <h3 id="3-run-ci-checks">3. 运行 CI 检查<a class="headerlink" href="#3-run-ci-checks" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>make<span class="w"> </span>ci
 </span></code></pre></div>
-<p>所有必需检查必须通过：</p>
+<p>所有必需检查必须通过（与 <code>Makefile</code> 的 <code>ci:</code> 目标顺序一致）：</p>
 <ul class="task-list">
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo fmt -- --check</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo clippy --workspace --all-targets -- -D warnings</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>unwrap-tripwire</code>（生产 <code>--lib --bins</code> 目标不带裸 <code>.unwrap()</code>；使用带原因的 <code>.expect("...")</code>）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo build --workspace</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo test --workspace</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>schema-drift</code>（工作流 JSON schema：CLI 副本与文档规范副本一致）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>skill-drift</code>（嵌入式 SKILL.md 与文档规范副本一致）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>version-check</code>（每个版本位置与 Cargo.toml 一致）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo audit</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo deny --workspace check</code> 以及独立桌面 lockfile 检查（均由 <code>make deny</code> 运行）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>aws-legacy-tripwire</code>（旧 AWS TLS 栈不进入 s3-storage 图）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>issue-id-tripwire</code>（面向用户页面不含内部 issue ID）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>npmmirror-tripwire</code>（package-lock 解析 URL 使用规范 npm 仓库）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>truthset-stamp</code>（BioType truth-set 证据可从其标记提交复现）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>secrets</code> 扫描</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs</code> 构建（rustdoc 拒绝警告）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-lint</code>（对 <code>docs/guide/src/**/*.md</code> 和根 <code>README.md</code>/<code>ROADMAP.md</code>/<code>AGENTS.md</code> 执行 MD032 列表前空行 + MD056 表格列数门禁；固定 markdownlint-cli2，规则配置 <code>docs/md032-md056.jsonc</code>）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>frontend-lint</code>（eslint + <code>tsc -b</code> SPA 类型检查）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>eval-tests</code>（确定性裁判/统计契约、从已提交结果重算受治理决策、导入摘要一致性、证据路径卫生）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>eval-lint</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>provenance-check</code>（发布产物带来源证明）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>reports-regen</code>（已提交报告可由其评测框架重新生成）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>claims-check</code>（定量和成熟度声明——包括受治理 BioType、跨架构、AI 消融和导入主要结果——与机器可读来源一致，注册表位于 <code>docs/claims.json</code>）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-diagrams-check</code>（画廊与教程页面中的每个流水线 Mermaid 图示都与已构建 CLI 打印的 DAG 一致——<code>oxo-flow graph -f mermaid</code>，或在页面展示展开运行时 DAG 时使用 <code>--expanded</code>）</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>extension-test</code>（VS Code 扩展快速门禁）</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>fmt</code>——<code>cargo fmt -- --check</code>（格式化）</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>clippy</code>——<code>cargo clippy --workspace --all-targets -- -D warnings</code>（所有警告均为错误）</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>unwrap-tripwire</code>——生产 <code>--lib --bins</code> 目标不带裸 <code>.unwrap()</code>；使用带原因的 <code>.expect("...")</code></li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>build</code>——<code>cargo build --workspace</code></li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>test</code>——<code>make test</code>（完整工作区套件，<code>target/debug</code> 在 <code>PATH</code> 上，<code>--test-threads=1</code>）</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>schema-drift</code>——工作流 JSON schema：CLI 副本与文档规范副本一致（<code>docs/schema/oxoflow-v1.schema.json</code>）</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>skill-drift</code>——嵌入式 SKILL.md 与文档规范副本一致</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>version-check</code>——每个版本位置与 Cargo.toml 一致</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>audit</code>——<code>cargo audit</code></li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>deny</code>——<code>cargo deny --workspace check</code> 以及独立桌面 lockfile 检查（均由 <code>make deny</code> 运行）</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>aws-legacy-tripwire</code>——旧 AWS TLS 栈不进入 s3-storage 图</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>issue-id-tripwire</code>——面向用户页面不含内部 issue ID</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>npmmirror-tripwire</code>——package-lock 解析 URL 使用规范 npm 仓库</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>truthset-stamp</code>——BioType truth-set 证据可从其标记提交复现</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>claims-check</code>——定量与成熟度声明（包括受治理 BioType、跨架构、AI 消融和导入主要结果）与其机器可读来源一致；注册表位于 <code>docs/claims.json</code></li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-diagrams-check</code>——画廊与教程页面中的每个流水线 Mermaid 图示都与已构建 CLI 打印的 DAG 一致（<code>oxo-flow graph -f mermaid</code>，或在页面展示展开运行时 DAG 时使用 <code>--expanded</code>）</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>secrets</code>——gitleaks 扫描</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs</code>——rustdoc 构建（拒绝警告）</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-lint</code>——对 <code>docs/guide/src/**/*.md</code>、<code>docs/guide/src-zh/**/*.md</code> 以及根 <code>README.md</code>/<code>ROADMAP.md</code>/<code>AGENTS.md</code>/<code>CONTRIBUTING.md</code> 执行 MD032（列表前空行）+ MD056（表格列数）门禁；固定 markdownlint-cli2，规则配置 <code>docs/md032-md056.jsonc</code></li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-i18n-check</code>——翻译单元测试加离线源/目标新鲜度门禁（<code>docs/guide/src-zh/</code> 与 <code>docs/guide/i18n/state.json</code> 与 <code>docs/guide/src/</code> 保持同步）</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>frontend-lint</code>——eslint + <code>tsc -b</code> SPA 类型检查</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>eval-tests</code>——确定性裁判/统计契约、从已提交结果重算受治理决策、导入摘要一致性、证据路径卫生</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>eval-lint</code>——gold-set 一致性</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>provenance-check</code>——发布产物带来源证明</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>reports-regen</code>——已提交报告可由其评测框架重新生成</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>bench-docs-check</code>——<code>BENCHMARKS.md</code> 清单与 <code>[[bench]]</code> 目标及其 <code>criterion_group!</code> 注册一致</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>extension-test</code>——VS Code 扩展快速门禁（<code>npm ci</code>、编译、单元测试、<code>vsce package</code>）</li>
 </ul>
 <h3 id="4-commit-with-conventional-commits">4. 使用 Conventional Commits 提交<a class="headerlink" href="#4-commit-with-conventional-commits" title="Permanent link">#</a></h3>
-<p>我们使用 <a href="https://www.conventionalcommits.org/">Conventional Commits</a> 自动生成变更日志：</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>feat: add SLURM job array support
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>fix: correct wildcard expansion for nested patterns
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>docs: update CLI reference for new subcommands
-</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>test: add integration tests for web API
-</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>refactor: simplify DAG cycle detection
-</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>chore: update dependencies
+<p>提交主题与 PR 标题遵循 <a href="https://www.conventionalcommits.org/">Conventional Commits</a> <code>&lt;type&gt;(&lt;scope&gt;): &lt;summary&gt;</code>。<code>cliff.toml</code> 中的 git-cliff 配置按类型将条目分组到 <code>CHANGELOG.md</code>：<code>feat</code>、<code>fix</code>、<code>perf</code>、<code>refactor</code>、<code>docs</code>、<code>style</code>、<code>ci</code>、<code>chore</code>、<code>test</code> 和 <code>build</code>。PR 以 squash 方式合并，因此 <strong>PR 标题会成为提交主题与变更日志条目</strong>；切勿手工编辑 <code>CHANGELOG.md</code>（CI 在发布时用 git-cliff 重新生成，并过滤 <code>chore: bump version</code> / <code>docs: update CHANGELOG</code> 提交）。在类型或作用域后加 <code>!</code> 标记破坏性变更（例如 <code>feat(cli)!: drop legacy --flag</code>），并在 PR 正文说明迁移方式。</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>feat(cli): add SLURM job array support
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>fix(core): correct wildcard expansion for nested patterns
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>perf(scheduler): avoid re-hashing unchanged inputs
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>docs(reference): update CLI reference for new subcommands
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>test(web): add integration tests for web API
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>refactor(core): simplify DAG cycle detection
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>style(web): format SPA components
+</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>ci: pin the gitleaks release checksum
+</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>build: bump MSRV to 1.98
+</span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>chore(deps): update dependencies
 </span></code></pre></div>
 <h3 id="5-submit-a-pull-request">5. 提交 Pull Request<a class="headerlink" href="#5-submit-a-pull-request" title="Permanent link">#</a></h3>
 <ul>
-<li>目标分支为 <code>main</code></li>
-<li>清楚说明修改内容及原因</li>
-<li>适用时引用相关 issue</li>
-<li>确保 CI 通过</li>
+<li>从名为 <code>&lt;type&gt;/&lt;short-slug&gt;[-YYYY-MM-DD]</code> 的主题分支向 <code>main</code> 发起（切勿直接提交到 <code>main</code>）</li>
+<li>填写 <a href="https://github.com/Traitome/oxo-flow/blob/main/.github/PULL_REQUEST_TEMPLATE.md"><code>.github/PULL_REQUEST_TEMPLATE.md</code></a>；PR 标题必须是 Conventional Commit，因为 squash 合并时它将成为变更日志条目</li>
+<li>清楚说明修改内容、原因以及测试方式</li>
+<li>在 PR 正文中用 <code>Fixes #N</code>（PR 合并时关闭 issue）或 <code>Refs #N</code>（仅关联不关闭）引用 issue</li>
+<li>将生成产物包含在同一个 PR 中——见<a href="#regenerating-generated-artifacts">重新生成生成产物</a></li>
+<li>确保 <code>make ci</code> 通过且没有未解决的评审意见</li>
+<li>评审预期由 <a href="https://github.com/Traitome/oxo-flow/blob/main/GOVERNANCE.md">GOVERNANCE.md</a> 规定：日常 PR 需要维护者或指定评审者的一名批准；重大变更（公共 API、架构、项目方向）需要 issue 或 discussion、至少两名维护者批准、5 个工作日的评论期，且维护者没有未解决的反对意见；大变更（新执行后端、破坏性 API 变更、新文件格式）通过带 <code>rfc</code> 标签的 issue 走 RFC 流程</li>
+<li>按 <a href="https://github.com/Traitome/oxo-flow/blob/main/SECURITY.md">SECURITY.md</a> 私下报告安全漏洞——绝不在公开 issue 或 PR 中报告</li>
 </ul>
+<hr />
+<h2 id="regenerating-generated-artifacts">重新生成生成产物<a class="headerlink" href="#regenerating-generated-artifacts" title="Permanent link">#</a></h2>
+<p>若干文件由工具生成并受 <code>make ci</code> 检查。请在需要它们的源修改所在的同一个 PR 中重新生成：</p>
+<table>
+<thead>
+<tr>
+<th>产物</th>
+<th>重新生成命令</th>
+<th>门禁 / CI 检查</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>中文页面 + <code>docs/guide/i18n/state.json</code></td>
+<td>对变化的页面运行 <code>python3 -I scripts/translate_docs.py translate --workers 2</code>，或用 <code>python3 -I scripts/translate_docs.py record-direct &lt;source-relative paths&gt;</code> 登记手工撰写的译文</td>
+<td><code>docs-i18n-check</code>，CI <code>docs-strict</code></td>
+</tr>
+<tr>
+<td><code>crates/oxo-flow-web/static/</code> 中的 SPA 资源</td>
+<td>运行 <code>cd frontend &amp;&amp; npm run build</code>，然后提交 <code>crates/oxo-flow-web/static/</code> 下变化的文件</td>
+<td>CI <code>frontend-assets</code> 任务将已提交树与全新构建做 diff</td>
+</tr>
+<tr>
+<td><code>editors/vscode/src/generated/</code> 中的 VS Code 补全数据（<code>oxoflow-completions.json</code>、<code>graph-formats.ts</code>）</td>
+<td>运行 <code>cd editors/vscode &amp;&amp; npm run generate</code>（仅检查漂移：<code>npm run generate:check</code>）</td>
+<td>CI <code>extension</code> 任务运行 <code>generate:check</code></td>
+</tr>
+<tr>
+<td>嵌入式代理文档 <code>crates/oxo-flow-cli/assets/SKILL.md</code></td>
+<td>运行 <code>make sync-skill</code>（从规范源 <code>docs/guide/src/SKILL.md</code> 复制）</td>
+<td><code>skill-drift</code></td>
+</tr>
+<tr>
+<td>CLI schema 副本 <code>crates/oxo-flow-cli/schema/oxoflow-v1.schema.json</code></td>
+<td>运行 <code>cp docs/schema/oxoflow-v1.schema.json crates/oxo-flow-cli/schema/oxoflow-v1.schema.json</code>（<code>docs/schema/oxoflow-v1.schema.json</code> 是规范源）</td>
+<td><code>schema-drift</code></td>
+</tr>
+<tr>
+<td><code>docs/claims.json</code></td>
+<td>当被声明的数字确实变化时编辑注册表；<code>make claims-check</code> 会从已构建二进制、源码和生成的 OpenAPI 规范重新推导每项声明</td>
+<td><code>claims-check</code></td>
+</tr>
+<tr>
+<td><code>CHANGELOG.md</code></td>
+<td>不要手工编辑——git-cliff 在发布时根据 Conventional Commit 主题重新生成（<code>cliff.toml</code>）</td>
+<td>CI <code>sync-version</code> / <code>release</code></td>
+</tr>
+<tr>
+<td><code>README.md</code> 中的贡献者列表</td>
+<td>运行 <code>make contributors</code> 打印来自 git 历史的当前人类贡献者；手工编辑 <code>README.md</code></td>
+<td>手动</td>
+</tr>
+</tbody>
+</table>
 <hr />
 <h2 id="adding-a-new-cli-subcommand">新增 CLI 子命令<a class="headerlink" href="#adding-a-new-cli-subcommand" title="Permanent link">#</a></h2>
 <ol>
 <li>在 <code>crates/oxo-flow-cli/src/main.rs</code> 添加 Clap 子命令变体</li>
 <li>实现处理函数</li>
 <li>添加集成测试</li>
-<li>更新 <code>docs/guide/src/commands/</code> 中的 CLI 文档</li>
+<li>更新 <code>docs/guide/src/commands/</code> 中的 CLI 文档并重新生成中文孪生页</li>
+<li>运行 <code>make claims-check</code>（它会断言 <code>README.md</code>、<code>AGENTS.md</code>、<code>docs/guide/src/vision.md</code>、<code>docs/guide/src/reference/architecture.md</code> 与 <code>docs/index.html</code> 中的子命令计数）；<code>tests/docs_cli_drift.rs</code>（在 <code>make test</code> 中运行）还会断言 <code>CONTRIBUTING.md</code>、<code>docs/guide/src/index.md</code> 与 <code>docs/superpowers/plans/linux-server-validation-protocol.md</code> 中的计数。若计数变化，请同步更新所有列出的位置。</li>
+<li>若该命令面向代理，更新 <code>docs/guide/src/SKILL.md</code> 并运行 <code>make sync-skill</code></li>
+<li>若工作流格式发生变化，编辑 <code>docs/schema/oxoflow-v1.schema.json</code>（规范源），将其复制到 <code>crates/oxo-flow-cli/schema/</code>，并运行 <code>cd editors/vscode &amp;&amp; npm run generate</code></li>
 </ol>
 <hr />
 <h2 id="adding-a-new-core-feature">新增核心功能<a class="headerlink" href="#adding-a-new-core-feature" title="Permanent link">#</a></h2>
@@ -5941,6 +6038,7 @@
 <li>更新 <code>lib.rs</code> 导出新公共类型</li>
 <li>在同一文件添加单元测试</li>
 <li>更新 API 文档</li>
+<li>若工作流格式、CLI 行为或被声明的数字发生变化，按<a href="#regenerating-generated-artifacts">重新生成生成产物</a>中的步骤操作并更新 <code>docs/claims.json</code></li>
 </ol>
 <hr />
 <h2 id="testing-guidelines">测试指南<a class="headerlink" href="#testing-guidelines" title="Permanent link">#</a></h2>
@@ -5975,8 +6073,9 @@
 </tbody>
 </table>
 <p>运行全部测试：</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--workspace<span class="w"> </span>--verbose
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>make<span class="w"> </span><span class="nb">test</span>
 </span></code></pre></div>
+<p><code>make test</code> 与 <code>cargo test --workspace</code> 是同一套件，只是将 <code>target/debug</code> 前置到 <code>PATH</code> 并加 <code>--test-threads=1</code>（见<a href="#run-tests">运行测试</a>）。</p>
 <h3 id="parity-contract-tests-testspreview_parityrs">一致性契约测试（<code>tests/preview_parity.rs</code>）<a class="headerlink" href="#parity-contract-tests-testspreview_parityrs" title="Permanent link">#</a></h3>
 <p><code>run</code> 和 <code>dry-run</code> 必须对<strong>将执行什么</strong>达成一致，而不只是 profile 合并。<code>tests/preview_parity.rs</code> 以可执行断言矩阵强制执行：每个场景先用 <code>dry-run --json</code> 预测（解析 <code>checkpoint_preview.plan</code>），再在相同状态上执行真实 <code>run</code>，并断言预测将运行集合等于实际执行规则集合（通过每条规则 shell 追加的执行日志捕获——文件系统事实独立于检查点记账）。</p>
 <p>矩阵覆盖每种失效来源：无检查点的新运行、等大小输入重写（内容哈希路径）、大文件大小变化（元数据路径）、配置键变化、profile 填充差异、<code>when</code> 条件翻转（两个方向）、删除输出、无清单哈希的旧检查点、<code>--target</code> 子集，以及带队列级级联的 <code>--samples</code> 子集。</p>
@@ -5989,12 +6088,13 @@
 <li>简体中文源：<code>docs/guide/src-zh/</code>（从英文源生成；不要手工复制整棵树）</li>
 <li>本地构建：<code>cd docs/guide &amp;&amp; mkdocs serve</code></li>
 <li>中文本地构建：<code>cd docs/guide &amp;&amp; mkdocs serve --config-file mkdocs.zh.yml</code></li>
-<li>翻译维护：<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/guide/i18n/README.md"><code>docs/guide/i18n/README.md</code></a>；<code>make docs-i18n-check</code> 运行单元测试和离线新鲜度门禁</li>
+<li>翻译维护：<a href="https://github.com/Traitome/oxo-flow/blob/main/docs/guide/i18n/README.md"><code>docs/guide/i18n/README.md</code></a>（中文文件，顶部有英文摘要）；<code>make docs-i18n-check</code> 运行单元测试和离线新鲜度门禁。用 <code>python3 -I scripts/translate_docs.py translate --workers 2</code> 重新生成变化页面，或手工撰写译文后用 <code>python3 -I scripts/translate_docs.py record-direct &lt;source-relative paths&gt;</code> 登记</li>
+<li>简要贡献者入口：<a href="https://github.com/Traitome/oxo-flow/blob/main/CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>；评审与决策规则：<a href="https://github.com/Traitome/oxo-flow/blob/main/GOVERNANCE.md"><code>GOVERNANCE.md</code></a>；漏洞报告：<a href="https://github.com/Traitome/oxo-flow/blob/main/SECURITY.md"><code>SECURITY.md</code></a></li>
 <li>API 文档：<code>cargo doc --workspace --open</code></li>
 <li>CLI 行为变化时，更新相应命令参考页</li>
 </ul>
-<p>文档构建是硬门禁（issue #1520 OPT-16）：<code>mkdocs.yml</code> 设置 <code>strict: true</code>，因此相对链接损坏、锚点失效和错误导航条目会使所有地方构建中止——本地、PR CI <code>docs-strict</code> 任务（<code>mkdocs build --strict</code>，使用与 <code>deploy-pages</code> mike 任务相同的固定 <code>docs/guide/requirements.txt</code> 工具链）以及主分支部署本身。Markdown 结构由 <code>make docs-lint</code> 单独门禁（对指南树和根 <code>README.md</code>/<code>ROADMAP.md</code>/<code>AGENTS.md</code> 执行 MD032 + MD056）：合并的 <code>||</code> 表格行会在所有渲染器中静默丢失多余单元格，曾导致整行 ROADMAP 成熟度停止渲染。</p>
-<p>中文文档是完整、独立构建的版本，而非英文构建中的语言插件。初版由 coding agent 直接编写；后续更新可使用 <code>docs/guide/i18n/config.json</code> 中配置的 OpenAI 兼容提供方，且最多使用两个 worker。PR <code>docs-strict</code> 任务构建两种配置；<code>make ci</code> 运行翻译单元测试以及离线源/目标哈希和受保护内容门禁。英文仍是规范来源。修改英文页面的文档 PR 必须同时包含从 <code>python3 -I scripts/translate_docs.py translate --workers 2</code> 重新生成的中文页面和 <code>docs/guide/i18n/state.json</code>，并与同一修改一起审查。发布版本变基是确定性的，不调用模型。部署作业使用 mike <code>--deploy-prefix zh</code>，保留英文 URL，并在 <code>/zh/&lt;version&gt;/</code> 下发布相同版本。</p>
+<p>文档构建是硬门禁（issue #1520 OPT-16）：<code>mkdocs.yml</code> 设置 <code>strict: true</code>，因此相对链接损坏、锚点失效和错误导航条目会使所有地方构建中止——本地、PR CI <code>docs-strict</code> 任务（<code>mkdocs build --strict</code>，使用与 <code>deploy-pages</code> mike 任务相同的固定 <code>docs/guide/requirements.txt</code> 工具链）以及主分支部署本身。Markdown 结构由 <code>make docs-lint</code> 单独门禁（对 <code>docs/guide/src/**/*.md</code>、<code>docs/guide/src-zh/**/*.md</code> 以及根 <code>README.md</code>/<code>ROADMAP.md</code>/<code>AGENTS.md</code>/<code>CONTRIBUTING.md</code> 执行 MD032 + MD056）：合并的 <code>||</code> 表格行会在所有渲染器中静默丢失多余单元格，曾导致整行 ROADMAP 成熟度停止渲染。</p>
+<p>中文文档是完整、独立构建的版本，而非英文构建中的语言插件。初版由 coding agent 直接编写；后续更新可使用 <code>docs/guide/i18n/config.json</code> 中配置的 OpenAI 兼容提供方，且最多使用两个 worker。PR <code>docs-strict</code> 任务构建两种配置；<code>make ci</code> 运行翻译单元测试以及离线源/目标哈希和受保护内容门禁。英文仍是规范来源。修改英文页面的文档 PR 必须同时包含从 <code>python3 -I scripts/translate_docs.py translate --workers 2</code> 重新生成的中文页面和 <code>docs/guide/i18n/state.json</code>——若中文页面为手工撰写，则用 <code>python3 -I scripts/translate_docs.py record-direct &lt;source-relative paths&gt;</code> 重新登记（它会重新校验受保护片段并记录新的目标哈希）——并与同一修改一起审查。<code>docs/guide/i18n/config.json</code> 的 <code>exclude</code> 列表（当前为 <code>development/changelog.md</code>）中的页面没有翻译孪生页。推送到 <code>main</code> 且涉及英文源文的变更也会触发 <code>docs-translate.yml</code> 工作流，它在 <code>codex/chinese-docs-auto</code> 分支上打开刷新 PR。发布版本变基是确定性的，不调用模型。部署作业使用 mike <code>--deploy-prefix zh</code>，保留英文 URL，并在 <code>/zh/&lt;version&gt;/</code> 下发布相同版本。</p>
 <p>中文站点搜索在构建时由 <code>jieba</code> 分词（固定于 <code>docs/guide/requirements.txt</code>）；缺少 <code>jieba</code> 或生成的搜索索引未分词时，<code>hooks/search_guard.py</code> 会使中文构建失败，而不是让 Material 静默降级。同一 hook 还会在两个站点上降低更新日志页的搜索权重（<code>page.meta.search.boost = 0.5</code>，在 Material 建立索引前写入），并在写出的 <code>search_index.json</code> 不再带有该 boost 时使任一构建失败，因为自动生成的更新日志中反复出现的章节标题会压过教程与贡献指南页。配置、实测效果和阈值见 <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/guide/i18n/README.md"><code>docs/guide/i18n/README.md</code></a>。</p>
 <p>页头版本/星标组件在<strong>构建时</strong>从 <code>extra.source</code> 渲染（见 <code>overrides/partials/source.html</code> 和 CI <code>deploy-pages</code> 作业中的 <code>Inject docs source facts</code> 步骤），而不是每位访客在浏览器中访问 <code>api.github.com</code>。CI 作业导出 <code>OXO_FLOW_DOCS_SOURCE_VERSION</code>（mike 正在部署的版本：<code>dev</code> 或发布标签）和 <code>OXO_FLOW_DOCS_SOURCE_STARS</code>（来自已认证 <code>gh api</code> 调用）；<code>mkdocs.yml</code> 通过 <code>!ENV</code> 读取。本地两者默认为空，组件仅显示图标 + 仓库名。</p>
 <hr />
@@ -6048,6 +6148,13 @@
 <p><strong>问题报告</strong>：即使“小”问题也很重要——环境检测失败、错误信息不清、意外调度行为。</p>
 <p><strong>功能需求</strong>：缺少功能？告诉我们什么能改善你的使用场景。</p>
 <h3 id="opening-an-issue">提交 Issue<a class="headerlink" href="#opening-an-issue" title="Permanent link">#</a></h3>
+<p>请通过<a href="https://github.com/Traitome/oxo-flow/issues/new/choose">模板选择器</a>提交 issue——空白 issue 已禁用。模板会预填标题前缀和标签：</p>
+<ul>
+<li><code>[BUG]</code>——错误报告：包含 <code>oxo-flow --version</code>、操作系统、安装方式、最小工作流，以及 <code>oxo-flow validate &lt;workflow&gt;</code> / <code>oxo-flow lint &lt;workflow&gt;</code> 的输出（或诊断码，例如 <code>E005</code>、<code>W029</code>、<code>META-001</code>）</li>
+<li><code>[FEATURE]</code>——功能请求：问题、建议方案与考虑过的替代方案</li>
+<li><code>[Real-World Testing]</code>——来自真实集群、环境和数据集的部署报告（成功或失败）</li>
+<li><code>[RFC]</code>——遵循 <a href="https://github.com/Traitome/oxo-flow/blob/main/GOVERNANCE.md">GOVERNANCE.md</a> 中 RFC 流程的重大变更（新执行后端、破坏性 API 变更、新文件格式）</li>
+</ul>
 <p>报告真实世界测试结果时，请在 issue 标题中使用 <code>[Real-World Testing]</code> 前缀：</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>[Real-World Testing] SLURM GPU job scheduling fails on cluster with multiple partitions
 </span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>[Real-World Testing] Conda environment detection issue with custom channels
@@ -6060,10 +6167,11 @@
 <li>实际发生情况与预期情况</li>
 <li>错误消息或日志（必要时清理敏感信息）</li>
 </ul>
+<p><strong>切勿将安全漏洞作为公开 issue 提交</strong>——请遵循 <a href="https://github.com/Traitome/oxo-flow/blob/main/SECURITY.md">SECURITY.md</a>。</p>
 <p>你的反馈直接影响路线图。感谢你帮助 oxo-flow 变得更好！</p>
 <hr />
 <h2 id="questions">有问题？<a class="headerlink" href="#questions" title="Permanent link">#</a></h2>
-<p>请在 <a href="https://github.com/Traitome/oxo-flow/issues">github.com/Traitome/oxo-flow/issues</a> 提交问题、错误报告或功能需求。</p>
+<p>请通过<a href="https://github.com/Traitome/oxo-flow/issues/new/choose">模板选择器</a>提交错误报告、功能需求、真实世界部署报告和 RFC。使用问题请先查阅<a href="https://traitome.github.io/oxo-flow/dev/">文档</a>或 <a href="https://deepwiki.com/Traitome/oxo-flow">Ask DeepWiki</a>；安全报告请遵循 <a href="https://github.com/Traitome/oxo-flow/blob/main/SECURITY.md">SECURITY.md</a>，绝不进入公开 issue。</p>
 
 
 
