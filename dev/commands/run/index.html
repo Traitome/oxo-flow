@@ -6489,10 +6489,19 @@ cluster paths, including interrupts and terminal-hook counters:</p>
 <p>Human progress and result output on stderr is <strong>not</strong> suppressed — this flag
 appends the summary, it does not switch the run to machine-only mode.</p>
 <p><code>resources</code> lists every benchmarked rule (<code>rule</code>, <code>status</code>,
-<code>wall_time_secs</code>, <code>peak_rss_mb</code>, <code>cpu_seconds</code>, <code>retries</code>) — the same data
-as the report's Benchmarks table; it is empty on aborted paths and on
-cluster runs (use the report's sacct-based Resource Accounting section
-there).</p>
+<code>wall_time_secs</code>, <code>recorded_as</code>, <code>peak_rss_mb</code>, <code>cpu_seconds</code>, <code>retries</code>) —
+the same data as the report's Benchmarks table; it is empty on aborted paths
+and on cluster runs (use the report's sacct-based Resource Accounting section
+there). <code>peak_rss_mb</code> and <code>cpu_seconds</code> are nullable: <code>null</code> means the metric
+was not reported or sampled for that rule — unknown is never zero, so a
+<code>null</code> is not <code>0</code> (a very short local rule the 200 ms sampler never observed
+is the common local case). <code>recorded_as</code> is <code>null</code> for a measured execution
+and <code>"outputs up-to-date"</code> for a synthetic completion whose rule did not run
+in this invocation (its <code>wall_time_secs</code> is a <code>0.0</code> placeholder and both
+sampled metrics are <code>null</code>). This is the same unknown-is-never-zero rule the
+resource ledger applies — see
+<a href="../report/#unknown-is-never-zero"><code>report</code> → Unknown is never zero</a> and
+<a href="../report/#resource-ledger-resource-ledger"><code>report</code> → Resource ledger</a>.</p>
 <p>When the verified-repair loop applied an AI fix and ran its verification
 rerun (see <a href="#ai-error-recovery-ai-recover">AI error recovery</a>), the document
 also carries a <code>repair</code> object (<code>applied</code>, <code>session_id</code>, <code>rerun_attempted</code>,

@@ -6169,7 +6169,9 @@ module system keep the existing unavailable-backend diagnosis.</p>
 </span></code></pre></div>
 <p><code>env check</code> also resolves declared HPC module names through the host module
 system, so a missing module on the target host is reported before a run rather
-than inside the first rule shell.</p>
+than inside the first rule shell. It is a static check: environment creation
+(solver resolution, downloads, and Anaconda Terms of Service acceptance) is
+verified only at run time, by the first <code>run</code>.</p>
 <hr />
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">#</a></h2>
 <table>
@@ -6183,6 +6185,10 @@ than inside the first rule shell.</p>
 <tr>
 <td><code>conda: command not found</code></td>
 <td>Install Miniconda/Miniforge and ensure <code>conda</code> is on your <code>$PATH</code></td>
+</tr>
+<tr>
+<td><code>CondaToSNonInteractiveError</code> / <code>Terms of Service have not been accepted</code> on the first run</td>
+<td>Accept the Anaconda Terms of Service with the two <code>conda tos accept</code> commands (see <a href="../troubleshooting/#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error">troubleshooting</a>), or install Miniforge3 (conda-forge by default, no ToS gate)</td>
 </tr>
 <tr>
 <td>Docker permission denied</td>

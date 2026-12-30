@@ -5540,6 +5540,13 @@
 </span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="nt">dependencies</span><span class="p">:</span>
 </span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.12</span>
 </span></code></pre></div>
+<p>The environment is created on the first <code>run</code> with <code>conda env create -f</code>,
+which always consults the Anaconda default channels. Recent Anaconda conda
+releases (26.1+) refuse that until their Terms of Service are accepted, even
+when the YAML lists only <code>conda-forge</code>; <code>oxo-flow</code> adds a <code>Hint:</code> with the
+accept commands to that failure. Accept the ToS once or use
+Miniforge3 — see <a href="../../how-to/troubleshooting/#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error">Conda environment creation fails with Anaconda Terms
+of Service (ToS) error</a>.</p>
 <h3 id="3-the-scripts">3. The scripts<a class="headerlink" href="#3-the-scripts" title="Permanent link">#</a></h3>
 <p><code>scripts/count_reads.py</code>:</p>
 <div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="ch">#!/usr/bin/env python3</span>

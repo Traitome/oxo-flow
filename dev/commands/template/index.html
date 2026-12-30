@@ -5364,7 +5364,11 @@ nearest stems (<code>did you mean: 06_rnaseq_quantification, 09_single_cell_rnas
 <p>Templates are drawn from the <a href="../../gallery/">Workflow Gallery</a> and range
 from a one-rule hello-world to reference-scale multi-omics pipelines. The
 gallery is embedded in the binary at build time, so it works identically
-whether oxo-flow is installed from a release or run from a source checkout.</p>
+whether oxo-flow is installed from a release or run from a source checkout.
+Like the gallery files, a generated template keeps its teaching comments and
+is not in canonical <code>format</code> form, so <code>oxo-flow format --check</code> reports it as
+needing formatting as generated — format your edited copy once before
+enforcing <code>--check</code> (see <a href="../format/#check-formatting-in-ci"><code>format</code></a>).</p>
 <p>Templates that reference auxiliary files copy them next to the generated
 workflow, so the generated pipeline is immediately complete and runnable.
 This covers report scripts and report templates (<code>09_single_cell_rnaseq</code>,

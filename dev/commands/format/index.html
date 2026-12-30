@@ -5426,7 +5426,9 @@
 
 
 <h1 id="oxo-flow-format"><code>oxo-flow format</code><a class="headerlink" href="#oxo-flow-format" title="Permanent link">#</a></h1>
-<p>Reformat a <code>.oxoflow</code> file into canonical TOML form (in place by default).</p>
+<p>Reformat a <code>.oxoflow</code> file into canonical TOML form (in place by default).
+Formatting re-serializes the parsed configuration: sections and map keys are
+emitted in sorted order and comments are dropped.</p>
 <hr />
 <h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>oxo-flow format [OPTIONS] &lt;WORKFLOW&gt;
@@ -5469,7 +5471,7 @@
 <td><code>--check</code></td>
 <td>—</td>
 <td>—</td>
-<td>Check if the file is already formatted (exit non-zero if not)</td>
+<td>Check if the file is already formatted without writing it (exit 0 if formatted, exit 1 if not)</td>
 </tr>
 <tr>
 <td><code>--verbose</code></td>
@@ -5505,6 +5507,39 @@
 <h3 id="check-formatting-in-ci">Check formatting in CI<a class="headerlink" href="#check-formatting-in-ci" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>oxo-flow<span class="w"> </span>format<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--check
 </span></code></pre></div>
+<p><code>--check</code> parses and formats the workflow in memory and compares the result
+with the file on disk; it writes nothing. A matching file prints
+<code>✓ pipeline.oxoflow is already formatted</code> and exits 0; a file that differs
+prints <code>✗ pipeline.oxoflow needs formatting</code> and exits 1. Leading and
+trailing whitespace of the file is ignored by the comparison.</p>
+<p>Formatting is a full re-serialization from the parsed configuration, not a
+whitespace-only pass:</p>
+<ul>
+<li>Top-level sections are emitted in <strong>alphabetical</strong> order — <code>[config]</code> and
+  <code>[defaults]</code> come first, <code>[[rules]]</code> comes before <code>[workflow]</code> — and keys
+  inside map-backed sections (<code>[config]</code>, <code>[metadata]</code>, include <code>params</code>,
+  <code>envvars</code>, <code>[rules.resources]</code>, rule fields, …) are sorted alphabetically.</li>
+<li>Every comment is dropped: standalone comments, comments inside tables, and
+  trailing comments on a value. A <code>#</code> inside a quoted string is data and is
+  preserved.</li>
+<li>Inline tables can be re-emitted as sub-tables (<code>envvars = { GREETING = "…" }</code>
+  becomes <code>[rules.envvars]</code>; a declarative <code>[config]</code> entry becomes a
+  <code>[config.some_key]</code> sub-table), and quoting and indentation are normalized.
+  See <a href="#notes">Notes</a> for the round-trip rules (<code>[config]</code> declarations,
+  engine-injected keys).</li>
+</ul>
+<p>The shipped teaching files are intentionally <strong>not</strong> canonical:
+<code>oxo-flow init</code> scaffolds, every built-in
+<a href="../template/">oxo-flow template</a> output, and every
+<code>examples/gallery/*.oxoflow</code> file keep <code>[workflow]</code> first and carry
+explanatory comments, so <code>--check</code> reports them as needing formatting as
+shipped. That is expected, not a workflow error. Running <code>format</code> in place
+on one removes its comments; use <code>-o</code> to write a canonical copy and leave
+the teaching file intact.</p>
+<p>Adopt <code>--check</code> for workflows your project owns: run
+<code>oxo-flow format pipeline.oxoflow</code> once, commit the canonical result, then
+enforce <code>--check</code> in CI. Do not enable <code>--check</code> on a fresh <code>init</code> scaffold
+or on template/gallery files unless you have formatted them first.</p>
 <hr />
 <h2 id="output">Output<a class="headerlink" href="#output" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>[[rules]]
@@ -5520,10 +5555,11 @@
 <hr />
 <h2 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">#</a></h2>
 <ul>
-<li>The formatter ensures consistent indentation and key ordering: map-backed
-  sections (<code>[config]</code>, <code>[metadata]</code>, include <code>params</code>, …) are emitted with
-  keys in <strong>sorted</strong> order, so the same file always formats to the same
-  bytes — the property <code>--check</code> relies on</li>
+<li>The formatter ensures consistent indentation and key ordering: top-level
+  sections and map-backed sections (<code>[config]</code>, <code>[metadata]</code>, include
+  <code>params</code>, …) are emitted with keys in <strong>sorted</strong> order (<code>[[rules]]</code> before
+  <code>[workflow]</code>), so the same file always formats to the same bytes — the
+  property <code>--check</code> relies on</li>
 <li>Internal parse state is never emitted: declarative <code>[config]</code> entries
   (<code>key = { default = …, required = true, sensitive = true, … }</code>) roundtrip
   as declarations with every field preserved (<code>default</code>, <code>required</code>, <code>help</code>,
@@ -5543,8 +5579,15 @@
   emitted either — only inline <code>[metadata.&lt;id&gt;]</code> rows are. User-declared
   values (for example an authored <code>samples_list = "manual"</code>) are preserved
   verbatim</li>
-<li>Using <code>--check</code> is recommended for CI/CD pipelines to enforce style consistency</li>
-<li>The file is re-serialized from the parsed configuration, so comments are not preserved</li>
+<li><code>--check</code> is recommended for CI/CD pipelines <strong>on a project's own
+  canonical files</strong>: format them once, commit, then check them. It is not a
+  check for the shipped teaching files (<code>init</code> scaffold, templates, gallery
+  examples), which fail it by design — see
+  <a href="#check-formatting-in-ci">Check formatting in CI</a></li>
+<li>The file is re-serialized from the parsed configuration, so comments are
+  not preserved: standalone, inside-table, and trailing comments are all
+  dropped (a <code>#</code> inside a quoted string is data). Inline tables may be
+  emitted as sub-tables, and quoting/indentation are normalized.</li>
 </ul>
 
 

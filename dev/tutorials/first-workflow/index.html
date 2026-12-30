@@ -5481,10 +5481,19 @@ different specs never share one.</p>
 <p>Check readiness before running with <code>oxo-flow env check qc-pipeline.oxoflow</code>:
 it resolves each rule's backend on this host and prints one line per rule,
 for example <code>✓ fastqc_raw (conda)</code>. It exits <code>1</code> when a backend is
-unavailable (for example <code>✗ fastqc_raw — environment error (conda): conda is not installed or not in PATH</code>), and it reports readiness only — the
-environment is created by <code>run</code>, not by <code>env check</code> or <code>validate</code>. See
-<a href="../../reference/environment-system/#validation">Environment System</a> for the
-exact setup and resolution rules.</p>
+unavailable (for example <code>✗ fastqc_raw — environment error (conda): conda is not installed or not in PATH</code>), and it reports readiness only — it is a
+static check, so environment creation (solver resolution, downloads, and
+Anaconda Terms of Service acceptance) is verified only at run time, by the
+first <code>run</code>; not by <code>env check</code> or <code>validate</code>.</p>
+<p>A YAML environment is created with <code>conda env create -f</code>, which consults
+the Anaconda default channels; recent Anaconda conda releases (26.1+)
+refuse that until their Terms of Service are accepted, so the first run
+can fail with <code>CondaToSNonInteractiveError</code> even when the YAML lists only
+<code>conda-forge</code>. Accept the ToS once or use Miniforge3 (recommended
+above) — see <a href="../../how-to/troubleshooting/#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error">Conda environment creation fails with Anaconda Terms of
+Service (ToS) error</a>.
+See <a href="../../reference/environment-system/#validation">Environment System</a>
+for the exact setup and resolution rules.</p>
 </div>
 <hr />
 <h2 id="3-write-the-workflow">3. Write the workflow<a class="headerlink" href="#3-write-the-workflow" title="Permanent link">#</a></h2>

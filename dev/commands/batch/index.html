@@ -5701,8 +5701,8 @@
 </tr>
 <tr>
 <td><code>{dir}</code></td>
-<td><code>data/</code></td>
-<td>Directory</td>
+<td><code>data</code></td>
+<td>Parent directory (no trailing slash; <code>.</code> for a bare filename)</td>
 </tr>
 <tr>
 <td><code>{stem}</code></td>
@@ -5795,6 +5795,7 @@ way, so redirecting stdout always yields pure JSON:</p>
 <li>Input file format: one item per line, blank lines and <code>#</code> comments ignored</li>
 <li>When no items provided and stdin has data, reads from pipe</li>
 <li><code>{}</code> is rush-compatible shorthand for <code>{item}</code></li>
+<li><code>{dir}</code> is the item's parent directory as written, with no trailing slash: <code>data/s1.bam</code> → <code>data</code>, <code>./data/s1.bam</code> → <code>./data</code>, <code>sub/a.txt</code> → <code>sub</code>, and a bare filename (<code>s1.bam</code>) → <code>.</code></li>
 <li>Environment spec format: <code>conda: env.yaml</code>, <code>mamba: env.yaml</code>, <code>docker: image:tag</code>, or <code>singularity: image.sif</code> (a bare <code>-e &lt;name&gt;</code> selects a conda environment by name)</li>
 <li>In dry-run, the human-readable preview goes to stderr; with
   <code>--json-output</code>/<code>--json</code> the same preview is emitted as JSON on stdout</li>

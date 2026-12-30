@@ -5636,6 +5636,7 @@ only on an interactive terminal and is suppressed by <code>--quiet</code>.</p>
 <li>If the workflow file already exists, oxo-flow refuses to run unless <code>--force</code> is given — a re-init can never silently destroy manual edits. With <code>--force</code> (or a fresh directory), the scaffold is regenerated; every other starter file (<code>envs/example.yaml</code>, <code>scripts/example.sh</code>, <code>data/input.txt</code>, <code>.gitignore</code>) is only written when absent, so existing files are always kept</li>
 <li><code>--agent</code> follows the same rule: the three agent docs are only written when absent, so a re-init never overwrites a project owner's <code>AGENTS.md</code> edits (refresh explicitly with <code>oxo-flow agent-docs --force</code>)</li>
 <li>The generated <code>.gitignore</code> includes common bioinformatics file types and oxo-flow internal directories</li>
+<li>The scaffold is a commented teaching file and is intentionally not in canonical <code>format</code> form: <code>[workflow]</code> comes first and the comments document the template variables and the optional second rule, so <code>oxo-flow format --check</code> reports it as needing formatting as generated. Formatting it in place drops those comments and sorts sections; format it once when you adopt the workflow as your own, then enforce <code>--check</code> (see <a href="../format/#check-formatting-in-ci"><code>format</code></a>)</li>
 </ul>
 
 

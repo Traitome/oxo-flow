@@ -5688,8 +5688,13 @@
 </span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>  ✓ align (docker)
 </span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>  ✓ call_variants (conda)
 </span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>  ✓ plot_results (venv)
+</span><span id="__span-17-6"><a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>Note: env check is a static check — it verifies backend availability and declared spec files, not environment creation; creation (solver resolution, downloads, and Anaconda Terms of Service acceptance) is verified only at run time, by the first run.
 </span></code></pre></div>
-<p>Like <code>env list</code>, all output goes to stderr.</p>
+<p>Like <code>env list</code>, all output goes to stderr. The check is static: it reports
+readiness, not that environment creation will succeed — solver, network, and
+Anaconda Terms of Service failures surface on the first <code>run</code> (see <a href="../../how-to/troubleshooting/#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error">Conda
+environment creation fails with Anaconda Terms of Service (ToS)
+error</a>).</p>
 <hr />
 <h2 id="next-steps">Next Steps<a class="headerlink" href="#next-steps" title="Permanent link">#</a></h2>
 <ul>

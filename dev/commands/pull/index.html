@@ -3318,6 +3318,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Options">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#output-path-and-bundle-extension" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output path and bundle extension
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5311,6 +5328,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Options">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#output-path-and-bundle-extension" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output path and bundle extension
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5553,10 +5587,18 @@ Every failure is reported with a pointer to the
 <tr>
 <td><code>--output</code></td>
 <td><code>-o</code></td>
-<td>Output path for the downloaded bundle / clone directory (default: derived from URL)</td>
+<td>Output path for the downloaded bundle / clone directory (default: derived from URL). See <a href="#output-path-and-bundle-extension">Output path and bundle extension</a></td>
 </tr>
 </tbody>
 </table>
+<h3 id="output-path-and-bundle-extension">Output path and bundle extension<a class="headerlink" href="#output-path-and-bundle-extension" title="Permanent link">#</a></h3>
+<p>In bundle mode, <code>-o</code> accepts a path with or without a bundle extension:</p>
+<ul>
+<li>A recognized bundle extension (<code>.tar.zst</code>, <code>.tar.gz</code>, <code>.tgz</code>) is honored as given, and the downloaded payload must match it: a gzip bundle saved as <code>.tar.zst</code> (or a zstd bundle saved as <code>.tar.gz</code>) fails with an extension-mismatch error before any file is written.</li>
+<li>A path without a recognized extension gets the extension matching the downloaded payload appended — <code>-o mybundle</code> is saved as <code>mybundle.tar.zst</code> for a zstd bundle or <code>mybundle.tar.gz</code> for a gzip bundle — and the final path is reported in the <code>✓ Pulled and verified</code> line.</li>
+<li>A payload that is neither zstd nor gzip (magic <code>28 B5 2F FD</code> / <code>1F 8B</code>) fails with an actionable error naming the expected formats, and no output file is left behind.</li>
+</ul>
+<p>When <code>-o</code> is omitted, the name derived from the URL takes the extension matching the downloaded payload in the same way.</p>
 <h2 id="examples">Examples<a class="headerlink" href="#examples" title="Permanent link">#</a></h2>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Pull from a GitHub release (bundle mode)</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:WangLabCSU/oxo-flow-circrna@v0.38.1
@@ -5570,13 +5612,17 @@ Every failure is reported with a pointer to the
 </span><span id="__span-1-10"><a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="c1"># Pull to a custom path</span>
 </span><span id="__span-1-11"><a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:user/repo@v2<span class="w"> </span>-o<span class="w"> </span>my-pipeline.tar.zst
 </span><span id="__span-1-12"><a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a>
-</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="c1"># Pull and execute in one step (bundle)</span>
-</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:user/repo@v1<span class="w"> </span>-o<span class="w"> </span>repo-bundle.tar.zst<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>oxo-flow<span class="w"> </span>run<span class="w"> </span>--bundle<span class="w"> </span>repo-bundle.tar.zst<span class="w"> </span>-j<span class="w"> </span><span class="m">16</span><span class="w"> </span>--yes
-</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a>
-</span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="c1"># Repository mode — no bundle required: clone + auto-discover the workflow</span>
-</span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:WangLabCSU/oxo-flow-circrna
-</span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a><span class="c1"># ✓ Cloned into ./oxo-flow-circrna (workflow: main.oxoflow, 12 rules)</span>
-</span><span id="__span-1-19"><a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a><span class="c1">#   Run with: oxo-flow run ./oxo-flow-circrna/main.oxoflow</span>
+</span><span id="__span-1-13"><a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="c1"># -o without a bundle extension: the extension is appended from the payload format</span>
+</span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:user/repo@v2<span class="w"> </span>-o<span class="w"> </span>my-pipeline
+</span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="c1"># ✓ Pulled and verified my-pipeline.tar.zst (501 B)</span>
+</span><span id="__span-1-16"><a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>
+</span><span id="__span-1-17"><a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="c1"># Pull and execute in one step (bundle)</span>
+</span><span id="__span-1-18"><a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:user/repo@v1<span class="w"> </span>-o<span class="w"> </span>repo-bundle.tar.zst<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>oxo-flow<span class="w"> </span>run<span class="w"> </span>--bundle<span class="w"> </span>repo-bundle.tar.zst<span class="w"> </span>-j<span class="w"> </span><span class="m">16</span><span class="w"> </span>--yes
+</span><span id="__span-1-19"><a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a>
+</span><span id="__span-1-20"><a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a><span class="c1"># Repository mode — no bundle required: clone + auto-discover the workflow</span>
+</span><span id="__span-1-21"><a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a>oxo-flow<span class="w"> </span>pull<span class="w"> </span>gh:WangLabCSU/oxo-flow-circrna
+</span><span id="__span-1-22"><a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a><span class="c1"># ✓ Cloned into ./oxo-flow-circrna (workflow: main.oxoflow, 12 rules)</span>
+</span><span id="__span-1-23"><a id="__codelineno-1-23" name="__codelineno-1-23" href="#__codelineno-1-23"></a><span class="c1">#   Run with: oxo-flow run ./oxo-flow-circrna/main.oxoflow</span>
 </span></code></pre></div>
 <h3 id="publishing-with-format-selection">Publishing with Format Selection<a class="headerlink" href="#publishing-with-format-selection" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Publish with zstd compression (default, smaller files)</span>
@@ -5588,7 +5634,10 @@ Every failure is reported with a pointer to the
 <h2 id="verification">Verification<a class="headerlink" href="#verification" title="Permanent link">#</a></h2>
 <p>Every downloaded bundle is verified against its <code>manifest.json</code> before being
 saved. If any file's SHA-256 checksum doesn't match the manifest, the download
-is rejected with a clear error message showing which file failed.</p>
+is rejected with a clear error message showing which file failed. The archive's
+magic bytes must also agree with its file extension — a contradicting extension
+is rejected before any file is written (see
+<a href="#output-path-and-bundle-extension">Output path and bundle extension</a>).</p>
 <p>Bundle extraction uses the same validated archive reader as Web remote result
 pulls: absolute/<code>..</code> member paths and absolute/<code>..</code> symlink or hard-link
 targets are rejected by name with the policy and remediation, while relative

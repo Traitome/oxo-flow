@@ -2009,6 +2009,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conda environment creation fails with Anaconda Terms of Service (ToS) error
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#docker-image-not-found" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5831,6 +5842,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Conda environment creation fails with Anaconda Terms of Service (ToS) error
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#docker-image-not-found" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6356,6 +6378,45 @@ fixes one root cause per entry.</p>
 <li>Check for network connectivity (package downloads)</li>
 <li>Try creating the environment manually: <code>conda env create -f envs/tool.yaml</code></li>
 </ol>
+<h3 id="conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error">Conda environment creation fails with Anaconda Terms of Service (ToS) error<a class="headerlink" href="#conda-environment-creation-fails-with-anaconda-terms-of-service-tos-error" title="Permanent link">#</a></h3>
+<p><strong>Symptom</strong>: the first <code>run</code> that creates a YAML-backed conda environment
+fails during setup with conda's Terms of Service refusal (the same block
+appears twice in the setup output):</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>CondaToSNonInteractiveError: Terms of Service have not been accepted for the following channels. Please accept or remove them before proceeding:
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>    - https://repo.anaconda.com/pkgs/main
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    - https://repo.anaconda.com/pkgs/r
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>To accept these channels' Terms of Service, run the following commands:
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>    conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+</span></code></pre></div>
+<p>oxo-flow adds a <code>Hint:</code> line to the error with the same two commands and the
+alternative below. Note that <code>oxo-flow env check</code> reports the rule as ready
+before this: the check is static, and environment creation — including ToS
+acceptance, solver resolution, and downloads — is verified only at run time.</p>
+<p><strong>Cause</strong>: recent Anaconda <code>conda</code> releases (26.1+ tested) refuse to use
+their default channels (<code>https://repo.anaconda.com/pkgs/main</code> and
+<code>https://repo.anaconda.com/pkgs/r</code>) until you accept their Terms of Service.
+<code>conda env create -f &lt;yaml&gt;</code> always consults those defaults and has no
+<code>--override-channels</code> option, so it hits the gate even when the YAML lists
+only <code>conda-forge</code> (or <code>nodefaults</code>, or <code>CONDARC</code>/<code>CONDA_CHANNELS</code> pin
+<code>conda-forge</code>). oxo-flow's inline package form (<code>conda = "bioconda::fastp=1.3.6"</code>)
+passes <code>--override-channels</code> and is not affected.</p>
+<p><strong>Solution</strong> (either one):</p>
+<ol>
+<li>
+<p>Accept the Terms of Service once on this machine, then re-run:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>conda<span class="w"> </span>tos<span class="w"> </span>accept<span class="w"> </span>--override-channels<span class="w"> </span>--channel<span class="w"> </span>https://repo.anaconda.com/pkgs/main
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>conda<span class="w"> </span>tos<span class="w"> </span>accept<span class="w"> </span>--override-channels<span class="w"> </span>--channel<span class="w"> </span>https://repo.anaconda.com/pkgs/r
+</span></code></pre></div>
+</li>
+<li>
+<p>Install <a href="https://github.com/conda-forge/miniforge#miniforge3">Miniforge3</a>,
+   whose conda uses <code>conda-forge</code> by default and does not require Anaconda's
+   ToS, and make sure its <code>conda</code>/<code>mamba</code> is first on <code>PATH</code>. This is also
+   the recommended setup in the <a href="../../tutorials/first-workflow/#prerequisites">first-workflow tutorial</a>.</p>
+</li>
+</ol>
 <h3 id="docker-image-not-found">Docker image not found<a class="headerlink" href="#docker-image-not-found" title="Permanent link">#</a></h3>
 <p><strong>Symptom</strong>: <code>environment error (docker): ...</code></p>
 <p><strong>Solution</strong>:</p>
@@ -6368,8 +6429,8 @@ fixes one root cause per entry.</p>
 <p><strong>Symptom</strong>: Module load errors when using <code>modules</code> in environment spec</p>
 <p><strong>Solution</strong>: Verify that the module system is available on your HPC node
 and that the specified module names and versions are correct:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>module<span class="w"> </span>avail<span class="w"> </span>gcc
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>module<span class="w"> </span>avail<span class="w"> </span>cuda
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>module<span class="w"> </span>avail<span class="w"> </span>gcc
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>module<span class="w"> </span>avail<span class="w"> </span>cuda
 </span></code></pre></div>
 <h2 id="dag-issues">DAG Issues<a class="headerlink" href="#dag-issues" title="Permanent link">#</a></h2>
 <h3 id="cycle-detected">Cycle detected<a class="headerlink" href="#cycle-detected" title="Permanent link">#</a></h3>
@@ -6421,8 +6482,8 @@ Companion index files that tools auto-derive from a linked file's path
 <h3 id="rule-not-found">Rule not found<a class="headerlink" href="#rule-not-found" title="Permanent link">#</a></h3>
 <p><strong>Symptom</strong>: <code>rule not found: 'algn'</code> with a list of available rule names</p>
 <p><strong>Solution</strong>: The target name passed to <code>-t</code> or referenced in <code>depends_on</code> doesn't match any rule. oxo-flow supports <strong>prefix matching</strong> — try a shorter prefix:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Instead of guessing the exact name</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-t<span class="w"> </span>align<span class="w">  </span><span class="c1"># matches "align_reads", "align_bwa", etc.</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># Instead of guessing the exact name</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>-t<span class="w"> </span>align<span class="w">  </span><span class="c1"># matches "align_reads", "align_bwa", etc.</span>
 </span></code></pre></div>
 <p>Use <code>oxo-flow graph workflow.oxoflow</code> to see all rule names.</p>
 <h3 id="rules-not-running-in-parallel">Rules not running in parallel<a class="headerlink" href="#rules-not-running-in-parallel" title="Permanent link">#</a></h3>
@@ -6440,28 +6501,28 @@ Companion index files that tools auto-derive from a linked file's path
 <h3 id="output-collisions-silent-overwrite">Output collisions (silent overwrite)<a class="headerlink" href="#output-collisions-silent-overwrite" title="Permanent link">#</a></h3>
 <p><strong>Symptom</strong>: Two rules declare outputs that resolve to the same file — e.g. both write <code>variants/sample.vcf</code> (possibly via differently-named wildcards like <code>{smp}</code> and <code>{sample}</code> over the same directory). <code>validate</code>, <code>graph</code>, and <code>run</code> all pass — the run reports success, but <strong>the second rule to finish overwrote the first rule's output</strong>, and downstream rules consumed the wrong file.</p>
 <p><strong>Detection</strong>: The engine treats multi-producer outputs as legitimate (shared staging directories, multi-tool fan-ins), so it does not refuse to run. <code>oxo-flow lint</code> flags every colliding pair instead:</p>
-<div class="language-console highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="gp">$ </span>oxo-flow<span class="w"> </span>lint<span class="w"> </span>pipeline.oxoflow
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="go">  warning [W033]: output collision: rules 'caller_a' ('variants/{smp}.vcf') and 'caller_b' ('variants/{sample}.vcf') write the same path</span>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="go">    hint: if both rules must stay, gate one with `when` (the intended-writer idiom) or route one to a distinct output directory</span>
+<div class="language-console highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="gp">$ </span>oxo-flow<span class="w"> </span>lint<span class="w"> </span>pipeline.oxoflow
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="go">  warning [W033]: output collision: rules 'caller_a' ('variants/{smp}.vcf') and 'caller_b' ('variants/{sample}.vcf') write the same path</span>
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="go">    hint: if both rules must stay, gate one with `when` (the intended-writer idiom) or route one to a distinct output directory</span>
 </span></code></pre></div>
 <p><strong>Solution</strong>: Give each rule distinct output directories — or, when the two rules are alternative writers that must never both run (e.g. WGS vs WES mode), gate them with mutually exclusive <code>when</code> conditions:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># Before (collision — lint reports W033)</span>
-</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="k">[[rules]]</span>
-</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_a"</span>
-</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/{sample}.vcf"</span><span class="p">]</span>
-</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>
-</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="k">[[rules]]</span>
-</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_b"</span>
-</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ❌ Same path!</span>
-</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a>
-</span><span id="__span-8-10"><a id="__codelineno-8-10" name="__codelineno-8-10" href="#__codelineno-8-10"></a><span class="c1"># After (fixed — unique directories)</span>
-</span><span id="__span-8-11"><a id="__codelineno-8-11" name="__codelineno-8-11" href="#__codelineno-8-11"></a><span class="k">[[rules]]</span>
-</span><span id="__span-8-12"><a id="__codelineno-8-12" name="__codelineno-8-12" href="#__codelineno-8-12"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_a"</span>
-</span><span id="__span-8-13"><a id="__codelineno-8-13" name="__codelineno-8-13" href="#__codelineno-8-13"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/caller_a/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ✅ Unique path</span>
-</span><span id="__span-8-14"><a id="__codelineno-8-14" name="__codelineno-8-14" href="#__codelineno-8-14"></a>
-</span><span id="__span-8-15"><a id="__codelineno-8-15" name="__codelineno-8-15" href="#__codelineno-8-15"></a><span class="k">[[rules]]</span>
-</span><span id="__span-8-16"><a id="__codelineno-8-16" name="__codelineno-8-16" href="#__codelineno-8-16"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_b"</span>
-</span><span id="__span-8-17"><a id="__codelineno-8-17" name="__codelineno-8-17" href="#__codelineno-8-17"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/caller_b/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ✅ Unique path</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="c1"># Before (collision — lint reports W033)</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="k">[[rules]]</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_a"</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/{sample}.vcf"</span><span class="p">]</span>
+</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>
+</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="k">[[rules]]</span>
+</span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_b"</span>
+</span><span id="__span-10-8"><a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ❌ Same path!</span>
+</span><span id="__span-10-9"><a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>
+</span><span id="__span-10-10"><a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="c1"># After (fixed — unique directories)</span>
+</span><span id="__span-10-11"><a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="k">[[rules]]</span>
+</span><span id="__span-10-12"><a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_a"</span>
+</span><span id="__span-10-13"><a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/caller_a/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ✅ Unique path</span>
+</span><span id="__span-10-14"><a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a>
+</span><span id="__span-10-15"><a id="__codelineno-10-15" name="__codelineno-10-15" href="#__codelineno-10-15"></a><span class="k">[[rules]]</span>
+</span><span id="__span-10-16"><a id="__codelineno-10-16" name="__codelineno-10-16" href="#__codelineno-10-16"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"caller_b"</span>
+</span><span id="__span-10-17"><a id="__codelineno-10-17" name="__codelineno-10-17" href="#__codelineno-10-17"></a><span class="n">output</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"variants/caller_b/{sample}.vcf"</span><span class="p">]</span><span class="w">  </span><span class="c1"># ✅ Unique path</span>
 </span></code></pre></div>
 <p>Alternative writers that must never both run can share a path safely when
 gated with mutually exclusive <code>when</code> conditions (see the
@@ -6490,24 +6551,24 @@ instead. Check:</p>
 <h3 id="resource-budget-exceeded">Resource budget exceeded<a class="headerlink" href="#resource-budget-exceeded" title="Permanent link">#</a></h3>
 <p><strong>Symptom</strong>: <code>rule 'bwa_align' requires 64 threads but --max-threads caps the run at 32</code></p>
 <p><strong>Solution</strong>: The pre-flight budget check caught a rule whose requirements exceed the explicit limits. Either:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="c1"># Increase the budget</span>
-</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--max-threads<span class="w"> </span><span class="m">64</span>
-</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
-</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="c1"># Or reduce the rule's requirement in the .oxoflow file</span>
-</span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="o">[</span>rules.resources<span class="o">]</span>
-</span><span id="__span-9-6"><a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a><span class="nv">threads</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">32</span>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="c1"># Increase the budget</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>pipeline.oxoflow<span class="w"> </span>--max-threads<span class="w"> </span><span class="m">64</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="c1"># Or reduce the rule's requirement in the .oxoflow file</span>
+</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="o">[</span>rules.resources<span class="o">]</span>
+</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="nv">threads</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">32</span>
 </span></code></pre></div>
 <p>Note: This check only fires when <code>--max-threads</code>/<code>--max-memory</code> are explicitly set on the CLI. Auto-detected system resources don't trigger budget failures (only warnings).</p>
 <h2 id="checkpoint-and-resume">Checkpoint and Resume<a class="headerlink" href="#checkpoint-and-resume" title="Permanent link">#</a></h2>
 <h3 id="resuming-a-failed-workflow">Resuming a failed workflow<a class="headerlink" href="#resuming-a-failed-workflow" title="Permanent link">#</a></h3>
 <p>After fixing the cause of a failure, re-run the same workflow. oxo-flow will
 check checkpoints and skip already-completed rules:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow
 </span></code></pre></div>
 <h3 id="clearing-checkpoint-state">Clearing checkpoint state<a class="headerlink" href="#clearing-checkpoint-state" title="Permanent link">#</a></h3>
 <p>To force a full re-run, delete the checkpoint file:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>rm<span class="w"> </span>-rf<span class="w"> </span>.oxo-flow/checkpoint.json
-</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>rm<span class="w"> </span>-rf<span class="w"> </span>.oxo-flow/checkpoint.json
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow
 </span></code></pre></div>
 <h3 id="changed-inputs-rebuild-automatically">Changed inputs rebuild automatically<a class="headerlink" href="#changed-inputs-rebuild-automatically" title="Permanent link">#</a></h3>
 <p>Re-running does not blindly reuse completed rules: the checkpoint records the
@@ -6527,7 +6588,7 @@ much completed work stays protected.</p>
 <ol>
 <li>
 <p><strong>Increase parallelism</strong>: Use <code>-j</code> to run more jobs concurrently:
-   <div class="language-bash highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow<span class="w"> </span>-j<span class="w"> </span><span class="m">8</span>
+   <div class="language-bash highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>oxo-flow<span class="w"> </span>run<span class="w"> </span>workflow.oxoflow<span class="w"> </span>-j<span class="w"> </span><span class="m">8</span>
 </span></code></pre></div></p>
 </li>
 <li>
@@ -6564,8 +6625,8 @@ much completed work stays protected.</p>
 <p>We particularly value feedback from real-world deployments. If you encounter
 issues in your actual bioinformatics workflows (as opposed to test examples),
 please use the <code>[Real-World Testing]</code> prefix in your issue title:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>[Real-World Testing] SLURM GPU job scheduling fails on cluster with multiple partitions
-</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>[Real-World Testing] Conda environment detection issue with custom channels
+<div class="language-text highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>[Real-World Testing] SLURM GPU job scheduling fails on cluster with multiple partitions
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>[Real-World Testing] Conda environment detection issue with custom channels
 </span></code></pre></div>
 <p>Include details about your cluster type, oxo-flow version, and a description
 of what happened versus what you expected. See our

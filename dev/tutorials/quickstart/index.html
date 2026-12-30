@@ -5527,6 +5527,7 @@
 <li><strong>transform</strong> — converts the file to uppercase (depends on <code>create_data</code>'s output)</li>
 </ol>
 <p>oxo-flow infers the dependency automatically because <code>transform</code>'s input matches <code>create_data</code>'s output.</p>
+<p>This hand-written version follows the teaching order (<code>[workflow]</code> first). <code>oxo-flow format</code> emits the canonical form instead — sections sorted alphabetically (<code>[[rules]]</code> before <code>[workflow]</code>) with comments dropped — so <code>oxo-flow format --check</code> reports the file as needing formatting until you format it once (see <a href="../../commands/format/#check-formatting-in-ci"><code>format</code></a>).</p>
 <div class="admonition tip">
 <p class="admonition-title">Output directories are created automatically</p>
 <p>oxo-flow creates parent directories for every declared <code>output</code> before running the rule — no <code>mkdir -p</code> needed in your shell commands. The <code>data/</code> and <code>results/</code> directories are created by the engine if they are missing.</p>
