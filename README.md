@@ -505,17 +505,17 @@ production-parity evidence.
 # Build all workspace crates
 cargo build --workspace
 
-# Run all tests (unit + integration)
-cargo test --workspace
+# Run all tests (unit + integration): target/debug on PATH, single-threaded
+make test
 
-# Run the full CI suite (fmt + clippy + unwrap-tripwire + build + test + schema-drift + skill-drift + version-check + audit + deny + aws-legacy-tripwire + issue-id-tripwire + npmmirror-tripwire + truthset-stamp + claims-check + docs-diagrams-check + secrets + docs + docs-lint + frontend-lint + eval-tests + eval-lint + provenance-check + reports-regen + bench-docs-check + extension-test)
+# Run the full local CI suite — the ci target in the Makefile is the single
+# source of truth for the gate list (27 gates)
 make ci
 
 # Individual CI steps
 cargo fmt -- --check                             # Check formatting
 cargo clippy --workspace --all-targets -- -D warnings  # Lint (zero warnings)
 cargo build --workspace                          # Compile
-cargo test --workspace                           # Test
 
 # Format code
 cargo fmt
@@ -559,11 +559,12 @@ The **web interface** (`oxo-flow-web`) is available under a **dual license**: fr
 
 Contributions are welcome! Please see:
 
-- [CONTRIBUTING.md](CONTRIBUTING.md) — Contribution guidelines
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Contribution guidelines (short entry point)
+- [Full contributing guide](https://traitome.github.io/oxo-flow/latest/development/contributing/) — prerequisites, test suites, generated-artifact commands, and the documentation pipeline
 - [ROADMAP.md](ROADMAP.md) — Project roadmap and areas where help is needed
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Community standards
-- [GOVERNANCE.md](GOVERNANCE.md) — Project governance and decision-making
-- [SECURITY.md](SECURITY.md) — Security vulnerability reporting
+- [GOVERNANCE.md](GOVERNANCE.md) — Project governance, review expectations, and decision-making
+- [SECURITY.md](SECURITY.md) — Security vulnerability reporting (never in a public issue)
 
 Before submitting a PR, ensure all checks pass:
 
@@ -581,14 +582,17 @@ If you use oxo-flow in academic research, please cite:
 
 ## Community
 
-- **Bug reports** — [GitHub Issues](https://github.com/Traitome/oxo-flow/issues) (use [bug report template](.github/ISSUE_TEMPLATE/bug_report.md))
-- **Feature requests** — [GitHub Issues](https://github.com/Traitome/oxo-flow/issues) (use [feature request template](.github/ISSUE_TEMPLATE/feature_request.md))
+- **Bug reports** — [GitHub Issues](https://github.com/Traitome/oxo-flow/issues/new/choose) (use the [bug report template](.github/ISSUE_TEMPLATE/bug_report.md))
+- **Feature requests** — [GitHub Issues](https://github.com/Traitome/oxo-flow/issues/new/choose) (use the [feature request template](.github/ISSUE_TEMPLATE/feature_request.md))
+- **Real-world deployment reports** — [GitHub Issues](https://github.com/Traitome/oxo-flow/issues/new/choose) (use the [real-world testing template](.github/ISSUE_TEMPLATE/real_world_testing.md))
+- **RFCs / major changes** — [GitHub Issues](https://github.com/Traitome/oxo-flow/issues/new/choose) (use the [RFC template](.github/ISSUE_TEMPLATE/rfc.md))
 - **Documentation** — [traitome.github.io/oxo-flow/latest/](https://traitome.github.io/oxo-flow/latest/)
 - **Questions** — [Ask DeepWiki](https://deepwiki.com/Traitome/oxo-flow)
+- **Security vulnerabilities** — follow [SECURITY.md](SECURITY.md); do not open a public issue
 
 ### 🧪 Real-World Feedback
 
-oxo-flow aims to work reliably across diverse computing environments — laptops, HPC clusters, GPU nodes. We cannot replicate every deployment scenario in CI. If you use oxo-flow, please share your experience (success or failure) as a [GitHub Issue](https://github.com/Traitome/oxo-flow/issues) with the prefix `[Real-World Testing]`. Your feedback directly shapes our priorities.
+oxo-flow aims to work reliably across diverse computing environments — laptops, HPC clusters, GPU nodes. We cannot replicate every deployment scenario in CI. If you use oxo-flow, please share your experience (success or failure) through the [real-world testing template](https://github.com/Traitome/oxo-flow/issues/new/choose) (its title starts with `[Real-World Testing]`). Your feedback directly shapes our priorities.
 
 ## Additional Resources
 
@@ -617,4 +621,4 @@ Thanks goes to these wonderful people:
 <a href="https://github.com/andrewbudge"><img src="https://github.com/andrewbudge.png" width="50" height="50" alt="Andrew Budge" title="Andrew Budge" style="border-radius:50%"/></a>
 <a href="https://github.com/mugpeng"><img src="https://github.com/mugpeng.png" width="50" height="50" alt="Peng" title="Peng" style="border-radius:50%"/></a>
 
-> Run `make contributors` to refresh the contributor list from git history.
+> Run `make contributors` to list human contributors from git history, then update the list above by hand.

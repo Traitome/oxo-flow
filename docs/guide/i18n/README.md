@@ -1,5 +1,19 @@
 # 中文文档翻译流水线
 
+> **English summary.** English Markdown under `docs/guide/src/` is the canonical
+> source; `docs/guide/src-zh/` is its Simplified Chinese twin, built by
+> `mkdocs.zh.yml` and deployed under `/zh/<version>/`. Regenerate changed
+> pages with `python3 -I scripts/translate_docs.py translate --workers 2`
+> (OpenAI-compatible provider from `docs/guide/i18n/config.json`, at most two
+> workers), or record hand-written translations with
+> `python3 -I scripts/translate_docs.py record-direct <source-relative paths>`.
+> `make docs-i18n-check` runs the offline unit tests plus the coverage, hash,
+> and protected-token freshness gate. Pushes to `main` that touch English
+> sources, `CHANGELOG.md`, or the translator inputs also trigger
+> `.github/workflows/docs-translate.yml`, which opens a refresh PR on branch
+> `codex/chinese-docs-auto` titled `docs: refresh Chinese translations`.
+> Credentials are never committed.
+
 英文 Markdown 是唯一事实来源。中文页面存放在独立的 `docs/guide/src-zh/`，
 由 `mkdocs.zh.yml` 构建，并通过 mike 的 `--deploy-prefix zh` 发布到
 `/zh/<version>/`；英文站点结构保持不变。首批页面由 coding agent 直接撰写；

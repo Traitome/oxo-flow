@@ -56,6 +56,8 @@ oxo-flow 提供官方 VS Code 扩展（发布者 [`traitome`](https://marketplac
 - `env_group` 补全当前文件 `[env_groups.*]` 组
 - `environment = { … }` 内环境后端键（`conda`、`docker`、`singularity`、`modules`、`conda_prefix`……）
 
+生成数据（`editors/vscode/src/generated/oxoflow-completions.json` 与 `editors/vscode/src/generated/graph-formats.ts`）已提交到仓库。修改 `docs/schema/oxoflow-v1.schema.json` 后，运行 `cd editors/vscode && npm run generate`（CI 通过 `npm run generate:check` 检查是否漂移）。
+
 ## 诊断 {#diagnostics}
 
 `oxo-flow` CLI 可用时，扩展在后台运行 `validate --json`（及可选 `lint --json`），并将发现呈现在“问题”面板：

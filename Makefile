@@ -1,9 +1,22 @@
 .PHONY: ci fmt clippy unwrap-tripwire build test coverage bench bench-baseline bench-compare bench-docs-check bench-docs-write bench-tools-test bench-macro bench-comparative bench-execution bench-execution-check bench-poll bench-poll-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check docs-diagrams-check secrets docs docs-lint docs-i18n-check frontend-lint frontend-test schema-drift skill-drift sync-skill version-check eval-tests eval-lint eval-verify provenance-check reports-regen extension-test extension-integration desktop-smoke contributors frontend-build frontend-dev dev bundle-static bundle-desktop bundle-macos bundle-deb bundle-rpm bundle-appimage help
 
-## Run all local CI quality-gate checks. Same gates as the "Test" job in
-## ci.yml, but the invocations are not identical: `test` runs single-threaded
-## (--test-threads=1, deterministic locally; CI runs the default parallelism)
-## and `frontend-lint` uses `npm install` where CI uses `npm ci`.
+## Run all local CI quality-gate checks (27 gates; this `ci:` target is the
+## single source of truth for the list — tests/agents_md_coverage.rs parses it
+## and fails if AGENTS.md or either contributing guide omits a gate).
+## Most gates mirror steps in the "Test" job of ci.yml, but the two are not
+## identical. Local-only gates that no workflow runs: npmmirror-tripwire,
+## truthset-stamp, provenance-check, reports-regen. CI-only steps that `make
+## ci` does not run: feature-combination `cargo check`s, the PostgreSQL storage
+## smoke test, and the failed-test single re-run. Three CI jobs are
+## path-filtered on pull requests and branch pushes: frontend-assets
+## (frontend/**, crates/oxo-flow-web/static/**), extension (editors/vscode/**,
+## docs/schema/**, scripts/bump-version.sh), and eval-tests/eval-lint (eval/**,
+## crates/oxo-flow-ai/src/knowledge/**). Tag pushes and workflow_dispatch
+## bypass the frontend-assets/extension filters; workflow_dispatch and a failed
+## filter job also run eval-tests/eval-lint. Invocations also differ:
+## `make test` runs --test-threads=1 where CI runs the default parallelism
+## (both prepend target/debug to PATH), and `frontend-lint` uses `npm install`
+## where CI uses `npm ci`.
 ci: fmt clippy unwrap-tripwire build test schema-drift skill-drift version-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check docs-diagrams-check secrets docs docs-lint docs-i18n-check frontend-lint eval-tests eval-lint provenance-check reports-regen bench-docs-check extension-test
 
 fmt:
@@ -147,13 +160,13 @@ docs:
 ## #1520 OPT-16: MD056 (table column count) joined the gate because a merged
 ## `||` table row in ROADMAP.md silently dropped a whole maturity row ("Cohort
 ## and hardware scalability" — an extra cell's data is discarded by every GFM
-## renderer without any error). Scope widened from the guide tree to the three
+## renderer without any error). Scope widened from the guide tree to the four
 ## root docs an agent or a claims gate reads first (README.md, ROADMAP.md,
-## AGENTS.md); docs/superpowers/** stays OUT of scope on purpose — it is a
-## 300+-file historical audit archive and linting it wholesale is a separate,
-## larger cleanup.
+## AGENTS.md, CONTRIBUTING.md); docs/superpowers/** stays OUT of scope on
+## purpose — it is a 300+-file historical audit archive and linting it
+## wholesale is a separate, larger cleanup.
 docs-lint:
-	npx --yes markdownlint-cli2@0.24.0 --config docs/md032-md056.jsonc "docs/guide/src/**/*.md" "docs/guide/src-zh/**/*.md" "README.md" "ROADMAP.md" "AGENTS.md"
+	npx --yes markdownlint-cli2@0.24.0 --config docs/md032-md056.jsonc "docs/guide/src/**/*.md" "docs/guide/src-zh/**/*.md" "README.md" "ROADMAP.md" "AGENTS.md" "CONTRIBUTING.md"
 
 ## Chinese translation unit tests and the offline coverage/hash/protected-token
 ## freshness gate. Provider credentials are never needed by either command.

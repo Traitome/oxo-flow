@@ -243,8 +243,9 @@ The core, AI, CLI, and desktop components are Apache-2.0 licensed; the web crate
 
 | How to contribute | Link |
 |---|---|
-| Report a bug | [Bug report](https://github.com/Traitome/oxo-flow/issues/new) |
-| Request a feature | [Feature request](https://github.com/Traitome/oxo-flow/issues/new) |
+| Report a bug | [Bug report](https://github.com/Traitome/oxo-flow/issues/new/choose) |
+| Request a feature | [Feature request](https://github.com/Traitome/oxo-flow/issues/new/choose) |
+| Share a real-world deployment report | [Issue templates](https://github.com/Traitome/oxo-flow/issues/new/choose) |
 | Contribute code | [Contributing guide](./development/contributing.md) |
 
 > **Try it, break it, and tell us what happened.** Even a short comment about what worked — or didn't — helps improve oxo-flow for everyone.
