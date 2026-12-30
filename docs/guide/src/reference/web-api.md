@@ -2494,12 +2494,16 @@ POST /api/auth/oauth/authorize   # Begin the OAuth flow → provider authorize U
 POST /api/auth/oauth/callback    # Provider callback → session token
 ```
 
-The redirect URI is `OXO_FLOW_OAUTH_REDIRECT_URI` when set, with a fixed
-fallback of `http://localhost:3000/api/auth/oauth/callback` (see the
-environment table in `AGENTS.md`). Both endpoints resolve it with the same
-precedence — an explicit request value, then the environment variable, then
-the fallback — and the callback may echo it as `redirect_uri`; whichever
-value the callback presents must equal the one the state was issued for.
+The redirect URI is `OXO_FLOW_OAUTH_REDIRECT_URI` when set; otherwise the
+default derives from the port the server actually bound —
+`http://localhost:{bound_port}/api/auth/oauth/callback` (`oxo-flow serve`
+defaults to 8080, `oxo-flow-web` to 3000), falling back to the 3000 constant
+`http://localhost:3000/api/auth/oauth/callback` only when no port has been
+bound yet (see the environment table in `AGENTS.md`). Both endpoints resolve
+it with the same precedence — an explicit request value, then the environment
+variable, then the bound-port default — and the callback may echo it as
+`redirect_uri`; whichever value the callback presents must equal the one the
+state was issued for.
 
 ### State binding and single use
 
@@ -2566,8 +2570,9 @@ no separate OAuth-redirect setting:
 
 - `OXO_FLOW_ALLOWED_ORIGINS` (comma-separated), or the built-in localhost
   origins when it is unset — the same list the CORS layer uses;
-- the origin of the server-configured `OXO_FLOW_OAUTH_REDIRECT_URI` (or the
-  documented fallback), which every working deployment needs;
+- the origin of the server-configured `OXO_FLOW_OAUTH_REDIRECT_URI`, or of
+  the bound-port default fallback when it is unset, which every working
+  deployment needs;
 - the origin declared by `OXO_FLOW_PUBLIC_URL`, when set (reverse-proxy
   deployments).
 

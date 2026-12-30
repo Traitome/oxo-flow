@@ -91,7 +91,19 @@ async fn main() -> Result<()> {
             command = command.mut_arg("base_path", |a| a.default_value(base_path));
         }
     }
-    let cli = Cli::from_arg_matches(&command.get_matches())?;
+    let matches = command.get_matches();
+    // Only an actual `--frontend-dir DIR` on the command line becomes the
+    // process-level override: a value clap sourced from the env var or the
+    // built-in default must keep flowing through the shared resolver so its
+    // resolution source stays accurately labelled (`OXO_FLOW_FRONTEND_DIR`
+    // vs `--frontend-dir`) in fallback warnings. The override existed because
+    // the flag was parsed but never read (issue #1889).
+    let frontend_dir_from_cli =
+        matches.value_source("frontend_dir") == Some(clap::parser::ValueSource::CommandLine);
+    let cli = Cli::from_arg_matches(&matches)?;
+    if frontend_dir_from_cli {
+        oxo_flow_web::server::set_frontend_dir(std::path::PathBuf::from(cli.frontend_dir.trim()));
+    }
 
     // Print license banner on startup
     eprintln!("{}", oxo_flow_web::infra::license::license_banner_text());

@@ -101,9 +101,14 @@ Serve: Starting oxo-flow web server in personal mode on 127.0.0.1:8080
     The server verifies each `assets/…` reference in `index.html` (not just
     the directory's existence — a stale `assets/` dir from an older build
     also counts as missing) and falls back to the actionable page with a
-    warning naming the first missing file. Missing-asset responses are sent
-    with `Cache-Control: no-store`, so a fresh browser needs no hard refresh
-    after building. Two caveats: the index (fallback or real) is read once
+    warning naming the first missing file. The frontend directory resolves in
+    the order `--frontend-dir` (standalone `oxo-flow-web`),
+    `OXO_FLOW_FRONTEND_DIR`, `FRONTEND_DIR`, executable-relative `static/`
+    candidates, then the compile-time `static/`; the same chain serves both
+    the index and `/assets`, and every fallback or missing-asset branch logs a
+    warning naming the resolved path and the remedy. Missing-asset responses
+    are sent with `Cache-Control: no-store`, so a fresh browser needs no hard
+    refresh after building. Two caveats: the index (fallback or real) is read once
     per process, so a server **restart** is needed to pick up a frontend
     build that happened after startup; and a browser that already stored a
     404 under the old `immutable` header from an older build still needs one

@@ -12,6 +12,7 @@ use axum::{
     response::IntoResponse,
     routing::{delete, get, post, put},
 };
+use std::path::{Path, PathBuf};
 
 use crate::domains::clusters;
 use crate::domains::workflow::handlers::ApiError;
@@ -29,10 +30,14 @@ use crate::infra::license::LicenseHeaderLayer;
 /// are all fixed at startup, so re-reading from disk on every request
 /// (this handler is also the catch-all fallback) only added latency.
 ///
-/// Path resolution order:
-/// 1. `OXO_FLOW_FRONTEND_DIR` env var (set in Docker/deployment)
-/// 2. `--frontend-dir` CLI flag (via FRONTEND_DIR env var)
-/// 3. Compile-time `crates/oxo-flow-web/static/` (dev)
+/// The frontend directory uses the single resolution chain implemented by
+/// `resolve_frontend_dir` (shared with `/assets` serving), first non-empty
+/// entry wins:
+/// 1. `--frontend-dir` CLI flag (standalone `oxo-flow-web`; process override)
+/// 2. `OXO_FLOW_FRONTEND_DIR` env var
+/// 3. `FRONTEND_DIR` env var (legacy)
+/// 4. executable-relative static candidates
+/// 5. compile-time `crates/oxo-flow-web/static` (dev)
 pub async fn spa_index() -> impl IntoResponse {
     static SPA_INDEX_HTML: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let html: &'static str = SPA_INDEX_HTML.get_or_init(load_spa_index_html);
@@ -47,79 +52,69 @@ pub async fn spa_index() -> impl IntoResponse {
     )
 }
 
-/// Read index.html from disk and inject the `<base>` tag +
-/// `oxo-base` meta tag. Runs exactly once, on the first request
-/// (see [`spa_index`]).
-///
-/// A source checkout ships a tracked `index.html` but NOT the built
-/// `assets/` directory (gitignored build output) — serving that shell
-/// yields a blank page whose hashed asset URLs all 404, with no hint
-/// (issue #276). When the referenced assets directory is missing, fall
-/// back to the actionable "SPA not built" page instead.
-///
-/// The check is per-reference, not just "assets/ exists" (issue #973 F1):
-/// a stale gitignored `assets/` directory from an older build passes the
-/// directory test while the committed index.html references NEW hashes
-/// that are absent — the exact black-screen-with-zero-diagnostics path the
-/// reporter hit. Parse every `assets/…` URL out of index.html and verify
-/// each file resolves; otherwise the fallback page is served with a loud
-/// warning naming the remedy.
-fn load_spa_index_html() -> String {
-    // The fallback carries a <head> so the <base>/<meta> injection below
-    // stays unconditional — including under sub-path mounts, where the
-    // fallback's relative URLs would otherwise resolve against the current
-    // route (the same reason the built SPA gets the tags).
-    let fallback = r#"<!doctype html><html><head></head><body><h1>oxo-flow</h1><p>SPA not built. Run <code>npm run build</code> in frontend/ first.</p></body></html>"#;
+/// Static page served when no usable SPA build is found. It carries a
+/// `<head>` so the `<base>`/`<meta>` injection below stays unconditional —
+/// including under sub-path mounts, where the fallback's relative URLs
+/// would otherwise resolve against the current route (the same reason the
+/// built SPA gets the tags).
+const SPA_NOT_BUILT_FALLBACK: &str = r#"<!doctype html><html><head></head><body><h1>oxo-flow</h1><p>SPA not built. Run <code>npm run build</code> in frontend/ first.</p></body></html>"#;
 
-    let read_index = |dir: &std::path::Path| -> Option<String> {
-        let html = std::fs::read_to_string(dir.join("index.html")).ok()?;
-        // A built SPA emits its scripts/links under `assets/` next to
-        // index.html; every referenced file must exist or the page cannot
-        // load — report the actionable fallback instead of a blank shell.
-        let missing = missing_spa_assets(&html, dir);
-        if !missing.is_empty() {
+/// Read `index.html` from `dir` and verify every referenced `assets/…` file
+/// resolves next to it (issues #276, #973 F1). A missing index, an unreadable
+/// index, or a stale hash all fall back to [`SPA_NOT_BUILT_FALLBACK`] with a
+/// warning naming the resolved path, the resolution source, and the build
+/// remedy (`make frontend-build` / `cd frontend && npm run build`) — no
+/// branch fails silently (issue #1889).
+fn read_spa_index(dir: &Path, source: FrontendDirSource) -> Option<String> {
+    let index_path = dir.join("index.html");
+    let html = match std::fs::read_to_string(&index_path) {
+        Ok(html) => html,
+        Err(error) => {
             tracing::warn!(
-                "SPA index at {} references {} missing asset(s) (first: {}) — \
+                "SPA index not found at {} (frontend dir from {}): {error} — \
+                 serving the `SPA not built` fallback page; \
                  run `make frontend-build` (or `cd frontend && npm run build`) first, \
-                 or point OXO_FLOW_FRONTEND_DIR at a built frontend directory",
-                dir.display(),
-                missing.len(),
-                missing[0]
+                 or point --frontend-dir / OXO_FLOW_FRONTEND_DIR at a built frontend directory",
+                index_path.display(),
+                source.label(),
             );
             return None;
         }
-        Some(html)
     };
+    // A built SPA emits its scripts/links under `assets/` next to
+    // index.html; every referenced file must exist or the page cannot
+    // load — report the actionable fallback instead of a blank shell.
+    let missing = missing_spa_assets(&html, dir);
+    if !missing.is_empty() {
+        tracing::warn!(
+            "SPA index at {} references {} missing asset(s) (first: {}) (frontend dir from {}) — \
+             run `make frontend-build` (or `cd frontend && npm run build`) first, \
+             or point --frontend-dir / OXO_FLOW_FRONTEND_DIR at a built frontend directory",
+            dir.display(),
+            missing.len(),
+            missing[0],
+            source.label(),
+        );
+        return None;
+    }
+    Some(html)
+}
 
-    let html = std::env::var("OXO_FLOW_FRONTEND_DIR")
-        .ok()
-        .or_else(|| std::env::var("FRONTEND_DIR").ok())
-        .map(|dir| {
-            read_index(std::path::Path::new(&dir)).unwrap_or_else(|| {
-                // Only claim "not found" when index.html itself could not be
-                // read — a found-but-broken index already logged its own
-                // specific warn (missing assets) inside read_index.
-                if !std::path::Path::new(&dir).join("index.html").is_file() {
-                    tracing::warn!("SPA index not found at {dir}, using fallback");
-                }
-                fallback.to_string()
-            })
-        })
-        .unwrap_or_else(|| {
-            // Same resolution chain as the asset serving (frontend_dir()):
-            // env override → bundle-relative → compile-time.
-            read_index(&frontend_dir()).unwrap_or_else(|| fallback.to_string())
-        });
-
-    // Always inject a <base> so the SPA's relative asset URLs resolve
-    // from the mount root instead of the CURRENT ROUTE: without it,
-    // /runs/<id> would request /runs/assets/... and get the SPA fallback
-    // (MIME mismatch, blank page). Root mounts get href="/"; sub-path
-    // mounts get the mount prefix. The mount prefix is also published as
-    // a `<meta name="oxo-base">` tag — the CSP blocks inline script
-    // (issue #948 P3-2), so the frontend reads its base from the DOM
-    // (see `oxoBase()` in frontend/src/api/client.ts) instead of a
-    // `window.__OXO_BASE__` assignment.
+/// Inject `<base>` and `<meta name="oxo-base">` right after `<head>`.
+///
+/// Always inject a `<base>` so the SPA's relative asset URLs resolve from
+/// the mount root instead of the CURRENT ROUTE: without it, `/runs/<id>`
+/// would request `/runs/assets/...` and get the SPA fallback (MIME
+/// mismatch, blank page). Root mounts get `href="/"`; sub-path mounts get
+/// the mount prefix. The mount prefix is also published as a
+/// `<meta name="oxo-base">` tag — the CSP blocks inline script (issue #948
+/// P3-2), so the frontend reads its base from the DOM (see `oxoBase()` in
+/// `frontend/src/api/client.ts`) instead of a `window.__OXO_BASE__`
+/// assignment. Inserting immediately after `<head>` matters: `<base>` only
+/// affects URLs that FOLLOW it, and vite emits its `<link>`/`<script>` tags
+/// immediately — injecting at `</head>` would leave them resolving against
+/// the current route.
+fn inject_spa_base_tags(html: &str) -> String {
     let base = base_path();
     let effective_base = if base.is_empty() {
         "/".to_string()
@@ -130,16 +125,30 @@ fn load_spa_index_html() -> String {
         "<base href=\"{effective_base}\"><meta name=\"oxo-base\" content=\"{}\">",
         if base.is_empty() { "" } else { base }
     );
-    // Insert right after <head>: <base> only affects URLs that FOLLOW it,
-    // and vite emits its <link>/<script> tags immediately — injecting at
-    // </head> would leave them resolving against the current route.
     match html.find("<head>") {
         Some(head_start) => {
             let insert_at = head_start + "<head>".len();
             format!("{}{}{}", &html[..insert_at], tag, &html[insert_at..])
         }
-        None => html,
+        None => html.to_string(),
     }
+}
+
+/// Build the served index HTML for an explicit frontend directory and
+/// resolution source. Split from [`load_spa_index_html`] so unit tests can
+/// drive every warning/fallback branch against temp dirs without mutating
+/// process-global env or the cached `SPA_INDEX_HTML`.
+fn spa_index_html_for(dir: &Path, source: FrontendDirSource) -> String {
+    let html = read_spa_index(dir, source).unwrap_or_else(|| SPA_NOT_BUILT_FALLBACK.to_string());
+    inject_spa_base_tags(&html)
+}
+
+/// Load the SPA index from the directory returned by the shared resolution
+/// chain ([`frontend_dir_resolution`]), inject the base tags, and cache the
+/// result for the process lifetime (see [`spa_index`]).
+fn load_spa_index_html() -> String {
+    let (dir, source) = frontend_dir_resolution();
+    spa_index_html_for(&dir, source)
 }
 
 /// Serve embedded favicon
@@ -236,39 +245,162 @@ pub async fn openapi_json() -> impl IntoResponse {
     )
 }
 
-/// Resolve the frontend directory at runtime, first hit wins:
-///
-/// 1. `OXO_FLOW_FRONTEND_DIR` / `FRONTEND_DIR` env (Docker/deployment)
-/// 2. `../Resources/static` next to the executable (macOS .app bundle —
-///    the desktop packaging ships the SPA build in Contents/Resources)
-/// 3. `static` next to the executable (flat portable layout)
-/// 4. `../share/oxo-flow/static` (Linux prefix installs)
-/// 5. Compile-time `crates/oxo-flow-web/static/` (source checkout/dev)
-fn frontend_dir() -> std::path::PathBuf {
-    let explicit = std::env::var("OXO_FLOW_FRONTEND_DIR")
-        .ok()
-        .or_else(|| std::env::var("FRONTEND_DIR").ok())
-        .map(std::path::PathBuf::from);
-    if let Some(dir) = explicit {
-        return dir;
-    }
+/// Process-level frontend directory override, set once from the parsed
+/// `--frontend-dir` CLI flag before the router is built (issue #1889). Like
+/// [`BOUND_PORT`], the first call wins; callers that pass an empty/blank
+/// value leave the override unset.
+static FRONTEND_DIR_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|p| p.to_path_buf()));
-    if let Some(exe_dir) = &exe_dir {
+/// Record a process-level frontend directory override (e.g. from the
+/// standalone `oxo-flow-web --frontend-dir` flag). Empty/whitespace-only
+/// values are ignored. The first non-empty call wins, and the resolved
+/// directory is used for both the SPA index and `/assets` serving.
+pub fn set_frontend_dir(dir: PathBuf) {
+    if dir.as_os_str().to_string_lossy().trim().is_empty() {
+        return;
+    }
+    let _ = FRONTEND_DIR_OVERRIDE.set(dir);
+}
+
+/// Where the resolved frontend directory came from — named in every
+/// fallback/missing-asset warning so operators can tell which source won.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrontendDirSource {
+    /// `--frontend-dir` CLI flag (via [`set_frontend_dir`]).
+    CliFlag,
+    /// `OXO_FLOW_FRONTEND_DIR` environment variable.
+    OxoFlowEnv,
+    /// Legacy `FRONTEND_DIR` environment variable.
+    LegacyEnv,
+    /// A `static/` directory shipped next to the executable.
+    ExeRelative,
+    /// Compile-time `crates/oxo-flow-web/static` (source checkout/dev).
+    CompileTimeDefault,
+}
+
+impl FrontendDirSource {
+    /// Short human-readable label used in warnings.
+    fn label(self) -> &'static str {
+        match self {
+            Self::CliFlag => "--frontend-dir",
+            Self::OxoFlowEnv => "OXO_FLOW_FRONTEND_DIR",
+            Self::LegacyEnv => "FRONTEND_DIR",
+            Self::ExeRelative => "executable-relative static dir",
+            Self::CompileTimeDefault => "compile-time default",
+        }
+    }
+}
+
+/// Trimmed, non-empty view of an optional raw path string.
+fn non_empty_path(raw: Option<&str>) -> Option<PathBuf> {
+    raw.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Pure frontend directory resolution chain (issue #1889), first non-empty
+/// hit wins:
+///
+/// 1. explicit process override (`--frontend-dir`, from [`set_frontend_dir`])
+/// 2. `OXO_FLOW_FRONTEND_DIR` (Docker/deployment)
+/// 3. `FRONTEND_DIR` (legacy fallback)
+/// 4. an executable-relative `static/` directory that actually contains
+///    `index.html` (`../Resources/static` for the macOS .app bundle,
+///    `static` for flat portable layouts, `../share/oxo-flow/static` for
+///    Linux prefix installs)
+/// 5. compile-time `crates/oxo-flow-web/static` (source checkout/dev)
+///
+/// Both the SPA index and `/assets` serving use this one chain (via
+/// [`frontend_dir_resolution`]); there is no second env-only read.
+fn resolve_frontend_dir(
+    cli_override: Option<&Path>,
+    oxo_flow_env: Option<&str>,
+    legacy_env: Option<&str>,
+    exe_dir: Option<&Path>,
+    compile_time_default: &Path,
+) -> (PathBuf, FrontendDirSource) {
+    if let Some(dir) =
+        cli_override.filter(|dir| !dir.as_os_str().to_string_lossy().trim().is_empty())
+    {
+        return (dir.to_path_buf(), FrontendDirSource::CliFlag);
+    }
+    if let Some(dir) = non_empty_path(oxo_flow_env) {
+        return (dir, FrontendDirSource::OxoFlowEnv);
+    }
+    if let Some(dir) = non_empty_path(legacy_env) {
+        return (dir, FrontendDirSource::LegacyEnv);
+    }
+    if let Some(exe_dir) = exe_dir {
         for candidate in [
             exe_dir.join("../Resources/static"),
             exe_dir.join("static"),
             exe_dir.join("../share/oxo-flow/static"),
         ] {
             if candidate.join("index.html").exists() {
-                return candidate;
+                return (candidate, FrontendDirSource::ExeRelative);
             }
         }
     }
+    (
+        compile_time_default.to_path_buf(),
+        FrontendDirSource::CompileTimeDefault,
+    )
+}
 
-    std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/static"))
+/// Resolve the frontend directory at runtime from the process override,
+/// environment, executable location, and compile-time default — the same
+/// chain for index loading and `/assets` serving (issue #1889).
+fn frontend_dir_resolution() -> (PathBuf, FrontendDirSource) {
+    let override_dir = FRONTEND_DIR_OVERRIDE.get().cloned();
+    let oxo_flow_env = std::env::var("OXO_FLOW_FRONTEND_DIR").ok();
+    let legacy_env = std::env::var("FRONTEND_DIR").ok();
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let compile_time_default = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/static"));
+    resolve_frontend_dir(
+        override_dir.as_deref(),
+        oxo_flow_env.as_deref(),
+        legacy_env.as_deref(),
+        exe_dir.as_deref(),
+        &compile_time_default,
+    )
+}
+
+/// Fallback for `/assets/<path>` requests that `ServeDir` cannot resolve.
+///
+/// Logs a warning naming the request path, the resolved assets directory, the
+/// resolution source, and the build remedy (issue #1889) — a missing or stale
+/// asset used to surface only as a silent 404 plus a blank SPA. Returns an
+/// empty 404 response (`SetResponseHeaderLayer` outside `ServeDir` still stamps
+/// `Cache-Control: no-store` on the error status).
+fn missing_asset_fallback(
+    assets_dir: PathBuf,
+    source: FrontendDirSource,
+) -> impl tower::Service<
+    axum::extract::Request,
+    Response = axum::response::Response,
+    Error = std::convert::Infallible,
+    Future = std::future::Ready<Result<axum::response::Response, std::convert::Infallible>>,
+> + Clone {
+    tower::service_fn(move |req: axum::extract::Request| {
+        // ServeDir sits inside `nest_service("/assets", ..)`, so the request
+        // path arriving here is already prefix-stripped (`/missing-HASH.js`);
+        // re-attach it to the assets dir to log the real resolved file path.
+        let requested = req.uri().path().trim_start_matches('/');
+        let resolved = assets_dir.join(requested);
+        tracing::warn!(
+            "SPA asset not found: {} (serving from {}, frontend dir from {}) — \
+             run `make frontend-build` (or `cd frontend && npm run build`) first, \
+             or point --frontend-dir / OXO_FLOW_FRONTEND_DIR at a built frontend directory",
+            resolved.display(),
+            assets_dir.display(),
+            source.label(),
+        );
+        let mut response = axum::response::Response::new(axum::body::Body::empty());
+        *response.status_mut() = StatusCode::NOT_FOUND;
+        std::future::ready(Ok(response))
+    })
 }
 
 /// Status-conditional `Cache-Control` for `/assets` (issue #973 F2):
@@ -380,14 +512,17 @@ fn build_router_with_limiter(
     // recovered. 2xx (and 304, which reuses the cached entry) keep
     // `immutable`; error statuses get `no-store` so a build fixes the next
     // reload without cache surgery.
+    let (resolved_frontend_dir, frontend_source) = frontend_dir_resolution();
+    let assets_dir = resolved_frontend_dir.join("assets");
     let assets_service = tower::ServiceBuilder::new()
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             axum::http::header::CACHE_CONTROL,
             cache_control_by_status,
         ))
-        .service(tower_http::services::ServeDir::new(
-            frontend_dir().join("assets"),
-        ));
+        .service(
+            tower_http::services::ServeDir::new(&assets_dir)
+                .fallback(missing_asset_fallback(assets_dir.clone(), frontend_source)),
+        );
     let frontend_routes = Router::new()
         .route("/favicon.svg", get(favicon))
         .route("/icons.svg", get(icons))
@@ -1717,5 +1852,279 @@ mod cache_control_tests {
         std::fs::create_dir(dir.path().join("assets")).expect("mkdir");
         std::fs::write(dir.path().join("assets/real-HASH.js"), b"").expect("write js");
         assert!(missing_spa_assets(html, dir.path()).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod frontend_dir_tests {
+    use super::*;
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    /// Thread-local WARN capture (same pattern as
+    /// `tests/chat_sessions_list_warn.rs`).
+    #[derive(Clone, Default)]
+    struct CapturedLog(Arc<Mutex<Vec<u8>>>);
+
+    impl CapturedLog {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().expect("log lock")).to_string()
+        }
+    }
+
+    impl Write for CapturedLog {
+        fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("log lock").extend_from_slice(buffer);
+            Ok(buffer.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLog {
+        type Writer = CapturedLog;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    fn write_built_spa(dir: &Path) -> String {
+        let html = "<!doctype html><html><head><script type=\"module\" src=\"./assets/app-abc123.js\"></script></head><body></body></html>";
+        std::fs::create_dir_all(dir.join("assets")).expect("mkdir assets");
+        std::fs::write(dir.join("index.html"), html).expect("write index");
+        std::fs::write(dir.join("assets/app-abc123.js"), "console.log(1);").expect("write js");
+        html.to_string()
+    }
+
+    /// #1889: first non-empty entry wins, and blank entries never shadow a
+    /// real one (the old env read treated an empty `OXO_FLOW_FRONTEND_DIR` as
+    /// a directory named "").
+    #[test]
+    fn precedence_chain_first_non_empty_wins() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let cli = root.path().join("cli");
+        let oxo_env = root.path().join("oxo_env");
+        let legacy_env = root.path().join("legacy_env");
+        let exe_root = root.path().join("exe_root");
+        let exe_dir = exe_root.join("bin");
+        let default_dir = root.path().join("default");
+        for dir in [&cli, &oxo_env, &legacy_env, &exe_dir, &default_dir] {
+            std::fs::create_dir_all(dir).expect("mkdir");
+        }
+        write_built_spa(&exe_root.join("Resources/static"));
+
+        let oxo_s = oxo_env.to_string_lossy().to_string();
+        let legacy_s = legacy_env.to_string_lossy().to_string();
+
+        // CLI flag beats env legacy env, exe-relative and compile-time.
+        assert_eq!(
+            resolve_frontend_dir(
+                Some(&cli),
+                Some(&oxo_s),
+                Some(&legacy_s),
+                Some(&exe_dir),
+                &default_dir
+            ),
+            (cli.clone(), FrontendDirSource::CliFlag)
+        );
+        // Blank CLI flag is ignored; env wins.
+        assert_eq!(
+            resolve_frontend_dir(
+                Some(Path::new("   ")),
+                Some(&oxo_s),
+                Some(&legacy_s),
+                Some(&exe_dir),
+                &default_dir
+            ),
+            (oxo_env.clone(), FrontendDirSource::OxoFlowEnv)
+        );
+        // Blank OXO_FLOW_FRONTEND_DIR falls through to FRONTEND_DIR.
+        assert_eq!(
+            resolve_frontend_dir(
+                None,
+                Some(""),
+                Some(&legacy_s),
+                Some(&exe_dir),
+                &default_dir
+            ),
+            (legacy_env.clone(), FrontendDirSource::LegacyEnv)
+        );
+        // Whitespace-only FRONTEND_DIR falls through to the exe-relative
+        // candidate that actually contains index.html.
+        assert_eq!(
+            resolve_frontend_dir(None, None, Some("  "), Some(&exe_dir), &default_dir),
+            (
+                exe_dir.join("../Resources/static"),
+                FrontendDirSource::ExeRelative
+            )
+        );
+        // Nothing configured and no exe-relative build → compile-time default.
+        let empty_exe_root = root.path().join("empty_exe_root");
+        let empty_exe_dir = empty_exe_root.join("bin");
+        std::fs::create_dir_all(&empty_exe_dir).expect("mkdir empty exe");
+        assert_eq!(
+            resolve_frontend_dir(None, None, None, Some(&empty_exe_dir), &default_dir),
+            (default_dir.clone(), FrontendDirSource::CompileTimeDefault)
+        );
+    }
+
+    /// Exe-relative candidates are checked in bundle → flat → prefix order,
+    /// and only a candidate with a real index.html counts.
+    #[test]
+    fn exe_relative_candidates_require_index() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let exe_dir = root.path().join("bin");
+        std::fs::create_dir_all(&exe_dir).expect("mkdir");
+        let default_dir = root.path().join("default");
+
+        // A `static/` directory without index.html is not a hit.
+        std::fs::create_dir_all(exe_dir.join("static")).expect("mkdir static");
+        assert_eq!(
+            resolve_frontend_dir(None, None, None, Some(&exe_dir), &default_dir),
+            (default_dir.clone(), FrontendDirSource::CompileTimeDefault)
+        );
+
+        // With index.html, the flat `static` candidate wins.
+        std::fs::write(exe_dir.join("static/index.html"), "<html></html>").expect("write index");
+        assert_eq!(
+            resolve_frontend_dir(None, None, None, Some(&exe_dir), &default_dir),
+            (exe_dir.join("static"), FrontendDirSource::ExeRelative)
+        );
+    }
+
+    /// #1889: the compile-time default branch (no env, no exe-relative build)
+    /// must warn with the resolved path and the build remedy — it was silent
+    /// before, leaving a missing/stale `static/` with no diagnostic.
+    #[test]
+    fn compile_time_default_missing_index_warns_with_remedy() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let captured = CapturedLog::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(captured.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let html = spa_index_html_for(dir.path(), FrontendDirSource::CompileTimeDefault);
+        assert!(
+            html.contains("SPA not built"),
+            "missing index must serve the actionable fallback page"
+        );
+        let log = captured.text();
+        assert!(
+            log.contains(&dir.path().join("index.html").display().to_string()),
+            "warning must name the resolved index path: {log}"
+        );
+        assert!(
+            log.contains("make frontend-build") && log.contains("npm run build"),
+            "warning must name the remedy: {log}"
+        );
+        assert!(
+            log.contains("compile-time default"),
+            "warning must name the resolution source: {log}"
+        );
+    }
+
+    /// A found-but-stale index (missing hashed assets) warns with the dir,
+    /// the missing asset and the remedy, and serves the fallback page.
+    #[test]
+    fn missing_assets_warn_and_fall_back() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let html = "<!doctype html><html><head><script type=\"module\" src=\"./assets/gone-HASH.js\"></script></head><body></body></html>";
+        std::fs::write(dir.path().join("index.html"), html).expect("write index");
+        std::fs::create_dir_all(dir.path().join("assets")).expect("mkdir");
+
+        let captured = CapturedLog::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(captured.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let served = spa_index_html_for(dir.path(), FrontendDirSource::OxoFlowEnv);
+        assert!(served.contains("SPA not built"));
+        let log = captured.text();
+        assert!(log.contains(&dir.path().display().to_string()), "{log}");
+        assert!(log.contains("gone-HASH.js"), "{log}");
+        assert!(log.contains("make frontend-build"), "{log}");
+        assert!(log.contains("OXO_FLOW_FRONTEND_DIR"), "{log}");
+    }
+
+    /// A complete build (index + referenced asset) serves the real index with
+    /// the base tags injected and logs no warning.
+    #[test]
+    fn complete_build_serves_index_without_warning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let html = write_built_spa(dir.path());
+
+        let captured = CapturedLog::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(captured.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let served = spa_index_html_for(dir.path(), FrontendDirSource::CliFlag);
+        assert!(served.contains("app-abc123.js"));
+        // The base tags are injected after `<head>`; the mount prefix comes
+        // from the process-global BASE_PATH (other tests in this binary may
+        // set a sub-path), so assert the shape rather than a fixed href.
+        assert!(served.contains("<base href=\""));
+        assert!(served.contains("<meta name=\"oxo-base\" content=\""));
+        assert!(
+            served.find("<base href=").expect("base tag")
+                < served.find("app-abc123.js").expect("script tag")
+        );
+        assert!(captured.text().is_empty(), "{}", captured.text());
+        assert!(html.contains("app-abc123.js"));
+    }
+
+    /// #1889: a `/assets/<path>` request ServeDir cannot resolve logs a
+    /// warning naming the request path, the assets dir and the remedy and
+    /// answers an empty 404.
+    #[tokio::test]
+    async fn missing_asset_fallback_warns_and_returns_404() {
+        use tower::Service;
+        let root = tempfile::tempdir().expect("tempdir");
+        let assets_dir = root.path().join("assets");
+        std::fs::create_dir_all(&assets_dir).expect("mkdir");
+        let mut service = missing_asset_fallback(assets_dir.clone(), FrontendDirSource::OxoFlowEnv);
+
+        let captured = CapturedLog::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(captured.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        // `nest_service` strips the `/assets` prefix before ServeDir's
+        // fallback runs, so the fallback sees `/missing-HASH.js`.
+        let request = axum::http::Request::builder()
+            .uri("/missing-HASH.js")
+            .body(axum::body::Body::empty())
+            .expect("request");
+        let response = service.call(request).await.expect("infallible");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let body = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .expect("body");
+        assert!(body.is_empty());
+
+        let log = captured.text();
+        let resolved = assets_dir.join("missing-HASH.js");
+        assert!(
+            log.contains(&resolved.display().to_string()),
+            "warning must name the resolved file path: {log}"
+        );
+        assert!(log.contains(&assets_dir.display().to_string()), "{log}");
+        assert!(log.contains("make frontend-build"), "{log}");
+        assert!(log.contains("OXO_FLOW_FRONTEND_DIR"), "{log}");
     }
 }

@@ -37,7 +37,7 @@
 | `DEEPSEEK_BASE_URL` | 否 | `https://api.deepseek.com/v1/chat/completions` | 自定义 DeepSeek 端点 URL |
 | `OLLAMA_HOST` | 否 | — | 本地 Ollama 端点（启用 Ollama 自动检测） |
 | `OLLAMA_MODEL` | 否 | （提供商默认值） | Ollama 模型名称（显式 `model` 覆盖时沿用规范模型层级；#948 P2-3） |
-| `OXO_FLOW_FRONTEND_DIR` | 否 | — | 已构建前端 dist 目录路径。Web 服务器也接受裸 `FRONTEND_DIR` 作为旧版回退（仅在此变量未设置时检查） |
+| `OXO_FLOW_FRONTEND_DIR` | 否 | — | 已构建前端 dist 目录路径。独立 `oxo-flow-web` 二进制还接受 `--frontend-dir DIR`，其优先级高于此变量；裸 `FRONTEND_DIR` 作为旧版回退（仅在此变量未设置时检查）。解析顺序：`--frontend-dir` > `OXO_FLOW_FRONTEND_DIR` > `FRONTEND_DIR` > 可执行文件相对路径的 `static/` 候选 > 编译期 `crates/oxo-flow-web/static`；空值被忽略。同一条链同时解析 SPA 索引与 `/assets`，每个回退或缺失资源分支都会记录警告，指出解析路径以及 `cd frontend && npm run build` / `make frontend-build` 补救方式 |
 | `OXO_FLOW_LICENSE` | 否 | 未设置（平台配置目录、旧版 `~/.config/oxo-flow/license.oxo.json` 中首个存在者；否则内置学术许可） | 签名许可 JSON 文件（`oxo-flow-license-v1`）路径，使用 Ed25519 对照内置 Traitome 公钥离线验证。`oxo_license` / `check_license()` 的发现规则：设置此变量时，仅读取其去除首尾空白后的路径，即使缺失或无效也不回退到默认位置；未设置时，依次从平台配置目录（macOS 为 `~/Library/Application Support/io.traitome.oxo-flow/license.oxo.json`；Linux 为 `$XDG_CONFIG_HOME/oxo-flow` 或 `~/.config/oxo-flow`）和旧版 `~/.config/oxo-flow/license.oxo.json` 选择首个**存在**候选。仅验证所选文件——读取、解析、Schema 或签名失败均**不**尝试下一位置；`check_license()` 回退至内置学术许可。`oxo-flow license` 无路径参数时读取（显式 `oxo-flow license <path>` 直接验证该文件并忽略变量）；Web 服务器启动横幅、`X-OxoFlow-License` 响应头和 `GET /api/license` 是不查阅它的静态学术文本。仅供参考——无 DRM、功能锁或运行时强制执行。参见[许可模型](license.md) |
 | `NO_COLOR` | 否 | 未设置 | 标准无颜色约定：设置后 CLI 输出去除 ANSI 颜色（同全局 `--no-color` 标志）；命令级 `--no-color` 优先 |
 | `RUST_LOG` | 否 | 未设置 | CLI/Web 日志的标准 `tracing` 环境过滤器（如 `debug`、`oxo_flow=trace`）；未设置时使用由 `-v`/`--quiet` 驱动的默认级别 |
@@ -50,7 +50,7 @@
 | `OXO_FLOW_DISABLE_RATE_LIMIT` | 否 | 未设置 | `"1"` 禁用所有限流器——按 IP 的 API 中间件、登录暴力破解防护和专用运行创建限流器（#213）：每条路径均“关闭即彻底关闭”（仅测试） |
 | `OXO_FLOW_RATE_LIMIT_MAX` | 否 | `100` | API 限流器的每 IP 请求额度（仅 `/api` 路径；SPA 外壳、`/assets/...`、静态文件及其他非 API 路由绝不计入——issue #1887），按窗口计。至少为 `1`；无法解析或零值警告并回退默认值 |
 | `OXO_FLOW_RATE_LIMIT_WINDOW_SECS` | 否 | `60` | API 限流器的滑动窗口秒数。最小 `1`，上限 `86400`（一天）；无法解析、零值或越界值警告并回退默认值 |
-| `OXO_FLOW_OAUTH_REDIRECT_URI` | 否 | `http://localhost:3000/api/auth/oauth/callback` | 向 OAuth 提供商（ORCID）注册的重定向 URI；位于代理后或使用非默认端口时设置。其来源始终在 OAuth 重定向白名单中（issue #1141），签发的 `state` 绑定到精确 URI |
+| `OXO_FLOW_OAUTH_REDIRECT_URI` | 否 | `http://localhost:{bound_port}/api/auth/oauth/callback`（跟随绑定端口：`oxo-flow serve` 8080，`oxo-flow-web` 3000；未绑定回退 3000） | 向 OAuth 提供商（ORCID）注册的重定向 URI；位于代理后或使用非默认端口时设置。未设置（且未给出显式请求值）时，默认值由服务器实际绑定的端口推导——标准 `oxo-flow serve` 为 `http://localhost:8080/api/auth/oauth/callback`，`oxo-flow-web` 为 `http://localhost:3000/api/auth/oauth/callback`——仅在尚未绑定端口时回退到 3000。其来源始终在 OAuth 重定向白名单中（issue #1141），签发的 `state` 绑定到精确 URI |
 | `OXO_FLOW_PULL_MAX_BYTES` | 否 | `1073741824`（1 GiB） | `pull`/包下载上限（校验和验证前缓冲）；较大包需调高 |
 | `OXO_FLOW_OUTPUT_TAIL_BYTES` | 否 | `65536`（64 KiB） | 逐规则**完整** stdout/stderr 尾部上限（issue #1520 OPT-02）：每个终态尝试将受限完整尾部**写入一次**到逐运行 sidecar `.oxo-flow/rule-logs/<percent-encoded-instance>.{stdout,stderr}.tail`（暂存写入、无 fsync、尽力而为——写入失败降级为内联摘录，绝不使规则失败），检查点记录引用其精确字节长度；sidecar 字节数上限为 2 × 规则数 × 此上限，并随运行工作目录销毁。检查点内联 `stdout_tail`/`stderr_tail` 是受限**摘录**（`OXO_FLOW_TAIL_EXCERPT_BYTES`）；sidecar 读取缺失/非普通文件/截断/超大均视为未知，绝非空成功。设置值高于 1 MiB 下限时，内存捕获窗口同步扩大。无效/零值警告并回退默认值 |
 | `OXO_FLOW_TAIL_EXCERPT_BYTES` | 否 | `2048`（2 KiB） | checkpoint.json 中逐规则持久化的内联 stdout/stderr **摘录**（`stdout_tail`/`stderr_tail`，issue #1520 OPT-02）：流的前半 + 后半以 `…` 标记连接，使 status/report/AI 完成诊断保持低成本，完整尾部位于逐运行 sidecar。`0` 有效（无内联摘录——仅 sidecar 记录）；无效值警告并回退默认值 |
