@@ -6447,6 +6447,9 @@ an output differs, its dependents run.</p>
   completions recorded before manifests existed;</li>
 <li>rules that had not completed when the run started, for example after an
   aborted run;</li>
+<li>a rule whose previous execution was interrupted, and the completed
+  downstream that is forced to re-execute with it; likewise an
+  <code>--verify-outputs</code> failure and its completed downstream;</li>
 <li>rules without inputs or outputs, and rules whose upstream rule ran again
   without feeding one of their inputs (<code>depends_on</code> alone);</li>
 <li><code>temporary</code> rules, <code>checkpoint = true</code> rules, <code>output_pattern</code> producers and

@@ -4767,6 +4767,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#content-aware-cutoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Content-aware cutoff
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#orphaned-completion" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6038,6 +6049,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#content-aware-cutoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Content-aware cutoff
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#orphaned-completion" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6844,6 +6866,20 @@ deleted after a successful run (once their dependents completed, and — with
 <code>[engine]</code> disk thresholds configured — only when free space was below
 <code>reclaim_free_disk</code>). Later runs skip tombstoned rules unless a dependent
 needs the outputs again.</p>
+<hr />
+<h3 id="content-aware-cutoff">Content-aware cutoff<a class="headerlink" href="#content-aware-cutoff" title="Permanent link">#</a></h3>
+<p>An opt-in local-<code>run</code> policy (<code>[engine] content_aware_cutoff = true</code>, default
+<code>false</code>) that skips a downstream rule as up to date when its upstream re-ran
+but wrote byte-identical outputs. The skip reuses the existing up-to-date skip
+reason (<code>outputs up-to-date</code>; the console line reads <code>inputs unchanged, outputs up-to-date</code>) and is recorded like any other up-to-date skip: no hooks
+run, the earlier benchmark is kept, and the skipped rule counts as unchanged
+for its own dependents. It applies only when proven: the rule would run solely
+because an upstream re-ran, every input and output has a recorded content hash
+that still matches, the rule fingerprint is unchanged, and the skip is not
+forced by the rule's own definition, config, <code>when</code> result, <code>--from-rule</code>,
+an interruption, or an <code>--verify-outputs</code> failure. <code>--rerun</code> bypasses the
+cutoff and cluster-submitted runs (<code>run --profile</code>) ignore the key. See
+<a href="../dag-engine/#content-aware-cutoff">Content-aware cutoff</a>.</p>
 <hr />
 <h3 id="orphaned-completion">Orphaned completion<a class="headerlink" href="#orphaned-completion" title="Permanent link">#</a></h3>
 <p>A rule instance the checkpoint still records as completed, but which the

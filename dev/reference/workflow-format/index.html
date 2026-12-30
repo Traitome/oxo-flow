@@ -14500,6 +14500,7 @@ never measures free space mid-run and behavior is unchanged.</p>
 </span><span id="__span-121-10"><a id="__codelineno-121-10" name="__codelineno-121-10" href="#__codelineno-121-10"></a><span class="c1"># tier2_shared_scratch = "/lustre/scratch"  # optional: shared cluster FS scratch tier</span>
 </span><span id="__span-121-11"><a id="__codelineno-121-11" name="__codelineno-121-11" href="#__codelineno-121-11"></a><span class="c1"># dispatch_order = "sample"   # optional: per-sample ready-rule tie-break; default "rule"</span>
 </span><span id="__span-121-12"><a id="__codelineno-121-12" name="__codelineno-121-12" href="#__codelineno-121-12"></a><span class="c1"># locked = true               # optional: verify oxo-flow.lock before every run (see commands/lock)</span>
+</span><span id="__span-121-13"><a id="__codelineno-121-13" name="__codelineno-121-13" href="#__codelineno-121-13"></a><span class="c1"># content_aware_cutoff = true # optional: skip downstream rules whose inputs came out unchanged (see reference/dag-engine)</span>
 </span></code></pre></div>
 <table>
 <thead>
@@ -14582,6 +14583,12 @@ never measures free space mid-run and behavior is unchanged.</p>
 <td>Boolean</td>
 <td><code>false</code></td>
 <td>Workflow-lock enforcement. <code>true</code> makes <strong>every</strong> run of this workflow verify <code>oxo-flow.lock</code> before any rule executes and fail closed on a missing, stale, or malformed lock (<code>LOCK-001</code>–<code>LOCK-008</code>). This is the persistent form; <code>run --locked</code> is the explicit per-invocation form and wins. Unset/<code>false</code> reads no lock and behavior is unchanged. Enforcement reads <code>oxo-flow.lock</code> beside the workflow, so web/queued/remote-cluster runs that execute a staged copy must stage the lock beside it (web: an <code>include_files</code> entry keyed <code>oxo-flow.lock</code>), else they fail closed <code>LOCK-001</code>. See <a href="../../commands/lock/">lock</a></td>
+</tr>
+<tr>
+<td><code>content_aware_cutoff</code></td>
+<td>Boolean</td>
+<td><code>false</code></td>
+<td>Content-aware early cutoff for local <code>run</code>. When an upstream rule re-runs and writes byte-identical outputs, a downstream rule that would run only because of that upstream is skipped as up-to-date (<code>inputs unchanged, outputs up-to-date</code>) instead of re-executing — but only when every input and output has a recorded content hash that still matches, the rule fingerprint is unchanged, and the skip is not caused by the rule's own definition, config, <code>when</code> result or <code>--from-rule</code>. <code>--rerun</code> bypasses the cutoff, interrupted and <code>--verify-outputs</code>-invalidated rules (and their completed downstream) always re-execute, and cluster-submitted runs (<code>run --profile</code>) ignore the key. <code>dry-run</code> only annotates the possible cut-off (<code>may be skipped if the output of X stays the same</code>; JSON <code>may_skip_if_unchanged</code>). See <a href="../dag-engine/#content-aware-cutoff">Content-aware cutoff</a></td>
 </tr>
 </tbody>
 </table>
