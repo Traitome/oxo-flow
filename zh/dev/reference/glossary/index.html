@@ -7197,7 +7197,7 @@
 </tr>
 <tr>
 <td><code>E018</code></td>
-<td><code>when</code> 使用未识别裸标识符（如 <code>params_mode == 1</code>）——求值器对其失败关闭（自 issue #1717 起该条件求值为 false，规则不运行，而不再把该原子视为 true）。配置键应写 <code>config.key</code>（或带花括号的 <code>{config.key}</code> / <code>{wildcard.key}</code> 形式，作为任一侧的比较操作数、<code>len(...)</code> 内或整个真值项 — 自 issue #1717 起被接受），或用引号字面、<code>{...}</code> 占位符或内建函数</td>
+<td><code>when</code> 使用未识别裸标识符（如 <code>params_mode == 1</code>）——求值器对其失败关闭（自 issue #1717 起该条件求值为 false，规则不运行，而不再把该原子视为 true）。配置键应写 <code>config.key</code>（或带花括号的 <code>{config.key}</code> / <code>{wildcard.key}</code> 形式，作为任一侧的比较操作数、<code>len(...)</code> 内或整个真值项 — 自 issue #1717 起被接受），或用引号字面、<code>{...}</code> 占位符或内建函数。<code>run</code>/<code>dry-run</code> 在计划期以 “workflow has invalid when conditions” 标题失败</td>
 </tr>
 <tr>
 <td><code>E019</code></td>
@@ -7400,11 +7400,11 @@
 </tr>
 <tr>
 <td><code>W029</code></td>
-<td><code>len(config.x)</code> 与非数值比较</td>
+<td><code>len(config.x)</code> 与非数值比较（仅限 lint：比较求值为 false 并剪除规则——绝不中止运行）</td>
 </tr>
 <tr>
 <td><code>W030</code></td>
-<td><code>when</code> 中 <code>regex_extract</code> 畸形</td>
+<td><code>when</code> 中 <code>regex_extract</code> 畸形——<code>run</code>/<code>dry-run</code> 在计划期以 “workflow has invalid when conditions” 标题失败</td>
 </tr>
 <tr>
 <td><code>W031</code></td>
