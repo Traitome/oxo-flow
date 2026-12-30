@@ -5879,7 +5879,15 @@ audit results, note how the tools differ:</p>
 </ul>
 <hr />
 <h2 id="layer-4-rate-limiting">Layer 4 — Rate Limiting<a class="headerlink" href="#layer-4-rate-limiting" title="Permanent link">#</a></h2>
-<p>The web server applies per-IP rate limiting across all API endpoints:</p>
+<p>The web server applies per-IP rate limiting to the API surface only — paths
+under <code>/api</code>, including unknown <code>/api/...</code> paths, which answer their JSON 404
+from the same budget. The SPA shell (<code>/</code>), hashed assets (<code>/assets/...</code>),
+static files (<code>/favicon.svg</code>, <code>/icons.svg</code>, the logos), SPA deep links, and
+every other non-API route (for example <code>/ga4gh/wes/v1/...</code>) are never counted
+against the limit and are never answered with a 429. Under <code>--base-path</code>
+(for example <code>/oxoflow</code>) the mount prefix is stripped before the check, so
+<code>/oxoflow/api/...</code> is still limited while <code>/oxoflow/</code> and
+<code>/oxoflow/assets/...</code> stay exempt.</p>
 <table>
 <thead>
 <tr>
@@ -5890,11 +5898,11 @@ audit results, note how the tools differ:</p>
 <tbody>
 <tr>
 <td>Max requests</td>
-<td>100 per window</td>
+<td>100 per window (<code>OXO_FLOW_RATE_LIMIT_MAX</code>)</td>
 </tr>
 <tr>
 <td>Window duration</td>
-<td>60 seconds</td>
+<td>60 seconds (<code>OXO_FLOW_RATE_LIMIT_WINDOW_SECS</code>, capped at 86400)</td>
 </tr>
 <tr>
 <td>Response</td>
@@ -5902,11 +5910,15 @@ audit results, note how the tools differ:</p>
 </tr>
 </tbody>
 </table>
-<p>Rate limiting is active in all deployment modes (personal, team, hpc). Two
-additional behaviors worth knowing: run-submission endpoints have a separate
-limiter whose 429 body uses the code <code>RUN_RATE_LIMITED</code>, and
-<code>OXO_FLOW_DISABLE_RATE_LIMIT=1</code> disables the middleware entirely (test/dev
-escape hatch, e.g. for Playwright e2e runs — do not use in production).</p>
+<p>Rate limiting is active in all deployment modes (personal, team, hpc).
+Invalid or zero values for either knob log a warning and fall back to the
+defaults. Two additional behaviors worth knowing: run-submission endpoints
+have a separate per-identity limiter whose 429 body uses the code
+<code>RUN_RATE_LIMITED</code>, the login brute-force guard is keyed per account and
+source IP, and <code>OXO_FLOW_DISABLE_RATE_LIMIT=1</code> disables every limiter — the
+API middleware, the login brute-force guard, and the run-creation limiter
+(test/dev escape hatch, e.g. for Playwright e2e runs — do not use in
+production).</p>
 <h2 id="layer-5-http-security-headers">Layer 5 — HTTP Security Headers<a class="headerlink" href="#layer-5-http-security-headers" title="Permanent link">#</a></h2>
 <p>Every response the web server emits carries a baseline set of security
 headers (<code>X-Content-Type-Options: nosniff</code>, <code>X-Frame-Options: DENY</code>,

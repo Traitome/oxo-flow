@@ -5925,7 +5925,10 @@
   <code>Layout.tsx</code>).</li>
 <li><strong>CORS → Rate limit → Security headers → License header</strong> — the rate
   limiter sits inside the <code>Extension</code> layer so it can see the shared
-  limiter state.</li>
+  limiter state. It gates on the request path first: only <code>/api</code> paths are
+  counted (the prefix-stripped path under a <code>base_path</code> mount), so the SPA
+  shell, <code>/assets/...</code>, and static files bypass it entirely and never spend
+  the budget (issue #1887).</li>
 </ul>
 <p>Static serving and caching:</p>
 <ul>
@@ -5949,16 +5952,21 @@
 </ul>
 <p>Rate limiting and SSE:</p>
 <ul>
-<li>The rate limiter is a sliding window (default 100 requests / 60 s) keyed
-  by client IP: the transport peer address by default (spoofable
-  <code>X-Forwarded-For</code>/<code>X-Real-IP</code> headers are ignored unless
-  <code>OXO_FLOW_TRUSTED_PROXY</code> marks the deployment as behind a controlled
-  reverse proxy, in which case the forwarded headers are honoured).
-  Over-limit
-  requests get <code>429</code> with the standard structured error body
-  (<code>{"code":"RATE_LIMITED", ...}</code>) and a <code>Retry-After</code> header; keys whose
-  timestamps have all expired are evicted opportunistically (every 1024
-  checks, no background task).</li>
+<li>The rate limiter is a sliding window (default 100 requests / 60 s,
+  overridable with <code>OXO_FLOW_RATE_LIMIT_MAX</code> and
+  <code>OXO_FLOW_RATE_LIMIT_WINDOW_SECS</code>, which is capped at 86400; invalid or
+  zero values warn and fall back to the defaults) keyed by client IP: the
+  transport peer address by default (spoofable <code>X-Forwarded-For</code>/<code>X-Real-IP</code>
+  headers are ignored unless <code>OXO_FLOW_TRUSTED_PROXY</code> marks the deployment
+  as behind a controlled reverse proxy, in which case the forwarded headers
+  are honoured). It applies only to <code>/api</code> paths (including the JSON 404
+  for unknown <code>/api/...</code> paths): the SPA shell <code>/</code>, <code>/assets/...</code>,
+  <code>/favicon.svg</code>, the other SVGs, SPA deep links, and other non-API routes
+  such as <code>/ga4gh/wes/v1/...</code> are never counted and never answered with
+  <code>429</code> JSON. Over-limit requests get <code>429</code> with the standard structured
+  error body (<code>{"code":"RATE_LIMITED", ...}</code>) and a <code>Retry-After</code> header; keys
+  whose timestamps have all expired are evicted opportunistically (every
+  1024 checks, no background task).</li>
 <li><code>/api/events</code> relies solely on axum's 15-second <code>KeepAlive</code> comment ping.
   If a subscriber falls behind the 100-slot broadcast buffer, the server
   emits a synthetic <code>{"type":"lagged","time":"…","data":{"missed":N}}</code>
@@ -6519,7 +6527,7 @@ context carries the actionable text (e.g. <code>429</code> bodies carry
 <tr>
 <td><code>RATE_LIMITED</code></td>
 <td>429</td>
-<td>Request rate exceeded</td>
+<td>API request rate exceeded (with <code>Retry-After</code>)</td>
 </tr>
 <tr>
 <td><code>AUDIT_WRITE_FAILED</code></td>

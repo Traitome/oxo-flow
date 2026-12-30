@@ -5489,7 +5489,19 @@ behind these knobs are documented in the linked pages; the <code>[engine]</code>
 <td><code>OXO_FLOW_DISABLE_RATE_LIMIT</code></td>
 <td>No</td>
 <td>unset</td>
-<td><code>"1"</code> disables every rate limiter — the login/API limiter and the dedicated run-creation limiter (#213): "off means off" on both paths (tests only)</td>
+<td><code>"1"</code> disables every rate limiter — the per-IP API middleware, the login brute-force guard, and the dedicated run-creation limiter (#213): "off means off" on every path (tests only)</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RATE_LIMIT_MAX</code></td>
+<td>No</td>
+<td><code>100</code></td>
+<td>Per-IP request allowance for the API rate limiter (<code>/api</code> paths only; the SPA shell, <code>/assets/...</code>, static files, and other non-API routes are never counted — issue #1887) within each window. Must be at least <code>1</code>; unparseable or zero values warn and fall back to the default</td>
+</tr>
+<tr>
+<td><code>OXO_FLOW_RATE_LIMIT_WINDOW_SECS</code></td>
+<td>No</td>
+<td><code>60</code></td>
+<td>Sliding-window length in seconds for the API rate limiter. Min <code>1</code>, cap <code>86400</code> (one day); unparseable, zero, or out-of-range values warn and fall back to the default</td>
 </tr>
 <tr>
 <td><code>OXO_FLOW_OAUTH_REDIRECT_URI</code></td>

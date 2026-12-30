@@ -7474,10 +7474,18 @@
 extra context they are <code>null</code> rather than absent, so clients can parse the
 four-field shape unconditionally (the OpenAPI <code>ApiError</code> schema marks both
 nullable).</p>
-<p>Rate limiting follows the same contract: over-limit requests get
+<p>Rate limiting follows the same contract: over-limit <code>/api/...</code> requests get
 <code>429 {"code":"RATE_LIMITED", "message":"Rate limit exceeded", "detail":"retry in Ns", ...}</code>
 with a <code>Retry-After</code> header (sliding window, 100 requests / 60 s per
-client IP by default).</p>
+client IP by default; <code>OXO_FLOW_RATE_LIMIT_MAX</code> and
+<code>OXO_FLOW_RATE_LIMIT_WINDOW_SECS</code> (capped at 86400) override the budget, and
+invalid or zero values warn and fall back to the defaults). The limiter
+covers only <code>/api</code> paths, including the JSON 404 for unknown <code>/api/...</code>
+paths: the SPA shell (<code>/</code>), <code>/assets/...</code>, static files (<code>/favicon.svg</code> and
+the other SVGs), SPA deep links, and every other non-API route (such as
+<code>/ga4gh/wes/v1/...</code>) are never counted and never answered with 429 JSON.
+Under <code>--base-path</code> the prefix is stripped before the check, so prefixed
+<code>/api/...</code> requests are still limited.</p>
 <p><code>POST /api/auth/login</code> adds a dedicated brute-force guard: <strong>10 failed
 attempts per 5 minutes per (account, source IP)</strong> trip a lockout that
 answers the same structured <code>429 RATE_LIMITED</code> (the countdown is in
