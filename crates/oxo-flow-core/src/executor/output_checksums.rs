@@ -524,12 +524,12 @@ mod tests {
     /// blocking pool and takes NO checkpoint mutex, so a completion's
     /// hashing cannot pause other completions behind the checkpoint lock
     /// (the acceptance's "no longer pauses completions behind output
-    /// hashing"). The collection must finish while another task holds the
-    /// checkpoint lock for longer than hashing could take.
+    /// hashing"). The collection must finish while another task still holds
+    /// the checkpoint lock.
     #[tokio::test]
     async fn provenance_collection_does_not_wait_for_the_checkpoint_lock() {
         use std::sync::Arc;
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
 
         let dir = tempfile::tempdir().unwrap();
         // 8 MiB — enough that a fresh hash costs real milliseconds.
@@ -543,36 +543,44 @@ mod tests {
             crate::executor::CheckpointState::new(),
         ));
 
-        // Hold the checkpoint lock for 500 ms — longer than hashing 8 MiB.
+        // Hold the checkpoint lock until the collection below finishes. If
+        // collection serialized behind the mutex it could never complete
+        // while this task still holds the lock, so the timeout fails without
+        // comparing elapsed time against a wall-clock threshold a loaded
+        // runner could trip (issue #1909).
+        let (acquired_tx, acquired_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
         let ck = checkpoint.clone();
         let holder = tokio::spawn(async move {
             let _guard = ck.lock().await;
-            tokio::time::sleep(Duration::from_millis(500)).await;
+            let _ = acquired_tx.send(());
+            let _ = release_rx.await;
         });
-        tokio::time::sleep(Duration::from_millis(50)).await; // let the holder win the lock
+        acquired_rx
+            .await
+            .expect("holder must acquire the checkpoint lock");
 
         let memo = Arc::new(ContentHashMemo::new());
-        let started = Instant::now();
-        let entries = collect_output_checksums_async(
-            rule,
-            dir.path().to_path_buf(),
-            HashMap::new(),
-            Some(memo),
-            MANIFEST_HASH_MAX_BYTES,
+        let entries = tokio::time::timeout(
+            Duration::from_secs(30),
+            collect_output_checksums_async(
+                rule,
+                dir.path().to_path_buf(),
+                HashMap::new(),
+                Some(memo),
+                MANIFEST_HASH_MAX_BYTES,
+            ),
         )
-        .await;
-        let elapsed = started.elapsed();
+        .await
+        .expect("collection must not serialize behind the checkpoint lock");
+
+        let _ = release_tx.send(());
+        holder.await.unwrap();
 
         assert_eq!(entries.len(), 1);
         assert!(
             entries[0].1.starts_with("sha256:"),
             "collection must produce real digests"
         );
-        assert!(
-            elapsed < Duration::from_millis(400),
-            "collection completed in {elapsed:?} while the checkpoint lock was held for 500 ms — \
-             it must not serialize behind the checkpoint mutex"
-        );
-        holder.await.unwrap();
     }
 }

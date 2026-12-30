@@ -31,6 +31,13 @@ fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
     cond()
 }
 
+/// Wait for a detached child process to exit. A completed background run can
+/// write its checkpoint just before the child finishes shutting down (and
+/// before it is reaped), so a single probe right after `wait_until` races.
+fn wait_until_process_gone(pid: u32, timeout: Duration) -> bool {
+    wait_until(timeout, || !process_alive(pid))
+}
+
 /// Whether a process with the given pid currently exists (and is not a
 /// zombie). `ps -p` on Unix; `tasklist` on Windows. A failing probe is an
 /// environment error, not evidence of death — panicking keeps a flaky
@@ -150,9 +157,11 @@ fn cli_run_background_returns_immediately_and_completes() {
         process_alive(pid)
     );
 
-    // Once complete, the child process is gone.
+    // Once complete, the child process is gone. The checkpoint can land just
+    // before the child finishes shutting down (and before it is reaped), so
+    // poll instead of probing once (issue #1909).
     assert!(
-        !process_alive(pid),
+        wait_until_process_gone(pid, Duration::from_secs(30)),
         "child pid {pid} must be gone after the background run completes"
     );
 }
@@ -225,7 +234,7 @@ fn cli_resume_background_completes_remaining_rule() {
         process_alive(pid)
     );
     assert!(
-        !process_alive(pid),
+        wait_until_process_gone(pid, Duration::from_secs(30)),
         "child pid {pid} must be gone after the resumed background run completes"
     );
 }
