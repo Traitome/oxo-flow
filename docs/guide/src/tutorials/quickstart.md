@@ -71,6 +71,8 @@ This workflow has two rules:
 
 oxo-flow infers the dependency automatically because `transform`'s input matches `create_data`'s output.
 
+This hand-written version follows the teaching order (`[workflow]` first). `oxo-flow format` emits the canonical form instead — sections sorted alphabetically (`[[rules]]` before `[workflow]`) with comments dropped — so `oxo-flow format --check` reports the file as needing formatting until you format it once (see [`format`](../commands/format.md#check-formatting-in-ci)).
+
 !!! tip "Output directories are created automatically"
     oxo-flow creates parent directories for every declared `output` before running the rule — no `mkdir -p` needed in your shell commands. The `data/` and `results/` directories are created by the engine if they are missing.
 

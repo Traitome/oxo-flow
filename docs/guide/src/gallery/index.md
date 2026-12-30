@@ -63,6 +63,7 @@ oxo-flow lint examples/gallery/07_wgs_germline.oxoflow
 
 - **Input data and environments.** Paths such as `/data/references/...` and `raw/` in the examples are placeholders; replace them with your own data. `validate` warns about the missing inputs and still exits 0; `dry-run` renders the plan but refuses missing required source inputs (exit non-zero, no suggested run command) until real data is staged — optional rules with absent inputs are classified as skipped, not missing. The `examples/envs/*.yaml` environment specs ship in [`examples/envs/`](https://github.com/Traitome/oxo-flow/tree/main/examples/envs).
 - **Reading `validate` output.** The `✓` line is what matters — `validate` exits 0 and the workflow is well-formed. Warnings about missing `raw/` files or output directories are expected until data is staged.
+- **Gallery files are commented teaching examples.** Each `examples/gallery/*.oxoflow` file keeps `[workflow]` first and carries explanatory comments, so it is intentionally not in canonical `oxo-flow format` form: `oxo-flow format --check` reports it as needing formatting as shipped, and running `format` in place would drop the comments. Use `oxo-flow format <file> -o canonical.oxoflow` to produce a canonical copy without touching the example (see [`format`](../commands/format.md#check-formatting-in-ci)).
 
 ## Skill Progression
 

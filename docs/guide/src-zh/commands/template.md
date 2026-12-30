@@ -19,7 +19,7 @@ oxo-flow template [OPTIONS] [TEMPLATE]
 
 `TEMPLATE` 按精确文件名主干（`03_parallel_samples`）或其描述性名称（去掉数字前缀后的主干，`parallel_samples`）匹配。部分后缀不是别名：`rnaseq` 会被拒绝，而不会静默解析到两个 RNA-seq 模板之一，并且错误会列出最接近的主干（`did you mean: 06_rnaseq_quantification, 09_single_cell_rnaseq?`）。
 
-模板来自[工作流画廊](../gallery/index.md)，从单规则 hello-world 到参考规模的多组学流水线不等。画廊在构建时嵌入二进制，因此无论从发布版安装还是从源码检出运行，行为均相同。
+模板来自[工作流画廊](../gallery/index.md)，从单规则 hello-world 到参考规模的多组学流水线不等。画廊在构建时嵌入二进制，因此无论从发布版安装还是从源码检出运行，行为均相同。与画廊文件一样，生成的模板保留其教学注释且不处于规范的 `format` 形式，因此 `oxo-flow format --check` 会按生成状态报告它需要格式化——先对编辑后的副本格式化一次，再强制 `--check`（见 [`format`](format.md#check-formatting-in-ci)）。
 
 引用辅助文件的模板会将它们复制到生成工作流旁，使生成流水线立即可完整运行。这包括报告脚本和报告模板（`09_single_cell_rnaseq`、`11_conditional_workflow`、`14_paired_experiment_control`、`15_paired_experiment_control_pairs`），以及模板 04-15 中由 `conda = "envs/..."` 引用的 conda 环境定义。
 

@@ -25,6 +25,10 @@ Templates are drawn from the [Workflow Gallery](../gallery/index.md) and range
 from a one-rule hello-world to reference-scale multi-omics pipelines. The
 gallery is embedded in the binary at build time, so it works identically
 whether oxo-flow is installed from a release or run from a source checkout.
+Like the gallery files, a generated template keeps its teaching comments and
+is not in canonical `format` form, so `oxo-flow format --check` reports it as
+needing formatting as generated — format your edited copy once before
+enforcing `--check` (see [`format`](format.md#check-formatting-in-ci)).
 
 Templates that reference auxiliary files copy them next to the generated
 workflow, so the generated pipeline is immediately complete and runnable.
