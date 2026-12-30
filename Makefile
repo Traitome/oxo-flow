@@ -7,16 +7,24 @@
 ## identical. Local-only gates that no workflow runs: npmmirror-tripwire,
 ## truthset-stamp, provenance-check, reports-regen. CI-only steps that `make
 ## ci` does not run: feature-combination `cargo check`s, the PostgreSQL storage
-## smoke test, and the failed-test single re-run. Three CI jobs are
-## path-filtered on pull requests and branch pushes: frontend-assets
-## (frontend/**, crates/oxo-flow-web/static/**), extension (editors/vscode/**,
-## docs/schema/**, scripts/bump-version.sh), and eval-tests/eval-lint (eval/**,
-## crates/oxo-flow-ai/src/knowledge/**). Tag pushes and workflow_dispatch
-## bypass the frontend-assets/extension filters; workflow_dispatch and a failed
-## filter job also run eval-tests/eval-lint. Invocations also differ:
-## `make test` runs --test-threads=1 where CI runs the default parallelism
-## (both prepend target/debug to PATH), and `frontend-lint` uses `npm install`
-## where CI uses `npm ci`.
+## smoke test, and the failed-test single re-run. On pull requests and branch
+## pushes several CI jobs are path-filtered through the `changes` job (its
+## `filters:` block in ci.yml is the source of truth): frontend-assets and the
+## Playwright frontend e2e (frontend/**, crates/oxo-flow-web/**), extension
+## (editors/vscode/**, docs/schema/**, scripts/bump-version.sh,
+## crates/oxo-flow-cli/**, crates/oxo-flow-core/**), desktop
+## (crates/oxo-flow-desktop/**, crates/oxo-flow-web/**,
+## scripts/desktop-smoke.sh, Makefile), docker-build (Dockerfile,
+## Dockerfile.release, crates/**, frontend/**, src/**, Cargo.toml, Cargo.lock),
+## the Linux/macOS release builds (crates/**, src/**, Cargo.toml, Cargo.lock,
+## rust-toolchain.toml, Cross.toml, .cargo/**), and eval-tests/eval-lint
+## (eval/**, crates/oxo-flow-ai/src/knowledge/**). Tag pushes,
+## workflow_dispatch, and a failed filter job bypass these filters; the Test
+## job checks out full history only when the eval steps run (otherwise the
+## checkout stays shallow so the gitleaks tree scan is fast). Invocations also
+## differ: `make test` runs --test-threads=1 where CI runs the default
+## parallelism (both prepend target/debug to PATH), and `frontend-lint` uses
+## `npm install` where CI uses `npm ci`.
 ci: fmt clippy unwrap-tripwire build test schema-drift skill-drift version-check audit deny aws-legacy-tripwire issue-id-tripwire npmmirror-tripwire truthset-stamp claims-check docs-diagrams-check secrets docs docs-lint docs-i18n-check frontend-lint eval-tests eval-lint provenance-check reports-regen bench-docs-check extension-test
 
 fmt:

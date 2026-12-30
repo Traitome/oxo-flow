@@ -531,8 +531,8 @@ the documented validate → dry-run → run path catches it first.
 
 The same plan-time gate (shared by `run`, `dry-run`, and web run admission)
 also rejects invalid `when` conditions before the DAG is built: an
-unrecognized bare identifier (E018) or a malformed `regex_extract(...)` call
-(W030) fails under the header `workflow has invalid when conditions — fix
+unrecognized bare identifier (E018) or a malformed `regex_extract(...)` (W030)
+or `json_value(...)` (W048) call fails under the header `workflow has invalid when conditions — fix
 before running: …`. The undefined-config header above is used whenever at
 least one finding is an E005. W029 (a `len(config.<key>)` comparison against
 a non-numeric threshold) is lint-only: the gate evaluates false and the rule
@@ -843,7 +843,7 @@ memory = "32G"
 | `resources` | Table | No | Full resource specification (threads, memory, gpu, disk, time_limit, partition, groups) |
 | `environment` | Table | No | Environment specification |
 | `transform` | Table | No | Unified scatter-gather operator (split → map → combine) |
-| `when` | String | No | Conditional expression — skip rule when `false`. May call read-only runtime functions (`reads_count`, `wc_lines`, `file_size`, `file_exists`, `regex_extract`) that inspect files in the run workdir; see [Data-Dependent `when` Gates](#data-dependent-when-gates) |
+| `when` | String | No | Conditional expression — skip rule when `false`. May call read-only runtime functions (`reads_count`, `wc_lines`, `file_size`, `file_exists`, `regex_extract`, `json_value`) that inspect files in the run workdir; see [Data-Dependent `when` Gates](#data-dependent-when-gates) |
 | `envvars` | Table | No | Dictionary of environment variables to inject |
 | `params` | Table | No | User-defined parameters for shell templates |
 | `pre_exec` | String | No | Command to run *before* the main shell command |
@@ -2230,7 +2230,7 @@ dependent whose own `when` condition is decided false at plan time is exempt:
 the gate is evaluated before blocked-dependency classification (matching
 `dry-run`), so the rule skips with `condition evaluated to false` /
 `skip-when-condition` and is neither blocked nor failed. A runtime-reader gate
-that defers at plan time (`reads_count`/`wc_lines`/`file_size`/`regex_extract`
+that defers at plan time (`reads_count`/`wc_lines`/`file_size`/`regex_extract`/`json_value`
 over missing or pending files) is not decided false and stays subject to
 blocked classification.
 
@@ -2379,7 +2379,7 @@ intermediate was blocked. This precedence applies to required,
 `required = false`, and optional dependents alike, and matches the local
 executor, which evaluates `when` before optional-input and blocked handling
 once the gate is decided. Runtime-reader conditions that defer at plan time
-(`reads_count`/`wc_lines`/`file_size`/`regex_extract` over missing or pending
+(`reads_count`/`wc_lines`/`file_size`/`regex_extract`/`json_value` over missing or pending
 files) are not decided false then: preview and local `run` still classify a
 required dependent blocked when an optional upstream skipped, because blocked
 classification precedes the executor's runtime gate. On the `run --profile`
@@ -3669,6 +3669,7 @@ shell = "fastqc {input[0]} -o qc/"
 | `file_exists("path")` | `file_exists("panel.bed")` | File existence test. Relative paths resolve against the **workflow root** (the workflow file's directory), not the process working directory, and every evaluation site (plan time, execution re-check, config-change analysis) resolves the same way. In per-instance predicates (`wildcard.<key>` / `{meta.<column>}`) it is evaluated at **plan time** — the instance set is fixed when the DAG is built, so files produced mid-run cannot gate instances. Dropping a per-instance rule because its `file_exists` target is missing (or a runtime reader sees only a stale pending output) emits warning `W047` naming the rule, `wildcard.*`/`{meta.*}` context, condition, expanded concrete missing path(s), and producer attribution — only positive, non-pending missing targets are offered for pre-creation (a missing target under `!` is already satisfied and omitted); pending outputs match concrete instantiated instance paths (not raw templates), and stale pending reads — including under `!` — warn with pending-output (non-pre-create) wording; runtime `output_pattern` consumers warn with runtime-phase wording, and `dry-run --json`/`run --json` expose `plan_warnings`. A non-wildcard rule-level `when` is not filtered at plan time and does not emit W047. Workarounds: pre-create only positive missing paths before planning, arrange inputs so they exist when the gate is evaluated, or express the gate with plan-time values (`{meta.*}`/`config.*`) or an execution-time `config` gate instead |
 | `reads_count("path")` / `wc_lines("path")` / `file_size("path")` | `reads_count('trimmed/{sample}.fq.gz') > config.min_reads` | Data-dependent gates — count FASTQ records (4-line records, plain or `.gz`), text lines of the decompressed content (plain or `.gz`), or file bytes in the **run workdir** at execution time. See [Data-Dependent `when` Gates](#data-dependent-when-gates) |
 | `regex_extract("path", "pattern", group?)` | `regex_extract('alignment/{sample}.flagstat', '(\\d+) \\+ \\d+ mapped', 1) > config.min_mapped_reads` | Data-dependent gate — parse a number out of a text report's first regex match. `group` defaults to 0 (the whole match — the pattern must then match a bare number); use group 1+ to extract a number embedded in surrounding text (samtools flagstat's mapped count, bcftools-stats record counts). The captured text must parse as an integer or a finite decimal (`92.7`, `1.5e-3`); missing file / no match / non-numeric capture fail closed at execution time. The captured number compares against the same numeric thresholds as `len(...)` — a number literal (bare or quoted), a numeric `config.<key>`, or a per-instance `wildcard.<key>` / `{meta.<column>}` value. Malformed calls (wrong arity, non-numeric group, uncompilable pattern) are flagged as W030 by `lint` and fail `run`/`dry-run` at plan time |
+| `json_value("path", "field")` | `json_value('qc/{sample}.json', 'summary/after_filtering/total_reads') > config.min_reads` | Data-dependent gate — one number of a JSON report. The field is a JSON Pointer without its leading slash: a slash between the levels, list items counted from 0. Missing file or field, broken JSON, and values that are no number fail closed at execution time. See [Data-Dependent `when` Gates](#data-dependent-when-gates). Malformed calls are flagged as W048 by `lint` and fail `run`/`dry-run` at plan time |
 | `wildcard.<key> == "value"` | `wildcard.control != ""` | Per-instance wildcard comparison (`pair_id`, `experiment`, `control`, `tumor`, `normal`, `experiment_type`, `tumor_type`, `group`, `sample`, plus any `metadata` keys declared on `[[pairs]]` / `[[sample_groups]]`, `[[values]]` table names, and a rule's own `scatter.variable`) — pair/group/value instances are filtered per expansion combo at DAG build time (non-matching instances never enter the DAG, snakemake-style morphing); a rule's own `scatter.variable` is bound after that filtering, so non-matching scatter instances stay in the DAG and are reported `skip-when-condition` / skipped at plan and execution instead of being dropped at expansion (including rules that also fan out by pairs/groups/values). Runtime-reader paths resolve under the run workdir at plan and execution time, or defer when no workdir is known |
 | `{meta.<column>} == "value"` | `{meta.endedness} == 'SE'` | Per-instance sample-metadata comparison (see [Sample Metadata](#sample-metadata-metadata_file)) — baked and evaluated per instance at plan time; instances whose gate evaluates false never enter the DAG. A missing row or column renders `''` in a comparison or `len(...)` operand (a closed gate) |
 | `!<expr>` | `!config.skip` | Logical NOT |
@@ -3676,7 +3677,7 @@ shell = "fastqc {input[0]} -o qc/"
 | `<expr> \|\| <expr>` | `config.wgs \|\| config.wes` | Logical OR |
 | `(<expr>)` | `(config.a && config.b) \|\| config.c` | Grouping |
 
-Any other token — a bare identifier like `params_mode`, or an unknown function call — is a validation **error** (E018). E018 still flags bare identifiers, but the evaluator no longer treats an unrecognizable atom as true: an atom it cannot decode fails closed (the condition evaluates false, so the rule does not run), which is why a typo'd gate is caught at validate/lint time rather than silently running. Reference config keys as `config.<key>`, or use a quoted literal, a `{...}` placeholder, or one of the built-in functions. E018 and W030 fail `run` and `dry-run` at plan time (and web run admission) under the `workflow has invalid when conditions — fix before running: …` header, so a typo'd gate is caught before any rule is planned.
+Any other token — a bare identifier like `params_mode`, or an unknown function call — is a validation **error** (E018). E018 still flags bare identifiers, but the evaluator no longer treats an unrecognizable atom as true: an atom it cannot decode fails closed (the condition evaluates false, so the rule does not run), which is why a typo'd gate is caught at validate/lint time rather than silently running. Reference config keys as `config.<key>`, or use a quoted literal, a `{...}` placeholder, or one of the built-in functions. E018, W030, and W048 fail `run` and `dry-run` at plan time (and web run admission) under the `workflow has invalid when conditions — fix before running: …` header, so a typo'd gate is caught before any rule is planned.
 
 The braced operand forms `{config.<key>}` and `{wildcard.<key>}` are accepted (issue #1717) as a comparison operand on either side (`{config.mode} == 'b'`, `'y' == {config.mode}`), inside `len(...)` (`len({config.samples}) > 0`), or as a whole truthiness term — alone, after `!`, in parentheses, or combined with `&&`/`||` (e.g. `{config.run_qc}`, `!{wildcard.feature}`); they are not flagged by E018. Comparison operands are decoded symmetrically on both sides: `{config.<key>}`, `config.<key>`, `{wildcard.<key>}`, `wildcard.<key>`, quoted literals, and bare numbers/`true`/`false` may appear on either side (`'y' == {config.mode}`, `true == {config.off}`, `2 == len(...)`), and a quoted `'{config.mode}'` is a string literal, as always. Config-vs-config and config/wildcard-vs-wildcard comparisons are supported (typed for config — booleans, numbers with int/float interop, and strings; numeric-first strings for wildcards), and a missing or unbound operand makes the comparison false for every operator, including `!=`. Numeric thresholds in `len(...)`, `regex_extract(...)`, and the runtime readers accept a number literal (whole or decimal, bare or quoted), a numeric `config.<key>` value, and a per-instance `wildcard.<key>` / `{meta.<column>}` value. An unrecognized atom, a malformed token, or a comparison against a non-numeric threshold (including `len(...)`, `regex_extract(...)`, and the runtime readers) fails closed (evaluates false — the rule does not run; a non-numeric `len(config.<key>)` threshold is also the lint warning W029); a condition that still contains an unexpanded `{...}` placeholder (e.g. a per-instance `{sample}` with no expansion context) is kept live (conservatively true). Whitespace inside the braces is tolerated. In a per-instance fan-out (`pairs`/`groups`/`values`), a braced or bare `wildcard.<key>` operand is baked per instance exactly like its bare form.
 
@@ -3685,7 +3686,8 @@ Parentheses and operator text inside single- or double-quoted string arguments a
 ### Data-Dependent `when` Gates
 
 The runtime functions `reads_count(path)`, `wc_lines(path)`,
-`file_size(path)`, and `regex_extract(path, pattern, group?)` let a `when`
+`file_size(path)`, `regex_extract(path, pattern, group?)`, and
+`json_value(path, field)` let a `when`
 gate inspect files produced earlier in the same run —
 e.g. skip a variant caller on samples whose trimmed FASTQ has too few
 records:
@@ -3770,6 +3772,20 @@ shell = "caller --input {input[0]} --output {output[0]}"
   `{meta.<column>}` value — exactly like the counting functions; a decimal
   threshold is used as written, never rounded. A non-numeric threshold fails
   closed; for `len(config.<key>)` it is also flagged as W029.
+- **JSON fields** — `json_value(path, field)` reads one number of a JSON
+  report (plain or `.gz`, up to 16 MiB). The field names the way to the
+  value with a slash between the levels: `auc`,
+  `summary/after_filtering/total_reads`, `samples/0/depth` (list items count
+  from 0). It is a JSON Pointer (RFC 6901) without the leading slash, so a
+  slash in a name is written `~1` and a tilde `~0`; a dot needs no escape.
+  Wildcards expand in the path, not in the field. The value must be a number,
+  or a text that is one (`"92.7"`). Integers compare exactly; a number whose
+  size reaches 2^63 does not fit and is not rounded. Such a number, a boolean,
+  another text, `null`, a list, a table, a missing field, and broken JSON
+  (`NaN` is not JSON) all make the comparison false for every operator,
+  including `!=`. Prefer it over `regex_extract` for JSON: the first match of
+  a pattern depends on the order of the fields. Malformed calls are flagged
+  as W048.
 - **Change tracking** — recorded verdicts participate in config-change
   replay: changing a threshold referenced by such a gate (e.g.
   `config.min_reads`) re-evaluates only the instances whose verdict

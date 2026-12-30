@@ -2606,7 +2606,7 @@ pub(crate) async fn run_on_cluster(
     );
     // Dispatch-time `when` gate (issue #1627). `plan_submissions` prunes
     // plan-time-false rules; runtime functions (`reads_count` / `wc_lines` /
-    // `file_size` / `regex_extract`) defer at plan time and can only be
+    // `file_size` / `regex_extract` / `json_value`) defer at plan time and can only be
     // decided after their producer's job has settled. Re-evaluate every
     // ready rule here with the SAME shared evaluator the local executor
     // uses — typed config + wildcard scope, run workdir, workflow base dir —

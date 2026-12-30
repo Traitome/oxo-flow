@@ -925,7 +925,8 @@ admitted — parity with the spawned CLI, which would otherwise refuse the run
 after the web had already persisted it. Like every other admission gate it
 fails closed: no ghost `queued` row and no orphan `runs/<uuid>/` directory
 (see the fail-closed note below). The same gate rejects invalid `when`
-conditions (E018 bare identifier, W030 malformed `regex_extract(...)`) with
+conditions (E018 bare identifier, W030 malformed `regex_extract(...)`, W048
+malformed `json_value(...)`) with
 the `workflow has invalid when conditions — fix before running …` header;
 a non-numeric `len(config.<key>)` comparison (W029) is lint-only and never
 blocks admission.

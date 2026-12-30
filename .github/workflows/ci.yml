@@ -316,6 +316,7 @@ jobs:
       frontend: ${{ steps.filter.outputs.frontend }}
       desktop: ${{ steps.filter.outputs.desktop }}
       docker: ${{ steps.filter.outputs.docker }}
+      build: ${{ steps.filter.outputs.build }}
       eval: ${{ steps.filter.outputs.eval }}
     steps:
       - uses: actions/checkout@v7
@@ -327,23 +328,46 @@ jobs:
               - 'editors/vscode/**'
               - 'docs/schema/**'
               - 'scripts/bump-version.sh'
+              # The integration tests build the CLI and assert its diagnostics
+              # (codes, anchor lines, hover, run lenses), so a CLI/core change
+              # can break them without touching editors/vscode.
+              - 'crates/oxo-flow-cli/**'
+              - 'crates/oxo-flow-core/**'
             frontend:
               - 'frontend/**'
               # OPT-17: a PR whose only change is a stale/hand-edited
               # committed SPA file must still run the frontend-assets job —
               # otherwise the index.html drift gate below never fires for
-              # exactly the PRs that need it.
-              - 'crates/oxo-flow-web/static/**'
+              # exactly the PRs that need it. The whole web crate is in scope
+              # because the Playwright e2e job boots the oxo-flow-web binary
+              # and the drift gate should cover every web-crate PR.
+              - 'crates/oxo-flow-web/**'
             desktop:
               - 'crates/oxo-flow-desktop/**'
               - 'scripts/desktop-smoke.sh'
               - 'Makefile'
+              # oxo-flow-desktop is a path dependency on oxo-flow-web.
+              - 'crates/oxo-flow-web/**'
             docker:
               - 'Dockerfile'
               - 'Dockerfile.release'
               - 'crates/**'
+              # Dockerfile's frontend-builder stage runs npm ci + build from
+              # frontend/; a frontend-only merge must still rebuild :main.
+              - 'frontend/**'
+              - 'src/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
+            build:
+              # Inputs of the release binaries (build-linux / build-macos).
+              # Docs-only and SPA-only pushes to main skip both jobs.
+              - 'crates/**'
+              - 'src/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - 'Cross.toml'
+              - '.cargo/**'
             eval:
               - 'eval/**'
               # Knowledge refreshes move tool versions / drop entries the gold
@@ -381,10 +405,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.sync-version.outputs.updated_sha || github.sha }}
-          # Full history: eval/scripts/test_execution_evidence.py verifies the
+          # Full history ONLY when the eval steps below run: they verify the
           # recorded as-run instrument hashes against the evidence's source
-          # commit; a depth-1 checkout would always skip that check.
-          fetch-depth: 0
+          # commit (eval/scripts/test_execution_evidence.py), which a depth-1
+          # checkout would always skip. Every other run stays shallow so
+          # `gitleaks detect` scans just the checked-out tree (1-2 s instead of
+          # 3-6 min over the full history; issue #1900). The quoted '0'/'1' is
+          # required: a bare 0 is falsy in GitHub expressions, so `cond && 0 ||
+          # 1` would always yield 1.
+          fetch-depth: ${{ (needs.changes.outputs.eval == 'true' || needs.changes.result != 'success') && '0' || '1' }}
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -610,8 +639,9 @@ jobs:
       # not in the taiki-e manifest, so install straight from the release
       # tarball. `gitleaks detect` must run from the repo root — it
       # auto-discovers .gitleaks.toml there but not above a --source directory.
-      # The checkout is shallow, so git mode only sees recent history here;
-      # the tree scan (working tree via `detect`) is the part that gates.
+      # The checkout above is shallow unless the eval steps run (issue #1900),
+      # so git mode sees only the checked-out tree here — that tree scan is
+      # the part that gates; a full-history scan stays in local `make secrets`.
       - name: Install gitleaks
         run: |
           # M-15: download to a file and verify the sha256 (matches the
@@ -729,9 +759,10 @@ jobs:
     name: Desktop shell lifecycle (headless)
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: [changes, test]
+    needs: [changes, sync-version, test]
     if: >-
       always() &&
+      (needs.sync-version.result == 'success' || needs.sync-version.result == 'skipped') &&
       needs.test.result == 'success' &&
       (needs.changes.outputs.desktop == 'true' ||
        needs.changes.result != 'success' ||
@@ -739,9 +770,15 @@ jobs:
     permissions:
       contents: read
     steps:
+      # Check out by SHA, not github.ref: on pull_request events github.ref is
+      # refs/pull/N/merge, which GitHub deletes at merge time; this job starts
+      # only after `test`, so a PR merged while CI was running failed its
+      # checkout ("couldn't find remote ref refs/pull/N/merge", run
+      # 52670444093). The other PR-capable jobs already pin updated_sha ||
+      # github.sha the same way.
       - uses: actions/checkout@v7
         with:
-          ref: ${{ (github.event_name == 'workflow_dispatch' && inputs.tag != '') && format('refs/tags/{0}', inputs.tag) || github.ref }}
+          ref: ${{ needs.sync-version.outputs.updated_sha || github.sha }}
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -770,14 +807,20 @@ jobs:
     name: Build Linux (${{ matrix.target }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    needs: [test]
+    needs: [changes, test]
     # Skip on pull_request events — the test job already validates compilation.
-    # Build and package are only needed for releases and main-branch pushes.
+    # Build and package are only needed for releases and main-branch pushes,
+    # and a main push that changed no build input (docs-only, SPA-only) skips
+    # them too; tags, dispatch, and a failed filter job still run them.
     if: >-
       always() &&
       needs.test.result == 'success' &&
       github.event_name != 'pull_request' &&
-      inputs.publish_images_only != true
+      inputs.publish_images_only != true &&
+      (needs.changes.outputs.build == 'true' ||
+       needs.changes.result != 'success' ||
+       startsWith(github.ref, 'refs/tags/') ||
+       github.event_name == 'workflow_dispatch')
     # Partial artifact sets are acceptable for feature branches only —
     # a broken release build must fail CI on main and tag pushes.
     continue-on-error: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
@@ -866,13 +909,21 @@ jobs:
       contents: read
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
-    needs: [test, frontend-assets]
+    needs: [changes, test, frontend-assets]
     # Skip on pull_request events — macOS runners are slow and expensive.
+    # On main pushes the job also requires a build-input change: the
+    # frontend-assets dependency that supplies the static artifact is itself
+    # path-filtered, so a SPA-only push used to launch macOS runners for no
+    # compiled change.
     if: >-
       always() && needs.test.result == 'success' &&
       needs.frontend-assets.result == 'success' &&
       github.event_name != 'pull_request' &&
-      inputs.publish_images_only != true
+      inputs.publish_images_only != true &&
+      (needs.changes.outputs.build == 'true' ||
+       needs.changes.result != 'success' ||
+       startsWith(github.ref, 'refs/tags/') ||
+       github.event_name == 'workflow_dispatch')
     # A cancelled/unavailable runner must not block feature-branch runs,
     # but a broken macOS release build must fail CI on main and tags.
     continue-on-error: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}

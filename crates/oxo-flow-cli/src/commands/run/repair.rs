@@ -1233,7 +1233,7 @@ mod tests {
         assert!(!admission_repair_enabled(&gate, false, false, false));
         // --no-ai-recover always wins, even with recovery requested.
         assert!(!admission_repair_enabled(&gate, true, true, true));
-        // A non-type bail (E005/E018/W030 plan gate, unknown module, DAG
+        // A non-type bail (E005/E018/W030/W048 plan gate, unknown module, DAG
         // build) is never routed through repair.
         let e005 = format!(
             "{}:\n  x",

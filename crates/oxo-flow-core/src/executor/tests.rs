@@ -5160,6 +5160,186 @@ fn regex_extract_review_hardening_cases() {
 }
 
 #[test]
+fn json_value_reads_one_field_of_a_json_report() {
+    // Issue #1882: a field names one place in the document, whatever the
+    // order of the keys — fastp has `total_reads` twice.
+    use super::process::evaluate_condition_with_workdir_and_base_dir;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("qc.json"),
+        r#"{"summary": {"before_filtering": {"total_reads": 100},
+                         "after_filtering": {"total_reads": 80, "q30_rate": 0.927}},
+            "samples": [{"depth": 31}, {"depth": 7}],
+            "by_lane": {"0": 5, "01": 6},
+            "a/b": 1, "m~n": 2, "x.y": 3, "": 4, "~1": 8,
+            "zero": 0, "minus": -3, "small": 1.5e-3, "text_number": " 42 ",
+            "big": 9007199254740993, "i64_max": 9223372036854775807,
+            "above_i64": 9223372036854775808, "above_u64": 100000000000000000000,
+            "yes": true, "word": "PASS", "nothing": null, "list": [1], "table": {"n": 1}}"#,
+    )
+    .unwrap();
+    let config = HashMap::from([
+        ("min_reads".to_string(), toml::Value::Integer(80)),
+        ("min_rate".to_string(), toml::Value::Float(0.92)),
+    ]);
+    let ev = |file: &str, field: &str, tail: &str| {
+        evaluate_condition_with_workdir_and_base_dir(
+            &format!("json_value('{file}', '{field}') {tail}"),
+            &config,
+            &HashMap::new(),
+            Some(dir.path()),
+            None,
+        )
+    };
+    let qc = |field: &str, tail: &str| ev("qc.json", field, tail);
+
+    assert!(qc("summary/before_filtering/total_reads", "== 100"));
+    assert!(qc(
+        "summary/after_filtering/total_reads",
+        ">= config.min_reads"
+    ));
+    assert!(!qc(
+        "summary/after_filtering/total_reads",
+        "> config.min_reads"
+    ));
+    assert!(qc("summary/after_filtering/q30_rate", "> config.min_rate"));
+    assert!(qc("small", "< 0.01") && qc("minus", "== -3"));
+
+    // Lists count from 0; a number is a plain key where the value is a table.
+    assert!(qc("samples/0/depth", "== 31") && qc("samples/1/depth", "== 7"));
+    assert!(!qc("samples/2/depth", ">= 0") && !qc("samples/01/depth", ">= 0"));
+    assert!(!qc("samples/-1/depth", ">= 0") && !qc("samples/-/depth", ">= 0"));
+    assert!(qc("by_lane/0", "== 5") && qc("by_lane/01", "== 6"));
+
+    // `~1` is a slash and `~0` a tilde, decoded once; a dot is a plain character.
+    assert!(qc("a~1b", "== 1") && qc("m~0n", "== 2") && qc("x.y", "== 3"));
+    assert!(qc("~01", "== 8"));
+    assert!(!qc("a/b", ">= 0"));
+
+    // Without a comparison: true above zero.
+    assert!(qc("small", "") && !qc("zero", "") && !qc("minus", ""));
+
+    // Integers compare exactly. One outside i64 closes the gate, as it would
+    // have to be rounded.
+    assert!(qc("big", "> 9007199254740992") && !qc("big", "== 9007199254740992"));
+    assert!(qc("i64_max", "== 9223372036854775807"));
+    // A text that is a number is read like a capture of `regex_extract`.
+    assert!(qc("text_number", "== 42"));
+
+    // What is not a number, or not there, keeps every gate closed.
+    for field in [
+        "above_i64",
+        "above_u64",
+        "yes",
+        "word",
+        "nothing",
+        "list",
+        "table",
+        "missing",
+        "summary/missing/total_reads",
+        "zero/deeper",
+    ] {
+        for tail in ["> 0", "<= 0", "== 0", "!= 0", ""] {
+            assert!(!qc(field, tail), "{field} {tail}");
+        }
+    }
+    // Broken JSON, `NaN` (which JSON does not have) and a missing file.
+    std::fs::write(dir.path().join("cut.json"), r#"{"auc": 0.9, "n": "#).unwrap();
+    std::fs::write(dir.path().join("nan.json"), r#"{"auc": 0.9, "loss": NaN}"#).unwrap();
+    std::fs::write(dir.path().join("empty.json"), "").unwrap();
+    for file in ["cut.json", "nan.json", "empty.json", "missing.json"] {
+        assert!(
+            !ev(file, "auc", "> 0") && !ev(file, "auc", "!= 0"),
+            "{file}"
+        );
+    }
+}
+
+#[test]
+fn json_value_reads_files_like_regex_extract() {
+    // Issue #1882: `.gz`, the 16 MiB cap, wildcards, swapped operands,
+    // quoting and the plan-time deferral are those of `regex_extract`.
+    use super::process::evaluate_condition_with_workdir_and_base_dir;
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = HashMap::new();
+    let wildcards = HashMap::from([("sample".to_string(), "S1".to_string())]);
+    let ev = |expr: &str, wd: Option<&std::path::Path>| {
+        evaluate_condition_with_workdir_and_base_dir(expr, &config, &wildcards, wd, None)
+    };
+    let wd = Some(dir.path());
+
+    let gz = std::fs::File::create(dir.path().join("S1.json.gz")).unwrap();
+    let mut enc = flate2::write::GzEncoder::new(gz, flate2::Compression::default());
+    std::io::Write::write_all(&mut enc, br#"{"a, b": {"c) || (d": 42}}"#).unwrap();
+    enc.finish().unwrap();
+    // The field holds a comma, a paren and an operator: all of it is data.
+    assert!(ev(
+        "json_value('{sample}.json.gz', 'a, b/c) || (d') == 42",
+        wd
+    ));
+    assert!(ev(
+        r#"42 == json_value("{sample}.json.gz", "a, b/c) || (d")"#,
+        wd
+    ));
+    assert!(!ev(
+        "!(json_value('{sample}.json.gz', 'a, b/c) || (d') == 42)",
+        wd
+    ));
+
+    let mut large = String::from(r#"{"n": 1, "pad": ""#);
+    large.push_str(&"x".repeat(16 * 1024 * 1024));
+    large.push_str("\"}");
+    std::fs::write(dir.path().join("large.json"), large).unwrap();
+    assert!(!ev("json_value('large.json', 'n') == 1", wd));
+
+    // A file that is not there yet defers at plan time, also under `!`.
+    assert!(ev("json_value('later.json', 'n') > 0", None));
+    assert!(ev("!(json_value('later.json', 'n') > 0)", None));
+
+    // Malformed calls defer at plan time, where W048 reports them, and fail
+    // closed at execution time.
+    std::fs::write(dir.path().join("n.json"), r#"{"n": 1, "": 1}"#).unwrap();
+    for expr in [
+        "json_value('n.json') >= 0",
+        "json_value('n.json', 'n', 0) >= 0",
+        "json_value('n.json', '') >= 0",
+        "json_value('n.json', '/n') >= 0",
+        "json_value('n.json', 'n~2') >= 0",
+        "json_value('n.json', 'n~') >= 0",
+    ] {
+        assert!(ev(expr, None), "plan time must defer: {expr}");
+        assert!(!ev(expr, wd), "execution must fail closed: {expr}");
+    }
+}
+
+#[test]
+fn every_runtime_reader_is_known_to_the_detectors() {
+    use super::process::{
+        condition_has_runtime_file_atom, condition_has_runtime_reader_atom, is_condition_function,
+    };
+    for name in [
+        "reads_count",
+        "wc_lines",
+        "file_size",
+        "regex_extract",
+        "json_value",
+    ] {
+        let call = format!("config.a && {name}('f', 'x') > 1");
+        assert!(condition_has_runtime_reader_atom(&call), "{name}");
+        assert!(condition_has_runtime_file_atom(&call), "{name}");
+        assert!(is_condition_function(name), "{name}");
+    }
+    assert!(condition_has_runtime_file_atom("file_exists('f')"));
+    assert!(!condition_has_runtime_reader_atom("file_exists('f')"));
+    assert!(!condition_has_runtime_file_atom(
+        "len(config.json_value) > 1"
+    ));
+    assert!(is_condition_function("len") && !is_condition_function("jsonvalue"));
+}
+
+#[test]
 fn unquoted_spans_exclude_quoted_arguments() {
     // The lint layer's E005/W030 scans run on unquoted spans only.
     let spans = super::process::unquoted_spans(
