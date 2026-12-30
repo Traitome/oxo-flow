@@ -5062,6 +5062,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#regenerating-generated-artifacts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Regenerating Generated Artifacts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#adding-a-new-cli-subcommand" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5566,6 +5577,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#regenerating-generated-artifacts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Regenerating Generated Artifacts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#adding-a-new-cli-subcommand" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5772,28 +5794,43 @@
 
 
 <h1 id="contributing">Contributing<a class="headerlink" href="#contributing" title="Permanent link">#</a></h1>
-<p>Thank you for considering contributing to oxo-flow! This guide covers everything you need to get started.</p>
+<p>Thank you for considering contributing to oxo-flow! This guide covers everything you need to get started. For a one-screen summary, see the root <a href="https://github.com/Traitome/oxo-flow/blob/main/CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>; this page is the detailed reference.</p>
 <hr />
 <h2 id="development-setup">Development Setup<a class="headerlink" href="#development-setup" title="Permanent link">#</a></h2>
 <h3 id="prerequisites">Prerequisites<a class="headerlink" href="#prerequisites" title="Permanent link">#</a></h3>
 <ul>
-<li><strong>Rust 1.98+</strong> (edition 2024, <code>rust-version = "1.98.0"</code>) — <a href="https://rustup.rs">rustup.rs</a></li>
+<li><strong>Rust 1.98</strong> (edition 2024, <code>rust-version = "1.98.0"</code>, pinned by <code>rust-toolchain.toml</code>) — <a href="https://rustup.rs">rustup.rs</a></li>
 <li><strong>Git 2.x+</strong></li>
-<li><strong>MkDocs 1.5+</strong> (optional, for docs) — <code>pip install mkdocs-material</code></li>
+<li><strong>Node.js + npm</strong> (CI pins Node 22; <code>npx</code> is used by <code>docs-lint</code>) — required by <code>frontend-lint</code> and <code>extension-test</code></li>
+<li><strong>Python 3</strong> (CI uses 3.12) — standard library only for <code>scripts/translate_docs.py</code>, <code>docs-i18n-check</code>, and <code>claims-check</code></li>
+<li><strong><code>cargo audit</code> and <code>cargo deny</code></strong> — <code>cargo install cargo-audit cargo-deny</code></li>
+<li><strong><code>gitleaks</code></strong> — required by the <code>secrets</code> gate (<a href="https://github.com/gitleaks/gitleaks/releases">releases</a>)</li>
+<li><strong>MkDocs Material toolchain</strong> (optional, for docs builds) — <code>pip install -r docs/guide/requirements.txt</code> installs the pinned <code>mkdocs-material</code>, <code>mike</code>, and <code>jieba</code> (the Chinese search segmenter required by <code>hooks/search_guard.py</code> for the Chinese build)</li>
 </ul>
 <h3 id="clone-and-build">Clone and Build<a class="headerlink" href="#clone-and-build" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/Traitome/oxo-flow.git
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nb">cd</span><span class="w"> </span>oxo-flow
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>cargo<span class="w"> </span>build<span class="w"> </span>--workspace<span class="w"> </span>--verbose
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>cargo<span class="w"> </span>build<span class="w"> </span>--workspace
 </span></code></pre></div>
 <h3 id="run-tests">Run Tests<a class="headerlink" href="#run-tests" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--workspace<span class="w"> </span>--verbose
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>make<span class="w"> </span><span class="nb">test</span>
 </span></code></pre></div>
-<p>Focused suites (needs <code>cargo build --workspace</code> first when the test
-spawns the web server):</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--test<span class="w"> </span>web_role_matrix<span class="w">   </span><span class="c1"># deployment + 3-role simulation matrix (auth, RBAC, persistence, base-path)</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--test<span class="w"> </span>web_integration<span class="w">   </span><span class="c1"># web API integration tests</span>
+<p><code>make test</code> runs <code>PATH="$(pwd)/target/debug:$PATH" cargo test --workspace -- --test-threads=1</code>.
+The <code>PATH</code> prefix makes every bare <code>oxo-flow</code> lookup resolve to the fresh debug
+build instead of a stale <code>cargo install</code> copy, and single-threaded execution keeps
+local runs deterministic (CI runs the same suite with default parallelism and a
+single failed-test re-run — see the flaky-test policy below). To run the suite
+by hand, use the same command:
+<code>PATH="$PWD/target/debug:$PATH" cargo test --workspace -- --test-threads=1</code>.</p>
+<p>Focused tests:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>-p<span class="w"> </span>oxo-flow-core<span class="w"> </span>&lt;module_or_test_name&gt;<span class="w">              </span><span class="c1"># unit + integration tests in one crate</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--test<span class="w"> </span>web_role_matrix<span class="w">                              </span><span class="c1"># deployment + 3-role simulation matrix (auth, RBAC, persistence, base-path)</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--test<span class="w"> </span>web_integration<span class="w">                              </span><span class="c1"># web API integration tests</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--test<span class="w"> </span>preview_parity<span class="w"> </span>&lt;test_name&gt;<span class="w"> </span>--<span class="w"> </span>--nocapture<span class="w">    </span><span class="c1"># one integration test with output shown</span>
 </span></code></pre></div>
+<p>Build the binaries first (<code>cargo build --workspace</code>) when a test spawns
+<code>oxo-flow</code> or <code>oxo-flow-web</code>; <code>tests/common/mod.rs</code> locates them next to the
+test binary in <code>target/debug</code>.</p>
 <h4 id="flaky-test-policy">Flaky-test policy<a class="headerlink" href="#flaky-test-policy" title="Permanent link">#</a></h4>
 <p>CI runs the full suite once; if it fails, ONLY the failed tests are
 re-run a single time — passing then classifies the failure as a
@@ -5808,17 +5845,29 @@ run that flakes under CI load is a test bug, not an engine bug; fix
 the window before adding retries.</p>
 <h3 id="run-all-ci-checks-locally">Run All CI Checks Locally<a class="headerlink" href="#run-all-ci-checks-locally" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>make<span class="w"> </span>ci
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1"># Runs: cargo fmt --check, cargo clippy --workspace --all-targets -D warnings,</span>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1">#       unwrap-tripwire (`-D clippy::unwrap_used` over production `--lib --bins`),</span>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1">#       cargo build, cargo test, schema-drift, skill-drift, version-check,</span>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="c1">#       cargo audit, cargo-deny, aws-legacy-tripwire (fails if the legacy AWS</span>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="c1">#       TLS stack re-enters the s3-storage graph), issue-id-tripwire (fails if</span>
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="c1">#       internal issue IDs leak into user-facing pages), npmmirror-tripwire,</span>
-</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="c1">#       truthset-stamp, secrets scan, docs build, docs-lint,</span>
-</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="c1">#       frontend-lint (eslint + `tsc -b` SPA typecheck),</span>
-</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="c1">#       eval-tests, eval-lint, provenance-check, reports-regen, claims-check,</span>
-</span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="c1">#       docs-diagrams-check, bench-docs-check, extension-test</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1"># Runs 27 gates, in Makefile order:</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1">#   fmt, clippy, unwrap-tripwire, build, test, schema-drift, skill-drift,</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1">#   version-check, audit, deny, aws-legacy-tripwire, issue-id-tripwire,</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="c1">#   npmmirror-tripwire, truthset-stamp, claims-check, docs-diagrams-check,</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="c1">#   secrets, docs, docs-lint, docs-i18n-check, frontend-lint, eval-tests,</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="c1">#   eval-lint, provenance-check, reports-regen, bench-docs-check, extension-test</span>
 </span></code></pre></div>
+<p>The <code>ci:</code> target in the <code>Makefile</code> is the single source of truth for this list;
+<code>tests/agents_md_coverage.rs</code> parses it and fails when <code>AGENTS.md</code> or either
+contributing guide omits a gate or its checklist row. <code>make ci</code> and CI are
+deliberately not identical: <code>npmmirror-tripwire</code>, <code>truthset-stamp</code>,
+<code>provenance-check</code>, and <code>reports-regen</code> run only locally (no workflow invokes
+them), while CI adds feature-combination <code>cargo check</code>s, the PostgreSQL storage
+smoke test, and the failed-test single re-run. On pull requests and branch
+pushes, CI path-filters three jobs: <code>frontend-assets</code> runs on <code>frontend/**</code> or
+<code>crates/oxo-flow-web/static/**</code>, <code>extension</code> on <code>editors/vscode/**</code>,
+<code>docs/schema/**</code>, or <code>scripts/bump-version.sh</code>, and <code>eval-tests</code>/<code>eval-lint</code> on
+<code>eval/**</code> or <code>crates/oxo-flow-ai/src/knowledge/**</code>. Tag pushes and manual
+dispatches bypass the <code>frontend-assets</code>/<code>extension</code> filters; manual dispatches
+and a failed filter job also run <code>eval-tests</code>/<code>eval-lint</code>. Invocations also
+differ: <code>make test</code> runs <code>--test-threads=1</code> where CI uses the default
+parallelism (both prepend <code>target/debug</code> to <code>PATH</code>), and <code>frontend-lint</code> uses
+<code>npm install</code> where CI uses <code>npm ci</code>.</p>
 <hr />
 <h2 id="project-structure">Project Structure<a class="headerlink" href="#project-structure" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>oxo-flow/
@@ -5829,9 +5878,10 @@ the window before adding retries.</p>
 </span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>│   ├── oxo-flow-web/    # Web REST API (axum-based)
 </span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>│   └── oxo-flow-desktop/# Desktop shell (outside the cargo workspace; see licensing)
 </span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>├── frontend/            # Web UI (embedded SPA)
-</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>├── examples/            # Example workflows (.oxoflow files)
-</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>├── tests/               # Integration tests
-</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>└── docs/                # Documentation (MkDocs)
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a>├── editors/vscode/      # First-party VS Code extension
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a>├── examples/            # Example workflows (.oxoflow files)
+</span><span id="__span-4-11"><a id="__codelineno-4-11" name="__codelineno-4-11" href="#__codelineno-4-11"></a>├── tests/               # Integration tests
+</span><span id="__span-4-12"><a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>└── docs/                # Documentation (MkDocs; English `src/`, Chinese `src-zh/`, `i18n/`)
 </span></code></pre></div>
 <hr />
 <h2 id="code-style">Code Style<a class="headerlink" href="#code-style" title="Permanent link">#</a></h2>
@@ -5876,68 +5926,139 @@ the window before adding retries.</p>
 <hr />
 <h2 id="making-changes">Making Changes<a class="headerlink" href="#making-changes" title="Permanent link">#</a></h2>
 <h3 id="1-create-a-branch">1. Create a branch<a class="headerlink" href="#1-create-a-branch" title="Permanent link">#</a></h3>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>git<span class="w"> </span>checkout<span class="w"> </span>-b<span class="w"> </span>feat/my-feature
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>git<span class="w"> </span>checkout<span class="w"> </span>-b<span class="w"> </span>feat/short-slug-2026-12-30
 </span></code></pre></div>
+<p>Use <code>&lt;type&gt;/&lt;short-slug&gt;[-YYYY-MM-DD]</code> (the date suffix is optional), e.g.
+<code>fix/wildcard-nested-2026-12-30</code>. Never commit directly to <code>main</code>; changes land
+through pull requests. Use <code>git worktree add</code> when you need parallel checkouts.</p>
 <h3 id="2-make-your-changes">2. Make your changes<a class="headerlink" href="#2-make-your-changes" title="Permanent link">#</a></h3>
 <ul>
 <li>Keep changes focused — one feature or fix per PR</li>
 <li>Add tests for new functionality</li>
-<li>Update documentation if behavior changes</li>
+<li>Update documentation if behavior changes (including the Chinese twin + <code>docs/guide/i18n/state.json</code>)</li>
+<li>Regenerate any generated artifact your change affects (see <a href="#regenerating-generated-artifacts">Regenerating generated artifacts</a>)</li>
 </ul>
 <h3 id="3-run-ci-checks">3. Run CI checks<a class="headerlink" href="#3-run-ci-checks" title="Permanent link">#</a></h3>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>make<span class="w"> </span>ci
 </span></code></pre></div>
-<p>All required checks must pass:</p>
+<p>All required checks must pass (same order as the <code>Makefile</code> <code>ci:</code> target):</p>
 <ul class="task-list">
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo fmt -- --check</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo clippy --workspace --all-targets -- -D warnings</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>unwrap-tripwire</code> (production <code>--lib --bins</code> targets carry no bare <code>.unwrap()</code>; use reason-bearing <code>.expect("...")</code>)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo build --workspace</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo test --workspace</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>schema-drift</code> (workflow JSON schema: CLI copy matches the docs canonical copy)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>skill-drift</code> (embedded SKILL.md matches the docs canonical copy)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>version-check</code> (every version location agrees with Cargo.toml)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo audit</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>cargo deny --workspace check</code> plus the separate desktop lockfile check (both run by <code>make deny</code>)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>aws-legacy-tripwire</code> (legacy AWS TLS stack stays out of the s3-storage graph)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>issue-id-tripwire</code> (no internal issue IDs in user-facing pages)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>npmmirror-tripwire</code> (package-lock resolved URLs use the canonical npm registry)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>truthset-stamp</code> (BioType truth-set evidence is reproducible from its stamped commit)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>secrets</code> scan</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs</code> build (rustdoc with warnings denied)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-lint</code> (MD032 blank-line-before-list + MD056 table-column-count gate over <code>docs/guide/src/**/*.md</code> and the root <code>README.md</code>/<code>ROADMAP.md</code>/<code>AGENTS.md</code>; pinned markdownlint-cli2, rules config <code>docs/md032-md056.jsonc</code>)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>frontend-lint</code> (eslint + <code>tsc -b</code> SPA typecheck)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>eval-tests</code> (deterministic judge/statistics contracts, governed-decision recomputation from committed results, import-summary consistency, evidence path hygiene)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>eval-lint</code></li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>provenance-check</code> (publication artifacts carry provenance)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>reports-regen</code> (checked-in reports regenerate from their harnesses)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>claims-check</code> (quantitative and maturity claims — including the governed BioType, cross-architecture, AI-ablation, and import primary results — match their machine-readable sources, registry in <code>docs/claims.json</code>)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-diagrams-check</code> (every pipeline Mermaid diagram in the gallery and tutorial pages matches the DAG the built CLI prints — <code>oxo-flow graph -f mermaid</code>, or <code>--expanded</code> where the page documents the expanded runtime DAG)</li>
-<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>extension-test</code> (VS Code extension fast gate)</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>fmt</code> — <code>cargo fmt -- --check</code> (formatting)</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>clippy</code> — <code>cargo clippy --workspace --all-targets -- -D warnings</code> (all warnings are errors)</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>unwrap-tripwire</code> — production <code>--lib --bins</code> targets carry no bare <code>.unwrap()</code>; use reason-bearing <code>.expect("...")</code></li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>build</code> — <code>cargo build --workspace</code></li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>test</code> — <code>make test</code> (full workspace suite, <code>target/debug</code> on <code>PATH</code>, <code>--test-threads=1</code>)</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>schema-drift</code> — workflow JSON schema: CLI copy matches the docs canonical copy (<code>docs/schema/oxoflow-v1.schema.json</code>)</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>skill-drift</code> — embedded SKILL.md matches the docs canonical copy</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>version-check</code> — every version location agrees with Cargo.toml</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>audit</code> — <code>cargo audit</code></li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>deny</code> — <code>cargo deny --workspace check</code> plus the separate desktop lockfile check (both run by <code>make deny</code>)</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>aws-legacy-tripwire</code> — legacy AWS TLS stack stays out of the s3-storage graph</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>issue-id-tripwire</code> — no internal issue IDs in user-facing pages</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>npmmirror-tripwire</code> — package-lock resolved URLs use the canonical npm registry</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>truthset-stamp</code> — BioType truth-set evidence is reproducible from its stamped commit</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>claims-check</code> — quantitative and maturity claims (including the governed BioType, cross-architecture, AI-ablation, and import primary results) match their machine-readable sources; registry in <code>docs/claims.json</code></li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-diagrams-check</code> — every pipeline Mermaid diagram in the gallery and tutorial pages matches the DAG the built CLI prints (<code>oxo-flow graph -f mermaid</code>, or <code>--expanded</code> where the page documents the expanded runtime DAG)</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>secrets</code> — gitleaks scan</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs</code> — rustdoc build with warnings denied</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-lint</code> — MD032 (blank line before a list) + MD056 (table column count) over <code>docs/guide/src/**/*.md</code>, <code>docs/guide/src-zh/**/*.md</code>, and the root <code>README.md</code>/<code>ROADMAP.md</code>/<code>AGENTS.md</code>/<code>CONTRIBUTING.md</code>; pinned markdownlint-cli2, rules config <code>docs/md032-md056.jsonc</code></li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>docs-i18n-check</code> — translation unit tests plus the offline source/target freshness gate (<code>docs/guide/src-zh/</code> and <code>docs/guide/i18n/state.json</code> stay in sync with <code>docs/guide/src/</code>)</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>frontend-lint</code> — eslint + <code>tsc -b</code> SPA typecheck</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>eval-tests</code> — deterministic judge/statistics contracts, governed-decision recomputation from committed results, import-summary consistency, evidence path hygiene</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>eval-lint</code> — gold-set consistency</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>provenance-check</code> — publication artifacts carry provenance</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>reports-regen</code> — checked-in reports regenerate from their harnesses</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>bench-docs-check</code> — <code>BENCHMARKS.md</code> inventory matches the <code>[[bench]]</code> targets and their <code>criterion_group!</code> registrations</li>
+<li class="task-list-item"><label class="task-list-control"><input type="checkbox" disabled checked/><span class="task-list-indicator"></span></label> <code>extension-test</code> — VS Code extension fast gate (<code>npm ci</code>, compile, unit tests, <code>vsce package</code>)</li>
 </ul>
 <h3 id="4-commit-with-conventional-commits">4. Commit with Conventional Commits<a class="headerlink" href="#4-commit-with-conventional-commits" title="Permanent link">#</a></h3>
-<p>We use <a href="https://www.conventionalcommits.org/">Conventional Commits</a> for automated changelog generation:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>feat: add SLURM job array support
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>fix: correct wildcard expansion for nested patterns
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>docs: update CLI reference for new subcommands
-</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>test: add integration tests for web API
-</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>refactor: simplify DAG cycle detection
-</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>chore: update dependencies
+<p>Commit subjects and PR titles follow <a href="https://www.conventionalcommits.org/">Conventional Commits</a> <code>&lt;type&gt;(&lt;scope&gt;): &lt;summary&gt;</code>. The <code>cliff.toml</code> git-cliff configuration groups entries in <code>CHANGELOG.md</code> by type: <code>feat</code>, <code>fix</code>, <code>perf</code>, <code>refactor</code>, <code>docs</code>, <code>style</code>, <code>ci</code>, <code>chore</code>, <code>test</code>, and <code>build</code>. PRs are squash-merged, so the <strong>PR title becomes the commit subject and the changelog entry</strong>; do not edit <code>CHANGELOG.md</code> by hand (CI regenerates it with git-cliff at release time, and <code>chore: bump version</code> / <code>docs: update CHANGELOG</code> commits are filtered out of it). Mark a breaking change with <code>!</code> after the type or scope (for example <code>feat(cli)!: drop legacy --flag</code>) and describe the migration in the PR body.</p>
+<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>feat(cli): add SLURM job array support
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>fix(core): correct wildcard expansion for nested patterns
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>perf(scheduler): avoid re-hashing unchanged inputs
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>docs(reference): update CLI reference for new subcommands
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>test(web): add integration tests for web API
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>refactor(core): simplify DAG cycle detection
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>style(web): format SPA components
+</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>ci: pin the gitleaks release checksum
+</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>build: bump MSRV to 1.98
+</span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>chore(deps): update dependencies
 </span></code></pre></div>
 <h3 id="5-submit-a-pull-request">5. Submit a Pull Request<a class="headerlink" href="#5-submit-a-pull-request" title="Permanent link">#</a></h3>
 <ul>
-<li>Target the <code>main</code> branch</li>
-<li>Include a clear description of what changed and why</li>
-<li>Reference related issues if applicable</li>
-<li>Ensure CI passes</li>
+<li>Target the <code>main</code> branch from a topic branch named <code>&lt;type&gt;/&lt;short-slug&gt;[-YYYY-MM-DD]</code> (never commit directly to <code>main</code>)</li>
+<li>Fill in <a href="https://github.com/Traitome/oxo-flow/blob/main/.github/PULL_REQUEST_TEMPLATE.md"><code>.github/PULL_REQUEST_TEMPLATE.md</code></a>; the PR title must be a Conventional Commit because it becomes the changelog entry on squash merge</li>
+<li>Include a clear description of what changed, why, and how you tested it</li>
+<li>Reference issues with <code>Fixes #N</code> (closes the issue when the PR merges) or <code>Refs #N</code> (links without closing) in the PR body</li>
+<li>Keep generated artifacts in the same PR — see <a href="#regenerating-generated-artifacts">Regenerating generated artifacts</a></li>
+<li>Ensure <code>make ci</code> passes and there are no unresolved review comments</li>
+<li>Review expectations come from <a href="https://github.com/Traitome/oxo-flow/blob/main/GOVERNANCE.md">GOVERNANCE.md</a>: routine PRs need one approving review from a maintainer or designated reviewer; significant changes (public API, architecture, project direction) need an issue or discussion, at least two maintainer approvals, a 5-business-day comment period, and no unresolved objections from maintainers; major changes (new execution backend, breaking API change, new file format) follow the RFC process via an <code>rfc</code>-labelled issue</li>
+<li>Report security vulnerabilities privately per <a href="https://github.com/Traitome/oxo-flow/blob/main/SECURITY.md">SECURITY.md</a> — never in a public issue or PR</li>
 </ul>
+<hr />
+<h2 id="regenerating-generated-artifacts">Regenerating Generated Artifacts<a class="headerlink" href="#regenerating-generated-artifacts" title="Permanent link">#</a></h2>
+<p>Several files are produced by tooling and checked by <code>make ci</code>. Regenerate them in the same PR as the source change that requires them:</p>
+<table>
+<thead>
+<tr>
+<th>Artifact</th>
+<th>Regenerate with</th>
+<th>Gate / CI check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Chinese page + <code>docs/guide/i18n/state.json</code></td>
+<td><code>python3 -I scripts/translate_docs.py translate --workers 2</code> for changed pages, or <code>python3 -I scripts/translate_docs.py record-direct &lt;source-relative paths&gt;</code> after hand-writing a translation</td>
+<td><code>docs-i18n-check</code>, CI <code>docs-strict</code></td>
+</tr>
+<tr>
+<td>SPA assets in <code>crates/oxo-flow-web/static/</code></td>
+<td><code>cd frontend &amp;&amp; npm run build</code>, then commit the changed files under <code>crates/oxo-flow-web/static/</code></td>
+<td>CI <code>frontend-assets</code> job diffs the committed tree against a fresh build</td>
+</tr>
+<tr>
+<td>VS Code completion data in <code>editors/vscode/src/generated/</code> (<code>oxoflow-completions.json</code>, <code>graph-formats.ts</code>)</td>
+<td><code>cd editors/vscode &amp;&amp; npm run generate</code> (drift check only: <code>npm run generate:check</code>)</td>
+<td>CI <code>extension</code> job runs <code>generate:check</code></td>
+</tr>
+<tr>
+<td>Embedded agent docs <code>crates/oxo-flow-cli/assets/SKILL.md</code></td>
+<td><code>make sync-skill</code> (copies <code>docs/guide/src/SKILL.md</code>, which is canonical)</td>
+<td><code>skill-drift</code></td>
+</tr>
+<tr>
+<td>CLI schema copy <code>crates/oxo-flow-cli/schema/oxoflow-v1.schema.json</code></td>
+<td><code>cp docs/schema/oxoflow-v1.schema.json crates/oxo-flow-cli/schema/oxoflow-v1.schema.json</code> (<code>docs/schema/oxoflow-v1.schema.json</code> is canonical)</td>
+<td><code>schema-drift</code></td>
+</tr>
+<tr>
+<td><code>docs/claims.json</code></td>
+<td>Edit the registry when a claimed number legitimately changes; <code>make claims-check</code> re-derives every claim from the built binary, sources, and generated OpenAPI spec</td>
+<td><code>claims-check</code></td>
+</tr>
+<tr>
+<td><code>CHANGELOG.md</code></td>
+<td>Do not edit by hand — git-cliff regenerates it from Conventional Commit subjects at release time (<code>cliff.toml</code>)</td>
+<td>CI <code>sync-version</code> / <code>release</code></td>
+</tr>
+<tr>
+<td>Contributor list in <code>README.md</code></td>
+<td><code>make contributors</code> prints the current human contributors from git history; edit <code>README.md</code> by hand</td>
+<td>manual</td>
+</tr>
+</tbody>
+</table>
 <hr />
 <h2 id="adding-a-new-cli-subcommand">Adding a New CLI Subcommand<a class="headerlink" href="#adding-a-new-cli-subcommand" title="Permanent link">#</a></h2>
 <ol>
 <li>Add the Clap subcommand variant in <code>crates/oxo-flow-cli/src/main.rs</code></li>
 <li>Implement the handler function</li>
 <li>Add integration tests</li>
-<li>Update CLI documentation in <code>docs/guide/src/commands/</code></li>
+<li>Update CLI documentation in <code>docs/guide/src/commands/</code> and regenerate the Chinese twin pages</li>
+<li>Run <code>make claims-check</code> (it asserts the subcommand count in <code>README.md</code>, <code>AGENTS.md</code>, <code>docs/guide/src/vision.md</code>, <code>docs/guide/src/reference/architecture.md</code>, and <code>docs/index.html</code>); <code>tests/docs_cli_drift.rs</code> (run under <code>make test</code>) asserts the count in <code>CONTRIBUTING.md</code>, <code>docs/guide/src/index.md</code>, and <code>docs/superpowers/plans/linux-server-validation-protocol.md</code> too. If the count changes, update every listed surface.</li>
+<li>If the command is agent-facing, update <code>docs/guide/src/SKILL.md</code> and run <code>make sync-skill</code></li>
+<li>If the workflow format changed, edit <code>docs/schema/oxoflow-v1.schema.json</code> (canonical), copy it to <code>crates/oxo-flow-cli/schema/</code>, and run <code>cd editors/vscode &amp;&amp; npm run generate</code></li>
 </ol>
 <hr />
 <h2 id="adding-a-new-core-feature">Adding a New Core Feature<a class="headerlink" href="#adding-a-new-core-feature" title="Permanent link">#</a></h2>
@@ -5946,6 +6067,7 @@ the window before adding retries.</p>
 <li>Update <code>lib.rs</code> to export new public types</li>
 <li>Add unit tests in the same file</li>
 <li>Update API documentation</li>
+<li>If the workflow format, CLI behavior, or a claimed number changes, follow the regeneration steps in <a href="#regenerating-generated-artifacts">Regenerating generated artifacts</a> and update <code>docs/claims.json</code></li>
 </ol>
 <hr />
 <h2 id="testing-guidelines">Testing Guidelines<a class="headerlink" href="#testing-guidelines" title="Permanent link">#</a></h2>
@@ -5980,8 +6102,9 @@ the window before adding retries.</p>
 </tbody>
 </table>
 <p>Run all tests:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--workspace<span class="w"> </span>--verbose
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>make<span class="w"> </span><span class="nb">test</span>
 </span></code></pre></div>
+<p><code>make test</code> is the same suite as <code>cargo test --workspace</code> with <code>target/debug</code> prepended to <code>PATH</code> and <code>--test-threads=1</code> (see <a href="#run-tests">Run Tests</a>).</p>
 <h3 id="parity-contract-tests-testspreview_parityrs">Parity contract tests (<code>tests/preview_parity.rs</code>)<a class="headerlink" href="#parity-contract-tests-testspreview_parityrs" title="Permanent link">#</a></h3>
 <p><code>run</code> and <code>dry-run</code> must agree on <strong>what would execute</strong>, not just on
 profile merging. <code>tests/preview_parity.rs</code> enforces this as an executable
@@ -6012,7 +6135,8 @@ and confirm the matching scenario turns red before reverting.</p>
 <li>Simplified Chinese source: <code>docs/guide/src-zh/</code> (synchronized from the English source; do not hand-copy the tree)</li>
 <li>Build locally: <code>cd docs/guide &amp;&amp; mkdocs serve</code></li>
 <li>Build Chinese locally: <code>cd docs/guide &amp;&amp; mkdocs serve --config-file mkdocs.zh.yml</code></li>
-<li>Translation maintenance: <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/guide/i18n/README.md"><code>docs/guide/i18n/README.md</code></a>; <code>make docs-i18n-check</code> runs the unit tests and offline freshness gate</li>
+<li>Translation maintenance: <a href="https://github.com/Traitome/oxo-flow/blob/main/docs/guide/i18n/README.md"><code>docs/guide/i18n/README.md</code></a> (Chinese-only file with an English summary at the top); <code>make docs-i18n-check</code> runs the unit tests and offline freshness gate. Regenerate changed pages with <code>python3 -I scripts/translate_docs.py translate --workers 2</code>, or record a hand-written translation with <code>python3 -I scripts/translate_docs.py record-direct &lt;source-relative paths&gt;</code></li>
+<li>Short contributor entry point: <a href="https://github.com/Traitome/oxo-flow/blob/main/CONTRIBUTING.md"><code>CONTRIBUTING.md</code></a>; review and decision rules: <a href="https://github.com/Traitome/oxo-flow/blob/main/GOVERNANCE.md"><code>GOVERNANCE.md</code></a>; vulnerability reporting: <a href="https://github.com/Traitome/oxo-flow/blob/main/SECURITY.md"><code>SECURITY.md</code></a></li>
 <li>API docs: <code>cargo doc --workspace --open</code></li>
 <li>When CLI behavior changes, update the corresponding command reference page</li>
 </ul>
@@ -6022,10 +6146,10 @@ abort the build everywhere — locally, the PR CI <code>docs-strict</code> job
 (<code>mkdocs build --strict</code> with the same pinned <code>docs/guide/requirements.txt</code>
 toolchain the <code>deploy-pages</code> mike job installs), and the main-branch deploy
 itself. Markdown structure is gated separately by <code>make docs-lint</code>
-(MD032 + MD056 over the guide tree and the root <code>README.md</code>/<code>ROADMAP.md</code>/
-<code>AGENTS.md</code>): a merged <code>||</code> table row silently drops the extra cells in
-every renderer, which is how a whole ROADMAP maturity row once stopped
-rendering.</p>
+(MD032 + MD056 over <code>docs/guide/src/**/*.md</code>, <code>docs/guide/src-zh/**/*.md</code>, and
+the root <code>README.md</code>/<code>ROADMAP.md</code>/<code>AGENTS.md</code>/<code>CONTRIBUTING.md</code>): a merged <code>||</code>
+table row silently drops the extra cells in every renderer, which is how a whole
+ROADMAP maturity row once stopped rendering.</p>
 <p>Chinese documentation is a complete, separately built edition rather than a
 language plugin inside the English build. The initial edition was authored
 directly by coding agents; later updates can use the OpenAI-compatible
@@ -6035,9 +6159,15 @@ both configurations; <code>make ci</code> runs the translation unit tests plus t
 offline source/target hash and protected-content gate. English remains the
 canonical source. A documentation PR that changes English pages must include
 the regenerated Chinese pages and <code>docs/guide/i18n/state.json</code> from
-<code>python3 -I scripts/translate_docs.py translate --workers 2</code>, reviewed with
-the same change. Release-version rebases are deterministic and do not invoke
-a model. The deploy job uses mike <code>--deploy-prefix zh</code>, preserving English
+<code>python3 -I scripts/translate_docs.py translate --workers 2</code> — or, when the
+Chinese page is written by hand, from
+<code>python3 -I scripts/translate_docs.py record-direct &lt;source-relative paths&gt;</code>,
+which re-validates protected fragments and records the new target hash —
+reviewed with the same change. Pages listed in <code>docs/guide/i18n/config.json</code>
+<code>exclude</code> (currently <code>development/changelog.md</code>) have no translated twin. Pushes
+to <code>main</code> touching English sources also trigger the <code>docs-translate.yml</code>
+workflow, which opens a refresh PR on branch <code>codex/chinese-docs-auto</code>.
+Release-version rebases are deterministic and do not invoke a model. The deploy job uses mike <code>--deploy-prefix zh</code>, preserving English
 URLs and publishing the same versions under <code>/zh/&lt;version&gt;/</code>.</p>
 <p>The header version/stars widget is rendered <strong>at build time</strong> from
 <code>extra.source</code> (see <code>overrides/partials/source.html</code> and the <code>Inject docs source facts</code> step in the <code>deploy-pages</code> CI job), not fetched from
@@ -6107,6 +6237,13 @@ are documented in
 <p><strong>Problem Reports</strong>: Even "small" issues matter — environment detection failures, unclear error messages, unexpected scheduling behavior.</p>
 <p><strong>Feature Requests</strong>: Missing something? Tell us what would make oxo-flow better for your use case.</p>
 <h3 id="opening-an-issue">Opening an Issue<a class="headerlink" href="#opening-an-issue" title="Permanent link">#</a></h3>
+<p>Open issues through the <a href="https://github.com/Traitome/oxo-flow/issues/new/choose">template chooser</a> — blank issues are disabled. The templates prefill the title prefix and label:</p>
+<ul>
+<li><code>[BUG]</code> — bug reports: include <code>oxo-flow --version</code>, your OS, install method, a minimal workflow, and the output of <code>oxo-flow validate &lt;workflow&gt;</code> / <code>oxo-flow lint &lt;workflow&gt;</code> (or the diagnostic code, e.g. <code>E005</code>, <code>W029</code>, <code>META-001</code>)</li>
+<li><code>[FEATURE]</code> — feature requests: the problem, proposed solution, and alternatives considered</li>
+<li><code>[Real-World Testing]</code> — deployment reports from real clusters, environments, and datasets (success or failure)</li>
+<li><code>[RFC]</code> — major changes (new execution backend, breaking API change, new file format) that follow the RFC process in <a href="https://github.com/Traitome/oxo-flow/blob/main/GOVERNANCE.md">GOVERNANCE.md</a></li>
+</ul>
 <p>When reporting real-world testing results, please use the <code>[Real-World Testing]</code> prefix in your issue title:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>[Real-World Testing] SLURM GPU job scheduling fails on cluster with multiple partitions
 </span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>[Real-World Testing] Conda environment detection issue with custom channels
@@ -6119,10 +6256,12 @@ are documented in
 <li>What happened vs. what you expected</li>
 <li>Any error messages or logs (sanitized if needed)</li>
 </ul>
+<p><strong>Never file a security vulnerability as a public issue</strong> — follow
+<a href="https://github.com/Traitome/oxo-flow/blob/main/SECURITY.md">SECURITY.md</a>.</p>
 <p>Your feedback directly shapes our roadmap. Thank you for helping make oxo-flow better!</p>
 <hr />
 <h2 id="questions">Questions?<a class="headerlink" href="#questions" title="Permanent link">#</a></h2>
-<p>Open an issue at <a href="https://github.com/Traitome/oxo-flow/issues">github.com/Traitome/oxo-flow/issues</a> for questions, bug reports, or feature requests.</p>
+<p>Open an issue through the <a href="https://github.com/Traitome/oxo-flow/issues/new/choose">template chooser</a> for bug reports, feature requests, real-world deployment reports, and RFCs. For usage questions, check the <a href="https://traitome.github.io/oxo-flow/dev/">documentation</a> or <a href="https://deepwiki.com/Traitome/oxo-flow">Ask DeepWiki</a> first; security reports follow <a href="https://github.com/Traitome/oxo-flow/blob/main/SECURITY.md">SECURITY.md</a> and never go in a public issue.</p>
 
 
 

@@ -5586,6 +5586,10 @@ covers:</p>
 <li>environment backend keys (<code>conda</code>, <code>docker</code>, <code>singularity</code>, <code>modules</code>,
   <code>conda_prefix</code>, …) inside <code>environment = { … }</code></li>
 </ul>
+<p>The generated data (<code>editors/vscode/src/generated/oxoflow-completions.json</code> and
+<code>editors/vscode/src/generated/graph-formats.ts</code>) is committed. After changing
+<code>docs/schema/oxoflow-v1.schema.json</code>, run <code>cd editors/vscode &amp;&amp; npm run generate</code>
+(CI checks for drift with <code>npm run generate:check</code>).</p>
 <h2 id="diagnostics">Diagnostics<a class="headerlink" href="#diagnostics" title="Permanent link">#</a></h2>
 <p>When the <code>oxo-flow</code> CLI is available, the extension runs <code>validate --json</code>
 (and <code>lint --json</code>, optional) in the background and surfaces the findings as
