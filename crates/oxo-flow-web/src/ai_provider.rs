@@ -478,15 +478,83 @@ impl AiProviderRegistry {
 #[cfg(test)]
 mod tests {
     use super::{
-        reported_configured, reported_model, reported_provider_name, validate_provider_kind,
+        provider_requires_api_key, provider_row_is_configured, reported_configured, reported_model,
+        reported_provider_name, validate_provider_kind,
     };
 
     #[test]
     fn provider_names_are_validated_before_durable_writes() {
         assert!(validate_provider_kind("openai").is_ok());
+        assert!(validate_provider_kind("openai-responses").is_ok());
+        assert!(validate_provider_kind("OpenAI-Responses").is_ok());
         assert!(validate_provider_kind("claude").is_ok());
         assert!(validate_provider_kind("disabled").is_ok());
         assert!(validate_provider_kind("definitely-not-a-provider").is_err());
+    }
+
+    #[test]
+    fn openai_responses_is_a_key_requiring_provider() {
+        // Issue #1888: the new provider uses the same credential contract as
+        // the other keyed providers (and is not treated as keyless Ollama).
+        assert!(provider_requires_api_key("openai-responses"));
+        assert!(provider_requires_api_key("OpenAI-Responses"));
+        assert!(!provider_requires_api_key("ollama"));
+        assert!(!provider_requires_api_key("disabled"));
+
+        // A stored row is usable only with a non-blank stored key.
+        assert!(!provider_row_is_configured("openai-responses", None));
+        assert!(!provider_row_is_configured("openai-responses", Some("")));
+        assert!(!provider_row_is_configured("openai-responses", Some("  ")));
+        assert!(provider_row_is_configured(
+            "openai-responses",
+            Some("sk-test")
+        ));
+        // Unknown names stay unusable regardless of a stored key.
+        assert!(!provider_row_is_configured(
+            "not-a-provider",
+            Some("sk-test")
+        ));
+    }
+
+    #[test]
+    fn openai_responses_reports_its_own_provider_name() {
+        use oxo_flow_ai::provider::{AiProvider, ProviderKind, create_provider};
+
+        let responses = create_provider(
+            ProviderKind::OpenAiResponses,
+            Some("sk-test".into()),
+            Some("http://127.0.0.1:9/v1".into()),
+            Some("qwen3.8-flash-next".into()),
+        )
+        .expect("build openai-responses test provider");
+        assert_eq!(responses.name(), "openai-responses");
+        assert_eq!(
+            responses.api_url().as_deref(),
+            Some("http://127.0.0.1:9/v1/responses")
+        );
+        assert_eq!(
+            reported_provider_name(&Ok(responses.clone())),
+            "openai-responses"
+        );
+        assert_eq!(
+            reported_model(None, &Ok(responses.clone())),
+            Some("qwen3.8-flash-next".into())
+        );
+        assert!(reported_configured(
+            true,
+            "openai-responses",
+            &Ok(responses)
+        ));
+        // The chat-completions provider keeps its own distinct name/route.
+        let chat = create_provider(
+            ProviderKind::OpenAi,
+            Some("sk-test".into()),
+            Some("http://127.0.0.1:9/v1".into()),
+            Some("qwen3.8-flash-next".into()),
+        )
+        .expect("build openai test provider");
+        assert_eq!(reported_provider_name(&Ok(chat)), "openai");
+        assert_eq!(reported_provider_name(&Ok(AiProvider::Noop)), "disabled");
     }
 
     #[test]

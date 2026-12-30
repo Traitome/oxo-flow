@@ -112,10 +112,11 @@ pub struct ServerSection {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AiSection {
-    /// claude | openai | deepseek | ollama | disabled. When absent (or
-    /// blank), `api_url`, `model`, `temperature`, and `api_key_env` are
-    /// applied on top of the provider selected by the environment,
-    /// saved-config, or auto-detection tiers instead of selecting one.
+    /// claude | openai | openai-responses | deepseek | ollama | disabled.
+    /// When absent (or blank), `api_url`, `model`, `temperature`, and
+    /// `api_key_env` are applied on top of the provider selected by the
+    /// environment, saved-config, or auto-detection tiers instead of
+    /// selecting one.
     pub provider: Option<String>,
     pub api_url: Option<String>,
     pub model: Option<String>,

@@ -321,7 +321,7 @@ impl AiConfig {
             Err(_) => {
                 tracing::warn!(
                     "AI config file names provider '{}' which is not a known provider \
-                     (expected claude, openai, deepseek, or ollama); ignoring the saved \
+                     (expected claude, openai, openai-responses, deepseek, or ollama); ignoring the saved \
                      config — re-run 'oxo-flow ai setup' to fix it",
                     saved.provider
                 );
@@ -1086,5 +1086,37 @@ name = "test"
         assert_eq!(config.provider, ProviderKind::OpenAi);
         assert_eq!(config.temperature, Some(0.4));
         assert_eq!(config.api_key.as_deref(), Some("sk-test"));
+    }
+
+    #[test]
+    fn openai_responses_provider_survives_saved_config_and_workflow_toml() {
+        // Issue #1888: the persisted Settings provider name and the workflow
+        // `[ai] provider = "openai-responses"` spelling must both resolve to
+        // the Responses kind (not be dropped as unknown, and not fall back to
+        // the default DeepSeek kind).
+        let saved = crate::provider::SavedAiConfig {
+            provider: "openai-responses".to_string(),
+            api_key: "sk-test".to_string(),
+            model: "qwen3.8-flash-next".to_string(),
+            api_url: "https://gw.example/v1".to_string(),
+            temperature: Some(0.2),
+        };
+        let config = AiConfig::from_saved_config(&saved).expect("valid saved Responses provider");
+        assert_eq!(config.provider, ProviderKind::OpenAiResponses);
+        assert_eq!(config.model.as_deref(), Some("qwen3.8-flash-next"));
+        assert_eq!(config.api_url.as_deref(), Some("https://gw.example/v1"));
+        assert_eq!(config.temperature, Some(0.2));
+
+        let table: toml::Table = toml::from_str(
+            "[ai]\nprovider = \"openai-responses\"\nmodel = \"qwen3.8-flash-next\"\n",
+        )
+        .unwrap();
+        let workflow = AiConfig::from_workflow_toml(&table).expect("[ai] section");
+        assert_eq!(workflow.provider, ProviderKind::OpenAiResponses);
+        assert!(
+            workflow.provider_explicit,
+            "naming the provider makes it explicit"
+        );
+        assert_eq!(workflow.model.as_deref(), Some("qwen3.8-flash-next"));
     }
 }

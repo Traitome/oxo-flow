@@ -24,6 +24,7 @@ const DEFAULT_QUOTA: QuotaFormState = {
 // set would leave the control blank for the caller.
 const PROVIDER_OPTIONS = [
   { value: 'openai', labelKey: 'settings.ai.providerOption.openai' },
+  { value: 'openai-responses', labelKey: 'settings.ai.providerOption.openaiResponses' },
   { value: 'deepseek', labelKey: 'settings.ai.providerOption.deepseek' },
   { value: 'claude', labelKey: 'settings.ai.providerOption.claude' },
   { value: 'ollama', labelKey: 'settings.ai.providerOption.ollama' },
@@ -385,7 +386,7 @@ export default function Settings() {
               </div>
               <div><SettingLabel text={t('settings.ai.key')} htmlFor="settings-ai-key" /><SettingInput id="settings-ai-key" type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." /></div>
               <div><SettingLabel text={t('settings.ai.model')} htmlFor="settings-ai-model" /><SettingInput id="settings-ai-model" type="text" value={model} onChange={(e) => setModel(e.target.value)} placeholder="deepseek-v4-pro" /></div>
-              <div><SettingLabel text={t('settings.ai.url')} htmlFor="settings-ai-url" /><SettingInput id="settings-ai-url" type="text" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder="https://api.deepseek.com/v1/chat/completions" /></div>
+              <div><SettingLabel text={t('settings.ai.url')} htmlFor="settings-ai-url" /><SettingInput id="settings-ai-url" type="text" value={apiUrl} onChange={(e) => setApiUrl(e.target.value)} placeholder={provider === 'openai-responses' ? 'https://api.openai.com/v1/responses' : 'https://api.deepseek.com/v1/chat/completions'} /></div>
               <div className="row">
                 <button onClick={handleSave} disabled={saving || !roleResolved || !provider} aria-busy={saving} className="btn-run">{saving ? t('settings.ai.saving') : t('settings.ai.save')}</button>
                 {/* POST /api/ai/test is admin-only outside personal mode

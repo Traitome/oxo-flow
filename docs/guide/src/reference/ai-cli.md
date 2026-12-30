@@ -1,6 +1,6 @@
 # AI-Powered CLI
 
-oxo-flow can use AI (DeepSeek, Claude, OpenAI, or Ollama) to help you create, validate, and fix bioinformatics workflows. AI is **optional** — no AI code runs unless explicitly enabled.
+oxo-flow can use AI (DeepSeek, Claude, OpenAI Chat Completions, OpenAI Responses, or Ollama) to help you create, validate, and fix bioinformatics workflows. AI is **optional** — no AI code runs unless explicitly enabled.
 
 > **Design principle**: Add one line of config. AI activates automatically on all suitable commands.
 
@@ -11,6 +11,7 @@ oxo-flow can use AI (DeepSeek, Claude, OpenAI, or Ollama) to help you create, va
 ### 1. Configure Your AI Provider
 
 oxo-flow supports any AI provider with an OpenAI-compatible or Anthropic-compatible API.
+The wire protocol follows the provider kind: **Chat Completions** (`openai`, also DeepSeek, Groq, Azure, Together) posts to `/chat/completions`; the **Responses API** (`openai-responses`) posts to `/responses`; **Claude Messages** (`claude`) is the Anthropic Messages API, including Anthropic-compatible third-party endpoints.
 Set the provider and your API key via environment variables:
 
 ```bash
@@ -24,6 +25,10 @@ export ANTHROPIC_AUTH_TOKEN="sk-ant-<YOUR-KEY>"
 
 # OpenAI
 export OXO_FLOW_AI_PROVIDER=openai
+export OPENAI_API_KEY="sk-<YOUR-KEY>"
+
+# OpenAI Responses API (POST /responses)
+export OXO_FLOW_AI_PROVIDER=openai-responses
 export OPENAI_API_KEY="sk-<YOUR-KEY>"
 
 # Any OpenAI-compatible service (Groq, Together, Azure, Fireworks, etc.)
@@ -47,6 +52,8 @@ export OXO_FLOW_AI_MODEL="llama3"
 # (openai-compatible), oxo-flow auto-detects the provider — no extra
 # variables needed. See "Environment Variables" below for the exact rules.
 ```
+
+The `openai` and `openai-responses` providers are distinct kinds that share the `OPENAI_*` environment family (`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`) but speak different wire protocols: `openai` is Chat Completions, `openai-responses` is the Responses API. Endpoint normalization never rewrites one protocol into the other — `openai` rejects a URL ending in `/responses` with an error naming `openai-responses`, and `openai-responses` rejects a URL ending in `/chat/completions` — and `openai-responses` is explicit-only (never auto-detected).
 
 Configuration persists to `~/.oxo-flow/ai_config.json` after first use (or to the file named by `OXO_FLOW_AI_CONFIG`, when set).
 
@@ -358,6 +365,37 @@ is fail-closed end to end:
   orchestrator run that pairs Ollama with a non-empty tool registry logs a
   one-time warning.
 
+### OpenAI Responses API provider (`openai-responses`)
+
+The `openai-responses` provider speaks the OpenAI Responses wire protocol
+(`POST <base>/responses`) behind the same `AiProvider` interface as every
+other backend, so `ai`, `ai test`, `ai setup`, `template --ai`, and the web
+AI surfaces all accept it:
+
+- **Request mapping**: `model`; a system message becomes the top-level
+  `instructions` field; user/assistant turns become `input` items (strings,
+  a `function_call` item for each prior assistant tool call, and a
+  `function_call_output` item for each tool result); tool definitions are
+  flat `{type: "function", name, description, parameters}` objects with
+  `tool_choice: "auto"` when tools are present; `max_output_tokens` follows
+  the same explicit-only `OXO_FLOW_AI_MAX_TOKENS` / context-clamp contract
+  as the chat backend; `temperature` is sent when set. Chat-only fields
+  (`messages`, `tool_call_id`, nested `function` wrappers) are never sent.
+- **Response parsing**: text is the concatenation of every `output_text`
+  content part across `output[]` `message` items; `function_call` output
+  items become tool calls (`call_id` is the tool-call id, arguments pass
+  through `parse_tool_calls_strict`); `input_tokens`/`output_tokens` map to
+  `prompt_tokens`/`completion_tokens` and `input_tokens_details.cached_tokens`
+  to `cache_read_tokens`; `status: "incomplete"` with reason
+  `max_output_tokens` maps to finish reason `length` so the orchestrator's
+  truncation guard fires; a missing or empty `output` array is a clear
+  provider error.
+- **Transport**: the same HTTP client, `Authorization: Bearer` header,
+  retry/backoff, timeout, `Retry-After`, and sanitized error classification
+  as the Chat Completions backend. Endpoint normalization keeps a `/responses`
+  URL, appends `/responses` to a versioned base (`.../v1` →
+  `.../v1/responses`), and appends `/v1/responses` to a bare host.
+
 ### Web translate provider fallback
 
 `POST /api/ai/translate` is the only surface with a cross-provider fallback
@@ -571,13 +609,13 @@ record is in `eval/frontier/`.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `OXO_FLOW_AI_PROVIDER` | Provider: `deepseek`, `claude`, `openai`, `ollama`, or `disabled`. An explicit `disabled` is pinned: it outranks saved config and, in the web server, refuses the runtime-only AI config endpoint (`409 AI_DISABLED_BY_ENV`), saves persisted settings without applying them (`applied_to_runtime: false`), and answers the connectivity test with `disabled` without dialing out | unset: auto-detect from credentials; `disabled` only when none resolve |
+| `OXO_FLOW_AI_PROVIDER` | Provider: `deepseek`, `claude`, `openai`, `openai-responses`, `ollama`, or `disabled`. `openai` speaks Chat Completions (`/chat/completions`); `openai-responses` speaks the OpenAI Responses API (`/responses`) and is explicit-only — never auto-detected. An explicit `disabled` is pinned: it outranks saved config and, in the web server, refuses the runtime-only AI config endpoint (`409 AI_DISABLED_BY_ENV`), saves persisted settings without applying them (`applied_to_runtime: false`), and answers the connectivity test with `disabled` without dialing out | unset: auto-detect from credentials; `disabled` only when none resolve |
 | `OXO_FLOW_AI_API_KEY` | Generic API key (fallback for all providers) | — |
 | `OXO_FLOW_AI_API_URL` | Custom API endpoint URL. Empty or whitespace-only is treated as unset, so the provider default applies (issue #1700) | (provider default) |
 | `OXO_FLOW_AI_MODEL` | Model name override. Empty or whitespace-only is treated as unset, so the provider default applies (issue #1700) | (provider default) |
 | `OXO_FLOW_AI_CONFIG` | Explicit AI config file path, used for BOTH reads and writes. When set it is authoritative: the legacy `~/.config/oxo-flow/ai_config.json` migration fallback is skipped, so a redirected process can never read or rewrite the `$HOME`-scoped file. An empty value is ignored; a relative path anchors to the process cwd, and parent directories are created on save. Web-originated reconfiguration persists only the sampling `temperature` field and never writes or clears `provider`/`api_url`/`model`/`api_key` (issue #1785). This is the hermetic knob for tests and CI (a web integration test once overwrote the operator's real config) | `$HOME/.oxo-flow/ai_config.json` |
 | `OXO_FLOW_AI_SESSION_DIR` | Directory for archived AI sessions (CLI AI commands and web chat/translate agent-loop runs). Empty = unset. Tests and CI set it to a scratch directory for hermetic runs, so a session archive never lands in the operator's real archive | `<cwd>/.oxo-flow/ai_sessions` when a project-local `.oxo-flow` exists, else `$HOME/.oxo-flow/ai_sessions` |
-| `OXO_FLOW_AI_MAX_TOKENS` | Output-token ceiling. The Anthropic Messages backend always sends it; calibrated for thinking-style backends whose reasoning blocks count against `max_tokens` (e.g. DeepSeek or GLM behind an Anthropic-compatible endpoint) — the old 4096 default truncated before any text was produced. OpenAI-compatible requests send it as `max_tokens` ONLY when this variable is explicitly set (unset = omit the field and use the endpoint's default; invalid values warn once and stay omitted). The field is deliberately `max_tokens` — the shape every tested gateway accepts; endpoints that demand `max_completion_tokens` (some OpenAI reasoning models) are not auto-mapped, so leave the knob unset there. Ollama ignores it | `16384` (Claude) / unset (OpenAI-compatible) |
+| `OXO_FLOW_AI_MAX_TOKENS` | Output-token ceiling. The Anthropic Messages backend always sends it; calibrated for thinking-style backends whose reasoning blocks count against `max_tokens` (e.g. DeepSeek or GLM behind an Anthropic-compatible endpoint) — the old 4096 default truncated before any text was produced. OpenAI-compatible requests send it as `max_tokens` ONLY when this variable is explicitly set (unset = omit the field and use the endpoint's default; invalid values warn once and stay omitted). The field is deliberately `max_tokens` — the shape every tested gateway accepts; endpoints that demand `max_completion_tokens` (some OpenAI reasoning models) are not auto-mapped, so leave the knob unset there. The `openai-responses` backend follows the same explicit-only contract under the Responses API's own field name, `max_output_tokens`. Ollama ignores it | `16384` (Claude) / unset (OpenAI-compatible, including `openai-responses`) |
 | `OXO_FLOW_AI_CONTEXT_TOKENS` | Declared context window for third-party proxies fronting a smaller model (e.g. `131072`). The shared estimator/clamp subtracts estimated input size (1.5× safety factor + 4096-token margin, floored at 1024) from the window before the output budget is sent. Applies always on the Claude backend, and on OpenAI-compatible requests only when `OXO_FLOW_AI_MAX_TOKENS` is explicitly set. Unset = no clamping (real Anthropic models size the window server-side). Ollama ignores it | unset |
 | `OXO_FLOW_AI_FALLBACK` | Web `POST /api/ai/translate` provider-fallback policy: `auto` keeps the chain (acting user's provider → configured runtime → env-discovered Claude/OpenAI/Ollama) and logs a warning on every fallback; `disabled` limits the chain to the first usable provider (acting user's, else runtime), so a provider pin cannot spend another credential. Unrecognized values warn and keep `auto`. No effect on the CLI or web chat, which use one resolved provider | `auto` |
 | `OXO_FLOW_AI_TIMEOUT_SECS` | Per-request timeout for AI provider calls. In one operator observation, a GLM thinking round behind one Anthropic-compatible endpoint took 145 s, which the old 120 s default killed mid-round — a single provider/host observation used to justify this default, **not a benchmark**. Raise it together with `OXO_FLOW_AI_MAX_TOKENS` on slower endpoints. Also caps the TOTAL budget of the non-streaming web AI JSON routes (`/api/chat/send/json`, `/api/ai/translate`, `/api/ai/explain`, `/api/ai/interpret`, `/api/ai/optimize`), which answer `504 AI_TIMEOUT` when it expires — the route budget sits one second under the provider timeout and timeout-class provider errors map to the same 504 | `300` |
@@ -588,15 +626,15 @@ record is in `eval/frontier/`.
 | `CLAUDE_API_KEY` | Alias for `ANTHROPIC_AUTH_TOKEN` | — |
 | `ANTHROPIC_MODEL` | Claude model override | `claude-sonnet-4-20250514` |
 | `ANTHROPIC_BASE_URL` | Custom Anthropic endpoint | `https://api.anthropic.com/v1/messages` |
-| `OPENAI_API_KEY` | OpenAI-compatible API key | — |
-| `OPENAI_MODEL` | OpenAI model override | `gpt-4o` |
-| `OPENAI_BASE_URL` | Custom OpenAI-compatible endpoint | `https://api.openai.com/v1/chat/completions` |
+| `OPENAI_API_KEY` | OpenAI API key (shared by `openai` and `openai-responses`) | — |
+| `OPENAI_MODEL` | OpenAI model override (shared by `openai` and `openai-responses`) | `gpt-4o` |
+| `OPENAI_BASE_URL` | Custom OpenAI-family endpoint: a base or complete endpoint for the selected protocol — Chat Completions (`openai`) appends `/chat/completions`, the Responses API (`openai-responses`) appends `/responses` | `https://api.openai.com/v1/chat/completions` (`openai`) / `https://api.openai.com/v1/responses` (`openai-responses`) |
 | `OLLAMA_HOST` | Ollama server address (explicit opt-in — no key needed); normalization inspects the URL path only, so hostnames containing `chat` or `v1` are not mistaken for routes | — (unset = no detection; a bare host normalizes to `<host>/api/chat`) |
 | `OLLAMA_MODEL` | Ollama model override | `llama3` |
 
-Endpoint normalization inspects only the URL path (never the hostname) and keeps any query string or fragment after the appended suffix: Claude appends `/v1/messages`; OpenAI/DeepSeek append `/chat/completions` to a path with a version segment (otherwise `/v1/chat/completions`); Ollama appends `/api/chat`.
+Endpoint normalization inspects only the URL path (never the hostname) and keeps any query string or fragment after the appended suffix: Claude appends `/v1/messages`; OpenAI/DeepSeek append `/chat/completions` to a path with a version segment (otherwise `/v1/chat/completions`); `openai-responses` keeps a path ending in `/responses` and appends `/responses` to a versioned path (otherwise `/v1/responses`); Ollama appends `/api/chat`. The two OpenAI protocols never rewrite into each other: `openai` rejects a URL ending in `/responses` with a configuration error naming `openai-responses`, and `openai-responses` rejects a URL ending in `/chat/completions` with an error naming `openai`.
 
-**Zero-config auto-detection**: when `OXO_FLOW_AI_PROVIDER` is unset (or empty) and no saved config exists, oxo-flow looks for the standard provider credentials in this exact order — `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY` / `CLAUDE_API_KEY` → claude, `OPENAI_API_KEY` → openai, `DEEPSEEK_API_KEY` → deepseek, `OLLAMA_HOST` → ollama. Gateway setups that only export `ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_BASE_URL` + `ANTHROPIC_MODEL` therefore work without any oxo-flow-specific configuration. An explicit `OXO_FLOW_AI_PROVIDER` (including `disabled`) always wins; a saved Settings config beats auto-detection; setting a provider without any credential resolves to disabled instead of firing doomed requests, and a whitespace-only credential value counts as absent.
+**Zero-config auto-detection**: when `OXO_FLOW_AI_PROVIDER` is unset (or empty) and no saved config exists, oxo-flow looks for the standard provider credentials in this exact order — `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_API_KEY` / `CLAUDE_API_KEY` → claude, `OPENAI_API_KEY` → openai, `DEEPSEEK_API_KEY` → deepseek, `OLLAMA_HOST` → ollama. `OPENAI_API_KEY` alone always selects the Chat Completions protocol; the Responses API is never auto-detected — select `openai-responses` explicitly (`OXO_FLOW_AI_PROVIDER`, saved config, platform config, or Settings). Gateway setups that only export `ANTHROPIC_AUTH_TOKEN` + `ANTHROPIC_BASE_URL` + `ANTHROPIC_MODEL` therefore work without any oxo-flow-specific configuration. An explicit `OXO_FLOW_AI_PROVIDER` (including `disabled`) always wins; a saved Settings config beats auto-detection; setting a provider without any credential resolves to disabled instead of firing doomed requests, and a whitespace-only credential value counts as absent.
 
 ---
 
@@ -727,7 +765,9 @@ DeepSeek-native and OpenAI-compatible endpoints report the same split under
 their own shapes (`prompt_cache_hit_tokens` and
 `prompt_tokens_details.cached_tokens` respectively, folded into
 `cache_read_tokens` — DeepSeek has no cache-write counter, so
-`cache_creation_tokens` stays 0 there). Token totals stay comparable across
+`cache_creation_tokens` stays 0 there). The Responses API reports the same
+OpenAI cache counter under `input_tokens_details.cached_tokens`, and its
+`input_tokens`/`output_tokens` map onto `prompt_tokens`/`completion_tokens`. Token totals stay comparable across
 providers while the cache split is preserved for cost estimation — cache
 reads bill below the input rate and cache writes above it. Sessions written
 before cache accounting carry only the two base counters and still load
@@ -741,6 +781,7 @@ unchanged.
 |----------|---------------|----------------------|---------|-------|
 | DeepSeek | DeepSeek v4-pro, DeepSeek v4-flash | ~$0.14–$0.28 in, ~$0.55–$1.10 out | High | API key (`DEEPSEEK_API_KEY`) |
 | OpenAI-compatible | Groq LLaMA, Together, Azure | Varies | High | API key |
+| OpenAI Responses | GPT-4o and other Responses-capable models behind `/responses` | Varies | High | API key (`OPENAI_API_KEY`; explicit `openai-responses`) |
 | Anthropic-compatible | Claude Sonnet 4 | Varies ($3–$15 in) | Best | API key |
 | Local | Ollama (llama3, mistral, etc.) | Free | Moderate | Local install |
 
@@ -986,6 +1027,7 @@ echo $OXO_FLOW_AI_PROVIDER     # Should not be empty or "disabled"
 export OXO_FLOW_AI_PROVIDER=<provider>
 # then the matching credential:
 #   deepseek → DEEPSEEK_API_KEY, openai → OPENAI_API_KEY,
+#   openai-responses → OPENAI_API_KEY,
 #   claude → ANTHROPIC_AUTH_TOKEN, ollama → OLLAMA_HOST (no key)
 ```
 

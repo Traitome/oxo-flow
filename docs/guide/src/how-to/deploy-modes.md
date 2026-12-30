@@ -302,7 +302,7 @@ port = 8080
 base_path = "/oxoflow"   # sub-path mounts behind a reverse proxy
 
 [ai]
-provider = "deepseek"    # claude | openai | deepseek | ollama | disabled
+provider = "deepseek"    # claude | openai | openai-responses | deepseek | ollama | disabled
 api_url = "https://api.deepseek.com"
 model = "deepseek-v4-pro"
 temperature = 0.2        # sampling temperature: finite number 0.0-2.0
@@ -336,6 +336,10 @@ detection. Auto-detected shell credentials (`OPENAI_API_KEY`,
 `OLLAMA_HOST`, …) are not an explicit provider choice, so they do not
 prevent the file's `provider`, `api_url`, `model`, and `temperature` from
 taking effect; an explicit `OXO_FLOW_AI_PROVIDER` still outranks the file.
+The `provider` value selects the wire protocol: `openai` (Chat Completions),
+`openai-responses` (Responses API), `claude` (Anthropic Messages),
+`deepseek`, `ollama`, or `disabled`; the Settings page offers the same
+choices, including **OpenAI Responses API**.
 Without `provider`, the file's `api_url`, `model`, `temperature`, and
 `api_key_env` override whichever provider the environment, saved config,
 or auto-detection selected (nothing is built when none is active).

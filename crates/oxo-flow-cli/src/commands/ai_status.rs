@@ -386,13 +386,19 @@ pub async fn ai_status_command() -> Result<()> {
         println!("    {}", "oxo-flow ai setup".bold().cyan());
         println!();
         println!("  Or manually set environment variables:");
-        println!("    export OXO_FLOW_AI_PROVIDER=<deepseek|openai|claude|ollama>");
+        println!(
+            "    export OXO_FLOW_AI_PROVIDER=<deepseek|openai|openai-responses|claude|ollama>"
+        );
         println!("  then set the matching credential for that provider:");
-        println!("    deepseek: export DEEPSEEK_API_KEY=sk-...");
-        println!("    openai:   export OPENAI_API_KEY=sk-...");
-        println!("    claude:   export ANTHROPIC_AUTH_TOKEN=sk-...");
-        println!("              (ANTHROPIC_BASE_URL / ANTHROPIC_MODEL are honored)");
-        println!("    ollama:   export OLLAMA_HOST=http://localhost:11434 (no key needed)");
+        println!("    deepseek:         export DEEPSEEK_API_KEY=sk-...");
+        println!("    openai:           export OPENAI_API_KEY=sk-...");
+        println!("    openai-responses: export OPENAI_API_KEY=sk-...");
+        println!(
+            "                      (POST /v1/responses; OPENAI_BASE_URL / OPENAI_MODEL are honored)"
+        );
+        println!("    claude:           export ANTHROPIC_AUTH_TOKEN=sk-...");
+        println!("                      (ANTHROPIC_BASE_URL / ANTHROPIC_MODEL are honored)");
+        println!("    ollama:           export OLLAMA_HOST=http://localhost:11434 (no key needed)");
         return Ok(());
     }
 
@@ -542,7 +548,9 @@ pub async fn ai_setup_command() -> Result<()> {
         println!("  The interactive wizard requires a terminal.");
         println!();
         println!("  To configure AI non-interactively, set environment variables:");
-        println!("    export OXO_FLOW_AI_PROVIDER=<deepseek|openai|claude|ollama>");
+        println!(
+            "    export OXO_FLOW_AI_PROVIDER=<deepseek|openai|openai-responses|claude|ollama>"
+        );
         println!(
             "    export DEEPSEEK_API_KEY=sk-...     # or OPENAI_API_KEY, ANTHROPIC_AUTH_TOKEN"
         );
@@ -572,7 +580,8 @@ pub async fn ai_setup_command() -> Result<()> {
     println!("  [2] OpenAI / OpenAI-compatible (Groq, Together, Azure, etc.)");
     println!("  [3] Anthropic Claude / Anthropic-compatible");
     println!("  [4] Ollama (local)");
-    print!("\n  Select [1-4]: ");
+    println!("  [5] OpenAI Responses API (POST /v1/responses)");
+    print!("\n  Select [1-5]: ");
 
     let mut input = String::new();
     std::io::stdin().read_line(&mut input)?;
@@ -583,6 +592,7 @@ pub async fn ai_setup_command() -> Result<()> {
         "2" => ("openai", "OPENAI_API_KEY", "Enter OpenAI API key"),
         "3" => ("claude", "ANTHROPIC_AUTH_TOKEN", "Enter Anthropic API key"),
         "4" => ("ollama", "", ""),
+        "5" => ("openai-responses", "OPENAI_API_KEY", "Enter OpenAI API key"),
         _ => anyhow::bail!("Invalid choice: {choice}"),
     };
 

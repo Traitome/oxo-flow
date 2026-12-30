@@ -5398,8 +5398,9 @@ still makes at least one provider call. `temperature` is the sampling
 temperature for the configured provider's requests and must be a finite
 number between 0 and 2 — any other value is rejected at parse time as
 [E027](../reference/glossary.md#diagnostic-codes). When set, the Claude and
-OpenAI-compatible backends send it as `temperature` and Ollama as
-`options.temperature`; when unset the provider default applies. The Full
+OpenAI-compatible backends (including `openai-responses`) send it as
+`temperature` and Ollama as `options.temperature`; when unset the provider
+default applies. The Full
 profile of `template --ai` overrides it to `0.2` for its two bounded
 contract/review helper calls (generation itself still uses the configured
 value). In the web server, `[ai] temperature` from the platform config file
