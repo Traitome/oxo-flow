@@ -256,10 +256,18 @@ export default function Dashboard() {
                   <tr key={r.id}>
                     <td>{r.workflow_name ?? r.id.slice(0, 8)}</td>
                     <td>
-                      <span className={`status-badge ${r.status}`}>{r.status}</span>
-                      {r.dry_run && (
-                        <span className="status-badge skipped" style={{ marginLeft: 4 }}>{t('monitor.dry')}</span>
-                      )}
+                      {/* Same inline-flex + space pattern as MonitorReport
+                          (issue #1895): status and dry badges must not
+                          concatenate in text or accessible name. */}
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span className={`status-badge ${r.status}`}>{r.status}</span>
+                        {r.dry_run && (
+                          <>
+                            {' '}
+                            <span className="status-badge skipped">{t('monitor.dry')}</span>
+                          </>
+                        )}
+                      </span>
                     </td>
                     <td>{r.started_at ? new Date(r.started_at).toLocaleString(getLocale(lang)) : '-'}</td>
                     <td><Link to={`/runs/${r.id}`} className="view-link">{t('dashboard.view')}</Link></td>

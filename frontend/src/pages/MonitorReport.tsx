@@ -728,12 +728,20 @@ export default function MonitorReport() {
                 >
                   <td className="mono">{r.id.slice(0, 8)}</td>
                   <td>
-                    <span className={`status-badge ${r.status}`}>{r.status}</span>
-                    {r.dry_run && (
-                      <span className="status-badge skipped" style={{ marginLeft: 4 }} title={t('monitor.dryRunPreview')}>
-                        {t('monitor.dry')}
-                      </span>
-                    )}
+                    {/* The badges share one inline-flex row with a 4px gap and
+                        an explicit space text node so they read as
+                        "completed dry", never "completeddry" (issue #1895). */}
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <span className={`status-badge ${r.status}`}>{r.status}</span>
+                      {r.dry_run && (
+                        <>
+                          {' '}
+                          <span className="status-badge skipped" title={t('monitor.dryRunPreview')}>
+                            {t('monitor.dry')}
+                          </span>
+                        </>
+                      )}
+                    </span>
                   </td>
                   <td>{r.phase || '-'}</td>
                   <td style={{ fontSize: '0.8rem' }}>{r.created_at ? new Date(r.created_at).toLocaleString(locale) : '-'}</td>

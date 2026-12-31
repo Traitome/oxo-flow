@@ -102,9 +102,12 @@ test.describe('Download auth surfacing (WEB-14 / #1139)', () => {
     await zipBtn.click();
 
     // The 401 must surface as the login page (the client helper's contract),
-    // with the "no token at all" reason — not a silent empty-file download.
-    await expect(page).toHaveURL(/\/login\?reason=invalid/, { timeout: 15000 });
-    await expect(page.getByText('Sign-in is no longer valid — sign in again.')).toBeVisible();
+    // with the "no token at all" reason — a first visit is not a broken
+    // session (issue #1895), so the notice is "Sign in to continue", never the
+    // old "Sign-in is no longer valid" copy — not a silent empty-file download.
+    await expect(page).toHaveURL(/\/login\?reason=auth-required/, { timeout: 15000 });
+    await expect(page.getByText('Sign in to continue')).toBeVisible();
+    await expect(page.getByText('Sign-in is no longer valid — sign in again.')).toHaveCount(0);
     await page.waitForTimeout(500); // give a would-be silent download a chance to fire
     expect(downloads).toHaveLength(0);
     // The click really did issue the download request, and with no header.

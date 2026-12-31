@@ -146,6 +146,9 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
   const [preview, setPreview] = useState<DryRunPreview | null>(null);
   // Deep-link fallback for the selected run's list-row fields (#1815).
   const [selectedDetail, setSelectedDetail] = useState<{ id: string; detail: RunDetail | null } | null>(null);
+  // Latest deep-link detail, readable from fetchDetail (issue #1895).
+  const selectedDetailRef = useRef<{ id: string; detail: RunDetail | null } | null>(null);
+  useEffect(() => { selectedDetailRef.current = selectedDetail; }, [selectedDetail]);
   // #549: destructive-action failures used to vanish — the user believed a
   // failed cancel/clean had succeeded.
   const [actionError, setActionError] = useState<string | null>(null);
@@ -188,24 +191,41 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
   const selectSeq = useRef(0);
   const selectAbort = useRef<AbortController | null>(null);
   const isCurrentSelection = useCallback((token: number) => token === selectSeq.current, []);
+  // Selection token whose detail fetch already requested the dry-run preview
+  // (issue #1895): the deferred preview load runs at most once per selection.
+  const previewRequestedForSelectionRef = useRef<number | null>(null);
 
   // Single-flight guards for the run-list mutators (issue #1815).
   const refreshRunsRef = useRef<() => Promise<void>>(async () => {});
   const loadingMoreRef = useRef(false);
 
-  // The five detail panes, fetched together: both the selection and the SSE
+  // Whether the run is known to be a dry-run preview from data already loaded:
+  // its run-list row or the deep-link GET /api/runs/:id detail. Unknown is
+  // false — GET /api/runs/:id/preview is never fired as a probe (issue #1895).
+  const isDryRunKnown = useCallback((id: string): boolean => {
+    if (runsRef.current.find((r) => r.id === id)?.dry_run === true) return true;
+    const detail = selectedDetailRef.current;
+    return detail?.id === id && detail.detail?.dry_run === true;
+  }, []);
+
+  // The detail panes, fetched together: both the selection and the SSE
   // terminal-event refetch (#577) go through this loader, so a run that
   // finishes while watched updates every open pane instead of freezing the
-  // at-selection snapshot. A response landing under a newer selection is
-  // dropped (same monotonic-seq pattern as the editor's editSeq).
+  // at-selection snapshot. The dry-run preview joins the batch only when the
+  // run is known to be a dry-run preview (issue #1895): every other run
+  // answers 404 NO_PREVIEW, so requesting it unconditionally logged a failed
+  // request on each detail load. A response landing under a newer selection
+  // is dropped (same monotonic-seq pattern as the editor's editSeq).
   const fetchDetail = useCallback(async (id: string, signal: AbortSignal) => {
     const seq = selectSeq.current;
+    const withPreview = isDryRunKnown(id);
+    if (withPreview) previewRequestedForSelectionRef.current = seq;
     const [status, report, dag, diag, prev] = await Promise.allSettled([
       api.aiStatus(id, signal),
       api.runReport(id, signal),
       api.getDagStatus(id, signal),
       api.getDiagnostics(id, signal),
-      api.getRunPreview(id, signal),
+      withPreview ? api.getRunPreview(id, signal) : Promise.resolve(null),
     ]);
     if (seq !== selectSeq.current) return; // superseded by a newer selection
     setMonitorStatus(status.status === 'fulfilled' ? status.value : null);
@@ -222,6 +242,22 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
     );
     if (failure) {
       setActionError(describeApiError((failure as PromiseRejectedResult).reason, tRef.current('monitor.detailLoadFailed')));
+    }
+  }, [isDryRunKnown]);
+
+  // Preview-only load for a deep-linked dry-run run whose row arrives after
+  // the selection fetch skipped the preview (issue #1895). Same selection
+  // guard and failure surfacing as fetchDetail; NO_PREVIEW already maps to
+  // null in api.getRunPreview.
+  const fetchDeferredPreview = useCallback(async (id: string, signal: AbortSignal) => {
+    const seq = selectSeq.current;
+    try {
+      const value = await api.getRunPreview(id, signal);
+      if (seq === selectSeq.current) setPreview(value);
+    } catch (err: unknown) {
+      if (seq !== selectSeq.current || isAbortError(err)) return;
+      setPreview(null);
+      setActionError(describeApiError(err, tRef.current('monitor.detailLoadFailed')));
     }
   }, []);
 
@@ -251,6 +287,9 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
     setInstances(null);
     setInstancesError(null);
     setSelectedDetail(null);
+    // The preview belongs to the previous selection (issue #1895): clear it so
+    // a non-dry-run run never shows run A's plan while its detail loads.
+    setPreview(null);
     // Selecting a historical run must not light the sidebar's "active run"
     // dot: only a run the list still reports as live is the active one
     // (issue #1040 B5). An unknown id (deep link) is kept and re-validated
@@ -622,6 +661,24 @@ export function useReportData(options: UseReportDataOptions): ReportDataResult {
   const listingRun = runs.find((r) => r.id === selId) ?? null;
   const selectedRun: RunItem | null =
     listingRun ?? (selectedDetail && selectedDetail.id === selId ? selectedDetail.detail : null);
+  const isSelectedDryRun = selectedRun?.dry_run === true;
+
+  // Issue #1895: a deep link (or an initial list load racing the selection)
+  // reaches selectRun before the run's `dry_run` flag is known, so the
+  // selection fetch skipped the preview. Once the row arrives — from the list
+  // or GET /api/runs/:id — load the preview for a dry-run run. The selection
+  // token keeps this single-flight per selection; the signal is the
+  // selection's abort controller, so a newer selection cancels it and the
+  // sequence guard drops any late answer. A non-dry-run run (and an unknown
+  // one) never requests the preview.
+  useEffect(() => {
+    if (!selId || !isSelectedDryRun) return;
+    const token = selectSeq.current;
+    if (previewRequestedForSelectionRef.current === token) return;
+    previewRequestedForSelectionRef.current = token;
+    const signal = selectAbort.current?.signal;
+    if (signal) void fetchDeferredPreview(selId, signal);
+  }, [selId, isSelectedDryRun, fetchDeferredPreview]);
 
   return {
     runs,
