@@ -66,10 +66,11 @@ async function toApiError(res: Response): Promise<ApiError> {
 
 // #549/#907 T3: a rejected session lands the user on the login page. The
 // reason distinguishes "had a token, now rejected" (expired) from "called a
-// protected endpoint with no token at all" (invalid) so the login page can
-// show an honest message instead of blaming an expiry that never happened.
-// A caller may supply a phase-specific reason (e.g. `share-import`, #1759)
-// so the login page can explain what the visitor was trying to do.
+// protected endpoint with no token at all" (auth-required — the visitor has
+// not signed in yet, so the login page invites sign-in instead of claiming
+// an expired session, #1895). A caller may supply a phase-specific reason
+// (e.g. `share-import`, #1759) so the login page can explain what the
+// visitor was trying to do.
 //
 // #1144: the cached identity goes with the token — a hint that outlives its
 // session would name an owner the server no longer vouches for. The
@@ -78,7 +79,7 @@ async function toApiError(res: Response): Promise<ApiError> {
 function redirectToLoginOn401(loginReason?: string, nextPath?: string): never {
   const hadToken = !!localStorage.getItem(AUTH_TOKEN_KEY);
   forgetSessionIdentity();
-  const reason = hadToken ? 'expired' : (loginReason ?? 'invalid');
+  const reason = hadToken ? 'expired' : (loginReason ?? 'auth-required');
   // Issue #1828: a caller that knows where the visitor was can hand the
   // login page a same-origin path to resume. Only a validated app path is
   // appended — an arbitrary value must never become an open redirect.

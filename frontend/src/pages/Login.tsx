@@ -20,6 +20,9 @@ export default function Login() {
     const reason = params.get('reason');
     if (reason === 'expired') return t('login.expired');
     if (reason === 'signed-out') return t('login.signedOut');
+    // #1895: a 401 with no stored token is a first visit, not a broken
+    // session. `invalid` stays accepted for compatibility with older links.
+    if (reason === 'auth-required') return t('login.authRequired');
     if (reason === 'invalid') return t('login.invalidToken');
     if (reason === 'share-import') return t('share.importFailed');
     return null;
