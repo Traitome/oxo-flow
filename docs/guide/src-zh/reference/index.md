@@ -32,7 +32,7 @@
 | [环境系统](environment-system.md) | 环境解析与设置、后端实现、解析器顺序，以及环境标识与工作流锁 |
 | [执行后端](execution-backends.md) | 静态计划，以及将其映射到本地和远程调度器的 `ExecutorBackend` trait |
 | [云存储](cloud-storage.md) | 通过可插拔存储后端透明读写 `s3://`、`gs://` 和 `az://` URI |
-| [插件系统](plugin-system.md) | 编译期插件 trait、注册表和清单完整性检查（截至 v0.38.1 可解析但尚未生效） |
+| [插件系统](plugin-system.md) | 编译期插件 trait、注册表和清单完整性检查（截至 v0.39.0 可解析但尚未生效） |
 | [诊断引擎](diagnostics-engine.md) | 确定性、非 AI 的失败分析：运行时失败模式和 `SCI-*` 科学预检目录 |
 | [报告系统](reporting-system.md) | 可组合的报告章节、核心类型，以及 HTML、JSON 和 PDF 输出 |
 | [图子命令设计](graph-subcommand.md) | `oxo-flow graph` 背后的读者角色、粒度阶梯、格式矩阵和不变式 |

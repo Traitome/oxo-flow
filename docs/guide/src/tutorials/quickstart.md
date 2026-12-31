@@ -138,7 +138,7 @@ To execute:  oxo-flow run my-pipeline.oxoflow -j 1
 
 ??? note "The banner is TTY-gated"
     On an interactive terminal, `dry-run`, `run`, and `graph` print a
-    two-line banner first: `oxo-flow v0.38.1 — Rust-native bioinformatics
+    two-line banner first: `oxo-flow v0.39.0 — Rust-native bioinformatics
     pipeline engine` and the repository URL
     `https://github.com/Traitome/oxo-flow`. When stderr is redirected
     (pipes, CI, log capture) both lines are suppressed — the run log header

@@ -68,7 +68,7 @@ Done: 1 succeeded, 0 skipped, 0 failed
 ✓ Report snapshot: …/.oxo-flow/reports/report-YYYYMMDD-HHMMSS.json
 ```
 
-`init` scaffolds a one-rule starter project. `run` executes `hello_world`, which writes `Hello from oxo-flow!` to `results/example_output.txt`, and records the checkpoint, log, and a JSON report snapshot under `.oxo-flow/` (the snapshot line's directory is abbreviated to `…` here). The transcript is from the v0.38.1 binary with stderr redirected to a pipe (as in CI) and timestamped `INFO` log lines elided for readability; on an interactive terminal a version banner and animated progress bar replace the `Running:` / `✓` lines.
+`init` scaffolds a one-rule starter project. `run` executes `hello_world`, which writes `Hello from oxo-flow!` to `results/example_output.txt`, and records the checkpoint, log, and a JSON report snapshot under `.oxo-flow/` (the snapshot line's directory is abbreviated to `…` here). The transcript is from the v0.39.0 binary with stderr redirected to a pipe (as in CI) and timestamped `INFO` log lines elided for readability; on an interactive terminal a version banner and animated progress bar replace the `Running:` / `✓` lines.
 
 From here: `oxo-flow dry-run my-pipeline.oxoflow` shows the rule as `[skip: up to date]`, `oxo-flow graph my-pipeline.oxoflow` draws the DAG in the terminal, `oxo-flow graph my-pipeline.oxoflow -f dot -o dag.dot` writes Graphviz DOT, `oxo-flow graph my-pipeline.oxoflow -f metro -o pipeline.mmd` renders a transit-map diagram for [nf-metro](https://seqeralabs.github.io/nf-metro/latest/playground/), and `oxo-flow report my-pipeline.oxoflow -f html -o report.html` writes an HTML report.
 
@@ -126,8 +126,8 @@ Pre-built images are published to GitHub Container Registry on every release (an
 docker run -d --name oxo-flow -p 3000:3000 ghcr.io/traitome/oxo-flow:latest
 
 # Pin a release (or track a minor line)
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38.1
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.39.0
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.39
 
 # CLI one-shot usage (workflow files mounted from the host)
 docker run --rm -v "$PWD:/work" -w /work ghcr.io/traitome/oxo-flow:latest \

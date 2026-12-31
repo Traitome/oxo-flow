@@ -135,7 +135,7 @@ To execute:  oxo-flow run my-pipeline.oxoflow -j 1
 ```
 
 ??? note "横幅仅在 TTY 显示"
-    在交互式终端上，`dry-run`、`run` 和 `graph` 会先打印两行横幅：`oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine` 和仓库地址 `https://github.com/Traitome/oxo-flow`。当 stderr 被重定向（管道、CI、日志捕获）时，这两行都会被抑制——运行日志头和 `--version` 仍携带版本来源——因此本页从重定向输出复制的记录不会显示它们。
+    在交互式终端上，`dry-run`、`run` 和 `graph` 会先打印两行横幅：`oxo-flow v0.39.0 — Rust-native bioinformatics pipeline engine` 和仓库地址 `https://github.com/Traitome/oxo-flow`。当 stderr 被重定向（管道、CI、日志捕获）时，这两行都会被抑制——运行日志头和 `--version` 仍携带版本来源——因此本页从重定向输出复制的记录不会显示它们。
 
 ??? note "如何阅读执行计划"
     - `Info: Using workflow file: …` 指明正在规划的工作流。

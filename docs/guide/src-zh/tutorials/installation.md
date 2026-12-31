@@ -12,7 +12,7 @@
 ## 要求 {#requirements}
 
 - **操作系统**：Linux（x86_64、aarch64）或 macOS（Apple Silicon、Intel）
-- **磁盘空间**：v0.38.1 发布压缩包为 14–17 MB，解压后是单个约 40 MB（38.6 MiB）的 `oxo-flow` 二进制
+- **磁盘空间**：v0.39.0 发布压缩包为 14–17 MB，解压后是单个约 40 MB（38.6 MiB）的 `oxo-flow` 二进制
 - **可选**：Rust 工具链（1.98+），仅在用 Cargo 安装或从源码构建时需要
 
 !!! note "运行时依赖"
@@ -27,9 +27,9 @@
 === "Linux (x86_64)"
 
     ```bash
-    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
-    curl -LO $BASE/oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
-    tar xzf oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.39.0
+    curl -LO $BASE/oxo-flow-v0.39.0-x86_64-unknown-linux-gnu.tar.gz
+    tar xzf oxo-flow-v0.39.0-x86_64-unknown-linux-gnu.tar.gz
     chmod +x oxo-flow
     mv oxo-flow ~/.local/bin/
     ```
@@ -37,9 +37,9 @@
 === "Linux (aarch64)"
 
     ```bash
-    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
-    curl -LO $BASE/oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
-    tar xzf oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.39.0
+    curl -LO $BASE/oxo-flow-v0.39.0-aarch64-unknown-linux-gnu.tar.gz
+    tar xzf oxo-flow-v0.39.0-aarch64-unknown-linux-gnu.tar.gz
     chmod +x oxo-flow
     mv oxo-flow ~/.local/bin/
     ```
@@ -47,9 +47,9 @@
 === "macOS (Apple Silicon)"
 
     ```bash
-    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
-    curl -LO $BASE/oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
-    tar xzf oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.39.0
+    curl -LO $BASE/oxo-flow-v0.39.0-aarch64-apple-darwin.tar.gz
+    tar xzf oxo-flow-v0.39.0-aarch64-apple-darwin.tar.gz
     chmod +x oxo-flow
     mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
     ```
@@ -57,9 +57,9 @@
 === "macOS (Intel)"
 
     ```bash
-    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
-    curl -LO $BASE/oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
-    tar xzf oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.39.0
+    curl -LO $BASE/oxo-flow-v0.39.0-x86_64-apple-darwin.tar.gz
+    tar xzf oxo-flow-v0.39.0-x86_64-apple-darwin.tar.gz
     chmod +x oxo-flow
     mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
     ```
@@ -71,7 +71,7 @@
     **验证下载内容**（对照随每个发布版提供的 `SHA256SUMS.txt`）：
 
     ```bash
-    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.39.0
     curl -LO $BASE/SHA256SUMS.txt
     sha256sum -c SHA256SUMS.txt --ignore-missing     # Linux
     shasum -a 256 -c SHA256SUMS.txt --ignore-missing # macOS
@@ -130,7 +130,7 @@ echo "$PATH" | grep -q '.cargo/bin' \
 
 ```bash
 oxo-flow --version
-# oxo-flow 0.38.1
+# oxo-flow 0.39.0
 ```
 
 !!! tip "更新"
@@ -147,8 +147,8 @@ oxo-flow --version
 docker run -d --name oxo-flow -p 3000:3000 ghcr.io/traitome/oxo-flow:latest
 
 # Pin a specific release (or track a minor line)
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38.1
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.39.0
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.39
 
 # CLI one-shot usage — mount your workflow directory
 docker run --rm -v "$PWD:/work" -w /work ghcr.io/traitome/oxo-flow:latest \

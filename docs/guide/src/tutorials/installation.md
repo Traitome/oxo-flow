@@ -7,7 +7,7 @@ This guide covers all the ways to install the `oxo-flow` binary on your system.
 ## Requirements
 
 - **Operating system**: Linux (x86_64, aarch64) or macOS (Apple Silicon, Intel)
-- **Disk space**: the v0.38.1 release tarballs are 14–17 MB compressed and
+- **Disk space**: the v0.39.0 release tarballs are 14–17 MB compressed and
   unpack to a single `oxo-flow` binary of about 40 MB (38.6 MiB)
 - **Optional**: Rust toolchain (1.98+) if installing with Cargo or building from source
 
@@ -23,9 +23,9 @@ Pre-built binaries are available from the [GitHub Releases](https://github.com/T
 === "Linux (x86_64)"
 
     ```bash
-    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
-    curl -LO $BASE/oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
-    tar xzf oxo-flow-v0.38.1-x86_64-unknown-linux-gnu.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.39.0
+    curl -LO $BASE/oxo-flow-v0.39.0-x86_64-unknown-linux-gnu.tar.gz
+    tar xzf oxo-flow-v0.39.0-x86_64-unknown-linux-gnu.tar.gz
     chmod +x oxo-flow
     mv oxo-flow ~/.local/bin/
     ```
@@ -33,9 +33,9 @@ Pre-built binaries are available from the [GitHub Releases](https://github.com/T
 === "Linux (aarch64)"
 
     ```bash
-    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
-    curl -LO $BASE/oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
-    tar xzf oxo-flow-v0.38.1-aarch64-unknown-linux-gnu.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.39.0
+    curl -LO $BASE/oxo-flow-v0.39.0-aarch64-unknown-linux-gnu.tar.gz
+    tar xzf oxo-flow-v0.39.0-aarch64-unknown-linux-gnu.tar.gz
     chmod +x oxo-flow
     mv oxo-flow ~/.local/bin/
     ```
@@ -43,9 +43,9 @@ Pre-built binaries are available from the [GitHub Releases](https://github.com/T
 === "macOS (Apple Silicon)"
 
     ```bash
-    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
-    curl -LO $BASE/oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
-    tar xzf oxo-flow-v0.38.1-aarch64-apple-darwin.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.39.0
+    curl -LO $BASE/oxo-flow-v0.39.0-aarch64-apple-darwin.tar.gz
+    tar xzf oxo-flow-v0.39.0-aarch64-apple-darwin.tar.gz
     chmod +x oxo-flow
     mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
     ```
@@ -53,9 +53,9 @@ Pre-built binaries are available from the [GitHub Releases](https://github.com/T
 === "macOS (Intel)"
 
     ```bash
-    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
-    curl -LO $BASE/oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
-    tar xzf oxo-flow-v0.38.1-x86_64-apple-darwin.tar.gz
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.39.0
+    curl -LO $BASE/oxo-flow-v0.39.0-x86_64-apple-darwin.tar.gz
+    tar xzf oxo-flow-v0.39.0-x86_64-apple-darwin.tar.gz
     chmod +x oxo-flow
     mv oxo-flow /usr/local/bin/  # Or another folder in your PATH
     ```
@@ -68,7 +68,7 @@ The two `latest` convenience assets — `oxo-flow-latest-x86_64-unknown-linux-gn
     release):
 
     ```bash
-    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.38.1
+    BASE=https://github.com/Traitome/oxo-flow/releases/download/v0.39.0
     curl -LO $BASE/SHA256SUMS.txt
     sha256sum -c SHA256SUMS.txt --ignore-missing     # Linux
     shasum -a 256 -c SHA256SUMS.txt --ignore-missing # macOS
@@ -136,7 +136,7 @@ Verify the installation:
 
 ```bash
 oxo-flow --version
-# oxo-flow 0.38.1
+# oxo-flow 0.39.0
 ```
 
 !!! tip "Updating"
@@ -157,8 +157,8 @@ is a multi-arch dev build compiled from source:
 docker run -d --name oxo-flow -p 3000:3000 ghcr.io/traitome/oxo-flow:latest
 
 # Pin a specific release (or track a minor line)
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38.1
-docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.38
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.39.0
+docker run -d -p 3000:3000 ghcr.io/traitome/oxo-flow:0.39
 
 # CLI one-shot usage — mount your workflow directory
 docker run --rm -v "$PWD:/work" -w /work ghcr.io/traitome/oxo-flow:latest \

@@ -27,7 +27,7 @@ If you are learning oxo-flow, start with the [Tutorials](../tutorials/index.md) 
 | [Environment System](environment-system.md) | Environment resolution and setup, backend implementations, resolver order, and environment identity and the workflow lock |
 | [Execution Backends](execution-backends.md) | The static plan and the `ExecutorBackend` trait that maps it onto local and remote schedulers |
 | [Cloud Storage](cloud-storage.md) | Transparent reading and writing of `s3://`, `gs://`, and `az://` URIs through pluggable storage backends |
-| [Plugin System](plugin-system.md) | Compile-time plugin traits, registry, and manifest integrity checks (parsed but inert as of v0.38.1) |
+| [Plugin System](plugin-system.md) | Compile-time plugin traits, registry, and manifest integrity checks (parsed but inert as of v0.39.0) |
 | [Diagnostics Engine](diagnostics-engine.md) | Deterministic, non-AI failure analysis: runtime failure patterns and the `SCI-*` scientific preflight catalog |
 | [Reporting System](reporting-system.md) | Composable report sections, core types, and HTML, JSON, and PDF output |
 | [Graph Subcommand Design](graph-subcommand.md) | The reader personas, granularity ladder, format matrix, and invariants behind `oxo-flow graph` |

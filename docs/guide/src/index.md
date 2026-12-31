@@ -225,7 +225,7 @@ A **DAG** is a mathematical representation of your workflow. It is a "map" that 
 
 ## Project Status
 
-oxo-flow is under active development. The current release (`v0.38.1`) includes the complete core engine, CLI, and web API. See the [Changelog](./development/changelog.md) for release history and the [Contributing guide](./development/contributing.md) if you want to get involved.
+oxo-flow is under active development. The current release (`v0.39.0`) includes the complete core engine, CLI, and web API. See the [Changelog](./development/changelog.md) for release history and the [Contributing guide](./development/contributing.md) if you want to get involved.
 
 ---
 
