@@ -5409,7 +5409,7 @@
 <p>本页由 coding agent 直接依据英文原文逐页翻译；命令、代码、路径和诊断标识符保持不变。如语义存在疑问，请以英文原文为准；欢迎提交术语或译文修正。</p>
 <p><a href="https://traitome.github.io/oxo-flow/dev/commands/debug/">阅读英文原文</a></p>
 </div>
-<p>调试工作流时显示每条规则完全解析后的 shell 命令、输出和依赖关系。适合用来验证模板变量是否已被正确替换。</p>
+<p>调试工作流时显示每条规则完全解析后的 shell 或 script 命令、输出和依赖关系。适合用来验证模板变量是否已被正确替换。</p>
 <hr />
 <h2 id="usage">用法<a class="headerlink" href="#usage" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>oxo-flow debug [OPTIONS] &lt;WORKFLOW&gt;
@@ -5484,6 +5484,7 @@
 <li><strong>规则名称</strong>和描述（当规则声明了描述时）</li>
 <li><strong>输出</strong>（通配符模式已展开）</li>
 <li><strong>Shell（已展开）</strong>——完全解析后的 shell 命令</li>
+<li><strong>Script（已展开）</strong>——使用 <code>script =</code> 声明的规则的完全解析 script 命令（已应用解释器覆盖与 <code>[workflow.interpreter_map]</code>，与执行器构建的命令一致）</li>
 <li><strong>依赖关系</strong>——必须先运行的其他规则</li>
 </ul>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
@@ -5501,6 +5502,7 @@
 <ul>
 <li>调试命令不会执行任何 shell 命令</li>
 <li>诸如 <code>{input}</code>、<code>{output}</code> 和 <code>{threads}</code> 之类的模板变量会在展开视图中被替换</li>
+<li>同时声明 <code>shell</code> 和 <code>script</code> 的规则会同时显示两行，shell 在前；展开后的 script 命令保留作者所写的工作目录相对路径（执行器在执行时将其锚定到运行工作目录）</li>
 <li>通配符规则在显示前会按样本展开：规则名称会获得 <code>_&lt;group&gt;_&lt;sample&gt;</code> 后缀（对于配对/分散规则则为 <code>_&lt;pair_id&gt;</code>；例如 <code>bwa_mem2_align_cohort_NA12878</code>），并且通配符占位符会被替换为具体值</li>
 <li>使用 <code>--rule</code> 时，两种名称都有效：工作流文件中声明的模板名称（<code>bwa_mem2_align</code>，即 <code>lint</code> 和 <code>validate</code> 打印的名称）会显示该模板的每个展开实例；完整展开的实例名称（<code>bwa_mem2_align_cohort_NA12878</code>）则只显示那一个实例。与任何规则都不匹配的拼写错误名称会在失败前提示最接近的规则名称（编辑距离上限为 3，并排序）。这与引擎的未知键检查采用同一个共享启发式，因此 CLI 和引擎对“最接近”的解释始终一致</li>
 <li>在运行工作流之前，使用此命令验证变量替换</li>
