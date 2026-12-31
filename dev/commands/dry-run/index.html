@@ -5702,7 +5702,7 @@
 
 
 <h1 id="oxo-flow-dry-run"><code>oxo-flow dry-run</code><a class="headerlink" href="#oxo-flow-dry-run" title="Permanent link">#</a></h1>
-<p>Simulate execution without running any commands. Shows the execution plan, rule order, and expanded shell commands — and, when a checkpoint exists, predicts the <strong>actual incremental plan</strong>: which rules would re-run, which cascade downstream, and which stay protected.</p>
+<p>Simulate execution without running any commands. Shows the execution plan, rule order, and expanded shell or script commands — and, when a checkpoint exists, predicts the <strong>actual incremental plan</strong>: which rules would re-run, which cascade downstream, and which stay protected.</p>
 <hr />
 <h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>oxo-flow dry-run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
@@ -6358,7 +6358,10 @@ their work stays untouched, counted as <code>protected</code>.</p>
 </table>
 <p>With <code>[engine] content_aware_cutoff = true</code>, a rule that would run only because
 of an upstream rule carries an extra line, <code>may be skipped if the output of X stays the same</code>. It is still counted under <code>would run</code>: whether the output
-stays the same is known only after X has run. With <code>--json</code> the same rules
+stays the same is known only after X has run. The annotation follows the
+runtime cutoff's data-flow rule: every executed upstream output must feed one
+of the downstream rule's inputs, so a rule linked to an upstream only through
+<code>depends_on</code> is never annotated. With <code>--json</code> the same rules
 carry <code>may_skip_if_unchanged</code>, the list of those upstream rules. See
 <a href="../../reference/dag-engine/#content-aware-cutoff">Content-aware cutoff</a>.</p>
 <p>The headline (<code>Plan: would run: N | skip: M | completed: K</code>) answers the
@@ -6593,7 +6596,14 @@ the engine will touch — <code>{config.x}</code> values <strong>and</strong> th
 fan-out bindings (<code>[[sample_groups]]</code>/<code>[[pairs]]</code> metadata columns,
 <code>[[values]]</code>, scatter) resolved, the same scope the executor spawns the
 rule with and therefore the same expansion the human listing shows.
-<code>command</code> is the shell rendered from that same per-instance scope.
+<code>command</code> is the shell or script command rendered from that same per-instance
+scope: for a <code>script =</code> rule it is the expanded, interpreter-resolved script
+command (interpreter override and <code>[workflow.interpreter_map]</code> applied, the
+same command the executor builds), a rule declaring both shows the shell
+command followed by the script command, and <code>command</code> is <code>null</code> only when the
+rule declares neither <code>shell</code> nor <code>script</code>. Workdir-relative paths stay as
+authored (the preview has no run workdir; at run time the executor anchors a
+relative script path to the workdir).
 <code>missing_inputs</code> is the flattened, deduplicated
 list behind the <code>input ✗</code> lines and <code>Sample readiness:</code> section — the same
 field and semantics <code>validate --json</code> reports when both judge the same
@@ -6770,7 +6780,9 @@ or removed.</p>
 <li>The preview mirrors <code>run</code>'s incremental semantics; it is orthogonal to
   <code>run --rerun</code> (which forces execution) and <code>run</code>'s config-change
   invalidation — see <a href="../run/">Run</a> for those</li>
-<li>Shell commands are shown in full — they may span multiple lines</li>
+<li>Shell and script commands are shown in full — they may span multiple lines;
+  a <code>script =</code> rule's command shows placeholders expanded and the interpreter
+  resolved, with workdir-relative paths as authored</li>
 <li>The environment type (conda, docker, etc.) is shown for each rule</li>
 <li>Thread and resource settings are displayed per rule</li>
 <li>Use dry-run to verify your workflow before committing compute resources</li>

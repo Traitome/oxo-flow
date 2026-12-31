@@ -5404,9 +5404,9 @@
 
 
 <h1 id="oxo-flow-debug"><code>oxo-flow debug</code><a class="headerlink" href="#oxo-flow-debug" title="Permanent link">#</a></h1>
-<p>Debug a workflow by showing each rule with its fully resolved shell command,
-outputs, and dependencies. Useful for verifying that template variables are
-substituted correctly.</p>
+<p>Debug a workflow by showing each rule with its fully resolved shell or script
+command, outputs, and dependencies. Useful for verifying that template
+variables are substituted correctly.</p>
 <hr />
 <h2 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">#</a></h2>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>oxo-flow debug [OPTIONS] &lt;WORKFLOW&gt;
@@ -5484,6 +5484,9 @@ instances.</p>
 <li><strong>Rule name</strong> and description (when the rule declares one)</li>
 <li><strong>Outputs</strong> (with wildcard patterns expanded)</li>
 <li><strong>Shell (expanded)</strong> — the fully resolved shell command</li>
+<li><strong>Script (expanded)</strong> — the fully resolved script command for rules declared
+  with <code>script =</code> (interpreter override and <code>[workflow.interpreter_map]</code>
+  applied, exactly as the executor builds it)</li>
 <li><strong>Dependencies</strong> — other rules that must run first</li>
 </ul>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>oxo-flow v0.38.1 — Rust-native bioinformatics pipeline engine
@@ -5503,6 +5506,9 @@ only on an interactive terminal and is suppressed by <code>--quiet</code>.</p>
 <li>The debug command does not execute any shell commands</li>
 <li>Template variables like <code>{input}</code>, <code>{output}</code>, and <code>{threads}</code> are
   substituted in the expanded view</li>
+<li>Rules that declare both <code>shell</code> and <code>script</code> show both lines, shell first;
+  the expanded script command keeps the workdir-relative path as authored
+  (the executor anchors it to the run workdir at execution time)</li>
 <li>Wildcard rules are expanded per sample before display: rule names get a
   <code>_&lt;group&gt;_&lt;sample&gt;</code> suffix (or <code>_&lt;pair_id&gt;</code> for pair/scatter rules; e.g.
   <code>bwa_mem2_align_cohort_NA12878</code>) and wildcard
