@@ -894,6 +894,50 @@ class ExclusionTests(unittest.TestCase):
                     MODULE.record_direct(["development/changelog.md"])
                 self.assertIn("excluded", str(raised.exception))
 
+    def test_excluded_page_is_skipped_by_version_rebase(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source, target, state, config, _original = self.fixture(root)
+            config.write_text(self.CONFIG_WITH_EXCLUDE, encoding="utf-8")
+            (target / "development").mkdir(parents=True)
+            zh_stub = "# 更新日志\n\n请阅读英文原文。\n"
+            (target / "development/changelog.md").write_text(zh_stub, encoding="utf-8")
+            source_text = "# Demo v0.38.1\n\nImage `oxo-flow:0.38`\n"
+            target_text = MODULE.add_anchors_and_notice(
+                source_text, "# 演示 v0.38.1\n\n镜像 `oxo-flow:0.38`\n", "demo.md"
+            )
+            (source / "demo.md").write_text(source_text, encoding="utf-8")
+            (target / "demo.md").write_text(target_text, encoding="utf-8")
+            with self.patch_context(root, source, target, state, config):
+                state.write_text(
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "pages": {
+                                "demo.md": {
+                                    "source_sha256": MODULE.sha256(source_text),
+                                    "target_sha256": MODULE.sha256(target_text),
+                                    "fingerprint": MODULE.fingerprint(),
+                                }
+                            },
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                (source / "demo.md").write_text(
+                    MODULE.version_rebase(source_text, "0.38.1", "0.38.2"),
+                    encoding="utf-8",
+                )
+                self.assertEqual(MODULE.rebase_version("0.38.1", "0.38.2"), 0)
+                self.assertEqual(MODULE.check(), 0)
+            self.assertIn("v0.38.2", (target / "demo.md").read_text(encoding="utf-8"))
+            self.assertIn("oxo-flow:0.38", (target / "demo.md").read_text(encoding="utf-8"))
+            self.assertEqual(
+                (target / "development/changelog.md").read_text(encoding="utf-8"), zh_stub
+            )
+            records = json.loads(state.read_text(encoding="utf-8"))
+            self.assertNotIn("development/changelog.md", records.get("included_sources", {}))
+
 
 if __name__ == "__main__":
     unittest.main()
