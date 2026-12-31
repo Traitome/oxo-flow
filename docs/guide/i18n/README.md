@@ -44,7 +44,8 @@ python3 -I ../../scripts/check_docs_zh_site.py --version latest
 发布版本更新时，`scripts/bump-version.sh` 只对
 明确的版本引用做确定性重写，然后调用 `rebase-version` 重基线，不会调用
 模型，也不会把版本重写标记成新翻译。重基线要求重写前的源文和译文哈希都
-与状态一致，并重新验证保护内容；任何非版本漂移都会使发布失败。
+与状态一致，并重新验证保护内容；任何非版本漂移都会使发布失败。`exclude`
+列出的页面（如自动生成的 changelog）没有状态记录，重基线直接跳过它们。
 
 导航由 `generate_nav.py` 从英文 `nav` 和中文 H1 生成，避免手工复制导航
 结构；仅有 snippet 的页面使用显式导航标签。所有自动译文均标记为未经人工

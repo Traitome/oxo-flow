@@ -1140,8 +1140,14 @@ def rebase_version(current: str, new: str, skips: list[str] | None = None) -> in
         raise TranslationError("invalid version")
     skip_paths = {Path(skip) for skip in (skips or [])}
     state = load_state()
+    excluded = excluded_pages()
     updates = []
     for source in source_files():
+        # Excluded pages (config.json ``exclude``) have no state record and no
+        # twin parity — check() reports a leftover record as orphaned — so a
+        # release rebase skips them instead of demanding a hash they never had.
+        if source.relative_to(SOURCE).as_posix() in excluded:
+            continue
         if source.relative_to(SOURCE) in skip_paths:
             included = included_source(source)
             original = included or source
