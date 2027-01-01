@@ -610,15 +610,15 @@ CLI/AI 阻塞项见 `docs/superpowers/audits/industrial-scientific-audit-ledger.
 {
   "sources": {
     "bioconda_tools": {
-      "count": 6911,
+      "count": 6958,
       "url": "https://conda.anaconda.org/bioconda/channeldata.json",
-      "excluded": 6239,
+      "excluded": 6245,
       "data_file": "bioconda_tools.jsonl",
-      "generated_at": "2026-12-16T14:00:09Z",
+      "generated_at": "2027-01-01T10:46:14Z",
       "auto": true
     }
   },
-  "generated_at": "2026-12-16T14:23:42Z"
+  "generated_at": "2027-01-01T11:05:29Z"
 }
 ```
 

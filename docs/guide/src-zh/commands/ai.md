@@ -71,15 +71,15 @@ oxo-flow ai explain wf.oxoflow
 `oxo-flow ai` 在 **Knowledge freshness** 部分报告八个内置知识来源的新鲜度（Bioconda、bio.tools、商业工具、EDAM 本体、nf-core modules、流水线图、skillgraph 文档、bioSkills 库）：每个来源的记录数、生成日期、陈旧天数，以及来源是自动更新（`auto`）还是人工维护（`manual`）：
 
 ```text
-Knowledge freshness (example output from the 2026-12-16 knowledge refresh):
-  bioconda_tools (auto) 6911 records, generated 2026-12-16 (1 day)
-  biotools_overlay (auto) 1952 records, generated 2026-12-16 (1 day)
-  commercial_tools (auto) 25 records, generated 2026-12-16 (1 day)
-  edam_terms (auto) 839 records, generated 2026-12-16 (1 day)
-  nfcore_modules (auto) 2189 records, generated 2026-12-16 (1 day)
-  pipeline_graph (auto) 543 records, generated 2026-12-16 (1 day)
-  skillgraph_docs (auto) 77 records, generated 2026-12-16 (1 day)
-  skills_index (auto) 562 records, generated 2026-12-16 (1 day)
+Knowledge freshness (example output from the 2027-01-01 knowledge refresh):
+  bioconda_tools (auto) 6958 records, generated 2027-01-01 (1 day)
+  biotools_overlay (auto) 1946 records, generated 2027-01-01 (1 day)
+  commercial_tools (auto) 25 records, generated 2027-01-01 (1 day)
+  edam_terms (auto) 839 records, generated 2027-01-01 (1 day)
+  nfcore_modules (auto) 2222 records, generated 2027-01-01 (1 day)
+  pipeline_graph (auto) 543 records, generated 2027-01-01 (1 day)
+  skillgraph_docs (auto) 77 records, generated 2027-01-01 (1 day)
+  skills_index (auto) 562 records, generated 2027-01-01 (1 day)
 ```
 
 - 自动更新来源超过 60 天即标记为 `STALE`——与发布流水线新鲜度门禁的阈值相同，因此发布的二进制文件绝不会内置超过 60 天的自动更新知识。
