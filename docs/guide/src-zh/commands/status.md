@@ -264,6 +264,8 @@ Rule timings: (top 3, total 45.2s)
 
 `timings`、`total_time_secs` 和 `memory` 仅在 `--timing` 下出现；`memory` 只列出有采样峰值 RSS 测量的规则。`timings` 排除合成的 `"outputs up-to-date"` 占位基准（规则本次未执行），并保留接管的集群基准（其耗时为实测值）；`total_time_secs` 是所报告计时之和，无任何测量时为 `0.0`。只要能读取文件修改时间，就会出现 `checkpoint_mtime`（RFC 3339，UTC）和 `snapshot_age_secs`——见[快照新鲜度](#snapshot-freshness)。只要工作流文件可加载用于分类**且**至少一条已完成规则会重新运行，就会出现 `staleness`（见[陈旧原因](#staleness-reasons)）。仅当先前发现的样本从 `sample_pattern` 域消失时出现 `orphaned_completions`（见[孤立完成记录](#orphaned-completions)）。仅当检查点记录规则在途、中断或有非终止执行记录时出现 `running`（见[运行中与中断规则](#running-and-interrupted-rules)）。`skipped_by_when` 仅在至少一个 `failed_rules` 条目确实被 when 门禁关闭时出现；判定本身位于检查点文件的 `when_verdicts` 映射，不重复复制到 JSON。
 
+`run_id`、`attempt_id` 和 `attempts` 始终存在，来自检查点旁的[谱系记录](../reference/run-lineage.md)。`attempts` 的每个条目包含 `attempt_id`、`command`、`state`（`succeeded`、`failed`、`running` 或 `interrupted`）、`started_at` 和 `ended_at`（没有结束记录时为 `null`）。对于没有记录的检查点，两个 id 为 `null`，列表为空，文本输出会说明没有记录运行 id。检查点早于其记录时出现 `predates_lineage: true`。记录中有无法读取的行时出现 `lineage_warnings`。
+
 ### `--json` 错误契约 {#-json-error-contract}
 
 使用 `--json` 时，无论成功或失败，stdout 始终恰好为**一个** JSON 文档。缺少检查点、文件不可读或检查点格式错误以前会以空 stdout 退出 1；现在会打印共享失败信封并仍退出 1：
@@ -277,6 +279,8 @@ Rule timings: (top 3, total 45.2s)
   ]
 }
 ```
+
+如果某次尝试已被记录，但在首次保存检查点之前失败，该信封还会携带上述谱系字段，文本输出也会列出该尝试。
 
 检查点解析/加载失败时 `code` 为 `CHECKPOINT`；消息携带与供人阅读的 stderr 报告相同的细节（包括将工作流文件当作检查点的错误）。因此使用方可在 `validate`、`lint`、`dry-run`、`resume` 和 `status` 间解析同一种文档形状；对无法加载的检查点，[`resume --json`](resume.md#json-output) 报告与 `status` 相同的 `CHECKPOINT` 码。
 

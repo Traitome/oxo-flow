@@ -297,6 +297,7 @@ nav:
           - Plugin System: reference/plugin-system.md
           - Diagnostics Engine: reference/diagnostics-engine.md
           - Reporting System: reference/reporting-system.md
+          - Run Lineage: reference/run-lineage.md
           - Graph Subcommand Design: reference/graph-subcommand.md
       - Web, API & Editors:
           - Web API: reference/web-api.md

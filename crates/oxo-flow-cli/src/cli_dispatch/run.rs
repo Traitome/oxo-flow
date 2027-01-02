@@ -9,6 +9,7 @@
 use super::Commands;
 use crate::commands::batch::batch_command;
 use crate::commands::run::{RunRequest, dry_run_command, resume_command, run_command};
+use crate::run_lineage::LineageRequest;
 use anyhow::Result;
 
 pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool) -> Result<()> {
@@ -19,6 +20,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
             keep_going,
             workdir,
             checkpoint,
+            lineage_ids,
             log_file,
             target,
             module,
@@ -52,6 +54,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
             apply_patch,
             locked,
         } => {
+            let lineage = LineageRequest::with_ids("run", *lineage_ids);
             // ── Background runs (issue #158) ─────────────────────────────
             // The foreground process never executes the workflow: it spawns
             // a DETACHED child that re-runs the same command without
@@ -76,6 +79,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                     &bg_workdir,
                     &log_path,
                     checkpoint.as_deref(),
+                    &lineage,
                 )?;
                 std::process::exit(0);
             }
@@ -227,11 +231,13 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                 // strict check `resume` applies, and `resume` itself sets it.
                 verify_outputs,
                 trust_mtime: false,
+                lineage,
             })
             .await?
         }
         Commands::Resume {
             checkpoint,
+            lineage_ids,
             jobs,
             ai_recover,
             ai_max_retries,
@@ -244,6 +250,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
             trust_mtime,
             background,
         } => {
+            let lineage = LineageRequest::with_ids("resume", *lineage_ids);
             // ── Background resume (issue #158) ───────────────────────────
             // Same detach contract as `run --background`; the workdir comes
             // from the checkpoint when --workdir is not given, exactly as
@@ -260,6 +267,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                     &bg_workdir,
                     &log_path,
                     Some(&checkpoint),
+                    &lineage,
                 )?;
                 std::process::exit(0);
             }
@@ -275,6 +283,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                 profile,
                 abandon_jobs,
                 trust_mtime,
+                lineage,
                 global_json,
             )
             .await?

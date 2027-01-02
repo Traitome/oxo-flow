@@ -171,6 +171,7 @@ nav:
     - 插件系统: reference/plugin-system.md
     - 诊断引擎: reference/diagnostics-engine.md
     - 报告系统: reference/reporting-system.md
+    - 运行谱系: reference/run-lineage.md
     - '`graph` 子命令：使用者角色、粒度阶梯与导出设计': reference/graph-subcommand.md
   - Web、API 与编辑器:
     - Web API: reference/web-api.md

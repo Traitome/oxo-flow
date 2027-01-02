@@ -44,6 +44,8 @@ keys matching nothing declared keep the literal spelling.
 | `--json` | — | — | Emit a machine-readable JSON summary on stdout after the run (see [JSON output](#json-output)) |
 | `--workdir` | `-d` | Workflow file's directory | Working directory for execution |
 | `--checkpoint` | — | `<workdir>/.oxo-flow/checkpoint.json` | Checkpoint file for this run. Use one path per workflow variant (`smoke`/`test`/`full`) that shares a workdir so each variant resumes independently (see [Variant checkpoints](#variant-checkpoints-checkpoint)) |
+| `--run-id` | — | recorded or new UUID | Id for this run, kept by all its attempts (see [Run Lineage](../reference/run-lineage.md)). Refused when the checkpoint already belongs to another run |
+| `--attempt-id` | — | new UUID | Id for this start. Refused when already used in this run |
 | `--log-file` | — | `.oxo-flow/logs/oxo-flow.log` in the workdir | Write the run log to a custom path instead (relative paths resolve against the workdir; previous logs rotate to `PATH.1` … `PATH.9`) |
 | `--target` | `-t` | All rules | Run only specific target rules or declared output artifacts (exact rule name, exact output, or rule-name prefix) |
 | `--from-rule` | — | — | Re-run from RULE downstream: invalidates the transitive-dependent closure of RULE in the checkpoint, then runs RULE and everything downstream of it. Unlike `--target` (upstream closure), `--from-rule` propagates downstream — stale downstream outputs are invalidated before the freshness gate so they re-execute with the new upstream results |
@@ -131,6 +133,10 @@ under `on_unknown = "report"` with an unknown accrual also carries the
 `on_unknown: "report"`, and `pending_ready: []` — so the unbounded residual
 is visible in the summary, not only in the ledger (see
 [Limit resource usage](#limit-resource-usage)).
+
+`run_id` and `attempt_id` are the recorded ids of the run and of this start
+(see [Run Lineage](../reference/run-lineage.md)). They are absent when the
+command stopped before the start was recorded.
 
 `results` follows one counting contract on the local and `run --profile`
 cluster paths, including interrupts and terminal-hook counters:

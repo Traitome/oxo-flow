@@ -18,19 +18,19 @@ pub(crate) struct RunSetup {
     pub discovery_fallback: Option<PathBuf>,
     pub config: WorkflowConfig,
     pub sample_discovery: Option<SamplePatternDiscovery>,
-    /// Held for the whole run: the OS releases it if this process exits or
-    /// crashes, so there are no stale locks.
-    pub workdir_lock: Option<WorkdirLock>,
 }
 
 /// Resolve the workflow (including repository sources), acquire the workdir
-/// lock, arm the run-status file, parse the config, and capture the
-/// sample_pattern discovery domain.
+/// lock, arm the run-status file and the run lineage, parse the config, and
+/// capture the sample_pattern discovery domain. The lock goes to the caller's
+/// `workdir_lock` at once, so it outlives a failure in here too.
 pub(crate) async fn resolve_run_setup(
     workflow_arg: Option<PathBuf>,
     workdir: Option<&Path>,
     checkpoint_override: Option<PathBuf>,
     status: &crate::run_status::RunStatusHandle,
+    lineage: &crate::run_lineage::RunLineageHandle,
+    workdir_lock: &mut Option<WorkdirLock>,
     json_summary: &mut RunJsonSummary,
 ) -> Result<RunSetup> {
     // ── Repository-URL workflows (nextflow-style `run <repo>`) ──────────
@@ -111,16 +111,16 @@ pub(crate) async fn resolve_run_setup(
     // repair loop carries OXO_FLOW_REPAIR_RERUN=1 while its parent holds
     // this lock and is blocked awaiting the child — skipping acquisition is
     // the only way the child can run (see repair::workdir_lock_required).
-    let workdir_lock = if crate::commands::run::repair::workdir_lock_required() {
-        Some(
-            WorkdirLock::acquire(&workdir_effective).map_err(|e| match e.suggestion() {
-                Some(s) => anyhow::anyhow!("{e}\n  hint: {s}"),
-                None => anyhow::anyhow!("{e}"),
-            })?,
-        )
-    } else {
-        None
-    };
+    let lock_required = crate::commands::run::repair::workdir_lock_required();
+    if lock_required {
+        *workdir_lock =
+            Some(
+                WorkdirLock::acquire(&workdir_effective).map_err(|e| match e.suggestion() {
+                    Some(s) => anyhow::anyhow!("{e}\n  hint: {s}"),
+                    None => anyhow::anyhow!("{e}"),
+                })?,
+            );
+    }
     // Arm the run-status file immediately after the lock: from here on a
     // preflight failure (protected-tree drift, bad environment spec, …) is
     // recorded as this run's failure, so `wait` never mistakes a previous
@@ -133,6 +133,16 @@ pub(crate) async fn resolve_run_setup(
     let checkpoint_path =
         checkpoint_override.unwrap_or_else(|| CheckpointState::default_path(&workdir_effective));
     status.arm(&checkpoint_path);
+    // The attempt is recorded at the same point, and a given id that
+    // contradicts the record stops the run here. The verification rerun is
+    // the one start without the lock; its work belongs to the attempt of its
+    // parent, so it records nothing.
+    if lock_required {
+        lineage.arm(&checkpoint_path, &workflow)?;
+        if let Some(ids) = lineage.ids() {
+            json_summary.set_lineage(ids);
+        }
+    }
 
     // Issue #751: bundle runs extract the workflow into a temp dir, so
     // relative sample_pattern/pairs_pattern scans anchor inside the
@@ -170,7 +180,6 @@ pub(crate) async fn resolve_run_setup(
         discovery_fallback,
         config,
         sample_discovery,
-        workdir_lock,
     })
 }
 

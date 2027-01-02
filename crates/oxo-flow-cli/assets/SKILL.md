@@ -101,6 +101,9 @@ ends with a **Done when** condition — do not proceed without it.
   no probe runs, and `dry-run --profile <NAME> --resolve-placement`
   previews choices read-only.
 - Web: `POST /api/runs` or the web UI.
+- `oxo-flow status --json` reports `run_id` and its `attempts`; set your own
+  with `run`/`resume` `--run-id <ID>` and `--attempt-id <ID>`. To begin a new
+  run in the same directory, use another `--checkpoint`.
 - Done when: run id + checkpoint path recorded.
 
 ### 4. Monitor & Correct

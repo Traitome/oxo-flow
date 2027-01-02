@@ -35,6 +35,7 @@
 | [插件系统](plugin-system.md) | 编译期插件 trait、注册表和清单完整性检查（截至 v0.39.0 可解析但尚未生效） |
 | [诊断引擎](diagnostics-engine.md) | 确定性、非 AI 的失败分析：运行时失败模式和 `SCI-*` 科学预检目录 |
 | [报告系统](reporting-system.md) | 可组合的报告章节、核心类型，以及 HTML、JSON 和 PDF 输出 |
+| [运行谱系](run-lineage.md) | 运行及其各次尝试的持久 id、检查点旁的记录，以及其他工具可以依赖的内容 |
 | [图子命令设计](graph-subcommand.md) | `oxo-flow graph` 背后的读者角色、粒度阶梯、格式矩阵和不变式 |
 
 ---

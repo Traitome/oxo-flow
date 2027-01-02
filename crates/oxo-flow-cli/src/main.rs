@@ -13,6 +13,7 @@ pub mod banner;
 mod cli_dispatch;
 pub mod commands;
 mod logging;
+mod run_lineage;
 mod run_status;
 
 use crate::commands::diagnostics::DiagnosticsAction;
@@ -127,6 +128,8 @@ pub enum Commands {
             help = "Checkpoint file for this run (default: <workdir>/.oxo-flow/checkpoint.json). Use one path per workflow variant (smoke/test/full) so each resumes independently"
         )]
         checkpoint: Option<PathBuf>,
+        #[command(flatten)]
+        lineage_ids: Box<run_lineage::LineageIdArgs>,
         #[arg(
             long,
             value_name = "PATH",
@@ -328,6 +331,8 @@ pub enum Commands {
             help = "Path to the checkpoint file (.oxo-flow/checkpoint.json)"
         )]
         checkpoint: PathBuf,
+        #[command(flatten)]
+        lineage_ids: Box<run_lineage::LineageIdArgs>,
         #[arg(
             short = 'j',
             long,

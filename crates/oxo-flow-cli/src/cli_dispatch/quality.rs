@@ -250,6 +250,7 @@ pub(crate) async fn dispatch(command: Commands, global_json: bool, verbose: bool
                         // gate (issue #1426) — no strict output verification.
                         verify_outputs: false,
                         trust_mtime: false,
+                        lineage: crate::run_lineage::LineageRequest::new("test"),
                     })
                     .await
                 );

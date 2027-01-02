@@ -218,6 +218,7 @@ pub fn launch_in_background(
     workdir: &Path,
     log_path: &Path,
     checkpoint: Option<&Path>,
+    lineage: &crate::run_lineage::LineageRequest,
 ) -> Result<()> {
     // Fail fast instead of reporting "started" for a child that would
     // immediately die on the workdir lock (issue #70). Advisory: the child
@@ -230,6 +231,15 @@ pub fn launch_in_background(
             workdir.join(".oxo-flow/lock").display()
         );
     }
+    // The hints below must point at the checkpoint this run actually uses
+    // (issue #1078 M1): echoing the default after `run --checkpoint PATH`
+    // sent operators to the wrong file.
+    let checkpoint = checkpoint
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| CheckpointState::default_path(workdir));
+    // Same fail-fast for a run or attempt id the child would refuse. The
+    // launcher records nothing: the child is the attempt.
+    lineage.check(&checkpoint)?;
     let pid_file = workdir.join(".oxo-flow").join("background.pid");
     let child = spawn_detached(args, log_path, &pid_file).with_context(|| {
         format!(
@@ -239,12 +249,6 @@ pub fn launch_in_background(
     })?;
     let pid = child.id();
     write_pid_file(&pid_file, pid)?;
-    // The hints must point at the checkpoint this run actually uses
-    // (issue #1078 M1): echoing the default after `run --checkpoint PATH`
-    // sent operators to the wrong file.
-    let checkpoint = checkpoint
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| CheckpointState::default_path(workdir));
     eprintln!(
         "started in background (pid {pid}) · log: {} · monitor: oxo-flow status {} · \
          wait: oxo-flow wait --workdir {} --checkpoint {} · stop: kill {pid}",

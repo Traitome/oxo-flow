@@ -382,6 +382,16 @@ when at least one `failed_rules` entry is actually when-gated-off; the
 verdicts themselves live in the checkpoint file's `when_verdicts` map and
 are not duplicated into the JSON.
 
+`run_id`, `attempt_id`, and `attempts` are always present and come from the
+[lineage record](../reference/run-lineage.md) beside the checkpoint. Each
+entry of `attempts` has `attempt_id`, `command`, `state` (`succeeded`,
+`failed`, `running`, or `interrupted`), `started_at`, and `ended_at` (`null`
+without a recorded end). For a checkpoint without a record the two ids are
+`null` and the list is empty, and the text output says that no run id was
+recorded. `predates_lineage: true` appears when the checkpoint is older than
+its record. `lineage_warnings` appears when a line of the record could not be
+read.
+
 ### `--json` error contract
 
 With `--json`, stdout is always exactly **one** JSON document, success or
@@ -398,6 +408,10 @@ and still exits 1:
   ]
 }
 ```
+
+When an attempt was recorded but failed before its first checkpoint, the
+envelope also carries the lineage keys above, and the text output lists the
+attempt.
 
 `code` is `CHECKPOINT` for checkpoint resolution/load failures; the message
 carries the same detail the human stderr report shows (including the
