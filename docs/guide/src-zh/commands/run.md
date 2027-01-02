@@ -36,6 +36,8 @@ oxo-flow run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 | `--json` | — | — | 运行后向 stdout 输出机器可读 JSON 汇总（见 [JSON 输出](#json-output)） |
 | `--workdir` | `-d` | 工作流文件目录 | 执行工作目录 |
 | `--checkpoint` | — | `<workdir>/.oxo-flow/checkpoint.json` | 本次运行检查点。共享工作目录的工作流变体（`smoke`/`test`/`full`）各用一个路径，以独立恢复（见[变体检查点](#variant-checkpoints-checkpoint)） |
+| `--run-id` | — | 已记录的 id 或新 UUID | 本次运行的 id，其所有尝试共用（见[运行谱系](../reference/run-lineage.md)）。检查点已属于另一运行时拒绝启动 |
+| `--attempt-id` | — | 新 UUID | 本次启动的 id。已在该运行中使用过时拒绝启动 |
 | `--log-file` | — | 工作目录下 `.oxo-flow/logs/oxo-flow.log` | 将运行日志写到自定义路径（相对路径基于工作目录解析；旧日志轮转为 `PATH.1` … `PATH.9`） |
 | `--target` | `-t` | 所有规则 | 仅运行指定目标规则或声明输出产物（精确规则名、精确输出或规则名前缀） |
 | `--from-rule` | — | — | 从 RULE 下游重跑：使检查点中 RULE 的传递依赖闭包失效，再运行 RULE 及其所有下游。不同于 `--target`（上游闭包），`--from-rule` 向下游传播——在下游新鲜度门禁前失效，使陈旧下游输出随新上游结果重新执行 |
@@ -79,6 +81,8 @@ oxo-flow run [OPTIONS] [WORKFLOW] [KEY=VALUE]...
 ### JSON 输出 {#json-output}
 
 文档携带 `command`、`status`、`results` 计数和 `resources`。参数解析后**每条**退出路径都输出——完成、失败和中止（预检失败、预算超限、集群运行、普通失败中止、矛盾 flag 组合）——因此命令一旦启动，`--json` 使用方绝不会得到零字节。**例外：** clap 级解析错误（未知选项/子命令、缺少必需参数）退出 2，stderr 给出 clap 诊断且**无** JSON 文档；没有已解析命令可报告。`--json` 放在尾部 `KEY=VALUE` 覆盖之后仍被识别为全局标志；错放标志本身会被拒绝并给出可操作指引（命令标志应位于覆盖之前）。只有运行以零必需失败、无必需非可选规则被跳过可选上游直接或传递阻塞、且未中断时，`status` 才为 `"completed"`；其他退出均为 `"failed"`。`[resource_budget] max_cost` 上限停止的运行在汇总中报告结构化状态 `cost_budget_exceeded`；最后一次结算突破上限且无未派发工作的运行保留自身 `completed`/`failed` 状态，改为携带含最终累计的 `cost_budget` 详情对象。在 `on_unknown = "report"` 下累计未知而完成的运行同样携带 `cost_budget` 详情——`accrued: null`、问题 `unknown_rules`、`on_unknown: "report"` 和 `pending_ready: []`——因此无界残余在汇总中可见，而不只在账本中（见[限制资源使用](#limit-resource-usage)）。
+
+`run_id` 和 `attempt_id` 是已记录的运行 id 和本次启动 id（见[运行谱系](../reference/run-lineage.md)）。如果命令在记录启动之前就已停止，则不存在这两个字段。
 
 `results` 在本地和 `run --profile` 集群路径使用同一计数契约，包括中断和终止钩子计数：
 

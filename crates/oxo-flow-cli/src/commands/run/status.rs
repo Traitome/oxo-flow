@@ -487,19 +487,39 @@ pub async fn handle_status(
                 .map(|dir| CheckpointState::default_path(dir))
         })
         .unwrap_or_else(|| PathBuf::from(DEFAULT_CHECKPOINT));
+    let lock_dirs =
+        crate::run_lineage::lock_candidates(&checkpoint_for_error, workdir.as_deref(), None);
     let mut json_written = false;
     let result =
         handle_status_inner(checkpoint, workdir, json, timing, limit, &mut json_written).await;
+    // A start that failed before its first checkpoint is still an attempt:
+    // show what is recorded beside the missing file.
+    let lineage_for_error = result
+        .is_err()
+        .then(|| crate::run_lineage::LineageView::load(&checkpoint_for_error, &lock_dirs))
+        .filter(crate::run_lineage::LineageView::has_run);
+    if !json && let Some(lineage) = &lineage_for_error {
+        eprintln!(
+            "{} {}",
+            "Status:".bold().cyan(),
+            checkpoint_for_error.display()
+        );
+        lineage.print_warnings();
+        lineage.print();
+    }
     if json
         && !json_written
         && let Err(error) = &result
     {
-        crate::commands::json_error::emit(
-            "status",
-            "CHECKPOINT",
-            &format!("{error:#}"),
-            serde_json::json!({"checkpoint": checkpoint_for_error.display().to_string()}),
-        );
+        let mut context = serde_json::json!({
+            "checkpoint": checkpoint_for_error.display().to_string(),
+        });
+        if let Some(lineage) = &lineage_for_error
+            && let Some(object) = context.as_object_mut()
+        {
+            object.extend(lineage.to_json());
+        }
+        crate::commands::json_error::emit("status", "CHECKPOINT", &format!("{error:#}"), context);
     }
     result
 }
@@ -695,6 +715,16 @@ async fn handle_status_inner(
         )
     };
 
+    let lineage = crate::run_lineage::LineageView::load(
+        &checkpoint_path,
+        &crate::run_lineage::lock_candidates(
+            &checkpoint_path,
+            workdir.as_deref(),
+            state.workdir.as_deref(),
+        ),
+    );
+    lineage.print_warnings();
+
     if json {
         let mut output = serde_json::json!({
             "command": "status",
@@ -703,6 +733,9 @@ async fn handle_status_inner(
             "completed": completed,
             "failed": failed,
         });
+        if let Some(object) = output.as_object_mut() {
+            object.extend(lineage.to_json());
+        }
         // Issue #849: snapshot freshness — scripts/monitoring wrappers no
         // longer need to stat the file out-of-band to judge it.
         if let Some(mtime) = checkpoint_mtime {
@@ -786,6 +819,7 @@ async fn handle_status_inner(
             );
         }
     }
+    lineage.print();
     eprintln!("  Completed: {}", completed.len());
     eprintln!("  Failed:    {}", failed.len());
     if !running.is_empty() {

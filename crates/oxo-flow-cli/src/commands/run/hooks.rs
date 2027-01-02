@@ -166,6 +166,9 @@ pub(crate) struct RunJsonSummary {
     /// only when non-empty, so an unaffected run keeps its exact prior JSON
     /// bytes.
     plan_warnings: Vec<oxo_flow_core::config::PlanWarning>,
+    /// Recorded run and attempt id, emitted as the additive `run_id` and
+    /// `attempt_id` keys. Unset when the run ended before it was recorded.
+    lineage: Option<crate::run_lineage::LineageIds>,
     emitted: bool,
 }
 
@@ -180,6 +183,7 @@ impl RunJsonSummary {
             repair: None,
             cost_budget: None,
             plan_warnings: Vec::new(),
+            lineage: None,
             emitted: false,
         }
     }
@@ -190,6 +194,11 @@ impl RunJsonSummary {
     /// emission; an empty list removes the JSON key.
     pub(crate) fn set_plan_warnings(&mut self, warnings: Vec<oxo_flow_core::config::PlanWarning>) {
         self.plan_warnings = warnings;
+    }
+
+    /// Attach the recorded run and attempt id.
+    pub(crate) fn set_lineage(&mut self, ids: crate::run_lineage::LineageIds) {
+        self.lineage = Some(ids);
     }
 
     /// Point the summary at the resolved workflow file.
@@ -241,6 +250,12 @@ impl RunJsonSummary {
             })),
             "resources": resources,
         });
+        if let Some(ids) = self.lineage.take()
+            && let Some(obj) = output.as_object_mut()
+        {
+            obj.insert("run_id".to_string(), ids.run_id.into());
+            obj.insert("attempt_id".to_string(), ids.attempt_id.into());
+        }
         // The cost-budget detail is added ONLY when the gate fired, so a run
         // without `[resource_budget] max_cost` keeps its exact JSON bytes.
         if let Some(detail) = self.cost_budget.take()

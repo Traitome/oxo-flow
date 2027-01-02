@@ -100,6 +100,8 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 | `--profile <NAME>` | — | 通过此 profile 重新附着记录的集群作业（并在该调度器上运行剩余规则）。默认使用检查点记录的 profile；两者皆无时，含未结算集群作业的检查点失败关闭 |
 | `--abandon-jobs` | — | 取消检查点记录的调度器作业，而非重新附着并等待，然后重新运行其规则（无可用配置时在本地运行） |
 | `--trust-mtime` | — | 对已完成规则接受大小+mtime 新鲜度判定，而非验证其记录的输出清单。见 [输出验证](#output-verification-strict-by-default) |
+| `--run-id <ID>` | — | 本次恢复所属运行的 id。检查点已有另一 id 时拒绝启动（见[运行谱系](../reference/run-lineage.md)） |
+| `--attempt-id <ID>` | — | 本次启动的 id（默认：新 UUID）。已在该运行中使用过时拒绝启动 |
 | `--background` / `--detach` | — | 将恢复运行分离到后台进程，并立即以 0 退出（见 [后台运行（--background）](run.md#background-runs-background)）；`--detach` 是别名 |
 | `--json` | — | 向 stdout 输出单个机器可读 JSON 文档（人类日志仍在 stderr）；见 [JSON 输出](#json-output) |
 
@@ -133,6 +135,7 @@ Warning: 1 instance completed with sample_pattern 'data/{sample}.txt' whose samp
 | `running` | 检查点记录为仍运行中或中断的规则（先前运行中途死亡）会出现；它们会重新运行。不包括已经通过跳过/剪枝解决的持久化 `rerun_required` 规则（恢复仍会为它们继续，并单独叙述提示） |
 | `adopted` | 执行集群核对时出现：多少记录的调度器作业被接纳为完成（先验证其声明输出） |
 | `cancelled_jobs` | 执行集群核对时出现：重跑前 `--abandon-jobs` 取消了多少记录的调度器作业 |
+| `run_id`、`attempt_id` | 已记录的运行 id 和本次启动 id（见[运行谱系](../reference/run-lineage.md)）。`nothing_to_resume` 时以及无法记录时不存在 |
 
 对于**本地**检查点，非 `--json` 路径保留历史退出码和输出格式；唯一状态为陈旧 `running`/中断条目的检查点会有意改变行为：现在恢复其规则，而不是报告 `nothing_to_resume`，并且会清除已从工作流移除或被 `when` 跳过规则的瞬态标记，而不是留下幽灵运行状态（其不可信输出否决保留在 `rerun_required` 中，因此后续符合条件的运行仍会重新执行它们）。记录调度器作业的集群检查点还会叙述重新附着（每个核对的作业一行），并可能在运行循环开始前等待活跃作业——这些叙述是新增的，失败关闭的核对会以非零退出。检查点格式错误或工作流缺失仍以非零退出；在 `--json` 下，输出共享结构化错误信封（`{"command":"resume","errors":[{"code":...,"message":...}]}`），而不是空 stdout。检查点解析/加载失败（缺失、不可读、格式错误，或把工作流文件当作检查点）报告 `code: "CHECKPOINT"`——对同一路径与 [`status --json`](status.md#-json-error-contract) 相同——而工作流 TOML/配置解析错误仍为 `PARSE`。
 

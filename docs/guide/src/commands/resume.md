@@ -311,6 +311,8 @@ longer needs cannot undo that, and refusing to resume forever would be worse.
 | `--profile <NAME>` | — | Re-attach recorded cluster jobs through this profile (and run the remaining rules on that scheduler). Defaults to the profile the checkpoint records; without either, a checkpoint holding unsettled cluster jobs fails closed |
 | `--abandon-jobs` | — | Cancel the scheduler jobs recorded in the checkpoint instead of re-attaching and waiting, then re-run their rules (locally when no usable profile exists) |
 | `--trust-mtime` | — | Accept the size+mtime freshness verdict for completed rules instead of verifying their recorded output manifests. See [Output verification](#output-verification-strict-by-default) |
+| `--run-id <ID>` | — | Id of the run this resume belongs to. Refused when the checkpoint already has another one (see [Run Lineage](../reference/run-lineage.md)) |
+| `--attempt-id <ID>` | — | Id for this start (default: a new UUID). Refused when already used in this run |
 | `--background` / `--detach` | — | Detach the resumed run into a background process and exit 0 immediately (see [Background runs (--background)](run.md#background-runs-background)); `--detach` is an alias |
 | `--json` | — | Emit one machine-readable JSON document to stdout (human logs stay on stderr); see [JSON output](#json-output) |
 
@@ -348,6 +350,7 @@ family ([`run`](run.md#json-output)).
 | `running` | Present when the checkpoint recorded rules still running or interrupted (the prior run died mid-flight); they re-run. Does not include durable `rerun_required` rules already resolved through a skip/prune (resume still proceeds for them and narrates a separate note) |
 | `adopted` | Present when a cluster reconciliation ran: how many recorded scheduler jobs were adopted as completed (their declared outputs were verified first) |
 | `cancelled_jobs` | Present when a cluster reconciliation ran: how many recorded scheduler jobs `--abandon-jobs` cancelled before re-running |
+| `run_id`, `attempt_id` | The recorded ids of the run and of this start (see [Run Lineage](../reference/run-lineage.md)). Absent for `nothing_to_resume`, and when they could not be recorded |
 
 For a **local** checkpoint the non-`--json` path keeps the historical exit
 codes and output format; the intentional behavior changes for a checkpoint

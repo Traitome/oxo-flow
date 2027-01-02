@@ -66,6 +66,7 @@ oxo-flow 是一个 Rust 原生的生物信息学工作流引擎：提供 DAG 执
 - 分离运行 + 脚本化监督：先 `oxo-flow run … --detach`，然后 `oxo-flow wait --workdir <dir> --timeout <secs>`（退出码 0 成功、1 失败/未完成、3 超时、4 无运行），而不是轮询文件循环。
 - 集群：`oxo-flow run --profile <NAME>`，配合 `[cluster]` 块；手动应急出口 `oxo-flow cluster submit|status|cancel|logs`。可选的 HPC 放置：`[cluster.placement]`（SLURM/PBS-TORQUE/SGE/LSF）从有序池中按每次提交选择分区/节点；没有它时不运行探测，`dry-run --profile <NAME> --resolve-placement` 以只读方式预览选择。
 - Web：`POST /api/runs` 或 Web UI。
+- `oxo-flow status --json` 报告 `run_id` 及其 `attempts`；可用 `run`/`resume` 的 `--run-id <ID>` 和 `--attempt-id <ID>` 自行指定。若要在同一目录中开始新运行，请使用另一个 `--checkpoint`。
 - 完成条件：记录运行 ID + 检查点路径。
 
 ### 4. 监控与纠正 {#4-monitor-correct}

@@ -291,9 +291,10 @@ pub async fn wait_command(request: WaitRequest) -> Result<()> {
     // belongs to THIS checkpoint. Activity from another variant sharing the
     // workdir must not disqualify it (issue #1078 R10); a status left
     // `running` is only a failure once its process is gone. The wrapper
-    // writes the terminal status immediately after releasing the lock, so a
-    // still-`running` status whose process is alive gets one polling
-    // interval to land before it counts as a killed run (R13).
+    // writes the terminal status before it releases the lock; releases up to
+    // 0.39 wrote it just after, so a still-`running` status whose process is
+    // alive gets one polling interval to land before it counts as a killed
+    // run (R13).
     let mut status = crate::run_status::read_status(&checkpoint);
     if let Some(current) = status.as_ref()
         && current.state == crate::run_status::RunState::Running

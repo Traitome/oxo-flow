@@ -249,16 +249,33 @@ pub struct RunRequest {
     /// verdict without requiring the content manifest. Only meaningful with
     /// `verify_outputs`.
     pub trust_mtime: bool,
+    /// What this start records in the run lineage.
+    pub lineage: crate::run_lineage::LineageRequest,
 }
 
 pub async fn run_command(request: RunRequest) -> Result<()> {
+    run_command_recorded(request).await.0
+}
+
+/// [`run_command`] that also returns the recorded run and attempt id, `None`
+/// when this start is not in the run lineage.
+pub(crate) async fn run_command_recorded(
+    request: RunRequest,
+) -> (Result<()>, Option<crate::run_lineage::LineageIds>) {
     // The run-status file records the RUN's terminal outcome, not just rule
     // state (issue #1078 H2): `wait` must not read a previous clean
     // checkpoint as this run's success after a preflight failure.
     let status = crate::run_status::RunStatusHandle::new();
-    let outcome = run_command_inner(request, &status).await;
+    let lineage = crate::run_lineage::RunLineageHandle::new(request.lineage.clone());
+    // Held until both records are complete: the lineage file is only written
+    // under this lock. The OS releases it if the process exits or crashes,
+    // so there are no stale locks.
+    let mut workdir_lock = None;
+    let outcome = run_command_inner(request, &status, &lineage, &mut workdir_lock).await;
+    lineage.finish(&outcome);
     status.finish(&outcome);
-    outcome
+    drop(workdir_lock);
+    (outcome, lineage.ids())
 }
 
 async fn run_command_inner(
@@ -298,8 +315,11 @@ async fn run_command_inner(
         locked,
         verify_outputs,
         trust_mtime,
+        lineage: _,
     }: RunRequest,
     status: &crate::run_status::RunStatusHandle,
+    lineage: &crate::run_lineage::RunLineageHandle,
+    workdir_lock: &mut Option<WorkdirLock>,
 ) -> Result<()> {
     print_banner();
 
@@ -349,12 +369,13 @@ async fn run_command_inner(
         discovery_fallback,
         mut config,
         sample_discovery,
-        workdir_lock: _workdir_lock,
     } = resolve_run_setup(
         workflow,
         workdir.as_deref(),
         checkpoint_override,
         status,
+        lineage,
+        workdir_lock,
         &mut json_summary,
     )
     .await?;
@@ -510,6 +531,9 @@ async fn run_command_inner(
         &run_log,
     )
     .await?;
+    // The reconciliation always saves the checkpoint, and no rule has
+    // started yet.
+    lineage.note_checkpoint();
 
     let (mut force_rules, directly_affected) = detect_config_changes(
         &checkpoint,

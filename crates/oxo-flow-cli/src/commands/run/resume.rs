@@ -42,6 +42,12 @@ struct ResumeJson {
     /// (issue #1427) — present only when a cluster reconciliation ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     cancelled_jobs: Option<usize>,
+    /// Recorded run and attempt id — absent when no attempt was recorded
+    /// (`nothing_to_resume`, or a start that was refused).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attempt_id: Option<String>,
 }
 
 impl ResumeJson {
@@ -71,6 +77,7 @@ pub async fn resume_command(
     profile: Option<String>,
     abandon_jobs: bool,
     trust_mtime: bool,
+    lineage: crate::run_lineage::LineageRequest,
     json: bool,
 ) -> Result<()> {
     let checkpoint_for_error = checkpoint.clone();
@@ -87,6 +94,7 @@ pub async fn resume_command(
         profile,
         abandon_jobs,
         trust_mtime,
+        lineage,
         json,
         &mut json_written,
     )
@@ -118,6 +126,7 @@ async fn resume_command_inner(
     profile: Option<String>,
     abandon_jobs: bool,
     trust_mtime: bool,
+    lineage: crate::run_lineage::LineageRequest,
     json: bool,
     json_written: &mut bool,
 ) -> Result<()> {
@@ -177,6 +186,11 @@ async fn resume_command_inner(
             workflow_path.display()
         );
     }
+
+    // A given id that contradicts the record is refused before the cluster
+    // step below cancels or adopts scheduler jobs; the delegated run checks
+    // again under the workdir lock.
+    lineage.check(&checkpoint)?;
 
     // Names captured before the paths move into the RunRequest below.
     let workflow_display = workflow_path.display().to_string();
@@ -316,6 +330,8 @@ async fn resume_command_inner(
                 running: (running_count > 0).then_some(running_count),
                 adopted,
                 cancelled_jobs,
+                run_id: None,
+                attempt_id: None,
             }
             .emit();
             *json_written = true;
@@ -340,7 +356,7 @@ async fn resume_command_inner(
             .unwrap_or_else(|| "(workflow directory)".to_string())
     );
 
-    let outcome = run_command(RunRequest {
+    let (outcome, ids) = run_command_recorded(RunRequest {
         workflow: Some(workflow_path),
         jobs,
         keep_going,
@@ -410,8 +426,10 @@ async fn resume_command_inner(
         // still enforces the lock through the run path (issue #1399), so a
         // locked workflow cannot resume across drift.
         locked: false,
+        lineage,
     })
     .await;
+    let (run_id, attempt_id) = ids.map(|ids| (ids.run_id, ids.attempt_id)).unzip();
 
     if json {
         ResumeJson {
@@ -430,6 +448,8 @@ async fn resume_command_inner(
             running: (running_count > 0).then_some(running_count),
             adopted,
             cancelled_jobs,
+            run_id,
+            attempt_id,
         }
         .emit();
         *json_written = true;
